@@ -107,7 +107,10 @@ fn a_finished_folder_an_open_chat_claims_is_listed_held_by_its_title() {
         pruned.kept,
         [(
             claimed.clone(),
-            Kept::Held("chat 7 holds it and has declared neither done nor abandoned".to_owned())
+            Kept::HeldBy {
+                by: "Fix the login form".to_owned(),
+                why: "chat 7 holds it and has declared neither done nor abandoned".to_owned(),
+            }
         )]
     );
 
@@ -134,7 +137,10 @@ fn a_finished_folder_an_open_chat_claims_is_listed_held_by_its_title() {
         pruned.kept,
         [(
             claimed.clone(),
-            Kept::Held("an open chat stands in it".to_owned())
+            Kept::HeldBy {
+                by: "Fix the login form".to_owned(),
+                why: "an open chat stands in it".to_owned(),
+            }
         )]
     );
     let (proposed, _) = swept_with(

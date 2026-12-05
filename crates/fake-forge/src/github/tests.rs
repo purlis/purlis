@@ -14,19 +14,19 @@ use super::super::*;
 
 const API: &str = "https://api.github.com/repos/acme/app/";
 
-struct Fx {
+pub(super) struct Fx {
     _dir: tempfile::TempDir,
-    forge: Arc<FakeForge>,
+    pub(super) forge: Arc<FakeForge>,
 }
 
-struct Answer {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Value,
+pub(super) struct Answer {
+    pub(super) status: u16,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) body: Value,
 }
 
 impl Answer {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(super) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
@@ -35,13 +35,19 @@ impl Answer {
 }
 
 impl Fx {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let forge = FakeForge::new(dir.path());
         Self { _dir: dir, forge }
     }
 
-    fn send(&self, method: &str, url: &str, headers: Vec<(String, String)>, body: &[u8]) -> Answer {
+    pub(super) fn send(
+        &self,
+        method: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        body: &[u8],
+    ) -> Answer {
         let mut response = self
             .forge
             .send(UpstreamRequest {
@@ -67,7 +73,7 @@ impl Fx {
     }
 
     /// `method` on the repo's REST path `path`, with `body` as JSON (none when it is `null`).
-    fn call(&self, method: &str, path: &str, body: &Value) -> Answer {
+    pub(super) fn call(&self, method: &str, path: &str, body: &Value) -> Answer {
         let bytes = if body.is_null() {
             Vec::new()
         } else {
@@ -76,16 +82,16 @@ impl Fx {
         self.send(method, &format!("{API}{path}"), vec![], &bytes)
     }
 
-    fn get(&self, path: &str) -> Answer {
+    pub(super) fn get(&self, path: &str) -> Answer {
         self.call("GET", path, &Value::Null)
     }
 
-    fn tick(&self) {
+    pub(super) fn tick(&self) {
         self.forge.clock().advance(Duration::from_secs(1));
     }
 
     /// A commit on `parent` whose tree is the parent's with `file` holding `content`.
-    fn commit(&self, parent: &str, file: &str, content: &str) -> String {
+    pub(super) fn commit(&self, parent: &str, file: &str, content: &str) -> String {
         let bare = self.forge.bare();
         let blob = git_in(bare, &["hash-object", "-w", "--stdin"], content.as_bytes());
         let listing = git_in(bare, &["ls-tree", parent], b"");
@@ -115,7 +121,7 @@ impl Fx {
     }
 
     /// Sets `branch` to `sha`, as a push would leave it.
-    fn set(&self, branch: &str, sha: &str) {
+    pub(super) fn set(&self, branch: &str, sha: &str) {
         git_ok(
             self.forge.bare(),
             &["update-ref", &format!("refs/heads/{branch}"), sha],
@@ -123,14 +129,14 @@ impl Fx {
     }
 
     /// A branch `name` one commit ahead of `main`, changing `file`.
-    fn branch(&self, name: &str, file: &str, content: &str) -> String {
+    pub(super) fn branch(&self, name: &str, file: &str, content: &str) -> String {
         let main = self.forge.tip("main").unwrap();
         let sha = self.commit(&main, file, content);
         self.set(name, &sha);
         sha
     }
 
-    fn open_pull(&self, head: &str) -> u64 {
+    pub(super) fn open_pull(&self, head: &str) -> u64 {
         let made = self.call(
             "POST",
             "pulls",
@@ -140,13 +146,13 @@ impl Fx {
         made.body["number"].as_u64().unwrap()
     }
 
-    fn open_issue(&self, title: &str) -> Value {
+    pub(super) fn open_issue(&self, title: &str) -> Value {
         let made = self.call("POST", "issues", &json!({"title": title}));
         assert_eq!(made.status, 201, "{}", made.body);
         made.body
     }
 
-    fn no_unknown(&self) {
+    pub(super) fn no_unknown(&self) {
         assert!(
             self.forge.unknown().is_empty(),
             "{:?}",
@@ -155,7 +161,7 @@ impl Fx {
     }
 }
 
-fn validation(answer: &Answer) -> Value {
+pub(super) fn validation(answer: &Answer) -> Value {
     assert_eq!(answer.status, 422, "{}", answer.body);
     assert_eq!(
         answer.body["message"], "Validation Failed",
@@ -173,7 +179,7 @@ fn validation(answer: &Answer) -> Value {
     answer.body["errors"][0].clone()
 }
 
-fn numbers(list: &Value) -> Vec<u64> {
+pub(super) fn numbers(list: &Value) -> Vec<u64> {
     list.as_array()
         .unwrap()
         .iter()
@@ -1414,7 +1420,8 @@ fn the_merge_queue_is_a_static_empty_one() {
     assert_eq!(answer.status, 200);
     assert_eq!(
         answer.body["data"]["repository"]["mergeQueue"]["entries"],
-        json!({"totalCount": 0, "nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}})
+        json!({"totalCount": 0, "nodes": []}),
+        "what the document selects, and nothing else"
     );
     fx.no_unknown();
 }

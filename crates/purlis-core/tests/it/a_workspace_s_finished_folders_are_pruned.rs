@@ -592,7 +592,7 @@ fn offline_a_branch_ahead_of_its_base_is_kept_saying_the_forge_could_not_be_aske
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let (lane, _) = a_lane_inside_a_merged_head(&f);
-    let offline = |_: &str, _: &str| Request::Unasked("the forge did not answer".to_owned());
+    let offline = |_: &str, _: &str| Request::Unasked("the forge did not answer".into());
 
     let (_, said) = pruned_asking(&f, false, &offline);
 
@@ -1074,7 +1074,7 @@ fn offline_a_plain_removal_says_the_forge_could_not_be_asked() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let (lane, _) = a_lane_inside_a_merged_head(&f);
-    let offline = |_: &str, _: &str| Request::Unasked("the forge did not answer".to_owned());
+    let offline = |_: &str, _: &str| Request::Unasked("the forge did not answer".into());
     let mut said = Vec::new();
 
     let code = purlis_core::piececmd::remove(

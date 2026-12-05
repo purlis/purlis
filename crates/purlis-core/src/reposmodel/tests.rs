@@ -444,7 +444,7 @@ fn every_kept() -> Vec<Kept> {
         Kept::Not(NotFinished::Unread("git would not say".to_owned())),
         Kept::Not(NotFinished::Uncommitted(vec!["a.md".to_owned()])),
         Kept::Not(NotFinished::Ahead),
-        Kept::Not(NotFinished::AheadUnasked("offline".to_owned())),
+        Kept::Not(NotFinished::AheadUnasked("offline".into())),
         Kept::Not(NotFinished::ClosedNotOnOrigin(12)),
         Kept::Not(NotFinished::Ignored(vec![".env".to_owned()])),
         Kept::Not(NotFinished::LinkedInto(vec!["api · next".to_owned()])),
@@ -647,7 +647,7 @@ proptest! {
         gone in any::<bool>(),
         mark in any_mark(),
         needs in any::<bool>(),
-        open_request in any::<bool>(),
+        open_request in any::<bool>().prop_map(|open| open.then_some(8015)),
     ) {
         let facts = Facts {
             reading: read_yet.then_some(Reading { finished, kept }),
@@ -1016,7 +1016,7 @@ fn each_unfinished_cause_reads_unfinished_with_its_reason() {
         (
             "commits with an open request",
             Facts {
-                open_request: true,
+                open_request: Some(8015),
                 ..ahead()
             },
             ReasonKind::OpenRequest,
@@ -1048,7 +1048,7 @@ fn each_unfinished_cause_reads_unfinished_with_its_reason() {
             "ahead, and no forge was asked",
             read(
                 None,
-                vec![Kept::Not(NotFinished::AheadUnasked("offline".to_owned()))],
+                vec![Kept::Not(NotFinished::AheadUnasked("offline".into()))],
             ),
             ReasonKind::AheadUnasked,
         ),

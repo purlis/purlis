@@ -397,7 +397,10 @@ fn a_finished_folder_is_kept_until_the_session_host_answers() {
         swept.kept,
         [(
             on_base(),
-            Kept::Held("purlis does not know yet which chats are open".to_owned())
+            Kept::HeldNotKnown {
+                why: "purlis does not know yet which chats are open".to_owned(),
+                host: Some(purlis_core::dispatchplace::HostUnknown::NotAnswered),
+            }
         )]
     );
 
@@ -500,7 +503,10 @@ fn a_folder_kept_not_known_before_the_put_back_is_judged_after_it() {
         before.kept,
         [(
             on_base(),
-            Kept::Held("purlis does not know yet which chats are open".to_owned())
+            Kept::HeldNotKnown {
+                why: "purlis does not know yet which chats are open".to_owned(),
+                host: Some(purlis_core::dispatchplace::HostUnknown::NotAnswered),
+            }
         )]
     );
 

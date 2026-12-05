@@ -289,6 +289,22 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             "a chat that has not said it is done holds it".to_owned(),
         ),
         (
+            PruneKept::HeldBy {
+                by: "Fix it".to_owned(),
+                why: "an open chat stands in it".to_owned(),
+            },
+            "HeldBy",
+            "an open chat stands in it".to_owned(),
+        ),
+        (
+            PruneKept::HeldNotKnown {
+                why: "purlis does not know yet which chats are open".to_owned(),
+                host: Some(crate::dispatchplace::HostUnknown::LinkLost),
+            },
+            "HeldNotKnown",
+            "purlis does not know yet which chats are open".to_owned(),
+        ),
+        (
             PruneKept::StandsIn,
             "Held",
             "this chat stands in it".to_owned(),
@@ -362,6 +378,8 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
         let named = match &kept {
             Kept::Task(_) => "Task",
             Kept::Held(_) => "Held",
+            Kept::HeldBy { .. } => "HeldBy",
+            Kept::HeldNotKnown { .. } => "HeldNotKnown",
             Kept::Not(_) => "Not",
             Kept::Linked(_) => "Linked",
             Kept::Locked(_) => "Locked",
@@ -425,6 +443,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            reason_names_at_most: 5,
             deleters: 1,
             deleters_at_floor: 2,
             deleter_lock_retry: Duration::from_secs(30),
@@ -558,12 +577,13 @@ fn numbers_in(code: &str) -> Vec<(usize, String)> {
 /// The files that hold a number of [`Limits`] in their code, each checked outside
 /// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
 /// its file here.
-const LIMITED: [&str; 5] = [
+const LIMITED: [&str; 6] = [
     "src/sweep.rs",
     "src/sweep/merges.rs",
     "src/measure/queue.rs",
     "src/measure/disks.rs",
     "src/reposmodel.rs",
+    "src/reposmodel/reasons.rs",
 ];
 
 /// The files that read or declare a settings key.
@@ -648,6 +668,7 @@ fn no_limit_literal_outside_limits() {
         "rename_retries",
         "rename_retry_over",
         "set_aside_after",
+        "reason_names_at_most",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {

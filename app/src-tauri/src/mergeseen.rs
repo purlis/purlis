@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
-use purlis_core::finished::{Request, RequestCache};
+use purlis_core::finished::{Request, RequestCache, Unasked};
 use purlis_core::forge::budget::Time;
 use purlis_core::forge::poll::WatchKey;
 use purlis_core::forge::pr::Polled;
@@ -397,7 +397,7 @@ impl MergesSeen {
         let seen = Arc::downgrade(self);
         Arc::new(move |ws: &str, repo: &str, branch: &str| {
             let Some(seen) = seen.upgrade() else {
-                return Request::Unasked("purlis is closing".to_owned());
+                return Request::Unasked(Unasked::NotAskedYet("purlis is closing".to_owned()));
             };
             let at = CloneAt {
                 plane: plane.clone(),
@@ -410,10 +410,10 @@ impl MergesSeen {
                 .and_then(Weak::upgrade)
                 .and_then(|watches| watches.key_of(&at));
             let Some(key) = key else {
-                return Request::Unasked(
+                return Request::Unasked(Unasked::Other(
                     "the clone's pull requests are not watched: it has no forge or no sign-in"
                         .to_owned(),
-                );
+                ));
             };
             let caller = Caller::window()
                 .as_account(key.account.clone())

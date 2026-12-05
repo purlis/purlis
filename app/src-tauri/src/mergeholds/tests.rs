@@ -10,9 +10,9 @@ use std::sync::Mutex;
 
 use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
-use purlis_core::forge::pr::{Changes, HeadAt, Repo as OnForge};
+use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
 use purlis_core::hookwire::{Answer, MergeAsk};
-use purlis_core::mergehold::{self, HeadSha, Request, Reread, Seen};
+use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen};
 
 use super::{MergeHolds, Project, answer};
 
@@ -35,6 +35,8 @@ struct Fake {
     redrawn: Mutex<usize>,
     /// Every count of commits asked of the forge: from, to.
     counted: Mutex<Vec<(String, String)>>,
+    /// Whether the forge has the request queued or merged at the head asked about (#9038).
+    landing: Mutex<Option<Landing>>,
 }
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
@@ -98,6 +100,7 @@ impl Fake {
             })),
             redrawn: Mutex::new(0),
             counted: Mutex::new(Vec::new()),
+            landing: Mutex::new(Some(Landing::Open)),
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -177,6 +180,11 @@ impl Project for Fake {
             .unwrap()
             .push((from.as_str().to_owned(), to.as_str().to_owned()));
         Some(2)
+    }
+    fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
+        assert_eq!(on.path, "o/r");
+        assert_eq!(key.head.as_str(), HEAD, "read at the ask's own head");
+        *self.landing.lock().unwrap()
     }
 }
 
@@ -1010,4 +1018,67 @@ fn a_held_merges_refusals_end_with_a_period() {
     ] {
         assert!(said.ends_with('.'), "{said}");
     }
+}
+
+/// #9038: a request the forge already has in its merge queue at the ask's head, put there
+/// another way, settles the ask at the watch's next reading. The ask goes, the window is told,
+/// and the chat's Chat log says why, as the forge's answer and never the person's. Kills: an
+/// ask that lingers offering Enqueue for a request already queued.
+#[test]
+fn the_watch_settles_an_ask_whose_request_is_already_queued_and_says_why() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let before = *project.redrawn.lock().unwrap();
+
+    *project.landing.lock().unwrap() = Some(Landing::Queued);
+    assert!(super::watched_once(&project));
+    assert!(project.holds.every().is_empty(), "the ask went");
+    assert_eq!(
+        *project.redrawn.lock().unwrap(),
+        before + 1,
+        "the window is told"
+    );
+    let said: Vec<_> = project
+        .recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(chat, stop)| match stop {
+            Stop::AskAnswered(answered) => Some((*chat, *answered)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [(
+            4,
+            purlis_core::eventlog::stops::AskAnswered::settled_by_the_forge(Landing::Queued)
+                .unwrap()
+        )]
+    );
+}
+
+/// #9038: a request the forge says is open at the ask's head keeps its ask, as before.
+#[test]
+fn the_watch_keeps_an_ask_whose_request_is_neither_queued_nor_merged() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    assert!(super::watched_once(&project));
+    assert_eq!(project.holds.every().len(), 1);
+    assert!(
+        !project
+            .recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, stop)| matches!(stop, Stop::AskAnswered(_)))
+    );
 }

@@ -96,7 +96,9 @@ pub fn working_kind(
                     _ => None,
                 }),
         }),
-        FolderState::Unfinished if facts.open_request => Some(WorkingKind::WaitingOnRequest),
+        FolderState::Unfinished if facts.open_request.is_some() => {
+            Some(WorkingKind::WaitingOnRequest)
+        }
         FolderState::Unfinished | FolderState::Gone => Some(idle()),
         FolderState::NotRead
         | FolderState::NeedsYou(_)
@@ -240,9 +242,7 @@ pub fn second_line(row: &FolderRow, _limits: &Limits, now: &Now) -> Option<Strin
     let said = match &row.state {
         FolderState::NotRead | FolderState::Removing { .. } | FolderState::Dormant { .. } => None,
         FolderState::NeedsYou(needs) => needs.first().map(|one| needs_said(one, now.at)),
-        FolderState::Finished(Removal::Held { by }) => Some(format!(
-            "“{by}” holds it. Close that chat, or mark the branch done."
-        )),
+        FolderState::Finished(Removal::Held { by }) => Some(super::reasons::held(by).sentence()),
         FolderState::Finished(_) if row.settling.is_some() => Some(SETTLING.to_owned()),
         FolderState::Finished(Removal::Due | Removal::Proposed(_)) => None,
         FolderState::Working => match &row.working {

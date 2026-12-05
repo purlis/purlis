@@ -431,6 +431,34 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  whole-verdict-budget:
+    # The Bash guard's whole verdict, every arm in both modes, on every hostile shape at the
+    # largest command and the deepest nesting, read cold, inside 1 s as an optimised build reads
+    # it: half of the two seconds the Bash hook's five leave once a merge has waited its three
+    # (#1355). A pull request holds the same verdict to its length, a ratio of two sizes that a
+    # runner's speed does not decide; this is the time against the clock, which a debug build on
+    # a shared runner could not give: held to 20 s there, it failed merges by milliseconds with
+    # nothing grown worse than linear (#8868). Nightly and by hand only, not on each push to
+    # `main`: `dev-release` shares no cache, so each run builds cold.
+    #
+    # The test names every shape over the bound. Those known to be over are listed in it, each
+    # with its issue: nested arithmetic (#2681), commit-message heredocs one after another
+    # (#8941) and groups piped into shells one after another (#8960). It fails for a shape over
+    # the bound that the list does not name. A listed one back inside it is a line in this job's
+    # summary, not a failure, so a runner faster or slower than the one that drew the list does
+    # not turn it red; the line says to take that shape off the list. Evidence first, as
+    # `event-log-throughput` above, until a week of nights shows this runner agrees with the list.
+    name: whole verdict inside the hook's budget (dev-release, ubuntu-24.04)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust-toolchain
+      - name: Every whole verdict at the size cap over the budget, in an optimised build
+        run: tools/tests-ran.sh -- cargo test -p purlis-core --profile dev-release --test it -- every_guard_reads_a_hostile_command_in_linear_time::the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget --ignored
+
   search-at-scale:
     # FM-12 (#1115): ⌘P, ⌘⇧F and a branch's status on generated repos of 100,000 and 300,000
     # files, held to `docs/spec.md`'s rows G2–G4 (ADR 0086 L1's 50 ms for a ⌘P keystroke). It

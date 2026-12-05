@@ -186,6 +186,15 @@ const ALLOWED_SAID: Readonly<Record<string, string>> = {
   budget: "Let it go on past its budget",
 };
 
+/**
+ * **An ask nobody answered because the forge settled it** (#9038): its request was already in
+ * the merge queue, or merged, at the head it asked about, so the ask was put away.
+ */
+const SETTLED_SAID: Readonly<Record<string, string>> = {
+  already_queued: "Put away: the forge already had it in the merge queue",
+  already_merged: "Put away: the forge had already merged it",
+};
+
 /** Who answered, as an ask's row says it. */
 const BY_SAID: Readonly<Record<string, string>> = {
   window: "by you in the window",
@@ -270,6 +279,8 @@ export function askSaid(row: AskRow): string {
   const asked = `Asked you ${ASK_SAID[row.ask] ?? "something"}`;
   const answer = row.answered;
   if (answer === null) return `${asked} · Not answered`;
+  const settled = SETTLED_SAID[answer.answer];
+  if (settled !== undefined) return `${asked} · ${settled}`;
   const goesOn = GOES_ON.has(row.ask);
   const said =
     answer.answer === "allowed"

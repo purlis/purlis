@@ -22,23 +22,24 @@
 //! |---|---|---|
 //! | The fake forge behind the listener (`CoreListenerTo`, the same route as `CoreListener`) | `StrictUpstream`'s TLS to github.com | the forge-live nightly (A5) |
 //! | `Recorded::repos` answers `acme/app` (`OneRepo`); the rest of the record is `ConfirmedRecorded` | the enrolment's keyring, `clones_of` and its read of the forge as the person | not by a test of `ConfirmedRecorded::repos` itself; its parts: `crates/purlis-core/src/forge/apptoken/tests.rs::a_chat_s_tokens_cover_the_clones_its_workspace_had_when_it_started`, `crates/purlis-core/src/forge/confirmed/tests.rs::a_repo_is_served_only_when_the_clone_is_trusted_and_its_id_is_confirmed` |
-//! | No `Gate` (`ChatGate`): the proxy's credential is the project's account, through `Credentials` | slice G's gate by repo id | `crates/purlis-core/tests/it/a_chats_route_is_given_a_credential_only_for_what_the_person_confirmed.rs::a_repo_replaced_under_the_same_name_by_another_id_is_given_no_credential` (`ChatRoute`; `ChatGate`'s adapter has no test of its own) |
+//! | No `Gate` (`ChatGate`): the proxy's credential is the project's account, through `Credentials` | slice G's gate by repo id | `crates/purlis-core/tests/it/a_chats_route_is_given_a_credential_only_for_what_the_person_confirmed.rs::a_repo_replaced_under_the_same_name_by_another_id_is_given_no_credential` (`ChatRoute`); the adapter: `app/src-tauri/src/forgeroute/prod.rs::tests::the_chat_gate_serves_a_run_its_projects_confirmed_clone_only_while_it_is_enrolled` |
 //! | `Credentials` is the token in memory (`RealToken`) | `AccountCredentials`, `SignedIn::credential_of` and the keyring | `crates/purlis-core/src/forge/credential/tests.rs::an_account_the_project_is_bound_to_is_the_only_one_that_answers` |
 //! | No held acts' sink (`HeldSinks::sink` is `None`), so no `with_held` | `AppHeldSinks::sink`, which needs the window's `Planes` | `app/src-tauri/src/handoff/tests/held_ci_pushes.rs::a_held_ci_file_push_from_a_dispatched_task_is_in_asks_and_the_persons_press_performs_it` |
-//! | The push gate is made by `GateOverFake` as `AppHeldSinks::push_gate` makes it | `AppHeldSinks::context_of` (the window's `Planes`, `machine::config_root`) | none apart; the fields are the ones `context_of` sets |
+//! | The push gate is made by `GateOverFake` as `AppHeldSinks::push_gate` makes it, its context by production's `ProjectContext::new` | `AppHeldSinks::context_of` (the window's `Planes`, `machine::config_root`, and `context_in`, which puts the context in place) | `context_in`: `app/src-tauri/src/handoff/tests/held_acts_context.rs::a_projects_held_acts_read_the_context_made_for_it_from_the_moment_it_is_put_in_place`; the two lookups: none apart |
 //! | `ProjectContext::as_the_person`, in `served` and `candidates` | `clones_of`, `confirmed::serves`, `accounts::listed` and `confirmed::account_for` | `crates/purlis-core/src/forge/confirmed/tests.rs::a_repo_is_served_only_when_the_clone_is_trusted_and_its_id_is_confirmed`, `crates/purlis-core/tests/it/a_project_is_served_by_the_account_its_person_chose.rs::a_chats_route_for_a_repo_is_the_account_the_person_chose_for_it` |
-//! | `ProjectContext::as_the_person`, in `person` (the fake's REST, read by `http::reply_of`) | `HostScope::claim`, the keyring and `forgeaccounts::token_check` | `crates/purlis-core/src/forge/route.rs::the_host_scope_is_refused_inside_a_chats_process_tree`; `token_check`: none |
+//! | `ProjectContext::as_the_person`, in `person` (the fake's REST, read by production's `http::reply_of`, through `reply_of_for_a_test`) | `HostScope::claim`, the keyring and `forgeaccounts::token_check` | `crates/purlis-core/src/forge/route.rs::the_host_scope_is_refused_inside_a_chats_process_tree`; `token_check`: `app/src-tauri/src/forgeaccounts.rs::tests::a_pasted_token_is_checked_over_tls_at_the_forges_own_address_and_never_sent_in_the_clear` |
 //! | `ProjectContext::as_the_person`, in `fetch_source` (the fake's bare repo by path) | the base fetch's credential helper (`gitcredential::helper_for_account`) | `crates/purlis-core/src/forge/gitcredential/tests/over_http.rs::a_held_pushs_base_is_fetched_with_the_helper_and_the_token_is_in_no_file_of_the_route_root` |
-//! | The Allow press: `windowonly::let_chat_push` itself, with `HostScope::for_a_test` and the fake's tip | `chatpush::allow_chat_push`'s window proof and `branch_tip_as_the_person` | none apart |
+//! | The Allow press: `windowonly::let_chat_push` itself, with `HostScope::for_a_test` and the fake's tip | `chatpush::allow_chat_push`'s window proof and `branch_tip_as_the_person` | the proof: `app/src-tauri/src/chatpush.rs::tests::an_allow_without_the_windows_proof_reads_and_records_nothing_and_the_ask_still_waits` and `::an_allow_with_the_windows_proof_records_the_tip_the_person_reads_and_answers_the_ask`; `branch_tip_as_the_person`: none apart |
 //! | The chat's egress proxy: a `DoorRelay` to the route's door | the sandbox's egress proxy | `crates/purlis-core/tests/it/a_confined_chat_reaches_its_own_forge_route_and_no_other_run_s.rs` |
 //!
 //! The fake answers `401` to any git request without the person's token, and step 11 checks
 //! that every one carried it.
 //!
 //! **Run on Linux, built on unix.** CI runs it with the app's lib tests (`rust tests (part N of
-//! 2, app)`, ubuntu-24.04), and in its own `forge-journeys` job once that lands; no macOS job runs
-//! it (`forge route tests (macos-latest)` runs `forgeroute::` alone). It stays `cfg(unix)`, not
-//! `target_os = "linux"`, because it is the one user of the test seams `as_the_person` and
+//! 2, app)`, ubuntu-24.04), with the check that the runner's git is at least
+//! `tools/forge-clients.toml`'s minimum (`the_runners_git_is_at_least_the_forge_clients_minimum`,
+//! below); no macOS job runs it (`forge route tests (macos-latest)` runs `forgeroute::` alone).
+//! It stays `cfg(unix)`, not `target_os = "linux"`, because it is the one user of the test seams `as_the_person` and
 //! `CoreListenerTo`: on a Mac's test build they would be dead code, and neither they nor J4 would
 //! be compiled or linted there. It binds a loopback port and a unix socket in `/tmp`, so a sandbox
 //! that allows neither fails it at its setup.
@@ -207,13 +208,15 @@ impl HeldSinks for GateOverFake {
         proxy: Arc<ForgeProxy>,
     ) -> Option<Arc<dyn PushGate>> {
         let context = Arc::new(ProjectContext {
-            project: project.to_path_buf(),
-            config_root: self.config.clone(),
-            sessions,
-            quarantines: self.quarantines.clone(),
-            cache_parent: Some(self.cache_parent.clone()),
-            held: std::sync::Weak::new(),
             as_the_person: Some(self.person.clone()),
+            ..ProjectContext::new(
+                project,
+                self.config.clone(),
+                sessions,
+                self.quarantines.clone(),
+                Some(self.cache_parent.clone()),
+                std::sync::Weak::new(),
+            )
         });
         Some(Arc::new(CiPushGate {
             context,
@@ -253,7 +256,7 @@ impl purlis_core::forge::transport::Transport for PersonOverFake {
             .body
             .read_to_string(&mut out)
             .map_err(|why| NoAnswer::Missing(why.to_string()))?;
-        Ok(purlis_core::forge::http::reply_of(
+        Ok(purlis_core::forge::http::reply_of_for_a_test(
             call,
             answer.status,
             out,
@@ -428,6 +431,10 @@ impl Journey {
             Arc::new(purlis_core::forge::mergestance::PolicyMergeStance::for_chat(project, floors))
         });
         let routes = ForgeRoutes::new(dir.path().join("route"), helper, seams);
+        // The fills of the repo's object cache before the route starts: the wait below is on the
+        // one its `warm()` starts, on a thread of its own.
+        let object_cache = ObjectCache::of(&cache, "github.com", "acme/app");
+        let since = object_cache.fills();
         let guard = routes.guard(CHAT, RUN, &project, None);
         let inputs = guard
             .params()
@@ -442,8 +449,8 @@ impl Journey {
         // The push gate's early fill of the repo's object cache (`PushGate::warm`, which the
         // start ran), waited on as it ends: a push meets a filled cache, as a chat's first push
         // after a warm start does.
-        ObjectCache::of(&cache, "github.com", "acme/app")
-            .wait_filled(Duration::from_secs(300))
+        object_cache
+            .wait_filled(since, Duration::from_secs(300))
             .expect("the push gate's warm() fills the repo's object cache");
 
         // What the chat's egress proxy does for a forge connection: hand it to the door, proving
@@ -895,4 +902,80 @@ fn walk(dir: &Path, into: &mut Vec<PathBuf>) {
             into.push(path);
         }
     }
+}
+
+/// `tools/forge-clients.toml`'s `[git] minimum`: the oldest git a person's machine is likely to
+/// run a chat with.
+fn git_minimum() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/forge-clients.toml");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|why| panic!("{path:?}: {why}"));
+    let mut in_git = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_git = line == "[git]";
+        } else if in_git && let Some(value) = line.strip_prefix("minimum") {
+            return value
+                .trim_start()
+                .trim_start_matches('=')
+                .trim()
+                .trim_matches('"')
+                .to_owned();
+        }
+    }
+    panic!("{path:?} has no [git] minimum")
+}
+
+/// The `major.minor.patch` of a version, in `git --version`'s words or alone: `git version
+/// 2.39.5 (Apple Git-154)` is `(2, 39, 5)`. A part that is not a number counts as 0.
+fn version_in(said: &str) -> Option<(u32, u32, u32)> {
+    let word = said
+        .split_whitespace()
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
+    let mut parts = word.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    Some((
+        parts.next()?,
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    ))
+}
+
+/// Whether the git that said `said` is at least `minimum`: an older one is refused, never a newer.
+fn at_least(said: &str, minimum: &str) -> Result<(), String> {
+    let (Some(have), Some(least)) = (version_in(said), version_in(minimum)) else {
+        return Err(format!("no version in {said:?} or {minimum:?}"));
+    };
+    if have < least {
+        return Err(format!(
+            "this git ({}) is older than tools/forge-clients.toml's minimum, {minimum}",
+            said.trim()
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_git_older_than_the_minimum_is_refused_and_a_newer_one_never() {
+    assert_eq!(at_least("git version 2.43.0", "2.43.0"), Ok(()));
+    assert_eq!(at_least("git version 2.47.1\n", "2.43.0"), Ok(()));
+    assert_eq!(at_least("git version 3.0.0", "2.43.0"), Ok(()));
+    assert!(at_least("git version 2.39.5 (Apple Git-154)", "2.43.0").is_err());
+    assert!(at_least("git version 2.42.9", "2.43.0").is_err());
+    assert!(at_least("no git here", "2.43.0").is_err());
+    assert_eq!(version_in(&git_minimum()).map(|(major, ..)| major), Some(2));
+}
+
+/// **The runner's own git is at least `tools/forge-clients.toml`'s minimum** (#8959; the check
+/// #8993's dropped `forge-journeys` job carried). J4 pushes with the runner's git, never a pinned
+/// one, so a runner below the oldest git a person runs would prove nothing about theirs. It runs
+/// with J4 in the app's lib tests on Linux. Linux only: no macOS job runs J4, and a Mac's own
+/// Apple Git is older than Ubuntu 24.04's.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_runners_git_is_at_least_the_forge_clients_minimum() {
+    let ran =
+        purlis_core::forklock::output(Command::new("git").arg("--version")).expect("git runs");
+    assert!(ran.status.success(), "{ran:?}");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    println!("the runner's git: {}", said.trim());
+    at_least(&said, &git_minimum()).unwrap_or_else(|why| panic!("{why}"));
 }

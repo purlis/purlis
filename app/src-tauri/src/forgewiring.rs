@@ -411,6 +411,40 @@ struct AsThePerson {
 }
 
 impl ProjectContext {
+    /// The context of project `project`'s held acts, as the app makes it: its reads as the person
+    /// are the forge's own.
+    fn new(
+        project: &Path,
+        config_root: PathBuf,
+        sessions: Arc<dyn SessionOfRun>,
+        quarantines: Arc<Quarantines>,
+        cache_parent: Option<PathBuf>,
+        held: std::sync::Weak<Held>,
+    ) -> Self {
+        Self {
+            project: project.to_path_buf(),
+            config_root,
+            sessions,
+            quarantines,
+            cache_parent,
+            held,
+            #[cfg(test)]
+            as_the_person: None,
+        }
+    }
+
+    /// What [`context_in`] made this of, for a test to read back: the project, the config root,
+    /// the object caches' folder and the project held.
+    #[cfg(test)]
+    pub(crate) fn made_of(&self) -> (PathBuf, PathBuf, Option<PathBuf>, Option<Arc<Held>>) {
+        (
+            self.project.clone(),
+            self.config_root.clone(),
+            self.cache_parent.clone(),
+            self.held.upgrade(),
+        )
+    }
+
     /// Every confirmed repo of the project's clones, with its clone.
     fn candidates(&self) -> Vec<(ConfirmedRepo, PathBuf)> {
         #[cfg(test)]
@@ -541,16 +575,14 @@ pub fn branch_tip_as_the_person(
     repo_id: u64,
     branch: &str,
 ) -> Result<String, String> {
-    let context = ProjectContext {
-        project: project.to_owned(),
-        config_root: config_root.to_owned(),
-        sessions: Arc::new(NoSessions),
-        quarantines: Arc::new(Quarantines::default()),
-        cache_parent: None,
-        held: std::sync::Weak::new(),
-        #[cfg(test)]
-        as_the_person: None,
-    };
+    let context = ProjectContext::new(
+        project,
+        config_root.to_owned(),
+        Arc::new(NoSessions),
+        Arc::new(Quarantines::default()),
+        None,
+        std::sync::Weak::new(),
+    );
     let repo = Repo::try_from(repo_path).map_err(|_| format!("{repo_path} is not a repo name"))?;
     let base = Base::try_from(branch).map_err(|_| format!("{branch} is not a branch name"))?;
     let served = context.served(&repo)?;
@@ -1204,6 +1236,9 @@ impl AppHeldSinks {
         }
     }
 
+    /// The project the window holds at `project`, and its held acts' context, put in place
+    /// ([`context_in`]): `None` where the window holds no such project, or there is no config
+    /// root.
     fn context_of(
         &self,
         project: &Path,
@@ -1212,22 +1247,44 @@ impl AppHeldSinks {
         use tauri::Manager as _;
         let held = self.app.state::<crate::planes::Planes>().held_at(project)?;
         let config_root = purlis_core::machine::config_root()?;
-        let context = Arc::new(ProjectContext {
-            project: project.to_path_buf(),
+        let context = context_in(
+            &held,
+            project,
             config_root,
             sessions,
-            quarantines: self.quarantines.clone(),
-            cache_parent: self.cache_parent.clone(),
-            held: Arc::downgrade(&held),
-            #[cfg(test)]
-            as_the_person: None,
-        });
-        held.held_acts().set_context(context.clone());
-        let reads = context.clone();
-        held.held_acts()
-            .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
+            self.quarantines.clone(),
+            self.cache_parent.clone(),
+        );
         Some((held, context))
     }
+}
+
+/// **The context of project `held`'s held acts, put in place** ([`AppHeldSinks::context_of`]):
+/// made for `project` under `config_root`, with its chats' `sessions`, the app's `quarantines` and
+/// its object caches under `cache_parent`, and linked to `held` (whose window answers its asks).
+/// From now on the project's held acts read it, and read through it the second sign-in a held
+/// CI-file push waits on.
+pub(crate) fn context_in(
+    held: &Arc<Held>,
+    project: &Path,
+    config_root: PathBuf,
+    sessions: Arc<dyn SessionOfRun>,
+    quarantines: Arc<Quarantines>,
+    cache_parent: Option<PathBuf>,
+) -> Arc<ProjectContext> {
+    let context = Arc::new(ProjectContext::new(
+        project,
+        config_root,
+        sessions,
+        quarantines,
+        cache_parent,
+        Arc::downgrade(held),
+    ));
+    held.held_acts().set_context(context.clone());
+    let reads = context.clone();
+    held.held_acts()
+        .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
+    context
 }
 
 impl HeldSinks for AppHeldSinks {

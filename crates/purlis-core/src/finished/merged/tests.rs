@@ -84,7 +84,7 @@ fn an_open_request_carries_its_number_and_no_request_reads_none() {
             Kind::GitHub,
             Err(crate::forge::ForgeError::new("offline".to_owned()))
         ),
-        Request::Unasked("offline".to_owned())
+        Request::Unasked("offline".into())
     );
 }
 

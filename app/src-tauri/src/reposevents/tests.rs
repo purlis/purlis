@@ -37,7 +37,7 @@ struct Sent(Arc<Mutex<Vec<(PlaneId, ReposModelChanged)>>>);
 impl Sent {
     fn sends(&self) -> Sends {
         let sent = self.clone();
-        Arc::new(move |plane, event| {
+        Arc::new(move |plane, event, _acts| {
             sent.lock().push((plane.clone(), event.clone()));
         })
     }
@@ -378,8 +378,8 @@ fn windows_hearing(labels: &[&str]) -> (tauri::App<MockRuntime>, Vec<Arc<AtomicU
 /// Sends through the app's one emit site.
 fn through_the_window(app: &tauri::App<MockRuntime>) -> Sends {
     let handle = app.handle().clone();
-    Arc::new(move |plane, event| {
-        crate::windows::emit_repos_model_changed(&handle, plane, event);
+    Arc::new(move |plane, event, acts| {
+        crate::windows::emit_repos_model_changed(&handle, plane, event, acts);
     })
 }
 
@@ -1322,4 +1322,224 @@ fn a_project_held_again_carries_its_generation_on() {
     assert_eq!(model::asked(&app, &plane).generation, first + 1);
     drop(app);
     drop(project.dir);
+}
+
+/// **`folder_why_kept` answers at once, and one event follows with a fresh reading** (F2.1,
+/// R-310): the answer is the kept reading's, before any git runs for it; the folder is then read
+/// again on the sweeper's thread, and the one event that follows carries what it holds now.
+#[test]
+fn why_kept_answers_at_once_and_a_fresh_reading_follows() {
+    let project = model::a_project_of(&[("api", &["dirty"])]);
+    let folder = purlis_core::worktree::list(&project.root, "alpha", "api")
+        .expect("listed")
+        .into_iter()
+        .find(|found| found.piece == "dirty")
+        .expect("the folder")
+        .path;
+    // The open sweep reads it with `a.md`; then `b.md` is written, which no reading holds yet.
+    std::fs::write(folder.join("a.md"), "one\n").unwrap();
+    let (clock, sent) = (model::a_clock(), Sent::default());
+    let open = Open(Arc::new(Mutex::new(OpenChats::nobody())));
+    let (planes, plane) = following(&project, &clock, &open, &sent);
+    after_the_run(&planes, &plane, &clock, 2);
+    std::fs::write(folder.join("b.md"), "two\n").unwrap();
+    let before = sent.of(&plane).len();
+    let app = model::an_app(planes);
+
+    let id = model::id_of("api", "dirty");
+    let (said, tally) =
+        purlis_core::forklock::counting::counted(|| model::why_kept(&app, &plane, &id));
+    assert_eq!(
+        said,
+        ["Has uncommitted changes (`a.md`). Commit or discard them."],
+        "the kept reading, at once"
+    );
+    assert_eq!(tally.started, 0, "no process: {:?}", tally.programs);
+
+    let held = app.state::<Planes>().held(&plane).expect("held");
+    assert_eq!(held.folders_read_again(), 1, "read again");
+    let planes = app.state::<Planes>();
+    after_the_run(&planes, &plane, &clock, 4);
+    let events = sent.of(&plane);
+    assert_eq!(events.len(), before + 1, "one event follows: {events:#?}");
+    let row = events[before]
+        .rows_upserted
+        .iter()
+        .find(|up| up.row.id == id)
+        .expect("the folder's row");
+    assert_eq!(
+        row.row
+            .reasons
+            .iter()
+            .map(purlis_core::reposmodel::Reason::sentence)
+            .collect::<Vec<_>>(),
+        ["Has uncommitted changes (`a.md`, `b.md`). Commit or discard them."],
+        "the fresh reading"
+    );
+    drop(project.dir);
+}
+
+/// Every `repos-model-changed` one window heard, as the window reads it.
+type Heard = Arc<Mutex<Vec<serde_json::Value>>>;
+
+/// An app on the mock runtime with windows `labels`, each keeping every `repos-model-changed`
+/// it hears, as the window reads it.
+fn windows_keeping(labels: &[&str]) -> (tauri::App<MockRuntime>, Vec<Heard>) {
+    let app = tauri::test::mock_builder()
+        .build(tauri_context!(test = true))
+        .expect("the app builds");
+    app.manage(Showing::default());
+    app.manage(Viewers::default());
+    let kept = labels
+        .iter()
+        .map(|label| {
+            let window =
+                tauri::WebviewWindowBuilder::new(&app, *label, tauri::WebviewUrl::default())
+                    .build()
+                    .expect("a window");
+            let kept = Arc::new(Mutex::new(Vec::new()));
+            let into = Arc::clone(&kept);
+            window.listen(REPOS_MODEL_CHANGED, move |event| {
+                let read = serde_json::from_str(event.payload()).expect("an event");
+                into.lock().unwrap().push(read);
+            });
+            kept
+        })
+        .collect();
+    (app, kept)
+}
+
+#[test]
+fn only_the_asking_window_gets_the_act_result() {
+    // F2.1, R-303: two windows hold the view; one asks an act. The model does not move, and
+    // still one event goes to each: the asking window's carries the act's result, the other's
+    // carries none.
+    use purlis_core::reposmodel::changed::{ActOutcome, ActResult, Applied};
+    let ours = plane("ours");
+    let tab = "tab-1";
+    let (app, kept) = windows_keeping(&[MAIN, tab]);
+    let showing = app.state::<Showing>();
+    showing.in_window(
+        MAIN,
+        Holding {
+            planes: vec![ours.clone()],
+            active: Some(0),
+        },
+    );
+    showing.tab_window_made(tab, &ours, 1);
+    for window in [MAIN, tab] {
+        app.state::<Viewers>().holds(window, &ours, || {});
+    }
+    let clock = model::a_clock();
+    let source = Source::of(a_model(3, None));
+    let emitter = an_emitter(
+        &ours,
+        &clock,
+        &source,
+        through_the_window(&app),
+        Carried::default(),
+    );
+    emitter.changed();
+    settled(&clock, &emitter);
+    let before: Vec<usize> = kept.iter().map(|k| k.lock().unwrap().len()).collect();
+    assert_eq!(before, [1, 1], "the first event, to both");
+
+    let result = ActResult {
+        id: "act-1".to_owned(),
+        outcome: ActOutcome::Applied(Applied {
+            removed: vec!["api · done".to_owned()],
+            ..Applied::default()
+        }),
+    };
+    emitter.acted(tab, result.clone());
+    settled(&clock, &emitter);
+
+    let acts = |at: usize| -> Vec<serde_json::Value> {
+        let heard = kept[at].lock().unwrap();
+        assert_eq!(
+            heard.len(),
+            2,
+            "one event more, unchanged model and all: {heard:#?}"
+        );
+        heard[1]["acts"].as_array().expect("acts").clone()
+    };
+    assert_eq!(acts(0), Vec::<serde_json::Value>::new(), "the other window");
+    assert_eq!(
+        acts(1),
+        [serde_json::to_value(&result).expect("a result")],
+        "the asking window"
+    );
+}
+
+/// What `f` logs, as the log's formatter writes it, on this thread.
+fn logged(f: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Kept {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let kept = Kept::default();
+    let writer = kept.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, f);
+    String::from_utf8(kept.0.lock().unwrap().clone()).expect("text")
+}
+
+fn an_act(id: &str) -> purlis_core::reposmodel::changed::ActResult {
+    use purlis_core::reposmodel::changed::{ActOutcome, ActResult, Applied};
+    ActResult {
+        id: id.to_owned(),
+        outcome: ActOutcome::Applied(Applied {
+            removed: vec!["api · secret-name".to_owned()],
+            ..Applied::default()
+        }),
+    }
+}
+
+#[test]
+fn an_act_result_no_window_holds_is_logged_by_its_id_alone() {
+    // R-303: the asking window let the view go; its result is logged by id, never its content.
+    let ours = plane("ours");
+    let (app, _kept) = windows_keeping(&[MAIN]);
+    app.state::<Showing>().in_window(
+        MAIN,
+        Holding {
+            planes: vec![ours.clone()],
+            active: Some(0),
+        },
+    );
+    let event = purlis_core::reposmodel::changed::unmoved(&a_model(1, None))
+        .numbered(ours.as_str().to_owned(), 1);
+    let said = logged(|| {
+        crate::windows::emit_repos_model_changed(
+            app.handle(),
+            &ours,
+            &event,
+            &[(MAIN.to_owned(), an_act("act-7"))],
+        );
+    });
+    assert!(said.contains("act-7"), "{said}");
+    assert!(!said.contains("secret-name"), "{said}");
+}
+
+#[test]
+fn an_act_result_told_as_the_emitter_stops_is_logged() {
+    // R-303: an act told just before the project is let go of has no event to go in.
+    let ours = plane("ours");
+    let (clock, sent) = (model::a_clock(), Sent::default());
+    let source = Source::of(a_model(1, None));
+    let emitter = an_emitter(&ours, &clock, &source, sent.sends(), Carried::default());
+    emitter.acted(MAIN, an_act("act-8"));
+    let said = logged(|| drop(emitter));
+    assert!(said.contains("act-8"), "{said}");
+    assert!(!said.contains("secret-name"), "{said}");
 }

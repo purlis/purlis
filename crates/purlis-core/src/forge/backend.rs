@@ -31,8 +31,8 @@ use serde_json::Value;
 use super::checks::{Annotation, Checks, FailedCheck};
 use super::cli::Cli;
 use super::pr::{
-    Asking, AutoMerge, Changes, Closed, Gate, HeadAt, Image, MergeAs, MergedAt, Opened, Pinned,
-    Polled, Pr, Ready, Request, Review, State,
+    Asking, AutoMerge, Changes, Closed, Gate, HeadAt, Image, Landing, MergeAs, MergedAt, Opened,
+    Pinned, Polled, Pr, Ready, Request, Review, State,
 };
 use super::transport::{Call, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind, Raised};
@@ -733,6 +733,23 @@ pub trait Requests {
     /// merges into, and the repo's own merge method for it ([`HeadAt`]). What a merge ask is
     /// keyed on ([`crate::mergehold::MergeKey`]). Strict.
     fn head(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<HeadAt, ForgeError>;
+
+    /// **Whether `pr` of the repo at `path` landed, or waits in its queue to, at exactly
+    /// `head_sha`** (#9038): the merge-hold watch's read of a request queued or merged another
+    /// way. A request at another head is [`Landing::Open`]. It only reads: it never merges or
+    /// queues anything. A forge purlis does not read it on says so. Strict.
+    fn landing_at(
+        &self,
+        _caller: &Caller,
+        path: &str,
+        pr: &Pr,
+        _head_sha: &str,
+    ) -> Result<Landing, ForgeError> {
+        Err(ForgeError::new(format!(
+            "purlis does not read whether request {} of {path} landed on this forge",
+            pr.number
+        )))
+    }
 
     /// **The reviews of `pr`** of the repo at `path`, oldest first (T1-41, R-122): what a merge
     /// ask's look is judged from ([`crate::mergehold::approves`]). A forge purlis does not read

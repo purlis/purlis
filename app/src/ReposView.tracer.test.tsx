@@ -7,7 +7,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { REPOS_MODEL_CHANGED, type ReposModel, type ReposModelChanged } from "./bindings";
+import {
+  REPOS_MODEL_CHANGED,
+  type Reason,
+  type ReasonKind,
+  type ReposModel,
+  type ReposModelChanged,
+} from "./bindings";
 import { ReposView } from "./ReposView";
 import { aFolder, aModel, aRepo, aWorkspace, anEvent } from "./ReposView.fixtures";
 import { EVERY_STATE } from "./reposModelStates.testkit";
@@ -110,18 +116,55 @@ describe("the tracer runs end to end (K1, design §13)", () => {
  * being read beside one read, with an event that upserts every row and names one gone.
  */
 function typed(): { model: ReposModel; event: ReposModelChanged } {
-  const rows = EVERY_STATE.map((state, n) =>
-    aFolder("api", `b${n}`, state, {
+  const rows = EVERY_STATE.map((state, n) => ({
+    ...aFolder("api", `b${n}`, state, {
       title: n === 0 ? "A title" : null,
       bytes: n === 1 ? 1 : null,
     }),
-  );
+    // A reason of every kind on each row (F2.1), one with its act: each row the app sends is
+    // read against the typed row it is least unlike, whatever its state.
+    reasons: EVERY_REASON,
+  }));
   const model = aModel([
     aWorkspace([aRepo("api", rows)], { kind: "reading", done: 4, of: 7 }),
     aWorkspace([aRepo("web", [])], undefined, "beta"),
   ]);
   return { model, event: anEvent(1, model, { upserted: rows, gone: [rows[0].id] }) };
 }
+
+/** Every kind of reason, the record making the compiler hold the list to `ReasonKind`. */
+const REASON_KINDS: Record<ReasonKind, true> = {
+  uncommitted: true,
+  ahead: true,
+  ahead_unasked: true,
+  closed_not_on_origin: true,
+  ignored: true,
+  own_state: true,
+  linked_into: true,
+  unread: true,
+  task_running: true,
+  open_request: true,
+  held: true,
+  held_not_known: true,
+  locked: true,
+  mount: true,
+  other_disk: true,
+  git_busy: true,
+  gone: true,
+  not_worked_in: true,
+  young: true,
+  restored: true,
+  proposed: true,
+  set_aside: true,
+  failed: true,
+};
+
+const EVERY_REASON: Reason[] = (Object.keys(REASON_KINDS) as ReasonKind[]).map((kind) => ({
+  kind,
+  in_window: "Said.",
+  next_step: kind === "failed" ? null : "Do this.",
+  act: kind === "failed" ? { kind: "try_again" } : null,
+}));
 
 /** Where each of `sent`'s fields is unlike the typed fixture's. */
 function unlikeTyped(sent: Sent): string[] {

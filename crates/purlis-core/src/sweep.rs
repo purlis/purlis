@@ -485,8 +485,19 @@ pub struct Cleared {}
 pub enum Kept {
     /// Its task, as said: it has not ended, or its record cannot be read.
     Task(String),
-    /// An open chat holds it or stands in it, as said.
+    /// An open chat holds it or stands in it, as said, naming no chat: a reading kept before
+    /// F2.1, and a chat's own prune, which it stands in.
     Held(String),
+    /// An open chat holds it or stands in it: `by` names it, as [`Removal::Held`] does, and
+    /// `why` says it as prune does (F2.1, R-297).
+    HeldBy { by: String, why: String },
+    /// Whether a chat holds it cannot be told, as said, and, where it is who is open that is
+    /// not known, why (H1.1, R-630): every folder is then kept.
+    HeldNotKnown {
+        why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<crate::dispatchplace::HostUnknown>,
+    },
     /// It is not finished.
     Not(NotFinished),
     /// These folders link into it, each as `<repo> · <piece>`.
@@ -504,7 +515,10 @@ impl Kept {
     /// The reason, as a clause, as prune says it: "its task 'Fix it' has not ended".
     pub fn why(&self) -> String {
         match self {
-            Self::Task(why) | Self::Held(why) => why.clone(),
+            Self::Task(why)
+            | Self::Held(why)
+            | Self::HeldBy { why, .. }
+            | Self::HeldNotKnown { why, .. } => why.clone(),
             Self::Not(not) => not.why(),
             Self::Linked(by) => NotFinished::LinkedInto(by.clone()).why(),
             Self::Locked(None) => "git's record of it is locked".to_owned(),
@@ -526,6 +540,13 @@ pub enum PruneKept {
     UnreadDispatchRecord(String),
     /// A chat holds it open ([`piececlaim::held_open`]), as said.
     HeldOpen(String),
+    /// A chat holds it, named (`finished::held`'s reading).
+    HeldBy { by: String, why: String },
+    /// Whether a chat holds it cannot be told, and why where it is the session host's.
+    HeldNotKnown {
+        why: String,
+        host: Option<crate::dispatchplace::HostUnknown>,
+    },
     /// The asking chat stands in it.
     StandsIn,
     /// It is not finished; [`NotFinished::LinkedInto`] among them.
@@ -567,6 +588,8 @@ impl From<PruneKept> for Kept {
                  there, move that file out of its folder"
             )),
             PruneKept::HeldOpen(why) => Self::Held(why),
+            PruneKept::HeldBy { by, why } => Self::HeldBy { by, why },
+            PruneKept::HeldNotKnown { why, host } => Self::HeldNotKnown { why, host },
             PruneKept::StandsIn => Self::Held("this chat stands in it".to_owned()),
             PruneKept::NotFinished(NotFinished::LinkedInto(by)) => Self::Linked(by),
             PruneKept::NotFinished(not) => Self::Not(not),
@@ -2200,6 +2223,9 @@ pub struct Limits {
     /// How many failed roll-forwards set an entry aside as `CouldNotFinish` (design §3.4, *A
     /// roll-forward that keeps failing*, R-119).
     pub set_aside_after: usize,
+    /// The most paths a kept reason names in the window; the rest are counted, "and N more"
+    /// (F2.1, R-297).
+    pub reason_names_at_most: usize,
     /// How many deleting children run at once (A4.1, R-142, design §3.5 *Deletion* 2).
     pub deleters: usize,
     /// How many run at once where the entries' disk is under [`Limits::floor`] (R-142).
@@ -2271,6 +2297,7 @@ impl Default for Limits {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            reason_names_at_most: 5,
             deleters: 1,
             deleters_at_floor: 2,
             deleter_lock_retry: Duration::from_secs(30),

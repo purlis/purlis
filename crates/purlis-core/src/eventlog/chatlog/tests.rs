@@ -1299,3 +1299,54 @@ fn an_opencode_chats_summary_cant_tell_its_mode() {
         "its latest start's"
     );
 }
+
+/// #9038: **a held merge the forge settled** reads back as written: `already_queued` or
+/// `already_merged`, by `forge`. And a word this reader does not know, as an older build meets
+/// these, skips that one line: its ask reads as not answered, and the rows around it stay.
+#[test]
+fn a_held_merge_the_forge_settled_reads_back_and_an_unknown_word_is_skipped() {
+    use crate::eventlog::stops::AskRaised;
+    use crate::forge::pr::Landing;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = Log::open(dir.path(), DEVICE).unwrap();
+    let mut write = |kind: &str, body: serde_json::Value| {
+        log.append(Some(ONE), Some(RUN_ONE), None, kind, body)
+            .unwrap();
+    };
+    let raised = serde_json::to_value(AskRaised {
+        ask: AskGroup::Hold,
+    })
+    .unwrap();
+    let queued = AskAnswered::settled_by_the_forge(Landing::Queued).unwrap();
+    let merged = AskAnswered::settled_by_the_forge(Landing::Merged).unwrap();
+    assert_eq!(AskAnswered::settled_by_the_forge(Landing::Open), None);
+    write(stops::ASK_RAISED, raised.clone());
+    write(stops::ASK_ANSWERED, serde_json::to_value(queued).unwrap());
+    write(stops::ASK_RAISED, raised.clone());
+    write(
+        stops::ASK_ANSWERED,
+        serde_json::json!({"ask": "hold", "answer": "a_word_from_later", "by": "forge"}),
+    );
+    write(stops::ASK_RAISED, raised);
+    write(stops::ASK_ANSWERED, serde_json::to_value(merged).unwrap());
+
+    let events = super::super::read(dir.path()).unwrap();
+    let read: Vec<Option<AskAnswered>> = rows(&events, ONE)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::AskRaised { .. } => Some(None),
+            Row::AskAnswered { answered, .. } => Some(Some(answered)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [None, Some(queued), None, None, Some(merged)],
+        "raised, settled queued; raised, skipped; raised, settled merged"
+    );
+    assert_eq!(
+        serde_json::to_value(queued).unwrap(),
+        serde_json::json!({"ask": "hold", "answer": "already_queued", "by": "forge"})
+    );
+}

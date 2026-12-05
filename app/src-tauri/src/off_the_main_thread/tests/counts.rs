@@ -271,6 +271,16 @@ const MEASURED: &[(&str, Ask)] = &[
             plane,
         ))
     }),
+    // Why a folder was kept (F2.1), of a row of the model of nothing heard: no row, so nothing
+    // is read again. A row's, with a sweeper, is [`the_repos_reads_start_no_process`]'s.
+    ("folder_why_kept", |app, plane| {
+        counted(crate::reposmodel::folder_why_kept(
+            app.state(),
+            plane.clone(),
+            "alpha".to_owned(),
+            "no-such-row".to_owned(),
+        ))
+    }),
     // The window's focus, told to the merge watches (C2): it reads nothing of the project.
     ("merge_watch_focus", |app, _| {
         counted(crate::mergewatch::merge_watch_focus(
@@ -773,9 +783,13 @@ fn the_repos_reads_start_no_process() {
     gate.until_held();
 
     let (before, cold) = counting::counted(|| model::asked(&app, &plane));
+    let id = model::id_of("web", "dirty");
+    let (_, why_cold) = counting::counted(|| model::why_kept(&app, &plane, &id));
     gate.release();
     clock.until_waiting(1);
     let (after, warm) = counting::counted(|| model::asked(&app, &plane));
+    let (said, why_warm) = counting::counted(|| model::why_kept(&app, &plane, &id));
+    assert!(!said.is_empty(), "warm, it names why: {after:#?}");
 
     assert!(
         matches!(before.workspaces[0].read, ReadState::Reading { .. }),
@@ -793,7 +807,16 @@ fn the_repos_reads_start_no_process() {
             tally.programs
         );
     }
+    for (when, tally) in [("cold", &why_cold), ("warm", &why_warm)] {
+        assert_eq!(
+            (tally.started, tally.doors),
+            (0, 1),
+            "folder_why_kept {when}: {:?}",
+            tally.programs
+        );
+    }
     assert_eq!(answer_class("repos_model"), Class::Model);
+    assert_eq!(answer_class("folder_why_kept"), Class::Model);
     drop(project.dir);
 }
 
