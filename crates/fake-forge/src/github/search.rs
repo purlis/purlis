@@ -5,8 +5,9 @@
 //! matcher REST's `search/issues` and GraphQL's `search(type: ISSUE)` (A2b) both read a `q` with.
 //!
 //! It models `repo:`, `is:issue`, `is:pr` (`is:pull-request`), `is:open`, `is:closed`, `state:`,
-//! `label:` (a comma is either label, two qualifiers are both) and `author:` (`@me` too), each
-//! qualifier joined by AND, and a quoted value (`label:"good first issue"`). Anything else (a free
+//! `label:` (a comma is either label, two qualifiers are both), `author:` (`@me` too) and
+//! `review-requested:` (`@me` too; the fake never records a review request, so it matches
+//! nothing), each qualifier joined by AND, and a quoted value (`label:"good first issue"`). Anything else (a free
 //! word, `in:`, a negated `-qualifier`, `is:merged`, a query naming no `repo:`) is a term it does
 //! not model, which the caller answers with the unknown-path rule, never with a list GitHub would
 //! not send.
@@ -25,6 +26,8 @@ pub(crate) struct Search {
     states: Vec<State>,
     /// Each entry is one `label:` qualifier: an item holds at least one of its names.
     labels: Vec<Vec<String>>,
+    /// A `review-requested:` qualifier: no item has a review requested of anyone in the fake.
+    review_requested: bool,
 }
 
 /// Why a query is not searched.
@@ -73,6 +76,10 @@ impl Search {
                 ("author", v) => {
                     unsearchable |= !(v == "@me" || v.eq_ignore_ascii_case(LOGIN));
                 }
+                ("review-requested", v) => {
+                    search.review_requested = true;
+                    unsearchable |= !(v == "@me" || v.eq_ignore_ascii_case(LOGIN));
+                }
                 _ => unmodelled.push(term.clone()),
             }
         }
@@ -90,7 +97,8 @@ impl Search {
 
     /// Whether `item` matches every qualifier.
     pub(crate) fn matches(&self, item: &Item) -> bool {
-        self.pulls.iter().all(|p| item.pull.is_some() == *p)
+        !self.review_requested
+            && self.pulls.iter().all(|p| item.pull.is_some() == *p)
             && self.states.iter().all(|s| item.state == *s)
             && self.labels.iter().all(|any| {
                 any.iter()
@@ -160,6 +168,18 @@ mod tests {
                 ..Search::default()
             }),
             "a repo's name is read case aside, as GitHub reads it"
+        );
+    }
+
+    #[test]
+    fn a_review_requested_of_the_one_user_matches_nothing_and_of_another_is_unsearchable() {
+        // What `gh pr status` asks (#9041).
+        let search = Search::parse("repo:acme/app state:open review-requested:@me").unwrap();
+        assert!(search.review_requested);
+        assert!(Search::parse("repo:acme/app review-requested:octocat").is_ok());
+        assert_eq!(
+            Search::parse("repo:acme/app review-requested:someone"),
+            Err(Refusal::Unsearchable)
         );
     }
 }
