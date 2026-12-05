@@ -16,7 +16,9 @@
 //! - **confirmed by the listener test**: `glab mr view` and `glab ci get -b main`, the real glab
 //!   through a bound listener in CI's `listener` jobs
 //!   (`glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row`), which fails on any
-//!   unknown row. This file stays the sandbox-local copy of those two sequences.
+//!   unknown row. This file stays the sandbox-local copy of those two sequences. `glab mr create`
+//!   and `glab mr update` are sent the same way by
+//!   `glab_creates_and_updates_a_merge_request_on_its_own_project` (#8450).
 //!
 //! `glab ci view` needs a terminal (`Ci view requires an interactive terminal (TTY)`), so it
 //! cannot run under any test harness; `glab ci get -b <branch>` reads the same pipeline without
@@ -24,7 +26,7 @@
 
 use serde_json::Value;
 
-use super::tests::Fx;
+use super::tests::{API, Fx};
 
 /// One request of a sequence: its method, its path below the project, and where it comes from.
 type Step = (&'static str, String, &'static str);
@@ -120,4 +122,85 @@ fn glab_mr_list_and_ci_list_as_glab_sends_them_complete_with_no_unknown_row() {
             ),
         ],
     );
+}
+
+/// One request of a sequence that carries a body: its method, its path below the project, its
+/// JSON body (`null` for none), and where it comes from.
+type BodyStep = (&'static str, String, Value, &'static str);
+
+/// [`replay`] for steps that carry a body, each answered with a `2xx` and no unknown row.
+fn replay_with_bodies(fx: &Fx, steps: &[BodyStep]) {
+    for (method, path, body, source) in steps {
+        // The project itself is `projects/group%2Fproj`, with no `/` before its query.
+        let answer = match path.strip_prefix('?') {
+            Some(query) => fx.send(
+                method,
+                &format!("{}?{query}", API.trim_end_matches('/')),
+                body,
+            ),
+            None => fx.call(method, path, body),
+        };
+        assert!(
+            (200..300).contains(&answer.status),
+            "{method} {path} ({source}) answered {}: {}",
+            answer.status,
+            answer.body
+        );
+    }
+    fx.no_unknown();
+}
+
+/// **`glab mr create` and `glab mr update` on the chat's own project** (#8450): `mr create -s fix
+/// -b main -t … -d … --yes` and `mr update 1 -t … -d … --yes`, each replayed with no unknown row.
+/// The listener test (`glab_creates_and_updates_a_merge_request_on_its_own_project`) sends them
+/// from the real glab.
+#[test]
+fn glab_mr_create_and_mr_update_complete_against_gitlab_mode_with_no_unknown_row() {
+    let fx = Fx::new();
+    fx.branch("fix", "a.txt", "a\n");
+
+    replay_with_bodies(
+        &fx,
+        &[
+            (
+                "GET",
+                "?license=true&with_custom_attributes=true".to_owned(),
+                Value::Null,
+                "observed",
+            ),
+            (
+                "GET",
+                "merge_requests?source_branch=fix&state=opened&target_branch=main".to_owned(),
+                Value::Null,
+                "read",
+            ),
+            (
+                "POST",
+                "merge_requests".to_owned(),
+                serde_json::json!({
+                    "title": "Fix it",
+                    "description": "Why it is fixed",
+                    "source_branch": "fix",
+                    "target_branch": "main",
+                    "target_project_id": 42,
+                }),
+                "read",
+            ),
+            (
+                "GET",
+                "merge_requests/1".to_owned(),
+                Value::Null,
+                "observed",
+            ),
+            (
+                "PUT",
+                "merge_requests/1".to_owned(),
+                serde_json::json!({"title": "Fix it well", "description": "Why, at length"}),
+                "read",
+            ),
+        ],
+    );
+    let mr = fx.get("merge_requests/1");
+    assert_eq!(mr.body["title"], "Fix it well", "{}", mr.body);
+    assert_eq!(mr.body["description"], "Why, at length", "{}", mr.body);
 }

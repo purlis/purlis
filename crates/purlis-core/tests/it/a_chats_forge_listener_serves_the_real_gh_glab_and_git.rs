@@ -320,11 +320,20 @@ impl Setup {
     }
 
     fn glab(&self, args: &[&str]) -> (bool, String) {
+        self.glab_in(None, args)
+    }
+
+    /// `glab` run in `cwd` (the test's own folder when `None`). `glab mr create` reads the head
+    /// project from the folder's git remotes, so it needs one that points at the GitLab host.
+    fn glab_in(&self, cwd: Option<&Path>, args: &[&str]) -> (bool, String) {
         let home = self.dir.path().join("glab-home");
         std::fs::create_dir_all(&home).unwrap();
         let proxy = format!("http://127.0.0.1:{}", self.port());
         let mut command = Command::new("glab");
         clean(&mut command, &home);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
         command
             .args(args)
             .env("GLAB_CONFIG_DIR", home.join("glab"))
@@ -333,7 +342,7 @@ impl Setup {
             .env("HTTPS_PROXY", &proxy)
             .env("https_proxy", &proxy)
             .env("GLAB_CA_CERT", &self.ca_file)
-            .env("NO_PROMPT", "1")
+            .env("GLAB_NO_PROMPT", "1")
             .env("GLAB_CHECK_UPDATE", "false")
             .env("GLAB_SEND_TELEMETRY", "false")
             .env("DO_NOT_TRACK", "1");
@@ -626,6 +635,141 @@ fn glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row() {
 
     s.assert_clean();
     assert!(s.forge_saw_the_real_token());
+}
+
+/// **The real `glab mr create` and `glab mr update` on the chat's own project** (#8450): a chat
+/// opens a merge request from its branch, then edits its title and description, through the
+/// route, with nothing refused and no unknown row. One from the default branch, and one on another
+/// project, are refused and never reach the forge. `crates/fake-forge/src/gitlab/glab_tests.rs`
+/// replays the same sequence without a listener.
+#[test]
+fn glab_creates_and_updates_a_merge_request_on_its_own_project() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
+    if !tool("glab") {
+        return;
+    }
+    let s = setup();
+    git_ok(s.forge.bare(), &["branch", "fix", "main"]);
+    // The chat's checkout of the project: `glab mr create` takes the head project from its remote.
+    let project = s.dir.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    git_ok(&project, &["init", "-q", "-b", "fix"]);
+    git_ok(&project, &["commit", "-q", "--allow-empty", "-m", "fix"]);
+    git_ok(
+        &project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://gitlab.com/group/proj.git",
+        ],
+    );
+    let project = Some(project.as_path());
+
+    let (ok, text) = s.glab_in(
+        project,
+        &[
+            "mr",
+            "create",
+            "-s",
+            "fix",
+            "-b",
+            "main",
+            "-t",
+            "Fix it",
+            "-d",
+            "Why it is fixed",
+            "--yes",
+            "-R",
+            "group/proj",
+        ],
+    );
+    assert!(ok, "glab mr create: {text}");
+    let (ok, text) = s.glab_in(
+        project,
+        &[
+            "mr",
+            "update",
+            "1",
+            "-t",
+            "Fix it well",
+            "-d",
+            "Why, at length",
+            "--yes",
+            "-R",
+            "group/proj",
+        ],
+    );
+    assert!(ok, "glab mr update: {text}");
+    s.assert_clean();
+    assert!(s.forge_saw_the_real_token());
+
+    // What the forge holds now is what glab asked for, read on the fake's own side.
+    let mut read = s
+        .forge
+        .send(UpstreamRequest {
+            method: "GET".into(),
+            url: "https://gitlab.com/api/v4/projects/group%2Fproj/merge_requests/1".into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        })
+        .expect("the fake forge answers");
+    let mr: serde_json::Value = serde_json::from_reader(&mut read.body).expect("JSON");
+    assert_eq!(mr["title"], "Fix it well", "{mr}");
+    assert_eq!(mr["description"], "Why, at length", "{mr}");
+    assert_eq!(mr["source_branch"], "fix", "{mr}");
+    assert_eq!(mr["target_branch"], "main", "{mr}");
+
+    for (what, args, needle) in [
+        (
+            "a merge request from the default branch",
+            vec![
+                "mr",
+                "create",
+                "-s",
+                "main",
+                "-b",
+                "fix",
+                "-t",
+                "Back",
+                "-d",
+                "x",
+                "--yes",
+                "-R",
+                "group/proj",
+            ],
+            "\"source_branch\":\"main\"",
+        ),
+        (
+            "a merge request on another project",
+            vec![
+                "mr",
+                "create",
+                "-s",
+                "fix",
+                "-b",
+                "main",
+                "-t",
+                "Theirs",
+                "-d",
+                "x",
+                "--yes",
+                "-R",
+                "other/proj",
+            ],
+            "other%2fproj",
+        ),
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.glab_in(project, &args);
+        assert!(!ok, "glab, {what}, succeeded: {text}");
+        assert!(
+            s.refusals() > before,
+            "glab, {what}, was not refused: {text}"
+        );
+        assert!(!s.forge_was_sent(needle), "glab, {what}, reached the forge");
+    }
 }
 
 #[test]

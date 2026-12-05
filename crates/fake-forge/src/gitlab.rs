@@ -327,7 +327,7 @@ impl FakeForge {
         let n = |s: &str| s.parse::<u64>().ok();
         let decode = crate::github::decode;
         let reply = match (method, segments.as_slice()) {
-            ("GET", []) => self.project(),
+            ("GET", []) => self.project(&req),
             ("POST", ["merge_requests"]) => self.mr_create(&req),
             ("GET", ["merge_requests"]) => self.mr_list(&req),
             ("GET", ["merge_requests", iid]) => self.mr_get(n(iid)?, &req),
@@ -456,37 +456,44 @@ impl FakeForge {
         self.model().gitlab.access_level = level;
     }
 
-    fn project(&self) -> Reply {
+    /// `GET projects/{id}`. `license=true` adds the project's licence, which the fake's has none
+    /// of, as GitLab writes that; `with_custom_attributes` adds them only for an administrator,
+    /// which the fake's user is not, so it changes nothing (`glab mr create` sends both, #8450).
+    fn project(&self, req: &Req) -> Reply {
+        let license = req.params.bool("license") == Some(true);
+        req.params.bool("with_custom_attributes");
         let level = self.model().gitlab.access_level;
-        answer(
-            200,
-            &json!({
-                "id": PROJECT_ID,
-                "name": "proj",
-                "path": "proj",
-                "name_with_namespace": "group / proj",
-                "path_with_namespace": PATH,
-                "description": Value::Null,
-                "default_branch": "main",
-                "visibility": "private",
-                "web_url": WEB,
-                "http_url_to_repo": format!("{WEB}.git"),
-                "ssh_url_to_repo": "git@gitlab.com:group/proj.git",
-                "namespace": {"id": 7, "name": "group", "path": "group", "kind": "group", "full_path": "group", "web_url": "https://gitlab.com/groups/group"},
-                "created_at": stamp(Duration::ZERO),
-                "last_activity_at": stamp(self.clock.now()),
-                "archived": false,
-                "empty_repo": false,
-                "issues_enabled": true,
-                "merge_requests_enabled": true,
-                "jobs_enabled": true,
-                "merge_method": "merge",
-                "squash_option": "default_off",
-                "only_allow_merge_if_pipeline_succeeds": false,
-                "remove_source_branch_after_merge": false,
-                "permissions": {"project_access": {"access_level": level, "notification_level": 3}, "group_access": Value::Null},
-            }),
-        )
+        let mut project = json!({
+            "id": PROJECT_ID,
+            "name": "proj",
+            "path": "proj",
+            "name_with_namespace": "group / proj",
+            "path_with_namespace": PATH,
+            "description": Value::Null,
+            "default_branch": "main",
+            "visibility": "private",
+            "web_url": WEB,
+            "http_url_to_repo": format!("{WEB}.git"),
+            "ssh_url_to_repo": "git@gitlab.com:group/proj.git",
+            "namespace": {"id": 7, "name": "group", "path": "group", "kind": "group", "full_path": "group", "web_url": "https://gitlab.com/groups/group"},
+            "created_at": stamp(Duration::ZERO),
+            "last_activity_at": stamp(self.clock.now()),
+            "archived": false,
+            "empty_repo": false,
+            "issues_enabled": true,
+            "merge_requests_enabled": true,
+            "jobs_enabled": true,
+            "merge_method": "merge",
+            "squash_option": "default_off",
+            "only_allow_merge_if_pipeline_succeeds": false,
+            "remove_source_branch_after_merge": false,
+            "permissions": {"project_access": {"access_level": level, "notification_level": 3}, "group_access": Value::Null},
+        });
+        if license {
+            project["license_url"] = Value::Null;
+            project["license"] = Value::Null;
+        }
+        answer(200, &project)
     }
 
     // --- merge requests ------------------------------------------------------------------------
