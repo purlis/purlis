@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796457329425,
+  "lastUpdate": 1796460092224,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -10506,6 +10506,126 @@ window.BENCHMARK_DATA = {
             "value": 129,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 125, 140, 121, 131, 115, 123, 145, 135, 129 ms; worst 145 ms; commit a2f1655f50ff83356aab040368bcf36d7da7f1c5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf",
+          "message": "Repos view #8855: GitHub's open requests read their mergeability within the merge watch's budget, and checks come from the recorded CI (#8988)\n\n* Repos view #8855: red tests for GitHub's open requests' mergeability and checks, with stub seams\n\nTests first: the RequestCache names and updates its open answers; GitHub's\nopen_mergeability reads every open request in one GraphQL read; an open\nrequest's checks are the CI recorded for it (D28.35); the merge watch's round\nreads mergeability once, counted, and a missing or failed answer is Unknown.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855: GitHub's open requests read their mergeability, and checks come from the recorded CI\n\n- GitHub's open_mergeability: one GraphQL read (OpenMergeability, checked\n  against schema.graphql) for the hundred most lately updated open pull\n  requests; MERGEABLE is Clean, CONFLICTING Conflicts, anything else Unknown.\n  GitLab's list already says it (D28.32), so it is never asked.\n- The merge watch's round (MergesSeen::merging) reads it at most once per\n  repo read, only where it could tell something new: a changed list, or an\n  open request kept that is not known to merge cleanly. Background caller.\n  A request the answer does not name, and every one after a failed read,\n  is Unknown, never Clean.\n- RequestCache::opens and ::merging keep the word with each open answer,\n  leaving when it was read alone.\n- needs_you takes an open request's checks from the folder's recorded CI\n  where the request carries none and the record names that same request\n  (D28.35), so MergeWaiting and Land the change wake.\n- A forge contract case for open_mergeability on both forges.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855: the contract recordings for open_mergeability and the changelog fragment\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855, review of #8988: checks bound to the folder's tip, mergeability reads paced and backed off\n\nMUST 1: gl-refresh records the commit its CI word is about (Requests::ci_at; the entry's\noptional \"sha\", docs/plane-format.md first). The recorded CI stands for an open request's\nchecks only where that commit is the folder's tip, read from git's files alone\n(glrefresh::tip_of), and the request's head (OpenMergeability's headRefOid) where named.\n\nMUST 2: OPEN_MERGEABILITY_LISTED names the cap, sent as $first; an unlisted request is\nUnknown but not unsettled; Conflict/Unknown is re-read on Limits::mergeability_retry\ndoubling to mergeability_retry_cap; the merge watch paces each possible read as its own.\nAn hour at a Work view with 30 repos of 150 open requests stays within PACED.\n\nSHOULD/NIT: seam rows in crates/purlis-core/docs/forges.md, a failed read logged once per\nchange of state, the proxy decides both queries as a chat's own read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855: the network log counts GitLab's ci_at call\n\nGitLab's ci_at recording is one more REST call; GitHub's is GraphQL.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855, delta review of #8988: a branch's tip is read where git reads it\n\ntip_of(tree, branch) resolves refs/heads/<branch> as a loose file in the common git\ndirectory, then its packed-refs, and nowhere else: never a linked worktree's own\ndirectory, which holds no branch git reads, and never HEAD, so the tip is the listed\nbranch's, the one the row and its Merge name. Each file is read with a bounded read that\nopens without waiting and refuses one that is not a plain file (a FIFO). The needs reader\npasses the folder's listed branch.\n\nTests: a branch planted in the worktree's own directory is not read; HEAD naming a ref\noutside refs/heads does not move the tip; a FIFO is no ref; and the recorded CI with the\nfolder at one commit and the forge's head at another gives no checks.\n\nThe rollup query moves to queries/ci_rollup.graphql, byte for byte, so the proxy test\nreads the text gl-refresh sends.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855, delta review 2 of #8988: a branch's tip from its clone, or none\n\ntip_of(clone, branch) reads refs/heads/<branch> in the clone's own .git directory, the\nclone the folder's listing came from, and never follows a folder's .git file or a\ncommondir. It falls back to packed-refs only where the loose ref is not there or is a\ndirectory, as git does. A file that is there but declined (too large, not text, a\nsymlink, a FIFO or another file that is not plain) gives no tip, as does a branch that\npacked-refs names twice. Reads open with O_NOFOLLOW, O_NONBLOCK and O_NOCTTY, and a\nbranch name holding a backslash names none.\n\nThe needs reader finds each repo's clone once from the plane, by files alone.\n\nTests: an oversized or non-UTF-8 loose ref, a symlinked loose ref and a FIFO loose ref,\neach with an older packed entry, give no tip; a branch packed twice gives none; a\ndirectory where the loose ref would be reads the packed entry; and a folder whose .git\nnames a fake git directory still gets the clone's tip.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T07:50:45Z",
+          "tree_id": "6cea5056143e21ca76bdc015aa87466635ce6c3b",
+          "url": "https://github.com/purlis/purlis/commit/e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf"
+        },
+        "date": 1796460081834,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 42, 37, 38, 43, 42, 42, 39, 42 ms; worst 47 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 45, 43, 58, 42, 43, 43, 45, 45, 44 ms; worst 58 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 56, 50, 50, 51, 51, 52, 51, 51, 50 ms; worst 56 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 48, 51, 45, 51, 48, 51, 47, 52, 45 ms; worst 52 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 41, 41, 37, 45, 52, 41, 38, 45, 37 ms; worst 52 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 315, 302, 306, 319, 304, 309, 313, 303, 336, 320 ms; worst 336 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 42, 37, 41, 49, 41, 65, 42, 45, 48 ms; worst 65 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 138,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 128, 138, 142, 145, 127, 143, 138, 132, 146 ms; worst 146 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 42, 39, 38, 36, 38, 40, 41, 36 ms; worst 44 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 38, 35, 36, 37, 40, 39, 37, 39 ms; worst 41 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 39, 44, 40, 43, 40, 43, 41, 44 ms; worst 44 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 38, 41, 43, 42, 40, 44, 44, 41 ms; worst 44 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 37, 41, 51, 45, 39, 49, 39, 49, 36 ms; worst 51 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 261.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 260, 265, 277, 256, 263, 263, 253, 250, 254 ms; worst 277 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 53, 42, 42, 49, 48, 52, 48, 43, 46 ms; worst 53 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 140, 151, 127, 129, 123, 122, 129, 128, 140, 147 ms; worst 151 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
