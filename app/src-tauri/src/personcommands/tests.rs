@@ -14,8 +14,9 @@ mod scan;
 
 use scan::{Sought, named_in};
 
-/// The person's commands (B-4), as the ledger names them.
-const THE_FIFTEEN: [&str; 15] = [
+/// The person's commands (B-4), as the ledger names them: its fifteen, and M2b's four carriers
+/// (#8168), which the ledger is to add (the pull request's plane rows).
+const THE_PERSON_S_COMMANDS: [&str; 19] = [
     "folder_restore",
     "folders_restore",
     "folder_recut",
@@ -31,6 +32,10 @@ const THE_FIFTEEN: [&str; 15] = [
     "folder_reveal",
     "set_aside_delete_question",
     "branch_delete_question",
+    "repo_folder_push",
+    "repo_clone_pull",
+    "repo_folder_wire_again",
+    "repo_branch_merge_when_checks_pass",
 ];
 
 /// **The trash's readers** (B-7; design §3.5, §7.3): A3b.1's kept-manifest reader (and
@@ -223,13 +228,13 @@ fn outside_may_call(file: &str, source: &str, sought: &[Sought]) -> Vec<String> 
 }
 
 #[test]
-fn no_chat_reaches_the_person_s_commands_the_list_holds_the_fifteen() {
-    // R-522: the list built from the registry's flag is exactly the fifteen.
+fn no_chat_reaches_the_person_s_commands_the_list_holds_the_ledger_s() {
+    // R-522: the list built from the registry's flag is exactly the ledger's.
     let mut list = person_only();
     list.sort_unstable();
-    let mut fifteen = THE_FIFTEEN.to_vec();
-    fifteen.sort_unstable();
-    assert_eq!(list, fifteen);
+    let mut ledger = THE_PERSON_S_COMMANDS.to_vec();
+    ledger.sort_unstable();
+    assert_eq!(list, ledger);
 }
 
 #[test]
@@ -252,7 +257,7 @@ fn no_chat_reaches_the_person_s_commands_every_act_is_the_person_s() {
 fn no_chat_reaches_the_person_s_commands_every_repos_command_the_window_invokes_is_registered() {
     // A Repos view command the window can invoke, from whichever module, is in the registry
     // with its flag: one is told by its name, as design §7.3 names them.
-    const REPOS_NAMES: [&str; 9] = [
+    const REPOS_NAMES: [&str; 13] = [
         "folder_",
         "folders_",
         "branch_delete",
@@ -262,6 +267,11 @@ fn no_chat_reaches_the_person_s_commands_every_repos_command_the_window_invokes_
         "merge_watch_",
         "removed_earlier",
         "proposal_",
+        // M2b's carriers (#8168).
+        "repo_folder_",
+        "repo_clone_",
+        "repo_branch_",
+        "repo_check_",
     ];
     // Commands of other views whose names start the same way.
     const NOT_THE_REPOS_VIEW: [&str; 2] = [
