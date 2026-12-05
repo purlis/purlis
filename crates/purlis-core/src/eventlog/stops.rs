@@ -407,8 +407,8 @@ impl AskAnswered {
 
 impl AskAnswered {
     /// **A merge ask the forge settled** (#9038): its request was already queued or merged at
-    /// the head it asked about, or closed without merging (#8659), as `landing` says. `None` for
-    /// an open one.
+    /// the head and into the base it asked about (#9056), or closed without merging (#8659), as
+    /// `landing` says. `None` for an open one.
     pub fn settled_by_the_forge(landing: crate::forge::pr::Landing) -> Option<Self> {
         let answer = match landing {
             crate::forge::pr::Landing::Open => return None,
