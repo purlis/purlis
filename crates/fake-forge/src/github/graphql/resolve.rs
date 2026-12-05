@@ -1053,7 +1053,7 @@ fn pull(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
         return Ok(out);
     }
     match name {
-        "headRepository" | "baseRepository" => Ok(Out::Obj(Obj::Repo)),
+        "headRepository" | "baseRepository" | "repository" => Ok(Out::Obj(Obj::Repo)),
         "headRepositoryOwner" => Ok(Out::Obj(Obj::Org)),
         "isCrossRepository" | "maintainerCanModify" => Ok(Out::leaf(false)),
         "merged" => Ok(Out::leaf(full(cx, n)["merged"].clone())),
