@@ -2335,6 +2335,12 @@ impl SessionHost for RoutedSessions {
         self.host_of(id)?.runner_files_of(id)
     }
 
+    /// Asked of the host of the runner it runs on, where there is one already: the one it was
+    /// found on, a draining runner among them, never the pool's runner now.
+    fn runner_reached_by(&self, id: u32) -> Option<String> {
+        self.host_of(id)?.runner_reached_by(id)
+    }
+
     /// Asked of the host of the pool it runs on, where there is one already: never made for it.
     fn clones_come_back(&self, id: u32) -> bool {
         self.host_of(id)
