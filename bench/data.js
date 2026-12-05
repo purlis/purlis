@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796497528402,
+  "lastUpdate": 1796498012521,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70140,6 +70140,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6611905,
             "unit": "ms",
             "extra": "median of 5 runs: 101.236, 101.659, 101.661, 101.705, 102.031 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "142e7e232973d28bed4af796cc7c1b85bff4f2c4",
+          "message": "Repos view #8804: the narrowed head shows the folder's name as core makes it, so a long branch is cut at a word (takes over #8930) (#9092)\n\n* Repos view #8804: one name rule in core, carried as Piece.name; tests for the head's long hyphenated branch (red)\n\nfolder_name is the rule RowWords.name is made by, and worktree_list's Piece\ncarries it (D28.37). The story TheHyphenatedBranchInTheHead is red until the\nhead reads Piece.name.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: the long branch's name, as core's snapshot writes it\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: the narrowed head is named by Piece.name, as core names the folder's row\n\ncockpitOf drops the branch fallback: the head reads the name core made\n(D28.37), so a long hyphenated branch is cut at a word.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: an empty branch is no branch, so the folder's own name says it (D28.30)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: CI scope knows core's test reads aLongBranchNamed.json\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: a branch or folder name that draws as nothing never names a folder empty; one title source (review of #8930)\n\nfolder_name falls through the branch's words, the folder's own name's words,\nthen 'Unnamed folder' (D28.30). The Repos row and the Explorer's listing take\ntheir title from one place, so the head and the row cannot drift.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: TheHyphenatedBranchInTheHead's baselines, as #8930's stories run drew them\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: the Explorer scenario finds the narrowed head and its tree by core's name for fix-login\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T18:24:33Z",
+          "tree_id": "cd7524d1096bc5ec701e299a969545bb1aa5fb1b",
+          "url": "https://github.com/purlis/purlis/commit/142e7e232973d28bed4af796cc7c1b85bff4f2c4"
+        },
+        "date": 1796498003026,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3582375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.335, 0.350, 0.358, 0.367, 0.368 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.337205500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.282, 16.329, 16.337, 16.372, 16.385 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.59087,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.361, 101.409, 101.591, 101.691, 102.506 ms"
           }
         ]
       }
