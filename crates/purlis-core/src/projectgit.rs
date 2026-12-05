@@ -119,7 +119,13 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(Str
     // expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs(cmd);
     if let Some(segments) = shellseg::joined_argv(&runs) {
-        return locking(&segments, cwd, &project_git);
+        // A body line a shell may run in place whose program the shell fills in may run git:
+        // it is read as git, as the floor reads it as each program it could be.
+        return locking(&segments, cwd, &project_git).or_else(|| {
+            crate::heredoc::in_place_programs_filled_in_read_as(cmd, "git")
+                .iter()
+                .find_map(|segments| locking(segments, cwd, &project_git))
+        });
     }
     // A body line read as a command only as bash 3.2's hedge may be prose with a quote left
     // open: the line is read without those, and those as the shell that runs them may
@@ -463,7 +469,8 @@ mod tests {
         }
     }
 
-    /// A body line read as a command only for bash 3.2, which does not lex on its own, is read from where bash 3.2 begins it.
+    /// A body line read as a command only for bash 3.2, which does not lex on its own, is read from
+    /// where bash 3.2 begins it.
     #[test]
     fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
         let p = Project::new();
@@ -474,7 +481,8 @@ mod tests {
         );
     }
 
-    /// A body line read as a command only for bash 3.2 that ends in a backslash is read with the line it continues onto.
+    /// A body line read as a command only for bash 3.2 that ends in a backslash is read with the
+    /// line it continues onto.
     #[test]
     fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
         let p = Project::new();
@@ -485,7 +493,8 @@ mod tests {
         );
     }
 
-    /// A body line read as a command only for bash 3.2 is read from inside the double quote around the substitution, which bash 3.2 still holds there.
+    /// A body line read as a command only for bash 3.2 is read from inside the double quote around
+    /// the substitution, which bash 3.2 still holds there.
     #[test]
     fn a_body_line_is_read_from_inside_the_quote_bash_3_2_still_holds() {
         let p = Project::new();
@@ -496,7 +505,8 @@ mod tests {
         );
     }
 
-    /// A body line read as a command only for bash 3.2 whose program is a variable is not let through.
+    /// A body line read as a command only for bash 3.2 whose program is a variable is not let
+    /// through.
     #[test]
     fn a_body_line_whose_program_is_a_variable_is_not_let_through() {
         let p = Project::new();

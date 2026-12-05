@@ -1533,6 +1533,9 @@ fn everyday_messages_with_apostrophes_quotes_and_parentheses_are_read() {
         assert_eq!(sub, "commit", "{cmd:?}");
         assert!(!why.contains("cannot read this command"), "{why}");
         assert_eq!(l.ask(cmd, &l.clone), None, "{cmd}");
+        if !cmd.starts_with("MSG=") {
+            assert_eq!(l.unplaced(cmd, &l.folder), None, "{cmd}");
+        }
     }
     // A body only another language runs is no shell's: the sandboxed chat's guard lets it
     // through, as it did before it read lines it cannot split.

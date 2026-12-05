@@ -2925,7 +2925,7 @@ pub enum Bodies {
     InPlace,
     /// Every line of the command but the body lines only a program of another language runs
     /// ([`LayoutLine::foreign`]): each body line, and each other line that may name git or
-    /// holds a `$`.
+    /// holds a `$`, with the lines it continues onto.
     EveryLine,
 }
 
@@ -2983,7 +2983,8 @@ fn quote_left_open(text: &str) -> Option<char> {
 /// it but the body lines only a program of another language runs ([`Bodies::EveryLine`]): where
 /// a line does not lex, where its bodies begin and end is not read reliably off it either.
 ///
-/// - A line that ends in a backslash is one with the next, as the shell splices them.
+/// - A line that ends in a backslash is one with the next, as the shell splices them, before
+///   any line is chosen: the joined line is read where any part of it is one this reading reads.
 /// - Each line is read from each place it may begin: bash 3.2 ends the `"$( … )"` at a `)` of
 ///   the body, so what follows is inside the double quotes around it until a `"` ends them, and
 ///   a quote one line leaves open is open where the next begins. Which of those holds where is
@@ -3006,32 +3007,38 @@ pub fn in_place_reading(cmd: &str, bodies: Bodies) -> InPlaceReading {
                 && (line.body || shellwrap::may_name(&line.text, "git") || line.text.contains('$'))
         }
     };
-    // Each line, and whether it is a body line: a line the layout takes for the command's own
-    // is read in the line around it, and only the commands it runs alone are read here; that it
-    // does not lex alone (a header, `git commit -m "$(cat <<'EOF'`) says nothing.
-    let in_place: Vec<(String, bool)> = if cmd.contains("<<") {
+    // Each line as the shell joins it, whether any part of it is a body line, and whether any
+    // part is one this reading reads. A line that ends in a backslash is one with the next
+    // before either is chosen: the line it continues onto may say nothing on its own (`add -A`
+    // after `git \`). A line the layout takes for the command's own is read in the line around
+    // it, and only the commands it runs alone are read here; that it does not lex alone (a
+    // header, `git commit -m "$(cat <<'EOF'`) says nothing.
+    let layout = if cmd.contains("<<") {
         heredoc_layout(cmd)
-            .into_iter()
-            .filter(read)
-            .map(|line| (line.text, line.body))
-            .collect()
     } else {
         Vec::new()
     };
-    let mut lines: Vec<(String, bool)> = Vec::new();
+    let mut joined: Vec<(String, bool, bool)> = Vec::new();
     let mut continued = false;
-    for (line, body) in in_place {
-        let ends_continued = ends_in_line_continuation(&line);
-        match lines.last_mut().filter(|_| continued) {
-            Some((last, last_body)) => {
+    for line in layout {
+        let chosen = read(&line);
+        let ends_continued = ends_in_line_continuation(&line.text);
+        match joined.last_mut().filter(|_| continued) {
+            Some((last, last_body, last_chosen)) => {
                 last.push('\n');
-                last.push_str(&line);
-                *last_body |= body;
+                last.push_str(&line.text);
+                *last_body |= line.body;
+                *last_chosen |= chosen;
             }
-            None => lines.push((line, body)),
+            None => joined.push((line.text, line.body, chosen)),
         }
         continued = ends_continued;
     }
+    let lines: Vec<(String, bool)> = joined
+        .into_iter()
+        .filter(|(_, _, chosen)| *chosen)
+        .map(|(line, body, _)| (line, body))
+        .collect();
     let mut reading = InPlaceReading::default();
     let mut seen: HashSet<String> = HashSet::new();
     let mut distinct: HashSet<&str> = HashSet::new();
@@ -3081,6 +3088,39 @@ pub fn in_place_reading(cmd: &str, bodies: Bodies) -> InPlaceReading {
     }
     reading.lines = lines.into_iter().map(|(line, _)| line).collect();
     reading
+}
+
+/// The commands of the body lines a shell may run in place ([`Bodies::InPlace`]) whose program
+/// the shell fills in (`$G add -A`), each with that program read as `program`, for a guard of
+/// that one program: the floor reads such a program as each CLI it could be, and a guard of one
+/// program reads it as that program. Empty where no such line fills in its program.
+pub fn in_place_programs_filled_in_read_as(
+    cmd: &str,
+    program: &str,
+) -> Vec<Vec<shellseg::JoinedSegment>> {
+    let reading = in_place_reading(cmd, Bodies::InPlace);
+    if !reading.program_filled_in {
+        return Vec::new();
+    }
+    reading
+        .texts
+        .iter()
+        .filter_map(|text| shellseg::joined_argv(text))
+        .filter_map(|mut segments| {
+            let mut filled_in = false;
+            for segment in &mut segments {
+                let prog = shellwrap::split_env(&segment.argv).0;
+                if !prog.contains(['$', '`']) {
+                    continue;
+                }
+                if let Some(word) = segment.argv.iter_mut().find(|word| **word == prog) {
+                    program.clone_into(word);
+                    filled_in = true;
+                }
+            }
+            filled_in.then_some(segments)
+        })
+        .collect()
 }
 
 fn shell_runs(cmd: &str, with_body_substitutions: bool, leave_out: LeaveOut) -> String {
@@ -3383,6 +3423,37 @@ mod tests {
         ] {
             assert_eq!(strip_reader_heredocs(cmd), kept, "{cmd:?}");
         }
+    }
+
+    /// A body line that lexes from no place it may begin, even with the quote it leaves open
+    /// closed where it ends, is kept as one nothing read, and a guard of a program it may name
+    /// refuses it unread; one that lexes from every place is read, not kept.
+    #[test]
+    fn a_body_line_that_lexes_from_no_place_it_may_begin_is_kept_unread() {
+        let cmd = "echo \"$(cat <<'E'\nx)\n\"\ngit push origin main \" \\";
+        let reading = in_place_reading(cmd, Bodies::EveryLine);
+        assert!(!reading.unlexed.is_empty(), "{reading:?}");
+        assert!(!reading.program_filled_in, "{reading:?}");
+        assert!(reading.unread_where_it_may_name(cmd, "git"), "{reading:?}");
+        let read = "echo \"$(cat <<'E'\nx)\n\"\ngit push origin main\nE\n)\"";
+        let reading = in_place_reading(read, Bodies::EveryLine);
+        assert!(reading.unlexed.is_empty(), "{reading:?}");
+        assert!(
+            !reading.unread_where_it_may_name(read, "git"),
+            "{reading:?}"
+        );
+    }
+
+    /// Where a line ends in a backslash, the line it continues onto is read with it, whether
+    /// or not that line is a body line or names git on its own.
+    #[test]
+    fn a_continued_line_is_joined_before_the_lines_read_are_chosen() {
+        let cmd = "echo \"$(cat <<-'E' # )\na )\ngit \\\nadd -A\nE\n)\n)\"";
+        let reading = in_place_reading(cmd, Bodies::EveryLine);
+        assert!(
+            reading.lines.iter().any(|line| line == "git \\\nadd -A"),
+            "{reading:?}"
+        );
     }
 
     /// A line is `hedge` only where the `"$( … )"` hedge is the one reason it is read as commands:

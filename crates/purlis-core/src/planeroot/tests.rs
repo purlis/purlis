@@ -2886,7 +2886,8 @@ fn a_line_that_does_not_lex_is_refused_where_it_may_name_git() {
     }
 }
 
-/// A body line read as a command only for bash 3.2, which does not lex on its own, is read from where bash 3.2 begins it.
+/// A body line read as a command only for bash 3.2, which does not lex on its own, is read from
+/// where bash 3.2 begins it.
 #[test]
 fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
     let f = fixture();
@@ -2894,7 +2895,8 @@ fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
     assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
 }
 
-/// A body line read as a command only for bash 3.2 that ends in a backslash is read with the line it continues onto.
+/// A body line read as a command only for bash 3.2 that ends in a backslash is read with the line
+/// it continues onto.
 #[test]
 fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
     let f = fixture();
@@ -2902,7 +2904,8 @@ fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
     assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
 }
 
-/// A body line read as a command only for bash 3.2 is read from inside the double quote around the substitution, which bash 3.2 still holds there.
+/// A body line read as a command only for bash 3.2 is read from inside the double quote around the
+/// substitution, which bash 3.2 still holds there.
 #[test]
 fn a_body_line_is_read_from_inside_the_quote_bash_3_2_still_holds() {
     let f = fixture();

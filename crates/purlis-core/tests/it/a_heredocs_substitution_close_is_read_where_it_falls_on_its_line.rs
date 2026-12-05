@@ -235,6 +235,44 @@ fn a_heredoc_s_close_is_found_past_quoted_lines_and_later_bodies() {
     }
 }
 
+/// A substitution that closes only past later bodies that leave the quotes, and past a comment
+/// holding a quote, is read again from where those lines leave it: the body bash then reads as
+/// the substitution's text is fed to the shell the line pipes on to, whatever the first body
+/// holds.
+#[test]
+fn a_body_is_fed_past_the_lines_between_it_and_its_substitution_s_close() {
+    purlis_core::unsteered!();
+    for body in [
+        "git push --force origin main # it's",
+        "git add -A",
+        "git commit -m x",
+        "git checkout feature",
+        "git switch main",
+        "gh pr merge 7",
+    ] {
+        let cmd = format!(
+            "x=\"$(x=\"$(cat <<\"E\"\n{body}\nE\ncat <<'F'\n\"\nF\ncat <<'F'\n\"\nF\necho x # '\n)\")\" |& bash && echo done"
+        );
+        let layout = heredoc_layout(&cmd);
+        let second: Vec<&LayoutLine> = layout
+            .iter()
+            .skip_while(|l| l.text != "cat <<'F'")
+            .skip(1)
+            .take_while(|l| l.body)
+            .collect();
+        assert!(
+            !second.is_empty() && second.iter().all(|l| l.executed && l.fed && !l.drop),
+            "{cmd:?}: {layout:?}"
+        );
+        let counted = cmd.replace("|& bash", "| wc -l");
+        assert!(
+            heredoc_layout(&counted).iter().all(|l| !l.fed),
+            "{counted:?}: {:?}",
+            heredoc_layout(&counted)
+        );
+    }
+}
+
 /// Whether a reading of `cmd`'s layout, on a thread of its own, is refused as too big to check.
 fn too_big_to_check(cmd: &str) -> bool {
     let cmd = cmd.to_owned();

@@ -1600,18 +1600,17 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let unlexed = |script: &String| {
         crate::shellseg::joined_argv(&crate::heredoc::commands_a_shell_runs(script)).is_none()
     };
-    let fed = crate::heredoc::scripts_fed_to_a_shell(cmd);
-    if fed.iter().any(unlexed) {
+    if crate::heredoc::scripts_fed_to_a_shell(cmd)
+        .iter()
+        .any(unlexed)
+    {
         return Some(format!(
             "{fix}{} A shell here runs a script from a heredoc, which purlis can't read. Run \
              the commands themselves instead.",
             merge::UNREADABLE
         ));
     }
-    // Each is read as the line it is to that shell: the layout says what is fed, which the
-    // segments around a body do not, where a substitution holds it and a later body or line
-    // closes the substitution.
-    fed.iter().find_map(|script| inner_floor(script))
+    None
 }
 
 /// `value`, an assignment's value as spelled, without the one pair of quotes around it.
@@ -4301,28 +4300,32 @@ mod tests {
         }
     }
 
-    /// A body line read as a command only for bash 3.2, which does not lex on its own, is read from where bash 3.2 begins it.
+    /// A body line read as a command only for bash 3.2, which does not lex on its own, is read from
+    /// where bash 3.2 begins it.
     #[test]
     fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
         let cmd = crate::heredoc::hedged_shapes::unlexed_alone("gh", "pr merge 7");
         assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
     }
 
-    /// A body line read as a command only for bash 3.2 that ends in a backslash is read with the line it continues onto.
+    /// A body line read as a command only for bash 3.2 that ends in a backslash is read with the
+    /// line it continues onto.
     #[test]
     fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
         let cmd = crate::heredoc::hedged_shapes::continued("gh", "pr merge 7");
         assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
     }
 
-    /// A body line read as a command only for bash 3.2 is read from inside the double quote around the substitution, which bash 3.2 still holds there.
+    /// A body line read as a command only for bash 3.2 is read from inside the double quote around
+    /// the substitution, which bash 3.2 still holds there.
     #[test]
     fn a_body_line_is_read_from_inside_the_quote_bash_3_2_still_holds() {
         let cmd = crate::heredoc::hedged_shapes::inside_the_quote("gh", "pr merge 7");
         assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
     }
 
-    /// A body line read as a command only for bash 3.2 whose program is a variable is not let through.
+    /// A body line read as a command only for bash 3.2 whose program is a variable is not let
+    /// through.
     #[test]
     fn a_body_line_whose_program_is_a_variable_is_not_let_through() {
         let cmd = crate::heredoc::hedged_shapes::through_a_variable("gh", "pr merge 7");

@@ -494,7 +494,9 @@ frozen Python allowed a line the reader could not split: a quote never closed, o
 backslash. Such a line is now refused where it may name git or holds a `$`, with a sentence of
 its own (`cannot read this command: …`), since the guard has not read the `git` in it. A line
 that does not lex only because of the body lines read as commands for bash 3.2's hedge is read
-without them, each of them on its own, and is not refused for them. 171 rows' `bra` moved from
+without them, and those lines as `heredoc::in_place_reading` reads them: a line ending in a
+backslash joined to the next, each read as written and from inside a quote an earlier line may
+leave open. It is refused for them only where one of them cannot be read and may name git. 171 rows' `bra` moved from
 `null` to that refusal: `planeroot-oracle.jsonl` row 108, and 170 generated rows, from
 row 16 to row 1710. `bra` is the only key that moved.
 

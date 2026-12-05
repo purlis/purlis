@@ -563,12 +563,12 @@ fn config_reads(post: &[String]) -> bool {
 /// for, or that may be an alias, which then runs in a folder it does not know. With
 /// [`Unplaced::Name`], an alias is read too ([`alias_of`]), and one it cannot read is named so.
 ///
-/// A line that does not lex is not read. Where only the body lines read as commands for bash
-/// 3.2's hedge stop it lexing, the rest is read, and those lines as
-/// [`crate::heredoc::in_place_reading`] reads them: one of them it cannot read, or whose program
-/// the shell fills in, is named [`SOME_SUBCOMMAND`], unread. Otherwise, with [`Unplaced::Name`], the first git
-/// on it that may write is named ([`unreadable_may_write`]); with [`Unplaced::Stop`], where it
-/// may name git or holds a `$`, it is named [`SOME_SUBCOMMAND`], unread.
+/// A line that does not lex is not read. Where only the body lines read as commands for bash 3.2's
+/// hedge stop it lexing, the rest is read, and those lines as [`crate::heredoc::in_place_reading`]
+/// reads them: one of them it cannot read, or whose program the shell fills in, is named
+/// [`SOME_SUBCOMMAND`], unread. Otherwise, with [`Unplaced::Name`], the first git on it that may
+/// write is named ([`unreadable_may_write`]); with [`Unplaced::Stop`], where it may name git or
+/// holds a `$`, it is named [`SOME_SUBCOMMAND`], unread.
 fn found<T: Clone>(
     cmd: &str,
     cwd: &str,
@@ -584,7 +584,15 @@ fn found<T: Clone>(
     // of one the shell expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs(cmd);
     if let Some(segments) = shellseg::joined_argv(&runs) {
-        return found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
+        // A body line a shell may run in place whose program the shell fills in may run git:
+        // it is read as git, as the floor reads it as each program it could be.
+        let (mut seen, mut lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
+        for segments in crate::heredoc::in_place_programs_filled_in_read_as(cmd, "git") {
+            let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
+            seen.extend(more);
+            lost = lost.or(more_lost);
+        }
+        return (seen, lost);
     }
     // A body line read as a command only as bash 3.2's hedge may be prose with a quote left
     // open: the line is read without those, and each of them on its own, as the shell that
