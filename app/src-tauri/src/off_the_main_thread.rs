@@ -480,6 +480,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "pool_setup_plugin_folder",
             "pool_setup_podman_connections",
             "pool_setup_pool",
+            "pool_setup_runner_update",
             "pool_setup_sizes",
             "pool_setup_skip",
             "pool_setup_ssh_hosts",

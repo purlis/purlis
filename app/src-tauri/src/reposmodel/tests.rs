@@ -757,6 +757,62 @@ fn the_explorer_s_listing_names_each_folder_as_its_row_is_named() {
     drop(project.dir);
 }
 
+/// **A mark the app did not see taken is read with the listing** (#8803, R-033): one open
+/// before the project was held here, as an earlier launch's or another process's is, reads
+/// Removing once the open sweep has listed its workspace, never Finished.
+#[test]
+fn a_mark_taken_before_the_project_was_held_reads_removing_after_the_open_sweep() {
+    let project = a_project();
+    // The sweeper's state is the one every removal path writes its marks in.
+    let state = purlis_core::appstate::made(&project.root).expect("the app state");
+    let marking = purlis_core::prune::mark_removal(
+        &project.root,
+        &purlis_core::sweep::Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "on-base".to_owned(),
+        },
+        false,
+        false,
+        &purlis_core::pieces::Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_764_000_100).expect("a time"),
+    )
+    .expect("marked")
+    .expect("recorded");
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+        .telling_sweeper(crate::sweeper::counted(
+            Arc::clone(&clock) as _,
+            scope,
+            state,
+            Some(Arc::new(Nobody)),
+        ));
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    clock.until_waiting(1);
+
+    let model = asked(&app, &plane);
+    assert_eq!(
+        rows(&model),
+        [
+            (
+                "api".to_owned(),
+                Some("on-base".to_owned()),
+                FolderState::Removing { by_you: true }
+            ),
+            (
+                "web".to_owned(),
+                Some("dirty".to_owned()),
+                FolderState::Unfinished
+            ),
+        ],
+        "{model:#?}"
+    );
+    drop(app);
+    drop(marking);
+    drop(project.dir);
+}
+
 /// **A row's needs come from what its sweeper read, and the badge counts them** (M2, R-287,
 /// R-288, R-293): a folder whose forge-cache entry recorded a failed pipeline, and that lacks a
 /// layer the plane carries, reads `NeedsYou` with both facts in urgency order; a folder wired as
