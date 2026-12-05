@@ -534,16 +534,22 @@ fn search_reads_its_query_with_the_rest_searchs_matcher() {
         json!({"__typename": "PullRequest", "number": 1})
     );
     assert_eq!(data["issues"]["nodes"], json!([{"number": 2}]));
+    // No review is ever requested in the fake (#9041).
+    let data = fx.data(
+        "{ search(query: \"repo:acme/app review-requested:octocat\", type: ISSUE, first: 10) { issueCount } }",
+        &json!({}),
+    );
+    assert_eq!(data["search"]["issueCount"], 0);
     // A term the matcher does not model is the unknown-path rule's, as on REST.
     let body = fx.graphql(
-        "{ search(query: \"repo:acme/app review-requested:octocat\", type: ISSUE, first: 10) { issueCount } }",
+        "{ search(query: \"repo:acme/app involves:octocat\", type: ISSUE, first: 10) { issueCount } }",
         &json!({}),
     );
     assert!(
         first_error(&body)["message"]
             .as_str()
             .unwrap()
-            .contains("review-requested:octocat"),
+            .contains("involves:octocat"),
         "{body:#}"
     );
     assert_eq!(fx.forge.unknown().len(), 1);
@@ -853,10 +859,11 @@ fn update_pull_request_branch_merges_the_base_into_the_head() {
 
 /// The documents transcribed from `gh`'s source (`gh.json`, `gh-detect-status-create.json`):
 /// each executes, answering GitHub's own `NOT_FOUND` or `UNPROCESSABLE` where the seeded repo
-/// makes it, and the census of what the fake does not model is these two search terms, which
-/// A2a2's matcher leaves to a later ticket (REST's `search/issues` answers them the same way).
+/// makes it, and the census of what the fake does not model is this one search term, a free word,
+/// which A2a2's matcher leaves to a later ticket (REST's `search/issues` answers it the same way).
+/// `review-requested:` is modelled since #9041.
 #[test]
-fn the_transcribed_documents_execute_and_leave_only_two_search_terms_unmodelled() {
+fn the_transcribed_documents_execute_and_leave_only_one_search_term_unmodelled() {
     let mut unknown = Vec::new();
     for file in ["gh.json", "gh-detect-status-create.json"] {
         let fx = Fx::new();
@@ -887,10 +894,7 @@ fn the_transcribed_documents_execute_and_leave_only_two_search_terms_unmodelled(
     }
     assert_eq!(
         unknown,
-        [
-            "POST api.github.com/graphql Query.search: the search terms review-requested:octocat",
-            "POST api.github.com/graphql Query.search: the search terms fix",
-        ]
+        ["POST api.github.com/graphql Query.search: the search terms fix"]
     );
 }
 
@@ -1328,6 +1332,10 @@ const GH_ISSUE_PROJECT_ITEMS: &str = r#"{"query":"query IssueProjectItems($endCu
 /// What gh 2.106 sent for `gh release list`, as CI's listener job captured it.
 const GH_RELEASE_LIST: &str = r#"{"query":"query RepositoryReleaseList($direction:OrderDirection!$endCursor:String$name:String!$owner:String!$perPage:Int!){repository(owner: $owner, name: $name){releases(first: $perPage, orderBy: {field: CREATED_AT, direction: $direction}, after: $endCursor){nodes{name,tagName,isDraft,isLatest,isPrerelease,createdAt,publishedAt},pageInfo{hasNextPage,endCursor}}}}","variables":{"direction":"DESC","endCursor":null,"name":"app","owner":"acme","perPage":30}}"#;
 
+/// What gh 2.106 sent for `gh pr status` (#9041), as CI's listener job captured it, on the
+/// branch `fix`.
+const GH_PR_STATUS: &str = r#"{"query":"\n\tfragment pr on PullRequest {number,title,state,url,isDraft,isCrossRepository,headRefName,headRepositoryOwner{id,login,...on User{name}},mergeStateStatus,baseRef{branchProtectionRule{requiresStrictStatusChecks}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts {checkRunCount,checkRunCountsByState {state,count},statusContextCount,statusContextCountsByState {state,count}}}}}}}\n\tfragment prWithReviews on PullRequest {...pr,reviewDecision,latestReviews(first: 100) {nodes {author{login},authorAssociation,submittedAt,body,state}}}\n\t\n\tquery PullRequestStatus($owner: String!, $repo: String!, $headRefName: String!, $viewerQuery: String!, $reviewerQuery: String!, $per_page: Int = 10) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tdefaultBranchRef {\n\t\t\t\tname\n\t\t\t}\n\t\t\tpullRequests(headRefName: $headRefName, first: $per_page, orderBy: { field: CREATED_AT, direction: DESC }) {\n\t\t\t\ttotalCount\n\t\t\t\tedges {\n\t\t\t\t\tnode {\n\t\t\t\t\t\t...prWithReviews\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t\n\t\t\tviewerCreated: search(query: $viewerQuery, type: ISSUE, first: $per_page) {\n\t\t\t\ttotalCount: issueCount\n\t\t\t\tedges {\n\t\t\t\t\tnode {\n\t\t\t\t\t...prWithReviews\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\treviewRequested: search(query: $reviewerQuery, type: ISSUE, first: $per_page) {\n\t\t\t\ttotalCount: issueCount\n\t\t\t\tedges {\n\t\t\t\t\tnode {\n\t\t\t\t\t...pr\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t","variables":{"headRefName":"fix","number":0,"owner":"acme","repo":"app","reviewerQuery":"repo:acme/app state:open review-requested:@me","viewerQuery":"repo:acme/app state:open is:pr author:@me"}}"#;
+
 /// `sent`, a request body as `gh` sent it, posted to the fake: the answer's whole body.
 fn post(fx: &Fx, sent: &str) -> Value {
     let sent: Value = serde_json::from_str(sent).expect("JSON");
@@ -1398,4 +1406,31 @@ fn an_input_object_literal_that_holds_a_variable_is_valid_and_gh_release_list_re
         "Argument 'orderBy' on Field 'releases' has an invalid value ({direction: $d}). Expected type 'ReleaseOrder'."
     );
     fx.no_unknown();
+}
+
+#[test]
+fn gh_2_106s_pr_status_reads_its_bases_protection_rule_and_its_checks_counts() {
+    let fx = Fx::new();
+    fx.seeded();
+
+    let body = post(&fx, GH_PR_STATUS);
+    assert!(body.get("errors").is_none(), "{body:#}");
+    let pull = &body["data"]["repository"]["pullRequests"]["edges"][0]["node"];
+    assert_eq!(pull["headRefName"], "fix", "{body:#}");
+    // No branch of the fake is protected, as GitHub answers for one with no rule.
+    assert!(
+        pull["baseRef"]["branchProtectionRule"].is_null(),
+        "{body:#}"
+    );
+    let contexts =
+        &pull["statusCheckRollup"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
+    if !contexts.is_null() {
+        assert!(contexts["checkRunCount"].is_number(), "{body:#}");
+        assert!(
+            contexts["statusContextCountsByState"].is_array(),
+            "{body:#}"
+        );
+    }
+    // The fake records no review request, so none is requested of the viewer.
+    assert_eq!(body["data"]["reviewRequested"]["totalCount"], 0, "{body:#}");
 }
