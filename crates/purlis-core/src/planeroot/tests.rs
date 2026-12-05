@@ -2828,3 +2828,55 @@ fn index_plumbing_is_git_s_own_command_whatever_an_alias_of_its_name_says() {
         assert_eq!((read.as_str(), words, end), (sub, post, AliasEnd::Resolved));
     }
 }
+
+/// A heredoc body the layout feeds a shell is read as that shell's script, however the line
+/// around it splits into segments.
+#[test]
+fn a_branch_move_in_a_body_the_layout_feeds_a_shell_is_refused() {
+    let f = fixture();
+    for cmd in [
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\n)\" |\nbash",
+        "echo \"$(echo \"$(echo \"$(cat <<'E'\ngit checkout feature\nE\n)\"\n)\"\n)\" | bash",
+        "bash <(echo \"$(cat <<'E'\ngit checkout feature\nE\n)\")",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\necho \"\n\"\n)\" | bash",
+        "echo $(cat <<'E'\ngit checkout feature\nE\necho '\n' ) | bash",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n\"\nF\n)\" | bash",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n)\nF\n)\" | bash",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n$(\nF\n)\" | bash",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n`\nF\n)\" | bash",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n)\" | wc\nF\n)\" | bash",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n)\" | bash\nF\n)\" | wc",
+    ] {
+        assert!(branch(&f, cmd).is_some(), "{cmd:?}");
+    }
+    for cmd in [
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\n)\" |\nwc -l",
+        "bash <(echo \"$(cat <<'E'\ngit status\nE\n)\")",
+        "echo $(cat <<'E'\ngit checkout feature\nE\necho '\n' ) | wc -l",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n\"\nF\n)\" | wc -l",
+    ] {
+        assert_eq!(branch(&f, cmd), None, "{cmd:?}");
+    }
+}
+
+/// A line the segment reader cannot lex is refused unread where it may name git.
+#[test]
+fn a_line_that_does_not_lex_is_refused_where_it_may_name_git() {
+    let f = fixture();
+    for cmd in ["git checkout feature; echo \"$(", "git checkout feature \\"] {
+        let said = branch(&f, cmd).unwrap_or_default();
+        assert!(
+            said.starts_with("cannot read this command"),
+            "{cmd:?}: {said}"
+        );
+    }
+    assert_eq!(branch(&f, "ls; echo \"x"), None);
+    for cmd in [
+        "git commit -m \"$(cat <<'EOF'\n1) build \"\nfix git's reader\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nFix git's parser (closes #1)\nEOF\n)\"",
+        "git log --format='%h %s' # it's fine",
+        "python3 - <<'EOF'\n# don't\nprint('git')\nEOF",
+    ] {
+        assert_eq!(branch(&f, cmd), None, "{cmd:?}");
+    }
+}
