@@ -1,0 +1,38 @@
+{
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), merge_requests.md: Get single MR (state, sha); merge_trains.md: Get the status of a merge request on a merge train (404 where it is on no train), read for #9038",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/merge_requests/12"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"iid\": 12, \"state\": \"opened\", \"sha\": \"0123456789abcdef0123456789abcdef01234567\", \"target_branch\": \"main\", \"title\": \"Add the parser\", \"author\": {\"username\": \"octo\"}}",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/merge_trains/merge_requests/12"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\": \"404 Not found\"}",
+        "err": "glab: 404 Not found (HTTP 404)",
+        "status": 404
+      }
+    }
+  ]
+}

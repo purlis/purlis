@@ -77,6 +77,11 @@ pub struct Tally {
     /// The longest a counted thread waited for a workspace's claims lock, in microseconds
     /// (R-532): evidence against design §12's 100 ms, never a gate.
     pub claims_wait_most_us: usize,
+    /// Scans of the open removal marks for the Repos view ([`note_a_mark_scan`], #8803).
+    pub mark_scans: usize,
+    /// Scans of the open removal marks made while this thread held a workspace's claims lock
+    /// (R-113): a mark's telling makes none.
+    pub mark_scans_under_claims: usize,
     /// What each program started was asked to run, its program and arguments, in the order the
     /// starts were noted: for a test to print what a count is made of.
     pub programs: Vec<String>,
@@ -105,6 +110,10 @@ impl Tally {
                 .host_calls_under_claims
                 .saturating_sub(before.host_calls_under_claims),
             claims_wait_most_us: self.claims_wait_most_us,
+            mark_scans: self.mark_scans.saturating_sub(before.mark_scans),
+            mark_scans_under_claims: self
+                .mark_scans_under_claims
+                .saturating_sub(before.mark_scans_under_claims),
             programs: self
                 .programs
                 .get(before.programs.len()..)
@@ -131,6 +140,8 @@ struct Counts {
     host_calls: AtomicUsize,
     host_calls_under_claims: AtomicUsize,
     claims_wait_most_us: AtomicUsize,
+    mark_scans: AtomicUsize,
+    mark_scans_under_claims: AtomicUsize,
     programs: std::sync::Mutex<Vec<String>>,
 }
 
@@ -154,6 +165,8 @@ impl Counts {
             host_calls: self.host_calls.load(Ordering::Relaxed),
             host_calls_under_claims: self.host_calls_under_claims.load(Ordering::Relaxed),
             claims_wait_most_us: self.claims_wait_most_us.load(Ordering::Relaxed),
+            mark_scans: self.mark_scans.load(Ordering::Relaxed),
+            mark_scans_under_claims: self.mark_scans_under_claims.load(Ordering::Relaxed),
             programs: self
                 .programs
                 .lock()
@@ -320,6 +333,23 @@ pub fn note_a_wakeup() {
 pub fn note_a_stamp_read() {
     #[cfg(any(test, feature = "test-support"))]
     note(|counts| &counts.stamp_reads);
+}
+
+/// **The open removal marks are being scanned for the Repos view** (#8803): one scan reads
+/// every mark file of the project's state. One made while this thread holds a claims lock
+/// counts apart (R-113).
+pub fn note_a_mark_scan() {
+    #[cfg(any(test, feature = "test-support"))]
+    HELD.with_borrow(|held| {
+        if let Some(counts) = held {
+            counts.mark_scans.fetch_add(1, Ordering::Relaxed);
+            if UNDER_CLAIMS.get() > 0 {
+                counts
+                    .mark_scans_under_claims
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    });
 }
 
 /// The app's state cache is being asked for its folders' states.

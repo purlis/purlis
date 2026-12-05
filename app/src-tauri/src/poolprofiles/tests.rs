@@ -1237,6 +1237,41 @@ fn a_pool_not_reached_is_offered_only_beside_the_refusal_it_made() {
     );
 }
 
+/// **A sign-in refused because its runner runs an older purlis names the pool** (#8650), so the
+/// strip offers to update the runner: beside its own refusal alone, as a pool not reached is,
+/// and never as a pool not reached.
+#[test]
+fn an_older_runner_is_named_only_beside_the_refusal_it_made() {
+    let refused = offering_limits(|| -> Result<(), String> {
+        Err(runner_behind(
+            "builds",
+            "runner builds-1 runs purlis 0.1.0, and this desktop runs 0.2.0".to_owned(),
+        ))
+    })
+    .unwrap_err();
+    assert_eq!(
+        refused.runner_behind.map(|behind| behind.pool).as_deref(),
+        Some("builds")
+    );
+    assert_eq!(refused.pool_unavailable, None);
+
+    let got_past = offering_limits(|| -> Result<(), String> {
+        let _ = runner_behind("builds", "runner builds-1 runs purlis 0.1.0".to_owned());
+        Err("its profile is signed out".to_owned())
+    })
+    .unwrap_err();
+    assert_eq!(got_past.runner_behind, None);
+
+    let not_reached = offering_limits(|| -> Result<(), String> {
+        Err(unavailable(
+            "builds",
+            "pool builds is not reached".to_owned(),
+        ))
+    })
+    .unwrap_err();
+    assert_eq!(not_reached.runner_behind, None);
+}
+
 /// **A start refused on its profile credential's Secret ask names that ask** (#5137), so the
 /// Start dialog fills it there: beside its own refusal alone, as a pool not reached is.
 #[test]

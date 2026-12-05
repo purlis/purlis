@@ -958,8 +958,9 @@ pub struct Invocation {
     pub env: Vec<String>,
     /// The program and its arguments.
     pub argv: Vec<String>,
-    /// The directory a wrapper's own chdir flag moves the program to. RETURNED rather than
-    /// discarded, because the value is what makes a later relative operand resolve.
+    /// The directory a wrapper's own chdir flag moves the program to, a relative one joined onto
+    /// the one a wrapper around it moved to. RETURNED rather than discarded, because the value is
+    /// what makes a later relative operand resolve.
     pub chdir: String,
     /// The files this command OPENS without them being an operand of a reader: a wrapper's own
     /// file flag, the target of an input redirection, and — where the option grammar ran out —
@@ -1224,7 +1225,18 @@ fn place(toks: &[String], exact: bool) -> Invocation {
                         .unwrap_or(&[])
                         .contains(&opt.name.as_str())
                     {
-                        chdir = value.clone();
+                        // A wrapper inside a wrapper runs from the first one's directory, so a
+                        // relative one is joined on (#8742 round 2: `env -C a env -C b cat f`
+                        // runs in `a/b`). Pushed onto the same string, so a run of them costs
+                        // its length.
+                        if chdir.is_empty() || value.starts_with('/') {
+                            chdir = value.clone();
+                        } else {
+                            if !chdir.ends_with('/') {
+                                chdir.push('/');
+                            }
+                            chdir.push_str(&value);
+                        }
                     }
                     if table(&WRAPPER_READ_FLAGS, base.as_str())
                         .unwrap_or(&[])

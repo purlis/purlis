@@ -25,8 +25,18 @@
 //! documentation and clients show them. Those marked `unverified` below are this fake's best
 //! reading and wait for a capture (A7c) to confirm them.
 //!
-//! The merge itself and the merge queue are ticket A2e: `PUT pulls/{n}/merge` is still the
-//! listener test's stub, and the queue is a static empty one (`mergeQueue` in GraphQL).
+//! **Repo reads and search** ([`reads`], #8984): `search/issues` (its query read by [`search`],
+//! which GraphQL's `search` shares), `compare/{base}...{head}`, `contents/{path}`,
+//! `git/trees/{sha}`, `commits`, `commits/{sha}` and a static `rate_limit`.
+//!
+//! **GraphQL** ([`graphql`], #8830): `POST /graphql` executed by selection against GitHub's public
+//! schema, over this same model, so a GraphQL read and a REST read of one object agree.
+//!
+//! **CI** ([`ci`], #8831): workflow runs, jobs, check runs and suites, statuses, annotations, logs
+//! and artifacts per head sha, scripted by the test and moved by the clock.
+//!
+//! **Merging and the merge queue** ([`queue`], #8833): `PUT pulls/{n}/merge` by merge, squash
+//! or rebase, and a queue of entries per base with merge groups the scripted CI checks.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,8 +45,13 @@ use serde_json::{Value, json};
 
 use crate::{FakeForge, Reply, git_ok, receive};
 
+pub(crate) mod ci;
 pub(crate) mod git;
+mod graphql;
 pub(crate) mod model;
+pub(crate) mod queue;
+mod reads;
+pub(crate) mod search;
 
 use model::{
     API, Comment, EventKind, HTML, Item, Merge, Mergeable, Milestone, Pull, REPO_ID, Repo, State,
@@ -97,6 +112,11 @@ impl Query {
         }
     }
 
+    /// Notes `row` (`key=value`) as a part of the query the fake does not model.
+    fn note(&self, row: String) {
+        self.refused.borrow_mut().push(row);
+    }
+
     /// The keys no route read and the values it could not model, as `key` and `key=value`
     /// joined with `&`; `None` when the fake modelled the whole query.
     fn unmodelled(&self) -> Option<String> {
@@ -143,7 +163,7 @@ fn iso_time(text: &str) -> Option<&str> {
     shaped.then_some(text)
 }
 
-fn decode(text: &str) -> String {
+pub(crate) fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
@@ -247,8 +267,11 @@ const BLOCKED_BY_REMOVE: &str =
 /// One request, as the routes read it.
 struct Req<'a> {
     method: &'a str,
-    /// The path after `repos/acme/app/` (or `repositories/41/`).
+    /// The path after `repos/acme/app/` (or `repositories/41/`), or after `api.github.com/` for
+    /// a path outside the repo (`search/issues`, `rate_limit`).
     rest: &'a str,
+    /// What a `Link` names a page by, before [`Self::rest`].
+    links: String,
     query: Query,
     body: &'a [u8],
 }
@@ -265,6 +288,17 @@ impl Req<'_> {
     /// `items` paged as `per_page` and `page` ask (30 a page by default, at most 100), with
     /// GitHub's `Link` header where there is more than one page.
     fn page(&self, items: Vec<Value>) -> Reply {
+        let (slice, link) = self.slice(items);
+        let reply = answer(200, &Value::Array(slice));
+        match link {
+            Some(link) => reply.with_header("Link", &link),
+            None => reply,
+        }
+    }
+
+    /// The page of `items` that `per_page` and `page` ask for, and the `Link` header's value
+    /// where there is more than one page.
+    fn slice(&self, items: Vec<Value>) -> (Vec<Value>, Option<String>) {
         let per = self
             .query
             .get("per_page")
@@ -279,16 +313,15 @@ impl Req<'_> {
             .max(1);
         let last = items.len().div_ceil(per).max(1);
         let slice: Vec<Value> = items.into_iter().skip((page - 1) * per).take(per).collect();
-        let reply = answer(200, &Value::Array(slice));
         if last == 1 && page == 1 {
-            return reply;
+            return (slice, None);
         }
         let kept = self.query.without_page();
         let link = |n: usize, rel: &str| {
             let sep = if kept.is_empty() { "" } else { "&" };
             format!(
-                "<https://api.github.com/repositories/{REPO_ID}/{}?{kept}{sep}page={n}>; rel=\"{rel}\"",
-                self.rest
+                "<{}{}?{kept}{sep}page={n}>; rel=\"{rel}\"",
+                self.links, self.rest
             )
         };
         let mut links = Vec::new();
@@ -302,7 +335,7 @@ impl Req<'_> {
         if page > 1 {
             links.push(link(1, "first"));
         }
-        reply.with_header("Link", &links.join(", "))
+        (slice, Some(links.join(", ")))
     }
 }
 
@@ -338,17 +371,33 @@ impl FakeForge {
     /// a path it leaves to the rest of the fake.
     pub(crate) fn github_rest(&self, method: &str, url: &str, body: &[u8]) -> Option<Reply> {
         let path = crate::path_of(url);
-        let rest = path
+        let (rest, links, top) = if let Some(rest) = path
             .strip_prefix("api.github.com/repos/acme/app/")
-            .or_else(|| path.strip_prefix(&*format!("api.github.com/repositories/{REPO_ID}/")))?;
+            .or_else(|| path.strip_prefix(&*format!("api.github.com/repositories/{REPO_ID}/")))
+        {
+            (
+                rest,
+                format!("https://api.github.com/repositories/{REPO_ID}/"),
+                false,
+            )
+        } else {
+            let rest = path
+                .strip_prefix("api.github.com/")
+                .filter(|r| reads::OUTSIDE_THE_REPO.contains(r))?;
+            (rest, "https://api.github.com/".to_owned(), true)
+        };
         let req = Req {
             method,
             rest,
+            links,
             query: Query::parse(url),
             body,
         };
         let segments: Vec<&str> = rest.split('/').collect();
         let number = |s: &str| s.parse::<u64>().ok();
+        if !top {
+            self.settle_queue();
+        }
         // Only a `GET` here reads a query, so another method's is unmodelled before it changes
         // anything; a `GET`'s is known once its route has read what it models.
         if method != "GET"
@@ -356,46 +405,59 @@ impl FakeForge {
         {
             return Some(self.unknown_path(method, &format!("{path}?{keys}")));
         }
-        let reply = match (method, segments.as_slice()) {
-            ("POST", ["pulls"]) => self.pull_create(&req),
-            ("GET", ["pulls"]) => self.pull_list(&req),
-            ("GET", ["pulls", n]) => self.pull_get(number(n)?),
-            ("PATCH", ["pulls", n]) => self.pull_update(number(n)?, &req),
-            ("GET", ["pulls", n, "files"]) => self.pull_files(number(n)?, &req),
-            ("GET", ["pulls", n, "commits"]) => self.pull_commits(number(n)?, &req),
-            ("PUT", ["pulls", n, "update-branch"]) => self.pull_update_branch(number(n)?, &req),
-            ("POST", ["issues"]) => self.issue_create(&req),
-            ("GET", ["issues"]) => self.issue_list(&req),
-            ("GET", ["issues", n]) => self.issue_get(number(n)?),
-            ("PATCH", ["issues", n]) => self.issue_update(number(n)?, &req),
-            ("GET", ["issues", n, "comments"]) => self.comments(number(n)?, &req),
-            ("POST", ["issues", n, "comments"]) => self.comment_create(number(n)?, &req),
-            ("GET", ["issues", n, "labels"]) => self.issue_labels(number(n)?, &req),
-            ("POST" | "PUT", ["issues", n, "labels"]) => self.issue_labels_add(number(n)?, &req),
-            ("DELETE", ["issues", n, "labels"]) => self.issue_labels_clear(number(n)?),
-            ("DELETE", ["issues", n, "labels", name]) => {
-                self.issue_label_remove(number(n)?, &decode(name))
-            }
-            ("GET", ["issues", n, "timeline"]) => self.timeline(number(n)?, &req),
-            ("GET", ["issues", n, "sub_issues"]) => self.sub_issues(number(n)?, &req),
-            ("POST", ["issues", n, "sub_issues"]) => self.sub_issue_add(number(n)?, &req),
-            ("DELETE", ["issues", n, "sub_issue"]) => self.sub_issue_remove(number(n)?, &req),
-            ("GET", ["issues", n, "dependencies", "blocked_by"]) => {
-                self.blocked_by(number(n)?, &req)
-            }
-            ("GET", ["issues", n, "dependencies", "blocking"]) => self.blocking(number(n)?, &req),
-            ("POST", ["issues", n, "dependencies", "blocked_by"]) => {
-                self.blocked_by_add(number(n)?, &req)
-            }
-            ("DELETE", ["issues", n, "dependencies", "blocked_by", id]) => {
-                self.blocked_by_remove(number(n)?, number(id)?)
-            }
-            ("GET", ["labels"]) => self.labels(&req),
-            ("POST", ["labels"]) => self.label_create(&req),
-            ("GET", ["milestones"]) => self.milestones(&req),
-            ("POST", ["milestones"]) => self.milestone_create(&req),
-            ("GET", ["milestones", n]) => self.milestone_get(number(n)?),
-            _ => return None,
+        let reply = match (!top)
+            .then(|| self.ci_rest(&req))
+            .flatten()
+            .or_else(|| self.github_reads(&req, top))
+        {
+            Some(reply) => reply,
+            None if top => return None,
+            None => match (method, segments.as_slice()) {
+                ("POST", ["pulls"]) => self.pull_create(&req),
+                ("GET", ["pulls"]) => self.pull_list(&req),
+                ("GET", ["pulls", n]) => self.pull_get(number(n)?),
+                ("PATCH", ["pulls", n]) => self.pull_update(number(n)?, &req),
+                ("GET", ["pulls", n, "files"]) => self.pull_files(number(n)?, &req),
+                ("GET", ["pulls", n, "commits"]) => self.pull_commits(number(n)?, &req),
+                ("PUT", ["pulls", n, "update-branch"]) => self.pull_update_branch(number(n)?, &req),
+                ("PUT", ["pulls", n, "merge"]) => self.pull_merge(number(n)?, &req),
+                ("POST", ["issues"]) => self.issue_create(&req),
+                ("GET", ["issues"]) => self.issue_list(&req),
+                ("GET", ["issues", n]) => self.issue_get(number(n)?),
+                ("PATCH", ["issues", n]) => self.issue_update(number(n)?, &req),
+                ("GET", ["issues", n, "comments"]) => self.comments(number(n)?, &req),
+                ("POST", ["issues", n, "comments"]) => self.comment_create(number(n)?, &req),
+                ("GET", ["issues", n, "labels"]) => self.issue_labels(number(n)?, &req),
+                ("POST" | "PUT", ["issues", n, "labels"]) => {
+                    self.issue_labels_add(number(n)?, &req)
+                }
+                ("DELETE", ["issues", n, "labels"]) => self.issue_labels_clear(number(n)?),
+                ("DELETE", ["issues", n, "labels", name]) => {
+                    self.issue_label_remove(number(n)?, &decode(name))
+                }
+                ("GET", ["issues", n, "timeline"]) => self.timeline(number(n)?, &req),
+                ("GET", ["issues", n, "sub_issues"]) => self.sub_issues(number(n)?, &req),
+                ("POST", ["issues", n, "sub_issues"]) => self.sub_issue_add(number(n)?, &req),
+                ("DELETE", ["issues", n, "sub_issue"]) => self.sub_issue_remove(number(n)?, &req),
+                ("GET", ["issues", n, "dependencies", "blocked_by"]) => {
+                    self.blocked_by(number(n)?, &req)
+                }
+                ("GET", ["issues", n, "dependencies", "blocking"]) => {
+                    self.blocking(number(n)?, &req)
+                }
+                ("POST", ["issues", n, "dependencies", "blocked_by"]) => {
+                    self.blocked_by_add(number(n)?, &req)
+                }
+                ("DELETE", ["issues", n, "dependencies", "blocked_by", id]) => {
+                    self.blocked_by_remove(number(n)?, number(id)?)
+                }
+                ("GET", ["labels"]) => self.labels(&req),
+                ("POST", ["labels"]) => self.label_create(&req),
+                ("GET", ["milestones"]) => self.milestones(&req),
+                ("POST", ["milestones"]) => self.milestone_create(&req),
+                ("GET", ["milestones", n]) => self.milestone_get(number(n)?),
+                _ => return None,
+            },
         };
         // A key GitHub would act on and the fake ignored is the unknown-path rule's: a `404`
         // naming it and an unknown row, never an answer GitHub would not send.
@@ -457,7 +519,7 @@ impl FakeForge {
         let Some(pull) = &mut item.pull else {
             return;
         };
-        if pull.mergeable.answer.is_some() {
+        if pull.mergeable.answer.is_some() || pull.merged.is_some() {
             return;
         }
         match pull.mergeable.asked {
@@ -481,6 +543,7 @@ impl FakeForge {
                     &tree,
                     &[&base, &head],
                     &format!("{subject}\n\n{body}"),
+                    now,
                 ))
             }
             None => Merge::Conflict,
@@ -506,21 +569,27 @@ impl FakeForge {
         let Some(pull) = &item.pull else {
             return Value::Null;
         };
-        let base_sha = tips.get(&pull.base).cloned().unwrap_or_default();
+        let base_sha = pull.base_sha(&tips);
         let mut json = model.github.pull_simple_json(number, &base_sha);
         let files = git::files(&self.bare, &base_sha, &pull.head_sha);
         let commits = git::commits(&self.bare, &base_sha, &pull.head_sha).len();
-        let (mergeable, state) = match &pull.mergeable.answer {
-            None => (Value::Null, "unknown"),
-            Some(Merge::Conflict) => (json!(false), "dirty"),
-            Some(Merge::Clean(_)) if pull.draft => (json!(true), "draft"),
-            Some(Merge::Clean(_)) => (json!(true), "clean"),
+        // A merged pull request has no mergeable to compute: GitHub answers null and `unknown`.
+        // Unverified: waits for a capture (A7c).
+        let (mergeable, state) = match (&pull.merged, &pull.mergeable.answer) {
+            (Some(_), _) | (None, None) => (Value::Null, "unknown"),
+            (None, Some(Merge::Conflict)) => (json!(false), "dirty"),
+            (None, Some(Merge::Clean(_))) if pull.draft => (json!(true), "draft"),
+            (None, Some(Merge::Clean(_))) => (json!(true), "clean"),
         };
-        json["merged"] = json!(false);
+        json["merged"] = json!(pull.merged.is_some());
         json["mergeable"] = mergeable.clone();
         json["rebaseable"] = mergeable;
         json["mergeable_state"] = json!(state);
-        json["merged_by"] = Value::Null;
+        json["merged_by"] = if pull.merged.is_some() {
+            model::user()
+        } else {
+            Value::Null
+        };
         json["comments"] = json!(item.comments.len());
         json["review_comments"] = json!(0);
         json["maintainer_can_modify"] = json!(false);
@@ -594,6 +663,7 @@ impl FakeForge {
                     asked: None,
                     answer: None,
                 },
+                merged: None,
             });
             model.github.items.insert(number, item);
             if let Some(text) = body["body"].as_str() {
@@ -639,10 +709,7 @@ impl FakeForge {
         let list = items
             .iter()
             .filter_map(|i| {
-                let base_sha = tips
-                    .get(&i.pull.as_ref()?.base)
-                    .cloned()
-                    .unwrap_or_default();
+                let base_sha = i.pull.as_ref()?.base_sha(&tips);
                 Some(model.github.pull_simple_json(i.number, &base_sha))
             })
             .collect();
@@ -696,10 +763,7 @@ impl FakeForge {
         let tips = self.note_pulls();
         let model = self.model();
         let pull = model.github.items.get(&number)?.pull.as_ref()?;
-        Some((
-            tips.get(&pull.base).cloned().unwrap_or_default(),
-            pull.head_sha.clone(),
-        ))
+        Some((pull.base_sha(&tips), pull.head_sha.clone()))
     }
 
     fn pull_files(&self, number: u64, req: &Req) -> Reply {
@@ -707,20 +771,8 @@ impl FakeForge {
             return not_found(PULL_FILES);
         };
         let files = git::files(&self.bare, &base, &head)
-            .into_iter()
-            .map(|f| {
-                json!({
-                    "sha": f.blob,
-                    "filename": f.name,
-                    "status": f.status,
-                    "additions": f.additions,
-                    "deletions": f.deletions,
-                    "changes": f.additions + f.deletions,
-                    "blob_url": format!("{HTML}/blob/{head}/{}", f.name),
-                    "raw_url": format!("{HTML}/raw/{head}/{}", f.name),
-                    "contents_url": format!("{API}/contents/{}?ref={head}", f.name),
-                })
-            })
+            .iter()
+            .map(|f| file_json(f, &head))
             .collect();
         req.page(files)
     }
@@ -783,6 +835,7 @@ impl FakeForge {
             &tree,
             &[&head_sha, &base_sha],
             &format!("Merge branch '{base}' into {head}"),
+            self.clock.now(),
         );
         let before = self.tips();
         git_ok(
@@ -940,6 +993,21 @@ impl FakeForge {
                 ));
             }
         };
+        // Unverified: the words wait for a capture (A7c).
+        if state == Some(State::Open)
+            && self
+                .model()
+                .github
+                .items
+                .get(&number)
+                .and_then(|i| i.pull.as_ref())
+                .is_some_and(|p| p.merged.is_some())
+        {
+            return Err(invalid(
+                doc,
+                json!({"resource": resource, "code": "custom", "message": "Cannot reopen a merged pull request"}),
+            ));
+        }
         // Unverified: the `422` for a reason GitHub has none of waits for a capture (A7c).
         let reason = match body.get("state_reason") {
             None | Some(Value::Null) => None,
@@ -1452,6 +1520,21 @@ impl FakeForge {
         item.blocked_by.retain(|b| *b != blocker);
         answer(200, &repo.issue_json(blocker))
     }
+}
+
+/// A changed file as `pulls/{n}/files`, `compare` and `commits/{sha}` list it, at commit `head`.
+fn file_json(f: &model::File, head: &str) -> Value {
+    json!({
+        "sha": f.blob,
+        "filename": f.name,
+        "status": f.status,
+        "additions": f.additions,
+        "deletions": f.deletions,
+        "changes": f.additions + f.deletions,
+        "blob_url": format!("{HTML}/blob/{head}/{}", f.name),
+        "raw_url": format!("{HTML}/raw/{head}/{}", f.name),
+        "contents_url": format!("{API}/contents/{}?ref={head}", f.name),
+    })
 }
 
 /// GitHub's default merge commit title and body for a pull request from `head`.

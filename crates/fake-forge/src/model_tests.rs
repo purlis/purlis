@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::*;
 
-const PUSH_URL: &str = "https://github.com/acme/app.git/git-receive-pack";
-const ZERO: &str = "0000000000000000000000000000000000000000";
+pub(crate) const PUSH_URL: &str = "https://github.com/acme/app.git/git-receive-pack";
+pub(crate) const ZERO: &str = "0000000000000000000000000000000000000000";
 
 fn send(forge: &FakeForge, request: UpstreamRequest) -> (u16, Vec<u8>) {
     let mut response = forge.send(request).expect("the fake forge answers");
@@ -26,7 +26,7 @@ fn pkt(out: &mut Vec<u8>, data: &[u8]) {
 
 /// A receive-pack request body: `commands` (`old new ref`), the first carrying `caps`, then a
 /// pack of no objects unless every command deletes.
-fn push_body(forge: &FakeForge, commands: &[(&str, &str, &str)], caps: &str) -> Vec<u8> {
+pub(crate) fn push_body(forge: &FakeForge, commands: &[(&str, &str, &str)], caps: &str) -> Vec<u8> {
     let mut body = Vec::new();
     for (n, (old, new, name)) in commands.iter().enumerate() {
         let line = if n == 0 {
@@ -52,7 +52,7 @@ fn git_bytes(bare: &Path, args: &[&str], input: &[u8]) -> Vec<u8> {
     out.out
 }
 
-fn post(forge: &FakeForge, body: Vec<u8>) -> (u16, String) {
+pub(crate) fn post(forge: &FakeForge, body: Vec<u8>) -> (u16, String) {
     let (status, bytes) = send(
         forge,
         UpstreamRequest {
