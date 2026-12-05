@@ -493,6 +493,7 @@ fn raise(project: &dyn Project, ask: &MergeAsk) -> Result<String, String> {
         repo: Some(repo.clone()),
         number: ask.request.number,
         act: ask.request.act,
+        pin: ask.request.pin.clone(),
     };
     let holds = project.holds();
     let resolve = |request: &Request| -> Result<(MergeKey, mergehold::Facts), String> {

@@ -910,6 +910,11 @@ impl ChatPolicy {
     /// The merge and merge-queue mutations are each held as the act they name, which the
     /// person's press performs and no other. Auto-merge, and a GitLab accept that sets a merge
     /// strategy, are refused with a reason; undoing one is never held.
+    ///
+    /// **Each is held only pinned to its head** (#9070), as a held REST merge must name its
+    /// `sha`: one with no `expectedHeadOid` (GitLab: `sha`) that is a whole commit id
+    /// ([`graphql::merge_pin`]) is refused with how to pin it ([`graphql::unpinned_said`]). The
+    /// pin goes to the ask, which is raised only while the request is at that head.
     pub(super) fn held_graphql_merge(
         &self,
         head: &RequestHead,
@@ -917,7 +922,7 @@ impl ChatPolicy {
         objects: &dyn ObjectRepo,
     ) -> Option<Result<crate::heldact::Requested, &'static str>> {
         // The merge routes as they open, before the pin [`Self::decide_merging`] asks of a merge
-        // it carries: the person's press merges the head it showed them, pinned or not.
+        // it carries: an unpinned one is refused below with how to pin it.
         let Decision::Allow(allowed) = self.decide_as(head, body, objects, true) else {
             return None;
         };
@@ -938,10 +943,15 @@ impl ChatPolicy {
         if let Some(said) = graphql::strategy_said(kind, body) {
             return Some(Err(said));
         }
+        let Some(pin) = graphql::merge_pin(kind, body)
+            .and_then(|pin| crate::mergehold::HeadSha::try_from(pin).ok())
+        else {
+            return Some(Err(graphql::unpinned_said(kind)));
+        };
         let named = graphql::merge_target(kind, &repos, body, objects)
             .and_then(|(path, number, act)| {
                 let repo = crate::mergehold::Repo::try_from(path).ok()?;
-                Some(crate::heldact::Requested::land_of(repo, number, act))
+                Some(crate::heldact::Requested::land_of(repo, number, act, pin))
             })
             .ok_or("purlis could not read which pull request of this repo the document merges (it reads one mutation with one field); ask the person to merge it");
         Some(named)

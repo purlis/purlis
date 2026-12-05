@@ -122,6 +122,7 @@ impl Fake {
                 repo: None,
                 number,
                 act: Default::default(),
+                pin: None,
             },
             cwd: self.clone.display().to_string(),
         }
@@ -362,6 +363,7 @@ fn a_project_closed_before_the_merge_is_asked_about_answers_no() {
             repo: None,
             number: 12,
             act: Default::default(),
+            pin: None,
         },
         cwd: "/".to_owned(),
     };

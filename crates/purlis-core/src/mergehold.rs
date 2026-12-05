@@ -200,6 +200,12 @@ pub struct Request {
     /// [`LandAs::Merge`], and the line it sends then has no such field, as before.
     #[serde(default, skip_serializing_if = "LandAs::is_merge")]
     pub act: LandAs,
+    /// **The head the chat pinned** (#9070): a held GraphQL merge's `expectedHeadOid` (GitLab:
+    /// `sha`), which it must name. The ask is raised only while the forge says the request is at
+    /// it ([`asked`]), so the head the person is shown, and the press merges, is the one the chat
+    /// named. A hook's merge command names none, and its line has no such field, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<HeadSha>,
 }
 
 /// **The act a held request asks for**, which the person's press performs and nothing else
@@ -541,6 +547,7 @@ fn merge_of(toks: &[String]) -> Option<Merge> {
                 repo,
                 number,
                 act: LandAs::Merge,
+                pin: None,
             }),
         _ => None,
     };
@@ -787,7 +794,8 @@ pub type Resolve<'a> = dyn Fn(&Request) -> Result<(MergeKey, Facts), String> + '
 /// **The app's half of a held merge**: `resolve` finds the request in the project and reads it
 /// from the forge, as the app's adapter does ([`MergeKey`], [`read`]), and chat `session`'s ask
 /// for it is held at `now`, with the facts the forge gave. Answers what became of it, or why
-/// nobody was asked.
+/// nobody was asked. A request the chat pinned ([`Request::pin`]) is asked only while the forge
+/// says it is at that head (#9070).
 pub fn asked(
     holds: &Holds,
     session: u32,
@@ -796,6 +804,16 @@ pub fn asked(
     now: u64,
 ) -> Result<(MergeKey, Raised), String> {
     let (key, facts) = resolve(request)?;
+    if let Some(pin) = &request.pin
+        && *pin != key.head
+    {
+        return Err(format!(
+            "the chat pinned head {}, but the forge says the request is at {} now, so a push \
+             landed after it was named. Review the new head, then ask again pinned to it.",
+            pin.as_str(),
+            key.head.as_str()
+        ));
+    }
     let raised = holds.raise_as(session, key.clone(), facts, request.act, now);
     Ok((key, raised))
 }

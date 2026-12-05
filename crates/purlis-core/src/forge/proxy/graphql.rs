@@ -250,10 +250,7 @@ pub(super) fn is_commit_id(text: &str) -> bool {
 /// `autoMergeStrategy` merges when its pipeline succeeds, so either merges a head pushed later.
 /// Each counts as unpinned, pin or none, and falls back to the hold, which refuses it.
 pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
-    let pin = match kind {
-        Kind::GitHub => "expectedHeadOid",
-        Kind::GitLab => "sha",
-    };
+    let pin = pin_key(kind);
     let Ok(json) = serde_json::from_slice::<Json>(body) else {
         return true;
     };
@@ -306,6 +303,56 @@ pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
             !pinned || (kind == Kind::GitLab && has_key(&input, STRATEGY_KEYS))
         })
     })
+}
+
+/// The input field a merge or an enqueue pins its head with.
+fn pin_key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::GitHub => "expectedHeadOid",
+        Kind::GitLab => "sha",
+    }
+}
+
+/// **The head a held merge document pins** (#9070), in lower case as a forge spells a commit:
+/// for a document that is exactly one mutation with one field, the one `expectedHeadOid` (GitLab:
+/// `sha`) at the top level of its one argument, `input`, as a whole commit id: where
+/// [`merges_unpinned`] reads a pin. `None` for any other document: it names no head the hold can
+/// ask at. Which mutation it is, and whether it is auto-merge or sets a strategy, the hold reads
+/// before it ([`super::policy::ChatPolicy::held_graphql_merge`]).
+pub(super) fn merge_pin(kind: Kind, body: &[u8]) -> Option<String> {
+    let (_, arguments) = mutation_arguments(body)?;
+    let Val::Obj(arguments) = &arguments else {
+        return None;
+    };
+    let [(argument, Val::Obj(input))] = arguments.as_slice() else {
+        return None;
+    };
+    if argument != "input" {
+        return None;
+    }
+    let mut pins = input.iter().filter(|(key, _)| key == pin_key(kind));
+    match (pins.next(), pins.next()) {
+        (Some((_, Val::Str(one))), None) if is_commit_id(one) => Some(one.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+/// **What a chat is told when its held merge or enqueue names no head** (#9070): nobody is
+/// asked, and it is told how to pin it, as a held REST merge must name its `sha`.
+pub(super) fn unpinned_said(kind: Kind) -> &'static str {
+    match kind {
+        Kind::GitHub => {
+            "a held merge or enqueue must pin the head it lands, so the person's press lands the \
+             commit you reviewed and no later push. Send it again with `expectedHeadOid` set to \
+             the head commit's whole id in its input (`gh pr merge --match-head-commit <sha>` \
+             sends it)"
+        }
+        Kind::GitLab => {
+            "a held merge must pin the head it lands, so the person's press lands the commit you \
+             reviewed and no later push. Send it again with `sha` set to the head commit's whole \
+             id in its input"
+        }
+    }
 }
 
 /// Whether the mutation `name` turns auto-merge on, which pins no head that holds
