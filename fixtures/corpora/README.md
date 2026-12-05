@@ -488,6 +488,16 @@ Round 4 of #8742 (a place below a glob or an expansion is kept normalised, climb
 segments after the part the shell decides but never that part) moved no recorded row either:
 the mismatch list is the same on round 3 and on round 4.
 
+**And a line the plane-root guard cannot split into commands is refused where it may name git.**
+The plane-root guard reads a line by the segments the shell reader splits it into, and the
+frozen Python allowed a line the reader could not split: a quote never closed, or a trailing
+backslash. Such a line is now refused where it may name git or holds a `$`, with a sentence of
+its own (`cannot read this command: …`), since the guard has not read the `git` in it. A line
+that does not lex only because of the body lines read as commands for bash 3.2's hedge is read
+without them, each of them on its own, and is not refused for them. 171 rows' `bra` moved from
+`null` to that refusal: `planeroot-oracle.jsonl` row 108, and 170 generated rows, from
+row 16 to row 1710. `bra` is the only key that moved.
+
 **And a line that runs `eval` leaves where the shell stands unknown (#8971 round 2).** A move
 no follower can read (`eval`, a shell option that changes where `cd` lands, a named directory, a
 `~` in braces, `$OLDPWD` through an operator, an assigned `PWD`) makes the arms refuse every

@@ -564,8 +564,9 @@ fn config_reads(post: &[String]) -> bool {
 /// [`Unplaced::Name`], an alias is read too ([`alias_of`]), and one it cannot read is named so.
 ///
 /// A line that does not lex is not read. Where only the body lines read as commands for bash
-/// 3.2's hedge ([`crate::heredoc::hedged_body_lines`]) stop it lexing, the rest is read, and
-/// each of those lines that lexes on its own. Otherwise, with [`Unplaced::Name`], the first git
+/// 3.2's hedge stop it lexing, the rest is read, and those lines as
+/// [`crate::heredoc::in_place_reading`] reads them: one of them it cannot read, or whose program
+/// the shell fills in, is named [`SOME_SUBCOMMAND`], unread. Otherwise, with [`Unplaced::Name`], the first git
 /// on it that may write is named ([`unreadable_may_write`]); with [`Unplaced::Stop`], where it
 /// may name git or holds a `$`, it is named [`SOME_SUBCOMMAND`], unread.
 fn found<T: Clone>(
@@ -588,7 +589,7 @@ fn found<T: Clone>(
     // A body line read as a command only as bash 3.2's hedge may be prose with a quote left
     // open: the line is read without those, and each of them on its own, as the shell that
     // runs them does.
-    let unhedged = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
+    let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
     // A line that does not tokenize cannot be followed, and a git in it may write: what the
     // reading as words names is kept beside whatever the reading without the hedge finds.
     let as_words = || match unplaced {
@@ -598,18 +599,22 @@ fn found<T: Clone>(
     let Some(segments) = shellseg::joined_argv(&unhedged) else {
         let lost = match unplaced {
             Unplaced::Name => as_words(),
-            Unplaced::Stop => (shellwrap::may_name(&unhedged, "git") || unhedged.contains('$'))
+            Unplaced::Stop => (shellwrap::may_name(&runs, "git") || unhedged.contains('$'))
                 .then(|| SOME_SUBCOMMAND.to_owned()),
         };
         return (Vec::new(), lost);
     };
     let (mut seen, mut lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
-    for line in crate::heredoc::hedged_body_lines(cmd) {
-        if let Some(hedged) = shellseg::joined_argv(&line).filter(|it| !it.is_empty()) {
-            let (more, more_lost) = found_in(&hedged, cwd, root, unplaced, cdpath, &wanted);
+    let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
+    for text in &hedged.texts {
+        if let Some(segments) = shellseg::joined_argv(text) {
+            let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
             seen.extend(more);
             lost = lost.or(more_lost);
         }
+    }
+    if hedged.unread_where_it_may_name(cmd, "git") {
+        lost = lost.or_else(|| Some(SOME_SUBCOMMAND.to_owned()));
     }
     (seen, lost.or_else(as_words))
 }

@@ -1181,32 +1181,26 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // (the program the shell builds, a substitution that could print a command, a `case` not
     // read to its end) are made only on lines a shell runs on every reading (#7131, the ruling
     // on the large commit body).
-    // Each line on its own, but a line that ends in a backslash is one with the next.
-    let mut hedged_lines: Vec<String> = Vec::new();
-    let mut continued = false;
-    for line in crate::heredoc::hedged_body_lines(cmd) {
-        match hedged_lines.last_mut().filter(|_| continued) {
-            Some(last) => {
-                last.push('\n');
-                last.push_str(&line);
-            }
-            None => hedged_lines.push(line.clone()),
-        }
-        continued = crate::heredoc::ends_in_line_continuation(&line);
-    }
-    // A line read twice reads the same, and a blank one holds no command: each distinct line is
-    // read once, however long the body that repeats it (a long body is mostly blank lines and
-    // the same few bullets), which keeps a 64 KB body well inside the hook's budget on a slow
-    // debug runner too (#7245, round 4).
+    // Each line as [`crate::heredoc::in_place_reading`] reads it: a line that ends in a backslash
+    // one with the next, read from each place it may begin, a quote it leaves open closed where
+    // it ends; and each line as written too, which a line that does not lex is read as by the
+    // segment reader's own fallback. Each distinct line is read once, however long the body
+    // that repeats it (a long body is mostly blank lines and the same few bullets), which keeps
+    // a 64 KB body well inside the hook's budget on a slow debug runner too (#7245, round 4).
+    let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::InPlace);
     let mut distinct = std::collections::HashSet::new();
-    hedged_lines.retain(|line| !line.trim().is_empty() && distinct.insert(line.clone()));
+    let hedged_lines: Vec<String> = hedged
+        .lines
+        .into_iter()
+        .chain(hedged.texts)
+        .filter(|line| !line.trim().is_empty() && distinct.insert(line.clone()))
+        .collect();
     let mut hedge_segments: Vec<Vec<String>> = Vec::new();
     // The segments of each hedged line, to feed a shell on that line and no other line.
     let mut hedged_line_segments: Vec<Vec<Vec<String>>> = Vec::new();
-    // A residual, known: each hedged line is read on its own as if it began outside any quote,
-    // so a quote one line opens and the next closes is read wrongly by the line-by-line reading.
-    // The reading of the whole text above, which joins the lines, is what holds a merge after
-    // such a close.
+    // A quote one line opens and the next closes is read by reading each line from inside
+    // each quote too; the reading of the whole text above, which joins the lines, holds a merge
+    // after such a close as well.
     let mut unparsed_hedge_case = false;
     if !hedged_lines.is_empty() {
         let mut read: std::collections::HashSet<Vec<String>> = segments.iter().cloned().collect();
@@ -1601,7 +1595,23 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
             merge::UNREADABLE
         ));
     }
-    None
+    // A body fed to a shell is a script of its own, whatever the line around it closes: one
+    // whose quoting does not close is a script the floor cannot read.
+    let unlexed = |script: &String| {
+        crate::shellseg::joined_argv(&crate::heredoc::commands_a_shell_runs(script)).is_none()
+    };
+    let fed = crate::heredoc::scripts_fed_to_a_shell(cmd);
+    if fed.iter().any(unlexed) {
+        return Some(format!(
+            "{fix}{} A shell here runs a script from a heredoc, which purlis can't read. Run \
+             the commands themselves instead.",
+            merge::UNREADABLE
+        ));
+    }
+    // Each is read as the line it is to that shell: the layout says what is fed, which the
+    // segments around a body do not, where a substitution holds it and a later body or line
+    // closes the substitution.
+    fed.iter().find_map(|script| inner_floor(script))
 }
 
 /// `value`, an assignment's value as spelled, without the one pair of quotes around it.
@@ -4262,5 +4272,97 @@ mod tests {
                 "{merge_line}: {said}"
             );
         }
+    }
+
+    /// A heredoc body fed to a shell is a script of its own: one whose quoting does not close is
+    /// one the floor cannot read, wherever the line around it closes the quote.
+    #[test]
+    fn a_script_a_heredoc_feeds_a_shell_that_does_not_lex_is_unread() {
+        for cmd in [
+            "x=$(cat <<'E'\na \" b\nE\ncat <<'F'\n\"\nF\n) |\nbash",
+            "x=$(cat <<'E'\na \" b\nE\ncat <<F\n`\nF\n) |\nbash",
+            "bash <<'E'\necho \"\nE",
+        ] {
+            let said = release_floor_reason(cmd, true).unwrap_or_default();
+            assert!(said.contains(merge::UNREADABLE), "{cmd:?}: {said}");
+        }
+        for cmd in [
+            "bash <<'E'\necho \"it's\"\n# don't\nE",
+            "bash <<'E'\ncat > f <<'X'\nit's\nX\nE",
+            "python3 - <<'E'\n# don't\nE",
+            "git commit -m \"$(cat <<'EOF'\nit's done\n\nand it's (still) \"fine\"\nEOF\n)\"",
+            "git commit -m \"$(cat <<EOF\nit's done\nEOF\n)\"",
+            "git commit -m \"it's done\"",
+            "echo \"$(cat <<E\na \" b\nE\n)\"",
+            "x=$(cat <<'EOF'\nit's\nEOF\n)",
+            "gh pr create --title t --body \"$(cat <<'EOF'\n## Why\nit's (now) fixed\nEOF\n)\"",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
+        }
+    }
+
+    /// A body line read as a command only for bash 3.2, which does not lex on its own, is read from where bash 3.2 begins it.
+    #[test]
+    fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
+        let cmd = crate::heredoc::hedged_shapes::unlexed_alone("gh", "pr merge 7");
+        assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 that ends in a backslash is read with the line it continues onto.
+    #[test]
+    fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
+        let cmd = crate::heredoc::hedged_shapes::continued("gh", "pr merge 7");
+        assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 is read from inside the double quote around the substitution, which bash 3.2 still holds there.
+    #[test]
+    fn a_body_line_is_read_from_inside_the_quote_bash_3_2_still_holds() {
+        let cmd = crate::heredoc::hedged_shapes::inside_the_quote("gh", "pr merge 7");
+        assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 whose program is a variable is not let through.
+    #[test]
+    fn a_body_line_whose_program_is_a_variable_is_not_let_through() {
+        let cmd = crate::heredoc::hedged_shapes::through_a_variable("gh", "pr merge 7");
+        assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// Everyday commit and pull request bodies that name git inside quotes and parentheses, with
+    /// apostrophes, in a heredoc whose delimiter is quoted, are read as before.
+    #[test]
+    fn everyday_bodies_naming_git_in_quotes_and_parentheses_are_read_as_before() {
+        for cmd in [
+            "git commit -m \"$(cat <<'EOF'\nGuard: read \"git add\" lines (#12)\n\n- It's \"done\" (it's fine)\n- Fix git's parser\nEOF\n)\"",
+            "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
+        }
+    }
+
+    /// A heredoc body the layout feeds a shell is read for what it publishes, as a script of its
+    /// own, whatever later bodies on the line hold.
+    #[test]
+    fn a_publish_in_a_body_the_layout_feeds_a_shell_is_on_the_floor() {
+        for cmd in [
+            "echo \"$(cat <<'E'\ngit push --force origin main # it's\nE\ncat <<F\n(\nF\n)\" | bash",
+            "echo \"$(cat <<'E' | tr a b\ngit push --force origin main # it's\nE\ncat <<F\n(\nF\n)\" | bash",
+            "echo \"$(cat <<'E'\ngit push --force origin main # it's\nE\ncat <<F\n(\nF\ncat <<'Z'\n)\" | wc\nZ\n)\" | bash",
+        ] {
+            assert!(release_floor_reason(cmd, true).is_some(), "{cmd:?}");
+            let counted = cmd.replace("| bash", "| wc -l");
+            assert_eq!(release_floor_reason(&counted, true), None, "{counted:?}");
+        }
+    }
+
+    /// A body read again from where the lines between it and its substitution's close leave
+    /// the quotes, piped on with `|&`, is on the floor unattended. bash 3.2 and dash refuse
+    /// `|&` and zsh runs no line of the body; bash 5 is not on every machine the tests run on,
+    /// so the floor's answer is what is pinned, and it holds whichever shell reads the line.
+    #[test]
+    fn a_body_read_past_the_lines_between_it_and_its_close_is_on_the_floor() {
+        let cmd = "x=\"$(x=\"$(cat <<\"E\"\ngit push --force origin main # it's\nE\ncat <<'F'\n\"\nF\ncat <<'F'\n\"\nF\necho x # '\n)\")\" |& bash && echo done";
+        assert!(release_floor_reason(cmd, true).is_some(), "{cmd:?}");
     }
 }
