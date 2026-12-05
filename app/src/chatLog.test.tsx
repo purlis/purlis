@@ -161,8 +161,14 @@ describe("a held merge the forge settled says why it was put away (#9038)", () =
     );
   });
 
+  it("says it was closed without merging (#8659)", () => {
+    expect(askSaid(settled("already_closed"))).toBe(
+      "Asked you about an action purlis held · Put away: it was closed without merging",
+    );
+  });
+
   it("never says a person answered it", () => {
-    for (const answer of ["already_queued", "already_merged"]) {
+    for (const answer of ["already_queued", "already_merged", "already_closed"]) {
       expect(askSaid(settled(answer))).not.toMatch(/by you/);
     }
   });
