@@ -3144,12 +3144,13 @@ function cockpitOf(
       path: state.panels?.paths[focus.repo],
     };
   const { piece } = stands;
-  // Named by its branch, or its folder on a detached HEAD; `on` is git's branch alone, which Copy
-  // branch name copies, never the folder's name (#8810).
-  const name = piece?.branch || focus.piece;
+  // Named as core names the folder's Repos row (`RowWords.name`, D28.37, #8804): its branch in
+  // words, cut at a word, or its own name on a detached HEAD; the folder's name only while its
+  // repo's listing is still to come. `on` is git's branch alone, which Copy branch name copies,
+  // never the folder's name (#8810).
   return {
     ref: { repo: focus.repo, piece: focus.piece },
-    name,
+    name: piece?.name ?? focus.piece,
     on: piece?.branch ?? "",
     path: piece?.path,
   };

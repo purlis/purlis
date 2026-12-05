@@ -133,6 +133,9 @@ export function stateFrom(model: ReposModel, workspace: string): WorkspaceState 
         piece: row.piece ?? row.id,
         path: row.path ?? "",
         branch: row.branch,
+        // The listing's name is the row's (D28.37); a fixture row with no name made by core draws
+        // its branch, as the stories did before core named rows.
+        name: row.words.name || (row.branch ?? row.piece ?? row.id),
         wired: true,
         stale: false,
         said: "",
