@@ -1346,14 +1346,16 @@ impl Requests for GitHub {
         Ok(())
     }
 
-    /// The pull request's `merged`, `headRefOid` and `mergeQueueEntry`, in one GraphQL read:
-    /// merged or queued only while its head is still `head_sha`.
+    /// The pull request's `merged`, `headRefOid`, `baseRefName` and `mergeQueueEntry`, in one
+    /// GraphQL read: merged or queued only while its head is still `head_sha` and its base is
+    /// still `base`.
     fn landing_at(
         &self,
         caller: &Caller,
         path: &str,
         pr: &Pr,
         head_sha: &str,
+        base: &str,
     ) -> Result<Landing, ForgeError> {
         let (owner, name) = owner_name(path);
         let number = pr.number.to_string();
@@ -1375,14 +1377,17 @@ impl Requests for GitHub {
             &doing,
         )?;
         let found = &answer["data"]["repository"]["pullRequest"];
-        let (Some(merged), Some(head)) = (found["merged"].as_bool(), found["headRefOid"].as_str())
-        else {
+        let (Some(merged), Some(head), Some(into)) = (
+            found["merged"].as_bool(),
+            found["headRefOid"].as_str(),
+            found["baseRefName"].as_str(),
+        ) else {
             return Err(ForgeError::new(format!(
-                "{doing}: GitHub named no merged state or head for #{}",
+                "{doing}: GitHub named no merged state, head or base for #{}",
                 pr.number
             )));
         };
-        Ok(if head != head_sha {
+        Ok(if head != head_sha || into != base {
             Landing::Open
         } else if merged {
             Landing::Merged
