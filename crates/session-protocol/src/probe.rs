@@ -12,7 +12,7 @@ use crate::version::Version;
 pub const PASSED: i32 = 0;
 
 /// `gh api user` failed: the forge did not take the person's sign-in through the route.
-pub const GH_FAILED: i32 = 1;
+pub const GH_FAILED: i32 = 10;
 
 /// `gh` went through, but git's dry-run push to the clone's `origin` did not.
 pub const PUSH_FAILED: i32 = 20;
@@ -23,5 +23,5 @@ pub const PUSH_FAILED: i32 = 20;
 /// is older.
 pub const PROBES_FORGE: Version = Version {
     major: 1,
-    minor: 107,
+    minor: 108,
 };
