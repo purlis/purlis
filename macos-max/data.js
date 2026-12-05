@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796494132508,
+  "lastUpdate": 1796498861771,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -11464,6 +11464,126 @@ window.BENCHMARK_DATA = {
             "value": 135,
             "unit": "ms",
             "extra": "median of 10 switches: 144, 137, 131, 127, 128, 132, 134, 143, 136, 136 ms; worst 144 ms; commit f9fadbf09b6fa9ada3673463aadac7b118e12a00, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d9e9bdbe628d81f5b4c2239beac421989492c03a",
+          "message": "Runners C: a chat on a pool's own runner forwards its forge calls through the desktop (#8734) (#9025)\n\n* Switch three refusals off, to see each test fail in CI (#8734)\n\nCompares a route's runner by device alone, skips the re-read of the pairing,\nand drops a stream to an app with no routes unanswered. Reverted by the next\ncommit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the three refusals back on (#8734)\n\nReverts the commit before it, whose forge route tests failed on each.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch B's runner route, start route, doors' wiring and folder removal off, to see their tests fail in CI (#8734)\n\nReverted by the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch B's runner route, start route, doors' wiring and folder removal back on (#8734)\n\nReverts the switched-off commit, whose run showed each of their tests fail\nin CI. The doors' integration test opens without the shell's steering, as\nevery test there does.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch off the review fixes' guards, to see their tests fail in CI (#8734, B)\n\nReverted in the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch off the pinned refusal too, to see its tests fail in CI (#8734, B)\n\nReverted with the commit before.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the review fixes' guards back on, and shed the shell's steering first in the doors' folder test (#8734, B)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch off the doors' cap, to see the cap test fail in CI (#8734, B)\n\nReverted in the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the doors' cap back on (#8734, B)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* A chat on a pool's own runner gets a forge route of the project the desktop started it in, and a pool runner's link is bound to the key it was proved with; the route's project switched off to see its tests fail in CI (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the pool route's project back on; a chat put back takes the runner its own link reached, and both runner kinds share one reached name (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Move forgeroute::pairings' tests into their own file, as a move alone (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* A Docker pool's runner is judged for its chat's logins by its keyed name, a put-back looks only at pool runners, and the pool runner choice is shared with the relay; the keyed name's login match switched off to see its test fail in CI (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the keyed name's login match back on (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T18:18:51Z",
+          "tree_id": "f6ec501c89d07e4360e39bde539ca0c508340f7a",
+          "url": "https://github.com/purlis/purlis/commit/d9e9bdbe628d81f5b4c2239beac421989492c03a"
+        },
+        "date": 1796498852543,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 44, 43, 43, 41, 41, 40, 41, 42, 40 ms; worst 50 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 44, 44, 42, 42, 44, 44, 42, 46 ms; worst 54 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 51, 47, 52, 66, 51, 51, 50, 50, 49 ms; worst 66 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 47, 49, 48, 50, 58, 47, 48, 51, 46 ms; worst 58 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 43, 37, 45, 51, 52, 37, 45, 58 ms; worst 58 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 318, 309, 314, 308, 328, 313, 308, 310, 306, 334 ms; worst 334 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 51, 44, 43, 36, 44, 37, 45, 39, 52 ms; worst 66 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 131,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 128, 146, 124, 132, 130, 127, 136, 147, 130 ms; worst 147 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 41, 59, 39, 38, 39, 38, 41, 39 ms; worst 59 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 39, 37, 41, 39, 39, 39, 39, 38 ms; worst 41 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 42, 43, 43, 42, 43, 44, 40, 43 ms; worst 47 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 33, 40, 42, 42, 41, 42, 42, 44, 41 ms; worst 59 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 57, 43, 45, 41, 39, 49, 37, 43, 37 ms; worst 57 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 265.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 264, 259, 279, 287, 256, 262, 267, 255, 276 ms; worst 287 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 47, 41, 50, 47, 41, 36, 45, 66, 45 ms; worst 66 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 144, 147, 130, 104, 128, 126, 126, 124, 119 ms; worst 147 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
