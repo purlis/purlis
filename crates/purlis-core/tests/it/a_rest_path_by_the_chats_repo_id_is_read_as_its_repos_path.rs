@@ -55,7 +55,10 @@ fn holding(mode: Mode) -> (Scene, Asks, Lines) {
                 .push((chat.to_owned(), said.to_owned()));
         },
     );
-    let objects = ObjectsWithHeads::default().pull("acme/app", "PR_kwDO_app", 7, "acme/app", "fix");
+    // The forge keeps the head once merged, so a carried merge deletes nothing (#7848).
+    let objects = ObjectsWithHeads::default()
+        .pull("acme/app", "PR_kwDO_app", 7, "acme/app", "fix")
+        .deleting("acme/app", "PR_kwDO_app", 7, false);
     let sink = asks.clone();
     let s = Scene::with_github_ids(
         objects,

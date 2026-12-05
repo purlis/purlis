@@ -20,7 +20,9 @@ use std::sync::{Arc, Mutex};
 
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::mergestance::PolicyMergeStance;
-use purlis_core::forge::proxy::{ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal};
+use purlis_core::forge::proxy::{
+    ChatId, HeldSink, Kind, ObjectRepo, Outcome, PullHead, PullRef, Refusal,
+};
 use purlis_core::heldact::Requested;
 
 use crate::support::forge_proxy::{Scene, graphql};
@@ -42,6 +44,21 @@ impl ObjectRepo for Pulls {
     fn pull_of(&self, kind: Kind, host: &str, id: &str) -> Option<(String, u64)> {
         let path = self.repo_of(kind, host, id)?;
         Some((path, 7))
+    }
+
+    /// Pull request 7 of `acme/app` is from a branch no chat here pushed, which the forge keeps
+    /// once merged, so a carried merge deletes nothing (#7848).
+    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+        let ours = match pull {
+            PullRef::Node(id) => id == "PR_kwDO_7",
+            PullRef::Number { repo, number } => repo == "acme/app" && number == 7,
+        };
+        ours.then(|| PullHead {
+            repo: "acme/app".to_owned(),
+            branch: "topic".to_owned(),
+            oid: HEAD.to_owned(),
+            deletes_on_merge: Some(false),
+        })
     }
 }
 
