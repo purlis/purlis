@@ -1456,6 +1456,16 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "a stack of the state folder's letters",
             "pushd dev.purlis.app; ",
         ),
+        // Values made through an operator, each name looked for once (#9061 class 6).
+        ("operator values assigned and never read", "a=${PWD%/}; "),
+        (
+            "an operator value carried into a subshell that closes",
+            "x=${PWD%/}; (cd \"$x/a\" && cargo test); cat b; ",
+        ),
+        (
+            "an operator value copied to a name read",
+            "cp ${HOME%/}/a b; cat c; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));
