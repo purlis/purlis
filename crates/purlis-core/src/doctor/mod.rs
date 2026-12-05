@@ -45,7 +45,6 @@ mod host_log;
 mod inventory;
 mod layer;
 #[cfg(unix)]
-#[cfg(unix)]
 mod left;
 mod mcp;
 mod memory;
@@ -56,6 +55,7 @@ mod plugin;
 mod profiles;
 mod readiness;
 mod remote;
+#[cfg(unix)]
 mod removed;
 mod repos_folder;
 mod rules;

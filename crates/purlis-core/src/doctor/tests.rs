@@ -4609,3 +4609,15 @@ fn doctor_in_a_chat_says_it_cannot_read_the_trash() {
         "no count from a chat: {rows:?}"
     );
 }
+
+/// R-501: in a chat, doctor says once that it cannot read purlis's app state, even where a look
+/// at it finds nothing: a sandbox's denial can read as nothing there, and is never silence.
+#[cfg(unix)]
+#[test]
+fn doctor_in_a_chat_says_it_cannot_read_even_where_it_sees_no_app_state() {
+    let (_dir, root) = plane("schema = 1\n");
+    let mut d = doctor(&root);
+    d.confined = true;
+    let details: Vec<String> = left::rows(&d).into_iter().map(|row| row.detail).collect();
+    assert_eq!(details, ["purlis cannot read this from a chat"]);
+}

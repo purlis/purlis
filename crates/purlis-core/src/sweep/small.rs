@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The small JSON files beside Removed** (design §3.6, R-161): `folders-seen.json`,
-//! `sweep-consent.json`, `clock.json` and `deleting-priority.json` in `<state>`. One reader, which reads a file that is not
-//! there or cannot be read (torn, a link, not JSON) as empty; and one writer, which writes a
-//! temp file and renames it over the file, so a reader never sees half of one.
+//! `sweep-consent.json`, `clock.json` and `deleting-priority.json` in `<state>`. One reader,
+//! which reads a file that is not there or cannot be read (torn, a link, not JSON) as empty; and
+//! one writer, which writes a temp file and renames it over the file, so a reader never sees
+//! half of one.
 //! `setting-hold.json` is not one of them: it reads unreadable as held (design §3.10).
 
 use std::io;

@@ -1396,6 +1396,10 @@ pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
 /// under way here), and no record of it is here; one whose mark is here is that mark's
 /// ([`unlock_ended`] and recovery's rows). Recovery's alone, once the project's arrival has
 /// been followed, so a move's marks are read where they now are.
+///
+/// It runs at every recovery, not only a copy's first: it also takes off the lock of a mark
+/// whose record has gone (R1.2's expiry, once it deletes) or that a move's carry left behind.
+/// Each is a registration whose folder purlis no longer removes, so only the lock goes.
 pub(crate) fn unlock_not_held(plane: &Path, ws: &str, records: &dyn Records) {
     unlock_where(plane, ws, records, &|steps| steps.is_none());
 }

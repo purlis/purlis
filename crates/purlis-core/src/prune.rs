@@ -464,10 +464,7 @@ pub fn prune_with(
         && let Some(state) = crate::appstate::dir(plane)
     {
         // A child that found its entry changed set it aside, and ended done (R-628).
-        let records = crate::sweep::intent::StateRecords::at(&state)
-            .with_project(&crate::names::state(plane))
-            .with_plane(plane)
-            .telling_no_one();
+        let records = crate::sweep::intent::StateRecords::reading(&state, plane);
         for mark in &ended.done {
             if let Some(line) = records.set_aside_said(*mark) {
                 said(Say::Warn(line.into()));

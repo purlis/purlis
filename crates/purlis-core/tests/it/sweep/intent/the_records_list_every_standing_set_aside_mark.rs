@@ -137,3 +137,45 @@ fn the_records_list_every_standing_set_aside_mark() {
     );
     assert_eq!(volume.syncs(), syncs, "the read writes nothing");
 }
+
+/// R-628: a notice names only a place plainly below its root. One whose recorded path climbs out
+/// or is absolute is not listed, though something stands where it leads: what the window would
+/// reveal is never a place outside purlis's trash.
+#[test]
+fn a_set_aside_place_that_is_not_plainly_below_its_root_is_never_a_notice() {
+    purlis_core::unsteered!();
+    let (s, _volume) = state();
+    std::fs::create_dir_all(s.project.join("trash/a/plain")).unwrap();
+    let outside = s.project.parent().expect("its folder").join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let mut listed = Vec::new();
+    for (n, path) in [
+        "trash/a/plain".to_owned(),
+        "../outside".to_owned(),
+        "trash/../../outside".to_owned(),
+        outside.display().to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let one = mark(&format!("fix-{n}"), u128::try_from(n).unwrap() + 1);
+        s.records.step(&one, marked(&one, 1)).unwrap();
+        s.records
+            .step(&one, set_aside(&path, SetAsideWhy::Unexpected))
+            .unwrap();
+        listed.push(one);
+    }
+    let notices: Vec<String> = s
+        .records
+        .set_aside_notices_of(&[WS])
+        .unwrap()
+        .into_iter()
+        .map(|notice| notice.path)
+        .collect();
+    assert_eq!(
+        notices,
+        [s.project.join("trash/a/plain").display().to_string()]
+    );
+    assert_eq!(s.records.set_aside_said(listed[1].id), None);
+}

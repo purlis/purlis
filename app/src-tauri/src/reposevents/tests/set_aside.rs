@@ -197,6 +197,10 @@ fn the_model_lists_every_standing_set_aside_mark() {
         )
         .unwrap();
     let events = sent.of(&plane).len();
+    assert!(
+        !listed(&crate::reposmodel::of_held(&held)).contains(&by_the_child.id.to_string()),
+        "nothing is told until the app reaps it"
+    );
     held.deleting_child_reaped();
     after_the_run(&planes, &plane, &clock, 5);
     let reaped = crate::reposmodel::of_held(&held);

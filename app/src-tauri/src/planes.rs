@@ -3197,19 +3197,10 @@ impl Held {
                 {
                     let data = purlis_core::appstate::data_home(&self.root)?;
                     let state = purlis_core::appstate::made(&self.root).ok()?;
-                    let slot = Arc::clone(&self.reaped);
-                    let reaped: purlis_core::sweep::here::Reaped = Arc::new(move || {
-                        let tell = slot
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .clone();
-                        if let Some(tell) = tell {
-                            tell();
-                        }
-                    });
-                    purlis_core::sweep::here::Deleting::start(&data, &state, reaped).map(|queue| {
-                        Arc::new(queue) as Arc<dyn purlis_core::sweep::Later + Send + Sync>
-                    })
+                    purlis_core::sweep::here::Deleting::start(&data, &state, self.reaped_telling())
+                        .map(|queue| {
+                            Arc::new(queue) as Arc<dyn purlis_core::sweep::Later + Send + Sync>
+                        })
                 }
                 #[cfg(not(unix))]
                 {
@@ -3219,19 +3210,26 @@ impl Held {
             .clone()
     }
 
-    /// **A deleting child of its queue ended** (R-628): what its queue tells. The child's own
-    /// lines tell no one, so its sweeper reads every workspace's marks again, and the Repos
-    /// view's model follows where they changed (a set-aside notice comes or goes).
+    /// **What its deleting queue tells once a child ended** (R-628): the child's own lines tell
+    /// no one, so its sweeper reads every workspace's marks again, and the Repos view's model
+    /// follows where they changed (a set-aside notice comes or goes). Nothing until it has a
+    /// sweeper.
+    #[cfg(any(unix, test))]
+    fn reaped_telling(&self) -> purlis_core::sweep::here::Reaped {
+        let slot = Arc::clone(&self.reaped);
+        Arc::new(move || {
+            let tell = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if let Some(tell) = tell {
+                tell();
+            }
+        })
+    }
+
+    /// **A deleting child of its queue ended**: the very telling [`Self::deleting`] hands its
+    /// queue, for a test that has no child to reap.
     #[cfg(test)]
     pub(crate) fn deleting_child_reaped(&self) {
-        let tell = self
-            .reaped
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(tell) = tell {
-            tell();
-        }
+        self.reaped_telling()();
     }
 
     /// The flag its sweeper's recovery waits on ([`Self::who_is_open_is_known`] sets it).

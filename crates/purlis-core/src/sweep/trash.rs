@@ -715,18 +715,13 @@ pub fn left(
             if let Ok(id) = ulid::Ulid::from_string(&name)
                 && let Some(MarkFile::Lines(lines)) = records.read(id)?
             {
-                let last = lines
-                    .iter()
-                    .rev()
-                    .map(|line| line.step.kind())
-                    .find(|kind| *kind != StepKind::ForwardFailed);
+                let last = super::intent::last_step(&lines).map(|line| line.step.kind());
                 if matches!(last, Some(StepKind::SetAside | StepKind::DeleteAsked)) {
-                    let at = lines.iter().rev().find_map(|line| match &line.step {
-                        super::Step::SetAside { at, .. } => Some(at),
-                        _ => None,
-                    });
-                    if let Some(at) = at {
-                        left.set_aside.push(records.place_path(at));
+                    let at = super::intent::last_set_aside(&lines).map(|(at, _)| at);
+                    // Its place, where it is plainly below its root; else the entry is
+                    // listed as it stands in the trash.
+                    if let Some(path) = at.and_then(|at| records.place_below(at)) {
+                        left.set_aside.push(path);
                         continue;
                     }
                 }

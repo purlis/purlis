@@ -10,7 +10,7 @@
 use purlis_core::sweep::{Memory, Records};
 
 use super::super::manifest::locked_by_purlis;
-use super::recovery_follows_its_table_row_for_row::{crashed, recover_before_a_run};
+use super::recovery_follows_its_table_row_for_row::{crashed, recover_before_a_run, recover_with};
 
 #[test]
 fn a_copy_s_recovery_unlocks_a_registration_locked_for_a_mark_it_does_not_hold() {
@@ -40,5 +40,31 @@ fn a_copy_s_recovery_unlocks_a_registration_locked_for_a_mark_it_does_not_hold()
     assert!(
         copy.steps().is_empty(),
         "nothing is written for a mark it does not hold"
+    );
+}
+
+#[test]
+fn a_registration_locked_for_a_mark_the_project_holds_stays_that_mark_s() {
+    purlis_core::unsteered!();
+    // A run that died before its rename, its records here: recovery reaches the mark's own row
+    // with the lock still the mark's. A Restore begun of it is what recovery hands on before
+    // that row, so the lock is read there.
+    let (f, _done, original, bench) = crashed(false);
+    let (mark, _) = original.steps().into_iter().next().expect("the mark");
+    original.begin_restore(mark.id);
+    let at_its_row = std::sync::Mutex::new(None);
+    recover_with(
+        &f,
+        &original,
+        &bench,
+        &|_, _| {
+            *at_its_row.lock().unwrap() = Some(locked_by_purlis(&f, "done"));
+        },
+        false,
+    );
+    assert_eq!(
+        *at_its_row.lock().unwrap(),
+        Some(true),
+        "a lock whose mark this project holds stays that mark's until its own row"
     );
 }

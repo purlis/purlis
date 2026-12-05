@@ -38,25 +38,24 @@ const NORMAL_PRIORITY: &str =
     "Folders are deleted at normal priority: this system refused the background class.";
 
 pub(super) fn rows(d: &Doctor) -> Vec<Row> {
+    // A chat's sandbox denies the app state and the data home that names it, so a read there
+    // would only go quiet (a denied look, a denied file read as empty, a denial that reads as
+    // nothing there): it says so once, for all three rows, before it looks at anything.
+    if d.confined {
+        return vec![Row::warn(
+            NAME,
+            FROM_A_CHAT,
+            "Run `purlis doctor` in your own terminal to see what purlis left in its trash.",
+        )];
+    }
     let Some(state) = crate::appstate::dir(&d.root)
         .filter(|state| std::fs::symlink_metadata(state).is_ok_and(|meta| meta.is_dir()))
     else {
         return Vec::new();
     };
-    let records = StateRecords::at(&state)
-        .with_project(&crate::names::state(&d.root))
-        .with_plane(&d.root)
-        .telling_no_one();
+    let records = StateRecords::reading(&state, &d.root);
     let depth = Limits::default().manifest_depth;
-    let mut rows = if d.confined {
-        vec![Row::warn(
-            NAME,
-            FROM_A_CHAT,
-            "Run `purlis doctor` in your own terminal to see what purlis left in its trash.",
-        )]
-    } else {
-        leftovers(d, &state, &records, depth)
-    };
+    let mut rows = leftovers(d, &state, &records, depth);
     rows.extend(where_removed(d, &state, &records, depth));
     let priority: Priority = small::read(&state, Small::DeletingPriority);
     if priority.plain.is_some() {
@@ -172,14 +171,11 @@ fn open_mark_piece(read: MarkFile) -> Option<(String, String, String)> {
     let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
         return None;
     };
-    let kinds: Vec<StepKind> = lines.iter().map(|line| line.step.kind()).collect();
-    let last = kinds
+    let removed = lines
         .iter()
-        .rev()
-        .find(|kind| **kind != StepKind::ForwardFailed);
-    if kinds.contains(&StepKind::Removed)
-        || matches!(last, Some(StepKind::Released | StepKind::Deleted))
-    {
+        .any(|line| line.step.kind() == StepKind::Removed);
+    let last = crate::sweep::intent::last_step(&lines).map(|line| line.step.kind());
+    if removed || matches!(last, Some(StepKind::Released | StepKind::Deleted)) {
         return None;
     }
     Some((marked.ws.clone(), marked.repo.clone(), marked.piece.clone()))

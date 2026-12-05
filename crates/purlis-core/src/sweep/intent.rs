@@ -133,11 +133,26 @@ pub fn marks_its_folder(lines: &[IntentLine], gone: impl Fn(&Place) -> bool) -> 
 }
 
 /// A mark's last line that is a step: `forward_failed` is a count on the mark, not a step.
-fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
+pub(crate) fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
     lines
         .iter()
         .rev()
         .find(|line| line.step.kind() != StepKind::ForwardFailed)
+}
+
+/// **What the sweeper's marks read hands the Repos view** ([`StateRecords::view_of`]): the open
+/// marks with their folders, and the standing set-aside notices.
+pub type ViewOf = (
+    Vec<(Folder, crate::reposmodel::Marked)>,
+    Vec<crate::reposmodel::SetAsideNotice>,
+);
+
+/// Where and why a mark's lines last set it aside, if they ever did.
+pub(crate) fn last_set_aside(lines: &[IntentLine]) -> Option<(&Place, &super::SetAsideWhy)> {
+    lines.iter().rev().find_map(|line| match &line.step {
+        Step::SetAside { at, why, .. } => Some((at, why)),
+        _ => None,
+    })
 }
 
 /// **Whether a chat finds `folder` being removed** (R-106, D7.9): one `stat` of its open
@@ -279,6 +294,15 @@ impl StateRecords {
     pub fn telling_no_one(mut self) -> Self {
         self.told = None;
         self
+    }
+
+    /// **The records in `state` of the project at `plane`, to read**: its places read against
+    /// the project's state folder and its root, and telling no one (a reader writes no line).
+    pub fn reading(state: &Path, plane: &Path) -> Self {
+        Self::at(state)
+            .with_project(&crate::names::state(plane))
+            .with_plane(plane)
+            .telling_no_one()
     }
 
     /// **Whether mark `id` has a folder in a trash place**, `trash/<id>` in `<state>` or in the
@@ -479,16 +503,22 @@ impl StateRecords {
         &self,
         wss: &[&str],
     ) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        Ok(self.view_of(wss)?.0)
+    }
+
+    /// **[`Self::view_marks_of`] and [`Self::set_aside_notices_of`] of `wss`, from one scan**
+    /// of the record (counted once): what the sweeper's marks read hands the Repos view.
+    pub fn view_of(&self, wss: &[&str]) -> io::Result<ViewOf> {
         crate::forklock::counting::note_a_mark_scan();
-        Ok(self
-            .marks()?
-            .into_iter()
+        let marks = self.marks()?;
+        let open = marks
+            .iter()
             .filter_map(|(_, read)| match read {
-                MarkFile::Lines(lines) => self.view_mark(&lines),
+                MarkFile::Lines(lines) => self.view_mark(lines),
                 // A mark that cannot be read is an open removal of the folder it names, as
                 // far as the view knows: Removing, never Due. One that names no folder is
                 // recovery's to set aside.
-                MarkFile::Unreadable(folder) => folder.map(|folder| {
+                MarkFile::Unreadable(folder) => folder.clone().map(|folder| {
                     (
                         folder,
                         crate::reposmodel::Marked {
@@ -500,7 +530,16 @@ impl StateRecords {
                 }),
             })
             .filter(|(folder, _)| wss.contains(&folder.ws.as_str()))
-            .collect())
+            .collect();
+        let notices = marks
+            .iter()
+            .filter_map(|(id, read)| match read {
+                MarkFile::Lines(lines) => self.set_aside_notice(*id, lines),
+                MarkFile::Unreadable(_) => None,
+            })
+            .filter(|notice| wss.contains(&notice.ws.as_str()))
+            .collect();
+        Ok((open, notices))
     }
 
     /// **Every standing set-aside mark of `wss`** (R-628, D24.6, D25.5): each mark whose last
@@ -515,18 +554,9 @@ impl StateRecords {
         &self,
         wss: &[&str],
     ) -> io::Result<Vec<crate::reposmodel::SetAsideNotice>> {
-        Ok(self
-            .marks()?
-            .into_iter()
-            .filter_map(|(id, read)| match read {
-                MarkFile::Lines(lines) => self.set_aside_notice(id, &lines),
-                MarkFile::Unreadable(_) => None,
-            })
-            .filter(|notice| wss.contains(&notice.ws.as_str()))
-            .collect())
+        Ok(self.view_of(wss)?.1)
     }
 
-    /// One mark's notice, where it stands set aside ([`Self::set_aside_notices_of`]).
     /// **The terminal's line for mark `id`, where it stands set aside** (R-628): its folder's
     /// name, then the same sentence the window's notice says, with where it is. `None` where it
     /// is not set aside, its entry is gone, or its record cannot be read.
@@ -544,6 +574,9 @@ impl StateRecords {
         ))
     }
 
+    /// One mark's notice, where it stands set aside ([`Self::set_aside_notices_of`]): its
+    /// last step `set_aside` (or `delete_asked` after it), its entry not gone, and its place
+    /// plainly below its root ([`Self::place_below`]).
     fn set_aside_notice(
         &self,
         id: ulid::Ulid,
@@ -558,14 +591,11 @@ impl StateRecords {
         ) {
             return None;
         }
-        let (at, why) = lines.iter().rev().find_map(|line| match &line.step {
-            Step::SetAside { at, why, .. } => Some((at, why)),
-            _ => None,
-        })?;
+        let (at, why) = last_set_aside(lines)?;
         if self.gone(at) {
             return None;
         }
-        let path = self.place_path(at).display().to_string();
+        let path = self.place_below(at)?.display().to_string();
         Some(crate::reposmodel::SetAsideNotice {
             mark: id.to_string(),
             ws: marked.ws.clone(),
@@ -607,10 +637,7 @@ impl StateRecords {
             return None;
         }
         // The last time purlis set it aside, where it did.
-        let aside = lines.iter().rev().find_map(|line| match &line.step {
-            Step::SetAside { at, why, .. } => Some((at, why)),
-            _ => None,
-        });
+        let aside = last_set_aside(lines);
         let (set_aside, path_gone) = match aside {
             Some((at, why)) => (
                 Some(crate::reposmodel::SetAsideNote {
@@ -631,27 +658,33 @@ impl StateRecords {
         ))
     }
 
-    /// Where `place` is: below its root where the root is known, else as written.
-    pub(crate) fn place_path(&self, place: &Place) -> PathBuf {
-        let root = match place.at {
+    /// The root `place` is read against, where these records know it.
+    fn root_of(&self, place: &Place) -> Option<&Path> {
+        match place.at {
             PlaceRoot::State => Some(self.state.as_path()),
             PlaceRoot::Project => self.project.as_deref(),
             PlaceRoot::Plane => self.plane.as_deref(),
-        };
-        match root {
+        }
+    }
+
+    /// Where `place` is: below its root where the root is known, else as written.
+    pub(crate) fn place_path(&self, place: &Place) -> PathBuf {
+        match self.root_of(place) {
             Some(root) => root.join(&place.path),
             None => PathBuf::from(&place.path),
         }
     }
 
+    /// **Where `place` is, only where it is plainly below its known root** (R-628): its path a
+    /// plain relative one, neither absolute nor climbing out with `..`. What a notice names, and
+    /// what the window would reveal, is never a place outside it.
+    pub(crate) fn place_below(&self, place: &Place) -> Option<PathBuf> {
+        place.below(self.root_of(place)?)
+    }
+
     /// Whether a set-aside place is gone; one that cannot be told is not.
     fn gone(&self, place: &Place) -> bool {
-        let root = match place.at {
-            PlaceRoot::State => Some(self.state.as_path()),
-            PlaceRoot::Project => self.project.as_deref(),
-            PlaceRoot::Plane => self.plane.as_deref(),
-        };
-        let Some(root) = root else {
+        let Some(root) = self.root_of(place) else {
             return false;
         };
         // Only a plain path below its root is read, by a held walk: one that climbs out, is

@@ -1074,14 +1074,9 @@ fn scan_marks(state: &Path, plane: &Path, wss: &[String]) -> io::Result<Scanned>
     #[cfg(unix)]
     {
         let wss: Vec<&str> = wss.iter().map(String::as_str).collect();
-        let records = super::intent::StateRecords::at(state)
-            .with_project(&crate::names::state(plane))
-            .with_plane(plane)
-            .telling_no_one();
-        Ok(Scanned {
-            marks: records.view_marks_of(&wss)?,
-            set_aside: records.set_aside_notices_of(&wss)?,
-        })
+        let (marks, set_aside) =
+            super::intent::StateRecords::reading(state, plane).view_of(&wss)?;
+        Ok(Scanned { marks, set_aside })
     }
     #[cfg(not(unix))]
     {
