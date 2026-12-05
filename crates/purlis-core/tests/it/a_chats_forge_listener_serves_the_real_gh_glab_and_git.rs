@@ -19,10 +19,11 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use fake_forge::FakeForge;
+use purlis_core::enforcement::Mode;
 use purlis_core::forge::pin::{NoPin, Pin};
 use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
 use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
-use purlis_core::forge::proxy::{EndpointKind, Kind, ObjectRepo, Verdict};
+use purlis_core::forge::proxy::{EndpointKind, Kind, ObjectRepo, Unanswered, Verdict};
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 
@@ -155,7 +156,36 @@ impl ObjectRepo for AsksTheForge {
         if kind != Kind::GitHub {
             return None;
         }
-        let body = serde_json::json!({ "query": QUERY, "variables": { "id": node_id } });
+        self.ask(QUERY, node_id)?["data"]["node"]["repository"]["nameWithOwner"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+    }
+
+    /// The pull request a node id is, asked as the app's lookup asks (`NUMBER_QUERY`), so a held
+    /// merge or enqueue can be named for the person.
+    fn pull_of(
+        &self,
+        kind: Kind,
+        host: &str,
+        node_id: &str,
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        const NUMBER_QUERY: &str =
+            "query($id: ID!) { node(id: $id) { ... on PullRequest { number } } }";
+        let Some(repo) = self.repo_of(kind, host, node_id) else {
+            return Ok(None);
+        };
+        let number = self
+            .ask(NUMBER_QUERY, node_id)
+            .and_then(|answer| answer["data"]["node"]["number"].as_u64())
+            .filter(|n| *n > 0);
+        Ok(number.map(|number| (repo, number)))
+    }
+}
+
+impl AsksTheForge {
+    /// The fake forge's answer to `query` about `node_id`, sent with the person's credential.
+    fn ask(&self, query: &str, node_id: &str) -> Option<serde_json::Value> {
+        let body = serde_json::json!({ "query": query, "variables": { "id": node_id } });
         let answer = self
             .0
             .get()?
@@ -169,10 +199,7 @@ impl ObjectRepo for AsksTheForge {
         let mut text = Vec::new();
         let mut reader = answer.body;
         std::io::Read::read_to_end(&mut reader, &mut text).ok()?;
-        let json: serde_json::Value = serde_json::from_slice(&text).ok()?;
-        json["data"]["node"]["repository"]["nameWithOwner"]
-            .as_str()
-            .map(str::to_ascii_lowercase)
+        serde_json::from_slice(&text).ok()
     }
 }
 
@@ -583,6 +610,279 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
     }
 }
 
+/// Issues made on the fake's own side, as earlier work would have left them.
+fn seed_issues(forge: &FakeForge, titles: &[&str]) {
+    for title in titles {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: "https://api.github.com/repos/acme/app/issues".to_owned(),
+                headers: Vec::new(),
+                body: serde_json::json!({ "title": title })
+                    .to_string()
+                    .into_bytes(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST issues {title}");
+    }
+}
+
+/// Every request the listener read so far, as `METHOD target`, for a failure to show.
+fn requests_seen(s: &Setup) -> String {
+    s.seen
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(method, target, body)| format!("{method} {target} {body}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// #8399 and #8303: the chat's own issue list, filtered, and `--paginate` past its first page,
+/// whose next page GitHub's `Link` names by `repositories/{id}/`.
+#[test]
+fn gh_lists_and_paginates_the_chats_own_issues_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_issues(&s.forge, &["First flake", "Second flake", "Third flake"]);
+    let (ok, text) = s.gh(&["api", "repos/acme/app/issues?state=all&per_page=100"]);
+    assert!(
+        ok && text.contains("Third flake"),
+        "{text}\n--- seen:\n{}",
+        requests_seen(&s)
+    );
+    let (ok, text) = s.gh(&[
+        "api",
+        "--paginate",
+        "repos/acme/app/issues?state=all&per_page=1",
+        "--jq",
+        ".[].title",
+    ]);
+    assert!(
+        ok && ["First flake", "Second flake", "Third flake"]
+            .iter()
+            .all(|t| text.contains(t)),
+        "{text}\n--- seen:\n{}",
+        requests_seen(&s)
+    );
+    assert!(
+        s.forge_was_sent("repositories/41/issues"),
+        "the second page was not asked by the repo's id: {}",
+        requests_seen(&s)
+    );
+    s.assert_clean();
+}
+
+/// #8081: `gh search issues` and `gh issue list --search`, scoped to the chat's own repo.
+#[test]
+fn gh_searches_the_chats_own_issues_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_a_pull_request_and_an_issue(&s.forge);
+    let mut unanswered = Vec::new();
+    for args in [
+        vec!["search", "issues", "--repo", "acme/app", "--state", "open"],
+        vec![
+            "issue",
+            "list",
+            "-R",
+            "github.localhost/acme/app",
+            "--search",
+            "is:open",
+        ],
+    ] {
+        let (ok, text) = s.gh(&args);
+        if !ok || !text.contains("An issue") {
+            unanswered.push(format!("gh {}: {}", args.join(" "), text.trim()));
+        }
+    }
+    assert!(
+        unanswered.is_empty(),
+        "a search of the chat's own repo did not answer its issue:\n{}\n--- seen:\n{}",
+        unanswered.join("\n"),
+        requests_seen(&s)
+    );
+    s.assert_clean();
+}
+
+/// #8310: code search stays off, even scoped to the chat's own repo (ADR 0128, amended
+/// 2026-12-02: "Code, repository and user searches stay off"), and nothing of it reaches the
+/// forge.
+#[test]
+fn gh_search_code_is_refused_even_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    for args in [
+        vec!["search", "code", "--repo", "acme/app", "fix"],
+        vec!["api", "search/code?q=fix+repo:acme/app"],
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.gh(&args);
+        assert!(
+            !ok && s.refusals() > before && text.contains("doesn't carry this request"),
+            "gh {}: {text}\n--- seen:\n{}",
+            args.join(" "),
+            requests_seen(&s)
+        );
+    }
+    assert!(
+        !s.forge_was_sent("search/code"),
+        "code search reached the forge"
+    );
+}
+
+/// Milestone 1, titled as #8084's was (a space and a `·`), holding issue #1, made on the fake's
+/// own side.
+fn seed_an_issue_in_a_milestone(forge: &FakeForge) {
+    for (path, body) in [
+        ("milestones", r#"{"title":"M66 · UI system"}"#),
+        ("issues", r#"{"title":"In the milestone","milestone":1}"#),
+        ("issues", r#"{"title":"In none"}"#),
+    ] {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: format!("https://api.github.com/repos/acme/app/{path}"),
+                headers: Vec::new(),
+                body: body.as_bytes().to_vec(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST {path}");
+    }
+}
+
+/// #8078 and #8084: what a steward chat was refused on its own repo on 2026-11-28 is carried now.
+/// `gh issue list --milestone <title>` is a GraphQL issue search naming the milestone by its
+/// quoted title (#8084, refused then as `GraphqlOtherRepo`); `GET search/issues` scoped by
+/// `repo:` finds an issue before filing a duplicate (#8078); and `gh issue create --milestone`
+/// with no labels sends an empty `labelIds`, which names no label (#8084, refused then as
+/// `LabelById`; carried by #8360).
+#[test]
+fn gh_lists_searches_and_files_issues_by_milestone_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_an_issue_in_a_milestone(&s.forge);
+    let repo = "github.localhost/acme/app";
+    let mut outcomes = Vec::new();
+    for args in [
+        vec![
+            "issue",
+            "list",
+            "-R",
+            repo,
+            "--milestone",
+            "M66 · UI system",
+            "--state",
+            "open",
+        ],
+        vec![
+            "api",
+            "search/issues?q=repo:acme/app+is:issue+milestone:%22M66+%C2%B7+UI+system%22",
+        ],
+        vec![
+            "issue",
+            "create",
+            "-R",
+            repo,
+            "--title",
+            "Filed in the milestone",
+            "--body",
+            "b",
+            "--milestone",
+            "M66 · UI system",
+        ],
+    ] {
+        let (ok, text) = s.gh(&args);
+        outcomes.push((args.join(" "), ok, text));
+    }
+    let documents = || -> String {
+        s.seen
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, target, _)| target.ends_with("/graphql"))
+            .map(|(_, _, body)| body.clone())
+            .collect::<Vec<_>>()
+            .join("\n---\n")
+    };
+    for (args, ok, text) in &outcomes {
+        assert!(
+            *ok,
+            "gh {args}: {text}\n--- every GraphQL document gh sent:\n{}",
+            documents()
+        );
+    }
+    let (_, _, listed) = &outcomes[0];
+    assert!(
+        listed.contains("In the milestone") && !listed.contains("In none"),
+        "gh issue list --milestone: {listed}"
+    );
+    let (_, _, found) = &outcomes[1];
+    let found: serde_json::Value = serde_json::from_str(found).expect("search JSON");
+    let titles: Vec<&str> = found["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|i| i["title"].as_str())
+        .collect();
+    assert_eq!(titles, ["In the milestone"], "{found}");
+    assert!(
+        s.forge_was_sent("Filed in the milestone"),
+        "gh issue create did not reach the forge"
+    );
+    s.assert_clean();
+}
+
+/// #8078's other two reads stay refused, by policy, before the forge is asked: REST's issue
+/// timeline carries cross-referenced issues of other repos (ADR 0128, amended 2026-12-02; the
+/// merge-queue events are read through GraphQL's `timelineItems` instead), and a repo's Actions
+/// variable is its administration (the census's `Admin` row), for the person's ruling.
+#[test]
+fn gh_is_refused_an_issues_rest_timeline_and_an_actions_variable_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_an_issue_in_a_milestone(&s.forge);
+    for (path, rule) in [
+        ("repos/acme/app/issues/1/timeline", "NotOnList"),
+        (
+            "repos/acme/app/actions/variables/BUDGET_RUN_RUNNER",
+            "Admin",
+        ),
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.gh(&["api", path]);
+        assert!(!ok && s.refusals() == before + 1, "gh api {path}: {text}");
+        let refused = s
+            .world
+            .proxy
+            .audit(&s.world.chat)
+            .into_iter()
+            .last()
+            .map(|r| format!("{:?}", r.verdict))
+            .unwrap_or_default();
+        assert!(refused.contains(rule), "gh api {path}: {refused}");
+        let last = path.rsplit('/').next().unwrap_or(path);
+        assert!(!s.forge_was_sent(last), "gh api {path} reached the forge");
+    }
+}
+
 #[test]
 fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
     purlis_core::unsteered!();
@@ -980,6 +1280,146 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             .iter()
             .all(|said| said.ends_with("acme/app") || said.ends_with("group/proj"))
     );
+}
+
+/// Every merge or enqueue a [`World::holding_with_objects`] proxy asked the person about.
+#[derive(Default)]
+struct Asked(Mutex<Vec<purlis_core::heldact::Requested>>);
+
+struct Asks(Arc<Asked>);
+
+impl purlis_core::forge::proxy::HeldSink for Asks {
+    fn ask(
+        &self,
+        _: &purlis_core::forge::proxy::ChatId,
+        requested: &purlis_core::heldact::Requested,
+    ) -> String {
+        self.0
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(requested.clone());
+        "purlis holds merges. It has asked the person.".to_owned()
+    }
+}
+
+/// [`setup_with`]'s proxy, under `guards.merge` = `mode`, with a person to ask, as the app wires
+/// it: what it asked is kept in the [`Asked`].
+fn setup_holding(mode: Mode) -> (Setup, Arc<Asked>) {
+    let asked = Arc::new(Asked::default());
+    let forge = Arc::new(OnceLock::new());
+    let stance =
+        purlis_core::forge::mergestance::PolicyMergeStance::reading(move || mode, |_, _| {});
+    let s = setup_in(
+        None,
+        World::holding_with_objects(
+            Box::new(AsksTheForge(Arc::clone(&forge))),
+            Box::new(Asks(Arc::clone(&asked))),
+            Arc::new(stance),
+        ),
+    );
+    assert!(forge.set(Arc::clone(&s.forge)).is_ok(), "set once");
+    (s, asked)
+}
+
+/// **`gh pr merge N` where the base lands through a merge queue** (#8678). gh sends
+/// `enablePullRequestAutoMerge` there, whatever strategy it is given ("The merge strategy for main
+/// is set by the merge queue"), and auto-merge is refused in every mode and never held (#8766): it
+/// pins the head only as it is turned on. So the refusal names the route that does reach the
+/// person: an `enqueuePullRequest` pinned to the head, which `enforce` holds as an Ask to enqueue
+/// and `log` carries. Followed as said, that route does what it says.
+#[test]
+fn gh_pr_merge_where_the_base_has_a_merge_queue_is_refused_naming_the_enqueue_that_reaches_the_person()
+ {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    for mode in [Mode::Enforce, Mode::Log] {
+        let (s, asked) = setup_holding(mode);
+        let head = seed_a_pull_request_and_an_issue(&s.forge);
+        s.forge.merge_queue().require("main");
+
+        let before = s.refusals();
+        let (ok, text) = s.gh(&[
+            "pr",
+            "merge",
+            "1",
+            "--merge",
+            "-R",
+            "github.localhost/acme/app",
+        ]);
+        let sent: Vec<String> = s
+            .seen
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(_, _, body)| body.chars().take(300).collect())
+            .collect();
+        assert!(!ok, "{mode:?}: gh pr merge succeeded: {text}");
+        assert!(
+            s.refusals() > before,
+            "{mode:?}: gh pr merge was not refused: {text}\nsent: {sent:#?}"
+        );
+        assert!(
+            !s.forge_was_sent("enablePullRequestAutoMerge"),
+            "{mode:?}: auto-merge reached the forge"
+        );
+        assert!(
+            asked.0.lock().unwrap().is_empty(),
+            "{mode:?}: auto-merge was held: {:?}",
+            asked.0.lock().unwrap()
+        );
+        assert!(
+            text.contains("enqueuePullRequest") && text.contains("expectedHeadOid"),
+            "{mode:?}: the refusal does not name the route that reaches the person: {text}\nsent: {sent:#?}"
+        );
+        assert!(
+            s.forge.merge_queue().entries("main").is_empty(),
+            "{mode:?}: queued by a refused merge"
+        );
+
+        // The route the refusal names, followed as said.
+        let (ok, node) = s.gh(&["api", "repos/acme/app/pulls/1", "--jq", ".node_id"]);
+        assert!(ok, "{mode:?}: the pull request's node id: {node}");
+        let (ok, text) = s.gh(&[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{position}}}",
+            "-f",
+            &format!("id={}", node.trim()),
+            "-f",
+            &format!("sha={head}"),
+        ]);
+        let entries = s.forge.merge_queue().entries("main");
+        match mode {
+            Mode::Enforce => {
+                assert!(!ok, "enforce: the enqueue was carried: {text}");
+                let asked = asked.0.lock().unwrap();
+                assert_eq!(
+                    *asked,
+                    vec![purlis_core::heldact::Requested::land_of(
+                        purlis_core::mergehold::Repo::try_from("acme/app").unwrap(),
+                        1,
+                        purlis_core::mergehold::LandAs::Enqueue,
+                    )],
+                    "enforce: the person was not asked to enqueue #1: {text}"
+                );
+                assert!(entries.is_empty(), "enforce: queued unasked: {entries:?}");
+            }
+            _ => {
+                assert!(ok, "log: the pinned enqueue was refused: {text}");
+                assert!(asked.0.lock().unwrap().is_empty(), "log: asked");
+                assert_eq!(
+                    entries.iter().map(|e| e.pr).collect::<Vec<_>>(),
+                    vec![1],
+                    "log: #1 is not queued: {text}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

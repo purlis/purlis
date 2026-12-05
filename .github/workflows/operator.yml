@@ -68,6 +68,16 @@ on:
       - crates/cluster-doctor/**
       - crates/purlis-core/src/poolsetup*
       - crates/purlis-core/tests/it/pool_setup_on_a_kind_cluster.rs
+      # Every crate the kind run's tests reach into by name, and each workspace crate it depends
+      # on, whole: one Hosting serves through every module of the host, its relay and routing
+      # too, over session-protocol's link (#8536). purlis-core, purlis-cli and the app are named
+      # file by file above. tools/operator-workflow.test.mjs reads kind.sh's tests and fails on
+      # such a crate missing here.
+      - crates/host/**
+      - crates/session-protocol/**
+      - crates/terminal/**
+      - crates/same-user/**
+      - crates/stand-in/**
   push:
     branches: [main]
     paths:
@@ -117,6 +127,16 @@ on:
       - crates/cluster-doctor/**
       - crates/purlis-core/src/poolsetup*
       - crates/purlis-core/tests/it/pool_setup_on_a_kind_cluster.rs
+      # Every crate the kind run's tests reach into by name, and each workspace crate it depends
+      # on, whole: one Hosting serves through every module of the host, its relay and routing
+      # too, over session-protocol's link (#8536). purlis-core, purlis-cli and the app are named
+      # file by file above. tools/operator-workflow.test.mjs reads kind.sh's tests and fails on
+      # such a crate missing here.
+      - crates/host/**
+      - crates/session-protocol/**
+      - crates/terminal/**
+      - crates/same-user/**
+      - crates/stand-in/**
   # Nightly, so a new advisory against the operator's own lock, or a change elsewhere that
   # breaks the runner image the kind run builds, is reported though nothing here changed.
   schedule:
