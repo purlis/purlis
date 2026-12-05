@@ -1121,9 +1121,16 @@ pub struct LimitRefused {
     /// never read from words. Absent for every other refusal.
     #[specta(optional)]
     pub runner_behind: Option<Box<RunnerBehind>>,
+    /// **The pool a sign-in was to run on, where its runner runs a newer purlis than this
+    /// desktop** (#8711): nothing started, and replacing the runner would take it back, so the
+    /// window offers to update purlis where an update is waiting. Only where this machine found
+    /// it so ([`runner_ahead`]), never read from words. Absent for every other refusal.
+    #[specta(optional)]
+    pub runner_ahead: Option<Box<RunnerBehind>>,
 }
 
-/// **A sign-in's pool whose runner runs an older purlis than this desktop** (#8650).
+/// **A sign-in's pool whose runner runs another purlis than this desktop**: an older one
+/// (#8650) or a newer one (#8711).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct RunnerBehind {
     pub pool: String,
@@ -1150,6 +1157,7 @@ impl From<String> for LimitRefused {
             pool_unavailable: None,
             secret_ask: None,
             runner_behind: None,
+            runner_ahead: None,
         }
     }
 }
@@ -1161,6 +1169,8 @@ enum Marked {
     Unavailable,
     /// Its runner runs an older purlis than this desktop ([`runner_behind`]).
     RunnerBehind,
+    /// Its runner runs a newer purlis than this desktop ([`runner_ahead`]).
+    RunnerAhead,
 }
 
 std::thread_local! {
@@ -1193,6 +1203,13 @@ pub(crate) fn unavailable(pool: &str, why: String) -> String {
 /// the runner beside this refusal alone.
 pub(crate) fn runner_behind(pool: &str, why: String) -> String {
     marked(pool, why, Marked::RunnerBehind)
+}
+
+/// **`why`, a sign-in's refusal because pool `pool`'s runner runs a newer purlis than this
+/// desktop** (#8711), kept as [`runner_behind`] keeps its own, so the window offers to update
+/// purlis beside this refusal alone.
+pub(crate) fn runner_ahead(pool: &str, why: String) -> String {
+    marked(pool, why, Marked::RunnerAhead)
 }
 
 /// **A start's refusal because pool `pool`'s runner was not reached** (#4536): said in purlis's
@@ -1236,9 +1253,10 @@ pub(crate) fn offering_limits<T>(
                 .filter(|(_, _, why)| *why == cause)
                 .map(|(pool, _, _)| pool.clone())
         };
-        let (pool_unavailable, runner_behind) = (
+        let (pool_unavailable, runner_behind, runner_ahead) = (
             pool_of(Marked::Unavailable),
             pool_of(Marked::RunnerBehind).map(|pool| Box::new(RunnerBehind { pool })),
+            pool_of(Marked::RunnerAhead).map(|pool| Box::new(RunnerBehind { pool })),
         );
         let secret_ask = asked
             .filter(|asked| words.contains(asked.said.as_str()))
@@ -1256,6 +1274,7 @@ pub(crate) fn offering_limits<T>(
             pool_unavailable,
             secret_ask,
             runner_behind,
+            runner_ahead,
         }
     })
 }
@@ -2631,19 +2650,41 @@ fn this_desktops_runner(config: &Path, pool: &str) -> Result<purlis_core::runner
     let Some(why) = crate::runnerlinks::behind(&machine, &runner) else {
         return Ok(runner);
     };
-    let refused = format!(
-        "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, or \
-         once the runner runs this desktop's version."
-    );
-    // Only an older one is offered Replace the runner: the follow would take a newer one back (#8650).
-    let older = crate::runnerlinks::version_of(&machine, &runner).is_ok_and(|theirs| {
-        purlis_core::runnerimage::behind(&theirs, crate::runnerlinks::desktop_version())
-    });
-    Err(if older {
-        runner_behind(pool, refused)
-    } else {
-        refused
-    })
+    let theirs = crate::runnerlinks::version_of(&machine, &runner).ok();
+    Err(another_version(
+        pool,
+        &why,
+        theirs.as_deref(),
+        crate::runnerlinks::desktop_version(),
+    ))
+}
+
+/// **A sign-in's refusal on pool `pool`, whose runner runs `theirs`, where this desktop runs
+/// `ours`**, as `why` says (#8650, #8711). Only an older runner is offered Replace the runner:
+/// the follow would take a newer one back. A newer one is this desktop's to catch up with, so it
+/// is offered Update purlis; one whose version could not be read is offered neither.
+fn another_version(pool: &str, why: &str, theirs: Option<&str>, ours: &str) -> String {
+    use purlis_core::runnerimage::behind;
+    match theirs {
+        Some(theirs) if behind(theirs, ours) => runner_behind(
+            pool,
+            format!(
+                "{why}, so purlis signs nothing in or out there itself. Sign in with Open in \
+                 terminal, or once the runner runs this desktop's version."
+            ),
+        ),
+        Some(theirs) if behind(ours, theirs) => runner_ahead(
+            pool,
+            format!(
+                "{why}, a newer purlis than this desktop's, so purlis signs nothing in or out \
+                 there itself. Update purlis, or sign in with Open in terminal."
+            ),
+        ),
+        _ => format!(
+            "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, \
+             or once the runner runs this desktop's version."
+        ),
+    }
 }
 
 /// **Cancels sign-in `flow`**: what drives its login is ended, and with its input the login
