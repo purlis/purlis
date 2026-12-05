@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796464424687,
+  "lastUpdate": 1796465011467,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69762,6 +69762,48 @@ window.BENCHMARK_DATA = {
             "value": 100.29534,
             "unit": "ms",
             "extra": "median of 5 runs: 99.328, 100.115, 100.295, 101.744, 105.736 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "84787ed0e99f1db620c0ce38f75e0a06323abe8b",
+          "message": "Forge route: a gone line ends only the record of the chat whose route saw the branch gone (#7848) (#9073)\n\nA merge can delete a chat's head branch, and another chat can make the\nname again through the route before the first chat's route notes the\nadvertisement it read while the name was gone. The gone line it then\nwrote named no chat, so it ended the second chat's ownership record.\n\nA gone line now names its project and chat, and ends the standing push\nline only when that line is the same chat's. A gone line written before\nthe key (no chat) ends whichever line stands, as before.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92HK0W99Y2RFF8KNVRJVEW9\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T09:19:18Z",
+          "tree_id": "792604db0cfbfd52ff61fe2b0ed4e26357492983",
+          "url": "https://github.com/purlis/purlis/commit/84787ed0e99f1db620c0ce38f75e0a06323abe8b"
+        },
+        "date": 1796465002064,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3582765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.337, 0.349, 0.358, 0.377, 0.379 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3747285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.266, 16.325, 16.375, 16.434, 16.813 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.283537,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.903, 101.167, 101.284, 102.269, 102.355 ms"
           }
         ]
       }
