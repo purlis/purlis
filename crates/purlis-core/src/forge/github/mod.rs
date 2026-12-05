@@ -15,9 +15,10 @@ use super::backend::{
 use super::checks::{self, Annotation, Checks, FailedCheck};
 use super::pr::{
     AutoMerge, Changes, GITHUB_AUTO_MERGE_NOT_ALLOWED, GITHUB_METHODS, GITHUB_NOTHING_TO_WAIT_FOR,
-    Gate, Gated, HeadAt, Image, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request, Review,
-    ReviewState, Reviewer, State, check_gate, commit_named, first, held_to_the_forges_clock,
-    is_object_name, is_ours, none_will_run, not_queued_when, not_this_saves, pr_of, unknown_state,
+    Gate, Gated, HeadAt, Image, Landing, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request,
+    Review, ReviewState, Reviewer, State, check_gate, commit_named, first,
+    held_to_the_forges_clock, is_object_name, is_ours, none_will_run, not_queued_when,
+    not_this_saves, pr_of, unknown_state,
 };
 use super::transport::{Call, Field, Method, NoAnswer};
 use super::{
@@ -1343,6 +1344,53 @@ impl Requests for GitHub {
             )));
         }
         Ok(())
+    }
+
+    /// The pull request's `merged`, `headRefOid` and `mergeQueueEntry`, in one GraphQL read:
+    /// merged or queued only while its head is still `head_sha`.
+    fn landing_at(
+        &self,
+        caller: &Caller,
+        path: &str,
+        pr: &Pr,
+        head_sha: &str,
+    ) -> Result<Landing, ForgeError> {
+        let (owner, name) = owner_name(path);
+        let number = pr.number.to_string();
+        let doing = format!(
+            "reading whether #{} of {path} landed at {head_sha}",
+            pr.number
+        );
+        let answer = self.0.ask(
+            caller,
+            &Call::graphql(
+                graphql::landing::QUERY,
+                vec![
+                    Field::text("owner", owner),
+                    Field::text("name", name),
+                    Field::typed("number", &number),
+                ],
+                LIST_TIMEOUT,
+            ),
+            &doing,
+        )?;
+        let found = &answer["data"]["repository"]["pullRequest"];
+        let (Some(merged), Some(head)) = (found["merged"].as_bool(), found["headRefOid"].as_str())
+        else {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitHub named no merged state or head for #{}",
+                pr.number
+            )));
+        };
+        Ok(if head != head_sha {
+            Landing::Open
+        } else if merged {
+            Landing::Merged
+        } else if found["mergeQueueEntry"].is_object() {
+            Landing::Queued
+        } else {
+            Landing::Open
+        })
     }
 
     /// By the commit alone: GitHub's check runs and commit statuses hang off the sha, not the

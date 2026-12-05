@@ -1,0 +1,12 @@
+# Whether a pull request is merged, or waits in its base branch's merge queue, and the head it is at: what settles a merge ask whose request landed another way (#9038).
+query Landing($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      merged
+      headRefOid
+      mergeQueueEntry {
+        state
+      }
+    }
+  }
+}

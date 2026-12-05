@@ -334,6 +334,12 @@ pub enum Answer {
     Allowed,
     /// Refused it, or stopped the chat.
     Refused,
+    /// Nobody answered: the forge said its request was already in the merge queue or train at
+    /// the head it asked about, so the ask went (#9038). By [`AnsweredBy::Forge`] alone.
+    AlreadyQueued,
+    /// Nobody answered: the forge said its request was already merged from the head it asked
+    /// about, so the ask went (#9038). By [`AnsweredBy::Forge`] alone.
+    AlreadyMerged,
 }
 
 /// **Who answered an ask** (R-229): the person, named by the human scope the answer came
@@ -346,6 +352,9 @@ pub enum AnsweredBy {
     Window,
     /// The person, from a shell (`purlis inbox`).
     Inbox,
+    /// No person: what the forge said of a merge ask's request settled it (#9038), as
+    /// [`Answer::AlreadyQueued`] or [`Answer::AlreadyMerged`].
+    Forge,
 }
 
 impl From<crate::harness::asks::Answerer> for AnsweredBy {
@@ -390,6 +399,23 @@ impl AskAnswered {
             },
             by: by.into(),
         }
+    }
+}
+
+impl AskAnswered {
+    /// **A merge ask the forge settled** (#9038): its request was already queued or merged at
+    /// the head it asked about, as `landing` says. `None` for a request neither.
+    pub fn settled_by_the_forge(landing: crate::forge::pr::Landing) -> Option<Self> {
+        let answer = match landing {
+            crate::forge::pr::Landing::Open => return None,
+            crate::forge::pr::Landing::Queued => Answer::AlreadyQueued,
+            crate::forge::pr::Landing::Merged => Answer::AlreadyMerged,
+        };
+        Some(Self {
+            ask: AskGroup::Hold,
+            answer,
+            by: AnsweredBy::Forge,
+        })
     }
 }
 
