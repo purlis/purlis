@@ -1316,6 +1316,10 @@ const GH_PR_VIEW: &str = r#"{"query":"\n\tquery PullRequestByNumber($owner: Stri
 /// What gh 2.106 sent for `gh pr checks 1`'s first read, as CI's listener job captured it.
 const GH_PR_CHECKS: &str = r#"{"query":"\n\tquery PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tpullRequest(number: $pr_number) {number,headRefName,id}\n\t\t}\n\t}","variables":{"owner":"acme","pr_number":1,"repo":"app"}}"#;
 
+/// What gh 2.106 sent first for `gh pr edit 1 --title/--body/--milestone` (#8023), as CI's
+/// listener job captured it: its `assignedActors` is newer than the pinned schema.
+const GH_PR_EDIT: &str = r#"{"query":"\n\tquery PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tpullRequest(number: $pr_number) {id,author{login,...on User{id,name}},url,title,body,baseRefName,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login,name},...on Bot{login},...on Team{organization{login}name,slug}}}},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn},assignedActors(first: 10) {nodes {...on User {id,login,name,__typename}...on Bot {id,login,__typename}},totalCount},number}\n\t\t}\n\t}","variables":{"owner":"acme","pr_number":1,"repo":"app"}}"#;
+
 /// What gh 2.106 sent for `gh pr view 1`'s project items, as CI's listener job captured it.
 const GH_PR_PROJECT_ITEMS: &str = r#"{"query":"query PullRequestProjectItems($endCursor:String$name:String!$number:Int!$owner:String!){repository(owner: $owner, name: $name){pullRequest(number: $number){projectItems(first: 100, after: $endCursor){totalCount,nodes{id,project{id,title},status:fieldValueByName(name: \"Status\"){... on ProjectV2ItemFieldSingleSelectValue{optionId,name}}},pageInfo{hasNextPage,endCursor}}}}}","variables":{"endCursor":null,"name":"app","number":1,"owner":"acme"}}"#;
 
@@ -1339,7 +1343,7 @@ fn gh_2_106s_pr_view_checks_and_issue_view_read_a_pull_request_and_its_project_i
     let fx = Fx::new();
     fx.seeded();
 
-    for sent in [GH_PR_VIEW, GH_PR_CHECKS, GH_PR_PROJECT_ITEMS] {
+    for sent in [GH_PR_VIEW, GH_PR_CHECKS, GH_PR_PROJECT_ITEMS, GH_PR_EDIT] {
         let body = post(&fx, sent);
         assert!(body.get("errors").is_none(), "{body:#}");
         let pull = &body["data"]["repository"]["pullRequest"];
@@ -1350,6 +1354,13 @@ fn gh_2_106s_pr_view_checks_and_issue_view_read_a_pull_request_and_its_project_i
     assert_eq!(
         view["data"]["repository"]["pullRequest"]["headRefName"],
         "fix"
+    );
+    // Nothing in the fake assigns, so `gh pr edit`'s `assignedActors` is an empty connection.
+    let edit = post(&fx, GH_PR_EDIT);
+    assert_eq!(
+        edit["data"]["repository"]["pullRequest"]["assignedActors"],
+        json!({"nodes": [], "totalCount": 0}),
+        "{edit:#}"
     );
     // `gh issue view 1` of a pull request reads it through `issueOrPullRequest`.
     let issue = post(&fx, GH_ISSUE_VIEW);

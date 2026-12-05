@@ -494,6 +494,11 @@ const GH_PR_EDIT_READ: &str = "query PullRequestByNumber($owner: String!, $repo:
     }
   }";
 
+/// What gh 2.106 reads first for the same `gh pr edit` flags (#8023), as CI's listener job
+/// captured it (job 145747627655): the pull request's `author` and `assignedActors` (its
+/// assignees, users and bots) where 2.69 read `assignees` and `projectCards`.
+const GH_2_106_PR_EDIT_READ: &str = "\n\tquery PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tpullRequest(number: $pr_number) {id,author{login,...on User{id,name}},url,title,body,baseRefName,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login,name},...on Bot{login},...on Team{organization{login}name,slug}}}},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn},assignedActors(first: 10) {nodes {...on User {id,login,name,__typename}...on Bot {id,login,__typename}},totalCount},number}\n\t\t}\n\t}";
+
 /// gh's `api.PullRequestReady` and `pr/shared`'s `updatePullRequest`, as `githubv4` writes them.
 const GH_PR_READY: &str = "mutation PullRequestReadyForReview($input:MarkPullRequestReadyForReviewInput!){markPullRequestReadyForReview(input: $input){clientMutationId}}";
 const GH_PR_UPDATE: &str = "mutation PullRequestUpdate($input:UpdatePullRequestInput!){updatePullRequest(input: $input){pullRequest{id}}}";
@@ -513,7 +518,7 @@ fn gh_pr_ready_and_edit_are_answered_on_the_chats_own_pull_request_and_no_other(
             &graphql(query, variables),
         )
     };
-    for read in [GH_PR_READY_READ, GH_PR_EDIT_READ] {
+    for read in [GH_PR_READY_READ, GH_PR_EDIT_READ, GH_2_106_PR_EDIT_READ] {
         let own = send(
             read,
             serde_json::json!({"owner":"acme","repo":"app","pr_number":1}),

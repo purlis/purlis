@@ -438,6 +438,9 @@ const GITHUB: Table = &[
         ("editor", Obj("Actor")),
         ("mergedBy", Obj("Actor")),
         ("assignees", Conn("Actor")),
+        // The same assignees, users and bots alike, as gh 2.106's `gh pr edit` reads them
+        // (#8023): who they are and nothing they own, as `assignees` already shows.
+        ("assignedActors", Conn("Actor")),
         ("labels", Conn("Label")),
         ("milestone", Obj("Milestone")),
         ("comments", Conn("IssueComment")),

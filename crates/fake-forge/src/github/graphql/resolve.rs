@@ -915,7 +915,7 @@ fn shared(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Option<Result<Out, Fa
                 .collect(),
         ))),
         // Nothing in the fake assigns, or puts an item on a project.
-        "assignees" | "projectItems" | "projectsV2" | "projectCards" => {
+        "assignees" | "assignedActors" | "projectItems" | "projectsV2" | "projectCards" => {
             Some(conn(Vec::new(), args))
         }
         _ => None,
