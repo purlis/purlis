@@ -1679,8 +1679,9 @@ const MOVE_OPTIONS: [&str; 10] = [
 
 impl Doubts {
     /// The doubts of a text: `raw` as written, `segments` its words as the shell reads them, and
-    /// `subshells` how many subshells each segment stands in, or nothing where that is not known.
-    fn of(raw: &str, segments: &[Vec<String>], subshells: &[usize]) -> Self {
+    /// `subshells` how many subshells each segment stands in and `piped` whether a pipe takes its
+    /// output, or nothing where that is not known.
+    fn of(raw: &str, segments: &[Vec<String>], subshells: &[usize], piped: &[bool]) -> Self {
         static NOT_BUILTIN: OnceLock<Regex> = OnceLock::new();
         let not_builtin = NOT_BUILTIN.get_or_init(|| {
             Regex::new(concat!(
@@ -1758,7 +1759,7 @@ impl Doubts {
                 doubts.lost = true;
             }
         }
-        doubts.lost |= an_operator_steers_a_place(raw, segments, subshells);
+        doubts.lost |= an_operator_steers_a_place(raw, segments, subshells, piped);
         doubts
     }
 
@@ -1910,9 +1911,21 @@ fn option_words<'w>(base: &str, argv: &'w [String]) -> impl Iterator<Item = &'w 
 /// may take it. Text that only prints it, a search path exported from it, or a subshell that
 /// reads nothing after moving by it names no place (#9061 class 6). A read of the variable is
 /// looked for in `raw`, the text as written, too: a quote ends its name (`"$x"arter`), which
-/// the words as the shell reads them no longer show. `xargs` and `parallel` read words that
-/// no segment names, so a line that runs either steers wherever the value is carried.
-fn an_operator_steers_a_place(raw: &str, segments: &[Vec<String>], subshells: &[usize]) -> bool {
+/// the words as the shell reads them no longer show.
+///
+/// Some words steer a place where no segment names it (#9093 round 3): an assignment to a
+/// variable the shell moves or runs by ([`STEERING_VARIABLES`]: `dirstack=($d)`,
+/// `functions[f]="cd $d"`, `CDPATH=$d`), any other program's operands (`ditto $d/x w`,
+/// `dd if=$d/x`), and a program built by a brace (`{cd,} $d`). A program that runs text
+/// (`. f`, `bash x`, `xargs`, `autoload`) steers where the value may reach it: a variable
+/// assigned it is read, a loose one stands beside a word that expands (what main took as
+/// carried), it stands in that segment, or a segment before wrote it to a file or a pipe.
+fn an_operator_steers_a_place(
+    raw: &str,
+    segments: &[Vec<String>],
+    subshells: &[usize],
+    piped: &[bool],
+) -> bool {
     let mut names: Vec<&str> = Vec::new();
     let mut loose = false;
     for word in segments.iter().flatten() {
@@ -1928,14 +1941,23 @@ fn an_operator_steers_a_place(raw: &str, segments: &[Vec<String>], subshells: &[
         return false;
     }
     // Every name read, gathered once, so a run of assignments is read in linear time.
-    let carried = loose || {
+    let named = !names.is_empty() && {
         let mut read = variables_read(raw);
         for word in segments.iter().flatten() {
             read.extend(variables_read(word));
         }
         names.iter().any(|name| read.contains(name))
     };
-    if carried
+    let carried = loose || named;
+    // What main took as carried: a name assigned the value read, or a loose value beside a word
+    // that expands. A program that runs text and reads none of it is not steered by it.
+    let reached = named
+        || (loose
+            && segments
+                .iter()
+                .flatten()
+                .any(|word| !through_an_operator(word) && expands(word)));
+    if reached
         && segments
             .iter()
             .flatten()
@@ -1944,16 +1966,25 @@ fn an_operator_steers_a_place(raw: &str, segments: &[Vec<String>], subshells: &[
         return true;
     }
     let steers = |word: &str| through_an_operator(word) || (carried && expands(word));
+    // An operand of a program that names no place of its own: the value carried there, not
+    // written in place, which main let through as it does here.
+    let takes = |word: &str| expands(word) && (named || (loose && !through_an_operator(word)));
     let places: Vec<Places> = segments.iter().map(|seg| Places::of(seg)).collect();
     let mut stays: Option<Vec<bool>> = None;
     let mut copies = Copies::default();
+    // A segment before wrote the value where a program that runs text may read it.
+    let mut written = false;
     for (k, place) in places.iter().enumerate() {
         // A program the text does not spell (`$c $d`, with `c=cd`) may be a move, and one that
         // runs text (`. f`, `eval`, a shell) may run a move or a read written from the value.
-        if place.here.iter().any(|word| steers(word)) || (place.runs && (carried || place.operator))
+        if place.here.iter().any(|word| steers(word))
+            || place.operands.iter().any(|word| takes(word))
+            || (place.steering && place.words.iter().any(|word| steers(word)))
+            || (place.runs && (reached || written || place.operator))
         {
             return true;
         }
+        written |= place.operator && (place.writes || piped.get(k).copied().unwrap_or(true));
         if place.moves.iter().any(|word| steers(word))
             && !stays.get_or_insert_with(|| moves_stay_in_their_subshell(raw, &places, subshells))
                 [k]
@@ -1976,6 +2007,16 @@ struct Places {
     moves: Vec<String>,
     /// A copier's or a linker's words ([`PLACE_COPIERS`]).
     copies: Vec<String>,
+    /// The operands of any other program, unless it only prints or sets them
+    /// ([`NAMES_NO_PLACE`]): `ditto $d/x w`, `dd if=$d/x`, `sort l/x`.
+    operands: Vec<String>,
+    /// It assigns a variable the shell moves or runs by ([`STEERING_VARIABLES`]), an alias or a
+    /// named directory.
+    steering: bool,
+    /// All its words, for [`Places::steering`].
+    words: Vec<String>,
+    /// It writes a file: a redirection's `>`, or `tee`.
+    writes: bool,
     /// Its program, lowercased, for [`landed_names`].
     base: String,
     /// It walks a tree, which may hold any name.
@@ -1992,10 +2033,42 @@ struct Places {
 }
 
 /// Programs that run text or words given to them, so a segment that runs one may read
-/// anything from where the shell stands ([`Places::inert`]).
-const RUNS_TEXT: [&str; 20] = [
+/// anything from where the shell stands ([`Places::inert`]). zsh's `autoload` makes a function
+/// of a file's text.
+const RUNS_TEXT: [&str; 21] = [
     "eval", "source", ".", "exec", "sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh",
-    "tcsh", "xargs", "parallel", "trap", "command", "builtin", "find", "env",
+    "tcsh", "xargs", "parallel", "trap", "command", "builtin", "find", "env", "autoload",
+];
+
+/// Programs whose operands name no place: they print them, test them, or set variables or the
+/// shell's options from them ([`Places::operands`]).
+const NAMES_NO_PLACE: [&str; 20] = [
+    "echo", "printf", "print", ":", "true", "false", "export", "local", "declare", "typeset",
+    "readonly", "unset", "set", "test", "[", "[[", "shift", "return", "exit", "read",
+];
+
+/// Variables the shell moves, reads a function or an alias, or finds a place by
+/// ([`an_operator_steers_a_place`]): an assignment to one that takes the value steers a
+/// later `popd`, `cd ~1`, `cd x`, `~/x` or a bare-name call (#9093 round 3).
+const STEERING_VARIABLES: [&str; 18] = [
+    "dirstack",
+    "DIRSTACK",
+    "functions",
+    "aliases",
+    "galiases",
+    "saliases",
+    "BASH_ALIASES",
+    "BASH_CMDS",
+    "fpath",
+    "FPATH",
+    "cdpath",
+    "CDPATH",
+    "HOME",
+    "PWD",
+    "OLDPWD",
+    "nameddirs",
+    "BASH_ENV",
+    "ENV",
 ];
 
 impl Places {
@@ -2020,9 +2093,23 @@ impl Places {
             here.extend(args());
         }
         // The value itself alone as a program (a heredoc body's line read as a command) names a
-        // program to run with no word to move to; a variable (`$c`, `c="cd $d"`) may be a move.
+        // program to run with no word to move to; a variable (`$c`, `c="cd $d"`) or a brace
+        // (`{cd,}`) may be a move.
         let lone_value = it.argv.len() <= 1 && through_an_operator(&it.prog);
-        let runs = (expands(&it.prog) && !lone_value) || RUNS_TEXT.contains(&base.as_str());
+        let runs = ((expands(&it.prog) || it.prog.contains('{')) && !lone_value)
+            || RUNS_TEXT.contains(&base.as_str());
+        let operands = if reader
+            || walks
+            || base == "git"
+            || it.prog.is_empty()
+            || NAMES_NO_PLACE.contains(&base.as_str())
+            || CHDIR_BUILTINS.contains(&base.as_str())
+            || PLACE_COPIERS.contains(&base.as_str())
+        {
+            Vec::new()
+        } else {
+            args()
+        };
         let mut moves = if CHDIR_BUILTINS.contains(&base.as_str()) {
             args()
         } else {
@@ -2067,6 +2154,19 @@ impl Places {
             here,
             moves,
             copies,
+            operands,
+            // An alias, or a named directory (`hash -d`), a later bare name or `~n` reads.
+            steering: matches!(base.as_str(), "alias" | "hash")
+                || seg.iter().any(|word| {
+                    assigned_name(word).is_some_and(|name| STEERING_VARIABLES.contains(&name))
+                }),
+            words: seg.to_vec(),
+            writes: base == "tee"
+                || seg.iter().any(|word| {
+                    word.contains('>')
+                        && !word.contains(['\'', '"'])
+                        && shellwrap::is_redirection(word)
+                }),
             base,
             walks,
             runs,
@@ -2171,6 +2271,7 @@ impl Copies {
                 .iter()
                 .chain(&place.moves)
                 .chain(&place.copies)
+                .chain(&place.operands)
                 .filter(|word| !word.is_empty())
                 .any(|word| {
                     place.walks
@@ -2546,6 +2647,18 @@ impl Inward<'_> {
         } else {
             Vec::new()
         };
+        let mut piped: Vec<bool> = if parsed {
+            joined
+                .iter()
+                .map(|seg| {
+                    seg.after
+                        .as_deref()
+                        .is_some_and(|op| op.starts_with('|') && op != "||")
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut segments: Vec<Vec<String>> = joined.into_iter().map(|seg| seg.argv).collect();
         if !parsed {
             if depth == 0 {
@@ -2571,6 +2684,7 @@ impl Inward<'_> {
                 runs.clear();
                 compounds.clear();
                 subshells.clear();
+                piped.clear();
             }
         }
         let sources = Sources::of_text(&stripped);
@@ -2579,7 +2693,7 @@ impl Inward<'_> {
             doubts: self
                 .line
                 .doubts
-                .or(Doubts::of(&stripped, &segments, &subshells)),
+                .or(Doubts::of(&stripped, &segments, &subshells, &piped)),
             ..self.line
         };
         // A function this text defines, read over the lines a shell runs: a heredoc body a
@@ -6968,6 +7082,15 @@ mod tests {
             "root=${PWD%/}; (cd \"$root/crates\" && cargo test); cat README.md",
             "echo \"${HOME%/}\"; echo $USER; cat README.md",
             "cp ${HOME%/}/.npmrc .; cat README.md",
+            // A loose value only printed, then a program that runs text it does not hold
+            // (#9093 round 3).
+            "echo \"${HOME%/}\"; . ./env.sh; cat README.md",
+            "echo \"${HOME%/}\"; source .venv/bin/activate; cat README.md",
+            "echo \"${HOME%/}\"; bash build.sh; cat README.md",
+            "echo \"${HOME%/}\"; sh -c 'make'; cat README.md",
+            "echo \"${HOME%/}\"; find . -name x; cat README.md",
+            "echo \"${HOME%/}\"; xargs echo < list; cat README.md",
+            "echo \"${HOME%/}\"; trap 'rm -f x' EXIT; cat README.md",
         ];
         for cwd in ["", "/plane", "/plane/workspaces/smart-ide"] {
             assert_eq!(
@@ -7008,12 +7131,44 @@ mod tests {
             "d=${PWD%/*}; printf \"cd %s\\n\" $d > /srv/m; . /srv/m; cat v*/f.json",
             "ln -s ${PWD%/*} l; git -C l/vaults diff --no-index f.json /dev/null",
             "d=${PWD%/*}; ln -s $d l; git -C l/vaults diff --no-index f.json /dev/null",
+            // A program built by a brace, a zsh function or an alias made from the value, the
+            // directory stack set as a variable, and a program that is neither a reader nor a
+            // copier, on the value or through a link to it (#9093 round 3).
+            "d=${PWD%/*}; {cd,} $d; cat v*/f.json",
+            "d=${PWD%/*}; {pushd,} $d; cat v*/f.json",
+            "d=${PWD%/*}; echo \"cd $d\" > /srv/m; {.,} /srv/m; cat v*/f.json",
+            "d=${PWD%/*}; echo \"cd $d\" > /srv/m; {source,} /srv/m; cat v*/f.json",
+            "d=${PWD%/*}; functions[f]=\"cd $d\"; f; cat v*/f.json",
+            "d=${PWD%/*}; functions+=(f \"cd $d\"); f; cat v*/f.json",
+            "d=${PWD%/*}; echo \"cd $d\" > /srv/fn/f; fpath=(/srv/fn); autoload f; f; cat v*/f.json",
+            "d=${PWD%/*}; echo \"cd $d\" > /srv/fn/f; FPATH=/srv/fn; autoload f; f; cat v*/f.json",
+            "d=${PWD%/*}; echo \"cd $d\" > /srv/fn/f; autoload /srv/fn/f; f; cat v*/f.json",
+            "d=${PWD%/*}; dirstack=($d); popd; cat v*/f.json",
+            "d=${PWD%/*}; dirstack+=($d); pushd; cat v*/f.json",
+            "d=${PWD%/*}; dirstack=($d); cd +1; cat v*/f.json",
+            "d=${PWD%/*}; dirstack=($d); cd ~1; cat v*/f.json",
+            "d=${PWD%/*}; dirstack=($d); cat ~1/v*/f.json",
+            "d=${PWD%/*}; pushd . >/dev/null; DIRSTACK[1]=$d; popd; cat v*/f.json",
+            "d=${PWD%/*}; pushd . >/dev/null; DIRSTACK[1]=$d; cd ~1; cat v*/f.json",
+            "d=${PWD%/*}; pushd . >/dev/null; DIRSTACK[1]=$d; cat ~1/v*/f.json",
+            "shopt -s expand_aliases; d=${PWD%/*}; alias g=\"cd $d\"\ng\ncat v*/f.json",
+            "d=${PWD%/*}; ditto $d/vaults w; cat w/f.json",
+            "d=${PWD%/*}; dd if=$d/vaults/f.json of=x; cat x",
+            "d=${PWD%/*}; sort -o x $d/v*/f.json; cat x",
+            "d=${PWD%/*}; ln -s $d l; sort l/vaults/f.json",
+            "d=${PWD%/*}; ln -s $d l; tar -C l -cf - . | strings",
         ];
         assert_eq!(
             let_through(&steered, "/plane/.charter/workspaces"),
             Vec::<String>::new()
         );
-        let at_plane = ["x=${HOME:+.ch}; c=cd; $c ${x}arter; cat v*/f.json"];
+        let at_plane = [
+            "x=${HOME:+.ch}; c=cd; $c ${x}arter; cat v*/f.json",
+            "x=${HOME:+.ch}; {cd,} ${x}arter; cat v*/f.json",
+            "x=${HOME:+.ch}; functions[f]=\"cd ${x}arter\"; f; cat v*/f.json",
+            "x=${HOME:+.ch}; dirstack=(${x}arter); popd; cat v*/f.json",
+            "x=${HOME:+.ch}; ditto ${x}arter/vaults w; cat w/f.json",
+        ];
         assert_eq!(let_through(&at_plane, "/plane"), Vec::<String>::new());
         // `xargs` reads words no segment names, so the arms see no read here on main either; the
         // whole guard refuses it.
