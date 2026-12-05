@@ -12,4 +12,11 @@
 - Everyday moves wrapped in an `if`, a `for`, a `while` or a `{ … }` group that come back to
   where they started, such as `for d in a b; do (cd crates/$d && cargo test); done`, are
   allowed however often they repeat, where they were refused as too deep after a few repeats. A
-  subshell right after `then`, `do`, `else` or `!` is read as one.
+  subshell right after `then`, `do`, `else` or `!` is read as one. A body is not read straight
+  through where the condition of its `if`, `while` or `until` moves, since the body may then not
+  run, or where a command in it is not spelt out (`$b`, `eval`), since it may be a `break`.
+- A `popd` or a `cd -` may fail too, and is read both ways where it matters. What leaves a move
+  in doubt is read from the words as the shell reads them, so quoting no longer hides it, and a
+  name like `JAVA_HOME` no longer counts as setting `HOME`. A line that runs `eval`, sets a
+  shell option that changes where `cd` lands (`cdablevars`, `autopushd`, `autocd`), names a
+  zsh named directory, or rewrites `$OLDPWD` or `$PWD` has every relative read refused.

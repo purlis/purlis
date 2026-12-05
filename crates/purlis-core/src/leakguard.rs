@@ -1623,6 +1623,10 @@ struct Line<'a> {
 /// What a line does that leaves its moves in doubt, beyond how each is joined to the command
 /// before it (#8971). Each turns a later read from where the shell may stand into a read from
 /// anywhere it could have reached.
+///
+/// Read from the words as the shell reads them (round 2), each text's own and those of the
+/// texts around it: a quote (`CD''PATH`, `"HO"ME`, `cd "-"`) hides none of them, and a name
+/// that only ends in one (`JAVA_HOME`) is not it.
 #[derive(Clone, Copy, Default)]
 struct Doubts {
     /// It sets `CDPATH` (zsh's `cdpath`): a `cd` to a folder that is not written from `.`, `..`
@@ -1632,56 +1636,224 @@ struct Doubts {
     /// stand anywhere.
     home: bool,
     /// It may make `cd`, `chdir`, `pushd` or `popd` something other than the builtin (zsh's
-    /// `disable`, bash's `enable -n`, an alias or a function of that name): a move may not move.
+    /// `disable` and `functions`, bash's `enable -n`, an alias or a function of that name): a
+    /// move may not move.
     not_builtin: bool,
-    /// The call stands in the state folder: every place it reaches may be inside it.
-    in_state: bool,
     /// It names `$OLDPWD` or moves back to it (`-`, `~-`): where it stands matters.
     back: bool,
+    /// It does what no [`Track`] follows (round 2): it runs `eval`, or a trap that moves; it
+    /// sets a shell option that changes where a move lands ([`MOVE_OPTIONS`]); it names a
+    /// zsh named directory or a user's home (`~v`), a `~` in braces (`~{-,+}`), `$OLDPWD`,
+    /// `$PWD` or `$HOME` through an operator (`${OLDPWD%/}`), or it sets `OLDPWD` or `PWD`. The
+    /// shell may then stand anywhere, so every relative read is refused.
+    lost: bool,
 }
 
+/// The shell options, as zsh spells them (its case and its underscores dropped), that change
+/// where a move lands, in zsh or in bash (`cdable_vars`, `cdspell`, `dirspell`, `autocd`):
+/// a line that names one leaves where the shell stands unknown ([`Doubts::lost`]).
+const MOVE_OPTIONS: [&str; 10] = [
+    "autocd",
+    "autopushd",
+    "cdablevars",
+    "cdspell",
+    "dirspell",
+    "pushdtohome",
+    "pushdminus",
+    "posixcd",
+    "chasedots",
+    "chaselinks",
+];
+
 impl Doubts {
-    fn of(cmd: &str, in_state: bool) -> Self {
+    /// The doubts of a text: `raw` as written, `segments` its words as the shell reads them.
+    fn of(raw: &str, segments: &[Vec<String>]) -> Self {
         static NOT_BUILTIN: OnceLock<Regex> = OnceLock::new();
         let not_builtin = NOT_BUILTIN.get_or_init(|| {
             Regex::new(concat!(
-                r"(?:^|[^\w-])(?:disable|enable|alias|unhash)(?:$|[^\w-])",
+                r"(?:^|[^\w-])(?:disable|enable|alias|unhash|functions)(?:$|[^\w-])",
                 r"|(?:^|[^\w-])(?:cd|pushd|popd|chdir)\s*\(\s*\)",
                 r"|\bfunction\s+(?:cd|pushd|popd|chdir)\b",
             ))
             .expect("the pattern compiles")
         });
+        let mut doubts = Doubts {
+            not_builtin: not_builtin.is_match(raw),
+            ..Doubts::default()
+        };
+        for seg in segments {
+            if !doubts.not_builtin {
+                doubts.not_builtin = not_builtin.is_match(&seg.join(" "));
+            }
+            for word in seg {
+                doubts.read(word);
+            }
+            let it = shellwrap::split_env_chdir(seg);
+            let base = base_lower(&it.prog);
+            let args = || it.argv.iter().skip(1);
+            // `eval` runs what its words make, which may be any move; a trap runs its text
+            // where the shell stands at the signal, or before each command (`DEBUG`); an option
+            // may change where any later move lands; a named directory (`~v`) a move or a
+            // reader takes may be anywhere; and a command that sets a variable by its name
+            // (`export`, `read`, `for`) may set `PWD` or `OLDPWD`.
+            let names_place = |w: &String| names_whole(w, "PWD") || names_whole(w, "OLDPWD");
+            if (matches!(base.as_str(), "setopt" | "unsetopt" | "shopt" | "set")
+                && args().any(|w| names_a_move_option(w)))
+                || seg
+                    .iter()
+                    .any(|w| w.starts_with("options[") && names_a_move_option(w))
+                || ((CHDIR_BUILTINS.contains(&base.as_str()) || READERS.contains(&base.as_str()))
+                    && args().any(|w| w.strip_prefix('~').is_some_and(names_a_named_dir)))
+                || (VARIABLE_NAMERS.contains(&base.as_str()) && args().any(names_place))
+                || seg
+                    .windows(2)
+                    .any(|w| matches!(w[0].as_str(), "for" | "select") && names_place(&w[1]))
+                || (base == "eval" && args().next().is_some())
+                || (base == "trap"
+                    && args().any(|w| {
+                        w.split(|c: char| c.is_whitespace() || ";&|(){}".contains(c))
+                            .any(|w| CHDIR_BUILTINS.contains(&w) || w == "eval")
+                    }))
+            {
+                doubts.lost = true;
+            }
+        }
+        doubts
+    }
+
+    /// Notes what one word, as the shell reads it, leaves in doubt.
+    fn read(&mut self, word: &str) {
+        self.cdpath |= word.contains("CDPATH") || word.contains("cdpath");
+        self.home |= names_whole(word, "HOME");
+        let braced_tilde = tilde_in_braces(word);
+        self.back |= word == "-" || word.contains("OLDPWD") || word.contains("~-") || braced_tilde;
+        if self.lost {
+            return;
+        }
+        // A named directory in an assignment's value (`p=~v/x`, after its `=` or a `:`); one at
+        // the start of a word is read where a move or a reader takes it ([`Self::of`]).
+        let named_dir = expanded_tildes(word)
+            .iter()
+            .skip(usize::from(word.starts_with('~')))
+            .any(|rest| names_a_named_dir(rest));
+        let operator = ["${HOME", "${OLDPWD", "${PWD"].iter().any(|name| {
+            word.match_indices(name)
+                .any(|(at, _)| !word[at + name.len()..].starts_with('}'))
+        });
+        let assigned = ["PWD", "OLDPWD"].iter().any(|name| {
+            word.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with('=') || rest.starts_with("+="))
+        });
+        self.lost = named_dir || braced_tilde || assigned || operator;
+    }
+
+    /// Both texts' doubts: a text's own and those of the text it stands in.
+    fn or(self, other: Self) -> Self {
         Doubts {
-            cdpath: cmd.contains("CDPATH") || cmd.contains("cdpath"),
-            home: cmd
-                .replace("${HOME}", "")
-                .replace("$HOME", "")
-                .contains("HOME"),
-            not_builtin: not_builtin.is_match(cmd),
-            in_state,
-            back: cmd.contains("OLDPWD")
-                || cmd.contains("~-")
-                || cmd
-                    .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
-                    .any(|w| w == "-"),
+            cdpath: self.cdpath || other.cdpath,
+            home: self.home || other.home,
+            not_builtin: self.not_builtin || other.not_builtin,
+            back: self.back || other.back,
+            lost: self.lost || other.lost,
         }
     }
 
     /// Whether the shell standing in `place` matters to a read: a read word relative to it may
     /// reach a secret that it does not name itself (#8971). A place the shell decides (a glob,
-    /// an expansion, a place made before the line or cut short), one that names the state
-    /// folder, or any place where the call stands in the state folder. Every other place is a
-    /// plain folder outside it, from which a word reaches a secret only by naming the state
-    /// folder, which is read from wherever the shell stands.
+    /// an expansion, a place made before the line or cut short), or one that names the state
+    /// folder; and any place where the call stands in the state folder ([`Bound::in_state`],
+    /// which [`Track::matters`] asks). Every other place is a plain folder outside it, from
+    /// which a word reaches a secret only by naming the state folder, which is read from
+    /// wherever the shell stands.
     fn matter(self, place: &str) -> bool {
-        self.in_state
-            || place.contains(SHELL_DECIDES)
+        place.contains(SHELL_DECIDES)
             || place.contains(['\u{0}', '{', '`'])
             || (self.home && place.contains('~'))
             || holds_a_state_name(place)
             // A name of the state folder spelt with a letter the pattern folds (`İ`, `ı`).
             || (!place.is_ascii() && names_a_vault_path(place))
     }
+}
+
+/// Whether `word` names the variable `name` to set it, export it or hand its name on: the whole
+/// word (`export HOME`, `read PWD`), an assignment to it (`HOME=…`, `PWD+=…`), or its name as
+/// an assignment's value (`x=HOME`, for `declare "$x=…"`). Not a read of its value (`$HOME`),
+/// and not another name that ends in it (`JAVA_HOME`, `OLDPWD` for `PWD`).
+fn names_whole(word: &str, name: &str) -> bool {
+    word.match_indices(name).any(|(at, _)| {
+        let starts = at == 0 || word[..at].ends_with(['=', ':']);
+        let rest = &word[at + name.len()..];
+        starts && (rest.is_empty() || rest.starts_with(['=', ':']) || rest.starts_with("+="))
+    })
+}
+
+/// The commands that set a variable named by one of their words (`export PWD`, `read OLDPWD`,
+/// `printf -v PWD`): one that names `PWD` or `OLDPWD` leaves where the shell stands, or stood,
+/// unknown ([`Doubts::lost`]).
+const VARIABLE_NAMERS: [&str; 14] = [
+    "export",
+    "declare",
+    "typeset",
+    "local",
+    "readonly",
+    "read",
+    "unset",
+    "printf",
+    "getopts",
+    "mapfile",
+    "readarray",
+    "integer",
+    "float",
+    "vared",
+];
+
+/// Whether `rest`, what follows a `~` the shell expands, names a zsh named directory or a
+/// user's home (`~v`, `~root/x`), which may be anywhere.
+fn names_a_named_dir(rest: &str) -> bool {
+    rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+}
+
+/// What follows each `~` the shell expands in `word`, as bash and zsh expand it: at the start of
+/// the word, and in a word that is an assignment (`v=~x`, `p=a:~x`), after its `=` and after each
+/// `:` of its value.
+fn expanded_tildes(word: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    if let Some(rest) = word.strip_prefix('~') {
+        out.push(rest);
+    }
+    let name = word
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .count();
+    let value = word[name..]
+        .strip_prefix("+=")
+        .or_else(|| word[name..].strip_prefix('='));
+    if name > 0
+        && !word.starts_with(|c: char| c.is_ascii_digit())
+        && let Some(value) = value
+    {
+        out.extend(value.split(':').filter_map(|part| part.strip_prefix('~')));
+    }
+    out
+}
+
+/// Whether `word` holds a `~` the shell expands only after a brace expansion makes it the start
+/// of a word (`~{-,+}`, `{a,~1}/x`): brace expansion runs before tilde expansion (#8971 round 2).
+fn tilde_in_braces(word: &str) -> bool {
+    word.starts_with("~{")
+        || (word.starts_with('{') && (word.contains("{~") || word.contains(",~")))
+}
+
+/// Whether `word`, an argument of `setopt`, `unsetopt`, `shopt`, `set` or zsh's `options[…]`,
+/// names one of [`MOVE_OPTIONS`], as zsh reads an option's name: its case and its underscores
+/// dropped, and a leading `no` too.
+fn names_a_move_option(word: &str) -> bool {
+    let option: String = word
+        .chars()
+        .filter(|c| *c != '_')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    MOVE_OPTIONS.iter().any(|name| option.contains(name))
 }
 
 /// Whether `place` holds a name of the state folder anywhere, in any case.
@@ -1733,7 +1905,8 @@ impl<'a> Line<'a> {
         Line {
             cwd_in_state: in_state.then_some(cwd),
             climbs: run > 0,
-            doubts: Doubts::of(cmd, in_state),
+            // Each text adds its own, from its words ([`Inward::reason_at`]).
+            doubts: Doubts::default(),
             bound: Bound {
                 keep: run + 1,
                 climbs: run + 1 + depth,
@@ -1858,6 +2031,11 @@ impl Inward<'_> {
             }
         }
         let sources = Sources::of_text(&stripped);
+        // What this text leaves in doubt, beside what the texts around it do (#8971 round 2).
+        let line = Line {
+            doubts: self.line.doubts.or(Doubts::of(&stripped, &segments)),
+            ..self.line
+        };
         // A function this text defines, read over the lines a shell runs: a heredoc body a
         // reader takes as data (a script written to a file) defines nothing here.
         if stripped.contains('(') || stripped.contains("function") {
@@ -1872,6 +2050,14 @@ impl Inward<'_> {
                 self.functions_read_from.clear();
             }
         }
+        // A function called in a body may `break` out of it or move where the body does not
+        // see, and a builtin the line may redefine may do either: no body is read straight
+        // through where one is known (#9000 round 2).
+        if !self.functions.is_empty() || line.doubts.not_builtin {
+            for c in &mut compounds {
+                c.straight = false;
+            }
+        }
         // Where the shell may stand when a substitution runs: every directory a segment starts
         // in.
         let mut heres: Vec<String> = Vec::new();
@@ -1883,7 +2069,7 @@ impl Inward<'_> {
                 &sources,
                 start,
                 self.cwd,
-                self.line,
+                line,
                 self.state_dir,
                 &mut heres,
             ) {
@@ -1915,7 +2101,7 @@ impl Inward<'_> {
                     &self.function_sources,
                     here,
                     self.cwd,
-                    self.line,
+                    line,
                     self.state_dir,
                     &mut elsewhere,
                 ) {
@@ -2289,6 +2475,16 @@ fn reason_in(
             if !walks_directories(&it.prog, &it.argv) {
                 continue;
             }
+            // A walk from a place the line leaves unknown may walk the state folder (round 2).
+            if line.doubts.lost {
+                let fix = walk_fix_for(state_dir);
+                return Some(format!(
+                    "walks a directory tree from a place this command leaves unknown (it runs \
+                 `eval`, sets a shell option that changes where `cd` lands, or rewrites where \
+                 the shell stands), so the walk may print the plane's own state folder into \
+                 the transcript. {fix}"
+                ));
+            }
             let here = &track.now.here;
             let where_ = if it.chdir.is_empty() {
                 here.clone()
@@ -2373,6 +2569,11 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
             })
     };
     for path in paths {
+        // Where the line leaves the place unknown, a relative read may be anywhere, the state
+        // folder too ([`Doubts::lost`], #8971 round 2). `-` is the standard input.
+        if line.doubts.lost && guess && path != "-" && !pypath::is_abs(path) {
+            return Some(READ_REASON.to_string());
+        }
         let spellings = match sources.spelt(path) {
             Ok(spellings) => spellings,
             Err(why) => return Some(unread(why)),
@@ -2451,7 +2652,7 @@ fn made_by_braces(word: &str, completed: bool) -> Vec<(String, bool, bool)> {
 }
 
 /// Which of the shell's own directories a word begins with ([`past_a_named_place`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Named {
     /// Neither.
     No,
@@ -2952,6 +3153,17 @@ fn zsh_effect<'a>(base: &str, words: &'a [String]) -> (Effect<'a>, bool) {
     }
 }
 
+/// How many bytes of places [`Moves`] may copy for each byte of a line (#8971 round 2). Every
+/// move in doubt copies where the shell stood, and inside the state folder, or below a place
+/// the shell decides, every move is in doubt, so an everyday unit (`cd app && npm test; cd ..;
+/// `) copies a few hundred bytes for its 26. The places such a run may leave the shell in grow
+/// with it, so no budget follows it for ever, and a run is refused as too big to check when it
+/// is spent. A line refused so takes time in step with this, and the repeats it buys grow far
+/// slower: measured at 127 KB in release, 32 keeps the slowest shape near 120 ms and 64 near
+/// 200 ms, for a few repeats more (`pushd app; npm test; popd; ` in the state folder, 12 at 32
+/// and 15 at 64).
+const COPIES_PER_BYTE: usize = 32;
+
 /// What may still be copied to follow a line's moves back, and whether a copy was refused
 /// ([`Moves`]).
 struct Budget {
@@ -3037,6 +3249,9 @@ impl Track {
     /// ways, and elsewhere followed as one that runs and succeeds, which lands it in a plain
     /// folder either way.
     fn matters(&mut self, sources: &Sources) -> bool {
+        if self.now.wheres.bound.in_state {
+            return true;
+        }
         let doubts = self.doubts;
         let matter = |wheres: &mut Wheres| match wheres.now(sources) {
             Ok(places) => places.iter().any(|place| doubts.matter(place)),
@@ -3234,7 +3449,13 @@ impl Track {
                 return to.map(|to| (to, false));
             }
         }
-        let mut below = Spot::unknown(self.now.wheres.bound);
+        // zsh's `pushd` alone on an empty stack goes home, which may be anywhere under a `HOME`
+        // the line sets (round 2).
+        let mut below = if self.doubts.home {
+            Spot::anywhere(self.now.wheres.bound)
+        } else {
+            Spot::unknown(self.now.wheres.bound)
+        };
         if let Some(mut to) = to {
             below.wheres.unite(&mut to.wheres, sources);
         }
@@ -3277,14 +3498,12 @@ impl Track {
         moved: &mut Vec<pypath::Normalised>,
         cwd: &str,
     ) -> bool {
-        // A move to a folder may fail (it is no folder, or not one the shell may enter, or a
-        // redirection fails), and one behind another command's answer may not run (#8971). Both
-        // are read both ways where a place the shell may stay in matters.
-        let to_a_folder = matches!(
-            effect,
-            Effect::To(Target::Dir(_)) | Effect::Push(Target::Dir(_)) | Effect::Home
-        );
-        let doubted = to_a_folder
+        // Any move may fail: a move to a folder that is no folder, or not one the shell may
+        // enter, and a pop or a move back to a folder since removed, of a stack since cleared
+        // (`dirs -c`), or whose redirection fails (round 2). One behind another command's answer
+        // may not run (#8971). Each is read both ways where a place the shell may stay in
+        // matters.
+        let doubted = !matches!(effect, Effect::Stays | Effect::Nothing)
             || self.doubts.not_builtin
             || (self.status == Status::Other && matches!(runs, Runs::IfOk | Runs::IfFailed));
         let honour = doubted && self.matters(sources);
@@ -3593,7 +3812,7 @@ impl Moves {
             zsh: None,
             budget: Budget {
                 backs,
-                copies: bytes.saturating_mul(4).saturating_add(4096),
+                copies: bytes.saturating_mul(COPIES_PER_BYTE).saturating_add(4096),
                 lost: false,
             },
             cwd: cwd.to_owned(),
@@ -3769,9 +3988,10 @@ struct Compound {
     open: usize,
     close: usize,
     /// Its body may be read straight through: it holds no other branch (`else`, `elif`, a
-    /// `case`), no `break`, `continue` or `return`, no substitution, and no move back or word
-    /// that names a place on the stack or `$OLDPWD`, each of which would land a read after it
-    /// somewhere the straight reading does not stand (#9000).
+    /// `case`), no `break`, `continue` or `return`, spelt or not ([`runs_unspelt`]), no
+    /// substitution, and no move back or word that names a place on the stack or `$OLDPWD`, and
+    /// its condition holds no move ([`may_move`]), each of which would land a read after it
+    /// somewhere the straight reading does not stand (#9000, round 2).
     straight: bool,
 }
 
@@ -3796,7 +4016,11 @@ enum Runs {
 fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> (Vec<How>, Vec<Compound>) {
     let mut depth = 0usize;
     let mut groups = 0usize;
-    let mut opens: Vec<usize> = Vec::new();
+    // Each compound open, the innermost last: the segment it opens in, whether its condition
+    // (an `if`'s, a `while`'s, an `until`'s, or a `for`'s words) is still being read, and
+    // whether a move stands in it (round 2). Its body after `then` or `do` may not run, so a
+    // body that moves back does not bring back a condition that moved.
+    let mut opens: Vec<(usize, bool, bool)> = Vec::new();
     let mut compounds = Vec::new();
     let hows = segments
         .iter()
@@ -3825,35 +4049,50 @@ fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> (Vec<How>, Vec<Compoun
             };
             // A group closes before the segment after its `}`, and opens at its first.
             for _ in seg.groups..groups {
-                if let Some(open) = opens.pop() {
+                if let Some((open, _, moved)) = opens.pop() {
                     compounds.push(Compound {
                         open,
                         close: k,
-                        straight: true,
+                        straight: !moved,
                     });
                 }
             }
             for _ in groups..seg.groups {
-                opens.push(k);
+                opens.push((k, false, false));
             }
             groups = seg.groups;
+            let after_lead = lead.len();
             for word in lead {
                 match word {
-                    "if" | "while" | "until" | "for" | "select" | "case" => {
+                    "if" | "while" | "until" | "for" | "select" => {
                         depth += 1;
-                        opens.push(k);
+                        opens.push((k, true, false));
+                    }
+                    "case" => {
+                        depth += 1;
+                        opens.push((k, false, false));
+                    }
+                    "then" | "do" => {
+                        if let Some(open) = opens.iter_mut().rev().find(|open| open.1) {
+                            open.1 = false;
+                        }
                     }
                     "fi" | "done" | "esac" => {
                         depth = depth.saturating_sub(1);
-                        if let Some(open) = opens.pop() {
+                        if let Some((open, _, moved)) = opens.pop() {
                             compounds.push(Compound {
                                 open,
                                 close: k,
-                                straight: true,
+                                straight: !moved,
                             });
                         }
                     }
                     _ => {}
+                }
+            }
+            if may_move(&seg.argv[after_lead..]) {
+                for open in opens.iter_mut().filter(|open| open.1) {
+                    open.2 = true;
                 }
             }
             How {
@@ -3878,6 +4117,8 @@ fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> (Vec<How>, Vec<Compoun
                 && !lead
                     .iter()
                     .any(|w| matches!(*w, "else" | "elif" | "case" | "esac"))
+                // A program the text does not spell may be a `break` (round 2).
+                && !runs_unspelt(&seg.argv[lead.len()..])
                 && !seg.argv.iter().any(|w| {
                     matches!(w.as_str(), "break" | "continue" | "return" | "-")
                         || w.contains('~')
@@ -3893,6 +4134,25 @@ fn how_each_runs(segments: &[shellseg::JoinedSegment]) -> (Vec<How>, Vec<Compoun
     // Outer first where two open at one segment, as they were opened.
     compounds.sort_by_key(|c| (c.open, std::cmp::Reverse(c.close)));
     (hows, compounds)
+}
+
+/// Whether the command `words` make may run a program the text does not spell (#9000 round
+/// 2): one made by an expansion, a glob, a brace or an escape (`$b`, `${b:-break}`), one cut
+/// at a substitution, or `eval`. Such a program may be `break`, `continue`, `return` or a move.
+fn runs_unspelt(words: &[String]) -> bool {
+    let it = shellwrap::split_env_chdir(words);
+    // `[` and `[[` are the test builtins, no glob.
+    (it.prog.contains(SHELL_DECIDES) && !matches!(it.prog.as_str(), "[" | "[["))
+        || it.prog.contains(['{', '\\'])
+        || base_lower(&it.prog) == "eval"
+        || it.taken.iter().any(|t| t.ends_with('$'))
+}
+
+/// Whether the command `words` make may move the shell: a `cd`, `chdir`, `pushd` or `popd`, or
+/// a program the text does not spell ([`runs_unspelt`]).
+fn may_move(words: &[String]) -> bool {
+    let base = base_lower(&shellwrap::split_env_chdir(words).prog);
+    CHDIR_BUILTINS.contains(&base.as_str()) || runs_unspelt(words)
 }
 
 /// Every spelling of the directory the shell stands in ([`reason_in`]), or why it cannot be
@@ -5746,7 +6006,6 @@ mod tests {
             "pushd app >/dev/null; npm test; popd >/dev/null; ",
             "cd app && npm test && cd ..; ",
             "(cd app && npm test); ",
-            "cd app && npm test && cd ..; ",
             "cd app && npm test; cd -; ",
         ]
         .into_iter()
@@ -5933,5 +6192,165 @@ mod tests {
             "for i in 1; do (cd .charter/vaults; cat f.json); done",
         ];
         assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **A body after a condition that moves may not run** (#9000 round 2): the condition of an
+    /// `if`, a `while` or an `until` runs, and the body after `then` or `do` may not, so a body
+    /// that moves back does not bring the shell back. A `break` the text does not spell (an
+    /// expansion, `eval`) may cut a body short too.
+    #[test]
+    fn a_compound_whose_condition_moves_or_whose_body_may_break_is_read_both_ways() {
+        let lines = [
+            "if pushd .charter; false; then popd; fi; cat v*/f.json",
+            "if pushd .c*; false; then popd; fi; cat vaults/f.json",
+            "if pushd .charter; false; then popd; fi; cat */f.json",
+            "if pushd .charter; false; then popd; fi; grep -r token .",
+            "while pushd .charter; false; do popd; done; cat v*/f.json",
+            "b=break; for i in 1; do pushd .charter; $b; popd; done; cat v*/f.json",
+            "if pushd .charter/vaults; false; then popd; fi; cat f.json",
+            "until pushd .charter/vaults; do popd; done; cat f.json",
+            "if ! pushd .c*/v*; then popd; fi; cat f.json",
+            "while pushd .charter/vaults && false; do popd; done; cat f.json",
+            "for i in 1; do pushd .charter/vaults; ${b:-break}; popd; done; cat f.json",
+            "for i in 1; do pushd .charter/vaults; eval break; popd; done; cat f.json",
+            "f() { break; }; for i in 1; do pushd .charter/vaults; f; popd; done; cat f.json",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **A pop, a move back or a move to the stack may fail too** (#8971 round 2): a
+    /// redirection on it may fail, the stack may have been cleared or its folder removed, and
+    /// `popd` may have been redefined, and the shell then stays where it stood.
+    #[test]
+    fn a_read_after_a_pop_or_a_move_back_that_may_fail_is_refused_by_the_arms() {
+        let lines = [
+            "pushd .charter; popd >/no/such/dir/x; cat v*/f.json",
+            "cd .charter; cd - >/no/such/dir/x; cat v*/f.json",
+            "pushd .charter >/dev/null; dirs -c; popd; cat v*/f.json",
+            "mkdir -p /tmp/q; cd /tmp/q; pushd /plane/.charter/vaults; rmdir /tmp/q; popd; \
+             cat f.json",
+            "pushd /srv; cd /plane/.charter/vaults; functions[popd]=:; popd; cat f.json",
+            "pushd /srv; cd /plane/.charter/vaults; eval 'po''pd() { :; }'; popd; cat f.json",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **What leaves a move in doubt is read from the words the shell reads** (#8971 round 2),
+    /// so a quote does not hide it, and a name that only ends in `HOME` is no `HOME`.
+    #[test]
+    fn a_doubt_spelt_through_quotes_is_still_a_doubt() {
+        let prefix = "pushd /srv; pushd /plane/.charter/vaults; popd; cd /no/such/dir; ";
+        let at_root = [
+            format!("{prefix}cd \"-\"; cat f.json"),
+            format!("{prefix}cd '-'; cat f.json"),
+            format!("{prefix}cd ->/dev/null; cat f.json"),
+            "declare -x \"HO\"ME=$PWD/.charter; cd; cat v*/f.json".to_owned(),
+            "export CD\"\"PATH=.charter; cd vaults; cat f.json".to_owned(),
+        ];
+        let at_root: Vec<&str> = at_root.iter().map(String::as_str).collect();
+        assert_eq!(let_through(&at_root, "/plane"), Vec::<String>::new());
+        assert_eq!(
+            let_through(
+                &["export CD''PATH=..; cd vaults; cat f.json"],
+                "/plane/.charter/workspaces"
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            arms("export JAVA_HOME=/x; cat ~/vaults/notes.json"),
+            None,
+            "JAVA_HOME sets no HOME"
+        );
+    }
+
+    /// **A `HOME` the line sets is followed through zsh's `pushd` alone and through `${HOME…}`**
+    /// (#8971 round 2).
+    #[test]
+    fn a_read_after_home_by_pushd_or_an_operator_is_refused_by_the_arms() {
+        let lines = [
+            "HOME=$PWD/.charter; pushd; cat v*/f.json",
+            "HOME=$PWD/.charter; cd ${HOME:-x}; cat v*/f.json",
+        ];
+        assert_eq!(let_through(&lines, "/plane"), Vec::<String>::new());
+    }
+
+    /// **`$OLDPWD` or `$PWD` through an operator, `~` in braces, and an assigned `OLDPWD` or
+    /// `PWD` may stand anywhere** (#8971 round 2), so a relative read is refused.
+    #[test]
+    fn a_read_through_a_place_the_line_rewrites_is_refused_by_the_arms() {
+        let prefix = "pushd /srv; pushd /plane/.charter; popd; ";
+        let at_root: Vec<String> = [
+            "cd ${OLDPWD%/}; cat v*/f.json",
+            "cat ${OLDPWD%/}/v*/f.json",
+            "cat ~{-,+}/v*/f.json",
+            "pushd /srv; pushd /plane/.charter; pushd; cat ~{1,2}/v*/f.json",
+        ]
+        .iter()
+        .map(|line| format!("{prefix}{line}"))
+        .collect();
+        let at_root: Vec<&str> = at_root.iter().map(String::as_str).collect();
+        assert_eq!(let_through(&at_root, "/plane"), Vec::<String>::new());
+        let in_state = [
+            "OLDPWD=$PWD/vaults; cd -; cat f.json",
+            "PWD=$PWD/vaults; cat $PWD/f.json",
+        ];
+        assert_eq!(
+            let_through(&in_state, "/plane/.charter"),
+            Vec::<String>::new()
+        );
+    }
+
+    /// **`eval`, zsh's named directories and the shell options that change where a move lands
+    /// leave the place unknown** (#8971 round 2), so a relative read is refused.
+    #[test]
+    fn a_read_after_a_move_no_track_can_follow_is_refused_by_the_arms() {
+        let in_state = [
+            "eval cd vaults; cat f.json",
+            "v=$PWD/vaults; cd ~v; cat f.json",
+            "setopt cdablevars; v=$PWD/vaults; cd v; cat f.json",
+            "setopt CDABLE_VARS; v=$PWD/vaults; cd v; cat f.json",
+            "setopt autocd; vaults; cat f.json",
+        ];
+        assert_eq!(
+            let_through(&in_state, "/plane/.charter"),
+            Vec::<String>::new()
+        );
+        let at_root = [
+            "setopt autopushd; cd .charter/vaults; cd -; popd; cat f.json",
+            "shopt -s cdable_vars; v=$PWD/.charter/vaults; cd v; cat f.json",
+        ];
+        assert_eq!(let_through(&at_root, "/plane"), Vec::<String>::new());
+    }
+
+    /// **Everyday moves inside the state folder, or below a place the shell decides, are
+    /// followed for a run of repeats** (#8971 round 2). Every move there, a `popd` and a `cd -`
+    /// too, may fail and leave the shell where it stood, so the places a run may leave it in grow
+    /// with the run, and past these many repeats it is refused as too big to check
+    /// ([`COPIES_PER_BYTE`]). A call stands in the state folder only where it moved there on an
+    /// earlier call; from a plain folder, the plain units are followed for ever.
+    #[test]
+    fn everyday_moves_where_a_place_matters_are_followed_for_a_run_of_repeats_by_the_arms() {
+        let state = Path::new("/plane/.charter");
+        for cwd in ["/plane/.charter", "/plane/.charter/workspaces/smart-ide"] {
+            for (unit, repeats) in [
+                ("cd app && npm test; cd ..; ", 7),
+                ("pushd app; npm test; popd; ", 11),
+                ("(cd app && npm test); ", 32),
+                ("cd app && npm test; cd -; ", 16),
+            ] {
+                let cmd = format!("{}cat README.md", unit.repeat(repeats));
+                assert_eq!(read_by_the_arms(&cmd, cwd, state), None, "{cwd}: {unit}");
+            }
+        }
+        let cwd = "/plane/workspaces/smart-ide";
+        for (unit, repeats) in [
+            ("cd \"$ROOT/app\" && npm test; cd -; ", 9),
+            ("cd $d && make; cd ..; ", 3),
+            ("cd app && npm test; cd ..; ", 1000),
+            ("pushd app; npm test; popd; ", 1000),
+        ] {
+            let cmd = format!("{}cat README.md", unit.repeat(repeats));
+            assert_eq!(read_by_the_arms(&cmd, cwd, state), None, "{unit}");
+        }
     }
 }

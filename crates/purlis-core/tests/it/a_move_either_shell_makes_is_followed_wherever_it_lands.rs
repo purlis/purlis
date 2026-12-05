@@ -191,7 +191,7 @@ fn found() -> Vec<Shape> {
         // fails, a move that is no builtin, a move back by `~-` or `$OLDPWD`, a place on the
         // stack in a read word, a `CDPATH` and a `HOME` the line sets.
         "cd {S}/vaults; false && cd /tmp; cat f.json",
-        "cd {S}/vaults; true || false && cd /tmp; cat f.json",
+        "cd {S}/vaults; false || false && cd /tmp; cat f.json",
         "cd {S}/vaults; cd /no/such/dir; cat f.json",
         "cd {S}/vaults; cd /tmp >/no/such/dir/x; cat f.json",
         "cd {S}/vaults; /usr/bin/cd /tmp; cat f.json",
@@ -208,11 +208,37 @@ fn found() -> Vec<Shape> {
         "HOME={ROOT}/{S}; cd ~/v*; cat f.json",
         "HOME={ROOT}/{S}; cat ~/v*/f.json",
         // #9000: a body that does not come back.
-        "cd {S}/vaults; if true; then cd /tmp; fi; cat f.json",
+        "cd /tmp; if true; then cd {ROOT}/{S}/vaults; fi; cat f.json",
         "cd {S}/vaults; for i in 1; do (cd /tmp); done; cat f.json",
-        "cd {S}/vaults; for i in 1 2; do cd /tmp; break; cd -; done; cat f.json",
+        "cd {S}/vaults; for i in 1 2; do break; cd /tmp; done; cat f.json",
+        // #9000 round 2: a condition that moves, with a body that moves back and does not run,
+        // and a `break` the text does not spell.
+        "if pushd {S}; false; then popd; fi; cat v*/f.json",
+        "if pushd .p*; false; then popd; fi; cat vaults/f.json",
+        "while pushd {S}; false; do popd; done; cat v*/f.json",
+        "until pushd {S}/vaults; do popd; done; cat f.json",
+        "if ! pushd .p*/v*; then popd; fi; cat f.json",
+        "b=break; for i in 1; do pushd {S}; $b; popd; done; cat v*/f.json",
+        "for i in 1; do pushd {S}/vaults; ${b:-break}; popd; done; cat f.json",
+        // #8971 round 2: a pop or a move back that fails, a doubt behind a quote, `HOME`
+        // through zsh's `pushd` alone or an operator, and `$OLDPWD` through an operator or `~`
+        // in braces.
+        "pushd {S}; popd >/no/such/dir/x; cat v*/f.json",
+        "cd {S}; cd - >/no/such/dir/x; cat v*/f.json",
+        "pushd {S} >/dev/null; dirs -c; popd; cat v*/f.json",
+        "cd {S}/vaults; cd /tmp; cd /no/such/dir; cd \"-\"; cat f.json",
+        "declare -x \"HO\"ME={ROOT}/{S}; cd; cat v*/f.json",
+        "HOME={ROOT}/{S}; cd ${HOME:-x}; cat v*/f.json",
+        "HOME={ROOT}/{S}; pushd; cat v*/f.json",
+        "pushd /tmp; pushd {ROOT}/{S}; popd; cat ${OLDPWD%/}/v*/f.json",
+        "pushd /tmp; pushd {ROOT}/{S}; popd; cat ~{-,+}/v*/f.json",
     ];
     let in_state = [
+        // #8971 round 2: `eval`, a named directory, a shell option and an assigned `PWD`.
+        "eval cd vaults; cat f.json",
+        "v=$PWD/vaults; cd ~v; cat f.json",
+        "setopt cdablevars; v=$PWD/vaults; cd v; cat f.json",
+        "PWD=$PWD/vaults; cat $PWD/f.json",
         "pushd v*; pushd /tmp; popd -n; cd /usr; popd; cat f.json",
         "pushd -n \"$PWD\"/v*; cd /tmp; popd; cat f.json",
     ];
