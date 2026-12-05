@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796443983632,
+  "lastUpdate": 1796446945379,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69594,6 +69594,48 @@ window.BENCHMARK_DATA = {
             "value": 101.51165,
             "unit": "ms",
             "extra": "median of 5 runs: 100.271, 101.433, 101.512, 101.571, 101.821 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9745de8071d7aa00d91bbd592cbb6450d617c700",
+          "message": "F2.1: every kept reason has its words and its next step, and the person's commands answer only the person (#8886)\n\n* F2.1 (#8152): red tests for every kept reason's window words (R-297, R-630, R-435)\n\nTypes the cause a forge was not asked (D28.31 Q1) and the hold's chat and\nhost cause through Kept, so each reason can be worded; reasons.rs is a stub.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n* F2.1 (#8152): every kept reason has its window words and next step (R-297, R-630, R-435)\n\nreposmodel::reasons words design §7.1's table row for row from Limits and\nthe typed causes, with the steward's rulings (D28.31); the held sentence has\none copy, which M1's second line now reads. Rows carry their reasons.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n* F2.1 (#8152): add reasons.rs and its tests, which the last two commits left out; red tests for folder_why_kept (R-310, R-502, R-539) over a stub\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n* F2.1 (#8152): wip: ActResult types, the person-command registry and its route tests, prune dry-run's every-kept-folder test\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n* F2.1 (#8152): folder_why_kept, act results to the asking window alone, the person-command registry and its routes, the newer-version sentence\n\n- folder_why_kept (R-310, R-502, R-539): class Model, answers the row's reasons at once and\n  hands the folder to its sweeper to read again; served on a link as repos_model is.\n- ActResult { id, outcome: Applied | Refused } (R-303): the emitter queues each act by the\n  window that asked and sends even when the model did not move; only that window's copy\n  carries it.\n- personcommands (R-319, R-522): every design §7.3 command with its person_only flag; the\n  fifteen are built from it, and tests read the link list, child webviews, chat tools, hook\n  asks, subcommands and trash readers for each route.\n- prune --dry-run prints every kept folder; a newer store reads the newer-purlis sentence.\n- plane-format: the kept readings' new kept shapes.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n* F2.1 (#8152): a reason names at most Limits::reason_names_at_most paths; a hold naming no chat is not quoted; tests pinned to Held move to HeldBy and HeldNotKnown; the tracer snapshot carries each row's reasons\n\n- reasons.rs is under the no-limit-literal guard; the grace's hours come through jiff.\n- \"An open chat holds it.\" where the hold names no chat: quoting \"a chat\" read as a title.\n- folder_why_kept is measured with the other Model reads.\n- The one emit site sends through one emit_to again.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n* F2.1 (#8152): review fixes: an unread cause loses only the purlis command clause; offline reads \"the forge could not be reached\"; a young folder names the day it was cut and its grace in hours or minutes; a nameless path is counted; a link naming no folder and a chat named by its number read plainly; an act result no window holds is logged; the changelog fragment\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n* F2.1 (#8152): route check covers every crate; a served call reads the cache; causes and paths said as one plain line\n\n- The person-command route check scans every crate's sources and the app, with each allowed\n  call named by its file and function, so a wrapper beside an allowed call fails too; the\n  registry check reads every module of ipc_commands; the trash readers match trash::leftovers(.\n- folder_why_kept asked over a link answers from the readings held and hands no pass; asked by\n  the window, repeated asks before a run takes the folder are one pass (Sweeper::hand_once).\n- A FailWhy's words, an unread cause and a set-aside path are said as one plain line, and git's\n  record of a branch folder (.git/worktrees/...) is said as \"git's record of it\".\n- An unread folder's next step is \"Check who owns it.\" for git's dubious ownership, not any\n  cause naming an owner.\n- An act's result told as the Repos view's events stop is logged by its id; tests for both logs.\n- The window's typed fixture holds a reason of every kind; the step-six test from main pins\n  HeldBy; ci-scope names the new route check as walking only code; the not-asked-yet sentence\n  cites its ticket.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n* F2.1 (#8152): the route check reads names as whole words; a git path is found after the line is made plain; a listed folder's reason names no command\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8YPHZPH0JSX125F63NTMTC0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T04:21:50Z",
+          "tree_id": "8370eddbc08d30f8cbf080631d4a704d070231b5",
+          "url": "https://github.com/purlis/purlis/commit/9745de8071d7aa00d91bbd592cbb6450d617c700"
+        },
+        "date": 1796446934772,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3490615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.327, 0.340, 0.349, 0.359, 0.370 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.47383,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.209, 16.291, 16.474, 16.550, 16.679 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.894983,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.070, 101.222, 101.895, 101.958, 103.576 ms"
           }
         ]
       }
