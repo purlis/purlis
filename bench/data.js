@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796508955529,
+  "lastUpdate": 1796509321914,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70350,6 +70350,48 @@ window.BENCHMARK_DATA = {
             "value": 101.636382,
             "unit": "ms",
             "extra": "median of 5 runs: 100.709, 101.509, 101.636, 101.914, 103.667 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "16daa70fce8e5b6a37f611d0f98dc94667cb1869",
+          "message": "operator.yml: the kind run starts on every crate its tests reach into (host, session-protocol, terminal) (#9027)\n\n* A test: operator.yml's filter covers every crate the kind run's tests reach into (#8536)\n\nIt reads the root workspace's tests operator/e2e/kind.sh runs, the\nworkspace crates each names, and checks the pull_request and push\nfilters start the run on any file of each. Red: crates/host (relay,\nrouting and all), session-protocol and terminal are not in it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91B12AX89QP6YAV7BAE7XKH\nPurlis-Persona: steward\n\n* operator.yml: the kind run starts on every crate its tests reach into (#8536)\n\nThe filter now names crates/host (its relay and routing among them),\nsession-protocol, terminal, same-user and stand-in whole, in both the\npull_request and push filters.\n\nThe test now also reads the module that declares a kind test when it\ntakes `use super::*` (the app's behaviour.rs names purlis_host too),\nfollows each reached crate's workspace dependencies from its manifest,\nfinds each test in its own package, and fails readably when one is not\nfound. purlis-core, purlis-cli and the app stay named file by file.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91B12AX89QP6YAV7BAE7XKH\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T21:22:44Z",
+          "tree_id": "b80bb7a3657191d4728b67a4b44357ba3ad85bab",
+          "url": "https://github.com/purlis/purlis/commit/16daa70fce8e5b6a37f611d0f98dc94667cb1869"
+        },
+        "date": 1796509314001,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3568865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.335, 0.344, 0.357, 0.359, 0.360 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.355643,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.282, 16.319, 16.356, 16.483, 16.568 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.463047,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.902, 101.249, 101.463, 101.580, 101.596 ms"
           }
         ]
       }
