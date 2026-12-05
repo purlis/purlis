@@ -591,3 +591,84 @@ fn the_schemas_own_description_is_read_only_metadata_and_is_answered() {
         assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
 }
+
+/// What gh 2.69 reads first for `gh pr ready 1` (#8023), as `GH_DEBUG=api` printed it.
+const GH_PR_READY_READ: &str =
+    "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr_number) {id,number,state,isDraft}
+    }
+  }";
+
+/// What gh 2.69 reads first for `gh pr edit 1 --title/--body/--milestone/--add-label` (#8023),
+/// as `GH_DEBUG=api` printed it: the same document for each flag.
+const GH_PR_EDIT_READ: &str = "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr_number) {id,url,title,body,baseRefName,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login},...on Team{organization{login}name,slug}}}},assignees(first:100){nodes{id,login,name},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},projectCards(first:100){nodes{project{name}column{name}},totalCount},milestone{number,title,description,dueOn},number}
+    }
+  }";
+
+/// What gh 2.106 reads first for the same `gh pr edit` flags (#8023), as CI's listener job
+/// captured it (job 145747627655): the pull request's `author` and `assignedActors` (its
+/// assignees, users and bots) where 2.69 read `assignees` and `projectCards`.
+const GH_2_106_PR_EDIT_READ: &str = "\n\tquery PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tpullRequest(number: $pr_number) {id,author{login,...on User{id,name}},url,title,body,baseRefName,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login,name},...on Bot{login},...on Team{organization{login}name,slug}}}},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn},assignedActors(first: 10) {nodes {...on User {id,login,name,__typename}...on Bot {id,login,__typename}},totalCount},number}\n\t\t}\n\t}";
+
+/// gh's `api.PullRequestReady` and `pr/shared`'s `updatePullRequest`, as `githubv4` writes them.
+const GH_PR_READY: &str = "mutation PullRequestReadyForReview($input:MarkPullRequestReadyForReviewInput!){markPullRequestReadyForReview(input: $input){clientMutationId}}";
+const GH_PR_UPDATE: &str = "mutation PullRequestUpdate($input:UpdatePullRequestInput!){updatePullRequest(input: $input){pullRequest{id}}}";
+
+/// **`gh pr ready` and `gh pr edit` on the chat's own pull request** (#8023): the reads gh sends
+/// first and the mutations it then sends are answered on the chat's repo, and the same documents
+/// on another repo, or naming another repo's pull request, are refused.
+#[test]
+fn gh_pr_ready_and_edit_are_answered_on_the_chats_own_pull_request_and_no_other() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let send = |query: &str, variables: serde_json::Value| {
+        s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(query, variables),
+        )
+    };
+    for read in [GH_PR_READY_READ, GH_PR_EDIT_READ, GH_2_106_PR_EDIT_READ] {
+        let own = send(
+            read,
+            serde_json::json!({"owner":"acme","repo":"app","pr_number":1}),
+        );
+        assert!(matches!(own, Outcome::Forward(_)), "{read}: {own:?}");
+        let other = send(
+            read,
+            serde_json::json!({"owner":"acme","repo":"other","pr_number":1}),
+        );
+        assert!(
+            is_refused(&other, Refusal::GraphqlOtherRepo),
+            "{read}: {other:?}"
+        );
+    }
+    for (mutation, input) in [
+        (
+            GH_PR_READY,
+            serde_json::json!({"pullRequestId": "PR_kwDO_1"}),
+        ),
+        (
+            GH_PR_UPDATE,
+            serde_json::json!({"pullRequestId": "PR_kwDO_1", "title": "T"}),
+        ),
+        (
+            GH_PR_UPDATE,
+            serde_json::json!({"pullRequestId": "PR_kwDO_1", "body": "B"}),
+        ),
+    ] {
+        let own = send(mutation, serde_json::json!({ "input": input }));
+        assert!(matches!(own, Outcome::Forward(_)), "{input}: {own:?}");
+        let mut other = input.clone();
+        other["pullRequestId"] = "PR_kwDO_other".into();
+        let refused = send(mutation, serde_json::json!({ "input": other }));
+        assert!(
+            is_refused(&refused, Refusal::GraphqlOtherRepo),
+            "{other}: {refused:?}"
+        );
+    }
+}

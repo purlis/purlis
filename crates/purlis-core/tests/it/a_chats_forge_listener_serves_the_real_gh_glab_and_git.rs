@@ -497,6 +497,11 @@ impl Setup {
 /// fake's own side as earlier work would have left them, never through the listener: the fake
 /// answers only what its model holds (#9036). Answers #1's head.
 fn seed_a_pull_request_and_an_issue(forge: &FakeForge) -> String {
+    seed(forge, false)
+}
+
+/// [`seed_a_pull_request_and_an_issue`], #1 a draft where `draft` says so.
+fn seed(forge: &FakeForge, draft: bool) -> String {
     let bare = forge.bare();
     let out = purlis_core::forklock::output(
         Command::new("git")
@@ -514,11 +519,10 @@ fn seed_a_pull_request_and_an_issue(forge: &FakeForge) -> String {
     );
     let head = String::from_utf8(out.stdout).unwrap().trim().to_owned();
     git_ok(bare, &["update-ref", "refs/heads/fix", &head]);
+    let pull =
+        format!(r#"{{"title":"Fix","head":"fix","base":"main","body":"b","draft":{draft}}}"#);
     for (path, body) in [
-        (
-            "pulls",
-            r#"{"title":"Fix","head":"fix","base":"main","body":"b"}"#,
-        ),
+        ("pulls", pull.as_str()),
         ("issues", r#"{"title":"An issue"}"#),
     ] {
         let made = forge
@@ -606,6 +610,128 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         assert!(
             outcomes.iter().any(|o| o.starts_with(wanted)),
             "{wanted}: {outcomes:#?}"
+        );
+    }
+}
+
+/// What the fake forge holds for `acme/app`'s pull request #1, read on its own side.
+fn pull_one(forge: &FakeForge) -> serde_json::Value {
+    let read = forge
+        .send(UpstreamRequest {
+            method: "GET".to_owned(),
+            url: "https://api.github.com/repos/acme/app/pulls/1".to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        })
+        .expect("the fake forge answers");
+    let mut text = Vec::new();
+    let mut reader = read.body;
+    std::io::Read::read_to_end(&mut reader, &mut text).expect("its body");
+    serde_json::from_slice(&text).expect("JSON")
+}
+
+/// **`gh pr ready` and `gh pr edit` on the chat's own pull request** (#8023): the documents the
+/// real gh sends are carried as the REST writes are (#8677) and reach the forge, which makes the
+/// draft ready and takes the new title, body and milestone. A label edit names labels by id
+/// (`addLabelsToLabelable`), which the proxy cannot tell from a merge label, so it stays refused
+/// ([`Refusal::LabelById`](purlis_core::forge::proxy::Refusal)) and never reaches the forge. The
+/// same commands on another repo's pull request are refused.
+#[test]
+fn gh_marks_its_own_draft_ready_and_edits_it_but_not_another_repos() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed(&s.forge, true);
+    // The label `bug` needs no making: it is one of GitHub's default labels, which the fake
+    // holds from the start, and making it again is GitHub's 422 `already_exists`.
+    let made = s
+        .forge
+        .send(UpstreamRequest {
+            method: "POST".to_owned(),
+            url: "https://api.github.com/repos/acme/app/milestones".to_owned(),
+            headers: Vec::new(),
+            body: br#"{"title":"M1"}"#.to_vec(),
+        })
+        .expect("the fake forge answers");
+    assert_eq!(made.status, 201, "POST milestones");
+    let repo = "github.localhost/acme/app";
+    let mut outcomes = Vec::new();
+    for args in [
+        vec!["pr", "ready", "1", "-R", repo],
+        vec!["pr", "edit", "1", "-R", repo, "--title", "Renamed"],
+        vec!["pr", "edit", "1", "-R", repo, "--body", "New body"],
+        vec!["pr", "edit", "1", "-R", repo, "--milestone", "M1"],
+    ] {
+        let (ok, text) = s.gh(&args);
+        outcomes.push(format!("gh {}: {ok} {}", args.join(" "), text.trim()));
+    }
+    let documents = || {
+        s.seen
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, target, _)| target.ends_with("/graphql"))
+            .map(|(_, _, body)| body.clone())
+            .collect::<Vec<_>>()
+            .join("\n---\n")
+    };
+    assert!(
+        outcomes.iter().all(|o| o.contains(": true ")),
+        "gh failed on the chat's own pull request:\n{}\n--- every GraphQL document gh sent:\n{}",
+        outcomes.join("\n"),
+        documents()
+    );
+    s.assert_clean();
+    let pull = pull_one(&s.forge);
+    assert_eq!(pull["draft"], false, "{pull}");
+    assert_eq!(pull["title"], "Renamed", "{pull}");
+    assert_eq!(pull["body"], "New body", "{pull}");
+    assert_eq!(pull["milestone"]["title"], "M1", "{pull}");
+
+    // A label is named by id: refused, and the forge never hears of it.
+    let before = s.refusals();
+    let (ok, text) = s.gh(&["pr", "edit", "1", "-R", repo, "--add-label", "bug"]);
+    assert!(
+        !ok && s.refusals() > before,
+        "gh pr edit --add-label: {text}"
+    );
+    assert!(
+        !s.forge_was_sent("addLabelsToLabelable"),
+        "a label by id reached the forge"
+    );
+    assert!(
+        pull_one(&s.forge)["labels"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+
+    // Another repo's pull request is refused, whatever the command.
+    for args in [
+        vec!["pr", "ready", "1", "-R", "github.localhost/acme/other"],
+        vec![
+            "pr",
+            "edit",
+            "1",
+            "-R",
+            "github.localhost/acme/other",
+            "--title",
+            "X",
+        ],
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.gh(&args);
+        assert!(
+            !ok,
+            "gh {}, on another repo, succeeded: {text}",
+            args.join(" ")
+        );
+        assert!(s.refusals() > before, "gh {}: {text}", args.join(" "));
+        assert!(
+            !s.forge_was_sent("acme/other"),
+            "another repo reached the forge"
         );
     }
 }

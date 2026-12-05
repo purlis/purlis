@@ -253,6 +253,11 @@ const NOT_IN_SCHEMA: &[(&str, &str)] = &[
     ("Issue.blockedBy", "newer than the vendored schema"),
     ("Issue.blocking", "newer than the vendored schema"),
     ("IssueType", "newer than the vendored schema"),
+    // gh 2.106's `gh pr edit` selects it (#8023).
+    (
+        "PullRequest.assignedActors",
+        "newer than the vendored schema",
+    ),
 ];
 
 #[test]
