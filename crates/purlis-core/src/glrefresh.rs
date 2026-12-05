@@ -345,18 +345,17 @@ pub fn branch_of(tree: &Path) -> String {
 ///
 /// `None`, and so checks unknown, wherever git's answer is not read for certain: a file that is
 /// there but declined (larger than a ref, not text, a symlink, or not a plain file such as a
-/// FIFO, which a plain read would block on), a branch `packed-refs` names twice, a ref that
-/// holds no whole commit id, a clone whose `.git` is not a directory, and a reftable
+/// FIFO, which a plain read would block on), a branch name `git check-ref-format` refuses, a
+/// loose ref with whitespace before its id, a `packed-refs` line whose name ends in `\r` (git
+/// splits on `\n` alone, #9071), a branch `packed-refs` names twice, a ref that holds no whole
+/// commit id, a clone whose `.git` is not a directory (so its checks stay unknown), and a reftable
 /// repository's refs, which only git reads. Never git itself: the Repos view asks it on every
 /// sweep, and a read model starts no process (R-279).
 pub fn tip_of(clone: &Path, branch: &str) -> Option<String> {
-    // A branch is a path under `refs/heads/`: a name that climbs out of it names none, and a
-    // backslash, which git refuses in a ref name, is a separator on Windows.
-    if branch.contains('\\')
-        || branch
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
-    {
+    // A branch is a name `git check-ref-format` takes under `refs/heads/`: one git refuses (a
+    // part that climbs out, a `.lock`, a space, a control character, a backslash, which is also
+    // a separator on Windows) names no branch, whatever file has that name.
+    if gix::validate::reference::name(format!("refs/heads/{branch}").as_str().into()).is_err() {
         return None;
     }
     let git = clone.join(".git");
@@ -365,15 +364,17 @@ pub fn tip_of(clone: &Path, branch: &str) -> Option<String> {
     }
     let name = format!("refs/heads/{branch}");
     match plain(&git.join(&name), MOST_REF_BYTES) {
-        Plain::Text(text) => return crate::forge::pr::whole_commit(text.trim()),
+        // Git trims what follows the id, never what comes before it.
+        Plain::Text(text) => return crate::forge::pr::whole_commit(text.trim_end()),
         Plain::Declined => return None,
         Plain::Absent | Plain::Folder => {}
     }
     let Plain::Text(packed) = plain(&git.join("packed-refs"), MOST_PACKED_REFS_BYTES) else {
         return None;
     };
+    // Lines end at `\n` alone, as git reads them: a `\r` before it is part of the ref's name.
     let mut named = packed
-        .lines()
+        .split('\n')
         .filter(|line| !line.starts_with('#') && !line.starts_with('^'))
         .filter_map(|line| line.split_once(' '))
         .filter(|(_, ref_name)| *ref_name == name);
@@ -860,6 +861,93 @@ mod tests {
             None,
             "a .git file is not followed"
         );
+    }
+
+    /// A clone at `dir/clone` with a `HEAD`, and a writer of files under it.
+    fn a_clone(dir: &std::path::Path) -> (std::path::PathBuf, impl Fn(&str, &[u8]) + '_) {
+        let clone = dir.join("clone");
+        let git = clone.join(".git");
+        let write = move |rel: &str, bytes: &[u8]| {
+            let path = dir.join("clone/.git").join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::write(git.join("HEAD"), b"ref: refs/heads/lane\n").unwrap();
+        (clone, write)
+    }
+
+    const TIP: &str = "1111111111111111111111111111111111111111";
+
+    /// **A branch name `git check-ref-format` refuses has no tip**, though a file of that name is
+    /// there: git does not read it as a branch (#9071).
+    #[test]
+    fn a_branch_name_git_check_ref_format_refuses_has_no_tip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (clone, write) = a_clone(dir.path());
+        write("refs/heads/fine", format!("{TIP}\n").as_bytes());
+        assert_eq!(
+            tip_of(&clone, "fine").as_deref(),
+            Some(TIP),
+            "a name git takes"
+        );
+        for name in [
+            "lane.lock",
+            "a.lock/b",
+            "lane.",
+            "a/.hidden",
+            ".hidden",
+            "a..b",
+            "a b",
+            "a~1",
+            "a^b",
+            "a:b",
+            "a?b",
+            "a*b",
+            "a[b",
+            "a@{b",
+            "a\u{1}b",
+            "a\u{7f}b",
+        ] {
+            write(&format!("refs/heads/{name}"), format!("{TIP}\n").as_bytes());
+            assert_eq!(tip_of(&clone, name), None, "{name:?} is no branch to git");
+        }
+    }
+
+    /// **A loose ref with whitespace before its commit id has no tip**: git trims only what
+    /// follows the id (#9071).
+    #[test]
+    fn a_loose_ref_with_leading_whitespace_has_no_tip() {
+        let dir = tempfile::tempdir().unwrap();
+        let (clone, write) = a_clone(dir.path());
+        write("refs/heads/after", format!("{TIP} \t\n").as_bytes());
+        assert_eq!(
+            tip_of(&clone, "after").as_deref(),
+            Some(TIP),
+            "whitespace after the id is git's to trim"
+        );
+        for lead in [" ", "\t", "\n"] {
+            write("refs/heads/lane", format!("{lead}{TIP}\n").as_bytes());
+            assert_eq!(tip_of(&clone, "lane"), None, "{lead:?} before the id");
+        }
+    }
+
+    /// **A `packed-refs` line ending in a carriage return names another ref**: git splits the file
+    /// on `\n` alone, so the `\r` is part of the name and the branch is not packed (#9071).
+    #[test]
+    fn a_packed_refs_line_ending_in_cr_names_no_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (clone, write) = a_clone(dir.path());
+        write(
+            "packed-refs",
+            format!("{TIP} refs/heads/plain\n{TIP} refs/heads/lane\r\n").as_bytes(),
+        );
+        assert_eq!(
+            tip_of(&clone, "plain").as_deref(),
+            Some(TIP),
+            "a plain line"
+        );
+        assert_eq!(tip_of(&clone, "lane"), None, "a line ending in CR");
     }
 
     #[test]

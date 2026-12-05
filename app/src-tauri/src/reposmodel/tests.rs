@@ -1186,6 +1186,43 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     );
 }
 
+/// **A clone reached through a link out of its workspace gives no tip** (#9071): the needs
+/// reader holds the clone to the workspace as the listing does
+/// ([`purlis_core::worktree::confine::within_workspace`]), so a tip is never read from a
+/// repository the listing would refuse.
+#[cfg(unix)]
+#[test]
+fn a_clone_reached_through_a_link_out_of_its_workspace_gives_no_tip() {
+    use purlis_core::sweep::{Folder, ListedFolder};
+    let project = a_project_of(&[("api", &["lane"])]);
+    let lane = project.folder("api", "lane");
+    let listed = [ListedFolder {
+        folder: Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "lane".to_owned(),
+        },
+        branch: Some("lane".to_owned()),
+        path: lane,
+        gone: false,
+    }];
+    let read = super::needs_read(&project.root, &listed, 1_764_000_060);
+    assert!(
+        read[&listed[0].folder].tip.is_some(),
+        "the clone in its workspace has a tip: {read:?}"
+    );
+
+    let clone = project.root.join("workspaces/alpha/api");
+    let outside = project.dir.path().join("outside-api");
+    std::fs::rename(&clone, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &clone).unwrap();
+    let read = super::needs_read(&project.root, &listed, 1_764_000_060);
+    assert_eq!(
+        read[&listed[0].folder].tip, None,
+        "a clone that is a link out of the workspace"
+    );
+}
+
 /// **The sweeper's status adds each folder's open request from the RequestCache** (M2, R-287,
 /// D28.32): beside what the reader found of a folder, its branch's open request as the cache
 /// keeps it, with how it merges; a folder whose branch has none, or a detached one, gets none.
