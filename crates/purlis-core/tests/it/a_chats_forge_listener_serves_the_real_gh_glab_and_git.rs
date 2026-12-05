@@ -637,21 +637,18 @@ fn gh_marks_its_own_draft_ready_and_edits_it_but_not_another_repos() {
     }
     let s = setup();
     seed(&s.forge, true);
-    for (path, body) in [
-        ("milestones", r#"{"title":"M1"}"#),
-        ("labels", r#"{"name":"bug"}"#),
-    ] {
-        let made = s
-            .forge
-            .send(UpstreamRequest {
-                method: "POST".to_owned(),
-                url: format!("https://api.github.com/repos/acme/app/{path}"),
-                headers: Vec::new(),
-                body: body.as_bytes().to_vec(),
-            })
-            .expect("the fake forge answers");
-        assert_eq!(made.status, 201, "POST {path}");
-    }
+    // The label `bug` needs no making: it is one of GitHub's default labels, which the fake
+    // holds from the start, and making it again is GitHub's 422 `already_exists`.
+    let made = s
+        .forge
+        .send(UpstreamRequest {
+            method: "POST".to_owned(),
+            url: "https://api.github.com/repos/acme/app/milestones".to_owned(),
+            headers: Vec::new(),
+            body: br#"{"title":"M1"}"#.to_vec(),
+        })
+        .expect("the fake forge answers");
+    assert_eq!(made.status, 201, "POST milestones");
     let repo = "github.localhost/acme/app";
     let mut outcomes = Vec::new();
     for args in [
