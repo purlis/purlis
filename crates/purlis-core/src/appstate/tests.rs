@@ -818,3 +818,11 @@ fn the_removals_a_move_carries_are_no_store_carried_otherwise() {
         );
     }
 }
+
+/// **The carry's name for the trash's marker is the trash's own**: a rename of one would carry
+/// the marker again, and a move into a key with a trash would refuse it for ever.
+#[cfg(unix)]
+#[test]
+fn the_carry_skips_the_trash_s_own_marker_by_its_name() {
+    assert_eq!(super::NEVER_INDEX, crate::sweep::trash::NEVER_INDEX);
+}

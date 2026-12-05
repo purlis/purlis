@@ -910,6 +910,10 @@ const DEEPEST: usize = 16;
 const MOST_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// **[`REMOVALS_CARRIED_ON_A_MOVE`] from `old` into `into`**: what could not be, each said.
+/// The trash's own marker ([`crate::sweep::trash`]'s `NEVER_INDEX`), which every trash place
+/// holds: not an entry, so never carried.
+const NEVER_INDEX: &str = ".metadata_never_index";
+
 fn removals_carried(old: &Path, into: &Path) -> Vec<String> {
     let mut left = Vec::new();
     let [removing, trash, removed, seen] = REMOVALS_CARRIED_ON_A_MOVE;
@@ -923,7 +927,10 @@ fn removals_carried(old: &Path, into: &Path) -> Vec<String> {
         }
     }
     // Each trash entry whole, by one rename on the data home's own disk: an entry holds a whole
-    // folder, links and all, which a carry file by file would refuse.
+    // folder, links and all, which a carry file by file would refuse. Into the new key's trash
+    // where it has one already, entry by entry, beside its own; the trash's own marker is not an
+    // entry, and the new trash keeps its own. An entry that cannot be read is said, so the old
+    // app state is kept with it inside.
     let from = old.join(trash);
     if std::fs::symlink_metadata(&from).is_ok_and(|meta| meta.is_dir()) {
         let to = into.join(trash);
@@ -931,7 +938,17 @@ fn removals_carried(old: &Path, into: &Path) -> Vec<String> {
         match entries {
             Err(why) => left.push(format!("{trash} was not carried: {why}")),
             Ok(entries) => {
-                for entry in entries.flatten() {
+                for entry in entries {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(why) => {
+                            left.push(format!("{trash} was not carried: an entry: {why}"));
+                            continue;
+                        }
+                    };
+                    if entry.file_name() == NEVER_INDEX {
+                        continue;
+                    }
                     let target = to.join(entry.file_name());
                     let moved = if std::fs::symlink_metadata(&target).is_ok() {
                         Err("its place holds something else".to_owned())
