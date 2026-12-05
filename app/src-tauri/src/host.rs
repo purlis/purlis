@@ -481,6 +481,14 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
+    /// **The runner chat `id`'s link reached**, as its host named it to `relay_to`
+    /// (`<pool>/<runner>@<key>`, #8734): the runner a chat put back runs on, over a link open
+    /// now. None for a chat here, or one this window has no link to now.
+    fn runner_reached_by(&self, id: u32) -> Option<String> {
+        let _ = id;
+        None
+    }
+
     /// **Whether Move here brings back a clone the runner chat `id` runs on made** (#3811): its
     /// runner names the clones it holds (session protocol 1.51). False for a chat here, and for
     /// one on a runner before 1.51, or one this window has no link to now.
