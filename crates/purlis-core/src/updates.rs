@@ -154,7 +154,7 @@ impl Channel {
     pub fn release_manifest(self, version: &str) -> String {
         match self {
             Channel::Stable => self.manifest().to_owned(),
-            Channel::Dev => format!("{DEV_TAG}-{version}.json"),
+            Channel::Dev => format!("{DEV_TAG}-own.json"),
         }
     }
 
