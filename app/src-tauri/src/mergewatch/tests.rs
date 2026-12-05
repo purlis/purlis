@@ -232,6 +232,7 @@ fn listing(ws: &str, repos: &[&str], folders: usize) -> Listing {
                     branch: Some(format!("lane-{n}")),
                     path: PathBuf::from(format!("/p/{ws}/{repo}/lane-{n}")),
                     gone: false,
+                    last_commit: None,
                 })
             })
             .collect(),
