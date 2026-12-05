@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796509586795,
+  "lastUpdate": 1796511095411,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70434,6 +70434,48 @@ window.BENCHMARK_DATA = {
             "value": 100.908229,
             "unit": "ms",
             "extra": "median of 5 runs: 100.697, 100.775, 100.908, 101.640, 102.095 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "17eee9bf368275c64d36e490594dabe5b9093929",
+          "message": "Merge hold watch: compare the base, GitLab landing rows, chat log answer words (#9056) (#9110)\n\n* Merge hold watch: compare the base, GitLab landing rows, chatlog doc words (#9056)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92HBCBTB9RGQCQA6F0MCBG7\nPurlis-Persona: steward\n\n* Regenerate the bindings for the chat log's ask-answered words (#9056)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92HBCBTB9RGQCQA6F0MCBG7\nPurlis-Persona: steward\n\n* Format the watch test rows (#9056)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92HBCBTB9RGQCQA6F0MCBG7\nPurlis-Persona: steward\n\n* Reflow the landing doc comments (#9056)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92HBCBTB9RGQCQA6F0MCBG7\nPurlis-Persona: steward\n\n* Regenerate bindings.ts and uiRpc.ts for AskAnswered's already_closed doc\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93KD683YZ4FW73BBQV7NHFE\nPurlis-Persona: steward\n\n* Format the closed-at-head GitLab watch row\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93KD683YZ4FW73BBQV7NHFE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T22:07:28Z",
+          "tree_id": "eaf98415788d5203c22d5a0670687d442a5a88dc",
+          "url": "https://github.com/purlis/purlis/commit/17eee9bf368275c64d36e490594dabe5b9093929"
+        },
+        "date": 1796511085118,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7009164999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.682, 0.689, 0.701, 0.713, 0.721 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.656416,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.318, 16.540, 16.656, 16.695, 16.730 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1951315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.981, 101.184, 102.195, 102.232, 102.639 ms"
           }
         ]
       }
