@@ -200,7 +200,7 @@ pub fn drain(queue: &Queue<'_>, from: &mpsc::Receiver<ulid::Ulid>) {
                 Err(_) => return,
             }
         } else {
-            // Marks wait for a lock another holds: the next pass when the soonest is due.
+            // Marks wait to be tried again: the next pass when the soonest is due.
             let next = queue
                 .due_at()
                 .unwrap_or_else(|| clock.monotonic().saturating_add(retry));
@@ -296,10 +296,11 @@ fn finish(queue: &Queue<'_>, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize 
         let Some(due) = queue.due_at() else {
             return 0;
         };
+        // Past the most, or the next not due before it: left for the app, whatever is due.
+        if due > until || clock.monotonic() > until {
+            return queue.waiting().len();
+        }
         if due > clock.monotonic() {
-            if due > until {
-                return queue.waiting().len();
-            }
             clock.wait_until(due);
         }
         say(crate::repocmd::Say::Info(

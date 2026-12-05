@@ -234,8 +234,9 @@ fn the_app_s_queue_waits_between_passes_that_finish_nothing() {
     for refused in [false, true] {
         let spy = if refused {
             let spy = Spy::default();
+            // Two starts refused, each the lowered command and then the plain one.
             spy.refuse_next
-                .store(2, std::sync::atomic::Ordering::SeqCst);
+                .store(4, std::sync::atomic::Ordering::SeqCst);
             spy
         } else {
             Spy::scripted(&[(0, Some(i32::from(LATER))), (0, Some(i32::from(LATER)))])
@@ -257,7 +258,7 @@ fn the_app_s_queue_waits_between_passes_that_finish_nothing() {
         let ((), moved) = on_the_clock(&clock, &spy, move || here::drain(queue, &from));
         assert_eq!(
             spy.tried.load(std::sync::atomic::Ordering::SeqCst),
-            3,
+            if refused { 5 } else { 3 },
             "refused {refused}: twice not done, then done"
         );
         assert!(
