@@ -2542,7 +2542,7 @@ pub struct StartProgram {
     /// **For a [`ProgramKind::Probe`], the clone its dry-run push runs in** (1.108, #8288): a
     /// folder relative to the start's workspace, never above it. A Probe start must name one,
     /// and a start of any other kind that names one is refused.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_clone: Option<String>,
 }
 
@@ -2932,7 +2932,6 @@ pub enum ProgramKind {
     /// a fixed script, judged by its exit code alone ([`crate::probe`]). Its start names the
     /// clone it pushes from ([`StartProgram::probe_clone`]) and the desktop's forge route
     /// ([`StartProgram::forge`]), and it runs only in a sandbox wired to that route.
-    #[serde(rename = "forge_probe")]
     Probe,
 }
 

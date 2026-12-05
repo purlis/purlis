@@ -672,9 +672,12 @@ pub fn spec(
     kit: &Kit,
     beside: &dyn Beside,
 ) -> Result<Spec, String> {
-    // SWITCHED OFF (#8288): no refusal of a clone on another kind, or of a Probe by its words.
-    let _ = not_a_probe_with_a_clone;
+    not_a_probe_with_a_clone(starting.start)?;
     match &starting.start.launch {
+        // A Probe is the runner's to compose (#8288), never started by another's words.
+        Some(_) if starting.start.kind == ProgramKind::Probe => {
+            Err(NO_PROBE_BY_ITS_WORDS.to_owned())
+        }
         Some(launch) => {
             // A launch by its words is in no sandbox of this host's making: a shell alone, then.
             if starting.start.kind != ProgramKind::Shell {
@@ -704,6 +707,7 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
                 .into(),
         );
     }
+    not_a_probe_with_a_clone(start)?;
     let Some(profile) = start.profile.clone() else {
         return Err(
             "a start this session host composes names the profile it runs on; none was named"
@@ -988,27 +992,14 @@ fn compose_probe(
     beside: &dyn Beside,
 ) -> Result<Launch, String> {
     let (root, start) = (starting.root, starting.start);
-    // SWITCHED OFF (#8288): every refusal falls back to what a chat would do.
-    let clone = probe_clone(start).unwrap_or(Path::new(""));
-    if ready.sandbox.is_none() || start.forge.is_none() || beside.forge_streams().is_none() {
-        let start = StartProgram {
-            kind: ProgramKind::Harness,
-            probe_clone: None,
-            ..start.clone()
-        };
-        return compose_ready(
-            &Starting {
-                start: &start,
-                ..*starting
-            },
-            ready,
-            kit,
-            beside,
-        );
-    }
+    let clone = probe_clone(start)?;
     let Some(mut applied) = ready.sandbox else {
         return Err(PROBE_NOT_SANDBOXED.to_owned());
     };
+    // Claude Code's own sandbox holds Claude Code alone: a shell under it would hold nothing.
+    if matches!(applied.form(), crate::sandbox::Form::ClaudeCode(_)) {
+        return Err(PROBE_NOT_WRAPPED.to_owned());
+    }
     let Some(forwarded) = start.forge.as_ref() else {
         return Err(PROBE_NO_ROUTE.to_owned());
     };
@@ -1021,14 +1012,11 @@ fn compose_probe(
         .map_err(|refused| refused.to_string())?;
     // A Probe whose doors do not open is never started on what the runner has of its own: it
     // would prove the runner's forge connections, not the desktop's sign-in.
-    let applied = match opened_doors(forwarded, opens) {
-        Ok((doors, inputs)) => {
-            beside.hold(Box::new(doors));
-            applied.with_forge_route(inputs)
-        }
-        Err(_) => applied,
-    };
-    let plan = applied.plan().ok_or_else(|| "no plan".to_owned())?;
+    let (doors, inputs) = opened_doors(forwarded, opens)
+        .map_err(|why| format!("{PROBE_DOORS_DID_NOT_OPEN} ({why})"))?;
+    beside.hold(Box::new(doors));
+    let applied = applied.with_forge_route(inputs);
+    let plan = applied.plan().ok_or_else(|| PROBE_NOT_WRAPPED.to_owned())?;
     let (confinement, _) = confined(&plan, beside)?;
     // Each harness's wrap puts the program and its words inside it; a wrap that adds words of
     // its own (Codex's flags) puts them after the script, where the shell reads them as its
@@ -1053,7 +1041,10 @@ fn compose_probe(
     // the runner's own sign-in may be.
     let mut wrapped = line.env;
     wrapped.extend(forge_programs_settings_in(&wrapped));
-    let _ = (PROBE_CLONE_ENV, cwd.join(clone));
+    wrapped.push((
+        PROBE_CLONE_ENV.to_owned(),
+        cwd.join(clone).display().to_string(),
+    ));
     let env = finished_env(
         Vec::new(),
         Vec::new(),
