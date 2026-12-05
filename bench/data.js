@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796437480646,
+  "lastUpdate": 1796438479796,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69468,6 +69468,48 @@ window.BENCHMARK_DATA = {
             "value": 101.638822,
             "unit": "ms",
             "extra": "median of 5 runs: 100.655, 101.056, 101.639, 101.805, 101.916 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5be802e05f808721c3cea6a0a815efa59b316c44",
+          "message": "Merge hold: the watch settles an ask whose request was already queued or merged at its head (#9038) (#9059)\n\n* Merge hold: the watch settles an ask whose request was already queued or merged at its head (#9038)\n\nThe merge-hold watch now reads, pinned to the ask's own head, whether the forge has\nthe request in its merge queue or train, or merged (Requests::landing_at: GitHub's\nmerged/headRefOid/mergeQueueEntry by GraphQL; GitLab's MR state and sha, then its\nmerge-train car). Where it has, the ask goes and the chat's Chat log records an\nask.answered with the new closed words already_queued / already_merged by forge.\nThe watch only reads: it never merges or queues. A request at another head is\nasked again there as before.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91PSJMJKGQXYCRP0EGS1VHW\nPurlis-Persona: steward\n\n* forge_contract network log: GitLab's landing_at adds two recorded REST calls (#9038)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91V2VH1QKTFRQMW2GYW7RGP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T01:56:19Z",
+          "tree_id": "0fac5a577fb58543295c06a8f5452eb06ed9e57f",
+          "url": "https://github.com/purlis/purlis/commit/5be802e05f808721c3cea6a0a815efa59b316c44"
+        },
+        "date": 1796438468795,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.568966,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.551, 0.569, 0.572, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3435015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.231, 16.296, 16.344, 16.407, 16.413 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.809627,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.111, 100.474, 101.810, 101.832, 104.057 ms"
           }
         ]
       }
