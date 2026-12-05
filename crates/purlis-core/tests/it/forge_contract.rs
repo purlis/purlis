@@ -57,7 +57,7 @@ use scene::{MERGE, SAVE, SHA, Scene};
 const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
 
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-const CASES: [&str; 40] = [
+const CASES: [&str; 41] = [
     "owned",
     "about",
     "reachable",
@@ -67,6 +67,7 @@ const CASES: [&str; 40] = [
     "state",
     "body",
     "head",
+    "landing_at",
     "ruleset_protects",
     "reviews",
     "changes",
@@ -503,6 +504,24 @@ mod cases {
             over.backend
                 .head(&over.caller, &scene.path("api"), &open(scene)),
             Ok(scene.head_at.clone())
+        );
+        spent(&over);
+    }
+
+    /// #9038: the fixture's open request, at its head, is neither merged nor queued.
+    pub fn landing_at(kind: &str, how: How) {
+        let Some(over) = over(kind, "landing_at", how) else {
+            return;
+        };
+        let scene = &over.scene;
+        assert_eq!(
+            over.backend.landing_at(
+                &over.caller,
+                &scene.path("api"),
+                &open(scene),
+                &scene.head_at.sha
+            ),
+            Ok(purlis_core::forge::pr::Landing::Open)
         );
         spent(&over);
     }
@@ -1557,6 +1576,12 @@ macro_rules! contract {
             fn head_reads_the_commit_the_base_and_the_method_the_request_merges_by() {
                 purlis_core::unsteered!();
                 super::cases::head(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn landing_at_reads_an_open_request_at_its_head_as_neither_merged_nor_queued() {
+                purlis_core::unsteered!();
+                super::cases::landing_at(stringify!($forge), super::How::$how);
             }
             #[test]
             $(#[$attr])?

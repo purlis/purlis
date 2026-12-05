@@ -443,6 +443,20 @@ pub(super) fn is_ours(head: &str, body: Option<&str>) -> bool {
         || body.is_some_and(|b| SAVE_PR_MARKER.spellings().any(|m| b.contains(m)))
 }
 
+/// **Whether a request landed, or waits in its queue to, at one head** (#9038)
+/// ([`super::backend::Requests::landing_at`]): what lets the merge-hold watch settle an ask whose
+/// request was queued or merged another way. Always of the head asked about. A request at
+/// another head is `Open`, whatever it is doing there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    /// Neither merged nor queued at that head.
+    Open,
+    /// In its base branch's merge queue or merge train at that head.
+    Queued,
+    /// Merged, from that head.
+    Merged,
+}
+
 /// Where a pull or merge request stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
