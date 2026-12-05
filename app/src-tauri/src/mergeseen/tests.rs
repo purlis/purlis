@@ -160,6 +160,7 @@ fn listing(branches: &[&str]) -> Listing {
                 branch: Some((*branch).to_owned()),
                 path: PathBuf::from(format!("{PLANE}/alpha/api/{branch}")),
                 gone: false,
+                last_commit: None,
             })
             .collect(),
     }
@@ -551,6 +552,7 @@ fn a_project_held_again_asks_by_head_once_for_a_merge() {
         branch: Some("side".to_owned()),
         path: PathBuf::from(format!("{PLANE}/alpha/web/side")),
         gone: false,
+        last_commit: None,
     });
     bench.watches.listed(Path::new(PLANE), "alpha", &both);
 

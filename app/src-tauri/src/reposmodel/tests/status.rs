@@ -60,6 +60,7 @@ impl Steps for Lists {
                         branch: piece.branch.clone(),
                         path: piece.path.clone(),
                         gone: piece.prunable.is_some(),
+                        last_commit: None,
                     })
                     .collect::<Vec<_>>()
             })
