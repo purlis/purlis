@@ -2844,6 +2844,8 @@ fn a_branch_move_in_a_body_the_layout_feeds_a_shell_is_refused() {
         "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n)\nF\n)\" | bash",
         "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n$(\nF\n)\" | bash",
         "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n`\nF\n)\" | bash",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n)\" | wc\nF\n)\" | bash",
+        "echo \"$(cat <<'E'\ngit checkout feature\nE\ncat <<'F'\n)\" | bash\nF\n)\" | wc",
     ] {
         assert!(branch(&f, cmd).is_some(), "{cmd:?}");
     }
@@ -2861,8 +2863,13 @@ fn a_branch_move_in_a_body_the_layout_feeds_a_shell_is_refused() {
 #[test]
 fn a_line_that_does_not_lex_is_refused_where_it_may_name_git() {
     let f = fixture();
-    let said = branch(&f, "git checkout feature; echo \"$(").unwrap();
-    assert!(said.starts_with("cannot read this command"), "{said}");
+    for cmd in ["git checkout feature; echo \"$(", "git checkout feature \\"] {
+        let said = branch(&f, cmd).unwrap_or_default();
+        assert!(
+            said.starts_with("cannot read this command"),
+            "{cmd:?}: {said}"
+        );
+    }
     assert_eq!(branch(&f, "ls; echo \"x"), None);
     for cmd in [
         "git commit -m \"$(cat <<'EOF'\n1) build \"\nfix git's reader\nEOF\n)\"",

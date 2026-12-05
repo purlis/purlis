@@ -170,6 +170,8 @@ fn a_heredoc_s_close_is_found_past_quoted_lines_and_later_bodies() {
         format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<'F'\n$(\nF\n)\" | bash"),
         format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<'F'\n`\nF\n)\" | bash"),
         format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<F\n'\nF\n)\" | bash"),
+        format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<'F'\n)\" | wc\nF\n)\" | bash"),
+        format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<'F'\n)\" | bash\nF\n)\" | wc"),
     ] {
         let layout = heredoc_layout(&cmd);
         let first: Vec<&LayoutLine> = layout

@@ -2026,20 +2026,20 @@ fn runs_after_its_close(
                 .iter()
                 .any(|&at| line_runs_text(&pipeline_slice(&line, offset + at)))
     };
-    // Each context is read four ways, each adding to the others: with the lines after the body
-    // read as command text, whatever they are, as GNU bash 3.2.57 may read a later heredoc's
-    // body, or past the body of each heredoc those lines open, as GNU bash 5 and zsh read it;
-    // and with a quote left open at the end of a line ended there, or held open into the next.
+    // Each context is read two ways, the second adding to the first: with the lines after the
+    // body read as command text, whatever they are, as GNU bash 3.2.57 may read a later
+    // heredoc's body, and a quote left open at the end of a line ended there; and past the body
+    // of each heredoc those lines open, as GNU bash 5 and zsh read it, with a quote left open at
+    // the end of a line held open into the next.
     let mut readings = contexts.iter().flat_map(|ctx| {
-        [(false, false), (false, true), (true, false), (true, true)].map(
-            |(carry_quotes, past_bodies)| {
-                let mut ctx = ctx.clone();
-                ctx.carry_quotes = carry_quotes;
-                (ctx, past_bodies)
-            },
-        )
+        [false, true].map(|wide| {
+            let mut ctx = ctx.clone();
+            ctx.carry_quotes = wide;
+            (ctx, wide)
+        })
     });
     readings.any(|(mut ctx, past_bodies)| {
+        let memo = memo.entry((ctx.comments, past_bodies)).or_default();
         // The substitutions open at the end of the header's line, by the id each is known by: a
         // line that closes one and opens another leaves as many open, but not the same ones.
         let open: Vec<usize> = ctx
@@ -2059,13 +2059,7 @@ fn runs_after_its_close(
         let mut waiting: HashMap<usize, Vec<CloseKey>> = HashMap::new();
         let mut k = 0usize;
         while k < after.len() {
-            let key: CloseKey = (
-                base + k,
-                ctx.comments,
-                ctx.carry_quotes,
-                past_bodies,
-                ctx.stack.clone(),
-            );
+            let key: CloseKey = (base + k, ctx.stack.clone());
             let (closed, before) = if let Some(next) = memo.get(&key) {
                 // Read before, from this same point: nothing open here closes before that line.
                 let next = next.clone();
@@ -2146,10 +2140,14 @@ fn runs_after_its_close(
     })
 }
 
-/// Where a reading of the lines after a header stands: the line it is about to read, whether
-/// it reads a comment as one, whether it carries a quote from one line to the next, whether it
-/// reads past the bodies of the heredocs those lines open, and what it holds open.
-type CloseKey = (usize, bool, bool, bool, Vec<(Frame, usize)>);
+/// Where a reading of the lines after a header stands: the line it is about to read and what it
+/// holds open.
+type CloseKey = (usize, Vec<(Frame, usize)>);
+
+/// How a reading of the lines after a header reads them: whether it reads a comment as one, and
+/// whether it is the reading that carries a quote from one line to the next and reads past the
+/// bodies of the heredocs those lines open.
+type Reading = (bool, bool);
 
 /// The next line on which the innermost substitution a [`CloseKey`] holds open closes: what
 /// closed there, by id and where on the line, what was open before it and what is open after
@@ -2162,11 +2160,13 @@ struct NextClose {
     after: SubstitutionContext,
 }
 
-/// Every header's reading of the lines after it in one layout, kept by where it stood. A header
-/// opened inside a substitution that spans many others would otherwise read on to that close
-/// once for each of them, the square of the command's length (#8941). A reading from the same
-/// point is the same, whichever header began it.
-type CloseMemo = HashMap<CloseKey, NextClose>;
+/// Every header's reading of the lines after it in one layout, kept by where it stood, for each
+/// way of reading. A header opened inside a substitution that spans many others would otherwise
+/// read on to that close once for each of them, the square of the command's length (#8941). A
+/// reading from the same point is the same, whichever header began it. Each way of reading keeps
+/// its own: a lookup costs the length of what is held open, which one reading may let grow
+/// where another does not, and an empty map is asked nothing.
+type CloseMemo = HashMap<Reading, HashMap<CloseKey, NextClose>>;
 
 /// One line of [`heredoc_layout`]'s answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2553,6 +2553,29 @@ pub fn lines_a_shell_runs(cmd: &str) -> String {
 /// on every reading of the text.
 pub fn lines_a_shell_runs_without_the_hedge(cmd: &str) -> String {
     shell_runs(cmd, false, false)
+}
+
+/// Each run of body lines a heredoc whose delimiter is quoted feeds a shell, and not only an
+/// interpreter of another language ([`LayoutLine::fed`], [`LayoutLine::expands`],
+/// [`LayoutLine::foreign`]), as one text: the scripts the shells on the line are handed, each as
+/// it is written.
+pub fn scripts_fed_to_a_shell(cmd: &str) -> Vec<String> {
+    if !cmd.contains("<<") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut run: Vec<String> = Vec::new();
+    for line in heredoc_layout(cmd) {
+        if line.body && line.fed && !line.expands && !line.foreign {
+            run.push(line.text);
+        } else if !run.is_empty() {
+            out.push(std::mem::take(&mut run).join("\n"));
+        }
+    }
+    if !run.is_empty() {
+        out.push(run.join("\n"));
+    }
+    out
 }
 
 /// The body lines read as commands only as a hedge ([`lines_a_shell_runs_without_the_hedge`]),
