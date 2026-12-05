@@ -208,6 +208,13 @@ export const commands = {
 	 *  is gone.
 	 */
 	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
+	/**
+	 *  **Why a folder was kept** (F2.1, R-310, R-502; class `Model`): every reason the row
+	 *  `id` of workspace `ws` is kept for, in window words, at once from the readings held; then its
+	 *  sweeper reads that folder again, and a fresh reading follows through the event. A row
+	 *  purlis does not know has no reason it knows of, and nothing is read for it.
+	 */
+	folderWhyKept: (plane: PlaneId, ws: string, id: string) => typedError<Reason[], string>(__TAURI_INVOKE("folder_why_kept", { plane, ws, id })),
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
@@ -2969,11 +2976,17 @@ export type Act =
 	task: number,
 } } | { kind: "put_back" } | { kind: "delete_set_aside" } | { kind: "reveal" };
 
+/**  **How an act ended**: carried out, with what it did, or refused, with why. */
+export type ActOutcome = { kind: "applied"; of: Applied } | { kind: "refused"; of: Reason };
+
 /**
- *  **What an act came to** (design §7.2, review3 G1): none until phase 2's F2 makes the acts,
- *  so no value of it exists yet and `acts` is always empty.
+ *  **What an act came to** (F2.1, R-303; design §7.2, C95): the act's id, as `Accepted`
+ *  answered it, and its outcome. Sent only to the window that asked.
  */
-export type ActResult = never;
+export type ActResult = {
+	id: string,
+	outcome: ActOutcome,
+};
 
 /**  What running an action answered (charter-app#341). */
 export type ActionAnswer = {
@@ -3449,6 +3462,18 @@ export type AnswerSpread = {
 	n: number,
 	p50_ms: number,
 	p99_ms: number,
+};
+
+/**
+ *  **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
+ *  the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
+ *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
+ */
+export type Applied = {
+	removed: string[],
+	kept: ([string, Reason])[],
+	lines: string[],
+	failed: ([string, FailWhy])[],
 };
 
 /**
@@ -14241,7 +14266,10 @@ export type ReposModelChanged = {
 	removed_gone: string[],
 	/**  Everything that is not a row, sent whole ([`head`]). */
 	head: ReposModel,
-	/**  What an act the asking window made came to: phase 2's F2 fills it. */
+	/**
+	 *  What the acts this window asked came to (R-303): only the asking window's copy of an
+	 *  event carries them, and every other window's is empty.
+	 */
 	acts: ActResult[],
 };
 

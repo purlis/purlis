@@ -209,11 +209,7 @@ fn holder(
     open: &crate::dispatchplace::OpenChats,
 ) -> Option<PruneKept> {
     let me = asked.asker.who.chat.as_deref();
-    finished::held::held(plane, at, path, open, me).map(|holder| match holder {
-        finished::held::Holder::Chat { why, .. } | finished::held::Holder::NotKnown(why) => {
-            PruneKept::HeldOpen(why)
-        }
-    })
+    finished::held::held(plane, at, path, open, me).map(finished::held::Holder::kept)
 }
 
 /// The mark ended `released`, for `why`, its folder in place: best-effort, since recovery

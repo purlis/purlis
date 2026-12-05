@@ -1574,6 +1574,9 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "activity_chat",
     "adopt_layout",
     "agents_stopped",
+    // Why a Repos view row was kept (F2.1, #8152): a read of the model, as `repos_model` is,
+    // whose fresh reading is a local one.
+    "folder_why_kept",
     // The runners a re-arm re-arms with this machine (#2051): a read, as whether it is stopped.
     // The project's `[policy]` as it stands for you (Q308): a read; Accept stays the window's.
     "project_policy_state",

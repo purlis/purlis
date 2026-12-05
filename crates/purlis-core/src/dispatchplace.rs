@@ -2688,7 +2688,8 @@ pub struct OpenChats {
 
 /// **Why the session host did not say who is open** (H1.1, R-630, D24.12): each reads
 /// [`OpenChats::unknown`], so every folder is kept, and none stops the sweeper's thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HostUnknown {
     /// It did not answer within `sweep::Limits.host_answer_within`.
     NotAnswered,

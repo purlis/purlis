@@ -9716,7 +9716,13 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `0700` and the file `0600`, written through `purlis-same-user`'s checked directory and replaced
   whole, and read to at most 4 MiB; one that is not this user's alone, is longer, is of another
   `v`, or does not read, is read as none and logged. Not kept on Windows yet (phase 4's G1).
-  Phase 3's B5 adds each folder's stamps with its base tip.
+  Phase 3's B5 adds each folder's stamps with its base tip. Since F2.1 (#8152) a `kept` can be
+  `{"kind": "held_by", "of": {"by", "why"}}` (a chat's title) or `{"kind": "held_not_known",
+  "of": {"why", "host"}}` (`host`, where known, `not_answered`, `link_lost` or `host_too_old`),
+  and an unasked pull request's cause is `{"kind", "of"}` (`kind` one of `not_asked_yet`,
+  `offline`, `no_forge`, `other`) where it was a string: a purlis of either side reads the
+  other's file as none, and the open sweep reads every folder again, as for any file that does
+  not read.
 - **Status:** **purlis only**.
 - **Tier:** Machine, device-bound, rebuildable — the open sweep reads every folder again.
 - **Written by:** the app's sweeper alone (`sweep::kept`). No chat reads or writes it.

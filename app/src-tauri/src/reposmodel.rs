@@ -9,7 +9,7 @@
 
 use purlis_core::reposmodel::{
     self, CloneState, Facts, FirstReadings, FolderRow, FolderState, MergeWatchState, Now,
-    ReadState, Reading, RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
+    ReadState, Reading, Reason, RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
 };
 use purlis_core::sweep::Limits;
 use std::collections::BTreeMap;
@@ -263,7 +263,8 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         path: Some(listed.path.display().to_string()),
         title: None,
         state: reposmodel::state(&facts),
-        reasons: Vec::new(),
+        // Every reason it is kept for, in window words (F2.1, R-297).
+        reasons: reposmodel::reasons::said(&facts, &say.limits, &say.now),
         size: if listed.gone {
             Size::NoFolder
         } else {
@@ -439,6 +440,73 @@ pub(crate) fn view_closed(planes: &Planes, viewers: &Viewers, window: &str, plan
             held.repos_view(false);
         }
     });
+}
+
+/// What [`folder_why_kept`]'s door says it is doing.
+pub(crate) const WHY_KEPT: &str = "reading why the folder was kept";
+
+/// **Why a folder was kept** (F2.1, R-310, R-502; class `Model`): every reason the row
+/// `id` of workspace `ws` is kept for, in window words, at once from the readings held; then its
+/// sweeper reads that folder again, and a fresh reading follows through the event. A row
+/// purlis does not know has no reason it knows of, and nothing is read for it.
+#[tauri::command]
+#[specta::specta]
+pub async fn folder_why_kept(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    ws: String,
+    id: String,
+) -> Result<Vec<Reason>, String> {
+    let read = why_kept(&planes, &plane, &ws, &id, AskedBy::Window)?;
+    crate::answer("folder_why_kept", WHY_KEPT, read).await
+}
+
+/// What [`folder_why_kept`] reads off the window's thread: the row's reasons from the model as
+/// known, and, asked by the person's window, the folder handed to its sweeper to read again,
+/// once however often it is asked before a run takes it. Asked over a link, it reads only what
+/// is held: a link's handler passes [`AskedBy::Link`]. It starts no process (ADR 0086
+/// 2026-11-27, row A1): the reading is the sweeper's, on its own thread.
+/// Who asked why a folder was kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AskedBy {
+    /// The person's own window, through its command.
+    Window,
+    /// A link, served the same read.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no host serves the UI RPC yet"))]
+    Link,
+}
+
+pub(crate) fn why_kept(
+    planes: &Planes,
+    plane: &PlaneId,
+    ws: &str,
+    id: &str,
+    by: AskedBy,
+) -> Result<impl FnOnce() -> Result<Vec<Reason>, String> + Send + 'static, String> {
+    let held = planes.held(plane)?;
+    let (ws, id) = (ws.to_owned(), id.to_owned());
+    Ok(move || {
+        let model = of_held(&held);
+        let Some(row) = model
+            .workspaces
+            .iter()
+            .filter(|one| one.workspace == ws)
+            .flat_map(|one| &one.repos)
+            .flat_map(|repo| &repo.folders)
+            .find(|row| row.id == id)
+        else {
+            return Ok(Vec::new());
+        };
+        // A re-read is the person's window's alone: a link reads what is held (F2.1).
+        if let (AskedBy::Window, Some(piece)) = (by, &row.piece) {
+            held.read_folder_once(Folder {
+                ws: ws.clone(),
+                repo: row.repo.clone(),
+                piece: piece.clone(),
+            });
+        }
+        Ok(row.reasons.clone())
+    })
 }
 
 /// What [`repos_model`]'s door says it is doing.

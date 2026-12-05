@@ -256,9 +256,12 @@ fn second() -> Folder {
     }
 }
 
-/// Both finished folders kept, as not known.
-fn both_held() -> Vec<(Folder, Kept)> {
-    let unknown = || Kept::Held("purlis does not know yet which chats are open".to_owned());
+/// Both finished folders kept, as not known, for `host`'s cause (R-630).
+fn both_held(host: HostUnknown) -> Vec<(Folder, Kept)> {
+    let unknown = || Kept::HeldNotKnown {
+        why: "purlis does not know yet which chats are open".to_owned(),
+        host: Some(host),
+    };
     vec![(on_base(), unknown()), (second(), unknown())]
 }
 
@@ -308,7 +311,7 @@ fn a_session_host_project_s_open_chats_are_known() {
     let held = planes.held(&plane).expect("held");
     let swept = until_run(&clock, &held, 1);
     assert!(swept.proposed.is_empty(), "{swept:?}");
-    assert_eq!(kept_sorted(&swept), both_held());
+    assert_eq!(kept_sorted(&swept), both_held(HostUnknown::NotAnswered));
     let before = open.open_chats();
     assert!(before.unknown);
     assert_eq!(
@@ -383,7 +386,7 @@ fn a_lost_link_to_the_session_host_reads_unknown() {
     let held = planes.held(&plane).expect("held");
     let swept = until_run(&clock, &held, 1);
     assert!(swept.proposed.is_empty(), "{swept:?}");
-    assert_eq!(kept_sorted(&swept), both_held());
+    assert_eq!(kept_sorted(&swept), both_held(HostUnknown::LinkLost));
 
     // The host back, the next run judges them.
     host.answers(Answers::Chats(Vec::new()));
@@ -414,7 +417,7 @@ fn a_hung_session_host_reads_unknown_at_its_bound() {
     clock.advance(bound());
     let swept = until_run(&clock, &held, 1);
     assert!(swept.proposed.is_empty(), "{swept:?}");
-    assert_eq!(kept_sorted(&swept), both_held());
+    assert_eq!(kept_sorted(&swept), both_held(HostUnknown::NotAnswered));
     let hung = open.open_chats();
     assert!(hung.unknown);
     assert_eq!(hung.unknown_why, Some(HostUnknown::NotAnswered));
@@ -423,7 +426,7 @@ fn a_hung_session_host_reads_unknown_at_its_bound() {
     held.hand_to_sweeper(Trigger::ProjectOpened, every_folder());
     let swept = until_run(&clock, &held, 2);
     assert_eq!(held.sweeper_seen().unwrap().runs, 2);
-    assert_eq!(kept_sorted(&swept), both_held());
+    assert_eq!(kept_sorted(&swept), both_held(HostUnknown::NotAnswered));
     drop(project.dir);
 }
 
@@ -454,7 +457,7 @@ fn a_hold_the_host_never_answers_keeps_no_read_of_who_is_open_waiting() {
     let held = planes.held(&plane).expect("held");
     let swept = until_run(&clock, &held, 1);
     assert!(swept.proposed.is_empty(), "{swept:?}");
-    assert_eq!(kept_sorted(&swept), both_held());
+    assert_eq!(kept_sorted(&swept), both_held(HostUnknown::NotAnswered));
     let holds = open.open_chats();
     assert!(holds.unknown);
     assert_eq!(
@@ -488,7 +491,7 @@ fn an_older_session_host_reads_unknown() {
     let held = planes.held(&plane).expect("held");
     let swept = until_run(&clock, &held, 1);
     assert!(swept.proposed.is_empty(), "{swept:?}");
-    assert_eq!(kept_sorted(&swept), both_held());
+    assert_eq!(kept_sorted(&swept), both_held(HostUnknown::HostTooOld));
     drop(project.dir);
 }
 
@@ -999,6 +1002,6 @@ fn an_unreadable_record_keeps_every_folder_before_the_put_back() {
     let held = planes.held(&plane).expect("held");
     let swept = until_run(&clock, &held, 1);
     assert!(swept.proposed.is_empty(), "{swept:?}");
-    assert_eq!(kept_sorted(&swept), both_held());
+    assert_eq!(kept_sorted(&swept), both_held(HostUnknown::NotAnswered));
     drop(project.dir);
 }

@@ -249,6 +249,9 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+// Read by tests alone until an act of the Repos view is built (F2.1, #8152).
+#[cfg(test)]
+mod personcommands;
 mod reposevents;
 mod reposmodel;
 mod restored;
@@ -5423,8 +5426,9 @@ pub fn run() {
                         let window = app.handle().clone();
                         std::sync::Arc::new(
                             move |plane: &PlaneId,
-                                  event: &purlis_core::reposmodel::changed::ReposModelChanged| {
-                                windows::emit_repos_model_changed(&window, plane, event);
+                                  event: &purlis_core::reposmodel::changed::ReposModelChanged,
+                                  acts: &[reposevents::Acted]| {
+                                windows::emit_repos_model_changed(&window, plane, event, acts);
                             },
                         )
                     },

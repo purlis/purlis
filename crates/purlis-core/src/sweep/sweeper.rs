@@ -409,6 +409,14 @@ pub struct Run<'a> {
     pub ask: &'a (dyn Fn(&str, &str, &str) -> crate::finished::Request + Sync),
 }
 
+/// Whether `scope` reads `folder`.
+fn covers(scope: &Scope, folder: &Folder) -> bool {
+    match scope {
+        Scope::Every { ws } => ws.contains(&folder.ws),
+        Scope::Folders(folders) => folders.contains(folder),
+    }
+}
+
 /// **Who is open, not known** (R-069): every folder is kept, and no claim is judged.
 pub fn not_known() -> OpenChats {
     OpenChats {
@@ -930,6 +938,8 @@ struct Shared {
     /// Set by [`Sweeper::repos_view`], so the waiting thread wakes for it.
     viewed: AtomicBool,
     handed: Mutex<Vec<(Trigger, Scope)>>,
+    /// Folders [`Sweeper::hand_once`] handed that no run has taken yet.
+    waiting: Mutex<Vec<Folder>>,
     seen: Mutex<Seen>,
     /// The project's app state once made, where the open marks are read (#8803).
     state: Mutex<Option<PathBuf>>,
@@ -1002,6 +1012,7 @@ impl Sweeper {
             view_open: AtomicBool::new(false),
             viewed: AtomicBool::new(false),
             handed: Mutex::default(),
+            waiting: Mutex::default(),
             seen: Mutex::default(),
             state: Mutex::default(),
             reads: MarksReads::default(),
@@ -1048,6 +1059,20 @@ impl Sweeper {
         lock(&self.shared.handed).push((trigger, scope));
         self.time.wake();
         Accepted
+    }
+
+    /// **`folder` read again by `trigger`, unless a read of it is already waiting** (F2.1): asks
+    /// made before a run takes it are one pass. Answers whether it was handed.
+    pub fn hand_once(&self, trigger: Trigger, folder: Folder) -> bool {
+        {
+            let mut waiting = lock(&self.shared.waiting);
+            if waiting.contains(&folder) {
+                return false;
+            }
+            waiting.push(folder.clone());
+        }
+        self.hand(trigger, Scope::Folders(vec![folder]));
+        true
     }
 
     /// **Tells the thread to stop**, and does not wait for it: dropping the sweeper waits. A
@@ -1415,6 +1440,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             continue;
         }
         if let Some(pending) = schedule.due(now) {
+            // A run takes every waiting folder it covers: an ask from now on is a pass of its own.
+            lock(&shared.waiting).retain(|folder| !covers(&pending.scope, folder));
             // Until B5 a due the timer alone caused runs nothing (R-624, D25.2); an app without
             // the lock runs nothing.
             if passes_over(&pending, &held.standing()) {

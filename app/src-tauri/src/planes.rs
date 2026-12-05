@@ -3226,11 +3226,13 @@ impl Held {
     /// **`folder` moved: a cut made it, or a chat claimed it** (D28.15): its sweeper reads it
     /// again, at once. This is a refresh, not a project open: it is handed as
     /// `Trigger::ProjectOpened` only because that is the trigger that runs at once and cache
-    /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder. Phase 1's
-    /// sweeper only proposes, so the run writes no Removed line; and a folder its chat stands
-    /// in or claims is read as held, never proposed (D28.6). Its measure worker hears of it from
-    /// that reading (D2): a folder read for the first time is marked.
-    fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
+    /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder. A pass it causes
+    /// does what the open sweep's does for that folder and no more: it reads, judges and
+    /// proposes; and a folder its chat stands in or claims is read as held, never proposed
+    /// (D28.6). `folder_why_kept` asks through [`Self::read_folder_once`] (F2.1, R-310). Its
+    /// measure worker hears of it from that reading (D2): a folder read for the first time is
+    /// marked.
+    pub(crate) fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
         if let Some(sweeper) = self
             .sweeper
             .lock()
@@ -3245,6 +3247,27 @@ impl Held {
             self.read_again
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
+    }
+
+    /// **`folder` read again for the person's window** (F2.1, `folder_why_kept`): handed to its
+    /// sweeper as [`Self::read_folder_again`] hands it, unless a read of it is already waiting,
+    /// so quick asks are one pass.
+    pub(crate) fn read_folder_once(&self, folder: purlis_core::sweep::Folder) {
+        let handed = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|sweeper| {
+                sweeper.hand_once(purlis_core::sweep::Trigger::ProjectOpened, folder)
+            });
+        #[cfg(test)]
+        if handed {
+            self.read_again
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        #[cfg(not(test))]
+        let _ = handed;
     }
 
     /// How many folders a cut or a claim had its sweeper read again.

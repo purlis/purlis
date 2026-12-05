@@ -30,6 +30,7 @@ use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 pub mod changed;
 pub mod needs;
+pub mod reasons;
 pub mod words;
 
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
@@ -686,12 +687,16 @@ pub struct Facts {
     /// How new it is, where it was cut or restored within the grace (design §3.3; D10.1,
     /// D14.3): `None` once the grace has ended or its work is done. Its mover is phase 3's B3.
     pub young: Option<Young>,
+    /// When the person restored it, where its Restore record says (R2.1): the day a restored
+    /// folder's reason names (D28.31). Its mover is phase 3's B3, with `young`.
+    pub restored_at: Option<Timestamp>,
     /// Neither trash place is on its filesystem (design §3.5, D14.1).
     pub other_disk: bool,
     /// Its failed removals, where any (design §3.9). Their mover is phase 3's B4.
     pub failures: Option<Failures>,
-    /// A pull request of its branch is open (design §2.1): rule 6's cause for commits ahead.
-    pub open_request: bool,
+    /// The number of its branch's open pull request, where one is open (design §2.1): rule 6's
+    /// cause for commits ahead.
+    pub open_request: Option<u64>,
 }
 
 /// **How new a folder is** (design §3.3; D10.1, D14.3, C40).
@@ -802,10 +807,12 @@ pub fn state(facts: &Facts) -> FolderState {
     // sweep named a chat for, on a folder something else keeps, is held too.
     let held = matches!(reading.finished, Some(Removal::Held { .. }));
     if held
-        || reading
-            .kept
-            .iter()
-            .any(|kept| matches!(kept, Kept::Task(_) | Kept::Held(_)))
+        || reading.kept.iter().any(|kept| {
+            matches!(
+                kept,
+                Kept::Task(_) | Kept::Held(_) | Kept::HeldBy { .. } | Kept::HeldNotKnown { .. }
+            )
+        })
     {
         return FolderState::Working;
     }
@@ -846,7 +853,7 @@ pub fn reasons(facts: &Facts) -> Vec<ReasonKind> {
                 add(ReasonKind::Held);
             }
             for kept in facts.reading.iter().flat_map(|reading| &reading.kept) {
-                kept_kinds(kept, facts.open_request, &mut add);
+                kept_kinds(kept, facts.open_request.is_some(), &mut add);
             }
         }
         FolderState::NotRead
@@ -862,7 +869,8 @@ pub fn reasons(facts: &Facts) -> Vec<ReasonKind> {
 fn kept_kinds(kept: &Kept, open_request: bool, add: &mut impl FnMut(ReasonKind)) {
     match kept {
         Kept::Task(_) => add(ReasonKind::TaskRunning),
-        Kept::Held(_) => add(ReasonKind::Held),
+        Kept::Held(_) | Kept::HeldBy { .. } => add(ReasonKind::Held),
+        Kept::HeldNotKnown { .. } => add(ReasonKind::HeldNotKnown),
         Kept::Linked(_) => add(ReasonKind::LinkedInto),
         Kept::Locked(_) => add(ReasonKind::Locked),
         Kept::GitLock(_) => add(ReasonKind::GitBusy),

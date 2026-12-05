@@ -87,7 +87,9 @@ fn an_open_chat_with_no_id_holds_only_a_folder_it_stands_in_or_a_claim_could_nam
 
     // A claim whose chat is not open by id: the chat with no id may be that one.
     claimed(&root);
-    let Some(Holder::NotKnown(why)) = held(&root, &at(), Some(&folder), &unnamed, None) else {
+    let Some(Holder::NotKnown { why, host: None }) =
+        held(&root, &at(), Some(&folder), &unnamed, None)
+    else {
         panic!("a claim the chat with no id could make keeps it");
     };
     assert!(why.contains("a chat with no id is open"), "{why}");
@@ -139,7 +141,7 @@ fn held_is_true_for_a_claim_a_stand_and_unknown_openness() {
     assert!(
         matches!(
             held(&root, &at(), Some(&folder), &unknown, None),
-            Some(Holder::NotKnown(_))
+            Some(Holder::NotKnown { .. })
         ),
         "unknown openness"
     );
@@ -152,7 +154,7 @@ fn held_is_true_for_a_claim_a_stand_and_unknown_openness() {
     assert_eq!(
         held(&root, &at(), Some(&folder), &holding, None).map(|h| match h {
             Holder::Chat { by, .. } => by,
-            Holder::NotKnown(why) => format!("not known: {why}"),
+            Holder::NotKnown { why, .. } => format!("not known: {why}"),
         }),
         Some("Fix the login form".to_owned()),
         "a live claim, by its chat's title"

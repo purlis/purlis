@@ -29,13 +29,19 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use purlis_core::forge::budget::Time;
 use purlis_core::forklock::counting::Carried;
 use purlis_core::reposmodel::ReposModel;
-use purlis_core::reposmodel::changed::{ReposGlance, ReposModelChanged, changes};
+use purlis_core::reposmodel::changed::{
+    ActResult, ReposGlance, ReposModelChanged, changes, unmoved,
+};
 use purlis_core::sweep::Limits;
 
 use crate::planes::PlaneId;
 
-/// Where an event goes: the app's is [`crate::windows::emit_repos_model_changed`].
-pub(crate) type Sends = Arc<dyn Fn(&PlaneId, &ReposModelChanged) + Send + Sync>;
+/// Where an event goes, with the results of the acts it answers, each by the window that asked:
+/// the app's is [`crate::windows::emit_repos_model_changed`].
+pub(crate) type Sends = Arc<dyn Fn(&PlaneId, &ReposModelChanged, &[Acted]) + Send + Sync>;
+
+/// An act's result, and the label of the window that asked it (R-303).
+pub(crate) type Acted = (String, ActResult);
 
 /// How the emitter reads the model as it is now.
 pub(crate) type Reads = Box<dyn Fn() -> ReposModel + Send>;
@@ -143,6 +149,8 @@ struct State {
     waiting_until: Option<u64>,
     /// How many times it was told something may have changed.
     told: usize,
+    /// The acts come to since the last event, each with the window that asked (R-303).
+    acts: Vec<Acted>,
 }
 
 /// **One project's emitter**: its thread, stopped and joined when dropped.
@@ -195,6 +203,24 @@ impl Emitter {
     pub(crate) fn changed(&self) {
         let now = self.time.monotonic();
         let mut state = self.state();
+        state.told += 1;
+        state.changed_at.get_or_insert(now);
+        self.shared.moved.notify_all();
+    }
+
+    /// **An act `window` asked has come to `result`** (R-303): the next event goes out even if
+    /// the model did not move, and `window`'s copy of it carries `result`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the acts of F2.2 onwards report through it; until then its tests do"
+        )
+    )]
+    pub(crate) fn acted(&self, window: &str, result: ActResult) {
+        let now = self.time.monotonic();
+        let mut state = self.state();
+        state.acts.push((window.to_owned(), result));
         state.told += 1;
         state.changed_at.get_or_insert(now);
         self.shared.moved.notify_all();
@@ -287,6 +313,15 @@ impl Drop for Emitter {
         {
             let _ = thread.join();
         }
+        // An act told as it stopped has no event to go in: said in the log by its id alone,
+        // never dropped unseen (R-303).
+        for (window, result) in std::mem::take(&mut self.state().acts) {
+            tracing::warn!(
+                window = window.as_str(),
+                act = result.id.as_str(),
+                "an act's result was told as the Repos view's events stopped"
+            );
+        }
     }
 }
 
@@ -339,7 +374,7 @@ fn emitting(
             shared.moved.notify_all();
         }
         let came = time.wait_until_or(until, &stopped);
-        {
+        let acts = {
             let mut state = lock(&shared.state);
             state.waiting_until = None;
             if !came || state.stopped {
@@ -347,15 +382,20 @@ fn emitting(
             }
             // Taken before the model is read: a change told while it is is the next window's.
             state.changed_at = None;
-        }
+            std::mem::take(&mut state.acts)
+        };
         counts.enter(|| {
             let _sending = lock(&shared.sending);
             let now = reads();
-            if let Some(moved) = changes(last.as_ref(), &now) {
+            // An act's result goes out though nothing moved (R-303).
+            let moved =
+                changes(last.as_ref(), &now).or_else(|| (!acts.is_empty()).then(|| unmoved(&now)));
+            if let Some(moved) = moved {
                 let generation = shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
                 sends(
                     plane,
                     &moved.numbered(plane.as_str().to_owned(), generation),
+                    &acts,
                 );
                 last = Some(now);
                 sent_at = Some(time.monotonic());
