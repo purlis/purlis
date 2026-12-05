@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796490742422,
+  "lastUpdate": 1796490879941,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70014,6 +70014,48 @@ window.BENCHMARK_DATA = {
             "value": 102.091934,
             "unit": "ms",
             "extra": "median of 5 runs: 100.843, 101.262, 102.092, 102.111, 102.271 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "da1ee0f72f3a9f6429b823ae9dc2b727aef4904d",
+          "message": "Forge proxy: a ref write through the API is refused as RefWrite and pointed at purlis worktree push (#9035) (#9042)\n\nREST POST git/refs, PATCH and DELETE git/refs/<ref>, and GraphQL createRef,\nupdateRef, deleteRef and updateRefs were refused as NotOnList (REST) or\nGraphqlUnknownMutation (GraphQL) with the generic sentence. They are now\nrefused as Refusal::RefWrite, whose sentence and advice name\n`purlis worktree push` and `git push` through the chat's route. Still\nrefused; still counted as forge.no-action; a tag made through POST git/refs\nis still held for the person's press. Census rows for git/refs re-blessed.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91FTNQRR1WK0GJ8WR2HPH10\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T16:26:19Z",
+          "tree_id": "a795fc0aba7e89655813e50acf0741e3fbced61a",
+          "url": "https://github.com/purlis/purlis/commit/da1ee0f72f3a9f6429b823ae9dc2b727aef4904d"
+        },
+        "date": 1796490870346,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.338461,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.318, 0.329, 0.338, 0.339, 0.349 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.490107000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.427, 16.473, 16.490, 16.619, 16.759 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3484875,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.531, 100.906, 101.348, 101.667, 102.146 ms"
           }
         ]
       }
