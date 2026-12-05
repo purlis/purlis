@@ -57,7 +57,19 @@ fn the_open_read_starts_at_most_k_processes_per_folder() {
         per_folder as f64 / FOLDERS as f64,
         per_folder
     );
+    // Each folder's last commit (#8995) starts nothing, so `k` holds it: it is read from the
+    // clone's files, its branch's loose ref and its commit's loose object.
+    assert_eq!(
+        tally.git_file_reads,
+        LAST_COMMIT_READS * FOLDERS,
+        "the open read reads {} of git's files per folder for its last commit",
+        tally.git_file_reads as f64 / FOLDERS as f64,
+    );
 }
+
+/// **The files of git's read for a folder's last commit** (#8995, R-279): its branch's loose ref
+/// and its commit's loose object, with no process.
+const LAST_COMMIT_READS: usize = 2;
 
 /// **`k` for a folder kept before its files are read** (D28.17 as amended by instruction 151):
 /// git's lock, a task still running in it, or a holder not known keeps it before

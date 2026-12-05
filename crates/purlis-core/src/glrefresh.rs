@@ -55,6 +55,9 @@ use serde_json::{Map, Value};
 use crate::forge::{self, Caller, Raised};
 use crate::worktree::git;
 
+mod commit;
+pub use commit::last_commit_of;
+
 /// The cache this writes — the same path the reader uses, so the two can never drift apart.
 pub use crate::cistate::cache;
 
@@ -364,11 +367,13 @@ pub fn tip_of(clone: &Path, branch: &str) -> Option<String> {
         return None;
     }
     let name = format!("refs/heads/{branch}");
+    crate::forklock::counting::note_a_git_file_read();
     match plain(&git.join(&name), MOST_REF_BYTES) {
         Plain::Text(text) => return crate::forge::pr::whole_commit(text.trim()),
         Plain::Declined => return None,
         Plain::Absent | Plain::Folder => {}
     }
+    crate::forklock::counting::note_a_git_file_read();
     let Plain::Text(packed) = plain(&git.join("packed-refs"), MOST_PACKED_REFS_BYTES) else {
         return None;
     };
@@ -389,10 +394,11 @@ const MOST_REF_BYTES: u64 = 4 * 1024;
 /// The most `packed-refs` is read for: past it, the tip is not known rather than read slowly.
 const MOST_PACKED_REFS_BYTES: u64 = 32 * 1024 * 1024;
 
-/// **What a file of git's holds, as [`plain`] read it.**
-enum Plain {
-    /// Its text: a plain file, at most the bytes asked, all of it UTF-8.
-    Text(String),
+/// **What a file of git's holds, as [`plain`] read it**: its text, or, as [`plain_bytes`]
+/// read it, its bytes.
+enum Plain<T = String> {
+    /// What it holds: a plain file, at most the bytes asked, and for its text all of it UTF-8.
+    Text(T),
     /// Nothing is there.
     Absent,
     /// A directory is there.
@@ -402,10 +408,21 @@ enum Plain {
     Declined,
 }
 
+/// **The text of the file at `path`, up to `most` bytes**, as [`plain_bytes`] reads it: a file
+/// that is not all UTF-8 is declined.
+fn plain(path: &Path, most: u64) -> Plain {
+    match plain_bytes(path, most) {
+        Plain::Text(bytes) => String::from_utf8(bytes).map_or(Plain::Declined, Plain::Text),
+        Plain::Absent => Plain::Absent,
+        Plain::Folder => Plain::Folder,
+        Plain::Declined => Plain::Declined,
+    }
+}
+
 /// **The file at `path`, up to `most` bytes**, told apart from one that is not there and one
 /// that is declined ([`Plain`]). Opened without following a final symlink, without waiting (a
 /// FIFO would hold a plain open for ever) and without becoming a terminal's.
-fn plain(path: &Path, most: u64) -> Plain {
+fn plain_bytes(path: &Path, most: u64) -> Plain<Vec<u8>> {
     use std::io::Read as _;
     let mut open = std::fs::OpenOptions::new();
     open.read(true);
@@ -432,9 +449,9 @@ fn plain(path: &Path, most: u64) -> Plain {
     if !meta.is_file() || meta.len() > most {
         return Plain::Declined;
     }
-    let mut text = String::new();
-    match opened.take(most).read_to_string(&mut text) {
-        Ok(_) => Plain::Text(text),
+    let mut bytes = Vec::new();
+    match opened.take(most).read_to_end(&mut bytes) {
+        Ok(_) => Plain::Text(bytes),
         Err(_) => Plain::Declined,
     }
 }

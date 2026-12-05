@@ -454,6 +454,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             deleter_runs_at_most: hour,
             deleter_said_bytes: 4096,
             deleter_said_wait: Duration::from_secs(1),
+            last_commit_bytes: 1024 * 1024,
         }
     );
     assert_eq!(
@@ -673,6 +674,7 @@ fn no_limit_literal_outside_limits() {
         "rename_retry_over",
         "set_aside_after",
         "reason_names_at_most",
+        "last_commit_bytes",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {
@@ -838,6 +840,7 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
         branch: Some(branch.to_owned()),
         path: std::path::PathBuf::from(format!("/p/{piece}")),
         gone,
+        last_commit: None,
     };
     let listing = |folders: Vec<ListedFolder>| Heard::Listed {
         ws: "alpha".to_owned(),

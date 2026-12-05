@@ -42,6 +42,9 @@ fn git(dir: &Path, args: &[&str]) {
             .arg(dir)
             .args(["-c", "user.email=t@e.invalid", "-c", "user.name=t"])
             .args(["-c", "commit.gpgsign=false"])
+            // A fixed time, so a commit's id, which a row shows (#8995), is the same each run.
+            .env("GIT_AUTHOR_DATE", "2026-11-28T18:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-11-28T18:00:00Z")
             .args(args),
     )
     .expect("git runs");

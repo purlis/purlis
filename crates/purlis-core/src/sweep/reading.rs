@@ -447,6 +447,9 @@ fn read_workspace(
             .pieces
             .iter()
             .flat_map(|(repo, pieces)| {
+                // The repo's clone, the one its folders were listed from: each branch's last
+                // commit is read from its files alone, starting no process (R-279, #8995).
+                let clone = worktree::clone_folder(plane, ws, repo).ok();
                 pieces.iter().map(move |piece| ListedFolder {
                     folder: Folder {
                         ws: ws.to_owned(),
@@ -456,6 +459,15 @@ fn read_workspace(
                     branch: piece.branch.clone(),
                     path: piece.path.clone(),
                     gone: piece.prunable.is_some(),
+                    last_commit: clone.as_deref().zip(piece.branch.as_deref()).and_then(
+                        |(clone, branch)| {
+                            crate::glrefresh::last_commit_of(
+                                clone,
+                                branch,
+                                asked.limits.last_commit_bytes,
+                            )
+                        },
+                    ),
                 })
             })
             .collect(),

@@ -26,6 +26,9 @@ fn git(dir: &Path, args: &[&str]) {
             .arg(dir)
             .args(["-c", "user.email=t@e.invalid", "-c", "user.name=t"])
             .args(["-c", "commit.gpgsign=false"])
+            // A fixed time, so a commit's id, which a row shows (#8995), is the same each run.
+            .env("GIT_AUTHOR_DATE", "2026-11-28T18:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-11-28T18:00:00Z")
             .args(args),
     )
     .unwrap();
@@ -442,6 +445,7 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
         branch: Some(piece.to_owned()),
         path: std::path::PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
         gone: false,
+        last_commit: None,
     };
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
@@ -532,6 +536,7 @@ fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
             branch: Some("lane".to_owned()),
             path: std::path::PathBuf::from(format!("/{ws}/.worktrees/api/lane")),
             gone: false,
+            last_commit: None,
         }],
     };
     let unfinished = Answer {
@@ -652,6 +657,7 @@ fn a_row_s_words_state_the_limits_its_sweeper_was_built_with() {
                     branch: Some("quiet".to_owned()),
                     path: PathBuf::from("/plane/.worktrees/api/quiet"),
                     gone: false,
+                    last_commit: None,
                 }],
             },
         )]
@@ -906,6 +912,7 @@ fn a_row_s_needs_come_from_what_its_sweeper_read_and_the_badge_counts_them() {
         branch: Some(piece.to_owned()),
         path: PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
         gone: false,
+        last_commit: None,
     };
     let unfinished = Answer {
         answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
@@ -1025,6 +1032,12 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
         branch: Some(piece.to_owned()),
         path: path.to_path_buf(),
         gone: false,
+        // As the sweep's listing reads it, from the clone's files (#8995).
+        last_commit: purlis_core::glrefresh::last_commit_of(
+            &project.root.join("workspaces/alpha/api"),
+            piece,
+            purlis_core::sweep::Limits::default().last_commit_bytes,
+        ),
     };
     let folders = [listed("red", &red), listed("fine", &fine)];
 
@@ -1104,20 +1117,122 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     let late = super::needs_read(&project.root, &folders, written + 3 * 60 * 60);
     assert_eq!(late[&folders[0].folder].ci, None);
 
-    // The tip is the clone's: a folder whose own `.git` names another git directory, with
-    // the branch at another commit there, does not move it.
-    let clone_tip = tip_of(&fine);
-    let fake = project.root.join("fake-gitdir");
-    std::fs::create_dir_all(fake.join("refs/heads")).unwrap();
-    std::fs::write(fake.join("HEAD"), "ref: refs/heads/fine\n").unwrap();
-    std::fs::write(fake.join("commondir"), ".\n").unwrap();
-    std::fs::write(fake.join("refs/heads/fine"), format!("{TIP}\n")).unwrap();
-    std::fs::write(fine.join(".git"), format!("gitdir: {}\n", fake.display())).unwrap();
-    let pointed = super::needs_read(&project.root, &folders, written + 60);
+    // That the tip is the clone's, not the one a folder's own `.git` points at, is the
+    // listing's to hold now (#8995): `a_listed_folder_carries_its_branchs_last_commit`.
+}
+
+/// **A row shows the last commit its listing read, and its checks count only at that commit**
+/// (#8995): the row's `last_commit` is the one the sweep's listing carries, and the tip the
+/// recorded CI is judged against is that same read, never a second one of the clone. A folder
+/// whose recorded CI names that commit waits on the person's Merge, which the window then offers
+/// pinned to the commit the row shows (Merge when checks pass, `actions.ts`).
+#[test]
+fn a_row_shows_the_last_commit_its_listing_read_and_its_checks_count_only_at_it() {
+    use purlis_core::reposmodel::{Checks, Commit, FolderNeedsYou, OpenRequest};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let project = a_project_of(&[("api", &["lane", "none"])]);
+    let written = 1_764_000_000_u64;
+    // The commit the listing read: another than the clone's branch is at now, so a reader that
+    // read the clone a second time would judge the checks at a commit the row does not show.
+    const SHOWN: &str = "2222222222222222222222222222222222222222";
+    let cache = purlis_core::cistate::cache(&project.root);
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    let entry = |branch: &str| serde_json::json!({"branch": branch, "ts": written as f64, "change": 8005, "ci": "success", "sigil": "#", "sha": SHOWN});
+    std::fs::write(
+        &cache,
+        serde_json::json!({
+            project.folder("api", "lane").display().to_string(): entry("lane"),
+            project.folder("api", "none").display().to_string(): entry("none"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let at = jiff::Timestamp::from_second(written as i64).unwrap();
+    let commit = Commit {
+        sha: SHOWN.to_owned(),
+        subject: "Retry once".to_owned(),
+        at,
+    };
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed = |piece: &str, last_commit: Option<Commit>| ListedFolder {
+        folder: folder(piece),
+        branch: Some(piece.to_owned()),
+        path: project.folder("api", piece),
+        gone: false,
+        last_commit,
+    };
+    let folders = vec![listed("lane", Some(commit.clone())), listed("none", None)];
+
+    let read = super::needs_read(&project.root, &folders, written + 60);
+
     assert_eq!(
-        pointed[&folders[1].folder].tip.as_deref(),
-        Some(clone_tip.as_str()),
-        "the clone's tip, not the one the folder's .git points at"
+        read[&folder("lane")].tip.as_deref(),
+        Some(SHOWN),
+        "the tip is the commit the listing read"
+    );
+    assert_eq!(
+        read[&folder("none")].tip,
+        None,
+        "a folder whose last commit was not read has no tip to judge its checks at"
+    );
+
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+        stale: false,
+    };
+    let mut needs = read;
+    for one in needs.values_mut() {
+        one.request = Some(OpenRequest {
+            number: 8005,
+            mergeable: purlis_core::forge::pr::Mergeable::Clean,
+            checks: Checks::None,
+            head: None,
+        });
+    }
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders,
+            },
+        )]
+        .into(),
+        answers: [
+            (folder("lane"), unfinished.clone()),
+            (folder("none"), unfinished),
+        ]
+        .into(),
+        needs,
+        ..Seen::default()
+    };
+
+    let model = super::assembled_with(Some(&seen), &super::Measured::default());
+
+    let rows = &model.workspaces[0].repos[0].folders;
+    assert_eq!(
+        rows[0].last_commit,
+        Some(commit),
+        "the row shows its last commit"
+    );
+    assert_eq!(
+        rows[0].state,
+        FolderState::NeedsYou(vec![FolderNeedsYou::MergeWaiting { request: 8005 }]),
+        "its recorded checks name the commit it shows"
+    );
+    assert_eq!(rows[1].last_commit, None);
+    assert_eq!(
+        rows[1].state,
+        FolderState::Unfinished,
+        "no commit shown, so no checks counted"
     );
 }
 
@@ -1190,6 +1305,7 @@ fn the_sweepers_status_adds_the_open_request_the_cache_keeps() {
         branch: branch.map(str::to_owned),
         path: PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
         gone: false,
+        last_commit: None,
     };
     let folders = [
         listed("open", Some("open")),
@@ -1256,6 +1372,7 @@ fn a_change_s_branch_carries_land_the_change_and_another_carries_merge() {
         branch: Some(branch.to_owned()),
         path: plane.join(format!(".worktrees/api/{piece}")),
         gone: false,
+        last_commit: None,
     };
     let waiting = |number| NeedsRead {
         request: Some(OpenRequest {

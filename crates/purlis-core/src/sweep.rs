@@ -1999,6 +1999,12 @@ pub struct ListedFolder {
     pub path: std::path::PathBuf,
     /// Only git's record of it is left.
     pub gone: bool,
+    /// The commit its branch is at in the repo's clone, with its subject and its committer's
+    /// time, read from the clone's files as the run listed it (#8995,
+    /// [`crate::glrefresh::last_commit_of`]); `None` on no branch, or where it is not read for
+    /// certain.
+    #[serde(default)]
+    pub last_commit: Option<crate::reposmodel::Commit>,
 }
 
 /// How many times each of [`Records`]' calls was made.
@@ -2255,6 +2261,10 @@ pub struct Limits {
     /// How long the queue waits, once a deleting child has ended, for the last of what it said,
     /// on T1's clock (A4.1, the #8881 review).
     pub deleter_said_wait: Duration,
+    /// The most bytes a folder's last commit is read for, from the clone's files: its loose
+    /// object's file, that object inflated, and a packed commit's size (#8995,
+    /// [`crate::glrefresh::last_commit_of`]). Past it the row shows no last commit.
+    pub last_commit_bytes: u64,
 }
 
 impl Limits {
@@ -2318,6 +2328,7 @@ impl Default for Limits {
             deleter_runs_at_most: HOUR,
             deleter_said_bytes: 4096,
             deleter_said_wait: Duration::from_secs(1),
+            last_commit_bytes: 1 << 20,
         }
     }
 }
