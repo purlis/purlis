@@ -1096,18 +1096,26 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         return Some(format!("{fix}{}", merge::UNREADABLE));
     }
     let inner_floor = |inner: &str| floor(inner, unattended, depth + 1);
-    // What this line sets, with the lines around it, for the values it fills in (#7750).
-    let _level = split::Level::on(cmd);
-    // A heredoc body nothing runs is data, and only the substitutions of one the shell
-    // expands run (#6293).
-    let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
-    let mut segments = commands_of(&runs);
     // A `case` pattern's `)` ends the pattern and starts the arm's command (`x) gh pr merge`),
     // which the segment walk keeps as a word: read the line again with its patterns blanked, and
     // the arm's commands are segments of their own (#7131). Only the segments that are new are
     // added: a copy of each would be read again at every depth of an `eval` chain.
     let shell_lines = crate::heredoc::lines_a_shell_runs_without_the_hedge(cmd);
     let (lines, unparsed_case, mut time_option) = in_command_position(&shell_lines);
+    // A line with no heredoc and nothing blanked is the text every reading below starts from:
+    // its segments are made once, here, and not again for its bindings, its commands and its
+    // words (#8774).
+    let read_once =
+        (!cmd.contains("<<") && lines == cmd).then(|| shellseg::segment_readings(&lines));
+    // What this line sets, with the lines around it, for the values it fills in (#7750).
+    let _level = split::Level::on(cmd, read_once.as_deref());
+    // A heredoc body nothing runs is data, and only the substitutions of one the shell
+    // expands run (#6293).
+    let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
+    let mut segments = match &read_once {
+        Some(readings) => commands_from(readings),
+        None => commands_of(&runs),
+    };
     if nested_too_deep() {
         return Some(too_nested(fix));
     }
@@ -1370,7 +1378,7 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let readings: Vec<shellseg::Reading> = if reading_a_hedge() {
         Vec::new()
     } else {
-        shellseg::segment_readings(&lines)
+        read_once.unwrap_or_else(|| shellseg::segment_readings(&lines))
     };
     // What the line hands the shells it runs, read once for the line (#8595, round 3).
     let handed = split::Handed::of(&readings, cmd);
@@ -3337,8 +3345,13 @@ fn skip_to_close(chars: &mut std::iter::Peekable<std::str::Chars>, open: char, c
 /// -1)` runs nothing but its substitution, whose commands are segments of their own, so it is
 /// not read outward as a `gh api` with `head`'s `-1` among its flags.
 fn commands_of(line: &str) -> Vec<Vec<String>> {
+    commands_from(&shellseg::segment_readings(line))
+}
+
+/// [`commands_of`] the line whose segments are `readings`.
+fn commands_from(readings: &[shellseg::Reading]) -> Vec<Vec<String>> {
     let mut commands = Vec::new();
-    for reading in shellseg::segment_readings(line) {
+    for reading in readings {
         let runs_a_program = !shellwrap::split_env(&reading.own).0.is_empty();
         // A definition's body is read as the commands it will run (`f() { gh pr merge 12; }`).
         for toks in [&reading.outward, &reading.own] {
@@ -3347,9 +3360,9 @@ fn commands_of(line: &str) -> Vec<Vec<String>> {
             }
         }
         if runs_a_program && reading.outward != reading.own {
-            commands.push(reading.outward);
+            commands.push(reading.outward.clone());
         }
-        commands.push(reading.own);
+        commands.push(reading.own.clone());
     }
     commands
 }
