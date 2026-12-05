@@ -53,9 +53,26 @@ forwards a merge only where your committed `[policy]` names `guards.merge` itsel
 other than the default `watch` (`open`); with no `[policy]`, or `watch` and no `guards.merge` key,
 it holds every merge for your press, though the hook runs `watch` as `log`. Under `log` or `off` a chat's
 merge through its own forge route (REST, GraphQL, the merge queue and GitLab's merge, and so
-`gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through, and
-`log` writes one line to the chat's enforcement log (the chat and the repo, never the request);
-under `enforce` it is still a held act the window asks you about. **A merge or an enqueue goes
+`gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through unless it may delete
+a head that is not the chat's (next), and `log` writes one line to the chat's enforcement log (the
+chat and the repo, never the request); under `enforce` it is still a held act the window asks you
+about. **A merge that may delete a head the chat does not own is held for your press** under `log`
+and `off` too (#7848; ADR 0128, amended 2026-12-05). The route reads the pull request's head from
+the forge first, and holds the merge when either of these is true:
+
+- the forge may delete the head once merged (GitHub's *Automatically delete head branches*,
+  GitLab's merge request flags, or the merge itself asking to remove the source branch), and the
+  chat did not push the head itself, nor did a task it dispatched that has ended (its direct
+  parent only: same workspace and persona, on the branch purlis cut for the task, after the
+  task's push through the route);
+- the forge does not say whether it will delete the head, and the head is not the chat's, or its
+  ended task's, as above.
+
+A head the chat owns is carried only at the tip the forge says now, and only when the merge is
+pinned to that very tip. So on a repo with *Automatically delete head branches* on, a chat's
+merge of another chat's pull request waits for your press, and so does one of its grandchild's or
+of a task still running. A merge of the chat's own head, or of a head the forge says it keeps
+(and the merge does not ask it to delete), goes through as before. **A merge or an enqueue goes
 through only pinned to its head**: the REST merge names its `sha` (a JSON string, and on GitHub in
 a JSON body, as `gh api -X PUT …/merge -f sha=<head>` sends it), GraphQL's `mergePullRequest` and
 `enqueuePullRequest` their `expectedHeadOid` (`gh pr merge --match-head-commit <sha>`), GitLab's

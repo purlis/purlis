@@ -468,11 +468,13 @@ pub(super) enum MergedHead<'a> {
     /// It merges, and which pull request, or its head, could not be read: read as a delete.
     Unread,
     /// It merges the pull request whose head the forge says is `head`, in `repo`, and
-    /// `asks_delete` where the merge itself asks the forge to delete the head.
+    /// `asks_delete` where the merge itself asks the forge to delete the head. `pin` is the head
+    /// the merge names, where it names one.
     Head {
         repo: &'a AllowedRepo,
         head: PullHead,
         asks_delete: bool,
+        pin: Option<String>,
     },
 }
 
@@ -976,8 +978,10 @@ impl ChatPolicy {
     /// `should_remove_source_branch`), and a deleted branch ends its owner's record, so the
     /// merging chat could take the name over. So the head is read from the forge, and the merge
     /// is carried only where the chat owns it by its own push at the forge's tip
-    /// ([`HeadWrite::MergeDeleting`]), or the forge says it keeps the head and the merge does not
-    /// ask it to delete it. **Fail closed**: a merge whose pull request or head cannot be read
+    /// ([`HeadWrite::MergeDeleting`]) and the merge is pinned to that very tip, or the forge says
+    /// it keeps the head and the merge does not ask it to delete it. The pin must be the tip just
+    /// read: a pin to another commit would let the forge merge, and delete, a head pushed after
+    /// the read, which the record never saw. **Fail closed**: a merge whose pull request or head cannot be read
     /// deletes, and a merge that is refused here falls back to the hold, which asks the person.
     fn deletes_no_head_of_another(
         &self,
@@ -1009,8 +1013,11 @@ impl ChatPolicy {
                 repo,
                 head,
                 asks_delete,
+                pin,
             } => {
-                self.owns_head(repo, &head, HeadWrite::MergeDeleting)
+                let pinned_to_the_read_head =
+                    pin.is_some_and(|pin| pin.eq_ignore_ascii_case(&head.oid));
+                (pinned_to_the_read_head && self.owns_head(repo, &head, HeadWrite::MergeDeleting))
                     || (!asks_delete && head.deletes_on_merge == Some(false))
             }
         }
@@ -1069,6 +1076,7 @@ impl ChatPolicy {
                 repo,
                 head: pull,
                 asks_delete: rest::asks_to_delete_head(body, head.content_type.as_deref()),
+                pin: rest::merge_pin(kind, body, head.content_type.as_deref()),
             },
             None => MergedHead::Unread,
         }

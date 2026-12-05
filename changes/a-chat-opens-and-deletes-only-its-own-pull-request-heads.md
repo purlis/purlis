@@ -7,6 +7,6 @@
   and any fast-forward-only Allow. Now a pull request from a branch the chat did not push, and
   that the person did not let it push, is refused, with the way through the person. A merge the
   route would let through is held for the person instead wherever the forge may delete a head
-  the chat did not push itself: GitHub's "Automatically delete head branches", GitLab's delete
+  that neither the chat nor an ended task it dispatched directly pushed itself: GitHub's "Automatically delete head branches", GitLab's delete
   source branch flags, or a head whose state the forge does not give. GitLab's delete source
   branch flag is taken only on a branch the chat pushed itself (#7848).

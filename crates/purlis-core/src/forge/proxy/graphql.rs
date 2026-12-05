@@ -590,6 +590,7 @@ pub(super) fn merged_head<'r>(
         return MergedHead::Unread;
     }
     let asks_delete = has_key(&arguments, GQL_DELETE_KEYS);
+    let pin = top_level_pin(kind, &arguments);
     let found = match kind {
         Kind::GitHub => find_str(&arguments, "pullRequestId").and_then(|id| {
             repos.iter().filter(|r| r.kind == kind).find_map(|r| {
@@ -627,8 +628,32 @@ pub(super) fn merged_head<'r>(
             repo,
             head,
             asks_delete,
+            pin,
         },
         None => MergedHead::Unread,
+    }
+}
+
+/// The pin of a merge mutation's arguments, read where [`merges_unpinned`] reads it: the one
+/// `input`'s top-level `expectedHeadOid` (GitHub) or `sha` (GitLab), given once.
+fn top_level_pin(kind: Kind, arguments: &Val) -> Option<String> {
+    let key = match kind {
+        Kind::GitHub => "expectedHeadOid",
+        Kind::GitLab => "sha",
+    };
+    let Val::Obj(arguments) = arguments else {
+        return None;
+    };
+    let [(name, Val::Obj(input))] = arguments.as_slice() else {
+        return None;
+    };
+    if name != "input" {
+        return None;
+    }
+    let mut pins = input.iter().filter(|(k, _)| k == key).map(|(_, v)| v);
+    match (pins.next(), pins.next()) {
+        (Some(Val::Str(pin)), None) => Some(pin.clone()),
+        _ => None,
     }
 }
 

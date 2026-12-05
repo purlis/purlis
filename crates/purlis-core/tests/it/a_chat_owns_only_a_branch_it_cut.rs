@@ -1433,13 +1433,13 @@ fn lineage_never_reaches_a_delete() {
 
 // ---- a merge that deletes the head, by lineage (#7848, the person's ruling of 2026-12-05) ----
 
-/// Pull request 1 of `acme/app` is from `branch` at the task's recorded tip, in a repo whose
-/// forge deletes a head once merged.
+/// Pull request 1 of `acme/app` (GitHub's node `PR_1`) is from `branch` at the task's recorded
+/// tip, in a repo whose forge deletes a head once merged.
 struct DeletingHead(&'static str);
 
 impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
-    fn repo_of(&self, _: purlis_core::forge::proxy::Kind, _: &str, _: &str) -> Option<String> {
-        None
+    fn repo_of(&self, _: purlis_core::forge::proxy::Kind, _: &str, id: &str) -> Option<String> {
+        (id == "PR_1").then(|| "acme/app".to_owned())
     }
 
     fn pull_head(
@@ -1448,13 +1448,16 @@ impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
         _: &str,
         pull: purlis_core::forge::proxy::PullRef<'_>,
     ) -> Option<purlis_core::forge::proxy::PullHead> {
-        let purlis_core::forge::proxy::PullRef::Number {
-            repo: "acme/app",
-            number: 1,
-        } = pull
-        else {
+        use purlis_core::forge::proxy::PullRef;
+        if !matches!(
+            pull,
+            PullRef::Number {
+                repo: "acme/app",
+                number: 1,
+            } | PullRef::Node("PR_1")
+        ) {
             return None;
-        };
+        }
         Some(purlis_core::forge::proxy::PullHead {
             repo: "acme/app".to_owned(),
             branch: self.0.to_owned(),
@@ -1464,9 +1467,23 @@ impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
     }
 }
 
-/// The chat in [`World`] merges pull request 1, pinned to its head, under `guards.merge` = `log`
-/// with `task`'s dispatch records: whether the route carries it.
+/// How the chat in [`World`] merges pull request 1.
+#[derive(Debug, Clone, Copy)]
+enum MergeBy {
+    /// REST's `PUT …/pulls/1/merge`.
+    Rest,
+    /// GraphQL's `enqueuePullRequest`, into the repo's merge queue.
+    Enqueue,
+}
+
+/// The chat in [`World`] merges pull request 1 by REST, pinned to its head, under
+/// `guards.merge` = `log` with `task`'s dispatch records: whether the route carries it.
 fn merge_is_carried(task: &Task) -> bool {
+    merge_by_is_carried(task, MergeBy::Rest)
+}
+
+/// [`merge_is_carried`], the merge made `by`.
+fn merge_by_is_carried(task: &Task, by: MergeBy) -> bool {
     use purlis_core::forge::proxy::{Inbound, Outcome, RequestHead};
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let project = seed(config.path(), project.path(), task);
@@ -1475,12 +1492,27 @@ fn merge_is_carried(task: &Task) -> bool {
         project,
         Box::new(DeletingHead(task.pushed)),
     );
-    let head = RequestHead::new(
-        "PUT",
-        "api.github.com",
-        443,
-        "/repos/acme/app/pulls/1/merge",
-    );
+    let tip = "1".repeat(40);
+    let (head, body) = match by {
+        MergeBy::Rest => (
+            RequestHead::new(
+                "PUT",
+                "api.github.com",
+                443,
+                "/repos/acme/app/pulls/1/merge",
+            ),
+            format!(r#"{{"sha":"{tip}"}}"#),
+        ),
+        MergeBy::Enqueue => (
+            RequestHead::new("POST", "api.github.com", 443, "/graphql"),
+            serde_json::json!({
+                "query": format!(
+                    "mutation{{ enqueuePullRequest(input:{{pullRequestId:\"PR_1\", expectedHeadOid:\"{tip}\"}}){{ clientMutationId }} }}"
+                ),
+            })
+            .to_string(),
+        ),
+    };
     let headers = vec![
         (
             "Authorization".to_owned(),
@@ -1488,7 +1520,6 @@ fn merge_is_carried(task: &Task) -> bool {
         ),
         ("Content-Type".to_owned(), "application/json".to_owned()),
     ];
-    let body = format!(r#"{{"sha":"{}"}}"#, "1".repeat(40));
     let out = w.proxy.handle(
         &w.chat,
         &Inbound {
@@ -1503,7 +1534,33 @@ fn merge_is_carried(task: &Task) -> bool {
 #[test]
 fn a_chat_merges_the_head_of_a_task_it_dispatched_though_the_merge_deletes_it() {
     purlis_core::unsteered!();
-    assert!(merge_is_carried(&Task::good("task/work")));
+    for by in [MergeBy::Rest, MergeBy::Enqueue] {
+        assert!(merge_by_is_carried(&Task::good("task/work"), by), "{by:?}");
+    }
+}
+
+#[test]
+fn an_enqueue_that_deletes_the_head_of_a_grandchild_or_a_running_child_is_held() {
+    purlis_core::unsteered!();
+    let cases = [
+        (
+            "a grandchild's",
+            Task {
+                grandchild: true,
+                ..Task::good("task/work")
+            },
+        ),
+        (
+            "a running child's",
+            Task {
+                ended: false,
+                ..Task::good("task/work")
+            },
+        ),
+    ];
+    for (why, task) in &cases {
+        assert!(!merge_by_is_carried(task, MergeBy::Enqueue), "{why}");
+    }
 }
 
 #[test]

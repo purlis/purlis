@@ -336,6 +336,21 @@ pub(super) fn asks_to_delete_head(body: &[u8], content_type: Option<&str>) -> bo
     }
 }
 
+/// **The head a REST merge pins** (#7848): its body's one `sha`, as [`pins_its_head`] reads it,
+/// or `None` where it pins none.
+pub(super) fn merge_pin(kind: Kind, body: &[u8], content_type: Option<&str>) -> Option<String> {
+    let Ok(Some(body)) = commands::parse(body, content_type) else {
+        return None;
+    };
+    if !pins_its_head(kind, Some(&body)) {
+        return None;
+    }
+    match body_values(&body, "sha").as_slice() {
+        [sha] => Some(sha.clone()),
+        _ => None,
+    }
+}
+
 /// The branch a pull request's head names, as written (`branch`, `owner:branch`,
 /// `refs/heads/branch`); `None` for an empty one.
 pub(super) fn branch_of_side(side: &str) -> Option<&str> {

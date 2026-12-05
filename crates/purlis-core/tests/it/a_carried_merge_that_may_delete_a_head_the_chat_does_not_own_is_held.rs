@@ -28,7 +28,8 @@ use crate::support::forge_proxy::{ObjectsWithHeads, Scene, graphql};
 
 const ID: u64 = 4242;
 const TIP: &str = "1111111111111111111111111111111111111111";
-const PIN: &str = "abc1234def5678abc1234def5678abc1234def56";
+/// A whole commit id other than [`TIP`]: a pin to a head the forge does not say now.
+const OTHER: &str = "abc1234def5678abc1234def5678abc1234def56";
 
 struct Asks(Arc<Mutex<usize>>);
 
@@ -108,7 +109,8 @@ struct Shape {
     body: Vec<u8>,
 }
 
-fn shapes() -> Vec<Shape> {
+/// Each merge shape, pinned to `pin`.
+fn shapes_pinned(pin: &str) -> Vec<Shape> {
     let gql = |what, host, target, q: String| Shape {
         what,
         method: "POST",
@@ -122,14 +124,14 @@ fn shapes() -> Vec<Shape> {
             method: "PUT",
             host: "api.github.com",
             target: "/repos/acme/app/pulls/7/merge",
-            body: format!(r#"{{"sha":"{PIN}","merge_method":"squash"}}"#).into_bytes(),
+            body: format!(r#"{{"sha":"{pin}","merge_method":"squash"}}"#).into_bytes(),
         },
         gql(
             "github mergePullRequest",
             "api.github.com",
             "/graphql",
             format!(
-                "mutation{{ mergePullRequest(input:{{pullRequestId:\"PR_7\", expectedHeadOid:\"{PIN}\"}}){{ clientMutationId }} }}"
+                "mutation{{ mergePullRequest(input:{{pullRequestId:\"PR_7\", expectedHeadOid:\"{pin}\"}}){{ clientMutationId }} }}"
             ),
         ),
         gql(
@@ -137,7 +139,7 @@ fn shapes() -> Vec<Shape> {
             "api.github.com",
             "/graphql",
             format!(
-                "mutation{{ enqueuePullRequest(input:{{pullRequestId:\"PR_7\", expectedHeadOid:\"{PIN}\"}}){{ clientMutationId }} }}"
+                "mutation{{ enqueuePullRequest(input:{{pullRequestId:\"PR_7\", expectedHeadOid:\"{pin}\"}}){{ clientMutationId }} }}"
             ),
         ),
         Shape {
@@ -145,17 +147,22 @@ fn shapes() -> Vec<Shape> {
             method: "PUT",
             host: "gitlab.com",
             target: "/api/v4/projects/42/merge_requests/7/merge",
-            body: format!(r#"{{"sha":"{PIN}"}}"#).into_bytes(),
+            body: format!(r#"{{"sha":"{pin}"}}"#).into_bytes(),
         },
         gql(
             "gitlab mergeRequestAccept",
             "gitlab.com",
             "/api/graphql",
             format!(
-                "mutation{{ mergeRequestAccept(input:{{projectPath:\"group/proj\", iid:\"7\", sha:\"{PIN}\"}}){{ errors }} }}"
+                "mutation{{ mergeRequestAccept(input:{{projectPath:\"group/proj\", iid:\"7\", sha:\"{pin}\"}}){{ errors }} }}"
             ),
         ),
     ]
+}
+
+/// Each merge shape, pinned to the head the forge says, [`TIP`].
+fn shapes() -> Vec<Shape> {
+    shapes_pinned(TIP)
 }
 
 fn send(s: &Scene, shape: &Shape) -> Outcome {
@@ -245,7 +252,7 @@ fn a_gitlab_merge_that_asks_to_delete_the_head_is_carried_only_on_the_chats_own(
             "PUT",
             "gitlab.com",
             "/api/v4/projects/42/merge_requests/7/merge",
-            format!(r#"{{"sha":"{PIN}","should_remove_source_branch":true}}"#).as_bytes(),
+            format!(r#"{{"sha":"{TIP}","should_remove_source_branch":true}}"#).as_bytes(),
         )
     };
     let gql = |s: &Scene| {
@@ -255,7 +262,7 @@ fn a_gitlab_merge_that_asks_to_delete_the_head_is_carried_only_on_the_chats_own(
             "/api/graphql",
             &graphql(
                 &format!(
-                    "mutation{{ mergeRequestAccept(input:{{projectPath:\"group/proj\", iid:\"7\", sha:\"{PIN}\", shouldRemoveSourceBranch: true}}){{ errors }} }}"
+                    "mutation{{ mergeRequestAccept(input:{{projectPath:\"group/proj\", iid:\"7\", sha:\"{TIP}\", shouldRemoveSourceBranch: true}}){{ errors }} }}"
                 ),
                 serde_json::json!({}),
             ),
@@ -299,4 +306,20 @@ fn a_merge_of_the_chats_branch_moved_since_its_push_falls_back_to_the_hold() {
     });
     let out = send(&s, &shapes()[0]);
     assert!(held(&out), "{out:?}");
+}
+
+/// The pin must be the head just read (#7848, round 2): a merge pinned to another commit would
+/// have the forge merge, and delete, a head pushed after the read, which the record never saw.
+#[test]
+fn a_merge_of_the_chats_own_head_pinned_to_another_commit_falls_back_to_the_hold() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        for deletes in [Some(true), None] {
+            let (s, _) = scene(mode, Head::Mine, deletes);
+            for shape in shapes_pinned(OTHER) {
+                let out = send(&s, &shape);
+                assert!(held(&out), "{mode:?} {deletes:?} {}: {out:?}", shape.what);
+            }
+        }
+    }
 }
