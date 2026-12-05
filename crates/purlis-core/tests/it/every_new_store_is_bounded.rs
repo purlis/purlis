@@ -119,6 +119,7 @@ fn folder_readings() -> &'static str {
         branch: Some(piece.to_owned()),
         path: plane.path().join(piece),
         gone: false,
+        last_commit: None,
     };
     let (there, gone) = (folder("there"), folder("gone"));
     let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();

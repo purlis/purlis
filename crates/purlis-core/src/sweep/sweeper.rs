@@ -915,13 +915,19 @@ impl Seen {
             Heard::Listed { ws, repos, folders } => {
                 // An answer stays only where this listing says the same of its folder as the one
                 // it was read under: a folder gone since, or cut again under the same name on
-                // another branch, is not read until it is read again.
+                // another branch, is not read until it is read again. A commit its branch gained
+                // since (#8995) leaves it the same folder.
                 let before = self.listings.get(&ws);
+                fn same(one: &ListedFolder) -> (&Option<String>, &std::path::PathBuf, bool) {
+                    (&one.branch, &one.path, one.gone)
+                }
                 let unchanged = |folder: &Folder| {
-                    let now = folders.iter().find(|one| one.folder == *folder);
-                    let then = before.and_then(|listing| {
-                        listing.folders.iter().find(|one| one.folder == *folder)
-                    });
+                    let now = folders.iter().find(|one| one.folder == *folder).map(same);
+                    let then = before
+                        .and_then(|listing| {
+                            listing.folders.iter().find(|one| one.folder == *folder)
+                        })
+                        .map(same);
                     now.is_some() && now == then
                 };
                 self.answers
