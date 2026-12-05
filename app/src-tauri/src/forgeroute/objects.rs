@@ -52,7 +52,7 @@ use purlis_core::forge::accounts::over_https;
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ObjectRepo, PullHead, PullRef,
+    ObjectRepo, PullHead, PullRef, Unanswered,
 };
 use purlis_core::forge::transport::{Call, Field};
 use purlis_core::forge::{Failure, Forge, ForgeError, Kind as ForgeKind};
@@ -444,6 +444,46 @@ impl RunObjects {
 }
 
 impl RunObjects {
+    /// The repo `node_id` is in, on `host`, as [`ObjectRepo::repo_of`] answers it, but with
+    /// [`Unanswered`] where the forge did not answer, which is never cached: a held merge tells
+    /// the chat to ask again (#8685).
+    fn repo_answer(
+        &self,
+        kind: purlis_core::forge::proxy::Kind,
+        host: &str,
+        node_id: &str,
+    ) -> Result<Option<String>, Unanswered> {
+        if kind != purlis_core::forge::proxy::Kind::GitHub || !is_node_id(node_id) {
+            return Ok(None);
+        }
+        let key = (host.to_ascii_lowercase(), node_id.to_owned());
+        if let Some(answer) = self
+            .cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .answers
+            .get(&key)
+        {
+            return Ok(answer.clone());
+        }
+        // The credential is the one a recorded repo of this run on that host is given; a host the
+        // run has no repo on is nobody's to ask.
+        let Some(request) = self.request_on(kind, host) else {
+            return Ok(None);
+        };
+        // Not held across the network: another request may ask meanwhile, and both answers are
+        // the forge's.
+        let answer = self
+            .lookup
+            .repo_of_node(&request, node_id)
+            .map_err(|_| Unanswered)?;
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .put(key, answer.clone());
+        Ok(answer)
+    }
+
     /// The credential's terms for a recorded repo of this run on `host`, if it has one.
     fn request_on(
         &self,
@@ -471,22 +511,18 @@ impl ObjectRepo for RunObjects {
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
         node_id: &str,
-    ) -> Option<(String, u64)> {
-        let repo = self.repo_of(kind, host, node_id)?;
-        let recorded = self
-            .repos
-            .iter()
-            .find(|r| r.kind() == kind && r.host().eq_ignore_ascii_case(host))?;
-        let request = CredentialRequest {
-            kind,
-            host: recorded.host().to_owned(),
-            port: recorded.port(),
-            repo_id: recorded.forge_id(),
-            chat: self.chat.clone(),
-            repo: recorded.path().to_owned(),
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        let Some(repo) = self.repo_answer(kind, host, node_id)? else {
+            return Ok(None);
         };
-        let number = self.lookup.pull_number_of_node(&request, node_id).ok()??;
-        Some((repo, number))
+        let Some(request) = self.request_on(kind, host) else {
+            return Ok(None);
+        };
+        let number = self
+            .lookup
+            .pull_number_of_node(&request, node_id)
+            .map_err(|_| Unanswered)?;
+        Ok(number.map(|number| (repo, number)))
     }
 
     fn repo_of(
@@ -495,30 +531,7 @@ impl ObjectRepo for RunObjects {
         host: &str,
         node_id: &str,
     ) -> Option<String> {
-        if kind != purlis_core::forge::proxy::Kind::GitHub || !is_node_id(node_id) {
-            return None;
-        }
-        let key = (host.to_ascii_lowercase(), node_id.to_owned());
-        if let Some(answer) = self
-            .cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .answers
-            .get(&key)
-        {
-            return answer.clone();
-        }
-        // The credential is the one a recorded repo of this run on that host is given; a host the
-        // run has no repo on is nobody's to ask.
-        let request = self.request_on(kind, host)?;
-        // Not held across the network: another request may ask meanwhile, and both answers are
-        // the forge's.
-        let answer = self.lookup.repo_of_node(&request, node_id).ok()?;
-        self.cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .put(key, answer.clone());
-        answer
+        self.repo_answer(kind, host, node_id).ok().flatten()
     }
 
     fn pull_head(

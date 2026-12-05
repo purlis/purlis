@@ -359,6 +359,12 @@ pub enum BodyNeed {
     Json,
 }
 
+/// **The forge did not answer** a read [`ObjectRepo`] made of it: a time-out, an outage, a
+/// refused sign-in. Not "no such object": what was asked may be there, so asking again may name
+/// it (#8685).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unanswered;
+
 /// Which allowed repo, if any, a GraphQL object id belongs to. The forge alone knows; the proxy
 /// asks. Until a resolver is wired in ([`NoObjects`]), a mutation on an object (not a new one,
 /// which names its repo) is refused.
@@ -367,10 +373,16 @@ pub trait ObjectRepo: Send + Sync {
     fn repo_of(&self, kind: Kind, host: &str, node_id: &str) -> Option<String>;
 
     /// The normalised `owner/repo` path and the number of the pull request `node_id` is, on
-    /// `host`: what a held merge names (#7543). `None` where the id is not a pull request or the
-    /// forge could not say, and the merge is then not asked about.
-    fn pull_of(&self, _kind: Kind, _host: &str, _node_id: &str) -> Option<(String, u64)> {
-        None
+    /// `host`: what a held merge names (#7543). `Ok(None)` where the id is not a pull request,
+    /// and [`Unanswered`] where the forge did not answer (#8685); either way the merge is not
+    /// asked about, and the chat is told which.
+    fn pull_of(
+        &self,
+        _kind: Kind,
+        _host: &str,
+        _node_id: &str,
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        Ok(None)
     }
 
     /// The head of the pull request `pull` names, on `host`, or `None` when the forge cannot say.
@@ -949,7 +961,12 @@ impl ChatPolicy {
         if let Some(said) = graphql::strategy_said(kind, body) {
             return Some(Err(said));
         }
-        let named = graphql::merge_target(kind, &repos, body, objects)
+        let Ok(target) = graphql::merge_target(kind, &repos, body, objects) else {
+            return Some(Err(
+                "the forge did not answer when purlis asked which pull request the document merges; send the same request again in a moment",
+            ));
+        };
+        let named = target
             .and_then(|(path, number, act)| {
                 let repo = crate::mergehold::Repo::try_from(path).ok()?;
                 Some(crate::heldact::Requested::land_of(repo, number, act))
