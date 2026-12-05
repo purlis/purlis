@@ -406,6 +406,14 @@ fn starting(
                 },
             ) as purlis_core::sweep::sweeper::Listed
         });
+        // Its removed entries go to the project's deleting queue (A4.2, D28.34), shared with the
+        // explorer's Remove; a test's sweeper with no data home has none.
+        let deleting = match &hands.data {
+            Data::None => None,
+            _ => held.deleting(),
+        };
+        let arrival_followed = held.arrival_followed();
+        let real_time = Arc::clone(&time);
         let built = Built {
             plane: root.clone(),
             state: Box::new(move || {
@@ -423,6 +431,9 @@ fn starting(
                     measure: real_measure.clone(),
                     cache: Arc::clone(&cache),
                     ask: Arc::clone(&ask),
+                    deleting: deleting.clone(),
+                    arrival_followed: Arc::clone(&arrival_followed),
+                    time: Arc::clone(&real_time),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),

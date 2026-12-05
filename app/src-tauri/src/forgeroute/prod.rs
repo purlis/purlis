@@ -369,8 +369,14 @@ impl Recorded for ConfirmedRecorded {
         }
     }
 
-    fn forget_created(&self, gone: &[CreatedBranch]) {
-        if let Err(why) = purlis_core::forge::createdbranches::forget(&self.config_root, gone) {
+    fn forget_created(&self, project: &Path, chat: &str, gone: &[CreatedBranch]) {
+        let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
+            tracing::warn!("purlis: a branch gone from the forge was not forgotten: no project id");
+            return;
+        };
+        if let Err(why) =
+            purlis_core::forge::createdbranches::forget(&self.config_root, &project_id, chat, gone)
+        {
             // Still recorded, but the in-memory ownership is already dropped for this run.
             tracing::warn!("purlis: a branch gone from the forge was not forgotten ({why})");
         }

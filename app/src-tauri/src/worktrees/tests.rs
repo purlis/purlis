@@ -263,8 +263,16 @@ fn a_removal_is_refused_in_the_windows_words_and_removes_nothing() {
     let added = worktree::add(&root, "alpha", "thing", "piece", None).unwrap();
     std::fs::write(added.path.join("wip.txt"), "unsaved\n").unwrap();
 
-    let through = remove_piece(&root, "alpha", "thing", "piece", false, &OpenChats::nobody)
-        .expect_err("a dirty piece is refused");
+    let through = remove_piece(
+        &root,
+        "alpha",
+        "thing",
+        "piece",
+        false,
+        &OpenChats::nobody,
+        None,
+    )
+    .expect_err("a dirty piece is refused");
 
     assert!(through.contains("uncommitted"), "{through}");
     assert!(
@@ -276,8 +284,16 @@ fn a_removal_is_refused_in_the_windows_words_and_removes_nothing() {
     in_the_windows_words(&through);
     assert!(added.path.is_dir(), "and nothing was removed");
     in_the_windows_words(
-        &remove_piece(&root, "alpha", "thing", "nope", false, &OpenChats::nobody)
-            .expect_err("no such piece"),
+        &remove_piece(
+            &root,
+            "alpha",
+            "thing",
+            "nope",
+            false,
+            &OpenChats::nobody,
+            None,
+        )
+        .expect_err("no such piece"),
     );
 }
 
@@ -358,16 +374,32 @@ fn a_task_s_branch_folder_is_merged_and_discarded_from_its_changes_and_not_here(
     in_the_windows_words(&merged);
     // A Remove not forced says why the folder is not finished (ADR 0110); a forced one is
     // left to the task's Changes tab, finished or not.
-    let removed =
-        remove_piece(&root, "alpha", "thing", "check", false, &OpenChats::nobody).unwrap_err();
+    let removed = remove_piece(
+        &root,
+        "alpha",
+        "thing",
+        "check",
+        false,
+        &OpenChats::nobody,
+        None,
+    )
+    .unwrap_err();
     assert!(
         removed.contains("not finished: its task has not ended"),
         "{removed}"
     );
     assert!(removed.contains("Changes tab"), "{removed}");
     in_the_windows_words(&removed);
-    let removed =
-        remove_piece(&root, "alpha", "thing", "check", true, &OpenChats::nobody).unwrap_err();
+    let removed = remove_piece(
+        &root,
+        "alpha",
+        "thing",
+        "check",
+        true,
+        &OpenChats::nobody,
+        None,
+    )
+    .unwrap_err();
     assert_eq!(
         removed,
         purlis_core::dispatchplace::left_to_its_task("check the queue", "check", false)
@@ -378,7 +410,16 @@ fn a_task_s_branch_folder_is_merged_and_discarded_from_its_changes_and_not_here(
 
     // A branch folder no record names is the explorer's, as before.
     worktree::add(&root, "alpha", "thing", "mine", None).unwrap();
-    remove_piece(&root, "alpha", "thing", "mine", false, &OpenChats::nobody).expect("not a task's");
+    remove_piece(
+        &root,
+        "alpha",
+        "thing",
+        "mine",
+        false,
+        &OpenChats::nobody,
+        None,
+    )
+    .expect("not a task's");
 }
 
 #[test]
@@ -393,9 +434,17 @@ fn the_explorer_reads_the_dispatch_store_as_purlis_worktree_remove_does() {
     let id = a_task_in(&root, "check");
     #[cfg(target_os = "macos")]
     assert!(
-        remove_piece(&root, "ALPHA", "Thing", "CHECK", true, &OpenChats::nobody)
-            .unwrap_err()
-            .contains("Changes tab"),
+        remove_piece(
+            &root,
+            "ALPHA",
+            "Thing",
+            "CHECK",
+            true,
+            &OpenChats::nobody,
+            None
+        )
+        .unwrap_err()
+        .contains("Changes tab"),
         "a case variant of a task's folder is the task's"
     );
 
@@ -409,8 +458,16 @@ fn the_explorer_reads_the_dispatch_store_as_purlis_worktree_remove_does() {
     assert!(merged.ends_with("Nothing was merged."), "{merged}");
     in_the_windows_words(&merged);
     for force in [false, true] {
-        let removed =
-            remove_piece(&root, "alpha", "thing", "check", force, &OpenChats::nobody).unwrap_err();
+        let removed = remove_piece(
+            &root,
+            "alpha",
+            "thing",
+            "check",
+            force,
+            &OpenChats::nobody,
+            None,
+        )
+        .unwrap_err();
         assert!(removed.contains(&id), "{removed}");
         assert!(removed.ends_with("Nothing was removed."), "{removed}");
         in_the_windows_words(&removed);
@@ -426,7 +483,15 @@ fn a_task_s_folder_that_is_already_gone_can_still_be_cleared_from_the_explorer()
     a_task_in(&root, "check");
     std::fs::remove_dir_all(&added.path).unwrap();
 
-    let removed = remove_piece(&root, "alpha", "thing", "check", false, &OpenChats::nobody);
+    let removed = remove_piece(
+        &root,
+        "alpha",
+        "thing",
+        "check",
+        false,
+        &OpenChats::nobody,
+        None,
+    );
 
     assert!(
         !removed
@@ -451,9 +516,17 @@ fn an_ended_task_s_folder_in_a_repo_purlis_runs_no_git_in_is_kept_naming_the_way
     let id = a_task_in(&root, "check");
     git(&clone, &["config", "filter.lfs.clean", "cat"]);
     assert!(
-        remove_piece(&root, "alpha", "thing", "check", false, &OpenChats::nobody)
-            .unwrap_err()
-            .contains("Changes tab"),
+        remove_piece(
+            &root,
+            "alpha",
+            "thing",
+            "check",
+            false,
+            &OpenChats::nobody,
+            None
+        )
+        .unwrap_err()
+        .contains("Changes tab"),
         "a running task's folder stays the task's"
     );
 
@@ -468,8 +541,16 @@ fn an_ended_task_s_folder_in_a_repo_purlis_runs_no_git_in_is_kept_naming_the_way
     )
     .unwrap();
 
-    let kept = remove_piece(&root, "alpha", "thing", "check", false, &OpenChats::nobody)
-        .expect_err("no git runs in a repo whose settings name a program");
+    let kept = remove_piece(
+        &root,
+        "alpha",
+        "thing",
+        "check",
+        false,
+        &OpenChats::nobody,
+        None,
+    )
+    .expect_err("no git runs in a repo whose settings name a program");
     assert!(kept.contains("filter.lfs.clean"), "{kept}");
     assert!(kept.contains("your own terminal"), "{kept}");
     assert!(kept.contains("Nothing was removed"), "{kept}");
@@ -895,8 +976,16 @@ fn forcing_is_a_second_decision_and_it_goes_through() {
     let added = worktree::add(&root, "alpha", "thing", "piece", None).unwrap();
     std::fs::write(added.path.join("wip.txt"), "unsaved\n").unwrap();
 
-    remove_piece(&root, "alpha", "thing", "piece", true, &OpenChats::nobody)
-        .expect("the operator said to discard it");
+    remove_piece(
+        &root,
+        "alpha",
+        "thing",
+        "piece",
+        true,
+        &OpenChats::nobody,
+        None,
+    )
+    .expect("the operator said to discard it");
 
     assert!(!added.path.exists());
 }

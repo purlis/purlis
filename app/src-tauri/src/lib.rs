@@ -252,6 +252,7 @@ mod reportdrafts;
 // Read by tests alone until an act of the Repos view is built (F2.1, #8152).
 #[cfg(test)]
 mod personcommands;
+mod reposacts;
 mod reposevents;
 mod reposmodel;
 mod restored;

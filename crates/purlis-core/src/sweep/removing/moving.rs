@@ -226,8 +226,7 @@ pub(super) fn through_the_trash(
         return Went::Failed(r.failure(StepKind::Moved, not_recorded(&why)));
     }
 
-    // From `moved` on, the removal only rolls forward.
-    say(Say::Done(format!("Removed {named}").into()));
+    // From `moved` on, the removal only rolls forward; it is said once its line is written.
     let finished = finish_checked(
         r.plane,
         r.asked,
@@ -242,6 +241,16 @@ pub(super) fn through_the_trash(
     piececlaim::let_go(r.plane, r.at, r.asked.asker.who, took, true, r.now);
     match finished {
         Ok(line) => {
+            say(Say::Done(
+                super::super::said::removed(
+                    &named,
+                    line.checkout_bytes,
+                    &line.branch_name,
+                    line.branch,
+                    line.id,
+                )
+                .into(),
+            ));
             super::say_kept_branch(r.asked, r.one, r.marked, say);
             // The folder is removed: a delete that waits is the next run's roll-forward's, and
             // counted there.
@@ -427,7 +436,7 @@ fn set_aside(
 }
 
 /// [`set_aside`], in `records`: what the deleting child sets aside with, which has no run.
-fn set_aside_in(
+pub(super) fn set_aside_in(
     records: &dyn super::super::Records,
     mark: &Mark,
     now: jiff::Timestamp,
@@ -679,10 +688,20 @@ fn roll_forward(
         }
     }
     let line = if has(StepKind::Removed) {
-        marked.removed_line(
+        let line = marked.removed_line(
             mark.id,
             super::last_branch(&steps).map_or(super::super::BranchFate::Kept, |o| o.fate()),
-        )
+        );
+        // `removed` is written: its Removed line is checked for, and written from the record
+        // where it is not there (design §3.5's `removed` row).
+        let written = match records.has_removed(mark) {
+            Ok(written) => written,
+            Err(why) => return Rolled::Stopped(read(StepKind::Removed)(why)),
+        };
+        if !written && let Err(why) = records.removed(&line) {
+            return Rolled::Stopped(read(StepKind::Removed)(why));
+        }
+        line
     } else {
         let mut wait = worktree::standing::patiently();
         match finish_checked(plane, asked, mark, marked, who, now, &mut wait, say) {

@@ -828,7 +828,6 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
     // shape's maker is not shared between threads.
     let all: Vec<(&str, [String; 3])> = shapes(MAX_NESTING)
         .into_iter()
-        .filter(|(shape, _)| *shape != COMMIT_HEREDOCS)
         .map(|(shape, line)| (shape, [4, 16, 64].map(|kb| line(kb * 1024))))
         .collect();
     let judge = |shape: &str, sizes: &[String; 3]| -> Vec<String> {
@@ -1010,12 +1009,6 @@ const MODES: [&str; 2] = ["default", "bypassPermissions"];
 /// command, cold, on 2026-12-04.
 const BACKQUOTED_HEREDOC: &str = "a heredoc with a backquoted substitution on every line";
 
-/// Read in the square of its length, cold, by `heredoc_layout`, which nearly every family
-/// reads: 1.55 s at 16 KB, 6.07 s at 32 KB and 87 s at 124 KB in a debug build on 2026-12-04.
-/// Every test here read it again on the same thread, where the guards keep what they read, and
-/// passed (#8925). Left out of the ratio tests until #8941 makes it linear.
-const COMMIT_HEREDOCS: &str = "commit-message heredocs, one after another";
-
 /// The hostile shapes at both depths, each with its command made by `line`, less those
 /// `left_out` names, and less a shape that nests nothing one past the cap, where it is the same
 /// command as at the cap and would only measure the same verdict again (#2619). `at` is the size
@@ -1046,7 +1039,7 @@ fn both_depths(at: usize, left_out: &[&str]) -> Vec<(usize, Shape)> {
 /// The smaller of the two sizes the whole verdict is compared at. Not less: at 8 KB and 12 KB
 /// one shape (commit-message heredocs that never close) still costs less than its length says,
 /// 7.3 times the time for four times the command from 12 KB, and from 16 KB every shape but the
-/// two left out doubles when the command does.
+/// one left out doubles when the command does.
 const SMALL: usize = 16 * 1024;
 
 /// How much larger the larger command is than [`SMALL`]: four times, so a reading in time
@@ -1056,7 +1049,7 @@ const GROWTH: usize = 4;
 /// How many times as long the whole verdict on [`GROWTH`] times the command may take: six,
 /// where a square that costs a fifth of the linear part at [`SMALL`] already reads over it
 /// (4a + 16b < 6(a + b) once b > a/5). Cold, on 2026-12-04, every shape that took 100 ms or
-/// more at 64 KB measured at most 4.3 times, but for the two left out. A miss is timed again
+/// more at 64 KB measured at most 4.3 times, but for the one left out. A miss is timed again
 /// before it counts. A ratio of two times on one machine a moment apart, on the CPU
 /// ([`Taken::cpu`]), so neither how fast the runner is nor how loaded moves it much.
 const LINEAR_ALLOWANCE: u32 = 6;
@@ -1088,7 +1081,8 @@ const FAR_TOO_SLOW: Duration = Duration::from_secs(60);
 /// the budget test below.
 ///
 /// Seen red on 2026-12-04 against a leak guard that read every character before each one, and
-/// against the commit-message heredocs [`COMMIT_HEREDOCS`] names.
+/// against commit-message heredocs one after another, read in the square of their length before
+/// #8941 and #8970.
 #[test]
 fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
     purlis_core::unsteered!();
@@ -1140,11 +1134,10 @@ fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
         wrong
     };
     // Each shape's two commands, made here: a shape's maker is not shared between threads.
-    let all: Vec<(usize, &str, String, String)> =
-        both_depths(large_bytes, &[BACKQUOTED_HEREDOC, COMMIT_HEREDOCS])
-            .into_iter()
-            .map(|(deep, (shape, line))| (deep, shape, line(small_bytes), line(large_bytes)))
-            .collect();
+    let all: Vec<(usize, &str, String, String)> = both_depths(large_bytes, &[BACKQUOTED_HEREDOC])
+        .into_iter()
+        .map(|(deep, (shape, line))| (deep, shape, line(small_bytes), line(large_bytes)))
+        .collect();
     let wrong: Vec<String> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..AT_ONCE)
             .map(|worker| {
@@ -1181,13 +1174,10 @@ const WHOLE_VERDICT: Duration = Duration::from_secs(1);
 ///
 /// - Nested arithmetic: 1.18 s and 1.02 s on `macos-latest` (#2681), 1.2 to 1.3 s on a loaded
 ///   developer's Mac on 2026-12-04, the same before #8793 as after #8870.
-/// - Commit-message heredocs, one after another: read in the square of its length, cold
-///   ([`COMMIT_HEREDOCS`]).
 /// - Groups piped into shells, one after another: 1.10 to 1.17 s in `default`, cold, in each of
 ///   three runs on a loaded developer's Mac on 2026-12-04, its growth linear (#8960).
-const KNOWN_OVER_BUDGET: [(&str, &str); 3] = [
+const KNOWN_OVER_BUDGET: [(&str, &str); 2] = [
     ("nested arithmetic", "#2681"),
-    (COMMIT_HEREDOCS, "#8941"),
     ("groups piped into shells, one after another", "#8960"),
 ];
 
@@ -1418,6 +1408,54 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         ("a move behind &&", "cd a && cat b && cd ..; "),
         ("a move that may fail behind &&", "chdir a && cd b; cat c; "),
         ("a move in a subshell", "(cd a && cat b); "),
+        // Moves in doubt where a place matters, read both ways (#8971).
+        (
+            "a move in doubt below a glob",
+            "cd x*; false && cd a; cat b; ",
+        ),
+        (
+            "a move that may fail below a glob",
+            "cd x*/a; cd b; cat c; ",
+        ),
+        (
+            "a move under a HOME the line sets",
+            "HOME=h; cd ~/a; cat b; ",
+        ),
+        (
+            "a move under a CDPATH the line sets",
+            "CDPATH=p; cd a; cat b; ",
+        ),
+        (
+            "a read through a place on the stack",
+            "pushd x*; cat ~1/b; ",
+        ),
+        // Compound bodies read straight through, and read again (#9000).
+        (
+            "a body that comes back",
+            "if true; then cd a; cat b; cd ..; fi; ",
+        ),
+        (
+            "a body that does not come back",
+            "for i in 1; do cd a; cat b; done; ",
+        ),
+        (
+            "a group that does not come back below a glob",
+            "{ cd x*; cat b; }; ",
+        ),
+        // A long stack of places that cannot be the state folder, each judged once (#9064).
+        ("a stack of globs, each swapped", "pushd ?; pushd; "),
+        ("a stack of globs, none moved to", "pushd -n ?; "),
+        (
+            "a stack of globs, popped now and then",
+            "pushd ?; pushd ?; popd; ",
+        ),
+        ("a stack of globs", "pushd ?; "),
+        ("a stack of globs of every name", "pushd *; "),
+        ("a stack of globs of a letter", "pushd a*; "),
+        (
+            "a stack of the state folder's letters",
+            "pushd dev.purlis.app; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));

@@ -425,6 +425,55 @@ pub struct Recovered {
     pub set_aside: Vec<String>,
 }
 
+/// **What recovery is run with** (A4.2, R-147, R-148, design §3.5 *Recovery*): the records, the
+/// trash path the marks that went through the trash are rolled forward on (none on an OS whose
+/// removals do not go through the trash, [`removes_through_the_trash`]), the limits, git's
+/// isolation, and R2.1's `restore::recover` of a mark whose restore record may be open (J-11):
+/// the sweeper's thread passes one over its [`restore::Restoring`], a test a spy.
+pub struct Recovering<'a> {
+    pub records: &'a dyn Records,
+    pub trash: Option<&'a TrashPath<'a>>,
+    pub limits: &'a Limits,
+    pub isolation: &'a git::Isolated,
+    pub restore: &'a (dyn Fn(&str, ulid::Ulid) + Sync),
+    /// **Whether it rolls forward the marks whose row is a roll-forward's**: false where a run
+    /// that settles them comes right after it (a prune, the sweeper's run), so a failed
+    /// roll-forward is tried, and counted, once a run (R-119).
+    pub rolls_forward: bool,
+}
+
+/// **Recovery** (A4.2, R-147, R-148, R-149, R-629, design §3.5's table): every mark of
+/// `workspaces` whose lock it can take, settled row for row as its last line that is not
+/// `forward_failed` and where its folder is say. A mark whose lock another holds (a run, the
+/// deleting child, another build's app) is left as it is. What it settled and set aside is
+/// counted by mark.
+pub fn recover(
+    plane: &std::path::Path,
+    workspaces: &[String],
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+) -> Recovered {
+    #[cfg(unix)]
+    {
+        removing::recovering::recover(plane, workspaces, with, now)
+    }
+    #[cfg(not(unix))]
+    {
+        // Off unix no removal goes through the trash (R-622): its marks are the guarded
+        // removal's, which a run's own roll-forward settles.
+        let _ = (plane, workspaces, with, now);
+        Recovered::default()
+    }
+}
+
+pub use here::{removes_through_the_trash, removes_through_the_trash_on};
+
+/// **Where the core hands a removed entry on** (D28.34): the mark's id, after the core has let go
+/// of its lock. [`queue::Queue`] is one, and so is the app's [`here::Deleting`].
+pub trait Later: Sync {
+    fn later(&self, mark: ulid::Ulid);
+}
+
 /// What `clear` cleared of build outputs (phase 4's D4).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleared {}
@@ -1404,6 +1453,12 @@ pub trait Records: Sync {
     fn removed(&self, line: &RemovedLine) -> io::Result<()>;
     /// The marks of `ws` still open; `Err` where the intent record cannot be read.
     fn open_marks(&self, ws: &str) -> io::Result<Vec<Mark>>;
+    /// **Every mark of `ws` whose record reads, ended or not** (A4.2, R-148): what recovery
+    /// reads each row from, a `released` mark whose entry is in the trash among them. A store
+    /// that keeps no ended marks answers its open ones.
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        self.open_marks(ws)
+    }
     /// The mark's lock, where it can be taken; `None` where another holds it, and `Err` where
     /// it cannot be tried.
     fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>>;
@@ -1662,6 +1717,44 @@ pub mod said {
     pub const DISK_FULL: &str =
         "The disk is too full for purlis to record a removal. Free about 1 MB, then try again.";
 
+    /// **The terminal's line for a removal it recorded** (R-157, design §3.6 *The person's
+    /// terminal prune*): `named` as prune names the folder, `bytes` its checkout's size (none
+    /// said where it is 0), its branch, what became of it, and the mark that kept its tip. Repos
+    /// is named only once [`super::view_is_mounted`] (D24.4).
+    pub fn removed(
+        named: &str,
+        bytes: u64,
+        branch: &str,
+        fate: super::BranchFate,
+        mark: ulid::Ulid,
+    ) -> String {
+        let sized = if bytes == 0 {
+            String::new()
+        } else {
+            format!(" · {}", crate::browserfiles::bytes_said(bytes))
+        };
+        // Until the Repos view is mounted (X1), nothing points at it (D24.4).
+        let mounted = super::view_is_mounted();
+        let back = match fate {
+            _ if branch.is_empty() && !mounted => return format!("Removed {named}{sized}."),
+            _ if branch.is_empty() => "You can restore it from Repos for 30 days.".to_owned(),
+            super::BranchFate::Kept if !mounted => {
+                format!("Cut it again with `purlis worktree add` on `{branch}`.")
+            }
+            super::BranchFate::Kept => format!(
+                "You can restore it from Repos for 30 days, or cut it again with `purlis \
+                 worktree add` on `{branch}`."
+            ),
+            // Gone before step 13 or deleted by it: its tip is kept by the hidden ref alone.
+            super::BranchFate::Deleted | super::BranchFate::Gone => format!(
+                "Its branch was deleted. To bring its commits back: `git branch {branch} \
+                 {}`.",
+                crate::worktree::standing::hidden_ref(mark)
+            ),
+        };
+        format!("Removed {named}{sized}. {back}")
+    }
+
     /// [`super::Removal::OtherDisk`] (R-138, design §3.5 *Where* 3): a folder on neither trash
     /// place's disk, which the sweep leaves for the person.
     pub const OTHER_DISK: &str = "It is on another disk, so purlis does not remove it by itself.";
@@ -1669,6 +1762,26 @@ pub mod said {
     /// What a mark ends `released` with where its folder changed while it was in the trash, and
     /// was put back (R-116, step 11).
     pub const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
+
+    /// What a mark ends `released` with where a chat started in its folder after it was marked
+    /// (R-114's step 6, R-157).
+    pub const CHAT_MEANWHILE: &str = "a chat started in it meanwhile";
+
+    /// **What the person's prune says of a folder it kept** (R-157): design §3.6's own line,
+    /// "Kept {x}: …." with no size, where the removal began and stopped for one of its two
+    /// reasons; any other reason as prune has always said it, `sized` after the name.
+    pub fn kept(named: &str, sized: &str, kept: &super::Kept) -> String {
+        use super::{Kept, NotFinished};
+        match kept {
+            Kept::Held(why) | Kept::HeldBy { why, .. } if why == CHAT_MEANWHILE => {
+                format!("Kept {named}: {why}.")
+            }
+            Kept::Not(NotFinished::Unread(why)) if why == CHANGED_WHILE_REMOVING => {
+                format!("Kept {named}: {why}.")
+            }
+            _ => format!("Kept {named}{sized}: {}", kept.why()),
+        }
+    }
 
     /// **The set-aside sentence** (design §7.1, spec.md's rows; B-2): an entry purlis stopped
     /// working on, `why`, standing at `path`. F2.1 later gives the same strings as the set-aside
@@ -2070,6 +2183,14 @@ pub struct Limits {
     pub merge_fetch_retry: Duration,
     /// The longest wait between those fetches.
     pub merge_fetch_retry_cap: Duration,
+    /// **The first wait before GitHub's mergeability read is made again for requests it left
+    /// unsettled** (#8855): one listed in Conflict, or that GitHub has not worked out. Each
+    /// read that leaves one unsettled doubles it, up to [`Limits::mergeability_retry_cap`], and
+    /// one that settles them all clears it. A changed closed list reads at once whatever the
+    /// wait, and a request the read did not list is not unsettled.
+    pub mergeability_retry: Duration,
+    /// The longest wait between those reads.
+    pub mergeability_retry_cap: Duration,
     /// How often free space is read (design §5.4).
     pub free_space_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
@@ -2170,6 +2291,8 @@ impl Default for Limits {
             prompt_floor: MINUTE,
             merge_fetch_retry: MINUTE,
             merge_fetch_retry_cap: HOUR,
+            mergeability_retry: MINUTE,
+            mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
@@ -2207,6 +2330,7 @@ pub const TRASH: &str = "trash";
 pub mod child;
 #[cfg(unix)]
 pub mod deleter;
+pub mod here;
 #[cfg(unix)]
 pub mod intent;
 pub mod kept;

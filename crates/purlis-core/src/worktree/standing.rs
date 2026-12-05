@@ -316,6 +316,13 @@ pub fn drop_if_merged(plane: &Path, ws: &str, repo: &str, branch: &str) -> bool 
 /// write it.
 pub const REMOVED: &str = "refs/purlis/removed/";
 
+/// **The hidden ref of the removal whose mark is `id`** (R-158): [`REMOVED`]`<id>`, derived
+/// from the mark's id alone, on every platform, for the words that name it as well as for
+/// Restore and expiry ([`crate::sweep::removed`]).
+pub fn hidden_ref(id: ulid::Ulid) -> String {
+    format!("{REMOVED}{id}")
+}
+
 /// What [`drop_carried`] did with a branch (design §3.4 step 13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dropped {
