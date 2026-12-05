@@ -332,11 +332,11 @@ fn a_packed_refs_whose_last_line_has_no_newline_names_no_branch() {
     assert_eq!(tip_of(&clone, "plain"), None, "a line before it");
 }
 
-/// **A `packed-refs` holding a line git cannot read names no branch**: git refuses the whole
-/// file over one line that is neither its header, a ref nor a peeled line (#9071, the #9109
-/// review).
+/// **A `packed-refs` holding a line that is not a header, a ref or a peeled line names no
+/// branch**: such a file is refused whole. Git refuses only the lines it reaches, so this is
+/// stricter than git, never looser (#9071, the #9109 reviews).
 #[test]
-fn a_packed_refs_holding_a_line_git_cannot_read_names_no_branch() {
+fn a_packed_refs_holding_a_line_that_is_not_a_ref_names_no_branch() {
     let dir = tempfile::tempdir().unwrap();
     let (clone, write) = a_clone(dir.path());
     let header = "# pack-refs with: peeled fully-peeled sorted\n";

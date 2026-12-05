@@ -363,8 +363,10 @@ pub fn tip_of(clone: &Path, branch: &str) -> Option<String> {
 /// - a loose ref with whitespace before its id;
 /// - a commit id whose length is not the repository's object format's (`extensions.objectFormat`:
 ///   SHA-1 where it is not set), or a `config` that is declined or does not parse;
-/// - a `packed-refs` git refuses whole: its last line has no `\n`, or one line is neither its
-///   header, a ref nor a peeled line (lines end at `\n` alone, so a `\r` is part of a name);
+/// - a `packed-refs` whose last line has no `\n`, which git refuses whole; or one with a line
+///   that is neither its header, a ref nor a peeled line, which this refuses whole, though git
+///   may still read a branch on a line it reaches first (lines end at `\n` alone, so a `\r` is
+///   part of a name);
 /// - a branch `packed-refs` names twice, or a ref that holds no whole commit id;
 /// - a clone whose `.git` is not a directory, and a reftable repository's refs, which only git
 ///   reads.
@@ -436,10 +438,11 @@ impl Refs {
         })
     }
 
-    /// **`packed-refs`, read as git reads it**: each branch it names and its commit, `None` for
-    /// one named twice. `None` for the whole file where it is declined, or where git refuses
-    /// it: a last line with no `\n`, or a line that is neither the header (first), a ref
-    /// (`<id> <name>`) nor a peeled line after a ref (`^<id>`).
+    /// **`packed-refs`, read as git reads it or not at all**: each branch it names and its
+    /// commit, `None` for one named twice. `None` for the whole file where it is declined, where
+    /// its last line has no `\n` (git refuses that file), or where a line is neither the header
+    /// (first), a ref (`<id> <name>`) nor a peeled line after a ref (`^<id>`): this refuses such
+    /// a file whole, stricter than git, which refuses only a line it reaches.
     fn read_packed(
         &self,
         digits: usize,

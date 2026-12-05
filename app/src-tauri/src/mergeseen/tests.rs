@@ -1013,12 +1013,40 @@ fn a_clean_request_whose_head_is_not_its_branch_s_tip_is_read_again_on_the_backo
 
 /// **Two clones of one repo on different tips keep the backoff** (#9071, the #9109 review):
 /// one GitHub repo cloned in two workspaces, its branch at the forge's head in one and ahead of
-/// it in the other. The forge's Clean at that head is about another commit for the second, so
-/// the repo is read again, but on `Limits::mergeability_retry`'s backoff, never every round.
+/// it in the other. The forge's Clean at that head is about another commit for the clone ahead,
+/// so the repo is read again, but on `Limits::mergeability_retry`'s backoff, never every round,
+/// whichever clone is ahead: the clones reach the round in their order, so both are tried.
 #[test]
 fn two_clones_of_one_repo_on_different_tips_keep_the_backoff() {
-    const AHEAD: &str = "2222222222222222222222222222222222222222";
+    for ahead in ["alpha", "beta"] {
+        assert_eq!(
+            reads_with_one_clone_ahead(ahead),
+            on_the_backoff(30),
+            "the {ahead} clone ahead: read again on the backoff, not every round"
+        );
+    }
+}
+
+/// The minutes, over `minutes` unchanged rounds a minute apart, at which a repo whose last
+/// read left one unsettled is read again: the ends of its backoff.
+fn on_the_backoff(minutes: u64) -> Vec<u64> {
     let limits = Limits::default();
+    let mut expected = Vec::new();
+    let (mut wait, mut at) = (limits.mergeability_retry, 0);
+    loop {
+        at += wait.as_secs() / 60;
+        if at > minutes {
+            return expected;
+        }
+        expected.push(at);
+        wait = (wait * 2).min(limits.mergeability_retry_cap);
+    }
+}
+
+/// Repo `api` cloned in `alpha` and `beta`, branch `lane` at the forge's head in one and ahead
+/// in `ahead`, read once Clean at that head: the minutes of 30 unchanged rounds that read it.
+fn reads_with_one_clone_ahead(ahead: &str) -> Vec<u64> {
+    const AHEAD: &str = "2222222222222222222222222222222222222222";
     let bench = Bench::over(&["lane"], true);
     let mut beta = listing(&["lane"]);
     for listed in &mut beta.folders {
@@ -1027,12 +1055,14 @@ fn two_clones_of_one_repo_on_different_tips_keep_the_backoff() {
     }
     bench.watches.listed(Path::new(PLANE), "beta", &beta);
     bench.keep_open(&[("lane", 7)]);
-    bench.merging.tip_in("alpha", "lane", TIP);
-    bench.merging.tip_in("beta", "lane", AHEAD);
+    for ws in ["alpha", "beta"] {
+        bench
+            .merging
+            .tip_in(ws, "lane", if ws == ahead { AHEAD } else { TIP });
+    }
     bench.merging.says_at(&[(7, Mergeable::Clean, TIP)]);
     bench.hear(Vec::new());
     assert_eq!(bench.reads().len(), 1);
-
     let mut read_at = Vec::new();
     for minute in 1..=30 {
         let before = bench.reads().len();
@@ -1041,18 +1071,5 @@ fn two_clones_of_one_repo_on_different_tips_keep_the_backoff() {
             read_at.push(minute);
         }
     }
-    let mut expected = Vec::new();
-    let (mut wait, mut at) = (limits.mergeability_retry, 0);
-    loop {
-        at += wait.as_secs() / 60;
-        if at > 30 {
-            break;
-        }
-        expected.push(at);
-        wait = (wait * 2).min(limits.mergeability_retry_cap);
-    }
-    assert_eq!(
-        read_at, expected,
-        "read again on the backoff, not every round"
-    );
+    read_at
 }
