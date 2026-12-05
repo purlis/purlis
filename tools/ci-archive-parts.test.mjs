@@ -114,7 +114,8 @@ test("the app's e2e suite is built once, with the feature, and its parts run eve
 test("the e2e check keeps its name and its gating, now read from the build and both parts", () => {
   const check = job("rust-app-e2e");
   assert.equal(check.name, "rust tests (app, e2e feature)");
-  assert.equal(check.if, "${{ !cancelled() && needs.changes.outputs.rust != 'false' }}");
+  // A push to main leaves it to the merge group's run of the same commit (#9069).
+  assert.equal(check.if, "${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}");
   assert.deepEqual(check.needs, ["changes", "rust-build-app-e2e", "rust-app-e2e-parts"]);
   assert.deepEqual(check.reads, ["rust-build-app-e2e", "rust-app-e2e-parts"]);
   assert.doesNotMatch(check.text, /cargo /, "the check builds and runs nothing of its own");
