@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796429697050,
+  "lastUpdate": 1796433659463,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69384,6 +69384,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9135735,
             "unit": "ms",
             "extra": "median of 5 runs: 101.301, 101.760, 101.914, 102.123, 102.462 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "407207aba7c39a98adc19ed91b17609481c3c363",
+          "message": "J4 seam test follow-ups: a fill's wait answers for its own fill, a bounded TLS accept, test-only fill bookkeeping, no forge-journeys gate (#9033) (#9054)\n\n* J4's stand-ins get tests at their own seams; ObjectCache::wait_filled waits on a marked fill (#8959)\n\n- token_check: a pasted token is checked over TLS at the forge's own address, never in the clear.\n- ChatGate: a run is served its project's confirmed clone only while enrolled.\n- context_of: its making and placing is context_in, tested on a held project; J4's gate context\n  is made by the same ProjectContext::new.\n- The Allow press's window proof: allowed() takes the scope; without it nothing is read or recorded.\n- ObjectCache::wait_filled(since, within) answers for a fill started after the mark, and the\n  outcome it reads is reset when a fill starts. wait_filled, fills and http::reply_of_for_a_test\n  are test-support only; reply_of is pub(crate).\n- The runner-git minimum from tools/forge-clients.toml is a J4 test (Linux), its parsing a test\n  everywhere.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M916KYMCXACW55WTWEHK3X01\nPurlis-Persona: steward\n\n* J4 seam test follow-ups: a fill's wait answers for the fill it waits on, the TLS test's accept is bounded, ended is test-only, the dead forge-journeys gate goes (#9033)\n\n- wait_filled reads a fill after the mark before the filled-and-idle short cut, and takes the short cut only while no fill after the mark has started: a failed top-up of a filled cache says so.\n- The fill-reset test looks while the second fill is held, so without the reset it fails every time.\n- The TLS test's accept gives up after 30 s instead of hanging.\n- The fill bookkeeping only a test's wait reads (ended, the count, the condvar) is cfg(any(test, feature = \"test-support\")).\n- tools/ci-scope.mjs loses its forge-journeys gate (no job has that name since #8993 closed unmerged).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91DPMTQS7GPVVEJQQG8YNSX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T00:42:30Z",
+          "tree_id": "47a9a41582f46f11c9651338f09e112ed9998842",
+          "url": "https://github.com/purlis/purlis/commit/407207aba7c39a98adc19ed91b17609481c3c363"
+        },
+        "date": 1796433650610,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5376000000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.531, 0.537, 0.538, 0.539, 0.559 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4009135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.162, 16.182, 16.401, 16.432, 16.439 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.185463,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.242, 101.641, 102.185, 102.241, 102.777 ms"
           }
         ]
       }
