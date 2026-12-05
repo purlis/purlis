@@ -394,6 +394,10 @@ fn watched_once(project: &dyn Project) -> bool {
             settled(project, *session, key, *landing);
             continue;
         }
+        if let Watched::Retired(one) = one {
+            retired(project, one);
+            continue;
+        }
         let Watched::Moved(one) = one else {
             continue;
         };
@@ -428,6 +432,23 @@ fn settled(project: &dyn Project, session: u32, key: &MergeKey, landing: Landing
         key.head.as_str()
     );
     project.record(session, Stop::AskAnswered(answered));
+}
+
+/// **Chat `one.session`'s pinned ask went because a push moved its head** (#9070): its Chat log
+/// says so, as an answer by the forge, and nothing is asked at the new head, which the chat did
+/// not review. The chat asks again pinned to it.
+fn retired(project: &dyn Project, one: &mergehold::HeadMoved) {
+    tracing::info!(
+        "purlis: chat {}'s held merge of #{} went: it was pinned to {}, and a push moved it to {}",
+        one.session,
+        one.was.number,
+        one.was.head.as_str(),
+        one.now.head.as_str()
+    );
+    project.record(
+        one.session,
+        Stop::AskAnswered(AskAnswered::retired_by_a_push()),
+    );
 }
 
 /// **"N commits since you looked"** (R-123, Q277): every waiting ask whose head is not the one
@@ -613,7 +634,10 @@ fn reread_shown(
     number: u32,
     head: &str,
 ) -> Result<MergeReread, String> {
-    let (now, facts, _) = reread(held, session, repo, number, head, Reread::AsksOnceMore)?;
+    let (now, facts, refreshed) = reread(held, session, repo, number, head, Reread::AsksOnceMore)?;
+    if refreshed == Refreshed::Retired {
+        return Err(RETIRED.to_owned());
+    }
     let (look, pushed_here, act) = looked(held.merge_holds(), session, &now);
     Ok(MergeReread {
         head: now.head.as_str().to_owned(),
@@ -826,6 +850,10 @@ fn pressed_in(
     if refreshed == Refreshed::Moved {
         return Err(MOVED.to_owned());
     }
+    // A head moved past the chat's pin is no ask at all (#9070).
+    if refreshed == Refreshed::Retired {
+        return Err(RETIRED.to_owned());
+    }
     // The press is held to the ruleset state its own fresh read gives, whatever a raise did to
     // the ask meanwhile (Q269, R-150).
     if facts.ruleset.seen() != seen {
@@ -861,6 +889,11 @@ const SHOWN_OTHER: &str = "what you were shown of this merge changed since, so n
 /// What a press says where the re-read found the request at another head or base than its row's.
 const MOVED: &str = "the request moved to another head or base since you were asked, so nothing \
                      was merged. It is asked again where it is now.";
+
+/// What a press or a re-read says where a push moved the request past the head its chat pinned.
+const RETIRED: &str = "a push moved the request past the head the chat pinned, so nothing was \
+                       merged and the ask was put away. The chat asks again once it has reviewed \
+                       the new head.";
 
 /// **The person's press on chat `session`'s merge ask, Merge or not** (R-229), in its Chat log:
 /// by the window, the one client that presses.

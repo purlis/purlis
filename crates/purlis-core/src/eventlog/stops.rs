@@ -343,6 +343,10 @@ pub enum Answer {
     /// Nobody answered: the forge said its request was closed without merging, so nothing was
     /// left to merge and the ask went (#8659). By [`AnsweredBy::Forge`] alone.
     AlreadyClosed,
+    /// Nobody answered: the forge said a push moved its request past the head the chat pinned,
+    /// so the ask went and the chat asks again pinned to the new head (#9070). By
+    /// [`AnsweredBy::Forge`] alone.
+    HeadMoved,
 }
 
 /// **Who answered an ask** (R-229): the person, named by the human scope the answer came
@@ -356,7 +360,8 @@ pub enum AnsweredBy {
     /// The person, from a shell (`purlis inbox`).
     Inbox,
     /// No person: what the forge said of a merge ask's request settled it (#9038), as
-    /// [`Answer::AlreadyQueued`], [`Answer::AlreadyMerged`] or [`Answer::AlreadyClosed`].
+    /// [`Answer::AlreadyQueued`], [`Answer::AlreadyMerged`], [`Answer::AlreadyClosed`] or
+    /// [`Answer::HeadMoved`].
     Forge,
 }
 
@@ -421,6 +426,16 @@ impl AskAnswered {
             answer,
             by: AnsweredBy::Forge,
         })
+    }
+
+    /// **A pinned merge ask the forge retired** (#9070): a push moved its request past the head
+    /// the chat pinned, so nobody is asked to land a head the chat did not review.
+    pub fn retired_by_a_push() -> Self {
+        Self {
+            ask: AskGroup::Hold,
+            answer: Answer::HeadMoved,
+            by: AnsweredBy::Forge,
+        }
     }
 }
 

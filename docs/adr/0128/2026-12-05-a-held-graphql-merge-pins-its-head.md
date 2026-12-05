@@ -22,13 +22,23 @@ The person's ruling, 2026-12-05: **require the pin.**
   `expectedHeadOid` (GitLab: `sha`), a whole commit id, at the top level of the mutation's one
   `input`, read by the rule the merge routes already carry a merge by (`graphql::merges_unpinned`,
   `graphql::merge_pin`). One without it is refused, nobody is asked, and the chat is told how to
-  add the pin (`graphql::unpinned_said`, which names `gh pr merge --match-head-commit`). This holds
-  in every `guards.merge` mode: under `log` and `off` an unpinned merge already falls back to the
-  hold.
-- **The pin goes to the Ask** (`mergehold::Request::pin`). The app raises the Ask only while the
-  forge says the request is at that head (`mergehold::asked`); where it is at another, a push
-  landed after the chat named its pin, nobody is asked, and the chat is told both heads. So the
-  head the person is shown, and the commit their Merge press lands, is the one the chat named.
+  add the pin (`graphql::unpinned_said`), told per act: `gh pr merge --match-head-commit <sha>`
+  for a merge, and for an enqueue `gh api graphql` with `enqueuePullRequest`, its `pullRequestId`
+  and `expectedHeadOid`, since on a merge-queue repo `gh pr merge` sends
+  `enablePullRequestAutoMerge`, which is refused (#8766, #8678). This holds in every
+  `guards.merge` mode: under `log` and `off` an unpinned merge already falls back to the hold.
+- **The pin goes to the Ask, and stays on it** (`mergehold::Request::pin`, `mergehold::Waits::pin`).
+  The app raises the Ask only while the forge says the request is at that head
+  (`mergehold::asked`); where it is at another, a push landed after the chat named its pin,
+  nobody is asked, and the chat is told both heads and to ask again pinned to the new one.
+- **A pinned Ask whose head moves is retired, not raised again at the new head**
+  (`Holds::refresh`, `Refreshed::Retired`, `Watched::Retired`). An unpinned Ask moves to the new
+  head as before (Q242), but the chat reviewed the pinned head and not the new one, so a press,
+  a re-read or the watch that finds a pinned Ask's head moved puts it away. The Chat log says
+  `head_moved`, answered by the forge. The chat is told when it is held that a push puts the
+  Ask away and that it then asks again pinned to the new head (`mergehold::handed_said`). So
+  the head the person is shown, and the commit their Merge press lands, is the one the chat
+  named.
 
 ## What stays as it was
 

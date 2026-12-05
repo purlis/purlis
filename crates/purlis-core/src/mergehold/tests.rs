@@ -802,3 +802,71 @@ fn a_pinned_request_is_asked_only_at_the_head_the_chat_pinned() {
     assert_eq!(key.head.as_str(), PINNED);
     assert_eq!(holds.every()[0].key.head.as_str(), PINNED);
 }
+
+/// **A pinned ask whose head moves is retired, never raised again at the new head** (#9070): the
+/// chat reviewed the head it pinned, so a push after the ask was raised leaves nothing for the
+/// person to press. A re-read and the watch each put it away and say so; an unpinned ask (a
+/// hook's merge command) is still asked again where the head moved (Q242).
+#[test]
+fn a_pinned_ask_whose_head_moves_is_retired_and_not_raised_at_the_new_head() {
+    const PINNED: &str = "0123456789abcdef0123456789abcdef01234567";
+    const PUSHED: &str = "89abcdef0123456789abcdef0123456789abcdef";
+    let facts = Facts {
+        title: "t".to_owned(),
+        author: "a".to_owned(),
+        checks: crate::forge::checks::Checks::unknown("not read"),
+        ruleset: Ruleset::None,
+        approved_by: None,
+        squash: false,
+        read_at: 40,
+    };
+    let at = |head: &str| MergeKey {
+        repo: Repo::try_from("o/r").unwrap(),
+        number: 12,
+        head: HeadSha::try_from(head).unwrap(),
+        base: Base::try_from("main").unwrap(),
+    };
+    let request = |pin: Option<&str>| Request {
+        repo: Some(Repo::try_from("o/r").unwrap()),
+        number: 12,
+        act: LandAs::Enqueue,
+        pin: pin.map(|pin| HeadSha::try_from(pin).unwrap()),
+    };
+    let still = |_: &Request| Ok((at(PINNED), facts.clone()));
+
+    // A re-read, as a press or Merge once makes.
+    let holds = Holds::default();
+    asked(&holds, 4, &request(Some(PINNED)), &still, 40).expect("asked");
+    assert_eq!(
+        holds.every()[0].pin,
+        Some(HeadSha::try_from(PINNED).unwrap())
+    );
+    assert_eq!(
+        holds.refresh(4, &at(PINNED), at(PUSHED), facts.clone(), Reread::Presses),
+        Ok(Refreshed::Retired)
+    );
+    assert!(holds.every().is_empty(), "nobody is asked at the new head");
+
+    // The watch.
+    let holds = Holds::default();
+    asked(&holds, 4, &request(Some(PINNED)), &still, 40).expect("asked");
+    let watched = holds.watch(&|_| None, &|_| Some((at(PUSHED), facts.clone())));
+    assert_eq!(
+        watched,
+        [Watched::Retired(HeadMoved {
+            session: 4,
+            was: at(PINNED),
+            now: at(PUSHED),
+        })]
+    );
+    assert!(holds.every().is_empty(), "nobody is asked at the new head");
+
+    // An unpinned ask is asked again where the head moved, as before.
+    let holds = Holds::default();
+    asked(&holds, 4, &request(None), &still, 40).expect("asked");
+    assert_eq!(
+        holds.refresh(4, &at(PINNED), at(PUSHED), facts.clone(), Reread::Watches),
+        Ok(Refreshed::Moved)
+    );
+    assert_eq!(holds.every()[0].key.head.as_str(), PUSHED);
+}

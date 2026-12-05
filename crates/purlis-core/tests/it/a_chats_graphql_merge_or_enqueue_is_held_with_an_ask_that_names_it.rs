@@ -241,11 +241,17 @@ fn a_gitlab_accept_that_names_no_whole_sha_is_refused_with_how_to_pin_it() {
 
 /// **A held merge or enqueue that names no head is refused with how to pin it** (#9070): the
 /// person's press would merge whatever the head is when the ask is read, which may be a head the
-/// chat never reviewed. Nobody is asked, and the chat is told to name `expectedHeadOid`.
+/// chat never reviewed. Nobody is asked, and the chat is told to name `expectedHeadOid` the way
+/// that holds for its act: `gh pr merge --match-head-commit` for a merge, and for an enqueue the
+/// `gh api graphql` request, since `gh pr merge` sends auto-merge where the base lands through a
+/// queue, which is refused (#8766, #8678).
 #[test]
 fn an_unpinned_merge_or_enqueue_is_refused_with_how_to_pin_it_and_nobody_is_asked() {
     purlis_core::unsteered!();
-    for field in ["mergePullRequest", "enqueuePullRequest"] {
+    for (field, way, not) in [
+        ("mergePullRequest", "--match-head-commit", "gh api graphql"),
+        ("enqueuePullRequest", "gh api graphql", "gh pr merge"),
+    ] {
         let (s, asked) = scene();
         let out = mutate(&s, field, "PR_kwDO_1");
         let Outcome::Held(held) = &out else {
@@ -257,11 +263,8 @@ fn an_unpinned_merge_or_enqueue_is_refused_with_how_to_pin_it_and_nobody_is_aske
             "{field}: {}",
             held.said
         );
-        assert!(
-            held.said.contains("--match-head-commit"),
-            "{field}: {}",
-            held.said
-        );
+        assert!(held.said.contains(way), "{field}: {}", held.said);
+        assert!(!held.said.contains(not), "{field}: {}", held.said);
         assert!(
             held.said.contains("Nobody was asked"),
             "{field}: {}",
@@ -274,20 +277,21 @@ fn an_unpinned_merge_or_enqueue_is_refused_with_how_to_pin_it_and_nobody_is_aske
     }
 }
 
-/// A pin that is not a whole commit id (a branch's name, a prefix), or one below the input's top
-/// level, is no pin, as the merge routes read one (#8766): refused the same.
+/// A pin that is not a whole commit id (a branch's name, a prefix, `null`), or one below the
+/// input's top level, is no pin, as the merge routes read one (#8766): refused the same.
 #[test]
 fn a_merge_pinned_to_less_than_a_whole_commit_id_is_refused_with_how_to_pin_it() {
     purlis_core::unsteered!();
-    for input in [
-        "pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"main\"".to_owned(),
-        "pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"6dcb09b\"".to_owned(),
-        "pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"HEAD\"".to_owned(),
-        format!("pullRequestId:\"PR_kwDO_1\", head:{{expectedHeadOid:\"{HEAD}\"}}"),
+    for arguments in [
+        "input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"main\"}".to_owned(),
+        "input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"6dcb09b\"}".to_owned(),
+        "input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"HEAD\"}".to_owned(),
+        "input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:null}".to_owned(),
+        format!("input:{{pullRequestId:\"PR_kwDO_1\", head:{{expectedHeadOid:\"{HEAD}\"}}}}"),
     ] {
-        let pin = &input;
+        let pin = &arguments;
         let (s, asked) = scene();
-        let q = format!("mutation{{ mergePullRequest(input:{{{input}}}){{ clientMutationId }} }}");
+        let q = format!("mutation{{ mergePullRequest({arguments}){{ clientMutationId }} }}");
         let out = s.send(
             "POST",
             "api.github.com",
@@ -305,6 +309,39 @@ fn a_merge_pinned_to_less_than_a_whole_commit_id_is_refused_with_how_to_pin_it()
         assert!(
             asked.0.lock().unwrap().is_empty(),
             "{pin}: nobody was asked"
+        );
+    }
+}
+
+/// A pin named twice in the input, or a second `input` beside the first, is a document purlis
+/// does not read as one merge (#8766): refused before any pin is read, so nobody is asked and
+/// nothing reaches the forge.
+#[test]
+fn a_pin_named_twice_or_a_second_input_is_refused_and_asks_nobody() {
+    purlis_core::unsteered!();
+    for arguments in [
+        format!(
+            "input:{{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"{HEAD}\", expectedHeadOid:\"{HEAD}\"}}"
+        ),
+        format!(
+            "input:{{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"{HEAD}\"}}, input:{{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"{HEAD}\"}}"
+        ),
+    ] {
+        let (s, asked) = scene();
+        let q = format!("mutation{{ mergePullRequest({arguments}){{ clientMutationId }} }}");
+        let out = s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(&q, serde_json::json!({})),
+        );
+        assert!(
+            matches!(out, Outcome::Refused(_) | Outcome::Held(_)),
+            "{arguments}: {out:?}"
+        );
+        assert!(
+            asked.0.lock().unwrap().is_empty(),
+            "{arguments}: nobody was asked"
         );
     }
 }
@@ -391,7 +428,7 @@ fn a_pull_request_the_forge_does_not_number_is_refused_with_its_reason_and_asks_
 fn a_merge_whose_number_the_forge_did_not_answer_is_told_to_try_again_and_asks_nobody() {
     purlis_core::unsteered!();
     let (s, asked) = scene();
-    let out = mutate(&s, "mergePullRequest", "PR_unanswered");
+    let out = pinned(&s, "mergePullRequest", "PR_unanswered");
     let Outcome::Held(held) = &out else {
         panic!("not answered with a reason: {out:?}");
     };
@@ -693,7 +730,9 @@ fn a_chat_with_many_repos_on_the_host_has_the_number_read_once() {
             .map(|path| AllowedRepo::new(Kind::GitHub, "github.com", 443, path, "main").unwrap())
             .collect(),
     );
-    let q = "mutation{ mergePullRequest(input:{pullRequestId:\"PR_kwDO_1\"}){ clientMutationId } }";
+    let q = format!(
+        "mutation{{ mergePullRequest(input:{{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+    );
     let out = s.send_as(
         &c,
         "POST",
@@ -701,7 +740,7 @@ fn a_chat_with_many_repos_on_the_host_has_the_number_read_once() {
         443,
         "/graphql",
         Auth::Bearer(sentinel.expose()),
-        &graphql(q, serde_json::json!({})),
+        &graphql(&q, serde_json::json!({})),
     );
     assert!(matches!(out, Outcome::Held(_)), "not held: {out:?}");
     assert_eq!(*asked.0.lock().unwrap(), [seven()], "one ask");

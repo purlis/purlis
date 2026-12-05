@@ -60,12 +60,16 @@ through only pinned to its head**: the REST merge names its `sha` (a JSON string
 a JSON body, as `gh api -X PUT …/merge -f sha=<head>` sends it), GraphQL's `mergePullRequest` and
 `enqueuePullRequest` their `expectedHeadOid` (`gh pr merge --match-head-commit <sha>`), GitLab's
 merge its `sha`, each a whole commit id of 40 or 64 hex digits. The pin is read from the bytes the
-forge is sent. One that is not pinned is held in every mode, since the forge, or the queue, would
-merge whatever the head is when it reads it (#8712, #8716). **A held GraphQL merge or enqueue must
-be pinned too** (#9070): one with no `expectedHeadOid` (GitLab: `sha`) is refused, nobody is
-asked, and the chat is told how to add the pin. A pinned one is asked about only while the pull
-request is still at that head, so your Merge press lands the commit the chat named, never a push
-that came after it (ADR 0128, amended 2026-12-05). A GraphQL pin counts only as the
+forge is sent. One that is not pinned never goes through: in every mode it falls back to the hold,
+since the forge, or the queue, would merge whatever the head is when it reads it (#8712, #8716).
+**The hold asks you only about a pinned merge or enqueue** (#9070): a GraphQL one with no
+`expectedHeadOid` (GitLab: `sha`) is refused, nobody is asked, and the chat is told how to add
+the pin (`gh pr merge --match-head-commit <sha>` for a merge; for an enqueue, `gh api graphql`
+with `enqueuePullRequest`, its `pullRequestId` and `expectedHeadOid`). The Ask keeps the pin, and
+is raised only while the pull request is at that head. If a push moves the head after it is
+raised, the Ask is put away, not asked again at the new head, and the chat asks again pinned to
+the new head once it has reviewed it. So your Merge press lands the commit the chat named, never
+a push that came after it (ADR 0128, amended 2026-12-05). A GraphQL pin counts only as the
 mutation's one `input` argument naming it once at its top level: a repeated `input`, another
 argument beside it, or a pin nested deeper is no pin (#8766). **Auto-merge is held in every
 mode** (#8766): GitHub's `enablePullRequestAutoMerge`, GitLab's merge when the pipeline succeeds

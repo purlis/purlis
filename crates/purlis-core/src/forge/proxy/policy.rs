@@ -962,14 +962,14 @@ impl ChatPolicy {
         if let Some(said) = graphql::unheld_merge_said(kind, name) {
             return Some(Err(said));
         }
-        graphql::merge_act(kind, name)?;
+        let act = graphql::merge_act(kind, name)?;
         if let Some(said) = graphql::strategy_said(kind, body) {
             return Some(Err(said));
         }
         let Some(pin) = graphql::merge_pin(kind, body)
             .and_then(|pin| crate::mergehold::HeadSha::try_from(pin).ok())
         else {
-            return Some(Err(graphql::unpinned_said(kind)));
+            return Some(Err(graphql::unpinned_said(kind, act)));
         };
         let Ok(target) = graphql::merge_target(kind, &repos, body, objects) else {
             return Some(Err(

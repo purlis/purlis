@@ -338,16 +338,26 @@ pub(super) fn merge_pin(kind: Kind, body: &[u8]) -> Option<String> {
 }
 
 /// **What a chat is told when its held merge or enqueue names no head** (#9070): nobody is
-/// asked, and it is told how to pin it, as a held REST merge must name its `sha`.
-pub(super) fn unpinned_said(kind: Kind) -> &'static str {
-    match kind {
-        Kind::GitHub => {
-            "a held merge or enqueue must pin the head it lands, so the person's press lands the \
-             commit you reviewed and no later push. Send it again with `expectedHeadOid` set to \
-             the head commit's whole id in its input (`gh pr merge --match-head-commit <sha>` \
-             sends it)"
+/// asked, and it is told how to pin it, as a held REST merge must name its `sha`. The way is
+/// told per act: `gh pr merge --match-head-commit` sends a pinned `mergePullRequest`, but where
+/// the base lands through a merge queue it sends `enablePullRequestAutoMerge`, which is refused
+/// (#8766), so an enqueue is told the `gh api graphql` request that holds, in the words
+/// [`unheld_merge_said`] uses for it (#8678).
+pub(super) fn unpinned_said(kind: Kind, act: crate::mergehold::LandAs) -> &'static str {
+    use crate::mergehold::LandAs;
+    match (kind, act) {
+        (Kind::GitHub, LandAs::Merge) => {
+            "a held merge must pin the head it lands, so the person's press lands the commit you \
+             reviewed and no later push. Send it again with `expectedHeadOid` set to the head \
+             commit's whole id in its input: `gh pr merge --match-head-commit <sha>` sends it"
         }
-        Kind::GitLab => {
+        (Kind::GitHub, LandAs::Enqueue) => {
+            "a held enqueue must pin the head it lands, so the person's press queues the commit \
+             you reviewed and no later push. Send an enqueue pinned to the head instead, with \
+             `gh api graphql`: `enqueuePullRequest` with its `pullRequestId` and \
+             `expectedHeadOid` set to the head"
+        }
+        (Kind::GitLab, _) => {
             "a held merge must pin the head it lands, so the person's press lands the commit you \
              reviewed and no later push. Send it again with `sha` set to the head commit's whole \
              id in its input"
