@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796466266001,
+  "lastUpdate": 1796471840686,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69930,6 +69930,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3976035,
             "unit": "ms",
             "extra": "median of 5 runs: 99.921, 101.117, 101.398, 101.994, 103.316 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "caec8b74e5bc2d1015e4eee89183ccd7e8e52287",
+          "message": "Guard: the project-git and branch-git guards refuse a line they cannot read (#9083)\n\nA line the segment reader cannot lex was let through by both guards.\nWhere only the body lines read as commands for bash 3.2s hedge stop\nit lexing, the rest is read, and each of those lines on its own;\notherwise the line is refused where it may name git or holds a `$`,\nas the plane-root guard does (#9068). The reading an unsandboxed\nchat uses keeps its old reading of such a line beside the new one.\n\nNo recorded corpus row moved (fixtures/corpora/README.md).\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92RCK9VQY2DNT8WJGQR1JX5\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T11:13:53Z",
+          "tree_id": "b586231474389279c4854e13098ddedc207d588a",
+          "url": "https://github.com/purlis/purlis/commit/caec8b74e5bc2d1015e4eee89183ccd7e8e52287"
+        },
+        "date": 1796471831576,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7072555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.695, 0.696, 0.707, 0.739, 0.759 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3448735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.259, 16.329, 16.345, 16.346, 16.466 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.00245799999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.173, 101.788, 102.002, 102.326, 102.345 ms"
           }
         ]
       }
