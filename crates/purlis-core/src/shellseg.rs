@@ -1344,6 +1344,11 @@ pub struct JoinedSegment {
     pub enclosed: bool,
     /// How many `( … )` subshells it stands in: a move in one does not outlive it.
     pub subshells: usize,
+    /// How many `{ … }` groups are open around it, at any level (#9000): a group runs in the
+    /// shell that reads it, so a balanced one can be read straight through.
+    pub groups: usize,
+    /// It stands inside a substitution, whose moves never outlive it (#9000).
+    pub substituted: bool,
 }
 
 /// [`segment_tokens`] with each segment's [`JoinedSegment::before`] and
@@ -1675,7 +1680,8 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
     // subshells.
     let around = |stack: &[Open], braces: usize| {
         let subshells = stack.iter().filter(|o| matches!(o, Open::Subshell)).count();
-        (subshells < stack.len() || braces > 0, subshells)
+        let substituted = subshells < stack.len();
+        (substituted || braces > 0, subshells, braces, substituted)
     };
     let split_in_braces = |seg: &Seg| {
         seg.outward
@@ -1697,7 +1703,10 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
     let mut word_goes_on_at: Option<isize> = None;
     // How many `{ … }` groups are open, at any level.
     let mut braces = 0usize;
-    let mut close = |seg: Seg, before: &mut Option<String>, after: &str, (enclosed, subshells)| {
+    let mut close = |seg: Seg,
+                     before: &mut Option<String>,
+                     after: &str,
+                     (enclosed, subshells, groups, substituted)| {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
@@ -1706,6 +1715,8 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 after: Some(after.to_string()),
                 enclosed,
                 subshells,
+                groups,
+                substituted,
             },
             split_in_braces,
             own: seg.own,
@@ -1736,7 +1747,14 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 deepest = deepest.max(open_segs.len() - 1);
                 continue;
             }
-            if open_segs.last().is_some_and(|s| s.outward.is_empty()) {
+            // Command position: nothing yet, or only a keyword a command follows (`do (`,
+            // `then (`, #9000), where a subshell opens.
+            let at_command = |s: &Seg| {
+                s.outward
+                    .iter()
+                    .all(|t| t.bare && matches!(t.text.as_str(), "then" | "do" | "else" | "!"))
+            };
+            if open_segs.last().is_some_and(at_command) {
                 // command position: a subshell opens
                 stack.push(Open::Subshell);
                 if let Some(b) = befores.last_mut() {
@@ -1827,7 +1845,7 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
         }
         deepest = deepest.max(open_segs.len() - 1);
     }
-    let (enclosed, subshells) = around(&stack, braces);
+    let (enclosed, subshells, groups, substituted) = around(&stack, braces);
     for (k, (seg, before)) in open_segs.into_iter().zip(befores).enumerate() {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
@@ -1837,6 +1855,8 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 after: None,
                 enclosed: enclosed || k > 0,
                 subshells,
+                groups,
+                substituted: substituted || k > 0,
             },
             split_in_braces,
             own: seg.own,
@@ -2220,6 +2240,8 @@ pub fn segment_joined_parsed(cmd: &str) -> (Vec<JoinedSegment>, bool) {
                     after: None,
                     enclosed: true,
                     subshells: 0,
+                    groups: 0,
+                    substituted: true,
                 })
                 .collect();
             (joined, false)
