@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { medianTimes, secondsOfLog } from "./spec-times.mjs";
+import { medianTimes, pull, secondsOfLog } from "./spec-times.mjs";
 
 const at = (seconds) =>
   new Date(Date.UTC(2026, 11, 3, 18, 0, seconds))
@@ -66,4 +66,27 @@ test("each spec's time is the median of the runs it ran in, rounded, in name ord
   assert.deepEqual(medianTimes([{ "a.e2e.ts": 4 }, { "a.e2e.ts": 7 }]), {
     "a.e2e.ts": 6,
   });
+});
+
+// **A push to main runs no macOS scenario part since #9069**: the merge group's run of the same
+// commit ran them, so the times come from merge group runs. Most of those end `cancelled` once
+// their group merges (`stale-group`), after the parts, which the queue gates on, have passed.
+test("the times are read from merge group runs whose four macOS parts passed, not from pushes to main", () => {
+  const log = [line(0, 0, "RUNNING", "a.e2e.ts"), line(10, 0, "PASSED", "a.e2e.ts")].join("\n");
+  const asked = [];
+  const fake = (args) => {
+    asked.push(args);
+    if (args[0] === "run") {
+      const event = args[args.indexOf("-e") + 1];
+      return JSON.stringify(event === "merge_group" ? [{ databaseId: 7 }] : []);
+    }
+    const path = args.find((arg) => arg.startsWith("repos/")) ?? "";
+    if (path.endsWith("/runs/7/jobs?per_page=100"))
+      return [1, 2, 3, 4].map((k) => `${k}\tscenario tests (macos-latest, part ${k} of 4)`).join("\n");
+    if (path.includes("/actions/jobs/")) return log;
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  assert.deepEqual(pull({ repo: "o/r", runs: 1, gh: fake }), { measured: 1, times: { "a.e2e.ts": 10 } });
+  const list = asked.find((args) => args[0] === "run");
+  assert.ok(!list.includes("-b"), "a merge group's branch is the queue's, never main");
 });

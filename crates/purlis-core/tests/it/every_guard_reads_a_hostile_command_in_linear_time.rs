@@ -1408,6 +1408,54 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         ("a move behind &&", "cd a && cat b && cd ..; "),
         ("a move that may fail behind &&", "chdir a && cd b; cat c; "),
         ("a move in a subshell", "(cd a && cat b); "),
+        // Moves in doubt where a place matters, read both ways (#8971).
+        (
+            "a move in doubt below a glob",
+            "cd x*; false && cd a; cat b; ",
+        ),
+        (
+            "a move that may fail below a glob",
+            "cd x*/a; cd b; cat c; ",
+        ),
+        (
+            "a move under a HOME the line sets",
+            "HOME=h; cd ~/a; cat b; ",
+        ),
+        (
+            "a move under a CDPATH the line sets",
+            "CDPATH=p; cd a; cat b; ",
+        ),
+        (
+            "a read through a place on the stack",
+            "pushd x*; cat ~1/b; ",
+        ),
+        // Compound bodies read straight through, and read again (#9000).
+        (
+            "a body that comes back",
+            "if true; then cd a; cat b; cd ..; fi; ",
+        ),
+        (
+            "a body that does not come back",
+            "for i in 1; do cd a; cat b; done; ",
+        ),
+        (
+            "a group that does not come back below a glob",
+            "{ cd x*; cat b; }; ",
+        ),
+        // A long stack of places that cannot be the state folder, each judged once (#9064).
+        ("a stack of globs, each swapped", "pushd ?; pushd; "),
+        ("a stack of globs, none moved to", "pushd -n ?; "),
+        (
+            "a stack of globs, popped now and then",
+            "pushd ?; pushd ?; popd; ",
+        ),
+        ("a stack of globs", "pushd ?; "),
+        ("a stack of globs of every name", "pushd *; "),
+        ("a stack of globs of a letter", "pushd a*; "),
+        (
+            "a stack of the state folder's letters",
+            "pushd dev.purlis.app; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));

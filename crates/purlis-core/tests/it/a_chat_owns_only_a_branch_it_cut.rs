@@ -498,6 +498,73 @@ fn a_branch_deleted_and_made_again_by_someone_else_is_not_the_chats() {
     assert!(own(config.path(), "chat-listener").is_empty());
 }
 
+/// A merge deleted the chat's head branch on the forge, another chat made the name again through
+/// the route, and only then did this chat's route note the advertisement it had read while the
+/// name was gone (#7848). The `gone` it writes ends this chat's record, never the other chat's.
+#[test]
+fn a_branch_a_merge_deleted_ends_only_the_record_of_the_chat_that_owned_it() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let w = World::recording_to(config.path().to_owned());
+    push_through(&w, "mine", &"0".repeat(40), accepted("mine"));
+    assert_eq!(own(config.path(), "chat-listener"), ["mine"]);
+
+    // The merge deleted `mine`; another chat made it again through the route.
+    let theirs = CreatedBranch {
+        tip: "3".repeat(40),
+        ..made("mine")
+    };
+    createdbranches::record_via(
+        config.path(),
+        PROJECT,
+        OTHER,
+        &[theirs],
+        Some(createdbranches::Via::Route),
+    )
+    .unwrap();
+
+    // This chat's advertisement, read while the name was gone, is noted now.
+    w.proxy
+        .note_advertised(&w.chat, HOST, REPO, vec!["main".into()]);
+
+    assert!(own(config.path(), "chat-listener").is_empty());
+    assert_eq!(
+        own(config.path(), OTHER),
+        ["mine"],
+        "another chat's record of the name it made again stands"
+    );
+    let owner = createdbranches::owner_line(config.path(), HOST, REPO_ID, "mine")
+        .expect("the other chat still owns the branch");
+    assert_eq!(owner.chat, OTHER);
+    assert_eq!(owner.tip, "3".repeat(40));
+    assert_eq!(owner.via, Some(createdbranches::Via::Route));
+}
+
+/// A `gone` line written before it named its chat ends whoever's record is the last, as it did.
+#[test]
+fn a_gone_line_that_names_no_chat_still_ends_the_last_record() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    createdbranches::record(config.path(), PROJECT, OTHER, &[made("old")]).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(createdbranches::file_in(config.path()))
+        .unwrap();
+    std::io::Write::write_all(
+        &mut file,
+        format!(
+            "{{\"host\":\"{HOST}\",\"repo\":\"{REPO}\",\"repo_id\":{REPO_ID},\"branch\":\"old\",\"gone\":true}}\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert!(own(config.path(), OTHER).is_empty());
+    assert_eq!(
+        createdbranches::owner_line(config.path(), HOST, REPO_ID, "old"),
+        None
+    );
+}
+
 fn tip_of(config: &Path, chat: &str) -> Option<String> {
     createdbranches::tip_of(config, PROJECT, chat, HOST, REPO_ID, "mine")
 }

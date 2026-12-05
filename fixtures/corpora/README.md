@@ -488,6 +488,16 @@ Round 4 of #8742 (a place below a glob or an expansion is kept normalised, climb
 segments after the part the shell decides but never that part) moved no recorded row either:
 the mismatch list is the same on round 3 and on round 4.
 
+**And a line that runs `eval` leaves where the shell stands unknown (#8971 round 2).** A move
+no follower can read (`eval`, a shell option that changes where `cd` lands, a named directory, a
+`~` in braces, `$OLDPWD` through an operator, an assigned `PWD`) makes the arms refuse every
+relative read on the line. One key moved, `lr`, on four generated rows, 989, 1305, 1408 and
+1609. Each runs `… | while read l; do eval "$l"; done` over a heredoc, so the arms now refuse a
+read the line opens (`.charter/vaults/x.json` as a word cut at a substitution, or `out.md`). The
+frozen Python refused three of them with tier 1's sentence, which the arms' read refusal now
+replaces, and allowed row 1408 (`tee out.md` in a substitution). No other key moved, and no
+verdict loosened.
+
 **And the sandboxed chat's two git guards refuse a line they cannot split into commands, where it
 may name git.** The guard for git on the project's own repository and the guard for `git add`
 and `git commit` in a branch folder now take the plane-root guard's rule: a line that does not

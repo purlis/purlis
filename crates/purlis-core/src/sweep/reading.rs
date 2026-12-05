@@ -319,13 +319,8 @@ pub(crate) fn run_through(
         if let Some((keep_branches, _)) = &prune {
             for (folder, why) in &kept {
                 say(Say::Info(
-                    format!(
-                        "Kept {}{}: {}",
-                        plain(folder).named(),
-                        sized(asked.sizes, folder),
-                        why.why()
-                    )
-                    .into(),
+                    super::said::kept(&plain(folder).named(), &sized(asked.sizes, folder), why)
+                        .into(),
                 ));
             }
             // A run that records nothing keeps every branch, its gone-folder pass too

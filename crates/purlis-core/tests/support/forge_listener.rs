@@ -326,8 +326,13 @@ impl World {
         if let Some(config) = record_to {
             let forgets = config.clone();
             proxy = proxy.with_gone(Box::new(move |gone| {
-                purlis_core::forge::createdbranches::forget(&forgets, gone)
-                    .expect("the record ends");
+                purlis_core::forge::createdbranches::forget(
+                    &forgets,
+                    PROJECT_ID,
+                    "chat-listener",
+                    gone,
+                )
+                .expect("the record ends");
             }));
             let tips = config.clone();
             proxy = proxy.with_tips(std::sync::Arc::new(move |host, repo_id, branch| {

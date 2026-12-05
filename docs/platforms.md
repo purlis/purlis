@@ -40,6 +40,7 @@ What the table does not promise:
 - **A pull request runs only what its change touches.** `tools/ci-scope.mjs` reads which
   paths changed and says which builds and tests they need (#3505). A change to the docs alone
   builds no app and runs no Rust, web or scenario test, and each required check still reports
-  as passed, saying nothing it covers has changed. A push to `main` runs every scope.
+  as passed, saying nothing it covers has changed. A merge group runs every scope. A push to
+  `main` runs only what the merge group's run of the same commit did not (#9069).
 - **Windows** is not supported until the port lands. Until then the `windows` job reports what
   breaks, and its result blocks nothing ([ADR 0031](adr/0031-windows-gets-charters-guards-or-it-gets-no-charter.md)).

@@ -203,6 +203,11 @@ pub enum WorktreeCommand {
         /// Keep the removed folders' branches.
         #[arg(long)]
         keep_branches: bool,
+        /// Leave the removed folders for the purlis app to delete, and exit without waiting
+        /// for their deletion. Where purlis's data folder was moved (`$PURLIS_DATA_HOME`),
+        /// the app cannot find them, so they are deleted before it exits all the same.
+        #[arg(long)]
+        no_wait: bool,
         /// The workspace (default: the active one).
         #[arg(short = 'w', long = "workspace")]
         workspace: Option<String>,
@@ -566,6 +571,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
             repo,
             dry_run,
             keep_branches,
+            no_wait,
             workspace,
         } => {
             let ws = here.active_workspace(workspace.as_deref())?;
@@ -645,6 +651,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                     repo: repo.as_deref(),
                     dry_run,
                     keep_branches,
+                    no_wait,
                     forge: purlis_core::finished::Forge::asking(
                         &purlis_core::finished::merged::of_the_plane(
                             &root,

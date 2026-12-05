@@ -38,11 +38,13 @@ mod being_removed_refuses_a_chat_s_git;
 mod each_reader_gets_its_being_removed_sentence;
 mod every_claim_act_on_a_marked_folder_is_refused;
 mod every_removal_path_takes_the_mark_the_line_and_the_hidden_ref;
+mod production_removes_in_place_until_the_trash_is_on;
 mod steps_two_to_five_start_no_process_and_ask_no_host;
 mod ten_concurrent_removals_all_finish;
 mod the_claims_lock_is_held_over_no_process;
 mod the_explorer_s_remove_refuses_an_unfinished_folder_and_keeps_its_ignored_files;
 mod the_explorer_s_remove_takes_the_protocol_and_keeps_the_branch;
+mod the_terminal_says_a_recorded_removal_in_the_design_s_words;
 
 /// The person's Remove of a finished folder.
 pub fn you() -> Mode {
