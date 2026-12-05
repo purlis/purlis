@@ -6,7 +6,7 @@
 //! resend under `guards.merge=log`, a person on the forge). The watch reads, at the ask's own
 //! head, whether the forge has the request queued or merged, and where it has, the ask goes
 //! with the reason said, and the watch neither merges nor queues anything. A request at another
-//! head is asked again there, as before. The backends are purlis's own GitHub and GitLab
+//! head, or into another base (#9056), is asked again there, as before. The backends are purlis's own GitHub and GitLab
 //! clients over a recorded transport (`purlis_core::forge::recorded`), which answers only the
 //! calls recorded here, so any merge or enqueue would fail the read and stay unspent.
 
@@ -24,11 +24,15 @@ const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
 const MOVED: &str = "8c3d1a7e2f9b4c6d0e5a1b2c3d4e5f60718293a4";
 
 fn key(head: &str) -> MergeKey {
+    key_into(head, "main")
+}
+
+fn key_into(head: &str, base: &str) -> MergeKey {
     MergeKey {
         repo: "acme/api".try_into().unwrap(),
         number: 12,
         head: head.try_into().unwrap(),
-        base: "main".try_into().unwrap(),
+        base: base.try_into().unwrap(),
     }
 }
 
@@ -50,10 +54,25 @@ fn github_landing(pull: Value) -> Value {
 }
 
 fn gitlab_request(state: &str, sha: &str) -> Value {
+    gitlab_request_into(state, sha, "main")
+}
+
+fn gitlab_request_into(state: &str, sha: &str, base: &str) -> Value {
     rest(
         "projects/acme%2Fapi/merge_requests/12",
         0,
-        json!({"iid": 12, "state": state, "sha": sha, "target_branch": "main"}),
+        json!({"iid": 12, "state": state, "sha": sha, "target_branch": base}),
+        "",
+    )
+}
+
+/// GitLab's car on the merge train for request 12, naming request `iid` with `status`.
+fn gitlab_car(iid: u64, status: &str) -> Value {
+    rest(
+        "projects/acme%2Fapi/merge_trains/merge_requests/12",
+        0,
+        json!({"id": 7, "merge_request": {"iid": iid}, "status": status,
+               "target_branch": "main"}),
         "",
     )
 }
@@ -116,7 +135,8 @@ fn settled(landing: Landing) -> Vec<Watched> {
 #[test]
 fn a_request_enqueued_out_of_band_on_github_settles_its_ask_at_the_next_tick() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": false, "headRefOid": HEAD, "mergeQueueEntry": {"state": "QUEUED"}});
+    let pull = json!({"merged": false, "headRefOid": HEAD, "baseRefName": "main",
+                      "mergeQueueEntry": {"state": "QUEUED"}});
     let (found, holds, read, unspent) = watched(Kind::GitHub, vec![github_landing(pull)], None);
     assert_eq!(found, settled(Landing::Queued));
     assert!(holds.every().is_empty(), "the ask went");
@@ -132,7 +152,8 @@ fn a_request_enqueued_out_of_band_on_github_settles_its_ask_at_the_next_tick() {
 #[test]
 fn a_request_merged_out_of_band_on_github_settles_its_ask_at_the_next_tick() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": true, "headRefOid": HEAD, "mergeQueueEntry": null});
+    let pull = json!({"merged": true, "headRefOid": HEAD, "baseRefName": "main",
+                      "mergeQueueEntry": null});
     let (found, holds, read, unspent) = watched(Kind::GitHub, vec![github_landing(pull)], None);
     assert_eq!(found, settled(Landing::Merged));
     assert!(holds.every().is_empty());
@@ -158,16 +179,9 @@ fn a_merge_request_merged_out_of_band_on_gitlab_settles_its_ask() {
 #[test]
 fn a_merge_request_on_its_gitlab_merge_train_settles_its_ask_as_queued() {
     purlis_core::unsteered!();
-    let car = rest(
-        "projects/acme%2Fapi/merge_trains/merge_requests/12",
-        0,
-        json!({"id": 7, "merge_request": {"iid": 12}, "status": "fresh",
-               "target_branch": "main"}),
-        "",
-    );
     let (found, holds, _, unspent) = watched(
         Kind::GitLab,
-        vec![gitlab_request("opened", HEAD), car],
+        vec![gitlab_request("opened", HEAD), gitlab_car(12, "fresh")],
         None,
     );
     assert_eq!(found, settled(Landing::Queued));
@@ -198,7 +212,7 @@ fn an_open_merge_request_on_no_gitlab_train_keeps_its_ask() {
 #[test]
 fn a_request_queued_at_another_head_is_asked_again_there_as_before() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": false, "headRefOid": MOVED,
+    let pull = json!({"merged": false, "headRefOid": MOVED, "baseRefName": "main",
                       "mergeQueueEntry": {"state": "QUEUED"}});
     let (found, holds, read, unspent) = watched(
         Kind::GitHub,
@@ -230,4 +244,118 @@ fn a_landing_the_forge_does_not_answer_keeps_the_ask_as_today() {
     assert!(found.is_empty());
     assert_eq!(holds.every().len(), 1);
     assert!(read);
+}
+
+/// The ask still waits at `HEAD`, read as before, and nothing settled.
+fn kept(found: &[Watched], holds: &Holds, read: bool) {
+    assert!(found.is_empty(), "nothing to redraw: {found:?}");
+    let left: Vec<MergeKey> = holds.every().into_iter().map(|one| one.key).collect();
+    assert_eq!(left, [key(HEAD)], "the ask still waits");
+    assert!(read, "read as before");
+}
+
+#[test]
+fn a_merge_request_merged_at_another_head_on_gitlab_keeps_its_ask() {
+    purlis_core::unsteered!();
+    let (found, holds, read, unspent) = watched(
+        Kind::GitLab,
+        vec![gitlab_request("merged", MOVED)],
+        Some((key(HEAD), facts())),
+    );
+    kept(&found, &holds, read);
+    assert_eq!(unspent, Vec::<String>::new());
+}
+
+#[test]
+fn a_merge_request_closed_at_its_head_on_gitlab_keeps_its_ask_and_its_train_is_not_read() {
+    purlis_core::unsteered!();
+    let (found, holds, read, unspent) = watched(
+        Kind::GitLab,
+        vec![gitlab_request("closed", HEAD), gitlab_car(12, "fresh")],
+        Some((key(HEAD), facts())),
+    );
+    kept(&found, &holds, read);
+    assert_eq!(unspent.len(), 1, "the train is not read: {unspent:?}");
+    assert!(unspent[0].contains("merge_trains"), "{unspent:?}");
+}
+
+#[test]
+fn a_gitlab_car_naming_another_merge_request_keeps_the_ask() {
+    purlis_core::unsteered!();
+    let (found, holds, read, unspent) = watched(
+        Kind::GitLab,
+        vec![gitlab_request("opened", HEAD), gitlab_car(13, "fresh")],
+        Some((key(HEAD), facts())),
+    );
+    kept(&found, &holds, read);
+    assert_eq!(unspent, Vec::<String>::new());
+}
+
+#[test]
+fn a_gitlab_car_gitlab_says_merged_settles_its_ask_as_merged() {
+    purlis_core::unsteered!();
+    let (found, holds, read, unspent) = watched(
+        Kind::GitLab,
+        vec![gitlab_request("opened", HEAD), gitlab_car(12, "merged")],
+        None,
+    );
+    assert_eq!(found, settled(Landing::Merged));
+    assert!(holds.every().is_empty());
+    assert!(!read);
+    assert_eq!(unspent, Vec::<String>::new());
+}
+
+/// #9056: an ask is for its head into its base, and a press merges only while the request still
+/// merges into it (Q239). A request retargeted and queued into another base at the same head
+/// did not land as asked: the watch asks again at the new base, as for a moved head.
+#[test]
+fn a_request_queued_into_another_base_on_github_is_asked_again_there() {
+    purlis_core::unsteered!();
+    let pull = json!({"merged": false, "headRefOid": HEAD, "baseRefName": "release",
+                      "mergeQueueEntry": {"state": "QUEUED"}});
+    let moved = key_into(HEAD, "release");
+    let (found, holds, read, unspent) = watched(
+        Kind::GitHub,
+        vec![github_landing(pull)],
+        Some((moved.clone(), facts())),
+    );
+    assert!(read);
+    assert_eq!(
+        found,
+        [Watched::Moved(HeadMoved {
+            session: 4,
+            was: key(HEAD),
+            now: moved.clone(),
+        })]
+    );
+    let left: Vec<MergeKey> = holds.every().into_iter().map(|one| one.key).collect();
+    assert_eq!(left, [moved], "asked again into the new base, not settled");
+    assert_eq!(unspent, Vec::<String>::new());
+}
+
+#[test]
+fn a_merge_request_merged_into_another_target_on_gitlab_is_asked_again_there() {
+    purlis_core::unsteered!();
+    let moved = key_into(HEAD, "release");
+    let (found, holds, read, unspent) = watched(
+        Kind::GitLab,
+        vec![gitlab_request_into("merged", HEAD, "release")],
+        Some((moved.clone(), facts())),
+    );
+    assert!(read);
+    assert_eq!(
+        found,
+        [Watched::Moved(HeadMoved {
+            session: 4,
+            was: key(HEAD),
+            now: moved.clone(),
+        })]
+    );
+    let left: Vec<MergeKey> = holds.every().into_iter().map(|one| one.key).collect();
+    assert_eq!(
+        left,
+        [moved],
+        "asked again into the new target, not settled"
+    );
+    assert_eq!(unspent, Vec::<String>::new());
 }

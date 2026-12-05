@@ -1283,16 +1283,17 @@ impl Requests for GitLab {
         Ok(())
     }
 
-    /// The merge request's `state` and `sha`, then, for an open one at `head_sha`, its car on
-    /// the merge train (`doc/api/merge_trains.md`, "Get the status of a merge request on a merge
-    /// train", since 15.11). A 404 there is no car: a request on no train, or a GitLab without
-    /// trains. A car GitLab says merged (`merged`, `skip_merged`) is merged.
+    /// The merge request's `state`, `sha` and `target_branch`, then, for an open one at
+    /// `head_sha` into `base`, its car on the merge train (`doc/api/merge_trains.md`, "Get the
+    /// status of a merge request on a merge train", since 15.11). A 404 there is no car: a
+    /// request on no train, or a GitLab without trains. A car GitLab says merged (`merged`, `skip_merged`) is merged.
     fn landing_at(
         &self,
         caller: &Caller,
         path: &str,
         pr: &Pr,
         head_sha: &str,
+        base: &str,
     ) -> Result<Landing, ForgeError> {
         let api = format!("projects/{}/merge_requests/{}", quote(path), pr.number);
         let doing = format!(
@@ -1300,12 +1301,16 @@ impl Requests for GitLab {
             pr.number
         );
         let record = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
-        let (Some(state), Some(sha)) = (record["state"].as_str(), record["sha"].as_str()) else {
+        let (Some(state), Some(sha), Some(into)) = (
+            record["state"].as_str(),
+            record["sha"].as_str(),
+            record["target_branch"].as_str(),
+        ) else {
             return Err(ForgeError::new(format!(
-                "{doing}: GitLab named no state or head commit"
+                "{doing}: GitLab named no state, head commit or target branch"
             )));
         };
-        if sha != head_sha {
+        if sha != head_sha || into != base {
             return Ok(Landing::Open);
         }
         if state == "merged" {

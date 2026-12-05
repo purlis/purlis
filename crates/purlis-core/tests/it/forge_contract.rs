@@ -510,7 +510,8 @@ mod cases {
         spent(&over);
     }
 
-    /// #9038: the fixture's open request, at its head, is neither merged nor queued.
+    /// #9038: the fixture's open request, at its head and into its base, is neither merged nor
+    /// queued.
     pub fn landing_at(kind: &str, how: How) {
         let Some(over) = over(kind, "landing_at", how) else {
             return;
@@ -521,7 +522,8 @@ mod cases {
                 &over.caller,
                 &scene.path("api"),
                 &open(scene),
-                &scene.head_at.sha
+                &scene.head_at.sha,
+                &scene.head_at.base
             ),
             Ok(purlis_core::forge::pr::Landing::Open)
         );

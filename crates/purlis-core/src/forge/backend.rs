@@ -745,8 +745,10 @@ pub trait Requests {
     fn head(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<HeadAt, ForgeError>;
 
     /// **Whether `pr` of the repo at `path` landed, or waits in its queue to, at exactly
-    /// `head_sha`** (#9038): the merge-hold watch's read of a request queued or merged another
-    /// way. A request at another head is [`Landing::Open`]. It only reads: it never merges or
+    /// `head_sha` and into `base`** (#9038): the merge-hold watch's read of a request queued or
+    /// merged another way. A request at another head, or into another base, is
+    /// [`Landing::Open`] (#9056): the ask was for that head into that base, as a press merges
+    /// only while the request still merges into it (Q239). It only reads: it never merges or
     /// queues anything. A forge purlis does not read it on says so. Strict.
     fn landing_at(
         &self,
@@ -754,6 +756,7 @@ pub trait Requests {
         path: &str,
         pr: &Pr,
         _head_sha: &str,
+        _base: &str,
     ) -> Result<Landing, ForgeError> {
         Err(ForgeError::new(format!(
             "purlis does not read whether request {} of {path} landed on this forge",

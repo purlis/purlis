@@ -949,9 +949,10 @@ pub fn read(
     })
 }
 
-/// **Whether the forge has `key`'s request already queued or merged at `key`'s own head**
-/// (#9038), read with the window's login ([`crate::forge::backend::Requests::landing_at`]):
-/// what [`Holds::watch`] settles an ask by. A read that fails is `None`, never landed.
+/// **Whether the forge has `key`'s request already queued or merged at `key`'s own head and
+/// into `key`'s own base** (#9038, #9056), read with the window's login
+/// ([`crate::forge::backend::Requests::landing_at`]): what [`Holds::watch`] settles an ask by.
+/// A read that fails is `None`, never landed.
 pub fn landed(
     backend: &dyn crate::forge::backend::ForgeBackend,
     path: &str,
@@ -967,6 +968,7 @@ pub fn landed(
             path,
             &pr,
             key.head.as_str(),
+            key.base.as_str(),
         )
         .ok()
 }
