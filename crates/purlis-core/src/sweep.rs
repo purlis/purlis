@@ -2070,6 +2070,14 @@ pub struct Limits {
     pub merge_fetch_retry: Duration,
     /// The longest wait between those fetches.
     pub merge_fetch_retry_cap: Duration,
+    /// **The first wait before GitHub's mergeability read is made again for requests it left
+    /// unsettled** (#8855): one listed in Conflict, or that GitHub has not worked out. Each
+    /// read that leaves one unsettled doubles it, up to [`Limits::mergeability_retry_cap`], and
+    /// one that settles them all clears it. A changed closed list reads at once whatever the
+    /// wait, and a request the read did not list is not unsettled.
+    pub mergeability_retry: Duration,
+    /// The longest wait between those reads.
+    pub mergeability_retry_cap: Duration,
     /// How often free space is read (design §5.4).
     pub free_space_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
@@ -2170,6 +2178,8 @@ impl Default for Limits {
             prompt_floor: MINUTE,
             merge_fetch_retry: MINUTE,
             merge_fetch_retry_cap: HOUR,
+            mergeability_retry: MINUTE,
+            mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),

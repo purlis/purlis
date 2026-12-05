@@ -41,11 +41,17 @@ pub enum Request {
         head_ref: String,
     },
     /// It is open, and this is its number (R-269), with how it merges and its checks as the
-    /// answer said them (M2, R-287): `by_head` reads no checks, so they say nothing yet.
+    /// answer said them (M2, R-287): `by_head` reads no checks, so they say nothing, and the
+    /// folder's recorded CI stands for them (D28.35). On GitHub, whose list does not say how a
+    /// request merges, the merge watch's round reads it for every open request and keeps it
+    /// here ([`RequestCache::merging`], #8855).
     Open {
         number: u64,
         mergeable: crate::forge::pr::Mergeable,
         checks: crate::reposmodel::Checks,
+        /// The commit its head is at, as the forge last named it, a whole commit id: the
+        /// folder's recorded CI stands for its checks only where this is the folder's tip too.
+        head: Option<String>,
     },
     /// No request has the branch as its head.
     None,
@@ -87,6 +93,7 @@ impl Request {
             number,
             mergeable: crate::forge::pr::Mergeable::Unknown,
             checks: crate::reposmodel::Checks::None,
+            head: None,
         }
     }
 }
@@ -285,8 +292,7 @@ impl RequestCache {
         let mut held = self.held();
         let (answer, read_at) = held.answers.get(key)?;
         let negative = matches!(answer, Request::Open { .. } | Request::None);
-        let lasts = u64::try_from(NEGATIVE_LASTS.as_millis()).unwrap_or(u64::MAX);
-        if negative && now.saturating_sub(*read_at) >= lasts {
+        if negative && !holds(now, *read_at) {
             held.answers.remove(key);
             return None;
         }
@@ -297,6 +303,81 @@ impl RequestCache {
     fn answered(&self, ws: &str, repo: &str, branch: &str) -> Option<Request> {
         self.answer(&self.key_of(ws, repo, branch)?)
     }
+
+    /// **The open requests kept for clone `repo` of `ws`'s repo** (#8855): each one's number and
+    /// how it merges, as last said, for every [`Request::Open`] answer that still holds. None
+    /// where the clone is not bound.
+    pub fn opens(&self, ws: &str, repo: &str) -> Vec<(u64, crate::forge::pr::Mergeable)> {
+        let now = self.time.wall();
+        let held = self.held();
+        let Some(bound) = held.clones.get(&(ws.to_owned(), repo.to_owned())) else {
+            return Vec::new();
+        };
+        held.answers
+            .iter()
+            .filter(|(key, (_, read_at))| same_repo(key, bound) && holds(now, *read_at))
+            .filter_map(|(_, (answer, _))| match answer {
+                Request::Open {
+                    number, mergeable, ..
+                } => Some((*number, *mergeable)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// **How the open requests of clone `repo` of `ws`'s repo merge, as one read of the forge
+    /// said** (#8855, R-287): each [`Request::Open`] answer kept for the clone's repo takes the
+    /// word `said` gives its number, and the commit it names as its head, and one `said` names
+    /// nothing for is
+    /// [`Mergeable::Unknown`](crate::forge::pr::Mergeable::Unknown), never Clean: a read that
+    /// failed is an empty `said`. When each answer was read is left as it was, so a negative
+    /// answer still lasts [`NEGATIVE_LASTS`] from its `by_head`.
+    pub fn merging(
+        &self,
+        ws: &str,
+        repo: &str,
+        said: &std::collections::BTreeMap<u64, crate::forge::pr::Merging>,
+    ) {
+        let mut held = self.held();
+        let Some(bound) = held.clones.get(&(ws.to_owned(), repo.to_owned())).cloned() else {
+            return;
+        };
+        for (key, (answer, _)) in &mut held.answers {
+            if !same_repo(key, &bound) {
+                continue;
+            }
+            if let Request::Open {
+                number,
+                mergeable,
+                head,
+                ..
+            } = answer
+            {
+                match said.get(number) {
+                    Some(read) => {
+                        *mergeable = read.mergeable;
+                        *head = read.head.clone();
+                    }
+                    // Not listed: how it merges is not known, and its head is as it was.
+                    None => *mergeable = crate::forge::pr::Mergeable::Unknown,
+                }
+            }
+        }
+    }
+}
+
+/// Whether `key` is an answer of the repo a clone is bound to: its forge's kind and host, and
+/// its path there.
+fn same_repo(key: &CacheKey, bound: &(crate::forge::Kind, String, String)) -> bool {
+    let (kind, host, path) = bound;
+    key.kind == *kind && key.host == *host && key.path == *path
+}
+
+/// Whether a negative answer read at `read_at` still holds at `now`: [`NEGATIVE_LASTS`], as
+/// [`RequestCache::answer`] ages it.
+fn holds(now: u64, read_at: u64) -> bool {
+    let lasts = u64::try_from(NEGATIVE_LASTS.as_millis()).unwrap_or(u64::MAX);
+    now.saturating_sub(read_at) < lasts
 }
 
 impl std::fmt::Debug for Forges<'_> {
@@ -436,6 +517,7 @@ pub fn answered(
                 number: request.number,
                 mergeable: request.mergeable,
                 checks: crate::reposmodel::Checks::None,
+                head: crate::forge::pr::whole_commit(&request.head),
             },
         },
         Ok(None) => Request::None,

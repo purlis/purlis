@@ -1739,6 +1739,7 @@ fn one(repo: &repos::Repo, cache: Option<&cistate::Cache>) -> RepoState {
             change,
             sigil,
             seconds_ago,
+            ..
         } => {
             row.ci = state;
             row.change = u32::try_from(change.unwrap_or(0)).ok().filter(|n| *n > 0);

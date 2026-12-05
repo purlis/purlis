@@ -9316,7 +9316,10 @@ semantics below.
 
 ### `cache/glstate.json`
 - **Format:** JSON object keyed by absolute repo path → `{"branch": str, "ts": float,
-  "change": int|null, "ci": str|null, "sigil": str}`
+  "change": int|null, "ci": str|null, "sigil": str, "sha"?: str}`. `sha` is the commit the
+  `ci` word is about, as the forge named it (a whole commit id, SHA-1 or SHA-256), and is
+  written only where the forge named one: an entry the Python charter wrote has none
+  (#8855). A reader drops one that is not a whole commit id.
 - **Status:** **internal** — forge (CI / open change) cache. Served for up to 2 h
   (`DISPLAY_TTL`, `charter/glstate.py:21`), refreshed after 5 min (`REFRESH_TTL`,
   `charter/glstate.py:22`). Deleted ⇒ the CI column is blank until a refresher runs.
@@ -9324,7 +9327,8 @@ semantics below.
 - **Written by:** `charter/glstate.py:150` (`_save`), from the detached
   `purlis gl-refresh` (`charter/glstate.py:288`)
 - **Read by:** `charter/glstate.py:141` (`load`), `charter/glstate.py:171` (`read_for`),
-  and `gather.scan`
+  and `gather.scan`; in purlis, `cistate::Cache::about`, and the Repos view's needs (M2),
+  which takes `ci` as a request's checks only where `sha` is the folder's own tip (#8855)
 - **Git:** gitignored; an entry whose `branch` no longer matches is ignored
   (`charter/glstate.py:176`).
 
