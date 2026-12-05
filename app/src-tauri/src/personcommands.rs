@@ -105,6 +105,17 @@ pub(crate) const REGISTRY: &[Entry] = &[
     act("folder_put_back"),
     act("set_aside_delete"),
     act("folder_reveal"),
+    // M2b's (#8168): the Repos view's carriers. Push, pull, wire and merge when checks pass
+    // change the project or ask the forge to merge, so each is the person's. A chat reaches
+    // the same work through its own way in, which holds it (`purlis worktree push`, the merge
+    // hold), so no core entry is the person's alone.
+    act("repo_folder_push"),
+    act("repo_clone_pull"),
+    act("repo_folder_wire_again"),
+    act("repo_branch_merge_when_checks_pass"),
+    // Reads: the forge's page of a request's checks, and the change a branch is in.
+    read("repo_check_page"),
+    read("repo_branch_change"),
 ];
 
 /// **The person's commands**, built from [`REGISTRY`]'s flag.

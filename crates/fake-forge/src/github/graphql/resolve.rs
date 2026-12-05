@@ -837,6 +837,10 @@ fn git_ref(cx: &Cx<'_>, branch: &str, name: &str) -> Result<Out, Fail> {
             .tip(branch)
             .and_then(|tip| read_commit(cx, &tip))
             .map_or(Out::Null, |c| Out::Obj(Obj::Commit(Rc::new(c))))),
+        // The fake keeps no branch protection rule on `acme/app` (its refusals are pre-receive
+        // ones), so every branch is unprotected, which GitHub answers with `null`. `gh pr status`
+        // asks it of a pull request's base (#9041).
+        "branchProtectionRule" => Ok(Out::Null),
         _ => Err(Fail::NoResolver),
     }
 }

@@ -498,6 +498,15 @@ frozen Python refused three of them with tier 1's sentence, which the arms' read
 replaces, and allowed row 1408 (`tee out.md` in a substitution). No other key moved, and no
 verdict loosened.
 
+**And the sandboxed chat's two git guards refuse a line they cannot split into commands, where it
+may name git.** The guard for git on the project's own repository and the guard for `git add`
+and `git commit` in a branch folder now take the plane-root guard's rule: a line that does not
+lex, even without the body lines read as commands for bash 3.2's hedge, is refused where it may
+name git or holds a `$`. No recorded row moved, since no corpus here records either guard's
+answer. Read over every command of the plane-root and shellseg corpora, from four folders, no
+answer of either guard became weaker. 187 commands are newly refused, and none of them parses
+in bash or zsh.
+
 ## The session recording
 
 Re-record with:

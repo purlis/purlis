@@ -1132,7 +1132,8 @@ test("Pool setup's walks on Docker and on a kind cluster run on a pull request t
   const checks = ci.slice(ci.indexOf("\n  pool-setup-scenario-checks:\n"), ci.indexOf("\n  scenario-linux-checks:\n"));
   assert.match(checks, /\n    name: scenario tests \(ubuntu-24\.04, Pool setup on Docker\)\n/);
   assert.match(checks, /\n    needs: \[changes, pool-setup-scenario\]\n/);
-  assert.match(checks, /\n    if: \$\{\{ !cancelled\(\) \}\}\n/);
+  // A push to main runs neither (#9069): the merge group's run of the same commit passed them.
+  assert.match(checks, /\n    if: \$\{\{ !cancelled\(\) && github\.event_name != 'push' \}\}\n/);
   assert.match(checks, /RESULT: \$\{\{ needs\.pool-setup-scenario\.result \}\}/);
   assert.match(checks, /\n          if \[ "\$EVENT" = pull_request \] && \[ "\$SCOPE" = false \]; then want=skipped; fi\n/);
   assert.match(

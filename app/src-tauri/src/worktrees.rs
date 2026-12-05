@@ -62,7 +62,7 @@ static TURNS: Turns = Turns {
 };
 
 /// A repo's turn, held until it is dropped.
-struct Turn(Key);
+pub(crate) struct Turn(Key);
 
 impl Drop for Turn {
     fn drop(&mut self) {
@@ -108,7 +108,7 @@ fn turn_key(plane: &Path) -> PathBuf {
 }
 
 /// [`turn_of`], waiting the usual time.
-fn turn(plane: &Path, workspace: &str, repo: &str) -> Result<Turn, String> {
+pub(crate) fn turn(plane: &Path, workspace: &str, repo: &str) -> Result<Turn, String> {
     turn_of(plane, workspace, repo, A_TURN_IS_WAITED_FOR_AT_MOST)
 }
 
@@ -787,8 +787,14 @@ pub async fn worktree_merge(
     .await
 }
 
-/// The merge itself, against a root the registry has already vouched for.
-fn merge_piece(plane: &Path, workspace: &str, repo: &str, piece: &str) -> Result<Merged, String> {
+/// The merge itself, against a root the registry has already vouched for. `pub(crate)` for
+/// `reposacts`'s tests alone: the window merges through `worktree_merge`, never a second entry.
+pub(crate) fn merge_piece(
+    plane: &Path,
+    workspace: &str,
+    repo: &str,
+    piece: &str,
+) -> Result<Merged, String> {
     let _turn = turn(plane, workspace, repo)?;
     not_a_task_s(plane, workspace, repo, piece, true, false)?;
     worktree::merge(plane, workspace, repo, piece)
