@@ -337,3 +337,72 @@ fn git_s_own_relative_pointers_pass() {
 
     assert_eq!(confined.folder, folder);
 }
+
+/// The folder's git directory, as its `.git` file names it today.
+fn its_gitdir(folder: &std::path::Path) -> std::path::PathBuf {
+    let text = std::fs::read_to_string(folder.join(".git")).unwrap();
+    std::path::PathBuf::from(text.strip_prefix("gitdir: ").unwrap().trim_end())
+}
+
+/// **A `.git` pointer is read as git reads it** (M2): git keeps a trailing space as part of the
+/// path, so a pointer ending in one names another directory than a trimmed reading would, and
+/// is refused.
+#[test]
+fn a_git_file_whose_pointer_ends_in_a_space_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    let gitdir = its_gitdir(&folder);
+    std::fs::write(
+        folder.join(".git"),
+        format!("gitdir: {} \n", gitdir.display()),
+    )
+    .unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// **A commondir is read as git reads it**: a trailing space is part of its path to git.
+#[test]
+fn a_commondir_ending_in_a_space_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    std::fs::write(its_gitdir(&folder).join("commondir"), "../.. \n").unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// The same for a leading space.
+#[test]
+fn a_commondir_with_a_leading_space_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    std::fs::write(its_gitdir(&folder).join("commondir"), " ../..\n").unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// **A commondir that is not text is refused**, never taken as none: a `.git` naming the
+/// clone's own `.git` directly would then pass as its own common directory, while git reads the
+/// commondir there and goes where it points.
+#[test]
+fn a_commondir_that_is_not_utf8_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    let own = f.clone.join(".git");
+    std::fs::write(folder.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+    std::fs::write(own.join("commondir"), b"../..\xff\n").unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}

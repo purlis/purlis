@@ -2214,12 +2214,15 @@ pub fn confined(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Confi
         None => path,
     };
     let dot = folder.join(".git");
-    let named = std::fs::read_to_string(&dot)
+    // Read as git reads it: the literal `gitdir: `, then the pointer to the end with only its
+    // trailing line ends taken off.
+    let named = std::fs::read(&dot)
         .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| {
-            text.lines()
-                .find_map(|line| line.strip_prefix("gitdir:"))
-                .map(|dir| PathBuf::from(dir.trim()))
+            text.strip_prefix("gitdir: ")
+                .and_then(as_git_reads)
+                .map(PathBuf::from)
         })
         .ok_or_else(|| outside(&dot))?;
     // Folded lexically to be checked, and held to what the filesystem makes of the path as
@@ -2235,15 +2238,38 @@ pub fn confined(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Confi
         }
     };
     let gitdir = within_workspace(plane, ws, &held(folder.join(named))?)?;
-    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(common) if !common.trim().is_empty() => held(gitdir.join(common.trim()))?,
-        _ => gitdir.clone(),
+    // As git reads it too: a commondir that is not there, or is empty, is none; one that cannot
+    // be read, or is not text, or whose pointer git would read otherwise than written, is
+    // refused rather than taken as none.
+    let commondir = gitdir.join("commondir");
+    let common = match std::fs::read(&commondir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => gitdir.clone(),
+        Err(_) => return Err(outside(&commondir)),
+        Ok(bytes) => {
+            let text = String::from_utf8(bytes).map_err(|_| outside(&commondir))?;
+            if text.trim_end_matches(['\n', '\r']).is_empty() {
+                gitdir.clone()
+            } else {
+                let pointer = as_git_reads(&text).ok_or_else(|| outside(&commondir))?;
+                held(gitdir.join(pointer))?
+            }
+        }
     };
     if common != own {
         return Err(outside(&common));
     }
     let exclude = within_workspace(plane, ws, &own.join("info").join("exclude"))?;
     Ok(Confined { folder, exclude })
+}
+
+/// **A pointer in a `.git` file or a `commondir`, as git reads it**: everything up to the end,
+/// with only trailing `\n` and `\r` taken off. `None` for one git would read otherwise than it
+/// looks: empty, holding another line, or with white space at either end, which git keeps as
+/// part of the path where a reader that trims would not.
+fn as_git_reads(text: &str) -> Option<&str> {
+    let pointer = text.trim_end_matches(['\n', '\r']);
+    let plain = !pointer.is_empty() && !pointer.contains(['\n', '\r']) && pointer.trim() == pointer;
+    plain.then_some(pointer)
 }
 
 /// Whether `commit` is a full commit id as git prints one: 40 or 64 lowercase hex digits.
