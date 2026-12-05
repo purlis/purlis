@@ -13,6 +13,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use purlis_core::enforcement::Mode;
+use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal};
 use purlis_core::heldact::Requested;
 use purlis_core::mergehold::{LandAs, Repo};
@@ -486,8 +488,6 @@ fn gh_pr_merge_with_its_input_as_one_variable_raises_one_ask_that_names_it() {
 /// under `log`. It used to hear only "ask to enqueue it", with no request named.
 #[test]
 fn gh_pr_merge_on_a_merge_queue_is_refused_naming_the_pinned_enqueue_and_nobody_is_asked() {
-    use purlis_core::enforcement::Mode;
-    use purlis_core::forge::mergestance::PolicyMergeStance;
     purlis_core::unsteered!();
     for mode in [Mode::Enforce, Mode::Log] {
         let asked = Arc::new(Asked::default());

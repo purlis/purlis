@@ -19,6 +19,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use fake_forge::FakeForge;
+use purlis_core::enforcement::Mode;
 use purlis_core::forge::pin::{NoPin, Pin};
 use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
 use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
@@ -908,7 +909,7 @@ impl purlis_core::forge::proxy::HeldSink for Asks {
 
 /// [`setup_with`]'s proxy, under `guards.merge` = `mode`, with a person to ask, as the app wires
 /// it: what it asked is kept in the [`Asked`].
-fn setup_holding(mode: purlis_core::enforcement::Mode) -> (Setup, Arc<Asked>) {
+fn setup_holding(mode: Mode) -> (Setup, Arc<Asked>) {
     let asked = Arc::new(Asked::default());
     let forge = Arc::new(OnceLock::new());
     let stance =
@@ -934,7 +935,6 @@ fn setup_holding(mode: purlis_core::enforcement::Mode) -> (Setup, Arc<Asked>) {
 #[test]
 fn gh_pr_merge_where_the_base_has_a_merge_queue_is_refused_naming_the_enqueue_that_reaches_the_person()
  {
-    use purlis_core::enforcement::Mode;
     purlis_core::unsteered!();
     if !tool("gh") {
         return;
