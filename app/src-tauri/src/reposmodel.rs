@@ -261,7 +261,7 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         piece: Some(folder.piece.clone()),
         branch: listed.branch.clone(),
         path: Some(listed.path.display().to_string()),
-        title: None,
+        title: folder_title(),
         state: reposmodel::state(&facts),
         // Every reason it is kept for, in window words (F2.1, R-297).
         reasons: reposmodel::reasons::said(&facts, &say.limits, &say.now),
@@ -276,7 +276,12 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         },
         untouched_since: None,
         owner: None,
-        last_commit: None,
+        // As the sweep's listing read it from the clone's files (#8995), shown only where it is
+        // the tip the needs pass judged its checks at, so the commit a row shows, and Merge
+        // when checks pass is pinned to, is the one its checks are about.
+        last_commit: listed.last_commit.clone().filter(|commit| {
+            seen.needs.get(folder).and_then(|read| read.tip.as_deref()) == Some(commit.sha.as_str())
+        }),
         request: None,
         ahead: None,
         behind: None,
@@ -302,6 +307,14 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         reposmodel::in_change(&mut row.words, &row.id, change.as_deref());
     }
     Some(row)
+}
+
+/// **A folder's title, for its Repos row and for the Explorer's listing alike** (D28.37, #8930's
+/// review): both name the folder by `reposmodel::folder_name`, and the narrowed head draws the
+/// listing's name, so a title given to one and not the other would name one folder twice. None
+/// has a source yet; wire one here, and both get it.
+pub(crate) fn folder_title() -> Option<String> {
+    None
 }
 
 /// **What needs the person in a listed folder** (M2, R-287): its sources, as the sweeper read
@@ -352,8 +365,10 @@ fn needs_of(
 ///
 /// **The tip** is the commit the folder's listed branch is at in the repo's clone, the one its
 /// listing came from, read from git's own files ([`purlis_core::glrefresh::tip_of`]), never
-/// through the folder's own `.git`: the recorded CI stands for an open request's checks only
-/// where it is about that commit (#8855).
+/// through the folder's own `.git`, and read again at each pass, so a listing kept from earlier
+/// never stands for it: the recorded CI stands for an open request's checks only where it is
+/// about that commit (#8855), and a row shows its listed commit only where it is this one
+/// (#8995, [`row`]).
 ///
 /// **The layers** are what the plane wires into a checkout (`guest::layers`): each generated
 /// document, and each mirrored root as one, never a fact per file, named without reading any

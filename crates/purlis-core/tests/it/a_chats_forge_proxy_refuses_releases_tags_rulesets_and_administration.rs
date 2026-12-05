@@ -107,6 +107,15 @@ fn repository_administration_is_refused_to_read_and_to_write() {
         ("GET", "api.github.com", "/repos/acme/app/hooks"),
         ("POST", "api.github.com", "/repos/acme/app/keys"),
         ("GET", "api.github.com", "/repos/acme/app/actions/secrets"),
+        // A repo's Actions variables, read too (#8078): their values are the repo's settings,
+        // which GitHub gives only to its Variables permission. Carrying a read of one waits for
+        // the person's ruling.
+        ("GET", "api.github.com", "/repos/acme/app/actions/variables"),
+        (
+            "GET",
+            "api.github.com",
+            "/repos/acme/app/actions/variables/BUDGET_RUN_RUNNER",
+        ),
         (
             "PUT",
             "api.github.com",
@@ -154,12 +163,6 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
             "api.github.com",
             "/repos/acme/app/contents/README.md",
         ),
-        ("POST", "api.github.com", "/repos/acme/app/git/refs"),
-        (
-            "PATCH",
-            "api.github.com",
-            "/repos/acme/app/git/refs/heads/main",
-        ),
         ("POST", "api.github.com", "/repos/acme/app/forks"),
         ("POST", "api.github.com", "/repos/acme/app/statuses/abc"),
         (
@@ -182,6 +185,18 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
         assert!(
             is_refused(&out, Refusal::NotOnList),
             "{method} {host}{target}: {out:?}"
+        );
+    }
+    // A ref write is refused too, as one of its own, which points at the push (#9035).
+    for (method, target) in [
+        ("POST", "/repos/acme/app/git/refs"),
+        ("PATCH", "/repos/acme/app/git/refs/heads/main"),
+        ("DELETE", "/repos/acme/app/git/refs/heads/main"),
+    ] {
+        let out = s.send(method, "api.github.com", target, b"{}");
+        assert!(
+            is_refused(&out, Refusal::RefWrite),
+            "{method} {target}: {out:?}"
         );
     }
 }

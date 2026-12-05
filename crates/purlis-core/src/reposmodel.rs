@@ -41,8 +41,9 @@ pub use needs::{
 };
 pub use words::words;
 pub use words::{
-    NeedsAct, Now, ago_said, branch_goes, branch_words, day_said, day_said_in, gb_said,
-    put_away_stays, remove_stays, second_line, still_here, time_said, trail_words, working_kind,
+    NeedsAct, Now, ago_said, branch_goes, branch_words, day_said, day_said_in, folder_name,
+    gb_said, put_away_stays, remove_stays, second_line, still_here, time_said, trail_words,
+    working_kind,
 };
 
 /// **The model the Repos view draws** (design §7.1).

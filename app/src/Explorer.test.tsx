@@ -42,6 +42,7 @@ function piece(name: string, on: Partial<Piece> = {}): Piece {
     piece: name,
     path: `${CUT}/${name}`,
     branch: name,
+    name: name,
     wired: true,
     stale: false,
     said: "",

@@ -1797,7 +1797,7 @@ fn no_reason_is_named_not_read_yet() {
 
 /// Compares `value`, serialized, with the snapshot at `at` (from this crate's folder);
 /// `REPOSMODEL_SNAPSHOT_BLESS=1` writes it again, and its diff is read before it is committed.
-fn assert_snapshot(at: &str, value: &impl Serialize) {
+pub(super) fn assert_snapshot(at: &str, value: &impl Serialize) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
     let mut now = serde_json::to_string_pretty(value).expect("the model serializes");
     now.push('\n');

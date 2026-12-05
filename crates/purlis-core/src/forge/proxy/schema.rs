@@ -17,7 +17,9 @@
 //! `user(login:)`, `topic`, `enterprise`, a fork's `forks`, GitLab's `group` and `namespace`), a
 //! type that holds the repo's administration (collaborators, rulesets, webhooks, keys, secrets,
 //! variables, protection rules, environments, a merge queue's configuration), and any field this list was not
-//! told of. A field GitHub or GitLab adds tomorrow is refused until someone reads it and adds it.
+//! told of. One protection field is carried, by the person's ruling (#9041): whether a pull
+//! request's base requires its checks to be up to date, which `gh pr status` reads. A field
+//! GitHub or GitLab adds tomorrow is refused until someone reads it and adds it.
 //!
 //! **A repo reached from an object** (a pull request's head repository, a fork's parent, an
 //! issue's repository) is [`REPO_REF`]: its name, its owner's login and nothing it holds.
@@ -83,6 +85,15 @@ pub(crate) fn field(kind: Kind, parent: &Ty, name: &str) -> Option<Ty> {
             "edges" => Some(Ty::Edge(node)),
             "pageInfo" => Some(Obj("PageInfo")),
             "totalCount" | "count" | "totalSize" | "issueCount" => Some(Ty::Leaf),
+            // A status rollup's contexts are counted by kind and by state, which `gh pr status`
+            // reads in place of the contexts themselves (#9041): counts of what the commit's own
+            // checks already show, nothing more.
+            _ if kind == Kind::GitHub && node == "StatusCheckRollupContext" => match name {
+                "checkRunCount" | "statusContextCount" => Some(Ty::Leaf),
+                "checkRunCountsByState" => Some(Obj("CheckRunStateCount")),
+                "statusContextCountsByState" => Some(Obj("StatusContextStateCount")),
+                _ => None,
+            },
             _ => None,
         },
         Ty::Edge(node) => match name {
@@ -381,7 +392,14 @@ const GITHUB: Table = &[
         // `gh pr update-branch` asks how far the head is behind its base first (#7957): the
         // counts and the status alone, never the commits or either side's target.
         ("compare", Obj("Comparison")),
+        // `gh pr status` asks whether its base requires checks to be up to date (#9041, the
+        // person's ruling of 2026-12-05): the rule is reached for that one boolean alone.
+        ("branchProtectionRule", Obj("BranchProtectionRule")),
     ]),
+    // A protection rule is the repo's administration and stays out, but for one field: whether
+    // the branch requires its checks to have run on the latest base (#9041). Its pattern, its
+    // other requirements, who may push or bypass it and its id are not carried.
+    ("BranchProtectionRule", &["requiresStrictStatusChecks"], &[]),
     // A pull request's head, which may be a ref in a fork: a Ref's table without `compare`, so
     // nothing compares in a repo that is not the chat's (ADR 0128 D3d).
     (HEAD_REF, &["id", "name", "prefix"], &[
@@ -407,6 +425,9 @@ const GITHUB: Table = &[
         ("commit", Obj("Commit")),
     ]),
     ("StatusCheckRollupContext", &[], &[]),
+    // A row of the rollup's counts by state (#9041).
+    ("CheckRunStateCount", &["state", "count"], &[]),
+    ("StatusContextStateCount", &["state", "count"], &[]),
     ("CheckRun", &[
         "id", "databaseId", "name", "status", "conclusion", "startedAt", "completedAt",
         "detailsUrl", "url", "permalink", "title", "summary", "text", "isRequired",

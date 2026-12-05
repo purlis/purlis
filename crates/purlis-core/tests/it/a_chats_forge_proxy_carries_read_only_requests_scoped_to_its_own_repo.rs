@@ -143,6 +143,101 @@ fn an_issue_or_commit_search_not_scoped_to_the_chats_repo_alone_is_refused() {
     }
 }
 
+/// What gh 2.106's `gh issue list -R acme/app --search is:open` sends (#8081), as the listener
+/// test saw it: the person's words in a group of their own.
+const GH_2_106_ISSUE_SEARCH: &str = "fragment issue on Issue {number,title,url,state,updatedAt,labels(first:100){nodes{id,name,description,color},totalCount},stateReason}query IssueSearch($repo: String!, $owner: String!, $type: SearchType!, $limit: Int, $after: String, $query: String!) {\n\t\t\trepository(name: $repo, owner: $owner) {\n\t\t\t\thasIssuesEnabled\n\t\t\t}\n\t\t\tsearch(type: $type, last: $limit, after: $after, query: $query) {\n\t\t\t\tissueCount\n\t\t\t\tnodes { ...issue }\n\t\t\t\tpageInfo {\n\t\t\t\t\thasNextPage\n\t\t\t\t\tendCursor\n\t\t\t\t}\n\t\t\t}\n\t\t}";
+
+fn issue_search(s: &Scene, q: &str) -> Outcome {
+    s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            GH_2_106_ISSUE_SEARCH,
+            serde_json::json!({"limit": 30, "owner": "acme", "query": q, "repo": "app", "type": "ISSUE"}),
+        ),
+    )
+}
+
+#[test]
+fn gh_2_106s_grouped_issue_search_of_the_chats_repo_is_carried() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        "( is:open ) repo:acme/app state:open type:issue",
+        "( flaky story label:\"needs review\" ) repo:acme/app type:issue",
+        "repo:acme/app ( ( is:open ) )",
+    ] {
+        let out = issue_search(&s, q);
+        assert!(forwarded(&out), "{q}: {out:?}");
+        let target = format!("/search/issues?q={}", q.replace(' ', "+"));
+        let out = get(&s, &target);
+        assert!(forwarded(&out), "{target}: {out:?}");
+    }
+}
+
+#[test]
+fn a_group_that_holds_the_repo_or_could_widen_the_search_is_refused() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        // The repo inside a group, or no repo outside one.
+        "( repo:acme/app ) is:open",
+        "( is:open )",
+        // A parenthesis joined to a word, or inside a quote.
+        "(is:open) repo:acme/app",
+        "( is:open) repo:acme/app",
+        "-( is:open ) repo:acme/app",
+        "\"(x\" repo:acme/app",
+        "label:\"a)\" repo:acme/app",
+        // Unbalanced.
+        "( is:open repo:acme/app",
+        "is:open ) repo:acme/app",
+        ") is:open ( repo:acme/app",
+        // An operator or a qualifier that names other repos, in a group as anywhere.
+        "( is:open OR is:closed ) repo:acme/app",
+        "( a or b ) repo:acme/app",
+        "( org:acme ) repo:acme/app",
+        "( -repo:acme/app ) repo:acme/app",
+        "( repo:acme/other ) repo:acme/app",
+    ] {
+        let out = issue_search(&s, q);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        let target = format!(
+            "/search/issues?q={}",
+            q.replace(' ', "+").replace('"', "%22")
+        );
+        let out = get(&s, &target);
+        assert!(is_refused(&out, Refusal::OtherRepo), "{target}: {out:?}");
+    }
+}
+
+/// #8399: a chat lists its own repo's issues with the filters GitHub documents for
+/// `GET /repos/{owner}/{repo}/issues`, each of which only narrows the list.
+#[test]
+fn the_chats_issue_list_is_carried_with_every_filter_github_documents() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for target in [
+        "/repos/acme/app/issues",
+        "/repos/acme/app/issues?state=open&labels=bug,flake&per_page=100",
+        "/repos/acme/app/issues?milestone=29&assignee=octocat&creator=octocat&mentioned=octocat",
+        "/repos/acme/app/issues?sort=updated&direction=desc&since=2026-11-01T00:00:00Z&page=2",
+        "/repos/acme/app/issues?type=Bug&state=all",
+    ] {
+        let out = get(&s, target);
+        assert!(forwarded(&out), "{target}: {out:?}");
+    }
+    // Another repo's list, and a key the list does not document, stay refused.
+    for target in [
+        "/repos/acme/other/issues?state=open",
+        "/repos/acme/app/issues?q=repo:acme/other",
+    ] {
+        let out = get(&s, target);
+        assert!(!forwarded(&out), "{target}: {out:?}");
+    }
+}
+
 #[test]
 fn a_pull_requests_merge_queue_entry_is_read_on_the_chats_repo() {
     purlis_core::unsteered!();
@@ -288,7 +383,7 @@ fn a_mutation_is_never_carried_as_a_read() {
 fn an_argument_or_an_input_key_given_twice_is_refused() {
     purlis_core::unsteered!();
     let s = scene();
-    for q in [
+    let read = [
         r#"{repository(owner:"acme",name:"app",owner:"evil"){id}}"#,
         r#"{repository(owner:"acme",name:"app"){pullRequest(number:1,number:2){id}}}"#,
         r#"{repository(owner:"acme",name:"app"){pullRequests(first:1,orderBy:{field:CREATED_AT,field:UPDATED_AT,direction:DESC}){nodes{id}}}}"#,
@@ -299,10 +394,22 @@ fn an_argument_or_an_input_key_given_twice_is_refused() {
         "{repository(owner:\"acme\",name:\"app\",owner\u{feff}:\"evil\"){id}}",
         "mutation{addComment(input:{subjectId:\"I_other\",body:\"x\",subjectId\u{feff}:\"I_kwDO_2\"}){clientMutationId}}",
         "query($o:String=\"acme\",$o\u{feff}:String=\"evil\"){repository(owner:$o,name:\"app\"){id}}",
-    ] {
-        let out = query(&s, q);
-        assert!(is_refused(&out, Refusal::GraphqlParse), "{q}: {out:?}");
-    }
+        // A merge's pin and its pull request, each given twice: the proxy and the forge could
+        // each read another (#8418).
+        r#"mutation{enqueuePullRequest(input:{pullRequestId:"PR_kwDO_1",expectedHeadOid:"0000000000000000000000000000000000000000",expectedHeadOid:"6dcb09b5b57875f334f61aebed695e2e4193db5e"}){clientMutationId}}"#,
+        r#"mutation{enqueuePullRequest(input:{pullRequestId:"PR_other",pullRequestId:"PR_kwDO_1"}){clientMutationId}}"#,
+        // A variable and a literal for the same key.
+        r#"query($n:String="evil"){repository(owner:"acme",name:$n,name:"app"){id}}"#,
+        r#"mutation($s:ID="I_other"){addComment(input:{subjectId:$s,body:"x",subjectId:"I_kwDO_2"}){clientMutationId}}"#,
+        // A directive's argument, and a key of an object in a list.
+        r#"{repository(owner:"acme",name:"app"){id @include(if:false, if:true)}}"#,
+        r#"query($l:[UpdateIssueInput]=[{id:"I_kwDO_2"},{id:"I_kwDO_2",id:"I_other"}]){repository(owner:"acme",name:"app"){id}}"#,
+    ]
+    .into_iter()
+    .map(|q| (q, query(&s, q)))
+    .filter(|(_, out)| !is_refused(out, Refusal::GraphqlParse))
+    .collect::<Vec<_>>();
+    assert!(read.is_empty(), "read as one document: {read:#?}");
     // The same key in two objects, or as a field and an argument, is no duplicate.
     for q in [
         r#"mutation{updateIssue(input:{id:"I_kwDO_2",title:"a"}){issue{id title}}}"#,
@@ -315,6 +422,50 @@ fn an_argument_or_an_input_key_given_twice_is_refused() {
         let out = query(&s, q);
         assert!(forwarded(&out), "{q}: {out:?}");
     }
+}
+
+/// **A key given twice in the request's JSON is refused** (#8418): `serde_json` keeps the last of
+/// two, and the forge may read the first. A variable, a key of an input object a variable holds,
+/// and the document itself are each refused given twice, a key spelled with an escape included.
+#[test]
+fn a_key_given_twice_in_the_requests_json_is_refused() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let read = r#"query($o:String!){repository(owner:$o,name:"app"){id}}"#;
+    let by_input = r#"mutation($i:AddCommentInput!){addComment(input:$i){clientMutationId}}"#;
+    let raw = |query: &str, variables: &str| {
+        format!(
+            r#"{{"query":{},"variables":{variables}}}"#,
+            serde_json::json!(query)
+        )
+    };
+    let carried = [
+        raw(read, r#"{"o":"evil","o":"acme"}"#),
+        raw(read, r#"{"o":"evil","\u006f":"acme"}"#),
+        raw(
+            by_input,
+            r#"{"i":{"subjectId":"I_other","body":"x","subjectId":"I_kwDO_2"}}"#,
+        ),
+        format!(
+            r#"{{"query":{},"query":{},"variables":{{}}}}"#,
+            serde_json::json!(r#"{repository(owner:"evil",name:"app"){id}}"#),
+            serde_json::json!(r#"{repository(owner:"acme",name:"app"){id}}"#),
+        ),
+    ]
+    .into_iter()
+    .map(|body| {
+        let out = s.send("POST", "api.github.com", "/graphql", body.as_bytes());
+        (body, out)
+    })
+    .filter(|(_, out)| {
+        !is_refused(out, Refusal::BodyUnreadable) && !is_refused(out, Refusal::GraphqlParse)
+    })
+    .collect::<Vec<_>>();
+    assert!(carried.is_empty(), "read as one request: {carried:#?}");
+    // Each key once is carried.
+    let once = raw(read, r#"{"o":"acme"}"#);
+    let out = s.send("POST", "api.github.com", "/graphql", once.as_bytes());
+    assert!(forwarded(&out), "{out:?}");
 }
 
 /// **purlis's own mergeability read, and its rollup read with the commit it is about, are
