@@ -9735,8 +9735,9 @@ export type MergeFocus =
  */
 export type MergeReread = {
 	/**
-	 *  The head the request is at now: another than the ask's, and that ask is retired for one
-	 *  at this head (Q242).
+	 *  The head the request is at now. Where it is another than the ask's, that ask is retired
+	 *  for one at this head (Q242); a pinned ask is retired with none raised, and the re-read is
+	 *  refused instead (#9070).
 	 */
 	head: string,
 	facts: MergeShown,

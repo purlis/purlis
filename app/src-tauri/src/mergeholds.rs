@@ -600,8 +600,9 @@ fn the_window() -> Result<Answerer, String> {
 /// row shows of it, with the time the forge was read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct MergeReread {
-    /// The head the request is at now: another than the ask's, and that ask is retired for one
-    /// at this head (Q242).
+    /// The head the request is at now. Where it is another than the ask's, that ask is retired
+    /// for one at this head (Q242); a pinned ask is retired with none raised, and the re-read is
+    /// refused instead (#9070).
     pub head: String,
     pub facts: MergeShown,
 }
@@ -609,7 +610,8 @@ pub struct MergeReread {
 /// **Read chat `session`'s held merge again**, of request `number` of `repo` at `head`, before
 /// Merge asks once more (Q248): the forge is read with the app's own login, and the ask shows
 /// what it says now, with the time of the read. A head that moved retires the ask for one at the
-/// new head. An ask that waits no more is not raised again.
+/// new head, unless the chat pinned the ask to its head: then the ask is retired, none is raised,
+/// and the re-read is refused (#9070). An ask that waits no more is not raised again.
 #[tauri::command]
 #[specta::specta]
 pub async fn reread_held_merge(
@@ -621,24 +623,27 @@ pub async fn reread_held_merge(
     head: String,
 ) -> Result<MergeReread, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || reread_shown(&held, session, &repo, number, &head))
-        .await
-        .map_err(|why| why.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        reread_shown(&*held, session, &repo, number, &head)
+    })
+    .await
+    .map_err(|why| why.to_string())?
 }
 
-/// [`reread`] of chat `session`'s ask in `held`, as the window is told it.
+/// [`reread`] of chat `session`'s ask in `project`, as the window is told it.
 fn reread_shown(
-    held: &Held,
+    project: &dyn Project,
     session: u32,
     repo: &str,
     number: u32,
     head: &str,
 ) -> Result<MergeReread, String> {
-    let (now, facts, refreshed) = reread(held, session, repo, number, head, Reread::AsksOnceMore)?;
+    let (now, facts, refreshed) =
+        reread(project, session, repo, number, head, Reread::AsksOnceMore)?;
     if refreshed == Refreshed::Retired {
         return Err(RETIRED.to_owned());
     }
-    let (look, pushed_here, act) = looked(held.merge_holds(), session, &now);
+    let (look, pushed_here, act) = looked(project.holds(), session, &now);
     Ok(MergeReread {
         head: now.head.as_str().to_owned(),
         facts: MergeShown::of(&facts, now.base.as_str(), look, pushed_here, act),
@@ -703,7 +708,11 @@ pub(crate) fn viewed(
     if read.at.sha != key.head.as_str() || read.at.base != key.base.as_str() {
         // Its row is redrawn where the request is now (Q242), which nobody has viewed; that
         // re-read counts the commits since the head the person viewed (Q277).
-        let _ = reread(project, session, repo, number, head, Reread::Watches);
+        let reread = reread(project, session, repo, number, head, Reread::Watches);
+        // A pinned ask the push retired is asked nowhere (#9070).
+        if matches!(reread, Ok((_, _, Refreshed::Retired))) {
+            return Err(RETIRED.to_owned());
+        }
         return Err(VIEW_MOVED.to_owned());
     }
     let changes = project
@@ -743,6 +752,18 @@ pub(crate) fn reread(
     // The ask at the new head is on the forge the old one was raised on.
     if refreshed == Ok(Refreshed::Moved) {
         holds.on_forge(session, &now, on);
+    }
+    // A pinned ask a push retired is answered in its Chat log on every path that retires it
+    // (#9070). The core removes it under its lock, so only one path ever sees it retired.
+    if refreshed == Ok(Refreshed::Retired) {
+        retired(
+            project,
+            &mergehold::HeadMoved {
+                session,
+                was,
+                now: now.clone(),
+            },
+        );
     }
     holds.prune();
     // A press's re-read and View changes are paths that find a move (Q277).
