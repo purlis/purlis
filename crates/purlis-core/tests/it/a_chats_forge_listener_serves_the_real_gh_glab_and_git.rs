@@ -320,11 +320,20 @@ impl Setup {
     }
 
     fn glab(&self, args: &[&str]) -> (bool, String) {
+        self.glab_in(None, args)
+    }
+
+    /// `glab` run in `cwd` (the test's own folder when `None`). `glab mr create` reads the head
+    /// project from the folder's git remotes, so it needs one that points at the GitLab host.
+    fn glab_in(&self, cwd: Option<&Path>, args: &[&str]) -> (bool, String) {
         let home = self.dir.path().join("glab-home");
         std::fs::create_dir_all(&home).unwrap();
         let proxy = format!("http://127.0.0.1:{}", self.port());
         let mut command = Command::new("glab");
         clean(&mut command, &home);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
         command
             .args(args)
             .env("GLAB_CONFIG_DIR", home.join("glab"))
@@ -333,7 +342,7 @@ impl Setup {
             .env("HTTPS_PROXY", &proxy)
             .env("https_proxy", &proxy)
             .env("GLAB_CA_CERT", &self.ca_file)
-            .env("NO_PROMPT", "1")
+            .env("GLAB_NO_PROMPT", "1")
             .env("GLAB_CHECK_UPDATE", "false")
             .env("GLAB_SEND_TELEMETRY", "false")
             .env("DO_NOT_TRACK", "1");
@@ -671,35 +680,56 @@ fn glab_creates_and_updates_a_merge_request_on_its_own_project() {
     }
     let s = setup();
     git_ok(s.forge.bare(), &["branch", "fix", "main"]);
+    // The chat's checkout of the project: `glab mr create` takes the head project from its remote.
+    let project = s.dir.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    git_ok(&project, &["init", "-q", "-b", "fix"]);
+    git_ok(&project, &["commit", "-q", "--allow-empty", "-m", "fix"]);
+    git_ok(
+        &project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://gitlab.com/group/proj.git",
+        ],
+    );
+    let project = Some(project.as_path());
 
-    let (ok, text) = s.glab(&[
-        "mr",
-        "create",
-        "-s",
-        "fix",
-        "-b",
-        "main",
-        "-t",
-        "Fix it",
-        "-d",
-        "Why it is fixed",
-        "--yes",
-        "-R",
-        "group/proj",
-    ]);
+    let (ok, text) = s.glab_in(
+        project,
+        &[
+            "mr",
+            "create",
+            "-s",
+            "fix",
+            "-b",
+            "main",
+            "-t",
+            "Fix it",
+            "-d",
+            "Why it is fixed",
+            "--yes",
+            "-R",
+            "group/proj",
+        ],
+    );
     assert!(ok, "glab mr create: {text}");
-    let (ok, text) = s.glab(&[
-        "mr",
-        "update",
-        "1",
-        "-t",
-        "Fix it well",
-        "-d",
-        "Why, at length",
-        "--yes",
-        "-R",
-        "group/proj",
-    ]);
+    let (ok, text) = s.glab_in(
+        project,
+        &[
+            "mr",
+            "update",
+            "1",
+            "-t",
+            "Fix it well",
+            "-d",
+            "Why, at length",
+            "--yes",
+            "-R",
+            "group/proj",
+        ],
+    );
     assert!(ok, "glab mr update: {text}");
     s.assert_clean();
     assert!(s.forge_saw_the_real_token());
@@ -761,7 +791,7 @@ fn glab_creates_and_updates_a_merge_request_on_its_own_project() {
         ),
     ] {
         let before = s.refusals();
-        let (ok, text) = s.glab(&args);
+        let (ok, text) = s.glab_in(project, &args);
         assert!(!ok, "glab, {what}, succeeded: {text}");
         assert!(
             s.refusals() > before,
