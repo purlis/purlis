@@ -975,4 +975,55 @@ mod tests {
         assert!(help.create_at.starts_with("https://git.example.com/"));
         assert!(forge_token_help("svn".into(), "x".into()).is_err());
     }
+
+    /// **`token_check`, the check of a pasted token, at its own seam** (#8959; journey J4 stands
+    /// in for it): outside a scenario run it reaches the forge's own API **over TLS, at the address
+    /// the host names**, and the token travels nowhere in the clear. A loopback listener stands at
+    /// that address and keeps what arrives: a TLS handshake, never a request that carries the
+    /// token. It binds a loopback port, so a sandbox that allows none fails it at its setup.
+    #[test]
+    fn a_pasted_token_is_checked_over_tls_at_the_forges_own_address_and_never_sent_in_the_clear() {
+        use std::io::Read as _;
+        const PASTED: &str = "pasted-TOKEN-check-8959";
+        struct Pasted;
+        impl purlis_core::forge::http::TokenSource for Pasted {
+            fn token(
+                &self,
+            ) -> Result<purlis_core::forgewire::SecretString, purlis_core::forge::ForgeError>
+            {
+                Ok(purlis_core::forgewire::SecretString::from(
+                    PASTED.to_owned(),
+                ))
+            }
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let port = listener.local_addr().unwrap().port();
+        let heard = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+                .unwrap();
+            let mut first = vec![0u8; 16 * 1024];
+            let read = stream.read(&mut first).unwrap();
+            first.truncate(read);
+            // Dropped here: the handshake goes no further.
+            first
+        });
+        let forge = purlis_core::forge::Forge {
+            kind: purlis_core::forge::Kind::GitHub,
+            host: format!("127.0.0.1:{port}"),
+        };
+        let transport = token_check(&forge, std::sync::Arc::new(Pasted)).expect("a transport");
+        let checked = transport.check_auth(&forge);
+        let heard = heard.join().unwrap();
+        assert!(checked.is_err(), "nothing there answered as a forge");
+        // A TLS record of type handshake (22), version 3.x: a ClientHello.
+        assert_eq!(heard.get(..2), Some(&[0x16, 0x03][..]), "{heard:?}");
+        let said = String::from_utf8_lossy(&heard);
+        assert!(!said.contains(PASTED), "the token went in the clear");
+        assert!(
+            !said.contains("Authorization") && !said.contains("GET /"),
+            "{said}"
+        );
+    }
 }
