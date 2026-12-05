@@ -1721,14 +1721,18 @@ fn takes(kind: Kind, mutation: &str, key: &str) -> &'static [&'static str] {
     const ISSUE_OR_PULL: &[&str] = &["Issue", PULL_REQUEST];
     match (kind, key) {
         (Kind::GitHub, "pullRequestId") => &[PULL_REQUEST],
-        (Kind::GitHub, "issueId") => &["Issue"],
+        // `closeIssue`'s duplicate and `createIssue`'s parent are issues, never pull requests.
+        (Kind::GitHub, "issueId" | "duplicateIssueId" | "parentIssueId") => &["Issue"],
         (_, MILESTONE_KEY) => &["Milestone"],
         // `addComment`'s subject, and the assignable and labelable of an issue or pull request.
         (Kind::GitHub, "subjectId" | "assignableId" | "labelableId") => ISSUE_OR_PULL,
-        (Kind::GitHub, "headRepositoryId") => &["Repository"],
+        // A head repository named by id (`headRepositoryId`) is not here: the route does not
+        // resolve one, the chat's own included (#7526, #7544).
         (Kind::GitHub, "pullRequestReviewId") => &["PullRequestReview"],
         (Kind::GitHub, "pullRequestReviewThreadId" | "threadId") => &["PullRequestReviewThread"],
+        // `dequeuePullRequest` names its pull request by `id`, not `pullRequestId`.
         (Kind::GitHub, "id") => match mutation {
+            "dequeuePullRequest" => &[PULL_REQUEST],
             "updateIssue" => &["Issue"],
             "updateIssueComment" => &["IssueComment"],
             _ => &[],
@@ -1893,6 +1897,48 @@ mod tests {
             let body = panicking(mutation);
             assert!(mutation_arguments(&body).is_none(), "{mutation}");
             assert!(strategy_said(Kind::GitHub, &body).is_none(), "{mutation}");
+        }
+    }
+
+    /// Every id in `acme/app`, typed as its prefix says: `I_` an issue, else a pull request.
+    struct Typed;
+
+    impl ObjectRepo for Typed {
+        fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<crate::forge::proxy::Node> {
+            let typename = if id.starts_with("I_") {
+                "Issue"
+            } else {
+                PULL_REQUEST
+            };
+            Some(crate::forge::proxy::Node::new("acme/app", typename))
+        }
+    }
+
+    /// #9100: the repo a refused mutation is about is read only from ids of the type their
+    /// argument takes, as [`decide`] reads them: an issue as a `pullRequestId`, or a pull request
+    /// as a dequeue's `id` that is an issue, names no repo.
+    #[test]
+    fn the_repo_a_mutation_is_about_is_read_only_from_ids_of_the_type_their_argument_takes() {
+        let app = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main").unwrap();
+        let repos = [&app];
+        let about = |query: &str| {
+            let body = serde_json::to_vec(&serde_json::json!({ "query": query })).expect("json");
+            mutation_repo(&repos, Some("application/json"), &body, &Typed)
+        };
+        for query in [
+            "mutation{ closePullRequest(input:{pullRequestId:\"PR_1\"}){ clientMutationId } }",
+            "mutation{ dequeuePullRequest(input:{id:\"PR_1\"}){ clientMutationId } }",
+            "mutation{ closeIssue(input:{issueId:\"I_2\", duplicateIssueId:\"I_3\"}){ clientMutationId } }",
+        ] {
+            assert_eq!(about(query).as_deref(), Some("acme/app"), "{query}");
+        }
+        for query in [
+            "mutation{ closePullRequest(input:{pullRequestId:\"I_2\"}){ clientMutationId } }",
+            "mutation{ dequeuePullRequest(input:{id:\"I_2\"}){ clientMutationId } }",
+            "mutation{ closeIssue(input:{issueId:\"PR_1\"}){ clientMutationId } }",
+            "mutation{ closeIssue(input:{issueId:\"I_2\", duplicateIssueId:\"PR_1\"}){ clientMutationId } }",
+        ] {
+            assert_eq!(about(query), None, "{query}");
         }
     }
 }

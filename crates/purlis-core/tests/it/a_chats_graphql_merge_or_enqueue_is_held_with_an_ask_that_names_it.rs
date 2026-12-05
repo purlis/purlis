@@ -78,8 +78,13 @@ fn scene() -> (Scene, Arc<Asked>) {
 }
 
 fn mutate(s: &Scene, field: &str, id: &str) -> Outcome {
-    let q =
-        format!("mutation{{ {field}(input:{{pullRequestId:\"{id}\"}}){{ clientMutationId }} }}");
+    // A dequeue names its pull request by `id`; every other merge mutation by `pullRequestId`.
+    let key = if field == "dequeuePullRequest" {
+        "id"
+    } else {
+        "pullRequestId"
+    };
+    let q = format!("mutation{{ {field}(input:{{{key}:\"{id}\"}}){{ clientMutationId }} }}");
     s.send(
         "POST",
         "api.github.com",

@@ -410,6 +410,105 @@ fn an_id_of_the_chats_own_repo_given_where_another_type_is_taken_is_refused() {
     );
 }
 
+/// #9100: an issue's duplicate and its parent are issues. One of the chat's own is carried, as
+/// before the types were read; a pull request in its place is not.
+#[test]
+fn a_duplicate_or_parent_issue_is_carried_only_as_an_issue() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        "mutation{ closeIssue(input:{issueId:\"I_kwDO_2\", duplicateIssueId:\"I_kwDO_2\"}){ clientMutationId } }",
+        "mutation{ createIssue(input:{repositoryId:\"R_acme_app\", title:\"t\", parentIssueId:\"I_kwDO_2\"}){ clientMutationId } }",
+    ] {
+        let out = gh(&s, q);
+        assert!(matches!(out, Outcome::Forward(_)), "{q}: {out:?}");
+    }
+    for q in [
+        "mutation{ closeIssue(input:{issueId:\"I_kwDO_2\", duplicateIssueId:\"PR_kwDO_1\"}){ clientMutationId } }",
+        "mutation{ createIssue(input:{repositoryId:\"R_acme_app\", title:\"t\", parentIssueId:\"PR_kwDO_1\"}){ clientMutationId } }",
+    ] {
+        let out = gh(&s, q);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+    }
+}
+
+/// #9100: the type is read wherever the id is given: as a variable, in a list and in an object
+/// the input holds, each the chat's own issue where a pull request (or nothing) is taken.
+#[test]
+fn a_wrong_type_id_is_refused_as_a_variable_in_a_list_and_in_a_nested_object() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let send = |q: &str, variables: serde_json::Value| {
+        s.send("POST", "api.github.com", "/graphql", &graphql(q, variables))
+    };
+    let cases = [
+        (
+            "mutation($id:ID!){ closePullRequest(input:{pullRequestId:$id}){ clientMutationId } }",
+            serde_json::json!({"id": "I_kwDO_2"}),
+        ),
+        (
+            "mutation($input:ClosePullRequestInput!){ closePullRequest(input:$input){ clientMutationId } }",
+            serde_json::json!({"input": {"pullRequestId": "I_kwDO_2"}}),
+        ),
+        // Every id of a list is read, the second as much as the first.
+        (
+            "mutation{ closePullRequest(input:{pullRequestId:[\"PR_kwDO_1\", \"I_kwDO_2\"]}){ clientMutationId } }",
+            serde_json::json!({}),
+        ),
+        (
+            "mutation($ids:[ID!]){ closePullRequest(input:{pullRequestId:$ids}){ clientMutationId } }",
+            serde_json::json!({"ids": ["PR_kwDO_1", "I_kwDO_2"]}),
+        ),
+        (
+            "mutation{ closeIssue(input:{issueId:\"I_kwDO_2\", stateReason:{pullRequestId:\"I_kwDO_2\"}}){ clientMutationId } }",
+            serde_json::json!({}),
+        ),
+    ];
+    for (q, variables) in cases {
+        let out = send(q, variables.clone());
+        assert!(
+            is_refused(&out, Refusal::GraphqlOtherRepo),
+            "{q} {variables}: {out:?}"
+        );
+    }
+    // The same shapes with the type each argument takes are carried.
+    let out = send(
+        "mutation($input:ClosePullRequestInput!){ closePullRequest(input:$input){ clientMutationId } }",
+        serde_json::json!({"input": {"pullRequestId": "PR_kwDO_1"}}),
+    );
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+}
+
+/// #9100 on GitLab: a note's noteable is an issue or a merge request of the chat's own project,
+/// never another kind of object there.
+#[test]
+fn a_gitlab_noteable_is_carried_only_as_an_issue_or_a_merge_request() {
+    purlis_core::unsteered!();
+    let mut objects = Objects::default();
+    objects
+        .0
+        .insert("gid://gitlab/MergeRequest/1".into(), "group/proj".into());
+    objects
+        .0
+        .insert("gid://gitlab/Note/2".into(), "group/proj".into());
+    let s = Scene::with(TokenKind::Oauth, objects);
+    let send = |id: &str| {
+        let q = format!(
+            "mutation{{ createNote(input:{{noteableId:\"{id}\", body:\"x\"}}){{ clientMutationId }} }}"
+        );
+        s.send(
+            "POST",
+            "gitlab.com",
+            "/api/graphql",
+            &graphql(&q, serde_json::json!({})),
+        )
+    };
+    let out = send("gid://gitlab/MergeRequest/1");
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    let out = send("gid://gitlab/Note/2");
+    assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
+}
+
 #[test]
 fn what_a_mutation_asks_back_is_read_against_the_tables_too() {
     purlis_core::unsteered!();
