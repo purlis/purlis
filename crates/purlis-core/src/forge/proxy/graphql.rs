@@ -150,6 +150,28 @@ impl Vars<'_> {
     }
 }
 
+/// **A request's document and its variables**, as every reader of a GraphQL body here reads them
+/// ([`decide`], [`merges_unpinned`], [`mutation_arguments`]): `None` where the body is not one
+/// JSON object whose `query` is a string and whose `variables` are an object or `null`, or where
+/// it gives a key twice (#8418), anywhere in its JSON ([`commands::strict_json`]: `serde_json`
+/// keeps the last of two, and the forge may read the first) or in its document
+/// ([`gives_a_key_twice`]). Each reader reads the same request, so none can be told a value
+/// another does not see.
+fn read_request(body: &[u8]) -> Option<(String, serde_json::Map<String, Json>)> {
+    let Json::Object(mut object) = commands::strict_json(body)? else {
+        return None;
+    };
+    let Some(Json::String(query)) = object.remove("query") else {
+        return None;
+    };
+    let given = match object.remove("variables") {
+        None | Some(Json::Null) => serde_json::Map::new(),
+        Some(Json::Object(map)) => map,
+        Some(_) => return None,
+    };
+    (!gives_a_key_twice(&query)).then_some((query, given))
+}
+
 /// The mutations a chat may make, per forge. Everything else is refused.
 pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
     // The mutations that take only label ids (`addLabelsToLabelable`, `mergeRequestSetLabels`,
@@ -255,19 +277,11 @@ pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
         Kind::GitHub => "expectedHeadOid",
         Kind::GitLab => "sha",
     };
-    let Ok(json) = serde_json::from_slice::<Json>(body) else {
+    let Some((query, given)) = read_request(body) else {
         return true;
     };
-    let Some(Json::String(query)) = json.get("query") else {
-        return true;
-    };
-    let empty = serde_json::Map::new();
-    let given = match json.get("variables") {
-        None | Some(Json::Null) => &empty,
-        Some(Json::Object(map)) => map,
-        Some(_) => return true,
-    };
-    let Some(parsed) = parse(query) else {
+    let given = &given;
+    let Some(parsed) = parse(&query) else {
         return true;
     };
     parsed.definitions.iter().any(|definition| {
@@ -317,12 +331,17 @@ fn turns_auto_merge_on(kind: Kind, name: &str) -> bool {
 
 /// What a chat is told when it asks for auto-merge, which is refused in every mode and never
 /// held: it pins the head only when it is turned on, so the forge would merge any head pushed
-/// later, unseen (#8766).
+/// later, unseen (#8766). `gh pr merge` sends it wherever the base lands through a merge queue,
+/// whatever strategy it is given, so the chat is told the request that does reach the person: an
+/// enqueue pinned to the head, which `enforce` holds as an Ask and `log` or `off` carries (#8678).
 pub(super) fn unheld_merge_said(kind: Kind, name: &str) -> Option<&'static str> {
     match (kind, name) {
         (Kind::GitHub, "enablePullRequestAutoMerge") => Some(concat!(
             crate::mergehold::auto_merge_why!(),
-            " Ask the person to merge it, or ask to enqueue it"
+            " `gh pr merge` sends auto-merge where the base lands through a merge queue. Send an \
+             enqueue pinned to the head instead, with `gh api graphql`: `enqueuePullRequest` with \
+             its `pullRequestId` and `expectedHeadOid` set to the head. purlis asks the person to \
+             enqueue it in Asks, or sends it where `guards.merge` lets merges through"
         )),
         _ => None,
     }
@@ -425,20 +444,9 @@ fn find_str<'v>(val: &'v Val, key: &str) -> Option<&'v str> {
 /// resolved: `None` where the document is not exactly one mutation with one field, or an
 /// argument cannot be resolved.
 fn mutation_arguments(body: &[u8]) -> Option<(String, Val)> {
-    let json: Json = serde_json::from_slice(body).ok()?;
-    let Json::Object(object) = &json else {
-        return None;
-    };
-    let Some(Json::String(query)) = object.get("query") else {
-        return None;
-    };
-    let empty = serde_json::Map::new();
-    let given = match object.get("variables") {
-        None | Some(Json::Null) => &empty,
-        Some(Json::Object(map)) => map,
-        Some(_) => return None,
-    };
-    let parsed = parse(query)?;
+    let (query, given) = read_request(body)?;
+    let given = &given;
+    let parsed = parse(&query)?;
     let mut operations = parsed.definitions.iter().filter_map(|d| match d {
         Definition::Operation(operation) => Some(operation),
         Definition::Fragment(_) => None,
@@ -625,23 +633,9 @@ pub(crate) fn decide<'a>(
     if body.len() > MAX_BODY {
         return Err(Refusal::BodyUnreadable);
     }
-    let json: Json = serde_json::from_slice(body).map_err(|_| Refusal::GraphqlParse)?;
-    let Json::Object(object) = &json else {
-        return Err(Refusal::GraphqlParse);
-    };
-    let Some(Json::String(query)) = object.get("query") else {
-        return Err(Refusal::GraphqlParse);
-    };
-    let empty = serde_json::Map::new();
-    let given = match object.get("variables") {
-        None | Some(Json::Null) => &empty,
-        Some(Json::Object(map)) => map,
-        Some(_) => return Err(Refusal::GraphqlParse),
-    };
-    let document = parse(query).ok_or(Refusal::GraphqlParse)?;
-    if gives_a_key_twice(query) {
-        return Err(Refusal::GraphqlParse);
-    }
+    let (query, given) = read_request(body).ok_or(Refusal::GraphqlParse)?;
+    let given = &given;
+    let document = parse(&query).ok_or(Refusal::GraphqlParse)?;
 
     let mut fragments = HashMap::new();
     for definition in &document.definitions {
@@ -1891,6 +1885,65 @@ mod pin_tests {
             "mutation{{ mergePullRequest(input:{pinned}){{ clientMutationId }} }}"
         ));
         assert!(!merges_unpinned(Kind::GitHub, &once));
+    }
+
+    /// **A key given twice pins nothing** (#8418): in the document, where the parser keeps the
+    /// last of two, or in the variables' JSON, where `serde_json` does, the forge may read the
+    /// other. Each shape is unpinned whichever of the two holds the head, and the strategy and
+    /// target readers read no mutation from it.
+    #[test]
+    fn a_key_given_twice_in_the_document_or_its_variables_pins_nothing() {
+        let other = "0000000000000000000000000000000000000000";
+        let raw = |query: &str, variables: &str| {
+            format!(
+                "{{\"query\":{},\"variables\":{variables}}}",
+                serde_json::json!(query)
+            )
+            .into_bytes()
+        };
+        let by_var = "mutation($i: MergePullRequestInput!){ mergePullRequest(input:$i){ clientMutationId } }";
+        let by_oid = "mutation($o: GitObjectID!){ mergePullRequest(input:{pullRequestId:\"PR_1\", expectedHeadOid:$o}){ clientMutationId } }";
+        let bodies = [
+            // An input object's key, twice in the document.
+            doc(&format!(
+                "mutation{{ mergePullRequest(input:{{pullRequestId:\"PR_1\", expectedHeadOid:\"{other}\", expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+            )),
+            // A variable and a literal for the same key.
+            raw(
+                &format!(
+                    "mutation($o: GitObjectID!){{ mergePullRequest(input:{{pullRequestId:\"PR_1\", expectedHeadOid:$o, expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+                ),
+                &format!("{{\"o\":\"{other}\"}}"),
+            ),
+            // A variable given twice in the variables' JSON.
+            raw(by_oid, &format!("{{\"o\":\"{other}\",\"o\":\"{HEAD}\"}}")),
+            // A key given twice in an input object the variables hold.
+            raw(
+                by_var,
+                &format!(
+                    "{{\"i\":{{\"pullRequestId\":\"PR_1\",\"expectedHeadOid\":\"{other}\",\"expectedHeadOid\":\"{HEAD}\"}}}}"
+                ),
+            ),
+            // The same key spelled with an escape, which decodes to one key.
+            raw(by_oid, &format!("{{\"o\":\"{other}\",\"\\u006f\":\"{HEAD}\"}}")),
+            // The document itself given twice: the reader would read the last.
+            format!(
+                "{{\"query\":\"mutation{{ closePullRequest(input:{{pullRequestId:\\\"PR_1\\\"}}){{ clientMutationId }} }}\",\"query\":{}}}",
+                serde_json::json!(format!(
+                    "mutation{{ mergePullRequest(input:{{pullRequestId:\"PR_1\", expectedHeadOid:\"{HEAD}\"}}){{ clientMutationId }} }}"
+                ))
+            )
+            .into_bytes(),
+        ];
+        for body in bodies {
+            let text = String::from_utf8_lossy(&body);
+            assert!(merges_unpinned(Kind::GitHub, &body), "pinned: {text}");
+            assert!(super::mutation_arguments(&body).is_none(), "read: {text}");
+        }
+        // Each key once is pinned.
+        let once = raw(by_oid, &format!("{{\"o\":\"{HEAD}\"}}"));
+        assert!(!merges_unpinned(Kind::GitHub, &once));
+        assert!(super::mutation_arguments(&once).is_some());
     }
 
     /// **A pin a level below `input`'s top is no pin** (#8766), on GitHub and on GitLab.
