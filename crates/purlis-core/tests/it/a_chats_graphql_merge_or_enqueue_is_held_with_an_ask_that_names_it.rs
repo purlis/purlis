@@ -13,7 +13,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use purlis_core::forge::proxy::{ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal};
+use purlis_core::forge::proxy::{
+    AllowedRepo, ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal, Unanswered,
+};
 use purlis_core::heldact::Requested;
 use purlis_core::mergehold::{LandAs, Repo};
 
@@ -43,15 +45,23 @@ struct Pulls;
 impl ObjectRepo for Pulls {
     fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<String> {
         match id {
-            "PR_kwDO_1" | "PR_nonumber" => Some("acme/app".to_owned()),
+            "PR_kwDO_1" | "PR_nonumber" | "PR_unanswered" => Some("acme/app".to_owned()),
             "PR_other" => Some("acme/other".to_owned()),
             _ => None,
         }
     }
 
-    fn pull_of(&self, kind: Kind, host: &str, id: &str) -> Option<(String, u64)> {
-        let path = self.repo_of(kind, host, id)?;
-        (id == "PR_kwDO_1").then_some((path, 7))
+    fn pull_of(
+        &self,
+        kind: Kind,
+        host: &str,
+        id: &str,
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        if id == "PR_unanswered" {
+            return Err(Unanswered);
+        }
+        let path = self.repo_of(kind, host, id);
+        Ok(path.filter(|_| id == "PR_kwDO_1").map(|path| (path, 7)))
     }
 }
 
@@ -223,6 +233,24 @@ fn a_pull_request_the_forge_does_not_number_is_refused_with_its_reason_and_asks_
         panic!("not answered with a reason: {out:?}");
     };
     assert_eq!(held.refusal, Refusal::Merge);
+    assert!(held.said.contains("Nobody was asked"), "{}", held.said);
+    assert!(asked.0.lock().unwrap().is_empty());
+}
+
+/// A forge that did not answer the number read is not a document purlis could not read (#8685):
+/// the chat is told the forge did not answer and to send it again, and nobody is asked.
+#[test]
+fn a_merge_whose_number_the_forge_did_not_answer_is_told_to_try_again_and_asks_nobody() {
+    purlis_core::unsteered!();
+    let (s, asked) = scene();
+    let out = mutate(&s, "mergePullRequest", "PR_unanswered");
+    let Outcome::Held(held) = &out else {
+        panic!("not answered with a reason: {out:?}");
+    };
+    assert_eq!(held.refusal, Refusal::Merge);
+    assert!(held.said.contains("did not answer"), "{}", held.said);
+    assert!(held.said.contains("again"), "{}", held.said);
+    assert!(!held.said.contains("could not read"), "{}", held.said);
     assert!(held.said.contains("Nobody was asked"), "{}", held.said);
     assert!(asked.0.lock().unwrap().is_empty());
 }
@@ -477,4 +505,61 @@ fn gh_pr_merge_with_its_input_as_one_variable_raises_one_ask_that_names_it() {
     };
     assert!(held.said.contains("Ask 41"), "{}", held.said);
     assert_eq!(*asked.0.lock().unwrap(), [seven()], "one ask");
+}
+
+/// [`Pulls`], counting each number read: each is a call to the forge, up to 10 s.
+struct CountedPulls(Arc<std::sync::atomic::AtomicUsize>);
+
+impl ObjectRepo for CountedPulls {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+        Pulls.repo_of(kind, host, id)
+    }
+
+    fn pull_of(
+        &self,
+        kind: Kind,
+        host: &str,
+        id: &str,
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Pulls.pull_of(kind, host, id)
+    }
+}
+
+/// A chat with several repos on one host has the pull request's number read once, not once for
+/// each repo until one matches (#8685): the read names the repo, so one read is all there is.
+#[test]
+fn a_chat_with_many_repos_on_the_host_has_the_number_read_once() {
+    purlis_core::unsteered!();
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let asked = Arc::new(Asked::default());
+    let sink = Arc::clone(&asked);
+    let s = Scene::tuned(CountedPulls(Arc::clone(&reads)), move |proxy| {
+        proxy.with_held(Box::new(Sink(sink)))
+    });
+    let c = ChatId::new("chat-c");
+    let sentinel = s.proxy.enrol(
+        &c,
+        ["acme/one", "acme/two", "acme/app"]
+            .into_iter()
+            .map(|path| AllowedRepo::new(Kind::GitHub, "github.com", 443, path, "main").unwrap())
+            .collect(),
+    );
+    let q = "mutation{ mergePullRequest(input:{pullRequestId:\"PR_kwDO_1\"}){ clientMutationId } }";
+    let out = s.send_as(
+        &c,
+        "POST",
+        "api.github.com",
+        443,
+        "/graphql",
+        Auth::Bearer(sentinel.expose()),
+        &graphql(q, serde_json::json!({})),
+    );
+    assert!(matches!(out, Outcome::Held(_)), "not held: {out:?}");
+    assert_eq!(*asked.0.lock().unwrap(), [seven()], "one ask");
+    assert_eq!(
+        reads.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the number is read once"
+    );
 }

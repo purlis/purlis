@@ -26,11 +26,19 @@ import { atTwiceTheText, tabInto, untilFocused } from "./stories.testkit";
 import { A_VERY_LONG_BRANCH_NAME } from "./ui/list/cutWords.testkit";
 import { expectCutAtWords, untilFitted } from "./ui/list/cutAtWords.testkit";
 import { ELLIPSIS } from "./ui/list/wordCut";
+// Written by core's `the_narrowed_head_s_story_reads_the_long_branch_s_name_as_core_makes_it`:
+// the name is core's, never cleaned here (#8804).
+import A_LONG_BRANCH from "./aLongBranchNamed.json";
 
 const X = { workspace: "smart-ide", repo: "purlis", piece: "narrow-the-explorer-0000" };
 const Y = { workspace: "smart-ide", repo: "purlis", piece: "repos-view-rows-0000" };
 const SITE = { workspace: "smart-ide", repo: "site", piece: null };
 const LONG = { workspace: "smart-ide", repo: "purlis", piece: `${A_VERY_LONG_BRANCH_NAME}-0000` };
+const HYPHENATED = {
+  workspace: "smart-ide",
+  repo: "purlis",
+  piece: `${A_LONG_BRANCH.branch}-0000`,
+};
 
 /** The sidebar's width the design draws the head at (UI.6). */
 const SIDE = 276;
@@ -66,6 +74,29 @@ function withTheLongName() {
   return aModel([
     aWorkspace(
       [aRepo("purlis", [folder(A_VERY_LONG_BRANCH_NAME), folder("narrow-the-explorer")])],
+      undefined,
+      "smart-ide",
+    ),
+  ]);
+}
+
+/** **A 120-character hyphenated branch** (#8804): its row named as core names it, beside X. */
+function withTheHyphenatedBranch() {
+  const folder = (branch: string, name = "") => {
+    const row = {
+      ...aFolder("purlis", branch, FINISHED),
+      path: pathIn("smart-ide", "purlis", branch),
+    };
+    return { ...row, words: { ...row.words, name } };
+  };
+  return aModel([
+    aWorkspace(
+      [
+        aRepo("purlis", [
+          folder(A_LONG_BRANCH.branch, A_LONG_BRANCH.name),
+          folder("narrow-the-explorer"),
+        ]),
+      ],
       undefined,
       "smart-ide",
     ),
@@ -344,6 +375,29 @@ export const TheLongNameInTheHead: Story = {
     ).toBeVisible();
     await the_first_file_row_sits_about_135_px_down(canvasElement, fileOf(LONG.repo, LONG.piece));
     await hovering_each_head_button_shows_its_hover_step(head);
+    await atRest();
+  },
+};
+
+/** **A long hyphenated branch's head ends at a word** (#8804, D28.29, D28.37): the head draws
+ *  the folder's name as core makes it, in words, so its cut ends at a word, never inside the
+ *  branch by characters; the whole name is the head's name. */
+export const TheHyphenatedBranchInTheHead: Story = {
+  parameters: { narrowedTo: HYPHENATED },
+  args: { model: withTheHyphenatedBranch(), chats: [] },
+  play: async ({ canvasElement }) => {
+    const head = await headOf(canvasElement, `Explorer: only ${A_LONG_BRANCH.name}, purlis`);
+    const name = head.querySelector<HTMLElement>('[data-scope="explorer-head"][data-part="name"]');
+    await expect(name).not.toBeNull();
+    await untilFitted(name as HTMLElement);
+    expectCutAtWords(name as HTMLElement, "the hyphenated branch's name");
+    const drawn =
+      name?.querySelector('[data-part="cut-words"] [aria-hidden="true"]')?.textContent ?? "";
+    await expect(drawn.endsWith(ELLIPSIS)).toBe(true);
+    const kept = drawn.slice(0, -ELLIPSIS.length).split(" ");
+    // Whole words of the name, more than its first: cut at a word, not by characters.
+    await expect(kept.length).toBeGreaterThan(1);
+    await expect(A_LONG_BRANCH.name.split(" ").slice(0, kept.length)).toEqual(kept);
     await atRest();
   },
 };

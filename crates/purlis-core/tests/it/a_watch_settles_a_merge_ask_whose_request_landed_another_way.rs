@@ -116,7 +116,7 @@ fn settled(landing: Landing) -> Vec<Watched> {
 #[test]
 fn a_request_enqueued_out_of_band_on_github_settles_its_ask_at_the_next_tick() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": false, "headRefOid": HEAD, "mergeQueueEntry": {"state": "QUEUED"}});
+    let pull = json!({"merged": false, "closed": false, "headRefOid": HEAD, "mergeQueueEntry": {"state": "QUEUED"}});
     let (found, holds, read, unspent) = watched(Kind::GitHub, vec![github_landing(pull)], None);
     assert_eq!(found, settled(Landing::Queued));
     assert!(holds.every().is_empty(), "the ask went");
@@ -132,7 +132,7 @@ fn a_request_enqueued_out_of_band_on_github_settles_its_ask_at_the_next_tick() {
 #[test]
 fn a_request_merged_out_of_band_on_github_settles_its_ask_at_the_next_tick() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": true, "headRefOid": HEAD, "mergeQueueEntry": null});
+    let pull = json!({"merged": true, "closed": true, "headRefOid": HEAD, "mergeQueueEntry": null});
     let (found, holds, read, unspent) = watched(Kind::GitHub, vec![github_landing(pull)], None);
     assert_eq!(found, settled(Landing::Merged));
     assert!(holds.every().is_empty());
@@ -198,7 +198,7 @@ fn an_open_merge_request_on_no_gitlab_train_keeps_its_ask() {
 #[test]
 fn a_request_queued_at_another_head_is_asked_again_there_as_before() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": false, "headRefOid": MOVED,
+    let pull = json!({"merged": false, "closed": false, "headRefOid": MOVED,
                       "mergeQueueEntry": {"state": "QUEUED"}});
     let (found, holds, read, unspent) = watched(
         Kind::GitHub,

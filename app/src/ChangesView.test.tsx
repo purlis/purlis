@@ -56,6 +56,7 @@ function piece(name: string, on: Partial<Piece> = {}): Piece {
     piece: name,
     path: `/p/.worktrees/svc/${name}`,
     branch: name,
+    name: name,
     wired: true,
     stale: false,
     said: "",
