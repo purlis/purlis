@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796513735702,
+  "lastUpdate": 1796514420397,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70518,6 +70518,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0264775,
             "unit": "ms",
             "extra": "median of 5 runs: 101.026, 101.504, 102.026, 102.606, 102.982 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a6fbcb5a3df1ff17a93b0dbb5fe44a6e280b86cb",
+          "message": "Repos view A4.2b: set-aside notices, doctor's trash rows, a refused child's line, R-169, copy unlock (#8160) (#9101)\n\n* Repos view A4.2b: a copy's recovery unlocks registrations locked for a mark it does not hold; the records list every standing set-aside mark (#8160)\n\nR-152/R-528's copy half (D28.38 as amended) and R-628's core reader.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XVH9Z7XGV3SWKYKGTHYNF\nPurlis-Persona: steward\n\n* Repos view A4.2b: the two red-first tests of the last commit (#8160)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XVH9Z7XGV3SWKYKGTHYNF\nPurlis-Persona: steward\n\n* Repos view A4.2b: doctor lists what purlis left in its trash, where a removed folder was, and the refused background class (#8160)\n\nR-501's A4 rows, word for word: unmarked entries, entries whose mark did not end\nremoved or cannot be read, and removed entries the deleting child refuses\n(#9065 item 3), with paths and sizes; set-aside entries apart; the in-chat line.\nThe deleting queue records why its children ran plain (deleting-priority.json)\nand tells refused children apart from a wait. The model gains set_aside_notices\n(still empty) and the app's red test for it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XVH9Z7XGV3SWKYKGTHYNF\nPurlis-Persona: steward\n\n* Repos view A4.2b: set-aside notices in the model and a terminal prune, a refused child's own line, and the restore record's retention (#8160, #9065)\n\nThe sweeper reads each workspace's standing set-aside marks with its open marks and the model\ncarries them (R-628); the app's deleting queue tells it once a child ended, so a mark the child\nset aside reaches the view. A terminal prune says where a mark its child set aside is, and a\nchild that refused says purlis cannot delete it and that doctor lists it, not that the app will\n(#9065 item 3). removing/<mark>.restore.jsonl and .restore.lock go with their mark (R-169).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XVH9Z7XGV3SWKYKGTHYNF\nPurlis-Persona: steward\n\n* Repos view A4.2b: the model's snapshots carry set_aside_notices (#8160)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XVH9Z7XGV3SWKYKGTHYNF\nPurlis-Persona: steward\n\n* Repos view A4.2b: review fixes for #9101 (#8160)\n\n- doctor/mod.rs: cfg(unix) back on mod removed, once on mod left, so purlis-core builds\n  off unix.\n- trash::left is one of TRASH_READERS, its one caller doctor's leftovers rows.\n- From a chat, doctor says once that it cannot read purlis's app state, before it looks at\n  anything, never silence.\n- The copy unlock leaves a lock whose mark the project holds to that mark's row (red under\n  the |_| true mutant).\n- A notice names only a place plainly below its root (StateRecords::place_below).\n- Nits: one scan of removing/ feeds the open marks and the notices (view_of);\n  StateRecords::reading, last_step and last_set_aside shared; the deleting queue's telling\n  built once; the app test asserts the child's notice is absent until reaped; docs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XVH9Z7XGV3SWKYKGTHYNF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T23:07:12Z",
+          "tree_id": "b6cd3e9f82bb567b409c39125d7643a7bef7daec",
+          "url": "https://github.com/purlis/purlis/commit/a6fbcb5a3df1ff17a93b0dbb5fe44a6e280b86cb"
+        },
+        "date": 1796514410549,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5470700000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.546, 0.547, 0.554, 0.564 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.354684499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.221, 16.250, 16.355, 16.375, 16.428 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.19619700000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.186, 101.057, 101.196, 102.506, 103.151 ms"
           }
         ]
       }
