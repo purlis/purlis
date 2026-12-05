@@ -55,8 +55,8 @@ pub fn last_commit_of(clone: &Path, branch: &str, most: u64) -> Option<Commit> {
 /// clone gained since is seen.
 ///
 /// Counted ([`crate::forklock::counting::note_a_git_file_read`]): each branch's loose ref,
-/// each loose object looked for, the store's opening, once (the pack folder's indexes), and
-/// each packed object read from it.
+/// each loose object looked for, the store's opening, once, and each packed object read from
+/// it, whose first read loads the indexes it needs.
 pub struct Commits {
     clone: PathBuf,
     objects: PathBuf,
@@ -120,7 +120,8 @@ fn plain_folder(path: &Path) -> bool {
 
 /// **The clone's pack store, from `objects`**, only where every file in its pack folder is a
 /// plain one (none can hold the open, none is a link out of the clone), the pack folder is a
-/// folder itself, and the clone borrows no objects.
+/// folder itself, and the clone borrows no objects. It never refreshes: a pack or an alternates
+/// file that appears after these checks is not read until the next pass opens a new store.
 fn open(objects: &Path) -> Option<gix::odb::Handle> {
     if std::fs::symlink_metadata(objects.join("info").join("alternates")).is_ok() {
         return None;
@@ -136,7 +137,11 @@ fn open(objects: &Path) -> Option<gix::odb::Handle> {
         }
     }
     crate::forklock::counting::note_a_git_file_read();
-    gix::odb::at(objects, gix::hash::Kind::Sha1).ok()
+    let mut store = gix::odb::at(objects, gix::hash::Kind::Sha1).ok()?;
+    // What it holds is what was checked: a miss never rescans the pack folder or follows an
+    // alternates file that came after the checks above, in this pass.
+    store.refresh_never();
+    Some(store)
 }
 
 /// **The loose commit `id`'s data**, from its file under `objects`: inflated to at most `most`

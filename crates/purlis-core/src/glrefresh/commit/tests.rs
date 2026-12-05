@@ -394,3 +394,76 @@ fn a_last_commit_is_never_read_through_a_linked_objects_folder() {
 
     assert_eq!(last_commit_of(&clone, "lane", MOST), None);
 }
+
+/// **A subject made only of what draws as nothing is said as nothing** (D28.14): the row
+/// keeps its commit, with an empty subject.
+#[test]
+fn a_subject_of_nothing_visible_is_empty_and_the_commit_is_kept() {
+    let (_dir, clone) = a_clone();
+    let id = committed(&clone, "lane", "\u{202e}\u{200b}\u{feff}\u{2066}\u{2069}\n");
+    let commit = last_commit_of(&clone, "lane", MOST).expect("the commit is read");
+    assert_eq!(commit.sha, id.to_string());
+    assert_eq!(commit.subject, "");
+}
+
+/// The packs in the clone's pack folder.
+fn packs(clone: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(clone.join(".git/objects/pack"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect()
+}
+
+/// **A pass reads only the packs its store was opened on** (#8995): a pack, or an
+/// alternates file, that appears after a pass's first packed read is not read in that pass,
+/// as it was not checked; the next pass's store reads what it can check.
+#[test]
+fn a_pack_or_alternates_that_appears_within_a_pass_is_not_read_in_it() {
+    let (_dir, clone) = a_clone();
+    let git = |args: &[&str]| {
+        let done = crate::testgit::run(&clone, args);
+        assert!(done.ok(), "git {args:?}: {done:?}");
+    };
+    committed(&clone, "one", "One\n");
+    git(&["repack", "-a", "-d", "-q"]);
+    git(&["prune-packed"]);
+    let pass = Commits::of(&clone, MOST);
+    assert!(pass.last_commit("one").is_some(), "the store is opened");
+
+    // A new pack, holding only `two`, after the pass opened its store.
+    let before = packs(&clone);
+    committed(&clone, "two", "Two\n");
+    git(&["repack", "-d", "-q"]);
+    git(&["prune-packed"]);
+    assert_eq!(
+        pass.last_commit("two"),
+        None,
+        "a pack that appeared within the pass"
+    );
+    assert!(
+        Commits::of(&clone, MOST).last_commit("two").is_some(),
+        "the control: the next pass reads it"
+    );
+
+    // The same pack moved to another store the clone then borrows from.
+    let pass = Commits::of(&clone, MOST);
+    assert!(pass.last_commit("one").is_some(), "the store is opened");
+    let other = clone.parent().unwrap().join("other-objects/pack");
+    std::fs::create_dir_all(&other).unwrap();
+    for new in packs(&clone)
+        .into_iter()
+        .filter(|path| !before.contains(path))
+    {
+        std::fs::rename(&new, other.join(new.file_name().unwrap())).unwrap();
+    }
+    std::fs::write(
+        clone.join(".git/objects/info/alternates"),
+        format!("{}\n", other.parent().unwrap().display()),
+    )
+    .unwrap();
+    assert_eq!(
+        pass.last_commit("two"),
+        None,
+        "an alternates file that appeared within the pass"
+    );
+}
