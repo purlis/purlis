@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796426227794,
+  "lastUpdate": 1796429697050,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69342,6 +69342,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7301225,
             "unit": "ms",
             "extra": "median of 5 runs: 100.802, 101.696, 101.730, 102.240, 102.319 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8ad130316ed27739a127fb84bf91d319bfb350db",
+          "message": "A2d: the fake forge's GitLab mode, REST only, round 2 (#8832) (#9049)\n\n* Fake forge: GitHub REST for pull requests and issues, with mergeable null until computed (#8829)\n\nThe fake answers pulls (create, read, list, patch, files, commits, update-branch) and issues\n(create, read, list, patch, comments, labels, the timeline, sub_issues, dependencies/blocked_by),\nrepo labels and milestones, over one number sequence. mergeable is null on the first read after\na head or base move and git merge-tree's answer once the fake's clock has moved past it. Lists\npage with GitHub's Link header (repositories/41/...), every API GET carries an ETag and answers\n304 to a matching If-None-Match, and the merge queue is a static empty one until A2e.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90XYG72ZSDHX4HTQQBGZF97\nPurlis-Persona: steward\n\n* A2a round 2: the fake forge's GitHub REST, fidelity fixes from the Fable review (#8829)\n\n- POST issues records a labeled event per label and milestoned, through set_labels.\n- A query key or value the fake does not model is a 404 naming it and an unknown row;\n  since (on updated_at), sort=comments for issues and sort/direction for pulls are modelled.\n- pulls?head=<branch> without an owner ignores the filter, as GitHub does (unverified, A7c).\n- Removing a label matches it case aside.\n- PATCH pulls checks the whole patch before moving the base, and ignores labels, a milestone\n  and a state reason.\n- state_reason is validated (422) and changes while an issue stays closed.\n- update-branch: GitHub's documented url and head-mismatch message (unverified, A7c).\n- mergeable: the first read after any move is null, even a tick after it; the answer comes a\n  tick after that read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90Z2RGRE33XJ83GZX8VWB3K\nPurlis-Persona: steward\n\n* A2d: the fake forge's GitLab mode, REST only (#8832)\n\nGitLab's REST for group/proj: projects by path and id, merge requests\n(create, read, list, update, merge, pipelines, approvals, notes) with an\niid per project and kind, pipelines and jobs (trace, play, retry),\nrepository files, compare, branches, tags and commits, protected branches\nwith push and merge access levels, x-next-page pagination and GitLab's\nerror bodies (each unverified until a capture). A GitLab GraphQL call is\nan unknown row; an unmodelled query or body parameter is one too.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M910V648HP6X6JPPX9MAVS3D\nPurlis-Persona: steward\n\n* A2d round 2: the real glab against GitLab mode in CI, and the Fable review's fidelity fixes (#8832)\n\n- Listener case drives glab mr view and glab ci get -b main, then assert_clean.\n- Merge: 405 for a conflict already known or a deleted source; 422 for one found at merge.\n- remove_source_branch_after_merge is false, as the MR default.\n- Pipeline status: panics on an unmodelled job status, all-skipped is skipped,\n  allow_failure applies to any job (gitlab_allow_failure).\n- gitlab.rs names the unenforced push levels and allow_force_push for A2e (#8833).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M912RKJDRDM1P78EWF371C64\nPurlis-Persona: steward\n\n* glab_views_a_merge_request test opens with unsteered!() (PR #9007's red)\n\nThe steering gate wants purlis_core::unsteered!(); as each test's first\nstatement; a use line came before it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91BCVK6V3GJQHRD9W1FZX93\nPurlis-Persona: steward\n\n* fake-forge: name GitLab's repository compare and commit apart from GitHub's (#9028 after #9029)\n\nA2a2 (#9029) added FakeForge::compare and ::commit for GitHub's reads; A2d\nadded methods of the same names for GitLab's repository/compare and\nrepository/commits/:sha. Git merged both into one inherent impl set, which\ndoes not compile (E0592). They answer different forges with different\nsignatures, so neither can serve the other: GitHub's keep their names,\nGitLab's become repository_compare and repository_commit, after their paths.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91K8DBASWD2CBZ9DC5J6EET\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T23:39:33Z",
+          "tree_id": "d81a8a2a4419425145afc754aac890fc40abc7fb",
+          "url": "https://github.com/purlis/purlis/commit/8ad130316ed27739a127fb84bf91d319bfb350db"
+        },
+        "date": 1796429687831,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7521715,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.727, 0.741, 0.752, 0.753, 0.768 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4262085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.292, 16.413, 16.426, 16.524, 16.598 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9135735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.301, 101.760, 101.914, 102.123, 102.462 ms"
           }
         ]
       }
