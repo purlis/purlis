@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796511095411,
+  "lastUpdate": 1796513735702,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70476,6 +70476,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1951315,
             "unit": "ms",
             "extra": "median of 5 runs: 100.981, 101.184, 102.195, 102.232, 102.639 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "57f4be8d668c71bd341af148f04c6d4de7eacb5a",
+          "message": "Guards read every heredoc body line a shell may run (#9113)\n\n* Guards read the heredoc body lines a shell may run in place\n\nThe change of #9091 at 98ea4957e2, applied onto current main.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93R2Y2ES673FZJJJWT9SNG1\nPurlis-Persona: steward\n\n* Guards join a continued line before choosing the lines they read\n\nA line ending in a backslash is joined to the next before the every-line reading picks the\nlines to read, so a command split over two lines is read whole wherever its second half\nstands. The branch-git and project-git guards read a body line a shell may run in place whose\nprogram is a variable as git, as the release floor does, where the whole line lexes.\n\nTests pin the layout's fed flag on a body read again past the lines before its\nsubstitution's close, the join, and lines kept unread. The floor's re-reading of fed scripts,\nwhich no answer depended on, is dropped; its refusal of an unreadable fed script stays.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93R2Y2ES673FZJJJWT9SNG1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T22:42:27Z",
+          "tree_id": "e773a2663f44611a9692a82756c32f8a5b393425",
+          "url": "https://github.com/purlis/purlis/commit/57f4be8d668c71bd341af148f04c6d4de7eacb5a"
+        },
+        "date": 1796513726339,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.702852,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.660, 0.689, 0.703, 0.704, 0.728 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.581255499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.406, 16.514, 16.581, 16.690, 16.708 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0264775,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.026, 101.504, 102.026, 102.606, 102.982 ms"
           }
         ]
       }
