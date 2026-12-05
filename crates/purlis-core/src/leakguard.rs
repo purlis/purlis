@@ -1644,10 +1644,19 @@ struct Doubts {
     /// It does what no [`Track`] follows (round 2): it runs `eval`, or a trap that moves; it
     /// sets a shell option that changes where a move lands ([`MOVE_OPTIONS`]); it names a
     /// zsh named directory or a user's home (`~v`), a `~` in braces (`~{-,+}`), `$OLDPWD`,
-    /// `$PWD` or `$HOME` through an operator (`${OLDPWD%/}`), or it sets `OLDPWD` or `PWD`. The
+    /// `$PWD` or `$HOME` through an operator (`${OLDPWD%/}`) where it names a place (#9060), or
+    /// it sets `OLDPWD` or `PWD`. The
     /// shell may then stand anywhere, so every relative read is refused.
     lost: bool,
+    /// It may let a glob match a dot folder (#9060): it names bash's `dotglob` or zsh's
+    /// `globdots`, sets `GLOBIGNORE` (which turns `dotglob` on in bash), or gives a glob zsh's
+    /// `D` qualifier (`*(D)`). A glob segment ([`GLOBS`]) may then be the state folder
+    /// ([`Self::matter`]).
+    dotglob: bool,
 }
+
+/// The characters with which a segment is a glob.
+const GLOBS: [char; 3] = ['*', '?', '['];
 
 /// The shell options, as zsh spells them (its case and its underscores dropped), that change
 /// where a move lands, in zsh or in bash (`cdable_vars`, `cdspell`, `dirspell`, `autocd`):
@@ -1679,6 +1688,7 @@ impl Doubts {
         });
         let mut doubts = Doubts {
             not_builtin: not_builtin.is_match(raw),
+            dotglob: qualifies_a_glob_with_dots(raw),
             ..Doubts::default()
         };
         for seg in segments {
@@ -1697,8 +1707,33 @@ impl Doubts {
             // reader takes may be anywhere; and a command that sets a variable by its name
             // (`export`, `read`, `for`) may set `PWD` or `OLDPWD`.
             let names_place = |w: &String| names_whole(w, "PWD") || names_whole(w, "OLDPWD");
-            if (matches!(base.as_str(), "setopt" | "unsetopt" | "shopt" | "set")
-                && args().any(|w| names_a_move_option(w)))
+            // `$HOME`, `$PWD` or `$OLDPWD` through an operator (`${OLDPWD%/}`) where it names a
+            // place: a move's word, a reader's file operand, a walk's, a file the command opens
+            // (a redirection's target) or a wrapper's directory. Text it only prints (`echo`, a
+            // heredoc body, a grep pattern), or a value it gives another variable, names none:
+            // where that variable is moved to or read from, the shell decides the place, which
+            // is a doubt of its own.
+            let operator_names_a_place = seg.iter().any(|w| w.contains("${")) && {
+                let reader =
+                    READERS.contains(&base.as_str()) || matches!(base.as_str(), "." | "source");
+                let mut placed: Vec<&String> = it.reads.iter().chain([&it.chdir]).collect();
+                if CHDIR_BUILTINS.contains(&base.as_str()) || walks_directories(&it.prog, &it.argv)
+                {
+                    placed.extend(args());
+                }
+                let operands = if reader {
+                    spliced_operands(&file_operands(&it.prog, &it.argv))
+                } else {
+                    Vec::new()
+                };
+                placed
+                    .into_iter()
+                    .chain(&operands)
+                    .any(|w| through_an_operator(w))
+            };
+            if operator_names_a_place
+                || (matches!(base.as_str(), "setopt" | "unsetopt" | "shopt" | "set")
+                    && args().any(|w| names_a_move_option(w)))
                 || seg
                     .iter()
                     .any(|w| w.starts_with("options[") && names_a_move_option(w))
@@ -1725,6 +1760,7 @@ impl Doubts {
     fn read(&mut self, word: &str) {
         self.cdpath |= word.contains("CDPATH") || word.contains("cdpath");
         self.home |= names_whole(word, "HOME");
+        self.dotglob |= lets_a_glob_match_a_dot_folder(word);
         let braced_tilde = tilde_in_braces(word);
         self.back |= word == "-" || word.contains("OLDPWD") || word.contains("~-") || braced_tilde;
         if self.lost {
@@ -1736,15 +1772,11 @@ impl Doubts {
             .iter()
             .skip(usize::from(word.starts_with('~')))
             .any(|rest| names_a_named_dir(rest));
-        let operator = ["${HOME", "${OLDPWD", "${PWD"].iter().any(|name| {
-            word.match_indices(name)
-                .any(|(at, _)| !word[at + name.len()..].starts_with('}'))
-        });
         let assigned = ["PWD", "OLDPWD"].iter().any(|name| {
             word.strip_prefix(name)
                 .is_some_and(|rest| rest.starts_with('=') || rest.starts_with("+="))
         });
-        self.lost = named_dir || braced_tilde || assigned || operator;
+        self.lost = named_dir || braced_tilde || assigned;
     }
 
     /// Both texts' doubts: a text's own and those of the text it stands in.
@@ -1755,24 +1787,78 @@ impl Doubts {
             not_builtin: self.not_builtin || other.not_builtin,
             back: self.back || other.back,
             lost: self.lost || other.lost,
+            dotglob: self.dotglob || other.dotglob,
         }
     }
 
     /// Whether the shell standing in `place` matters to a read: a read word relative to it may
-    /// reach a secret that it does not name itself (#8971). A place the shell decides (a glob,
-    /// an expansion, a place made before the line or cut short), or one that names the state
-    /// folder; and any place where the call stands in the state folder ([`Bound::in_state`],
-    /// which [`Track::matters`] asks). Every other place is a plain folder outside it, from
-    /// which a word reaches a secret only by naming the state folder, which is read from
-    /// wherever the shell stands.
+    /// reach a secret that it does not name itself (#8971). A place with a segment that may be
+    /// the state folder or hold it (an expansion, a brace, a glob that may complete into its
+    /// name, or its name; [`could_hold_the_state_folder`]), as a place made before the line
+    /// (`$OLDPWD`) is, and one cut short below a start that may hold it ([`bounded`]); and any
+    /// place where the call stands in the state folder ([`Bound::in_state`], which
+    /// [`Track::matters`] asks). Every other place is a folder outside it, a glob that cannot
+    /// complete into its name (`a*`), a name that only holds its letters (`dev.purlis.app`) and
+    /// a place cut short below a start that cannot hold it too (#9060), from which a word
+    /// reaches a secret only by naming the state folder, which is read from wherever the shell
+    /// stands.
     fn matter(self, place: &str) -> bool {
-        place.contains(SHELL_DECIDES)
-            || place.contains(['\u{0}', '{', '`'])
+        place.contains('`')
             || (self.home && place.contains('~'))
-            || holds_a_state_name(place)
+            || (self.dotglob && place.contains(GLOBS))
+            || ((place.contains(['$', '{', '*', '?', '[']) || holds_a_state_name(place))
+                && place
+                    .split('/')
+                    .any(|seg| could_hold_the_state_folder(seg) || is_the_state_folder(seg)))
             // A name of the state folder spelt with a letter the pattern folds (`İ`, `ı`).
             || (!place.is_ascii() && names_a_vault_path(place))
     }
+}
+
+/// Whether `word`, as the shell reads it, may let a glob match a dot folder ([`Doubts::dotglob`]):
+/// it names `dotglob` or `globdots` in any case, with any underscores (`GLOB_DOTS`,
+/// `options[globdots]`), names `GLOBIGNORE` to set it, or holds a glob followed by a zsh glob
+/// qualifier that holds a `D` (`*(D)`, `*(/D)`, `*(#qD)`).
+fn lets_a_glob_match_a_dot_folder(word: &str) -> bool {
+    if !word.contains(['g', 'G', '(']) {
+        return false;
+    }
+    let folded: String = word
+        .chars()
+        .filter(|c| *c != '_')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if folded.contains("dotglob") || folded.contains("globdots") || names_whole(word, "GLOBIGNORE")
+    {
+        return true;
+    }
+    qualifies_a_glob_with_dots(word)
+}
+
+/// Whether `text` holds a glob followed by a zsh glob qualifier that holds a `D` (`*(D)`,
+/// `*(/D)`, `*(#qD)`). Read from the text as written too ([`Doubts::of`]): the lexer cuts a
+/// word at its `(`.
+fn qualifies_a_glob_with_dots(text: &str) -> bool {
+    text.match_indices('(').any(|(at, _)| {
+        text[..at].ends_with(|c: char| GLOBS.contains(&c) || c == ']' || c.is_alphanumeric())
+            && text[..at]
+                .rsplit(|c: char| c.is_whitespace() || ";&|<>".contains(c))
+                .next()
+                .is_some_and(|word| word.contains(GLOBS))
+            && text[at + 1..]
+                .split(')')
+                .next()
+                .is_some_and(|qualifiers| qualifiers.contains('D'))
+    })
+}
+
+/// Whether `word` reads `$HOME`, `$PWD` or `$OLDPWD` through an operator (`${OLDPWD%/}`,
+/// `${HOME:-x}`), which may give a place no [`Track`] follows ([`Doubts::lost`]).
+fn through_an_operator(word: &str) -> bool {
+    ["${HOME", "${OLDPWD", "${PWD"].iter().any(|name| {
+        word.match_indices(name)
+            .any(|(at, _)| !word[at + name.len()..].starts_with('}'))
+    })
 }
 
 /// Whether `word` names the variable `name` to set it, export it or hand its name on: the whole
@@ -1856,7 +1942,8 @@ fn names_a_move_option(word: &str) -> bool {
     MOVE_OPTIONS.iter().any(|name| option.contains(name))
 }
 
-/// Whether `place` holds a name of the state folder anywhere, in any case.
+/// Whether `place` holds a name of the state folder anywhere, in any case: a place that holds
+/// none, and nothing the shell decides, is a plain folder outside it ([`Doubts::matter`]).
 fn holds_a_state_name(place: &str) -> bool {
     let seg = place.to_lowercase();
     crate::names::STATE_DIR
@@ -6297,6 +6384,96 @@ mod tests {
         assert_eq!(
             let_through(&in_state, "/plane/.charter"),
             Vec::<String>::new()
+        );
+    }
+
+    /// **`$HOME`, `$PWD` or `$OLDPWD` through an operator leaves the place unknown only where
+    /// it names a place** (#9060): a move's word, a reader's file operand, a redirection's
+    /// target or a wrapper's directory, or a variable a later move or read takes.
+    #[test]
+    fn an_operator_on_a_place_variable_is_a_doubt_only_where_it_names_a_place() {
+        let prefix = "pushd /srv; pushd /plane/.charter; popd; ";
+        let at_root: Vec<String> = [
+            "v=${OLDPWD%/}; cd $v; cat v*/f.json",
+            "v=${OLDPWD%/}; cat $v/v*/f.json",
+            "cat < ${OLDPWD%/}/v*/f.json",
+            "env -C ${OLDPWD%/} cat v*/f.json",
+            "pushd ${OLDPWD%/}; cat v*/f.json",
+            "for d in ${OLDPWD%/}; do cat $d/v*/f.json; done",
+            "grep -r token ${OLDPWD%/}",
+        ]
+        .iter()
+        .map(|line| format!("{prefix}{line}"))
+        .collect();
+        let at_root: Vec<&str> = at_root.iter().map(String::as_str).collect();
+        assert_eq!(let_through(&at_root, "/plane"), Vec::<String>::new());
+        let state = Path::new("/plane/.charter");
+        for line in [
+            "cat <<EOF\n${HOME:-a\nb}\nEOF",
+            "cat <<EOF\n${OLDPWD%/}\nEOF",
+            "echo \"${HOME%/}\"; cat README.md",
+            "printf '%s\\n' \"${PWD##*/}\"; cat README.md",
+            "name=${PWD##*/}; cat README.md",
+            "grep -n \"${HOME%/}\" README.md",
+        ] {
+            for cwd in ["", "/plane", "/plane/workspaces/smart-ide"] {
+                assert_eq!(read_by_the_arms(line, cwd, state), None, "{cwd}: {line}");
+            }
+        }
+    }
+
+    /// **A glob that cannot complete into the state folder's name, and a folder that only holds
+    /// its letters, are folders outside it** (#9060): a move from one is followed as one that
+    /// runs, so a long run of them is followed for ever. A glob that may complete into the
+    /// name, and a place inside the state folder, are still read both ways, and a run of them
+    /// is still refused once its places are too big to keep.
+    #[test]
+    fn a_run_of_moves_below_a_place_that_cannot_be_the_state_folder_is_followed_for_ever() {
+        let state = Path::new("/plane/.charter");
+        for unit in [
+            "cd a*; cat b; ",
+            "cd dev.purlis.app; cat b; ",
+            "cd x*/a; cd b; cat c; ",
+            "cd a*; false && cd b; cat c; ",
+        ] {
+            let cmd = format!("{}true", unit.repeat(1000));
+            for cwd in ["", "/plane", "/plane/workspaces/smart-ide"] {
+                assert_eq!(read_by_the_arms(&cmd, cwd, state), None, "{cwd}: {unit}");
+            }
+        }
+        let refused = [
+            "cd .c*; false && cd ..; cat vaults/f.json",
+            "cd *; false && cd ..; cat vaults/f.json",
+            "cd a*; cd .c*; false && cd ..; cat vaults/f.json",
+            "cd dev.purlis.app; cd .charter; false && cd ..; cat vaults/f.json",
+            // Where a glob may match a dot folder (bash's `dotglob`, zsh's `globdots` or a
+            // `(D)` qualifier), a glob that does not begin with a letter of its own may be the
+            // state folder.
+            "shopt -s dotglob; cd *; cd x; cat vaults/f.json",
+            "shopt -s dotglob; cd ?charter; cd x; cat vaults/f.json",
+            "shopt -s dotglob; cd *r; cd x; cat vaults/f.json",
+            "shopt -s dotglob; cd [.]charter; cd x; cat vaults/f.json",
+            "shopt -s dotglob; cd *; false && cd ..; cat vaults/f.json",
+            "shopt -s dotglob; for i in 1; do cd *; cd x; done; cat vaults/f.json",
+            "setopt globdots; cd *; cd x; cat vaults/f.json",
+            "setopt GLOB_DOTS; cd ?charter; cd x; cat vaults/f.json",
+            "set -o globdots; cd *; cd x; cat vaults/f.json",
+            "setopt glob_dots; cd *r; cd x; cat vaults/f.json",
+            "options[globdots]=on; cd *; cd x; cat vaults/f.json",
+            "cd *(D); cd x; cat vaults/f.json",
+            "cd ?charter(D); cd x; cat vaults/f.json",
+            "cd *(/D); cd x; cat vaults/f.json",
+            "GLOBIGNORE=x; cd *; cd x; cat vaults/f.json",
+        ];
+        assert_eq!(let_through(&refused, "/plane"), Vec::<String>::new());
+        let in_state = format!(
+            "{}cat README.md",
+            "pushd app; npm test; popd; ".repeat(1000)
+        );
+        assert_eq!(
+            read_by_the_arms(&in_state, "/plane/.charter", state),
+            Some(crate::guardcaps::too_deep_refusal()),
+            "past the cap"
         );
     }
 

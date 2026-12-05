@@ -7,8 +7,10 @@
   word that names a place on the directory stack by its number (`~1`, `~+1`), and a move under
   a `CDPATH` or a `HOME` the line sets. Where the shell may then stand in or near the state
   folder, a later read is refused as if the shell may stand anywhere it could have reached.
-  Between plain folders outside it the move is followed as one that ran, so everyday lines
-  stay allowed.
+  Between folders outside it the move is followed as one that ran, so everyday lines stay
+  allowed however long they run: a glob that cannot match the state folder (`cd a*`) and a
+  folder whose name only holds its letters count as outside it, unless the line lets a glob
+  match a dot folder (`dotglob`, `globdots`, `GLOBIGNORE`, a `(D)` qualifier).
 - Everyday moves wrapped in an `if`, a `for`, a `while` or a `{ … }` group that come back to
   where they started, such as `for d in a b; do (cd crates/$d && cargo test); done`, are
   allowed however often they repeat, where they were refused as too deep after a few repeats. A
@@ -19,4 +21,7 @@
   in doubt is read from the words as the shell reads them, so quoting no longer hides it, and a
   name like `JAVA_HOME` no longer counts as setting `HOME`. A line that runs `eval`, sets a
   shell option that changes where `cd` lands (`cdablevars`, `autopushd`, `autocd`), names a
-  zsh named directory, or rewrites `$OLDPWD` or `$PWD` has every relative read refused.
+  zsh named directory, or rewrites `$OLDPWD` or `$PWD` has every relative read refused. So
+  does `$HOME`, `$PWD` or `$OLDPWD` through an operator (`${OLDPWD%/}`), but only where it
+  names a place a move or a read takes: in a heredoc body, `echo` text, a `grep` pattern or
+  another variable's value it no longer refuses the line.
