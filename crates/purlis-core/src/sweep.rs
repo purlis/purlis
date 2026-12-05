@@ -1740,6 +1740,24 @@ pub mod said {
     /// was put back (R-116, step 11).
     pub const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
 
+    /// What a mark ends `released` with where a chat started in its folder after it was marked
+    /// (R-114's step 6, R-157).
+    pub const CHAT_MEANWHILE: &str = "a chat started in it meanwhile";
+
+    /// **What the person's prune says of a folder it kept** (R-157): design §3.6's own line,
+    /// "Kept {x}: …." with no size, where the removal began and stopped for one of its two
+    /// reasons; any other reason as prune has always said it, `sized` after the name.
+    pub fn kept(named: &str, sized: &str, kept: &super::Kept) -> String {
+        use super::{Kept, NotFinished};
+        match kept {
+            Kept::Held(why) if why == CHAT_MEANWHILE => format!("Kept {named}: {why}."),
+            Kept::Not(NotFinished::Unread(why)) if why == CHANGED_WHILE_REMOVING => {
+                format!("Kept {named}: {why}.")
+            }
+            _ => format!("Kept {named}{sized}: {}", kept.why()),
+        }
+    }
+
     /// **The set-aside sentence** (design §7.1, spec.md's rows; B-2): an entry purlis stopped
     /// working on, `why`, standing at `path`. F2.1 later gives the same strings as the set-aside
     /// kept reason; until then this is their source.

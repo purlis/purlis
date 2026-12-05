@@ -216,6 +216,24 @@ fn holder(
     })
 }
 
+/// **[`holder`], once the folder is marked** (R-157): a chat found there now started in it after
+/// it was judged, and is said so in design §3.6's words; who is open not known keeps its own.
+fn holder_since_marked(
+    plane: &Path,
+    asked: &Asked<'_>,
+    at: &Located,
+    path: Option<&Path>,
+    open: &crate::dispatchplace::OpenChats,
+) -> Option<PruneKept> {
+    let me = asked.asker.who.chat.as_deref();
+    finished::held::held(plane, at, path, open, me).map(|holder| match holder {
+        finished::held::Holder::Chat { .. } => {
+            PruneKept::HeldOpen(super::said::CHAT_MEANWHILE.to_owned())
+        }
+        finished::held::Holder::NotKnown(why) => PruneKept::HeldOpen(why),
+    })
+}
+
 /// The mark ended `released`, for `why`, its folder in place: best-effort, since recovery
 /// releases a mark left at `marked` whose lock it can take.
 fn release(records: &dyn Records, mark: &Mark, now: jiff::Timestamp, why: String) {
@@ -489,7 +507,7 @@ fn claim_for_a_chat(
     let _claims = piececlaim::locked_for(plane, &at.workspace, asked.who, now)
         .map_err(PruneKept::HeldOpen)?;
     open.live = piececlaim::live_with_claims_since(plane, &at.workspace, open.live, since);
-    if let Some(kept) = holder(plane, asked, at, path, &open) {
+    if let Some(kept) = holder_since_marked(plane, asked, at, path, &open) {
         return Err(kept);
     }
     // A chat with no id judges as any chat does, and takes no claim, having none to log.
@@ -498,9 +516,11 @@ fn claim_for_a_chat(
     }
     let judged = piececlaim::Judged::ByAChat(open.live.as_deref());
     piececlaim::take_for_removal(plane, at, asked.asker.who, judged, now).map_err(|not| match not {
-        piececlaim::NotTaken::Held(why) | piececlaim::NotTaken::Unrecorded(why) => {
-            PruneKept::HeldOpen(why)
+        // Another chat's claim, taken since the folder was marked.
+        piececlaim::NotTaken::Held(_) => {
+            PruneKept::HeldOpen(super::said::CHAT_MEANWHILE.to_owned())
         }
+        piececlaim::NotTaken::Unrecorded(why) => PruneKept::HeldOpen(why),
     })
 }
 
@@ -536,7 +556,7 @@ fn confirm_in_place(
     // Last, nearest the act: who is open and who holds it, so a chat that claims it while the
     // reads above take their time is still found.
     let after = super::who_is_open(asked);
-    holder(plane, asked, at, path, &after)
+    holder_since_marked(plane, asked, at, path, &after)
 }
 
 /// **The folders of `folder`'s workspace that link into it now**, each as `<repo> · <piece>`,
