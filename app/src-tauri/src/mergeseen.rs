@@ -33,7 +33,7 @@
 //! The forge's text (a head ref) is untrusted: it is matched by exact ref and logged only
 //! through `one_line`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -64,11 +64,12 @@ pub(crate) trait Heads: Send + Sync {
         key: &WatchKey,
         caller: &Caller,
     ) -> Result<Vec<purlis_core::forge::pr::Merging>, ForgeError>;
-
-    /// **The commit `branch` is at in clone `at`**, read from git's files alone
-    /// ([`purlis_core::glrefresh::tip_of`]); `None` where it is not read for certain (#9071).
-    fn tip(&self, at: &CloneAt, branch: &str) -> Option<String>;
 }
+
+/// **The commit each of `branches` is at in clone `at`** (#9071): each one read for certain, from
+/// git's files alone ([`purlis_core::glrefresh::Refs`]), in the app ([`tips_from_files`]); a
+/// test's fake otherwise.
+pub(crate) type Tips = Arc<dyn Fn(&CloneAt, &[&str]) -> BTreeMap<String, String> + Send + Sync>;
 
 /// How a clone's `origin` is fetched: `fetch_remote` in the app.
 pub(crate) type Fetches = Arc<dyn Fn(&CloneAt) -> Result<(), String> + Send + Sync>;
@@ -83,6 +84,7 @@ pub(crate) use purlis_core::sweep::sweeper::Asks;
 pub(crate) struct MergesSeen {
     heads: Arc<dyn Heads>,
     fetches: Fetches,
+    tips: Tips,
     /// The shared clock a failing fetch's next try is read on.
     time: Arc<dyn Time>,
     limits: Limits,
@@ -121,6 +123,16 @@ struct Settling {
     /// Whether the last read failed.
     failing: bool,
 }
+
+/// A clone of a repo's round: where it is, its listed folders, and its RequestCache.
+type Listed<'a> = (
+    &'a CloneAt,
+    &'a [purlis_core::sweep::ListedFolder],
+    Arc<RequestCache>,
+);
+
+/// An open request as kept: its number, how it merges, and the head the forge last named.
+type Kept = (u64, purlis_core::forge::pr::Mergeable, Option<String>);
 
 /// A due folder: the request it was matched to, and its branch.
 type Due = BTreeMap<Folder, (u64, String)>;
@@ -165,9 +177,21 @@ impl MergesSeen {
         time: Arc<dyn Time>,
         limits: Limits,
     ) -> Arc<MergesSeen> {
+        Self::reading(heads, fetches, Arc::new(tips_from_files), time, limits)
+    }
+
+    /// [`MergesSeen::new`], reading each clone's branch tips through `tips`.
+    pub(crate) fn reading(
+        heads: Arc<dyn Heads>,
+        fetches: Fetches,
+        tips: Tips,
+        time: Arc<dyn Time>,
+        limits: Limits,
+    ) -> Arc<MergesSeen> {
         Arc::new(MergesSeen {
             heads,
             fetches,
+            tips,
             time,
             limits,
             watches: OnceLock::new(),
@@ -468,13 +492,15 @@ impl MergesSeen {
         let now = self.time.monotonic();
         let (caches, opens) = {
             let mut state = lock(&self.state);
-            let caches: Vec<(&CloneAt, Arc<RequestCache>)> = clones
+            let caches: Vec<Listed<'_>> = clones
                 .iter()
-                .filter_map(|(at, _)| Some((at, Self::cache_of(&state, &at.plane)?)))
+                .filter_map(|(at, folders)| {
+                    Some((at, folders.as_slice(), Self::cache_of(&state, &at.plane)?))
+                })
                 .collect();
             let opens: Vec<(u64, Mergeable)> = caches
                 .iter()
-                .flat_map(|(at, cache)| cache.opens(&at.ws, &at.repo))
+                .flat_map(|(at, _, cache)| cache.opens(&at.ws, &at.repo))
                 .collect();
             if opens.is_empty() {
                 state.settling.remove(key);
@@ -482,13 +508,17 @@ impl MergesSeen {
             }
             (caches, opens)
         };
-        // Each open request's branch tip in a listed folder's clone, read outside the lock.
-        let (tips, stale) = self.tips(clones, &caches);
+        // Each open request's branch tips, one per clone with a listed folder on it, read
+        // outside the lock. A head is behind where any of them is another commit: one test,
+        // for the round's due and for what its read leaves alike.
+        let (tips, kept) = self.tips(&caches);
         let behind = |number: u64, head: Option<&str>| {
-            tips.get(&number)
-                .zip(head)
-                .is_some_and(|(tip, head)| tip != head)
+            head.zip(tips.get(&number))
+                .is_some_and(|(head, tips)| tips.iter().any(|tip| tip != head))
         };
+        let stale = kept.iter().any(|(number, merges, head)| {
+            *merges == Mergeable::Clean && behind(*number, head.as_deref())
+        });
         let due = {
             let mut state = lock(&self.state);
             let settling = state.settling.entry(key.clone()).or_default();
@@ -514,7 +544,7 @@ impl MergesSeen {
             Ok(said) => said.iter().map(|one| (one.number, one.clone())).collect(),
             Err(_) => BTreeMap::new(),
         };
-        for (at, cache) in &caches {
+        for (at, _, cache) in &caches {
             cache.merging(&at.ws, &at.repo, &said);
         }
         let mut state = lock(&self.state);
@@ -560,38 +590,40 @@ impl MergesSeen {
         1
     }
 
-    /// **The tip of each open request's branch** in the clone of a listed folder on that branch
-    /// (#9071), by the request's number, where it is read for certain; and whether a request kept
-    /// Clean names a head that is not its tip, so the Clean is about another commit.
-    fn tips(
-        &self,
-        clones: &[(CloneAt, Vec<purlis_core::sweep::ListedFolder>)],
-        caches: &[(&CloneAt, Arc<RequestCache>)],
-    ) -> (BTreeMap<u64, String>, bool) {
-        use purlis_core::forge::pr::Mergeable;
-        let mut tips = BTreeMap::new();
-        let mut stale = false;
-        for (at, cache) in caches {
-            let listed = clones
+    /// **Each open request's branch tips** (#9071): for each clone, the commit the branch of
+    /// each open request kept for a listed folder there is at, read once a clone for all its
+    /// branches, by the request's number; and each such request as kept: how it merges and the
+    /// head the forge last named.
+    fn tips(&self, caches: &[Listed<'_>]) -> (BTreeMap<u64, BTreeSet<String>>, Vec<Kept>) {
+        let mut tips: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+        let mut kept = Vec::new();
+        for (at, folders, cache) in caches {
+            let branches: BTreeSet<&str> = folders
                 .iter()
-                .filter(|(other, _)| other == *at)
-                .flat_map(|(_, folders)| folders)
-                .filter(|folder| !folder.gone);
-            for branch in listed.filter_map(|folder| folder.branch.as_deref()) {
-                let Some(open) =
-                    purlis_core::reposmodel::open_request(cache, &at.ws, &at.repo, branch)
-                else {
-                    continue;
-                };
-                let Some(tip) = self.heads.tip(at, branch) else {
-                    continue;
-                };
-                stale |= open.mergeable == Mergeable::Clean
-                    && open.head.as_deref().is_some_and(|head| head != tip);
-                tips.insert(open.number, tip);
+                .filter(|folder| !folder.gone)
+                .filter_map(|folder| folder.branch.as_deref())
+                .collect();
+            let opens: Vec<(&str, purlis_core::reposmodel::OpenRequest)> = branches
+                .into_iter()
+                .filter_map(|branch| {
+                    let open =
+                        purlis_core::reposmodel::open_request(cache, &at.ws, &at.repo, branch)?;
+                    Some((branch, open))
+                })
+                .collect();
+            if opens.is_empty() {
+                continue;
+            }
+            let asked: Vec<&str> = opens.iter().map(|(branch, _)| *branch).collect();
+            let read = (self.tips)(at, &asked);
+            for (branch, open) in opens {
+                if let Some(tip) = read.get(branch) {
+                    tips.entry(open.number).or_default().insert(tip.clone());
+                }
+                kept.push((open.number, open.mergeable, open.head));
             }
         }
-        (tips, stale)
+        (tips, kept)
     }
 
     /// **A fresh run's ask of the forge** for the project at `plane` (R-218): `by_head` of the
@@ -659,11 +691,19 @@ impl Heads for OfTheForge {
         };
         forge.backend().open_mergeability(caller, &key.path)
     }
+}
 
-    fn tip(&self, at: &CloneAt, branch: &str) -> Option<String> {
-        let clone = purlis_core::worktree::clone_within(&at.plane, &at.ws, &at.repo).ok()?;
-        purlis_core::glrefresh::tip_of(&clone, branch)
-    }
+/// **The app's [`Tips`]**: each branch's tip in clone `at`, held to its workspace
+/// ([`purlis_core::worktree::clone_within`]), its `config` and `packed-refs` read once for all.
+fn tips_from_files(at: &CloneAt, branches: &[&str]) -> BTreeMap<String, String> {
+    let Ok(clone) = purlis_core::worktree::clone_within(&at.plane, &at.ws, &at.repo) else {
+        return BTreeMap::new();
+    };
+    let refs = purlis_core::glrefresh::Refs::of(&clone);
+    branches
+        .iter()
+        .filter_map(|branch| Some(((*branch).to_owned(), refs.tip(branch)?)))
+        .collect()
 }
 
 /// **Fetches clone `at`'s `origin`**: the remote whose closed list the watch reads, and which
