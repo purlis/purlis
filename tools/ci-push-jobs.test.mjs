@@ -17,10 +17,12 @@ import {
   NIGHTLY_CACHES,
   ON_PUSH,
   PULL_REQUEST,
+  QUEUE_GATES,
   REQUIRED_CHECKS,
   REQUIRED_ELSEWHERE,
   evaluate,
   jobsOf,
+  nameMatches,
   onPush,
   queueChecks,
   queueVerdict,
@@ -285,11 +287,14 @@ test("ci.yml's standings are the ones this ticket read", () => {
   const ids = (list) => list.map((job) => job.id).sort();
   assert.deepEqual(ids(sorted.listed), Object.keys(LISTED).sort());
   // The macOS leg runs in `outcome-bars.yml` since 2026-11-26, so `ci`'s run (which `release.yml`
-  // and `tools/land.mjs` read) no longer holds it. Since #9069 a push runs neither the Linux leg
-  // nor Pool setup's run nor the Rust parts: the merge group's run of the same commit passed them,
-  // and `queue-verdict` carries that into the push's run.
+  // and `tools/land.mjs` read) no longer holds it. Since #9069 a push runs neither Pool setup's
+  // run nor the Rust parts: the merge group's run of the same commit passed them, and
+  // `queue-verdict` carries that into the push's run. The Linux leg still runs on a push, required
+  // through its carrier since #5277: the queue does not gate on it, so its group may cancel it.
   assert.ok(!ids([...sorted.evidence, ...sorted.reached, ...sorted.required]).includes("outcome-bars"));
-  for (const id of ["outcome-bars-linux", "outcome-bars-linux-checks", "pool-setup-scenario", "pool-setup-scenario-checks", "rust", "rust-checks"]) {
+  assert.ok(ids(sorted.reached).includes("outcome-bars-linux"));
+  assert.ok(ids(sorted.required).includes("outcome-bars-linux-checks"));
+  for (const id of ["pool-setup-scenario", "pool-setup-scenario-checks", "rust", "rust-checks"]) {
     assert.ok(ids(sorted.absent).includes(id), `${id} is skipped on a push`);
   }
   assert.ok(ids(sorted.reached).includes("rust-build"));
@@ -366,10 +371,10 @@ test("every job that saves a Rust cache on main saves it on the push, or is list
 
 test("the queue's verdict names the checks the push leaves to the merge group's run", () => {
   const leftToQueue = queueChecks(readFileSync(CI, "utf8"));
-  // What the push runs itself it need not read from the queue: the parity checks (the queue's
-  // run of them is often cut short by `stale-group`), the app builds and the licences.
+  // What the push runs itself it need not read from the queue: the parity checks and the outcome
+  // bars' Linux leg (the queue's run of them is often cut short by `stale-group`), the app builds
+  // and the licences.
   assert.deepEqual(leftToQueue, [
-    "outcome bars (ubuntu-24.04)",
     "recorded behaviour",
     "rust (fmt, clippy, test)",
     "scenario tests (macos-latest)",
@@ -406,3 +411,44 @@ test("the queue's verdict is green only when every check it reads passed in a me
     { green: true, why: "" },
   );
 });
+
+// **The queue merges once the checks its ruleset names pass, and `stale-group` then cancels the
+// rest of the group's run (#9069 review).** A check the ruleset does not gate may still be running
+// when the group merges, so its `cancelled` says nothing about the commit, and the push's verdict
+// must not read it.
+test("a check the merge queue does not gate on, cancelled when its group merged, cannot turn the verdict red", () => {
+  // The group's run as the queue leaves it: the ruleset's checks of ci.yml passed (research of
+  // 2026-12-05, §3), and the rest cut short when it merged.
+  const gated = [
+    "app builds (macos-latest)",
+    "app builds (ubuntu-24.04)",
+    "recorded behaviour",
+    "rust (fmt, clippy, test)",
+    "rust (licences, advisories)",
+    "scenario tests (macos-latest)",
+    "scenario tests (ubuntu-24.04)",
+    "scenario tests (ubuntu-24.04, Pool setup on Docker)",
+    "web (types, lint, format, test)",
+  ];
+  const run = [
+    ...gated.map((name) => ({ name, conclusion: "success" })),
+    { name: "outcome bars (ubuntu-24.04)", conclusion: "cancelled" },
+    { name: "parity against Docker on another machine, over SSH and TLS", conclusion: "cancelled" },
+    { name: "forge route tests (macos-latest)", conclusion: "cancelled" },
+  ];
+  assert.deepEqual(queueVerdict([run], queueChecks(readFileSync(CI, "utf8"))), { green: true, why: "" });
+});
+
+test("queue-verdict asks the merge group only for checks the queue gates on, and the queue gates every required check the push skips", () => {
+  const text = readFileSync(CI, "utf8");
+  for (const check of queueChecks(text)) {
+    assert.ok(QUEUE_GATES.includes(check), `${check}: the queue may merge before it ends, so its group's run cannot vouch for it`);
+  }
+  const pushed = jobsOf(text).filter(onPush);
+  const skipped = REQUIRED_CHECKS.filter((check) => !pushed.some((job) => nameMatches(job.name, check)));
+  for (const check of skipped) {
+    assert.ok(QUEUE_GATES.includes(check), `${check}: required, skipped on a push and not gated by the queue, so nothing ran it to the end`);
+  }
+  assert.deepEqual(new Set(queueChecks(text)), new Set(skipped));
+});
+

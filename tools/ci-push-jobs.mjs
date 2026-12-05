@@ -59,6 +59,30 @@ export const REQUIRED_CHECKS = [
 /** The checks main requires that another workflow posts: they say nothing of `ci.yml`. */
 export const REQUIRED_ELSEWHERE = ["docs (build, links, reachable)"];
 
+/**
+ * **The checks the merge queue gates on: main's ruleset's required status checks (#9069).** The
+ * queue merges a group as soon as these pass, and `stale-group` then cancels whatever of the
+ * group's run is still going, so only these are sure to have ended in that run. They are fewer
+ * than `REQUIRED_CHECKS`, which also holds what `ci.yml`'s own gates read: on 2026-12-05 the
+ * ruleset named these ten, and neither parity check nor `outcome bars (ubuntu-24.04)` (research of
+ * #9069, §3). So a check outside this list may read `cancelled` in a group that merged green, and
+ * `queue-verdict` never asks for one: every required check a push skips must be in here, and the
+ * push runs the rest itself (`ci-push-jobs.test.mjs`). When the ruleset gains or loses a check,
+ * this list moves with it.
+ */
+export const QUEUE_GATES = [
+  "app builds (macos-latest)",
+  "app builds (ubuntu-24.04)",
+  "docs (build, links, reachable)",
+  "recorded behaviour",
+  "rust (fmt, clippy, test)",
+  "rust (licences, advisories)",
+  "scenario tests (macos-latest)",
+  "scenario tests (ubuntu-24.04)",
+  "scenario tests (ubuntu-24.04, Pool setup on Docker)",
+  "web (types, lint, format, test)",
+];
+
 /** Jobs that may stop landing and releases with no required check behind them, and why. */
 export const LISTED = {
   changes:
@@ -96,6 +120,10 @@ export const ON_PUSH = {
   "remote-parity-routes": "a part of remote parity, which this push run is the only whole run of (see `remote-parity-build`)",
   "remote-parity-faults": "a part of remote parity, which this push run is the only whole run of (see `remote-parity-build`)",
   "remote-parity": "carries remote parity's check, which this push run is the only whole run of (see `remote-parity-build`)",
+  "outcome-bars-linux":
+    "the queue does not gate on its check, so `stale-group` may cancel it once the group merges: the push runs it to the end, and saves its cache on main",
+  "outcome-bars-linux-checks":
+    "carries `outcome bars (ubuntu-24.04)`, required but not gated by the queue (`QUEUE_GATES`), so only this push run is sure to end it",
 };
 
 /**
@@ -110,8 +138,6 @@ export const NIGHTLY_CACHES = {
     "macOS's scenario legs run only in the queue, which restores main's cache and sccache: a day-old one costs them the moved crates, where saving it on each push cost about 170 macOS minutes",
   "scenario-linux":
     "Linux's scenario parts (and Pool setup and stress.yml, which restore this cache) take a day-old dependency cache, where saving it on each push cost about 60 runner minutes",
-  "outcome-bars-linux":
-    "its `dev-release-no-line-tables` cache feeds only this leg, which a pull request runs only when the outcome bars change",
   "pool-setup-scenario":
     "saves nothing: it shares the scenario steps but restores `scenario-linux`'s cache with `save-if` false for its matrix (#5858)",
   "app-evidence":
@@ -201,12 +227,17 @@ export function evaluate(source, facts = PUSH) {
 }
 
 /**
- * The required checks of `ci.yml` that the push leaves to the merge group's run: those no job in
- * `text` posts on a push. What the push runs itself, it answers for in its own run.
+ * The checks the push leaves to the merge group's run: those the queue gates on (`QUEUE_GATES`)
+ * that `ci.yml` posts and no job in `text` posts on a push. What the push runs itself, it answers
+ * for in its own run; what the queue does not gate on, its group's run cannot vouch for.
  */
 export function queueChecks(text) {
-  const jobs = jobsOf(text).filter(onPush);
-  return REQUIRED_CHECKS.filter((check) => !jobs.some((job) => nameMatches(job.name, check)));
+  const jobs = jobsOf(text);
+  const pushed = jobs.filter(onPush);
+  return QUEUE_GATES.filter(
+    (check) =>
+      jobs.some((job) => nameMatches(job.name, check)) && !pushed.some((job) => nameMatches(job.name, check)),
+  );
 }
 
 /**
@@ -298,8 +329,8 @@ export function jobsOf(text) {
   return jobs;
 }
 
-/** A job's name as a pattern: `${{ }}` in it stands for whatever the matrix writes. */
-const nameMatches = (name, check) =>
+/** Whether a job's name posts `check`: `${{ }}` in the name stands for whatever the matrix writes. */
+export const nameMatches = (name, check) =>
   new RegExp(
     `^${name
       .split(/\$\{\{.*?\}\}/)

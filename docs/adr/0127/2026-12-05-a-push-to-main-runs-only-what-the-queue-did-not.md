@@ -25,7 +25,11 @@ The push still runs these jobs:
 
 - **`changes`.** The jobs below need it.
 - **`queue-verdict`.** It fails unless each required check that the push skips passed in a merge
-  group run of the same SHA. The tests check that list against `ci.yml`.
+  group run of the same SHA. It asks only for checks the merge queue gates on: the ruleset's ten,
+  held as `QUEUE_GATES`. The queue merges once those pass, and `stale-group` then cancels the rest
+  of the group's run, so another check can read `cancelled` in a group that merged green. The tests
+  fail when it would ask for a check outside `QUEUE_GATES`, or when the push skips a required
+  check that is not in it.
   - `release.yml`'s gate and `tools/land.mjs` still read the push run's conclusion, so a dev build
     still waits for the whole commit's verdict (ADR 0042). Neither needed a change.
   - A commit that reached `main` without the queue has no merge group run, so its push run is red.
@@ -37,6 +41,10 @@ The push still runs these jobs:
   remote parity short in 117 of 285 merge group runs, so the push run is often the only full run of
   either parity check.
 - **`bench-record`.** It writes `main`'s latency point for the commit.
+- **The outcome bars' Linux leg** (`outcome-bars-linux` and the check it carries, `outcome bars
+  (ubuntu-24.04)`). It is required but the queue does not gate on it, so a group can merge, and
+  its run be cancelled, before it ends. The push runs it to the end, and saves its cache on
+  `main`.
 
 **The scenario jobs' caches are now the nightly run's to save.** The nightly runs on
 `refs/heads/main`, so it saves every cache that `main` saves. `NIGHTLY_CACHES` names each job that

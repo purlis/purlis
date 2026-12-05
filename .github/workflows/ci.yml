@@ -101,11 +101,14 @@ on:
 #
 # - `changes`, which the rest need;
 # - `queue-verdict`, which fails unless every required check the push skips passed in a merge
-#   group run of this SHA, so this run's green still means the whole commit is;
+#   group run of this SHA, so this run's green still means the whole commit is. It asks only for
+#   checks the queue gates on (`QUEUE_GATES`, the ruleset's ten): `stale-group` cancels the rest
+#   of a group's run once it merges;
 # - the builds that save main's Rust caches, which pull requests and merge groups restore
 #   (`rust-build`, `rust-build-app`, `rust-build-app-e2e`, `lint`, `app`, `parity`, `bench`), and
 #   `deny`, which saves cargo-deny's;
-# - both parity checks, whose queue runs `stale-group` cancels once the group merges;
+# - both parity checks and the outcome bars' Linux leg, required but not gated by the queue, so
+#   `stale-group` may cancel their queue runs once the group merges;
 # - `bench-record`, main's latency point.
 #
 # The scenario jobs' caches are saved by the nightly, which runs on main (`NIGHTLY_CACHES`).
@@ -223,7 +226,8 @@ jobs:
   # **The push's run reads the queue's (#9069).** A push to main skips the suites its merge group's
   # run already passed on this same commit (`ON_PUSH` in `tools/ci-push-jobs.mjs`), so this job is
   # what keeps the push's run green only when the whole commit is: it fails unless every required
-  # check the push no longer runs passed in a merge group run of this SHA. `release.yml`'s gate
+  # check the push no longer runs passed in a merge group run of this SHA. Each of those is one the
+  # queue gates on (`QUEUE_GATES`), so the group's run is sure to have ended it. `release.yml`'s gate
   # and `tools/land.mjs` read this run's conclusion, so they still wait on the whole verdict. A
   # commit that reached main without the queue has no such run, and this run is then red.
   queue-verdict:
@@ -3476,7 +3480,7 @@ jobs:
     needs: changes
     # `outcome-bars.yml`'s bound, for the same build: cold, it took 27 minutes here.
     timeout-minutes: 75
-    if: ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.changes.outputs.outcome-bars != 'false') && !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.outcome-bars != 'false') && !github.event.pull_request.draft }}
     env:
       CHARTER_TARGET_DIR: ${{ github.workspace }}/target/dev-release
     strategy:
@@ -3498,7 +3502,7 @@ jobs:
   outcome-bars-linux-checks:
     name: outcome bars (ubuntu-24.04)
     needs: [changes, outcome-bars-linux]
-    if: ${{ !cancelled() && github.event_name != 'push' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - name: The Linux leg passed
