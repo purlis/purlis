@@ -86,8 +86,8 @@ pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, DispatchRef,
     DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, NoObjects, NotYours, ObjectRepo,
-    PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo, is_ci_storage_host,
-    is_download_host, is_gitlab_ci_storage,
+    PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo, Unanswered,
+    is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
