@@ -710,9 +710,17 @@ pub(crate) fn search_repo(query: &str, repos: &[&AllowedRepo]) -> Option<usize> 
 /// read by the forge as any of them.
 pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<usize>> {
     // A zero-width space or a control character is a separator or nothing to the forge and a
-    // letter of a word to this reading: only printable ASCII and the space are read.
-    if !query.bytes().all(|b| b == b' ' || b.is_ascii_graphic()) {
-        return None;
+    // letter of a word to this reading: only printable ASCII and the space are read, and, inside
+    // a double-quoted value, a letter or digit of any script and the dot and dashes a title holds
+    // (`milestone:"M66 · UI system"`, #8084). Nothing there is a space, a quote or a separator
+    // to any reading, so it cannot end the quote or a term early.
+    let mut quoted = false;
+    for c in query.chars() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if !(c == ' ' || c.is_ascii_graphic() || (quoted && quoted_letter(c))) {
+            return None;
+        }
     }
     // A single quote, a backslash or a backtick may hide a qualifier from this reading and not
     // from the forge's. A double quote is read (`label:"needs review"`, as gh quotes a value with
@@ -782,6 +790,15 @@ pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<us
         }
     }
     (!at.is_empty()).then_some(at)
+}
+
+/// A character other than printable ASCII that a quoted search value may hold: a letter or digit
+/// of any script, or the middle dot, en dash or em dash of a title. A quote of any form (`“`, `»`),
+/// a space of any width and a format character are none of these, and nor is a spacing modifier
+/// letter (`ʺ`, `ˮ`), which Unicode calls a letter and which looks like a quote.
+fn quoted_letter(c: char) -> bool {
+    (c.is_alphanumeric() && !('\u{02B0}'..='\u{02FF}').contains(&c))
+        || matches!(c, '\u{00B7}' | '\u{2013}' | '\u{2014}')
 }
 
 /// One term of a search query, as [`search_terms`] splits it.

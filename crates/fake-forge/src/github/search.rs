@@ -4,14 +4,18 @@
 //! **GitHub's issue search query, as the fake models it** (spec-verified-forge §3.3): the one
 //! matcher REST's `search/issues` and GraphQL's `search(type: ISSUE)` (A2b) both read a `q` with.
 //!
-//! It models `repo:`, `is:issue`, `is:pr` (`is:pull-request`), `is:open`, `is:closed`, `state:`,
-//! `label:` (a comma is either label, two qualifiers are both) and `author:` (`@me` too), each
-//! qualifier joined by AND, and a quoted value (`label:"good first issue"`). Anything else (a free
+//! It models `repo:`, `is:issue`, `is:pr` (`is:pull-request`), `type:issue` and `type:pr` (which
+//! gh's `issue list` filters send), `is:open`, `is:closed`, `state:`,
+//! `label:` (a comma is either label, two qualifiers are both), `milestone:` (by its title, as
+//! `gh issue list --milestone` sends it) and `author:` (`@me` too), each qualifier joined by AND,
+//! and a quoted value (`label:"good first issue"`, `milestone:"M1 · UI"`). Anything else (a free
 //! word, `in:`, a negated `-qualifier`, `is:merged`, a query naming no `repo:`) is a term it does
 //! not model, which the caller answers with the unknown-path rule, never with a list GitHub would
 //! not send.
 
-use super::model::{Item, State};
+use std::collections::BTreeMap;
+
+use super::model::{Item, Milestone, State};
 
 /// The one repo the fake serves, and the one login it knows.
 const REPO: &str = "acme/app";
@@ -25,6 +29,8 @@ pub(crate) struct Search {
     states: Vec<State>,
     /// Each entry is one `label:` qualifier: an item holds at least one of its names.
     labels: Vec<Vec<String>>,
+    /// Each `milestone:` qualifier's title: an item's milestone has every one.
+    milestones: Vec<String>,
 }
 
 /// Why a query is not searched.
@@ -61,8 +67,8 @@ impl Search {
                     repo = true;
                     unsearchable |= !v.eq_ignore_ascii_case(REPO);
                 }
-                ("is", "issue") => search.pulls.push(false),
-                ("is", "pr" | "pull-request") => search.pulls.push(true),
+                ("is" | "type", "issue") => search.pulls.push(false),
+                ("is", "pr" | "pull-request") | ("type", "pr") => search.pulls.push(true),
                 ("is" | "state", "open") => search.states.push(State::Open),
                 ("is" | "state", "closed") => search.states.push(State::Closed),
                 ("label", v) if !v.is_empty() => search.labels.push(
@@ -70,6 +76,7 @@ impl Search {
                         .map(|l| l.trim_matches('"').to_owned())
                         .collect(),
                 ),
+                ("milestone", v) if !v.is_empty() => search.milestones.push(v.to_owned()),
                 ("author", v) => {
                     unsearchable |= !(v == "@me" || v.eq_ignore_ascii_case(LOGIN));
                 }
@@ -88,9 +95,17 @@ impl Search {
         Ok(search)
     }
 
-    /// Whether `item` matches every qualifier.
-    pub(crate) fn matches(&self, item: &Item) -> bool {
+    /// Whether `item` matches every qualifier, its milestone read from `milestones`.
+    pub(crate) fn matches(&self, item: &Item, milestones: &BTreeMap<u64, Milestone>) -> bool {
+        let title = item
+            .milestone
+            .and_then(|m| milestones.get(&m))
+            .map(|m| m.title.as_str());
         self.pulls.iter().all(|p| item.pull.is_some() == *p)
+            && self
+                .milestones
+                .iter()
+                .all(|want| title.is_some_and(|t| t.eq_ignore_ascii_case(want)))
             && self.states.iter().all(|s| item.state == *s)
             && self.labels.iter().all(|any| {
                 any.iter()
@@ -139,6 +154,9 @@ mod tests {
             search.labels,
             [vec!["good first issue".to_owned(), "bug".to_owned()]]
         );
+        let search =
+            Search::parse(r#"repo:acme/app milestone:"M66 · UI system" state:open"#).unwrap();
+        assert_eq!(search.milestones, ["M66 · UI system"]);
     }
 
     #[test]
