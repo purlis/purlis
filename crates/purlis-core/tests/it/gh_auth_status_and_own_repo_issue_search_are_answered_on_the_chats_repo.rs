@@ -101,6 +101,8 @@ fn gh_issue_list_search_on_the_chats_repo_is_answered_with_its_type_in_a_variabl
         // `gh issue list --milestone "M66 · UI system" --state open` (#8084).
         r#"milestone:"M66 · UI system" repo:acme/app state:open type:issue"#,
         r#"milestone:"Q1 – Über" repo:acme/app label:"überprüfen""#,
+        // Both readings at once: gh 2.106's group (#8081) and a quoted title beyond ASCII (#8084).
+        r#"( is:open ) milestone:"M66 · UI system" repo:acme/app type:issue"#,
     ] {
         let out = issue_search(&s, q, "ISSUE");
         assert!(matches!(out, Outcome::Forward(_)), "{q}: {out:?}");
@@ -165,6 +167,11 @@ fn a_rest_issue_search_on_the_chats_repo_is_answered() {
         (
             "/search/issues?q=repo:acme/app+is:issue+milestone:%22M66+%C2%B7+UI+system%22",
             "https://api.github.com/search/issues?q=repo%3Aacme%2Fapp+is%3Aissue+milestone%3A%22M66+%C2%B7+UI+system%22",
+        ),
+        // Both readings at once: a group (#8081) and a quoted title beyond ASCII (#8084).
+        (
+            "/search/issues?q=(+is:open+)+milestone:%22M66+%C2%B7+UI+system%22+repo:acme/app+type:issue",
+            "https://api.github.com/search/issues?q=%28+is%3Aopen+%29+milestone%3A%22M66+%C2%B7+UI+system%22+repo%3Aacme%2Fapp+type%3Aissue",
         ),
     ] {
         let out = get(&s, target);
