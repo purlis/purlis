@@ -22,7 +22,7 @@ use fake_forge::FakeForge;
 use purlis_core::forge::pin::{NoPin, Pin};
 use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
 use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
-use purlis_core::forge::proxy::{EndpointKind, Kind, ObjectRepo, Verdict};
+use purlis_core::forge::proxy::{EndpointKind, Kind, Node, ObjectRepo, Verdict};
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 
@@ -147,7 +147,7 @@ fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
 struct AsksTheForge(Arc<OnceLock<Arc<FakeForge>>>);
 
 impl ObjectRepo for AsksTheForge {
-    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<Node> {
         const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
             ... on PullRequest { repository { nameWithOwner } } \
             ... on Issue { repository { nameWithOwner } } \
@@ -170,9 +170,10 @@ impl ObjectRepo for AsksTheForge {
         let mut reader = answer.body;
         std::io::Read::read_to_end(&mut reader, &mut text).ok()?;
         let json: serde_json::Value = serde_json::from_slice(&text).ok()?;
-        json["data"]["node"]["repository"]["nameWithOwner"]
-            .as_str()
-            .map(str::to_ascii_lowercase)
+        let node = &json["data"]["node"];
+        let repo = node["repository"]["nameWithOwner"].as_str()?;
+        let typename = node["__typename"].as_str()?;
+        Some(Node::new(repo.to_ascii_lowercase(), typename))
     }
 }
 

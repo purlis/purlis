@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, Inbound, Kind, ObjectRepo, Outcome, PullHead, PullRef, RequestHead, Sentinel,
+    ForgeProxy, Inbound, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, RequestHead, Sentinel,
     TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
@@ -40,14 +40,40 @@ impl CredentialSource for Creds {
     }
 }
 
-/// Which repo each GraphQL object id is in.
+/// Which repo each GraphQL object id is in. Its type is the one the id says ([`typename_of`]).
 #[derive(Default)]
 pub struct Objects(pub HashMap<String, String>);
 
 impl ObjectRepo for Objects {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<String> {
-        self.0.get(id).cloned()
+    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
+        self.0.get(id).map(|repo| Node::new(repo, typename_of(id)))
     }
+}
+
+/// **The type a test's node id stands for** (#9100), as the forges' ids say it: GitHub's
+/// prefixes (`I_` an issue, `MI_` a milestone, `R_` a repository, `IC_` an issue comment,
+/// `PRR_` a review, `PRRT_` a review thread, `U_` a user), an issue's first form (`05:Issue…`
+/// in base64), `MR_` a merge request, GitLab's `gid://gitlab/<Type>/<n>`, and a pull request
+/// otherwise.
+pub fn typename_of(id: &str) -> String {
+    if let Some(rest) = id.strip_prefix("gid://gitlab/") {
+        return rest.split('/').next().unwrap_or_default().to_owned();
+    }
+    let typename = [
+        ("PRRT_", "PullRequestReviewThread"),
+        ("PRR_", "PullRequestReview"),
+        ("IC_", "IssueComment"),
+        ("MI_", "Milestone"),
+        ("MR_", "MergeRequest"),
+        ("I_", "Issue"),
+        ("R_", "Repository"),
+        ("U_", "User"),
+        ("MDU6SXNzdWU", "Issue"),
+    ]
+    .into_iter()
+    .find(|(prefix, _)| id.starts_with(prefix))
+    .map_or("PullRequest", |(_, typename)| typename);
+    typename.to_owned()
 }
 
 /// [`Objects`] that also say what each pull request's head is, by node id (`Node`) and by
@@ -95,7 +121,7 @@ impl ObjectsWithHeads {
 }
 
 impl ObjectRepo for ObjectsWithHeads {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
         self.objects.repo_of(kind, host, id)
     }
 
@@ -123,7 +149,7 @@ pub struct CountingObjects {
 }
 
 impl ObjectRepo for CountingObjects {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.known.repo_of(kind, host, id)
     }

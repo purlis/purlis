@@ -19,7 +19,9 @@
 //!   repo ([`ForgeLookup`]), so the repo is read as the person's confirmed account and a repo that
 //!   account cannot see answers nothing. The answer is a repo's name, never used to send anything.
 //! - **The core compares it** with each recorded repo's path, case-folded (both forges fold case),
-//!   so the lookup only has to say which repo the id is in.
+//!   so the lookup only has to say which repo the id is in, and **what the node is**
+//!   (`__typename`, read in the same answer): the core refuses an id of the chat's own repo given
+//!   where another type is taken, such as an issue as a `pullRequestId` (#9100).
 //! - **Fail closed.** An id that is not a pull request, an issue or a milestone (#8360), one the
 //!   forge does not know, a forge that could not be reached, a credential that was not had, an id
 //!   of a shape no forge mints, and any forge but GitHub (GitLab names its project by path) answer
@@ -51,7 +53,7 @@ use std::time::Duration;
 use purlis_core::forge::accounts::over_https;
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::{
-    AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
+    AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource, Node,
     ObjectRepo, PullHead, PullRef, Unanswered,
 };
 use purlis_core::forge::transport::{Call, Field};
@@ -96,12 +98,11 @@ fn head_by_number(number: u64) -> String {
 /// What asks the forge which repo a node id is in. A trait so a test stands where the network
 /// would.
 pub trait NodeRepos: Send + Sync {
-    /// `Ok(Some(owner/name))` for a pull request, an issue or a milestone, `Ok(None)` for anything
-    /// else the forge answered (no such node, another kind of node), `Err` when it could not be
-    /// asked.
+    /// `Ok(Some(node))` for a pull request, an issue or a milestone: its `owner/name` and its
+    /// `__typename`, from one answer. `Ok(None)` for anything else the forge answered (no such
+    /// node, another kind of node), `Err` when it could not be asked.
     /// `request` carries the credential's terms: the run's chat and a recorded repo on the host.
-    fn repo_of_node(&self, request: &CredentialRequest, id: &str)
-    -> Result<Option<String>, String>;
+    fn repo_of_node(&self, request: &CredentialRequest, id: &str) -> Result<Option<Node>, String>;
 
     /// `Ok(Some(number))` for a pull request, `Ok(None)` for any other node, `Err` when the forge
     /// could not be asked: what a held merge names (#7543). A lookup that cannot say answers
@@ -208,12 +209,8 @@ fn number_in(answer: &str) -> Result<Option<u64>, String> {
 }
 
 impl NodeRepos for ForgeLookup {
-    fn repo_of_node(
-        &self,
-        request: &CredentialRequest,
-        id: &str,
-    ) -> Result<Option<String>, String> {
-        repo_in(&self.ask(request, QUERY, vec![Field::text("id", id)])?)
+    fn repo_of_node(&self, request: &CredentialRequest, id: &str) -> Result<Option<Node>, String> {
+        node_in(&self.ask(request, QUERY, vec![Field::text("id", id)])?)
     }
 
     fn pull_number_of_node(
@@ -352,10 +349,11 @@ fn api_host(host: &str, port: u16) -> String {
     }
 }
 
-/// The repo a lookup's answer names, lower case. `Ok(None)` where the node is not there or holds
-/// no repository (a node that is neither a pull request nor an issue); `Err` for an answer that is
-/// not the shape the query asked for.
-fn repo_in(answer: &str) -> Result<Option<String>, String> {
+/// The node a lookup's answer names: its repo, lower case, and its `__typename`. `Ok(None)` where
+/// the node is not there or holds no repository (a node that is not a pull request, an issue or a
+/// milestone); `Err` for an answer that is not the shape the query asked for, a typename
+/// included.
+fn node_in(answer: &str) -> Result<Option<Node>, String> {
     let json: serde_json::Value = serde_json::from_str(answer)
         .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
     let node = &json["data"]["node"];
@@ -365,7 +363,10 @@ fn repo_in(answer: &str) -> Result<Option<String>, String> {
     let Some(name) = node["repository"]["nameWithOwner"].as_str() else {
         return Ok(None);
     };
-    repo_in_name(name)
+    let Some(typename) = node["__typename"].as_str() else {
+        return Err("the forge did not say what the node is".to_owned());
+    };
+    Ok(repo_in_name(name)?.map(|repo| Node::new(repo, typename)))
 }
 
 /// `owner/name` as a plain, lower-case repo path; `Err` for anything else.
@@ -397,12 +398,12 @@ fn is_node_id(id: &str) -> bool {
 /// Answers kept, newest last: a map and the order its keys went in.
 #[derive(Default)]
 struct Cache {
-    answers: HashMap<(String, String), Option<String>>,
+    answers: HashMap<(String, String), Option<Node>>,
     order: VecDeque<(String, String)>,
 }
 
 impl Cache {
-    fn put(&mut self, key: (String, String), answer: Option<String>) {
+    fn put(&mut self, key: (String, String), answer: Option<Node>) {
         if self.answers.insert(key.clone(), answer).is_none() {
             self.order.push_back(key);
         }
@@ -444,7 +445,7 @@ impl RunObjects {
 }
 
 impl RunObjects {
-    /// The repo `node_id` is in, on `host`, as [`ObjectRepo::repo_of`] answers it, but with
+    /// The node `node_id` is, on `host`, as [`ObjectRepo::repo_of`] answers it, but with
     /// [`Unanswered`] where the forge did not answer, which is never cached: a held merge tells
     /// the chat to ask again (#8685).
     fn repo_answer(
@@ -452,7 +453,7 @@ impl RunObjects {
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
         node_id: &str,
-    ) -> Result<Option<String>, Unanswered> {
+    ) -> Result<Option<Node>, Unanswered> {
         if kind != purlis_core::forge::proxy::Kind::GitHub || !is_node_id(node_id) {
             return Ok(None);
         }
@@ -512,7 +513,11 @@ impl ObjectRepo for RunObjects {
         host: &str,
         node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
-        let Some(repo) = self.repo_answer(kind, host, node_id)? else {
+        // Only a pull request has a number: another node costs no second read.
+        let Some(Node { repo, .. }) = self
+            .repo_answer(kind, host, node_id)?
+            .filter(|node| node.typename == "PullRequest")
+        else {
             return Ok(None);
         };
         let Some(request) = self.request_on(kind, host) else {
@@ -530,7 +535,7 @@ impl ObjectRepo for RunObjects {
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
         node_id: &str,
-    ) -> Option<String> {
+    ) -> Option<Node> {
         self.repo_answer(kind, host, node_id).ok().flatten()
     }
 

@@ -369,8 +369,9 @@ pub struct Unanswered;
 /// asks. Until a resolver is wired in ([`NoObjects`]), a mutation on an object (not a new one,
 /// which names its repo) is refused.
 pub trait ObjectRepo: Send + Sync {
-    /// The normalised `owner/repo` path of the repo `node_id` is in, on `host`.
-    fn repo_of(&self, kind: Kind, host: &str, node_id: &str) -> Option<String>;
+    /// The node `node_id` is, on `host`: the repo it is in and its type, from one read of the
+    /// forge. `None` where the forge places it in no repo or could not be asked.
+    fn repo_of(&self, kind: Kind, host: &str, node_id: &str) -> Option<Node>;
 
     /// The normalised `owner/repo` path and the number of the pull request `node_id` is, on
     /// `host`: what a held merge names (#7543). `Ok(None)` where the id is not a pull request,
@@ -398,6 +399,27 @@ pub trait ObjectRepo: Send + Sync {
     /// implement it refuses every dispatch.
     fn branch_tip(&self, _kind: Kind, _host: &str, _repo: &str, _branch: &str) -> Option<String> {
         None
+    }
+}
+
+/// **A node the forge placed** ([`ObjectRepo::repo_of`]): the repo it is in and its type. The
+/// type is what the proxy checks against the argument that names the node, so a `pullRequestId`
+/// given an issue of the chat's own repo is refused (#9100).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    /// The normalised `owner/repo` path of the repo the node is in.
+    pub repo: String,
+    /// The node's type as the forge names it (`__typename`): `PullRequest`, `Issue`,
+    /// `Milestone`…
+    pub typename: String,
+}
+
+impl Node {
+    pub fn new(repo: impl Into<String>, typename: impl Into<String>) -> Self {
+        Self {
+            repo: repo.into(),
+            typename: typename.into(),
+        }
     }
 }
 
@@ -442,7 +464,7 @@ pub(super) type Dispatches<'a> = &'a dyn Fn(&AllowedRepo, &str) -> bool;
 pub struct NoObjects;
 
 impl ObjectRepo for NoObjects {
-    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<String> {
+    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<Node> {
         None
     }
 }

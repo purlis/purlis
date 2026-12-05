@@ -365,6 +365,51 @@ fn a_gitlab_document_is_read_against_gitlabs_tables() {
     }
 }
 
+/// #9100: an id the forge places in the chat's own repo is carried only where its argument takes
+/// a node of its type. An issue, a milestone or the repo itself given as a `pullRequestId`, and a
+/// pull request given as an `issueId`, are refused as the ids of a repo they cannot be tied to.
+#[test]
+fn an_id_of_the_chats_own_repo_given_where_another_type_is_taken_is_refused() {
+    purlis_core::unsteered!();
+    let mut objects = Objects::default();
+    objects.0.insert("PR_kwDO_1".into(), "acme/app".into());
+    objects.0.insert("I_kwDO_2".into(), "acme/app".into());
+    objects.0.insert("MI_kwDO_3".into(), "acme/app".into());
+    objects.0.insert("R_acme_app".into(), "acme/app".into());
+    let s = Scene::with(TokenKind::Oauth, objects);
+    let carried = [
+        "mutation{ closePullRequest(input:{pullRequestId:\"PR_kwDO_1\"}){ clientMutationId } }",
+        "mutation{ closeIssue(input:{issueId:\"I_kwDO_2\"}){ clientMutationId } }",
+        "mutation{ addComment(input:{subjectId:\"I_kwDO_2\", body:\"x\"}){ clientMutationId } }",
+        "mutation{ addComment(input:{subjectId:\"PR_kwDO_1\", body:\"x\"}){ clientMutationId } }",
+        "mutation{ updateIssue(input:{id:\"I_kwDO_2\", title:\"t\"}){ clientMutationId } }",
+        "mutation{ updatePullRequest(input:{pullRequestId:\"PR_kwDO_1\", milestoneId:\"MI_kwDO_3\"}){ clientMutationId } }",
+    ];
+    for q in carried {
+        assert!(matches!(gh(&s, q), Outcome::Forward(_)), "{q}");
+    }
+    let refused = [
+        "mutation{ closePullRequest(input:{pullRequestId:\"I_kwDO_2\"}){ clientMutationId } }",
+        "mutation{ closePullRequest(input:{pullRequestId:\"MI_kwDO_3\"}){ clientMutationId } }",
+        "mutation{ closePullRequest(input:{pullRequestId:\"R_acme_app\"}){ clientMutationId } }",
+        "mutation{ markPullRequestReadyForReview(input:{pullRequestId:\"I_kwDO_2\"}){ clientMutationId } }",
+        "mutation{ closeIssue(input:{issueId:\"PR_kwDO_1\"}){ clientMutationId } }",
+        "mutation{ updateIssue(input:{id:\"PR_kwDO_1\", title:\"t\"}){ clientMutationId } }",
+        "mutation{ addComment(input:{subjectId:\"MI_kwDO_3\", body:\"x\"}){ clientMutationId } }",
+    ];
+    for q in refused {
+        let out = gh(&s, q);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+    }
+    // A milestone is carried only as a milestone: a pull request in its place is not one.
+    let q = "mutation{ updatePullRequest(input:{pullRequestId:\"PR_kwDO_1\", milestoneId:\"PR_kwDO_1\"}){ clientMutationId } }";
+    let out = gh(&s, q);
+    assert!(
+        is_refused(&out, Refusal::MilestoneNotCarried),
+        "{q}: {out:?}"
+    );
+}
+
 #[test]
 fn what_a_mutation_asks_back_is_read_against_the_tables_too() {
     purlis_core::unsteered!();

@@ -14,7 +14,7 @@
 use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::proxy::{
-    AllowedRepo, ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal, Unanswered,
+    AllowedRepo, ChatId, HeldSink, Kind, Node, ObjectRepo, Outcome, Refusal, Unanswered,
 };
 use purlis_core::heldact::Requested;
 use purlis_core::mergehold::{LandAs, Repo};
@@ -43,10 +43,12 @@ impl HeldSink for Sink {
 struct Pulls;
 
 impl ObjectRepo for Pulls {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
         match id {
-            "PR_kwDO_1" | "PR_nonumber" | "PR_unanswered" => Some("acme/app".to_owned()),
-            "PR_other" => Some("acme/other".to_owned()),
+            "PR_kwDO_1" | "PR_nonumber" | "PR_unanswered" => {
+                Some(Node::new("acme/app", "PullRequest"))
+            }
+            "PR_other" => Some(Node::new("acme/other", "PullRequest")),
             _ => None,
         }
     }
@@ -60,7 +62,7 @@ impl ObjectRepo for Pulls {
         if id == "PR_unanswered" {
             return Err(Unanswered);
         }
-        let path = self.repo_of(kind, host, id);
+        let path = self.repo_of(kind, host, id).map(|node| node.repo);
         Ok(path.filter(|_| id == "PR_kwDO_1").map(|path| (path, 7)))
     }
 }
@@ -511,7 +513,7 @@ fn gh_pr_merge_with_its_input_as_one_variable_raises_one_ask_that_names_it() {
 struct CountedPulls(Arc<std::sync::atomic::AtomicUsize>);
 
 impl ObjectRepo for CountedPulls {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
         Pulls.repo_of(kind, host, id)
     }
 
