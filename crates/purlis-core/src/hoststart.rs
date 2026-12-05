@@ -672,13 +672,13 @@ pub fn spec(
     kit: &Kit,
     beside: &dyn Beside,
 ) -> Result<Spec, String> {
-    not_a_probe_with_a_clone(starting.start)?;
     match &starting.start.launch {
         // A Probe is the runner's to compose (#8288), never started by another's words.
         Some(_) if starting.start.kind == ProgramKind::Probe => {
             Err(NO_PROBE_BY_ITS_WORDS.to_owned())
         }
         Some(launch) => {
+            not_a_probe_with_a_clone(starting.start)?;
             // A launch by its words is in no sandbox of this host's making: a shell alone, then.
             if starting.start.kind != ProgramKind::Shell {
                 // The nearer reason first: a pool that mints says so.
@@ -747,7 +747,8 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
         },
         root,
     )?;
-    if ready.sandbox.is_none() {
+    // A Probe with no sandbox is refused in its own words ([`compose_probe`]).
+    if ready.sandbox.is_none() && start.kind != ProgramKind::Probe {
         refused_where_a_token_is_near(start.kind)?;
     }
     // Credentials are read where the window starts its program, and never pass in a launch.
@@ -1012,8 +1013,12 @@ fn compose_probe(
         .map_err(|refused| refused.to_string())?;
     // A Probe whose doors do not open is never started on what the runner has of its own: it
     // would prove the runner's forge connections, not the desktop's sign-in.
-    let (doors, inputs) = opened_doors(forwarded, opens)
-        .map_err(|why| format!("{PROBE_DOORS_DID_NOT_OPEN} ({why})"))?;
+    let (doors, inputs) = opened_doors(forwarded, opens).map_err(|why| {
+        format!(
+            "{PROBE_DOORS_DID_NOT_OPEN}: {why}. Nothing was started, and the runner's own forge \
+             connections were not tried. Start the check again."
+        )
+    })?;
     beside.hold(Box::new(doors));
     let applied = applied.with_forge_route(inputs);
     let plan = applied.plan().ok_or_else(|| PROBE_NOT_WRAPPED.to_owned())?;
@@ -1108,7 +1113,7 @@ fn probe_clone(start: &StartProgram) -> Result<&Path, String> {
 
 /// Why a Probe is not started where its profile's chat would run outside the sandbox.
 pub const PROBE_NOT_SANDBOXED: &str = "a forge check runs only inside purlis's sandbox, wired to \
-     your desktop's sign-in, and this profile's chats run without it here, so nothing was started. \
+     the desktop's sign-in, and this profile's chats run without it here, so nothing was started. \
      Check with a profile that runs sandboxed.";
 
 /// Why a Probe is not started where its profile's sandbox does not hold a program it starts.
@@ -1126,11 +1131,10 @@ pub const PROBE_NO_STREAMS: &str = "a forge check proves the desktop's forge sig
      runner has no way to carry a forge call to the desktop on this link, so nothing was started. \
      Start it from the desktop's Try it.";
 
-/// Why a Probe is not started where its doors did not open: never on the runner's own forge
-/// connections instead.
+/// **The lead of why a Probe is not started where its doors did not open**, the reason after it:
+/// never on the runner's own forge connections instead.
 pub const PROBE_DOORS_DID_NOT_OPEN: &str = "a forge check proves the desktop's forge sign-in, \
-     and this runner could not open its route to the desktop, so nothing was started and the \
-     runner's own forge connections were not tried. Try it again";
+     and this runner could not open its route to the desktop";
 
 /// Why a Probe is not started where its start names no clone.
 pub const PROBE_NO_CLONE: &str = "a forge check pushes dry from one of the workspace's clones, \

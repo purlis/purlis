@@ -31,7 +31,7 @@ fn a_start_with_no_clone_writes_none_and_reads_as_before() {
 }
 
 #[test]
-fn a_probes_exit_codes_are_distinct_and_none_is_a_pass() {
+fn a_probe_exits_ten_where_gh_fails_twenty_where_the_push_fails_and_zero_where_both_pass() {
     assert_eq!(probe::PASSED, 0);
     assert_eq!((probe::GH_FAILED, probe::PUSH_FAILED), (10, 20));
 }

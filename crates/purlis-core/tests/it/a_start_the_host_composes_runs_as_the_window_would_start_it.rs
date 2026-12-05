@@ -1550,21 +1550,7 @@ fn a_start_that_is_not_a_probe_naming_a_clone_is_refused() {
     let composed_harness = asking(|start| start.probe_clone = Some("purlis".into()));
     let mut shell = asking(|start| start.probe_clone = Some("purlis".into()));
     shell.kind = ProgramKind::Shell;
-    shell.launch = Some(Launch {
-        program: "/bin/sh".into(),
-        args: Vec::new(),
-        cwd: None,
-        set: Vec::new(),
-        strip: Vec::new(),
-        pass: Vec::new(),
-        declared: Vec::new(),
-        harness: None,
-        git_hooks: None,
-        reporting: None,
-        confinement: None,
-        prompt_key: None,
-        pools_held: None,
-    });
+    shell.launch = Some(a_shells_launch(&[]));
 
     for start in [composed_harness, shell] {
         let why = spec_of(&project, &start, &host).expect_err("refused");
@@ -1582,9 +1568,18 @@ fn a_probe_by_a_launch_of_its_own_is_refused() {
     let host = Host::default();
     let mut start = asking(|start| start.probe_clone = Some("purlis".into()));
     start.kind = ProgramKind::Probe;
-    start.launch = Some(Launch {
+    start.launch = Some(a_shells_launch(&["-c", "exit 0"]));
+
+    let why = spec_of(&project, &start, &host).expect_err("refused");
+
+    assert_eq!(why, hoststart::NO_PROBE_BY_ITS_WORDS);
+}
+
+/// The window's own launch of `/bin/sh` with `args`, and nothing else.
+fn a_shells_launch(args: &[&str]) -> Launch {
+    Launch {
         program: "/bin/sh".into(),
-        args: vec!["-c".into(), "exit 0".into()],
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         cwd: None,
         set: Vec::new(),
         strip: Vec::new(),
@@ -1596,11 +1591,7 @@ fn a_probe_by_a_launch_of_its_own_is_refused() {
         confinement: None,
         prompt_key: None,
         pools_held: None,
-    });
-
-    let why = spec_of(&project, &start, &host).expect_err("refused");
-
-    assert_eq!(why, hoststart::NO_PROBE_BY_ITS_WORDS);
+    }
 }
 
 /// [`hoststart::spec`] for `start`, from this machine's window.

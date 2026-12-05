@@ -2504,7 +2504,12 @@ impl Hosting {
         // The id it runs under, as its composition names it.
         start.program = Some(program.clone());
         let started_by = peer.scope();
-        let reporting = match channel.as_ref().map(|channel| channel.report_to(number)) {
+        // A Probe reports nothing (#8288): nothing it says is read, so it is issued no token.
+        let reporting = match channel
+            .as_ref()
+            .filter(|_| start.kind != ProgramKind::Probe)
+            .map(|channel| channel.report_to(number))
+        {
             Some(Ok(reporting)) => Some(reporting),
             Some(Err(why)) => {
                 self.end_confinements_of(&program);
@@ -2797,10 +2802,9 @@ impl Hosting {
             // desktop held with it, end with its program, before anyone is told it ended. This
             // thread is not the runtime's, so they end here.
             if a_probe {
-                let ending = take_confinements(&mut hosting.state(), |owner| {
+                drop(take_confinements(&mut hosting.state(), |owner| {
                     *owner == Owner::Program(ended.clone())
-                });
-                drop(ending);
+                }));
             }
             hosting.tell(&Pushed::Ended {
                 program: ended,

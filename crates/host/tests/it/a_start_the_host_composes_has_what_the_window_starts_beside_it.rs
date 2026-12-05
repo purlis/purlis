@@ -314,6 +314,21 @@ async fn a_start_with_no_launch_runs_with_its_token_in_a_confinement_of_its_own(
     .await;
 }
 
+/// **#8288: a Probe is issued no hook token**: it reports nothing, as nothing it says is read, so
+/// its program is handed no socket or token of the project's hooks.
+#[tokio::test]
+async fn a_probe_is_issued_no_hook_token() {
+    let linked = linked().await;
+    let mut probe = composed(None);
+    probe.kind = ProgramKind::Probe;
+    probe.probe_clone = Some("purlis".into());
+
+    linked.client.start_program(probe).await.expect("started");
+
+    let (spec, _) = linked.runs.ran().pop().expect("it ran");
+    assert_eq!(env_of(&spec, "TOKEN").as_deref(), Some(""));
+}
+
 /// **A profile is held to forget only with nothing on it** (#4142): a chat on it keeps it, and
 /// where forgetting it deletes a harness's own folders, so does a chat on no profile there, or
 /// one that named no harness. While it is held, no start on what goes begins.
