@@ -7,8 +7,11 @@
 //   node tools/spec-times.mjs [--runs <n>] [--repo <owner>/<repo>]
 //
 // Reads the job logs of the `scenario tests (macos-latest, part k of 4)` jobs of the newest <n>
-// (default 8) green `ci.yml` runs of a push to `main`, through `gh`, and writes each spec's median
-// time over them into `app/e2e/spec-times.json`. Run it when the parts' notices
+// (default 8) `ci.yml` merge group runs whose four parts all passed, through `gh`, and writes each
+// spec's median time over them into `app/e2e/spec-times.json`. A push to `main` runs no part since
+// #9069, and a merge group's run most often ends `cancelled` once its group merges (`stale-group`),
+// after the parts, which the queue gates on, have passed: so it is the parts, not the run, that
+// must be green. Run it when the parts' notices
 // (`Slowest scenario spec files`) or the jobs' own times show the parts drifting apart, read the
 // diff, and commit the file: the cut then follows. No CI job writes it, so a part changes only
 // in a reviewed commit.
@@ -96,7 +99,7 @@ export function medianTimes(runs) {
   );
 }
 
-function gh(args) {
+function ghCli(args) {
   const done = spawnSync("gh", args, {
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
@@ -108,7 +111,7 @@ function gh(args) {
 
 const PART = /^scenario tests \(macos-latest, part \d+ of 4\)$/;
 
-function pull({ repo, runs }) {
+export function pull({ repo, runs, gh = ghCli }) {
   const ids = JSON.parse(
     gh([
       "run",
@@ -117,14 +120,10 @@ function pull({ repo, runs }) {
       repo,
       "-w",
       "ci.yml",
-      "-b",
-      "main",
       "-e",
-      "push",
-      "-s",
-      "success",
+      "merge_group",
       "-L",
-      String(runs * 3),
+      String(runs * 6),
       "--json",
       "databaseId",
     ]),
@@ -142,7 +141,7 @@ function pull({ repo, runs }) {
       .split("\n")
       .map((row) => row.split("\t"))
       .filter(([, name]) => PART.test(name ?? ""));
-    // A push to `main` scoped past the specs runs no part: it measures nothing.
+    // A run cut short, or failed, before its four parts passed measures nothing.
     if (jobs.length !== 4) continue;
     const times = {};
     for (const [job] of jobs)
@@ -154,7 +153,7 @@ function pull({ repo, runs }) {
     measured.push(times);
   }
   if (measured.length === 0)
-    throw new Error("no green run of main ran the four macOS parts");
+    throw new Error("no merge group run passed the four macOS parts");
   return { measured: measured.length, times: medianTimes(measured) };
 }
 
