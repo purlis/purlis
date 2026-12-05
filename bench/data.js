@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796508553059,
+  "lastUpdate": 1796508955529,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70308,6 +70308,48 @@ window.BENCHMARK_DATA = {
             "value": 102.215282,
             "unit": "ms",
             "extra": "median of 5 runs: 101.590, 101.671, 102.215, 102.786, 102.992 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6aa15a80e5db10b162dda4cf75719468a8a87f16",
+          "message": "Forge route: gh pr merge on a merge queue is refused naming the pinned enqueue that reaches the person (#8678) (#9106)\n\n* Forge route: gh pr merge on a merge queue is refused naming the pinned enqueue that reaches the person (#8678)\n\nOn a base that lands through a merge queue, gh pr merge sends enablePullRequestAutoMerge.\nAuto-merge stays refused in every mode and is never held (#8766). The chat was told only to\n\"ask to enqueue it\". It is now told the request that does reach the person: enqueuePullRequest\nthrough gh api graphql, pinned with expectedHeadOid. enforce holds it as an Ask, and log or off\ncarries it.\n\nTests: gh's own $input auto-merge document under enforce and log (proxy level), and real gh\npr merge against the fake forge with a required queue, followed by the named enqueue.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92NP2BZ1C01RDM0CKR8VX33\nPurlis-Persona: steward\n\n* Tests for #8678 open with unsteered!()\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92NP2BZ1C01RDM0CKR8VX33\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T21:16:15Z",
+          "tree_id": "f80a0b52885a221df528ce569859b959fc7d8441",
+          "url": "https://github.com/purlis/purlis/commit/6aa15a80e5db10b162dda4cf75719468a8a87f16"
+        },
+        "date": 1796508945775,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5806375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.568, 0.576, 0.581, 0.602, 0.623 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3655075,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.204, 16.272, 16.366, 16.423, 16.460 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.636382,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.709, 101.509, 101.636, 101.914, 103.667 ms"
           }
         ]
       }
