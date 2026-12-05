@@ -599,13 +599,13 @@ fn found<T: Clone>(
     let Some(segments) = shellseg::joined_argv(&unhedged) else {
         let lost = match unplaced {
             Unplaced::Name => as_words(),
-            Unplaced::Stop => (shellwrap::may_name(&unhedged, "git") || unhedged.contains('$'))
+            Unplaced::Stop => (shellwrap::may_name(&runs, "git") || unhedged.contains('$'))
                 .then(|| SOME_SUBCOMMAND.to_owned()),
         };
         return (Vec::new(), lost);
     };
     let (mut seen, mut lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
-    let hedged = crate::heredoc::in_place_reading(cmd);
+    let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
     for text in &hedged.texts {
         if let Some(segments) = shellseg::joined_argv(text) {
             let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);

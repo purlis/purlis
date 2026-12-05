@@ -2863,7 +2863,10 @@ fn shell_scripts(cmd: &str) -> Vec<(String, bool)> {
             expands |= line.expands;
             run.push(line.text);
         } else if !run.is_empty() {
-            out.push((std::mem::take(&mut run).join("\n"), std::mem::take(&mut expands)));
+            out.push((
+                std::mem::take(&mut run).join("\n"),
+                std::mem::take(&mut expands),
+            ));
         }
     }
     if !run.is_empty() {
@@ -2915,6 +2918,17 @@ impl InPlaceReading {
     }
 }
 
+/// Which body lines [`in_place_reading`] reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bodies {
+    /// Those a shell may run in place ([`runs_in_place`]).
+    InPlace,
+    /// Every line of the command but the body lines only a program of another language runs
+    /// ([`LayoutLine::foreign`]): each body line, and each other line that may name git or
+    /// holds a `$`.
+    EveryLine,
+}
+
 /// Where a line a shell reads may begin: outside any quote, or inside a `"…"` or a `'…'` an
 /// earlier line opened.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2963,8 +2977,11 @@ fn quote_left_open(text: &str) -> Option<char> {
 
 /// **How a guard reads the body lines a shell may run in place** ([`runs_in_place`]): those
 /// read as commands only as bash 3.2's hedge ([`hedged_body_lines`]), and the others the shells
-/// read differently. The one reading every guard that reads a line by its segments takes of
-/// them, where the line does not lex with them in it, and the floor of the hedge always.
+/// read differently ([`Bodies::InPlace`]). The floor reads them so always.
+///
+/// A guard that reads a line by its segments reads so, where the line does not lex, every line of
+/// it but the body lines only a program of another language runs ([`Bodies::EveryLine`]): where
+/// a line does not lex, where its bodies begin and end is not read reliably off it either.
 ///
 /// - A line that ends in a backslash is one with the next, as the shell splices them.
 /// - Each line is read from each place it may begin: bash 3.2 ends the `"$( … )"` at a `)` of
@@ -2981,35 +2998,46 @@ fn quote_left_open(text: &str) -> Option<char> {
 ///
 /// A line read twice reads the same, and a blank one holds no command: each distinct text is
 /// read once, however long the body that repeats it.
-pub fn in_place_reading(cmd: &str) -> InPlaceReading {
-    let in_place: Vec<String> = if cmd.contains("<<") {
+pub fn in_place_reading(cmd: &str, bodies: Bodies) -> InPlaceReading {
+    let read = |line: &LayoutLine| match bodies {
+        Bodies::InPlace => runs_in_place(line),
+        Bodies::EveryLine => {
+            !(line.body && line.foreign)
+                && (line.body || shellwrap::may_name(&line.text, "git") || line.text.contains('$'))
+        }
+    };
+    // Each line, and whether it is a body line: a line the layout takes for the command's own
+    // is read in the line around it, and only the commands it runs alone are read here; that it
+    // does not lex alone (a header, `git commit -m "$(cat <<'EOF'`) says nothing.
+    let in_place: Vec<(String, bool)> = if cmd.contains("<<") {
         heredoc_layout(cmd)
             .into_iter()
-            .filter(runs_in_place)
-            .map(|line| line.text)
+            .filter(read)
+            .map(|line| (line.text, line.body))
             .collect()
     } else {
         Vec::new()
     };
-    let mut lines: Vec<String> = Vec::new();
+    let mut lines: Vec<(String, bool)> = Vec::new();
     let mut continued = false;
-    for line in in_place {
+    for (line, body) in in_place {
         let ends_continued = ends_in_line_continuation(&line);
         match lines.last_mut().filter(|_| continued) {
-            Some(last) => {
+            Some((last, last_body)) => {
                 last.push('\n');
                 last.push_str(&line);
+                *last_body |= body;
             }
-            None => lines.push(line),
+            None => lines.push((line, body)),
         }
         continued = ends_continued;
     }
     let mut reading = InPlaceReading::default();
     let mut seen: HashSet<String> = HashSet::new();
     let mut distinct: HashSet<&str> = HashSet::new();
-    for line in lines
+    for (line, body) in lines
         .iter()
-        .filter(|line| !line.trim().is_empty() && distinct.insert(line.as_str()))
+        .filter(|(line, _)| !line.trim().is_empty() && distinct.insert(line.as_str()))
     {
         for start in [
             LineStart::Unquoted,
@@ -3032,20 +3060,26 @@ pub fn in_place_reading(cmd: &str) -> InPlaceReading {
             }
             match shellseg::joined_argv(&text) {
                 Some(segments) => {
-                    reading.program_filled_in |= segments.iter().any(|segment| {
+                    let filled_in = segments.iter().any(|segment| {
                         crate::shellwrap::split_env(&segment.argv)
                             .0
                             .contains(['$', '`'])
                     });
-                    if !segments.is_empty() {
+                    // A line the layout takes for the command's own is read with a quote
+                    // around it only for what that quote may hide: a program it fills in is
+                    // the quote's, and one the line fills in as written is the line's.
+                    let as_written = *body || start == LineStart::Unquoted;
+                    reading.program_filled_in |= as_written && filled_in;
+                    if !segments.is_empty() && (as_written || !filled_in) {
                         reading.texts.push(text);
                     }
                 }
-                None => reading.unlexed.push(text),
+                None if *body => reading.unlexed.push(text),
+                None => {}
             }
         }
     }
-    reading.lines = lines;
+    reading.lines = lines.into_iter().map(|(line, _)| line).collect();
     reading
 }
 
@@ -3527,4 +3561,3 @@ mod tests {
         }
     }
 }
-

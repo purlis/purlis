@@ -1179,7 +1179,7 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // segment reader's own fallback. Each distinct line is read once, however long the body
     // that repeats it (a long body is mostly blank lines and the same few bullets), which keeps
     // a 64 KB body well inside the hook's budget on a slow debug runner too (#7245, round 4).
-    let hedged = crate::heredoc::in_place_reading(cmd);
+    let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::InPlace);
     let mut distinct = std::collections::HashSet::new();
     let hedged_lines: Vec<String> = hedged
         .lines
@@ -4341,5 +4341,15 @@ mod tests {
             let counted = cmd.replace("| bash", "| wc -l");
             assert_eq!(release_floor_reason(&counted, true), None, "{counted:?}");
         }
+    }
+
+    /// A body read again from where the lines between it and its substitution's close leave
+    /// the quotes, piped on with `|&`, is on the floor unattended. bash 3.2 and dash refuse
+    /// `|&` and zsh runs no line of the body; bash 5 is not on every machine the tests run on,
+    /// so the floor's answer is what is pinned, and it holds whichever shell reads the line.
+    #[test]
+    fn a_body_read_past_the_lines_between_it_and_its_close_is_on_the_floor() {
+        let cmd = "x=\"$(x=\"$(cat <<\"E\"\ngit push --force origin main # it's\nE\ncat <<'F'\n\"\nF\ncat <<'F'\n\"\nF\necho x # '\n)\")\" |& bash && echo done";
+        assert!(release_floor_reason(cmd, true).is_some(), "{cmd:?}");
     }
 }

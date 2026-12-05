@@ -1525,10 +1525,10 @@ fn walk_line(
             // one of those cannot be read, it is refused unread where it may name git.
             let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
             let Some(segments) = shellseg::joined_argv(&unhedged) else {
-                walk.unlexed |= shellwrap::may_name(&unhedged, "git") || unhedged.contains('$');
+                walk.unlexed |= shellwrap::may_name(&runs, "git") || unhedged.contains('$');
                 return Left::at(start);
             };
-            let hedged = crate::heredoc::in_place_reading(cmd);
+            let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
             walk.unlexed |= hedged.unread_where_it_may_name(cmd, "git");
             for text in &hedged.texts {
                 walk_line(text, start.clone(), outer, depth + 1, shared, walk);
@@ -2011,9 +2011,12 @@ fn walk_line(
     if fed_heredocs {
         // A body fed to fish is read as fish reads it, as every body the layout feeds a
         // program that runs text was before a shell's script was told apart.
-        let as_fish = fish
-            .then(|| crate::heredoc::Heredocs::of(cmd).bodies_fed_to_a_shell())
-            .unwrap_or_default()
+        let fed_to_fish = if fish {
+            crate::heredoc::Heredocs::of(cmd).bodies_fed_to_a_shell()
+        } else {
+            Vec::new()
+        };
+        let as_fish = fed_to_fish
             .into_iter()
             .map(|body| shellwrap::as_sh_reads_fish(&body));
         let mut bodies: Vec<String> = crate::heredoc::scripts_a_shell_reads(cmd)
