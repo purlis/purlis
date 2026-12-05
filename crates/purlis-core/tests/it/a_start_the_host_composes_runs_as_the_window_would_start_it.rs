@@ -1286,3 +1286,340 @@ fn a_sandboxed_claude_code_start_leaves_a_workspace_made_while_it_runs_out_of_ev
         "there at its start"
     );
 }
+
+/// **#8288: the script a Probe runs**, as ADR 0128's amendment of 2026-12-05 records it: `gh`
+/// first, then git's dry-run push from the clone its environment names, each failure its own
+/// exit code ([`purlis_session_protocol::probe`]).
+#[cfg(unix)]
+const PROBE_SCRIPT: &str = "gh api user >/dev/null 2>&1 || exit 10; \
+     git -C \"$PURLIS_PROBE_CLONE\" push --dry-run origin HEAD:refs/heads/purlis-try-it \
+     >/dev/null 2>&1 || exit 20; exit 0";
+
+/// A Probe on a runner, carrying its forge route on the desktop, that pushes from `clone`.
+#[cfg(unix)]
+fn a_probe_of(clone: Option<&str>) -> StartProgram {
+    let mut start = on_a_runner_with_its_forge_route();
+    start.kind = ProgramKind::Probe;
+    start.probe_clone = clone.map(str::to_owned);
+    start
+}
+
+/// A host whose forge streams go nowhere: a stand-in for the link to the desktop.
+#[cfg(unix)]
+fn a_host_that_opens_forge_streams() -> Host {
+    let opens: purlis_session_protocol::forge::Opens = std::sync::Arc::new(|_| {
+        let (near, _far) = std::os::unix::net::UnixStream::pair()?;
+        Ok(near)
+    });
+    Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        opens: Some(opens),
+        ..Host::default()
+    }
+}
+
+/// [`composed_starting`] for a Probe, in an opencode sandbox compiled for a Mac.
+#[cfg(unix)]
+fn a_probe_composed(
+    project: &Project,
+    start: &StartProgram,
+    host: &Host,
+) -> Result<Launch, String> {
+    composed_starting(
+        project,
+        start,
+        a_sandboxed_opencode_start(project),
+        &project.kit(),
+        host,
+    )
+}
+
+/// **#8288: a Probe runs its fixed script inside the sandbox of the profile its start names**,
+/// wired to doors of its own held with its confinement, as a runner chat's are. The clone reaches
+/// the script through its environment and never its words, and nothing of a harness is armed: its
+/// line is the wrap, then the shell and the script, and nothing else. Binds its doors, so it runs
+/// where a test may bind.
+#[cfg(unix)]
+#[test]
+fn a_probe_runs_its_script_in_its_profiles_sandbox_wired_to_doors_held_with_its_confinement() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+
+    let launch =
+        a_probe_composed(&project, &a_probe_of(Some("clones/purlis")), &host).expect("composed");
+
+    let words = words(&launch);
+    let shell = words
+        .iter()
+        .position(|word| word == "/bin/sh")
+        .expect("it runs the shell");
+    assert_eq!(
+        words[shell..],
+        ["/bin/sh", "-c", PROBE_SCRIPT],
+        "the shell and its script end its line: {words:?}"
+    );
+    assert_ne!(launch.program, "/bin/sh", "it runs inside its sandbox");
+    assert_eq!(
+        set(&launch, "PURLIS_PROBE_CLONE").as_deref(),
+        Some(project.root().join("clones/purlis").to_str().unwrap())
+    );
+    assert_eq!(launch.harness, None, "no harness is armed");
+    assert_eq!(
+        launch.confinement.as_deref(),
+        Some("01J9CNFNMNT0000000000000000")
+    );
+    let forge = host.confined.borrow()[0]
+        .forge
+        .clone()
+        .expect("its proxy hands its forge hosts to its doors");
+    assert_eq!(forge.hosts, ["github.com"]);
+    assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
+    assert!(
+        host.armed.borrow().is_none() && host.not_there.borrow().is_none(),
+        "no skills are armed or missed"
+    );
+}
+
+/// What a Probe that is refused leaves: nothing started beside it, and nothing held.
+#[cfg(unix)]
+fn refused_with_nothing_beside(composed: Result<Launch, String>, host: &Host) -> String {
+    let why = composed.expect_err("refused");
+    assert!(host.confined.borrow().is_empty(), "no confinement: {why}");
+    assert!(host.held.borrow().is_empty(), "nothing held: {why}");
+    why
+}
+
+/// **#8288: a Probe with no sandbox is refused**, never run on the runner's own forge
+/// connections: it would prove the runner's token, not the desktop's sign-in.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_profile_runs_without_the_sandbox_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    let mut ready = a_sandboxed_opencode_start(&project);
+    ready.sandbox = None;
+
+    let why = refused_with_nothing_beside(
+        composed_starting(
+            &project,
+            &a_probe_of(Some("purlis")),
+            ready,
+            &project.kit(),
+            &host,
+        ),
+        &host,
+    );
+
+    assert_eq!(why, hoststart::PROBE_NOT_SANDBOXED);
+}
+
+/// **#8288: a Probe is refused in Claude Code's own sandbox**, which holds Claude Code alone and
+/// would hold no shell started under it.
+#[cfg(unix)]
+#[test]
+fn a_probe_in_claude_codes_own_sandbox_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("claude");
+    let host = a_host_that_opens_forge_streams();
+    let ready = a_sandboxed_start_on_a_mac(&project, purlis_core::harness::Harness::ClaudeCode);
+    assert!(
+        matches!(
+            ready
+                .sandbox
+                .as_ref()
+                .map(purlis_core::sandbox::Applied::form),
+            Some(purlis_core::sandbox::Form::ClaudeCode(_))
+        ),
+        "Claude Code's own sandbox, on a Mac"
+    );
+
+    let why = refused_with_nothing_beside(
+        composed_starting(
+            &project,
+            &a_probe_of(Some("purlis")),
+            ready,
+            &project.kit(),
+            &host,
+        ),
+        &host,
+    );
+
+    assert_eq!(why, hoststart::PROBE_NOT_WRAPPED);
+}
+
+/// **#8288: a Probe whose start carried no forge route is refused**: there is no sign-in of the
+/// desktop's to prove.
+#[cfg(unix)]
+#[test]
+fn a_probe_with_no_forge_route_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    let mut start = a_probe_of(Some("purlis"));
+    start.forge = None;
+
+    let why = refused_with_nothing_beside(a_probe_composed(&project, &start, &host), &host);
+
+    assert_eq!(why, hoststart::PROBE_NO_ROUTE);
+}
+
+/// **#8288: a Probe on a host that opens no forge streams is refused**: its route could reach no
+/// desktop.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_host_opens_no_forge_streams_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+
+    let why = refused_with_nothing_beside(
+        a_probe_composed(&project, &a_probe_of(Some("purlis")), &host),
+        &host,
+    );
+
+    assert_eq!(why, hoststart::PROBE_NO_STREAMS);
+}
+
+/// **#8288: a Probe whose doors do not open is refused**, where a runner chat keeps the token
+/// connections it had: a Probe on those would prove the runner's token. A repo the wiring cannot
+/// name stops its doors before any opens.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_doors_do_not_open_is_refused_and_keeps_no_connection_of_the_runners() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    let mut start = a_probe_of(Some("purlis"));
+    if let Some(forge) = start.forge.as_mut() {
+        forge.repos[0].owner = "../elsewhere".into();
+    }
+
+    let why = refused_with_nothing_beside(a_probe_composed(&project, &start, &host), &host);
+
+    assert!(
+        why.starts_with(hoststart::PROBE_DOORS_DID_NOT_OPEN),
+        "{why}"
+    );
+}
+
+/// **#8288: a Probe that names no clone is refused**: there is nothing to push from.
+#[cfg(unix)]
+#[test]
+fn a_probe_that_names_no_clone_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+
+    let why =
+        refused_with_nothing_beside(a_probe_composed(&project, &a_probe_of(None), &host), &host);
+
+    assert_eq!(why, hoststart::PROBE_NO_CLONE);
+}
+
+/// **#8288: a Probe whose clone is not below its workspace is refused**: absolute, climbing out,
+/// or empty.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_clone_escapes_its_workspace_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    for clone in ["/etc", "../purlis", "clones/../../purlis", "", "./purlis"] {
+        let host = a_host_that_opens_forge_streams();
+
+        let why = refused_with_nothing_beside(
+            a_probe_composed(&project, &a_probe_of(Some(clone)), &host),
+            &host,
+        );
+
+        assert_eq!(why, hoststart::PROBE_CLONE_OUTSIDE, "{clone:?}");
+    }
+}
+
+/// **#8288: a start that is not a Probe and names a Probe's clone is refused**, composed or by
+/// the window's own launch.
+#[test]
+fn a_start_that_is_not_a_probe_naming_a_clone_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host::default();
+    let composed_harness = asking(|start| start.probe_clone = Some("purlis".into()));
+    let mut shell = asking(|start| start.probe_clone = Some("purlis".into()));
+    shell.kind = ProgramKind::Shell;
+    shell.launch = Some(Launch {
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+        cwd: None,
+        set: Vec::new(),
+        strip: Vec::new(),
+        pass: Vec::new(),
+        declared: Vec::new(),
+        harness: None,
+        git_hooks: None,
+        reporting: None,
+        confinement: None,
+        prompt_key: None,
+        pools_held: None,
+    });
+
+    for start in [composed_harness, shell] {
+        let why = spec_of(&project, &start, &host).expect_err("refused");
+        assert_eq!(why, hoststart::NOT_A_PROBE_WITH_A_CLONE, "{:?}", start.kind);
+    }
+    assert!(host.confined.borrow().is_empty());
+}
+
+/// **#8288: a Probe by the window's own launch is refused**: the runner composes a Probe, and
+/// never starts one by another's words, which no sandbox of its making would hold.
+#[test]
+fn a_probe_by_a_launch_of_its_own_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host::default();
+    let mut start = asking(|start| start.probe_clone = Some("purlis".into()));
+    start.kind = ProgramKind::Probe;
+    start.launch = Some(Launch {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "exit 0".into()],
+        cwd: None,
+        set: Vec::new(),
+        strip: Vec::new(),
+        pass: Vec::new(),
+        declared: Vec::new(),
+        harness: None,
+        git_hooks: None,
+        reporting: None,
+        confinement: None,
+        prompt_key: None,
+        pools_held: None,
+    });
+
+    let why = spec_of(&project, &start, &host).expect_err("refused");
+
+    assert_eq!(why, hoststart::NO_PROBE_BY_ITS_WORDS);
+}
+
+/// [`hoststart::spec`] for `start`, from this machine's window.
+fn spec_of(
+    project: &Project,
+    start: &StartProgram,
+    host: &Host,
+) -> Result<purlis_core::session::Spec, String> {
+    hoststart::spec(
+        &Starting {
+            root: project.root(),
+            number: 3,
+            start,
+            reporting: None,
+            started_by: "terminal",
+            prompt_key: None,
+        },
+        purlis_core::engine::Size::MIN,
+        &project.kit(),
+        host,
+    )
+}

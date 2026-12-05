@@ -672,7 +672,12 @@ pub fn spec(
     kit: &Kit,
     beside: &dyn Beside,
 ) -> Result<Spec, String> {
+    not_a_probe_with_a_clone(starting.start)?;
     match &starting.start.launch {
+        // A Probe is the runner's to compose (#8288), never started by another's words.
+        Some(_) if starting.start.kind == ProgramKind::Probe => {
+            Err(NO_PROBE_BY_ITS_WORDS.to_owned())
+        }
         Some(launch) => {
             // A launch by its words is in no sandbox of this host's making: a shell alone, then.
             if starting.start.kind != ProgramKind::Shell {
@@ -695,13 +700,14 @@ pub fn spec(
 /// or why it is not started, in a sentence (module docs).
 pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Result<Launch, String> {
     let (root, start) = (starting.root, starting.start);
-    if start.kind != ProgramKind::Harness {
+    if !matches!(start.kind, ProgramKind::Harness | ProgramKind::Probe) {
         return Err(
             "this session host composes a chat's harness; a shell is started from the window's \
              own launch"
                 .into(),
         );
     }
+    not_a_probe_with_a_clone(start)?;
     let Some(profile) = start.profile.clone() else {
         return Err(
             "a start this session host composes names the profile it runs on; none was named"
@@ -927,12 +933,7 @@ fn forwarded_route(
 ) -> Option<crate::forgewire::Inputs> {
     let forwarded = start.forge.as_ref().filter(|_| sandboxed)?;
     let opens = beside.forge_streams()?;
-    let opened = crate::forgewire::route_root(&crate::sandbox::Machine::this())
-        .ok_or_else(|| std::io::Error::other("this machine has no forge route folder"))
-        .and_then(|root| {
-            crate::forge::forwarding::route_for(forwarded, opens, &root, std::env::current_exe()?)
-        });
-    match opened {
+    match opened_doors(forwarded, opens) {
         Ok((doors, inputs)) => {
             beside.hold(Box::new(doors));
             Some(inputs)
@@ -947,6 +948,216 @@ fn forwarded_route(
     }
 }
 
+/// **A runner's doors for `forwarded`**, opened in this machine's forge route root, and what a
+/// sandbox is wired to them from; or why they did not open (#8734).
+#[cfg(unix)]
+fn opened_doors(
+    forwarded: &purlis_session_protocol::forge::Forwarded,
+    opens: purlis_session_protocol::forge::Opens,
+) -> std::io::Result<(
+    crate::forge::forwarding::RunnerDoors,
+    crate::forgewire::Inputs,
+)> {
+    let root = crate::forgewire::route_root(&crate::sandbox::Machine::this())
+        .ok_or_else(|| std::io::Error::other("this machine has no forge route folder"))?;
+    crate::forge::forwarding::route_for(forwarded, opens, &root, std::env::current_exe()?)
+}
+
+/// The variable a Probe's clone reaches its script in, never spliced into the script (#8288).
+pub const PROBE_CLONE_ENV: &str = "PURLIS_PROBE_CLONE";
+
+/// **The script a Probe runs** (#8288, ADR 0128 as amended 2026-12-05): `gh` reaches the forge,
+/// then git pushes dry from the clone [`PROBE_CLONE_ENV`] names; each failure exits with its own
+/// code ([`purlis_session_protocol::probe`]), and nothing it prints is kept, as nothing reads it
+/// (ADR 0076).
+fn probe_script() -> String {
+    use purlis_session_protocol::probe::{GH_FAILED, PASSED, PUSH_FAILED};
+    format!(
+        "gh api user >/dev/null 2>&1 || exit {GH_FAILED}; \
+         git -C \"${PROBE_CLONE_ENV}\" push --dry-run origin HEAD:refs/heads/purlis-try-it \
+         >/dev/null 2>&1 || exit {PUSH_FAILED}; exit {PASSED}"
+    )
+}
+
+/// **Composes a Probe** (#8288): its fixed script, by `/bin/sh`, inside the sandbox of the
+/// profile its start names, wired to doors of its own for the start's forge route and held with
+/// its confinement, so they end with it. Nothing of a harness is armed: no hooks, no skills, no
+/// first message, no settings. Refused, with nothing started, wherever it would not prove the
+/// desktop's route ([`probe_refusal`]).
+#[cfg(unix)]
+fn compose_probe(
+    starting: &Starting<'_>,
+    ready: crate::start::Ready,
+    kit: &Kit,
+    beside: &dyn Beside,
+) -> Result<Launch, String> {
+    let (root, start) = (starting.root, starting.start);
+    let clone = probe_clone(start)?;
+    let Some(mut applied) = ready.sandbox else {
+        return Err(PROBE_NOT_SANDBOXED.to_owned());
+    };
+    // Claude Code's own sandbox holds Claude Code alone: a shell under it would hold nothing.
+    if matches!(applied.form(), crate::sandbox::Form::ClaudeCode(_)) {
+        return Err(PROBE_NOT_WRAPPED.to_owned());
+    }
+    let Some(forwarded) = start.forge.as_ref() else {
+        return Err(PROBE_NO_ROUTE.to_owned());
+    };
+    let Some(opens) = beside.forge_streams() else {
+        return Err(PROBE_NO_STREAMS.to_owned());
+    };
+    let cwd = ready.cwd.clone().unwrap_or_else(|| root.to_path_buf());
+    applied
+        .hold_kit(kit.armed_with(), &cwd, &[])
+        .map_err(|refused| refused.to_string())?;
+    // A Probe whose doors do not open is never started on what the runner has of its own: it
+    // would prove the runner's forge connections, not the desktop's sign-in.
+    let (doors, inputs) = opened_doors(forwarded, opens)
+        .map_err(|why| format!("{PROBE_DOORS_DID_NOT_OPEN} ({why})"))?;
+    beside.hold(Box::new(doors));
+    let applied = applied.with_forge_route(inputs);
+    let plan = applied.plan().ok_or_else(|| PROBE_NOT_WRAPPED.to_owned())?;
+    let (confinement, _) = confined(&plan, beside)?;
+    // Each harness's wrap puts the program and its words inside it; a wrap that adds words of
+    // its own (Codex's flags) puts them after the script, where the shell reads them as its
+    // positional parameters, which the script never reads.
+    let line = applied.line(
+        crate::sandbox::Words {
+            program: PROBE_SHELL.to_owned(),
+            command: Vec::new(),
+            armed: Vec::new(),
+            charters: vec!["-c".to_owned(), probe_script()],
+        },
+        &crate::sandbox::At {
+            cwd: Some(&cwd),
+            hook_socket: None,
+            confinement: Some(&confinement),
+            no_opt_out: false,
+            purlis: applied.wrap_program(),
+        },
+    )?;
+    applied.ready_to_start(&cwd)?;
+    // Its `gh` keeps its settings in its own temporary folder, never the runner's home, where
+    // the runner's own sign-in may be.
+    let mut wrapped = line.env;
+    wrapped.extend(forge_programs_settings_in(&wrapped));
+    wrapped.push((
+        PROBE_CLONE_ENV.to_owned(),
+        cwd.join(clone).display().to_string(),
+    ));
+    let env = finished_env(
+        Vec::new(),
+        Vec::new(),
+        wrapped,
+        &Watched {
+            cwd: Some(&cwd),
+            sandboxed: true,
+            id: start.program.as_deref(),
+            policy: Some(&crate::enforcement::at_start(root).spelled()),
+        },
+        kit.binary.as_deref(),
+    );
+    Ok(Launch {
+        program: line.program,
+        args: line.args,
+        cwd: Some(cwd.display().to_string()),
+        set: env,
+        strip: declared_identity_vars(root),
+        pass: Vec::new(),
+        declared: Vec::new(),
+        harness: None,
+        git_hooks: None,
+        reporting: None,
+        confinement: confinement.held_as().map(str::to_owned),
+        prompt_key: None,
+        pools_held: None,
+    })
+}
+
+#[cfg(not(unix))]
+fn compose_probe(
+    _starting: &Starting<'_>,
+    _ready: crate::start::Ready,
+    _kit: &Kit,
+    _beside: &dyn Beside,
+) -> Result<Launch, String> {
+    Err(PROBE_NOT_WRAPPED.to_owned())
+}
+
+/// The program a Probe's script runs in.
+const PROBE_SHELL: &str = "/bin/sh";
+
+/// **The clone a Probe's start names**, a folder below its workspace (#8288): refused where it
+/// names none, or one that is absolute or climbs out of the workspace.
+fn probe_clone(start: &StartProgram) -> Result<&Path, String> {
+    let clone = start
+        .probe_clone
+        .as_deref()
+        .ok_or_else(|| PROBE_NO_CLONE.to_owned())?;
+    let path = Path::new(clone);
+    let below = !clone.is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+    if below {
+        Ok(path)
+    } else {
+        Err(PROBE_CLONE_OUTSIDE.to_owned())
+    }
+}
+
+/// Why a Probe is not started where its profile's chat would run outside the sandbox.
+pub const PROBE_NOT_SANDBOXED: &str = "a forge check runs only inside purlis's sandbox, wired to \
+     your desktop's sign-in, and this profile's chats run without it here, so nothing was started. \
+     Check with a profile that runs sandboxed.";
+
+/// Why a Probe is not started where its profile's sandbox does not hold a program it starts.
+pub const PROBE_NOT_WRAPPED: &str = "a forge check runs only in a sandbox that purlis wraps \
+     around the program it starts, and this profile's sandbox is the harness's own, so nothing was \
+     started. Check with a profile that purlis sandboxes on this runner.";
+
+/// Why a Probe is not started where its start carried no forge route.
+pub const PROBE_NO_ROUTE: &str = "a forge check proves the forge sign-in of the desktop that \
+     starts it, and this start carried none, so nothing was started. Start it from the desktop's \
+     Try it.";
+
+/// Why a Probe is not started where its host opens no forge streams to the desktop.
+pub const PROBE_NO_STREAMS: &str = "a forge check proves the desktop's forge sign-in, and this \
+     runner has no way to carry a forge call to the desktop on this link, so nothing was started. \
+     Start it from the desktop's Try it.";
+
+/// Why a Probe is not started where its doors did not open: never on the runner's own forge
+/// connections instead.
+pub const PROBE_DOORS_DID_NOT_OPEN: &str = "a forge check proves the desktop's forge sign-in, \
+     and this runner could not open its route to the desktop, so nothing was started and the \
+     runner's own forge connections were not tried. Try it again";
+
+/// Why a Probe is not started where its start names no clone.
+pub const PROBE_NO_CLONE: &str = "a forge check pushes dry from one of the workspace's clones, \
+     and this start named none, so nothing was started. Name a clone with a forge remote.";
+
+/// Why a Probe is not started where its clone is not below its workspace.
+pub const PROBE_CLONE_OUTSIDE: &str = "a forge check pushes dry from a clone inside its \
+     workspace, and this start named a folder outside it, so nothing was started. Name a clone \
+     in the workspace.";
+
+/// **Refuses a start that is not a Probe and names a Probe's clone** (#8288).
+fn not_a_probe_with_a_clone(start: &StartProgram) -> Result<(), String> {
+    if start.kind != ProgramKind::Probe && start.probe_clone.is_some() {
+        return Err(NOT_A_PROBE_WITH_A_CLONE.to_owned());
+    }
+    Ok(())
+}
+
+/// Why a Probe is not started by a launch of the window's own words.
+pub const NO_PROBE_BY_ITS_WORDS: &str = "a forge check is composed by the runner it runs on, \
+     and this one came with a program of its own, so nothing was started. Start it from the \
+     desktop's Try it.";
+
+/// Why a start that is not a Probe is not started where it names a Probe's clone.
+pub const NOT_A_PROBE_WITH_A_CLONE: &str = "only a forge check names a clone to push from, and \
+     this start is not one, so nothing was started.";
+
 /// [`compose`] from what [`crate::start::ready`] decided for it: the seam a test hands a sandbox
 /// compiled for another machine through.
 pub fn compose_ready(
@@ -956,6 +1167,9 @@ pub fn compose_ready(
     beside: &dyn Beside,
 ) -> Result<Launch, String> {
     let (root, start) = (starting.root, starting.start);
+    if start.kind == ProgramKind::Probe {
+        return compose_probe(starting, ready, kit, beside);
+    }
     let cwd = ready.cwd.clone().unwrap_or_else(|| root.to_path_buf());
     let mut ready = told_first(ready, start.first_message.as_deref())?;
     ready.env.extend(studio_env_of(starting));

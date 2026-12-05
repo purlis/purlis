@@ -88,8 +88,8 @@ pub mod hostlink;
 pub mod link;
 #[cfg(unix)]
 pub mod local;
-pub mod probe;
 mod priority;
+pub mod probe;
 pub mod session;
 pub mod steps;
 pub mod ui;

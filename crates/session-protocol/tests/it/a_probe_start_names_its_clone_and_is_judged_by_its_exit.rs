@@ -38,6 +38,12 @@ fn a_probes_exit_codes_are_distinct_and_none_is_a_pass() {
 
 #[test]
 fn a_desktop_sends_a_probe_only_to_a_host_at_the_version_that_reads_one() {
-    assert_eq!(probe::PROBES_FORGE, Version { major: 1, minor: 108 });
+    assert_eq!(
+        probe::PROBES_FORGE,
+        Version {
+            major: 1,
+            minor: 108
+        }
+    );
     assert!(session::VERSION >= probe::PROBES_FORGE);
 }
