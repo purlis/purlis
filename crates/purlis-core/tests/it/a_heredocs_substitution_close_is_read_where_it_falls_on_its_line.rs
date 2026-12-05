@@ -157,3 +157,35 @@ fn a_heredoc_s_body_is_read_through_every_substitution_close() {
         );
     }
 }
+
+#[test]
+fn a_heredoc_s_close_is_found_past_quoted_lines_and_later_bodies() {
+    purlis_core::unsteered!();
+    for cmd in [
+        format!("echo $(cat <<'E'\n{BODY}\nE\necho '\n' ) | bash"),
+        format!("echo \"$(cat <<'E'\n{BODY}\nE\necho '\n' )\" | bash"),
+        format!("echo $(cat <<'E'\n{BODY}\nE\necho '\nx\ny' ) | bash"),
+        format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<'F'\n\"\nF\n)\" | bash"),
+        format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<'F'\n)\nF\n)\" | bash"),
+        format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<'F'\n$(\nF\n)\" | bash"),
+        format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<'F'\n`\nF\n)\" | bash"),
+        format!("echo \"$(cat <<'E'\n{BODY}\nE\ncat <<F\n'\nF\n)\" | bash"),
+    ] {
+        let layout = heredoc_layout(&cmd);
+        let first: Vec<&LayoutLine> = layout
+            .iter()
+            .skip_while(|l| !l.body)
+            .take_while(|l| l.body)
+            .collect();
+        assert!(
+            !first.is_empty() && first.iter().all(|l| l.executed && l.fed && !l.drop),
+            "{cmd:?}: {layout:?}"
+        );
+        let counted = cmd.replace("| bash", "| wc -l");
+        assert!(
+            heredoc_layout(&counted).iter().all(|l| !l.fed),
+            "{counted:?}: {:?}",
+            heredoc_layout(&counted)
+        );
+    }
+}
