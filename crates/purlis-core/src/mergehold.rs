@@ -950,7 +950,8 @@ pub fn read(
 }
 
 /// **Whether the forge has `key`'s request already queued or merged at `key`'s own head and
-/// into `key`'s own base** (#9038, #9056), read with the window's login
+/// into `key`'s own base** (#9038, #9056), or closed without merging at any head and into any
+/// base (#8659), read with the window's login
 /// ([`crate::forge::backend::Requests::landing_at`]): what [`Holds::watch`] settles an ask by.
 /// A read that fails is `None`, never landed.
 pub fn landed(
@@ -1562,7 +1563,9 @@ impl Holds {
     /// moved, and each whose facts changed at the same head (Q277).
     ///
     /// **`landed` is read first** (#9038): whether the forge has the request already queued or
-    /// merged at the ask's own head ([`landed`]). Where it has, the ask goes and is said
+    /// merged at the ask's own head and into its own base (#9056), or closed without merging at
+    /// any (#8659) ([`landed`]).
+    /// Where it has, the ask goes, and its chat's slot with it, and is said
     /// [`Watched::Settled`], and nothing is merged or queued: the watch only reads. Where it says
     /// open, or nothing, `read` is asked as before, so a head that moved is still asked again.
     pub fn watch(
@@ -1573,7 +1576,9 @@ impl Holds {
         let mut watched = Vec::new();
         let waiting = self.lock().clone();
         for one in waiting {
-            if let Some(landing @ (Landing::Queued | Landing::Merged)) = landed(&one.key) {
+            if let Some(landing @ (Landing::Queued | Landing::Merged | Landing::Closed)) =
+                landed(&one.key)
+            {
                 let mut held = self.lock();
                 let before = held.len();
                 held.retain(|it| !(it.session == one.session && it.key == one.key));

@@ -1283,10 +1283,11 @@ impl Requests for GitLab {
         Ok(())
     }
 
-    /// The merge request's `state`, `sha` and `target_branch`, then, for an open one at
-    /// `head_sha` into `base`, its car on the merge train (`doc/api/merge_trains.md`, "Get the
-    /// status of a merge request on a merge train", since 15.11). A 404 there is no car: a
-    /// request on no train, or a GitLab without trains. A car GitLab says merged (`merged`, `skip_merged`) is merged.
+    /// The merge request's `state`, `sha` and `target_branch`: a closed one is closed at any head
+    /// and into any base (#8659). Then, for an open one at `head_sha` into `base`, its car on the
+    /// merge train (`doc/api/merge_trains.md`, "Get the status of a merge request on a merge
+    /// train", since 15.11). A 404 there is no car: a request on no train, or a GitLab without
+    /// trains. A car GitLab says merged (`merged`, `skip_merged`) is merged.
     fn landing_at(
         &self,
         caller: &Caller,
@@ -1310,6 +1311,9 @@ impl Requests for GitLab {
                 "{doing}: GitLab named no state, head commit or target branch"
             )));
         };
+        if state == "closed" {
+            return Ok(Landing::Closed);
+        }
         if sha != head_sha || into != base {
             return Ok(Landing::Open);
         }

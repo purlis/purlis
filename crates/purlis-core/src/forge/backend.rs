@@ -748,7 +748,8 @@ pub trait Requests {
     /// `head_sha` and into `base`** (#9038): the merge-hold watch's read of a request queued or
     /// merged another way. A request at another head, or into another base, is
     /// [`Landing::Open`] (#9056): the ask was for that head into that base, as a press merges
-    /// only while the request still merges into it (Q239). It only reads: it never merges or
+    /// only while the request still merges into it (Q239). One closed without merging is
+    /// [`Landing::Closed`] at any head and into any base (#8659). It only reads: it never merges or
     /// queues anything. A forge purlis does not read it on says so. Strict.
     fn landing_at(
         &self,
