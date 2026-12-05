@@ -378,15 +378,7 @@ impl Setup {
 
     /// Nothing the tools sent was refused, and the forge saw the real token and never the sentinel.
     fn assert_clean(&self) {
-        self.assert_clean_but(false, 0);
-    }
-
-    /// [`Self::assert_clean`] once `gh pr status` has been refused on purpose: exactly
-    /// `pr_status_refusals` refusals of a field the proxy does not carry are that command's,
-    /// which stays refused until #9041 is ruled on. Any further refusal, of that kind or another,
-    /// still fails.
-    fn assert_clean_after_pr_status(&self, pr_status_refusals: usize) {
-        self.assert_clean_but(false, pr_status_refusals);
+        self.assert_clean_but(false);
     }
 
     /// [`Self::assert_clean`] for `git`, which sends its first request with no credential and is
@@ -394,12 +386,11 @@ impl Setup {
     /// `Refused(NoSentinel)` and is how git is meant to be answered, so it is not a refusal here.
     /// A wrong credential, or any other refusal, still is.
     fn assert_clean_after_git_challenges(&self) {
-        self.assert_clean_but(true, 0);
+        self.assert_clean_but(true);
     }
 
-    fn assert_clean_but(&self, challenges_are_fine: bool, pr_status_refusals: usize) {
+    fn assert_clean_but(&self, challenges_are_fine: bool) {
         use purlis_core::forge::proxy::Refusal;
-        let mut expected_field_refusals = pr_status_refusals;
         let refused: Vec<_> = self
             .world
             .proxy
@@ -407,20 +398,10 @@ impl Setup {
             .into_iter()
             .filter(|r| match r.verdict {
                 Verdict::Refused(Refusal::NoSentinel) => !challenges_are_fine,
-                Verdict::Refused(Refusal::GraphqlFieldNotCarried)
-                    if expected_field_refusals > 0 =>
-                {
-                    expected_field_refusals -= 1;
-                    false
-                }
                 Verdict::Refused(_) => true,
                 _ => false,
             })
             .collect();
-        assert_eq!(
-            expected_field_refusals, 0,
-            "fewer refusals of an uncarried field than gh pr status made"
-        );
         assert!(
             refused.is_empty(),
             "the proxy refused what a tool sent: {refused:?}"
@@ -526,21 +507,9 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
     let s = setup();
     seed_a_pull_request_and_an_issue(&s.forge);
     // `gh pr status` asks whether its base's protection rule requires strict status checks
-    // (`baseRef { branchProtectionRule { requiresStrictStatusChecks } }`, gh 2.106), and a
-    // protection rule is the repo's administration, which a chat is not given (ADR 0128 D3e,
-    // `forge/proxy/schema.rs`): it is refused before it reaches the forge, until #9041 is ruled
-    // on. Its refusals are counted here so the closing `assert_clean` lets through those alone.
-    let before = s.refusals();
-    let (ok, text) = s.gh(&["pr", "status", "-R", "github.localhost/acme/app"]);
-    let pr_status_refusals = s.refusals() - before;
-    assert!(
-        !ok && text.contains("GraphqlFieldNotCarried") && pr_status_refusals > 0,
-        "gh pr status: {text}"
-    );
-    assert!(
-        !s.forge_was_sent("PullRequestStatus"),
-        "gh pr status reached the forge"
-    );
+    // (`baseRef { branchProtectionRule { requiresStrictStatusChecks } }`, gh 2.106) and its
+    // checks' counts by state, which the proxy carries since the person's ruling on #9041: it
+    // must work like the rest, and any refusal fails the closing `assert_clean`.
     let mut outcomes = Vec::new();
     let mut refused = Vec::new();
     for args in [
@@ -548,6 +517,7 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         vec!["api", "graphql", "-f", "query={ viewer { login } }"],
         vec!["api", "repos/acme/app"],
         vec!["pr", "list", "-R", "github.localhost/acme/app"],
+        vec!["pr", "status", "-R", "github.localhost/acme/app"],
         vec!["pr", "view", "1", "-R", "github.localhost/acme/app"],
         vec!["pr", "checks", "1", "-R", "github.localhost/acme/app"],
         vec!["issue", "list", "-R", "github.localhost/acme/app"],
@@ -584,13 +554,14 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
             outcomes.join("\n")
         );
     }
-    s.assert_clean_after_pr_status(pr_status_refusals);
+    s.assert_clean();
     assert!(s.forge_saw_the_real_token(), "{outcomes:#?}");
     // The calls that cannot depend on a fake's fidelity must have worked.
     for wanted in [
         "gh api user: ok",
         "gh api graphql -f query={ viewer { login } }: ok",
         "gh pr list -R github.localhost/acme/app: ok",
+        "gh pr status -R github.localhost/acme/app: ok",
         "gh pr view 1 -R github.localhost/acme/app: ok",
         "gh issue list -R github.localhost/acme/app: ok",
         "gh issue view 2 -R github.localhost/acme/app: ok",
