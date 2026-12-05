@@ -138,7 +138,7 @@ fn waiting(holds: &Holds) -> Vec<u64> {
 #[test]
 fn a_request_merged_out_of_band_frees_its_chats_slot_for_the_next_merge_ask() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": true, "closed": true, "headRefOid": HEAD,
+    let pull = json!({"merged": true, "closed": true, "headRefOid": HEAD, "baseRefName": "main",
                       "mergeQueueEntry": null});
     let (found, holds, unspent) = at_the_cap_then_watched(Kind::GitHub, vec![github_landing(pull)]);
     assert_eq!(unspent, 0, "the one read was made");
@@ -157,7 +157,7 @@ fn a_request_merged_out_of_band_frees_its_chats_slot_for_the_next_merge_ask() {
 #[test]
 fn a_request_closed_unmerged_on_github_frees_its_chats_slot_for_the_next_merge_ask() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": false, "closed": true, "headRefOid": HEAD,
+    let pull = json!({"merged": false, "closed": true, "headRefOid": HEAD, "baseRefName": "main",
                       "mergeQueueEntry": null});
     let (found, holds, unspent) = at_the_cap_then_watched(Kind::GitHub, vec![github_landing(pull)]);
     assert_eq!(unspent, 0, "the one read was made");
@@ -175,7 +175,7 @@ fn a_request_closed_unmerged_on_github_frees_its_chats_slot_for_the_next_merge_a
 #[test]
 fn a_request_closed_at_another_head_on_github_is_settled_and_not_asked_again() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": false, "closed": true, "headRefOid": MOVED,
+    let pull = json!({"merged": false, "closed": true, "headRefOid": MOVED, "baseRefName": "main",
                       "mergeQueueEntry": null});
     let (found, holds, _) = at_the_cap_then_watched(Kind::GitHub, vec![github_landing(pull)]);
     assert_eq!(
@@ -206,7 +206,7 @@ fn a_merge_request_closed_unmerged_on_gitlab_frees_its_chats_slot_for_the_next_m
 #[test]
 fn an_open_request_keeps_its_chats_slot() {
     purlis_core::unsteered!();
-    let pull = json!({"merged": false, "closed": false, "headRefOid": HEAD,
+    let pull = json!({"merged": false, "closed": false, "headRefOid": HEAD, "baseRefName": "main",
                       "mergeQueueEntry": null});
     let (found, holds, _) = at_the_cap_then_watched(Kind::GitHub, vec![github_landing(pull)]);
     assert!(found.is_empty(), "{found:?}");

@@ -725,9 +725,17 @@ pub(crate) fn search_repo(query: &str, repos: &[&AllowedRepo]) -> Option<usize> 
 /// read by the forge as any of them.
 pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<usize>> {
     // A zero-width space or a control character is a separator or nothing to the forge and a
-    // letter of a word to this reading: only printable ASCII and the space are read.
-    if !query.bytes().all(|b| b == b' ' || b.is_ascii_graphic()) {
-        return None;
+    // letter of a word to this reading: only printable ASCII and the space are read, and, inside
+    // a double-quoted value, a letter or digit of any script and the dot and dashes a title holds
+    // (`milestone:"M66 · UI system"`, #8084). Nothing there is a space, a quote or a separator
+    // to any reading, so it cannot end the quote or a term early.
+    let mut quoted = false;
+    for c in query.chars() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if !(c == ' ' || c.is_ascii_graphic() || (quoted && quoted_letter(c))) {
+            return None;
+        }
     }
     // A single quote, a backslash or a backtick may hide a qualifier from this reading and not
     // from the forge's. A double quote is read (`label:"needs review"`, as gh quotes a value with
@@ -735,13 +743,33 @@ pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<us
     if query.contains(['\'', '\\', '`']) {
         return None;
     }
-    // Without a boolean operator or a group, every other term only narrows the repos' results;
-    // with one, `repo:a OR is:issue` widens them to the whole forge.
-    if query.contains(['(', ')']) {
-        return None;
-    }
+    // Without a boolean operator, every other term only narrows the repos' results; with one,
+    // `repo:a OR is:issue` widens them to the whole forge, so none is read (below). A group
+    // without an operator only narrows too: gh 2.106 puts the words of `gh issue list --search`
+    // in one, as `( is:open ) repo:o/r state:open` (#8081). So a parenthesis is read only as a
+    // term of its own, balanced, and never around a `repo:`, which then stands outside every
+    // group whether the forge reads the parenthesis as a group or as text. A parenthesis joined
+    // to a word (`(repo:a/b)`, `-(`) or inside a quote is refused, as before.
+    let mut depth = 0usize;
     let mut at = Vec::new();
     for term in search_terms(query)? {
+        match term {
+            Term::Word("(") => {
+                depth += 1;
+                continue;
+            }
+            Term::Word(")") => {
+                depth = depth.checked_sub(1)?;
+                continue;
+            }
+            Term::Word(text) | Term::Phrase(text) if text.contains(['(', ')']) => return None,
+            Term::Quoted { name, value }
+                if name.contains(['(', ')']) || value.contains(['(', ')']) =>
+            {
+                return None;
+            }
+            _ => {}
+        }
         let (token, value) = match term {
             // A quoted phrase is text the forge looks for, not a qualifier. One with a `:` in it
             // is refused rather than trusted to be read as text.
@@ -770,6 +798,10 @@ pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<us
         // which leaves the search unscoped. So only that spelling scopes, and any other spelling
         // of a qualifier that says which repos is refused.
         if let Some(path) = token.strip_prefix("repo:") {
+            // A `repo:` in a group is the forge's to read with the group's other terms.
+            if depth > 0 {
+                return None;
+            }
             // A quoted repo (`repo:"a/b"`) is refused: were the forge to read it as text, the
             // search would be of everything the person's token sees. A quote only ever narrows
             // a search on another qualifier.
@@ -796,7 +828,16 @@ pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<us
             }
         }
     }
-    (!at.is_empty()).then_some(at)
+    (depth == 0 && !at.is_empty()).then_some(at)
+}
+
+/// A character other than printable ASCII that a quoted search value may hold: a letter or digit
+/// of any script, or the middle dot, en dash or em dash of a title. A quote of any form (`“`, `»`),
+/// a space of any width and a format character are none of these, and nor is a spacing modifier
+/// letter (`ʺ`, `ˮ`), which Unicode calls a letter and which looks like a quote.
+fn quoted_letter(c: char) -> bool {
+    (c.is_alphanumeric() && !('\u{02B0}'..='\u{02FF}').contains(&c))
+        || matches!(c, '\u{00B7}' | '\u{2013}' | '\u{2014}')
 }
 
 /// One term of a search query, as [`search_terms`] splits it.
@@ -1204,8 +1245,9 @@ impl<'d> Context<'_, 'd> {
     /// a user, an owner, a team or an enterprise, or negate any of them: search says which repos
     /// by those qualifiers alone, so a query with none of them but those is a search of them. Each
     /// repo it names is touched, so each is served by the same account. No
-    /// boolean operator (`OR`, `AND`, `NOT`, any case) and no parenthesis is read: `gh` sends
-    /// neither for `pr status` or a filtered `pr list`, which join their terms by spaces.
+    /// boolean operator (`OR`, `AND`, `NOT`, any case) is read, and a parenthesis only as a group
+    /// of its own that holds no `repo:`: gh 2.106 groups the words of `gh issue list --search`
+    /// that way (#8081), and with no operator a group only narrows.
     fn check_search(&self, field: &Field<'_, String>, vars: &Vars<'_>) -> Result<(), Refusal> {
         let refuse = Refusal::GraphqlOtherRepo;
         // An argument given twice is read by the server by its own rule, which this reading does

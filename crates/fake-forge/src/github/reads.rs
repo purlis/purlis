@@ -140,7 +140,11 @@ impl FakeForge {
             .github
             .items
             .values()
-            .filter(|i| search.as_ref().is_some_and(|s| s.matches(i)))
+            .filter(|i| {
+                search
+                    .as_ref()
+                    .is_some_and(|s| s.matches(i, &model.github.milestones))
+            })
             .collect();
         match sort.as_deref() {
             Some("updated") => items.sort_by_key(|i| (i.updated_at, i.number)),
