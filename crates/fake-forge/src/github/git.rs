@@ -7,6 +7,7 @@
 //! a blob, a history.
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -19,8 +20,23 @@ fn run(bare: &Path, args: &[&str]) -> (Option<i32>, String) {
     (code, String::from_utf8_lossy(&out).into_owned())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many `git` processes this thread's reads have spawned: a test that executes a
+    /// document counts them, with no wall time in it (a test runs on one thread).
+    static SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The `git` processes this thread's reads have spawned so far.
+#[cfg(test)]
+pub(crate) fn spawns() -> usize {
+    SPAWNS.with(std::cell::Cell::get)
+}
+
 /// [`run`], its output as bytes.
 fn run_bytes(bare: &Path, args: &[&str]) -> (Option<i32>, Vec<u8>) {
+    #[cfg(test)]
+    SPAWNS.with(|n| n.set(n.get() + 1));
     let mut all = vec!["--git-dir=."];
     all.extend_from_slice(args);
     let out = purlis_core::worktree::git::run_with_input(bare, &all, Vec::new(), GIT_TIME)
@@ -141,14 +157,91 @@ pub(crate) fn merge_tree(bare: &Path, base: &str, head: &str) -> Option<String> 
     }
 }
 
-/// A merge commit of `tree` with `parents`, written into the bare repo.
-pub(crate) fn commit(bare: &Path, tree: &str, parents: &[&str], message: &str) -> String {
-    let mut args = vec!["commit-tree", tree];
-    for parent in parents {
-        args.extend(["-p", parent]);
+/// The tree `b` merged into `a` makes where `merge_base` is taken as their common ancestor (a
+/// cherry-pick of `b` onto `a` when it is `b`'s parent), or `None` where they conflict. `git
+/// merge-tree` has no `--merge-base` before git 2.40, so `a` is stood in for by an unreachable
+/// commit of its tree that also has `merge_base` as a parent: the one best common ancestor.
+pub(crate) fn merge_tree_based(bare: &Path, merge_base: &str, a: &str, b: &str) -> Option<String> {
+    if a == merge_base {
+        return merge_tree(bare, a, b);
     }
-    args.extend(["-m", message]);
-    git_in(bare, &args, b"")
+    let tree = resolve(bare, a, "tree")?;
+    let stand_in = commit(bare, &tree, &[a, merge_base], "merge base", Duration::ZERO);
+    merge_tree(bare, &stand_in, b)
+}
+
+/// Whether the commits `head` has that `base` does not include a merge commit, which a rebase
+/// merge cannot replay.
+pub(crate) fn has_merge_commits(bare: &Path, base: &str, head: &str) -> bool {
+    let (_, out) = run(
+        bare,
+        &[
+            "rev-list",
+            "--merges",
+            "--count",
+            &format!("{base}..{head}"),
+        ],
+    );
+    out.trim() != "0"
+}
+
+/// The fake's epoch, 2026-01-01 UTC, in seconds since 1970.
+const EPOCH_SECS: u64 = 1_767_225_600;
+
+/// A commit of `tree` with `parents`, written into the bare repo, by the forge's own author and
+/// committer, both dated `at` on the fake's clock: the same commit at the same time has the
+/// same sha. `git commit-tree` would date it by the wall, so the object is written whole.
+pub(crate) fn commit(
+    bare: &Path,
+    tree: &str,
+    parents: &[&str],
+    message: &str,
+    at: Duration,
+) -> String {
+    let who = format!(
+        "t <t{}example.invalid> {} +0000",
+        '@',
+        EPOCH_SECS + at.as_secs()
+    );
+    let mut text = format!("tree {tree}\n");
+    for parent in parents {
+        text.push_str(&format!("parent {parent}\n"));
+    }
+    text.push_str(&format!("author {who}\ncommitter {who}\n\n{message}"));
+    if !message.is_empty() && !message.ends_with('\n') {
+        text.push('\n');
+    }
+    git_in(
+        bare,
+        &["hash-object", "-t", "commit", "-w", "--stdin"],
+        text.as_bytes(),
+    )
+}
+
+/// The tree `tree` with the blob `blob` at the path of `parts` (its folders, then its file's
+/// name), each folder on the way written anew, as a commit that writes one file makes it.
+pub(crate) fn with_blob(bare: &Path, tree: &str, parts: &[&str], blob: &str) -> String {
+    let Some((name, rest)) = parts.split_first() else {
+        return tree.to_owned();
+    };
+    let entries = ls_tree(bare, tree, false);
+    let (mode, kind, sha) = if rest.is_empty() {
+        ("100644", "blob", blob.to_owned())
+    } else {
+        let under = entries
+            .iter()
+            .find(|e| e.path == *name && e.kind == "tree")
+            .map_or(EMPTY_TREE, |e| e.sha.as_str());
+        ("040000", "tree", with_blob(bare, under, rest, blob))
+    };
+    let mut lines: Vec<String> = entries
+        .iter()
+        .filter(|e| e.path != *name)
+        .map(|e| format!("{} {} {}\t{}", e.mode, e.kind, e.sha, e.path))
+        .collect();
+    lines.push(format!("{mode} {kind} {sha}\t{name}"));
+    let input = lines.iter().map(|l| format!("{l}\0")).collect::<String>();
+    git_in(bare, &["mktree", "-z"], input.as_bytes())
 }
 
 /// Whether `ancestor` is `of` or one of its ancestors.

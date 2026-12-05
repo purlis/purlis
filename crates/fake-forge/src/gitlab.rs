@@ -351,7 +351,7 @@ impl FakeForge {
             ("POST", ["pipelines", id, "retry"]) => self.pipeline_retry(n(id)?, &req),
             ("GET", ["pipelines", id, "jobs"]) => self.pipeline_jobs(n(id)?, &req),
             ("GET", ["pipelines", id, "bridges"]) => self.pipeline_bridges(n(id)?, &req),
-            ("GET", ["jobs", id]) => self.job_get(n(id)?),
+            ("GET", ["jobs", id]) => self.project_job(n(id)?),
             ("GET", ["jobs", id, "trace"]) => self.job_trace(n(id)?),
             ("POST", ["jobs", id, "play"]) => self.job_play(n(id)?, &req),
             ("POST", ["jobs", id, "retry"]) => self.job_retry(n(id)?, &req),
@@ -842,7 +842,8 @@ impl FakeForge {
                 "Merge branch '{source}' into '{target}'\n\n{title}\n\nSee merge request {PATH}!{iid}"
             )
         });
-        let merged = crate::github::git::commit(&self.bare, &tree, &[&base, &head], &text);
+        let merged =
+            crate::github::git::commit(&self.bare, &tree, &[&base, &head], &text, self.clock.now());
         git_ok(
             &self.bare,
             &[
@@ -1132,7 +1133,7 @@ impl FakeForge {
         Some(new)
     }
 
-    fn job_get(&self, id: u64) -> Reply {
+    fn project_job(&self, id: u64) -> Reply {
         let model = self.model();
         let project = &model.gitlab;
         project

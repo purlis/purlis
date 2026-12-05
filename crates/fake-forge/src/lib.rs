@@ -4,8 +4,9 @@
 //! A fake forge for the tests that put the real forge proxy in front of one: `impl Upstream`, so
 //! the real `ForgeListener` sits before it where `StrictUpstream` sits in the app
 //! (spec-verified-forge §3.1). It serves `acme/app` on github.com and `group/proj` on gitlab.com,
-//! git by `git` itself from a bare repo, and the least of the REST and GraphQL answers the real
-//! `gh` and `glab` read as answers.
+//! git by `git` itself from a bare repo, GitHub's REST and GraphQL for `acme/app` over one model
+//! (`github`; GraphQL executed against GitHub's public schema), and the least of the GitLab
+//! answers the real `glab` reads as answers.
 //!
 //! A request it has no answer for is answered `404` with a body that names it, and is kept as an
 //! **unknown** row ([`FakeForge::unknown`]): a test fails on any unless it says otherwise, so a
@@ -24,6 +25,10 @@ mod github;
 mod gitlab;
 pub use gitlab::ScriptedPipeline;
 pub mod scrub;
+
+pub use github::ci::{Ci, Conclusion, Job, LOG_HOST, Plan};
+pub use github::model::MergeMethod;
+pub use github::queue::{MergeQueue, QueueEntry};
 
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
@@ -74,6 +79,8 @@ struct Model {
     token: Option<String>,
     /// `acme/app`'s pull requests, issues, labels and milestones.
     github: github::model::Repo,
+    /// `acme/app`'s scripted CI.
+    ci: github::ci::State,
     /// `group/proj`'s merge requests, pipelines, jobs and protected branches.
     gitlab: gitlab::model::Project,
 }
@@ -252,7 +259,9 @@ impl FakeForge {
         let reply = self.git("git-receive-pack", false, body);
         let changed = receive::events(&before, &self.tips(), self.clock.now());
         let moved = !changed.is_empty();
-        self.model().events.extend(changed);
+        self.model().events.extend(changed.iter().cloned());
+        // Each plan naming a branch the push made or moved schedules a run on its new tip.
+        self.ci_pushed(&changed);
         // A head or a base the push moved makes its pull requests' `mergeable` unknown from now.
         if moved {
             self.note_pulls();
@@ -357,7 +366,6 @@ impl FakeForge {
         let url = request.url.as_str();
         let path = url.split_once("://").map_or(url, |(_, rest)| rest);
         let path = path.split_once('?').map_or(path, |(p, _)| p);
-        let body = String::from_utf8_lossy(&request.body).into_owned();
         if let Some(dir) = std::env::var_os("PURLIS_CAPTURE_GRAPHQL")
             && path.ends_with("/graphql")
         {
@@ -389,11 +397,14 @@ impl FakeForge {
                 "application/json",
                 br#"{"message":"Not Found"}"#.to_vec(),
             ),
-            ("POST", "api.github.com/graphql") => Self::json(&graphql_answer(&body)),
+            ("POST", "api.github.com/graphql") => self.github_graphql(&request.body),
             ("PUT", "api.github.com/repos/acme/app/pulls/1/merge") => Self::json(
                 r#"{"merged":true,"sha":"abc","message":"Pull Request successfully merged"}"#,
             ),
+            // A git read settles the merge queue first, as a REST read does: a fetch sees what
+            // the clock has merged.
             ("GET", "github.com/acme/app.git/info/refs") => {
+                self.settle_queue();
                 if url.ends_with("service=git-receive-pack") {
                     self.git("git-receive-pack", true, b"")
                 } else {
@@ -401,9 +412,22 @@ impl FakeForge {
                 }
             }
             ("POST", "github.com/acme/app.git/git-upload-pack") => {
+                self.settle_queue();
                 self.git("git-upload-pack", false, &request.body)
             }
             ("POST", "github.com/acme/app.git/git-receive-pack") => self.receive(&request.body),
+            ("GET", p)
+                if p.starts_with(LOG_HOST)
+                    && request
+                        .headers
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case("authorization")) =>
+            {
+                self.ci_blob_with_a_credential(p)
+            }
+            ("GET", p) if p.starts_with(LOG_HOST) => self
+                .ci_blob(p[LOG_HOST.len()..].trim_start_matches('/'))
+                .unwrap_or_else(|| self.unknown_path("GET", p)),
             ("GET", p) if p.starts_with(BRANCH_REF) => {
                 self.branch_ref(&p[BRANCH_REF.len()..].replace("%2F", "/"))
             }
@@ -428,11 +452,17 @@ impl FakeForge {
             "message": format!("the fake forge has no {row}"),
             "unknown": row,
         });
+        self.note_unknown(row);
+        Reply::new(404, "application/json", body.to_string().into_bytes())
+    }
+
+    /// Keeps `row` (`METHOD host/path`) among [`Self::unknown`]'s, for a request answered
+    /// some other way.
+    pub(crate) fn note_unknown(&self, row: String) {
         self.unknown
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(row);
-        Reply::new(404, "application/json", body.to_string().into_bytes())
     }
 }
 
@@ -526,62 +556,6 @@ impl Reply {
         }
         self.with_header("ETag", &etag)
     }
-}
-
-/// What a document asks for, answered with the least a tool will read as an answer.
-fn graphql_answer(body: &str) -> String {
-    // Feature detection: `Name: __type(name: "X"){ fields { name } }`, one answer for each.
-    if body.contains("__type(") {
-        let mut data = serde_json::Map::new();
-        let mut rest = body;
-        while let Some(at) = rest.find("__type(") {
-            let before = rest[..at].trim_end().trim_end_matches(':').trim_end();
-            let alias: String = before
-                .chars()
-                .rev()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            let key = if alias.is_empty() || !rest[..at].trim_end().ends_with(':') {
-                "__type".to_string()
-            } else {
-                alias
-            };
-            data.insert(
-                key,
-                serde_json::json!({"fields": [], "inputFields": [], "enumValues": []}),
-            );
-            rest = &rest[at + 7..];
-        }
-        return serde_json::json!({ "data": data }).to_string();
-    }
-    if body.contains("issueOrPullRequest(") {
-        return r#"{"data":{"repository":{"hasIssuesEnabled":true,"issue":{"__typename":"Issue","id":"I_1","number":1,"title":"t","state":"OPEN","body":"b","url":"https://github.com/acme/app/issues/1","createdAt":"2020-01-01T00:00:00Z","author":{"login":"octocat"},"assignees":{"nodes":[],"totalCount":0},"labels":{"nodes":[],"totalCount":0},"comments":{"nodes":[],"totalCount":0},"reactionGroups":[]}}}}"#.to_string();
-    }
-    // The merge queue is a static empty one until A2e models it.
-    if body.contains("mergeQueue") {
-        return r#"{"data":{"repository":{"mergeQueue":{"id":"MQ_1","url":"https://github.com/acme/app/queue/main","entries":{"totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}"#.to_string();
-    }
-    let page = r#""totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}"#;
-    let repo = if body.contains("pullRequests(") {
-        format!(r#"{{"pullRequests":{{{page}}}}}"#)
-    } else if body.contains("pullRequest(number") {
-        r#"{"pullRequest":{"id":"PR_1","number":1,"title":"t","state":"OPEN","body":"b","url":"https://github.com/acme/app/pull/1","author":{"login":"octocat"},"baseRefName":"main","headRefName":"fix","isDraft":false,"mergeable":"MERGEABLE","additions":1,"deletions":0,"changedFiles":1,"isCrossRepository":false,"commits":{"totalCount":1,"nodes":[]},"reviews":{"nodes":[],"totalCount":0},"comments":{"nodes":[],"totalCount":0},"labels":{"nodes":[],"totalCount":0},"assignees":{"nodes":[],"totalCount":0},"reviewRequests":{"nodes":[]},"projectCards":{"nodes":[],"totalCount":0},"statusCheckRollup":{"nodes":[]}}}"#.to_string()
-    } else if body.contains("issues(") {
-        format!(r#"{{"hasIssuesEnabled":true,"issues":{{{page}}}}}"#)
-    } else if body.contains("issue(number") {
-        r#"{"hasIssuesEnabled":true,"issue":{"id":"I_1","number":1,"title":"t","state":"OPEN","body":"b","url":"https://github.com/acme/app/issues/1","author":{"login":"octocat"},"comments":{"nodes":[],"totalCount":0},"labels":{"nodes":[],"totalCount":0},"assignees":{"nodes":[],"totalCount":0},"projectCards":{"nodes":[],"totalCount":0}}}"#.to_string()
-    } else if body.contains("releases(") {
-        r#"{"releases":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}"#.to_string()
-    } else {
-        r#"{"id":"R_acme_app","name":"app","nameWithOwner":"acme/app","owner":{"login":"acme"},"description":"d","url":"https://github.com/acme/app","isPrivate":false,"isFork":false,"isArchived":false,"hasIssuesEnabled":true,"hasWikiEnabled":false,"viewerPermission":"WRITE","defaultBranchRef":{"name":"main"},"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true}"#.to_string()
-    };
-    if body.contains("viewer") && !body.contains("repository(") {
-        return r#"{"data":{"viewer":{"login":"octocat"}}}"#.to_string();
-    }
-    format!(r#"{{"data":{{"repository":{repo}}}}}"#)
 }
 
 /// Where GitHub answers a branch's ref: the branch's name follows.
