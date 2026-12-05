@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796455979599,
+  "lastUpdate": 1796459439966,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69678,6 +69678,48 @@ window.BENCHMARK_DATA = {
             "value": 101.51648,
             "unit": "ms",
             "extra": "median of 5 runs: 101.225, 101.362, 101.516, 102.152, 102.163 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf",
+          "message": "Repos view #8855: GitHub's open requests read their mergeability within the merge watch's budget, and checks come from the recorded CI (#8988)\n\n* Repos view #8855: red tests for GitHub's open requests' mergeability and checks, with stub seams\n\nTests first: the RequestCache names and updates its open answers; GitHub's\nopen_mergeability reads every open request in one GraphQL read; an open\nrequest's checks are the CI recorded for it (D28.35); the merge watch's round\nreads mergeability once, counted, and a missing or failed answer is Unknown.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855: GitHub's open requests read their mergeability, and checks come from the recorded CI\n\n- GitHub's open_mergeability: one GraphQL read (OpenMergeability, checked\n  against schema.graphql) for the hundred most lately updated open pull\n  requests; MERGEABLE is Clean, CONFLICTING Conflicts, anything else Unknown.\n  GitLab's list already says it (D28.32), so it is never asked.\n- The merge watch's round (MergesSeen::merging) reads it at most once per\n  repo read, only where it could tell something new: a changed list, or an\n  open request kept that is not known to merge cleanly. Background caller.\n  A request the answer does not name, and every one after a failed read,\n  is Unknown, never Clean.\n- RequestCache::opens and ::merging keep the word with each open answer,\n  leaving when it was read alone.\n- needs_you takes an open request's checks from the folder's recorded CI\n  where the request carries none and the record names that same request\n  (D28.35), so MergeWaiting and Land the change wake.\n- A forge contract case for open_mergeability on both forges.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855: the contract recordings for open_mergeability and the changelog fragment\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855, review of #8988: checks bound to the folder's tip, mergeability reads paced and backed off\n\nMUST 1: gl-refresh records the commit its CI word is about (Requests::ci_at; the entry's\noptional \"sha\", docs/plane-format.md first). The recorded CI stands for an open request's\nchecks only where that commit is the folder's tip, read from git's files alone\n(glrefresh::tip_of), and the request's head (OpenMergeability's headRefOid) where named.\n\nMUST 2: OPEN_MERGEABILITY_LISTED names the cap, sent as $first; an unlisted request is\nUnknown but not unsettled; Conflict/Unknown is re-read on Limits::mergeability_retry\ndoubling to mergeability_retry_cap; the merge watch paces each possible read as its own.\nAn hour at a Work view with 30 repos of 150 open requests stays within PACED.\n\nSHOULD/NIT: seam rows in crates/purlis-core/docs/forges.md, a failed read logged once per\nchange of state, the proxy decides both queries as a chat's own read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855: the network log counts GitLab's ci_at call\n\nGitLab's ci_at recording is one more REST call; GitHub's is GraphQL.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855, delta review of #8988: a branch's tip is read where git reads it\n\ntip_of(tree, branch) resolves refs/heads/<branch> as a loose file in the common git\ndirectory, then its packed-refs, and nowhere else: never a linked worktree's own\ndirectory, which holds no branch git reads, and never HEAD, so the tip is the listed\nbranch's, the one the row and its Merge name. Each file is read with a bounded read that\nopens without waiting and refuses one that is not a plain file (a FIFO). The needs reader\npasses the folder's listed branch.\n\nTests: a branch planted in the worktree's own directory is not read; HEAD naming a ref\noutside refs/heads does not move the tip; a FIFO is no ref; and the recorded CI with the\nfolder at one commit and the forge's head at another gives no checks.\n\nThe rollup query moves to queries/ci_rollup.graphql, byte for byte, so the proxy test\nreads the text gl-refresh sends.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n* Repos view #8855, delta review 2 of #8988: a branch's tip from its clone, or none\n\ntip_of(clone, branch) reads refs/heads/<branch> in the clone's own .git directory, the\nclone the folder's listing came from, and never follows a folder's .git file or a\ncommondir. It falls back to packed-refs only where the loose ref is not there or is a\ndirectory, as git does. A file that is there but declined (too large, not text, a\nsymlink, a FIFO or another file that is not plain) gives no tip, as does a branch that\npacked-refs names twice. Reads open with O_NOFOLLOW, O_NONBLOCK and O_NOCTTY, and a\nbranch name holding a backslash names none.\n\nThe needs reader finds each repo's clone once from the plane, by files alone.\n\nTests: an oversized or non-UTF-8 loose ref, a symlinked loose ref and a FIFO loose ref,\neach with an older packed entry, give no tip; a branch packed twice gives none; a\ndirectory where the loose ref would be reads the packed entry; and a folder whose .git\nnames a fake git directory still gets the clone's tip.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90WQWNNJVY77S3XQ0QCG890\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T07:50:45Z",
+          "tree_id": "6cea5056143e21ca76bdc015aa87466635ce6c3b",
+          "url": "https://github.com/purlis/purlis/commit/e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf"
+        },
+        "date": 1796459428598,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5690149999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.553, 0.569, 0.575, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6052635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.408, 16.511, 16.605, 16.619, 16.631 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2474435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.144, 101.961, 102.247, 102.319, 102.840 ms"
           }
         ]
       }
