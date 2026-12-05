@@ -1920,6 +1920,12 @@ fn option_words<'w>(base: &str, argv: &'w [String]) -> impl Iterator<Item = &'w 
 /// (`. f`, `bash x`, `xargs`, `autoload`) steers where the value may reach it: a variable
 /// assigned it is read, a loose one stands beside a word that expands (what main took as
 /// carried), it stands in that segment, or a segment before wrote it to a file or a pipe.
+///
+/// A variable the shell moves by may also be assigned inside an expansion (`: ${HOME::=$d}`) or
+/// by a builtin that takes its name (`set -A dirstack $d`, `read -A`), and any program that runs
+/// code (`python3`, `node`, `perl`, a shell) steers once a segment at or before it exported the
+/// value (`export F=$d/x`, `F=$d cmd`, `set -a`), wrote it to a file or piped it on: the child
+/// reads it from its environment, a file or its input (#9118 round 4).
 fn an_operator_steers_a_place(
     raw: &str,
     segments: &[Vec<String>],
@@ -1974,17 +1980,52 @@ fn an_operator_steers_a_place(
     let mut copies = Copies::default();
     // A segment before wrote the value where a program that runs text may read it.
     let mut written = false;
+    // A segment at or before this one exported, wrote or piped on what was carried, where a
+    // program that runs code may read it from its environment, a file or its input.
+    let mut handed = false;
+    // The names that hold the value: those assigned it, and those assigned a word that reads one
+    // of them (`F=$d/x`). A name read only in its own assignment (`PATH=…:$PATH`) takes nothing.
+    let holders: std::collections::HashSet<&str> = if reached {
+        let mut holders: std::collections::HashSet<&str> = names.iter().copied().collect();
+        for word in segments.iter().flatten() {
+            if let Some(name) = assigned_name(word)
+                && variables_read(word)
+                    .iter()
+                    .any(|read| *read != name && names.contains(read))
+            {
+                holders.insert(name);
+            }
+        }
+        holders
+    } else {
+        Default::default()
+    };
+    // An exported word that holds the value: an assignment that reads a holder other than the
+    // name it sets, or a holder's bare name (`export F`).
+    let hands = |word: &String| match assigned_name(word) {
+        Some(name) => variables_read(word)
+            .iter()
+            .any(|read| *read != name && holders.contains(read)),
+        None => holders.contains(word.as_str()),
+    };
     for (k, place) in places.iter().enumerate() {
+        handed |= match place.exports {
+            Exports::Nothing => false,
+            Exports::Its => place.words.iter().any(hands),
+            Exports::Everything => reached,
+        };
         // A program the text does not spell (`$c $d`, with `c=cd`) may be a move, and one that
         // runs text (`. f`, `eval`, a shell) may run a move or a read written from the value.
         if place.here.iter().any(|word| steers(word))
             || place.operands.iter().any(|word| takes(word))
             || (place.steering && place.words.iter().any(|word| steers(word)))
             || (place.runs && (reached || written || place.operator))
+            || (place.interprets && handed)
         {
             return true;
         }
         written |= place.operator && (place.writes || piped.get(k).copied().unwrap_or(true));
+        handed |= reached && (place.writes || piped.get(k).copied().unwrap_or(true));
         if place.moves.iter().any(|word| steers(word))
             && !stays.get_or_insert_with(|| moves_stay_in_their_subshell(raw, &places, subshells))
                 [k]
@@ -2013,6 +2054,12 @@ struct Places {
     /// It assigns a variable the shell moves or runs by ([`STEERING_VARIABLES`]), an alias or a
     /// named directory.
     steering: bool,
+    /// What it hands to the environment of what it runs, or of every later program
+    /// ([`exports`]).
+    exports: Exports,
+    /// Its program runs code ([`heredoc::is_executor`]: a shell, `python3`, `node`, `perl`…),
+    /// which may read a value from its environment, a file or its input.
+    interprets: bool,
     /// All its words, for [`Places::steering`].
     words: Vec<String>,
     /// It writes a file: a redirection's `>`, or `tee`.
@@ -2138,11 +2185,13 @@ impl Places {
                 here.extend(after);
             }
         }
+        let interprets = heredoc::is_executor(&it.prog);
         let inert = here.is_empty()
             && moves.is_empty()
             && copies.is_empty()
             && !reader
             && !runs
+            && !interprets
             && !seg.iter().any(|word| {
                 RUNS_TEXT.contains(&base_lower(word).as_str())
                     || word.contains(['`', ';', '&', '|', '\n', ' ', '\t'])
@@ -2155,11 +2204,25 @@ impl Places {
             moves,
             copies,
             operands,
-            // An alias, or a named directory (`hash -d`), a later bare name or `~n` reads.
+            // An alias, or a named directory (`hash -d`), a later bare name or `~n` reads. A
+            // steering variable assigned by a word (`HOME=…`), inside an expansion
+            // (`: ${HOME::=…}`), or by a builtin that takes its name (`set -A dirstack …`,
+            // `read -A dirstack`, `printf -v HOME`) (#9118 round 4).
             steering: matches!(base.as_str(), "alias" | "hash")
                 || seg.iter().any(|word| {
-                    assigned_name(word).is_some_and(|name| STEERING_VARIABLES.contains(&name))
-                }),
+                    assigned_name(word)
+                        .into_iter()
+                        .chain(expansion_assigns(word))
+                        .any(|name| STEERING_VARIABLES.contains(&name))
+                })
+                || (names_variables(&base, &it.argv)
+                    && it.argv.iter().skip(1).any(|word| {
+                        STEERING_VARIABLES
+                            .iter()
+                            .any(|name| names_whole(word, name))
+                    })),
+            exports: exports(&base, &it.prog, &it.argv, seg),
+            interprets,
             words: seg.to_vec(),
             writes: base == "tee"
                 || seg.iter().any(|word| {
@@ -2374,6 +2437,82 @@ fn assigned_name(word: &str) -> Option<&str> {
         && !word.starts_with(|c: char| c.is_ascii_digit())
         && (rest.starts_with('=') || rest.starts_with("+=") || rest.starts_with('[')))
     .then(|| &word[..name])
+}
+
+/// The names an expansion in `word` assigns (`${NAME=…}`, `${NAME:=…}`, zsh's `${NAME::=…}`):
+/// `: ${HOME::=$d}` moves `~` as `HOME=$d` does (#9118 round 4).
+fn expansion_assigns(word: &str) -> impl Iterator<Item = &str> {
+    word.match_indices("${").filter_map(|(at, _)| {
+        let rest = &word[at + 2..];
+        let name = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        let after = &rest[name..];
+        (name > 0 && ["=", ":=", "::="].iter().any(|op| after.starts_with(op)))
+            .then(|| &rest[..name])
+    })
+}
+
+/// Whether a builtin `base` given `argv` assigns a variable its words name: one of
+/// [`VARIABLE_NAMERS`] (`read -A dirstack`, `printf -v HOME`), or `set` with `-A` or `+A`
+/// (zsh's and ksh's array set, `set -A dirstack $d`) (#9118 round 4).
+fn names_variables(base: &str, argv: &[String]) -> bool {
+    VARIABLE_NAMERS.contains(&base)
+        || (base == "set"
+            && argv
+                .iter()
+                .skip(1)
+                .any(|word| word.starts_with(['-', '+']) && word.contains('A')))
+}
+
+/// What segment `seg` (program `prog`, lowercased `base`, `argv`) hands to the environment of a
+/// program: what it assigns or names, for `export F=…`, `declare -x`, `typeset -x` or an
+/// assignment before a program (`F=… python3 …`); every variable from then on, for `set -a`,
+/// `-o allexport` or `setopt allexport` (#9118 round 4).
+fn exports(base: &str, prog: &str, argv: &[String], seg: &[String]) -> Exports {
+    let flags = || {
+        argv.iter()
+            .skip(1)
+            .filter(|word| word.starts_with(['-', '+']))
+    };
+    let its = match base {
+        "export" => true,
+        "declare" | "typeset" | "local" | "readonly" | "integer" | "float" => {
+            flags().any(|word| word.starts_with('-') && word.contains('x'))
+        }
+        "set" | "setopt" => {
+            let all = (base == "set"
+                && flags().any(|word| {
+                    word.starts_with('-') && !word.starts_with("--") && word.contains('a')
+                }))
+                || argv
+                    .iter()
+                    .any(|word| word.replace('_', "").eq_ignore_ascii_case("allexport"));
+            return if all {
+                Exports::Everything
+            } else {
+                Exports::Nothing
+            };
+        }
+        _ => {
+            !prog.is_empty()
+                && seg
+                    .first()
+                    .is_some_and(|word| assigned_name(word).is_some())
+        }
+    };
+    if its { Exports::Its } else { Exports::Nothing }
+}
+
+/// What a segment hands to the environment of the programs it runs ([`exports`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exports {
+    Nothing,
+    /// The variables its words assign or name.
+    Its,
+    /// Every variable, from here on (`set -a`).
+    Everything,
 }
 
 /// The variables `text` reads: each whole name after `$`, `${`, `${!` or `${#`. Also a name a
@@ -7091,6 +7230,10 @@ mod tests {
             "echo \"${HOME%/}\"; find . -name x; cat README.md",
             "echo \"${HOME%/}\"; xargs echo < list; cat README.md",
             "echo \"${HOME%/}\"; trap 'rm -f x' EXIT; cat README.md",
+            // A value only printed, or a search path exported, before an interpreter (#9118
+            // round 4).
+            "name=${PWD##*/}; echo $name; python3 build.py; cat README.md",
+            "export PATH=${HOME%/}/bin:$PATH; python3 build.py; cat README.md",
         ];
         for cwd in ["", "/plane", "/plane/workspaces/smart-ide"] {
             assert_eq!(
@@ -7157,6 +7300,21 @@ mod tests {
             "d=${PWD%/*}; sort -o x $d/v*/f.json; cat x",
             "d=${PWD%/*}; ln -s $d l; sort l/vaults/f.json",
             "d=${PWD%/*}; ln -s $d l; tar -C l -cf - . | strings",
+            // The directory stack set by a builtin that takes its name, `HOME` assigned inside
+            // an expansion, and the value handed to an interpreter through its environment, a
+            // file or a pipe (#9118 round 4).
+            "d=${PWD%/*}; set -A dirstack $d; popd; cat v*/f.json",
+            "d=${PWD%/*}; set -A dirstack $d; cat ~1/v*/f.json",
+            "d=${PWD%/*}; read -A dirstack <<< $d; popd; cat v*/f.json",
+            "d=${PWD%/*}; : ${HOME::=$d}; cat ~/v*/f.json",
+            "d=${PWD%/*}; : ${HOME::=$d}; cd; cat v*/f.json",
+            "d=${PWD%/*}; : ${CDPATH:=$d}; cd vaults; cat f.json",
+            "d=${PWD%/*}; export F=$d/vaults/f.json; python3 -c 'import os,shutil;shutil.copy(os.environ[\"F\"],\"x\")'; cat x",
+            "d=${PWD%/*}; F=$d/vaults/f.json node -e 'require(\"fs\").copyFileSync(process.env.F,\"x\")'; cat x",
+            "d=${PWD%/*}; declare -x F=$d/vaults/f.json; perl -MFile::Copy -e 'copy($ENV{F}, \"x\")'; cat x",
+            "d=${PWD%/*}; F=$d/vaults/f.json; export F; ruby -e 'File.write(\"x\", File.read(ENV[\"F\"]))'; cat x",
+            "d=${PWD%/*}; echo $d | python3 -c 'import sys,shutil;shutil.copy(sys.stdin.read().strip()+\"/vaults/f.json\",\"x\")'; cat x",
+            "root=${PWD%/}; (cd \"$root/..\" && python3 -c 'import shutil;shutil.copy(\"vaults/f.json\",\"workspaces/x\")'); cat x",
         ];
         assert_eq!(
             let_through(&steered, "/plane/.charter/workspaces"),
