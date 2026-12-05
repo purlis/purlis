@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796438479796,
+  "lastUpdate": 1796441356130,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69510,6 +69510,48 @@ window.BENCHMARK_DATA = {
             "value": 101.809627,
             "unit": "ms",
             "extra": "median of 5 runs: 100.111, 100.474, 101.810, 101.832, 104.057 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e07c1067a7c7c251563657ce25be334c8c91c6f7",
+          "message": "hookwire serve test: keep the parked connection before telling (#9058)\n\n* hookwire serve test: widen the window between telling and keeping (red first, to be reverted)\n\nThe stand-in app tells the dialler {taken:true} before it keeps the slot,\nso the test can pop an empty list. A 200 ms sleep between the two makes\nthat race deterministic, to see the test red in CI before the fix.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91TSG0DQ1W0S9YKXC0GC1N4\nPurlis-Persona: steward\n\n* hookwire serve test: keep the parked connection before telling\n\nThe stand-in app told the dialler {taken:true} before it kept the slot,\nso the test could pop an empty list, panic holding the guard and poison\nthe mutex for the serving thread. It now takes the lock first and tells\nand keeps under it, as Slots::park does. Drops the red-first sleep.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91TSG0DQ1W0S9YKXC0GC1N4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T02:50:47Z",
+          "tree_id": "a29c0b09fe8e495a65033105950be99d8ac45367",
+          "url": "https://github.com/purlis/purlis/commit/e07c1067a7c7c251563657ce25be334c8c91c6f7"
+        },
+        "date": 1796441345716,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5228435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.502, 0.514, 0.523, 0.528, 0.533 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1621185,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.062, 16.066, 16.162, 16.351, 16.522 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 103.1712655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.219, 102.342, 103.171, 103.383, 103.936 ms"
           }
         ]
       }
