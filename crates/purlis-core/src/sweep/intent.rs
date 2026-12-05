@@ -274,6 +274,28 @@ impl StateRecords {
         self
     }
 
+    /// The same records, telling no one when a mark starts or ends ([`crate::marksmoved`]):
+    /// the sweeper's own, whose marks the next run's read hears as it begins.
+    pub fn telling_no_one(mut self) -> Self {
+        self.told = None;
+        self
+    }
+
+    /// **Whether mark `id` has a folder in a trash place**, `trash/<id>` in `<state>` or in the
+    /// project's state folder, read without following a link. One that cannot be read may be
+    /// there.
+    fn in_trash(&self, id: ulid::Ulid) -> bool {
+        let name = id.to_string();
+        std::iter::once(&self.state)
+            .chain(self.project.as_ref())
+            .any(
+                |root| match root.join(super::trash::DIR).join(&name).symlink_metadata() {
+                    Ok(_) => true,
+                    Err(why) => why.kind() != io::ErrorKind::NotFound,
+                },
+            )
+    }
+
     /// `<state>`.
     pub fn state(&self) -> &Path {
         &self.state
@@ -824,6 +846,19 @@ impl Records for StateRecords {
         Ok(open)
     }
 
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        let mut every = Vec::new();
+        for (id, read) in self.marks()? {
+            let MarkFile::Lines(lines) = read else {
+                continue;
+            };
+            if let Some(folder) = folder_of(&lines).filter(|folder| folder.ws == ws) {
+                every.push(Mark { id, folder });
+            }
+        }
+        Ok(every)
+    }
+
     fn unreadable_marks(&self, ws: &str) -> io::Result<Vec<UnreadableMark>> {
         Ok(self
             .marks()?
@@ -1088,8 +1123,12 @@ pub fn recover_between(
             }
             None => continue,
         };
+        // A `marked` mark whose folder may be in the trash (a run that died between its rename
+        // and `moved`) is not released here: `sweep::recover` puts its folder back first.
         let settles = match lines.as_slice() {
-            [only] if only.step.kind() == StepKind::Marked => folder_of(&lines),
+            [only] if only.step.kind() == StepKind::Marked && !records.in_trash(id) => {
+                folder_of(&lines)
+            }
             _ => None,
         };
         let done = if let Some(folder) = settles {

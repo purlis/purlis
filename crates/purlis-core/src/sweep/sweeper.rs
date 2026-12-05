@@ -443,7 +443,7 @@ pub fn run_once_heard(pending: &Pending, with: &Run<'_>, heard: &(dyn Fn(Heard) 
 /// is given, each mark of the run's workspaces that went through the trash is rolled forward
 /// first, once this run, its failures counted ([`super::failures`]); and the run's time is
 /// `trash`'s clock. Until B5 no timer run starts (D24.1, D25.2), so this is once per run of any
-/// trigger. No production caller gives a trash path until A4.2's switch: the sweeper calls
+/// trigger. The sweeper's real steps give this machine's (A4.2's switch); a test gives its own:
 /// [`run_once_heard`], which gives none.
 pub fn run_once_through(
     pending: &Pending,
@@ -617,9 +617,32 @@ pub struct Real {
     pub ask: Asks,
     /// The project's measure worker (D2); none where it did not start.
     pub measure: Option<Arc<crate::measure::worker::Worker>>,
+    /// **The queue its removed entries go to** (A4.2, D28.34): the app's
+    /// [`super::here::Deleting`]; none where the data home was moved, and they are deleted on
+    /// this thread, under the core's lock.
+    pub deleting: Option<Arc<dyn super::Later + Send + Sync>>,
+    /// **Whether the project's app state has followed its arrival** (R-147): set by the app once
+    /// `appstate::follow_arrival` has run and its chats are back. Until then [`Steps::recover`]
+    /// recovers nothing and its runs go through no trash, so no mark is read from a state a move
+    /// has yet to carry.
+    pub arrival_followed: Arc<AtomicBool>,
+    /// **Its clock**, the app's: recovery's time and the trash path's (R-606).
+    pub time: Arc<dyn Time>,
 }
 
 impl Steps for Real {
+    /// **Recovery, before each run** (A4.2, R-147, R-072): every mark of the project's
+    /// workspaces that it can lock, settled row for row ([`super::recover`]), once the app state
+    /// has followed the project's arrival. On this thread, through this machine's trash path; a
+    /// restore cut short goes to R2.1's `restore::recover`.
+    fn recover(&self, _: &Limiter) {
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(unix)]
+        self.recover_marks();
+    }
+
     fn sweep(
         &self,
         pending: &Pending,
@@ -633,22 +656,48 @@ impl Steps for Real {
             readers: places.count(),
             ..Limits::default()
         };
-        run_once_heard(
-            pending,
-            &Run {
-                plane: &self.plane,
-                open: &*self.open,
-                // No project root: a run's own marks tell no one ([`crate::marksmoved`]); the
-                // next run's read, as it begins, hears them.
-                records: &StateRecords::at(&self.state),
-                isolation: &self.isolation,
-                limits: &limits,
-                stopped,
-                cache: &self.cache,
-                ask: &*self.ask,
-            },
-            heard,
-        )
+        // Through this machine's trash (A4.2's switch, R-622): what it removes moves first, and
+        // the marks its workspaces left in the trash are rolled forward, once a run (R-119).
+        let records = self.records();
+        let queue = self
+            .deleting
+            .as_deref()
+            .map(|queue| queue as &dyn super::Later);
+        // Before the app state has followed the project's arrival, no mark is read: the open
+        // sweep goes through no trash and rolls nothing forward (R-147).
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return run_once_heard(
+                pending,
+                &Run {
+                    plane: &self.plane,
+                    open: &*self.open,
+                    records: &records,
+                    isolation: &self.isolation,
+                    limits: &limits,
+                    stopped,
+                    cache: &self.cache,
+                    ask: &*self.ask,
+                },
+                heard,
+            );
+        }
+        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
+            run_once_through(
+                pending,
+                &Run {
+                    plane: &self.plane,
+                    open: &*self.open,
+                    records: &records,
+                    isolation: &self.isolation,
+                    limits: &limits,
+                    stopped,
+                    cache: &self.cache,
+                    ask: &*self.ask,
+                },
+                heard,
+                trash,
+            )
+        })
     }
 
     fn measure(&self, pending: &Pending, swept: &Swept, _: &Limiter) {
@@ -659,6 +708,81 @@ impl Steps for Real {
                 Scope::Folders(_) => Vec::new(),
             };
             worker.swept(&swept.ignored, &whole);
+        }
+    }
+}
+
+impl Real {
+    /// Its records: on unix with the project's own state and the plane, so a mark that went
+    /// through the trash can be read where its entry is.
+    fn records(&self) -> StateRecords {
+        let records = StateRecords::at(&self.state);
+        #[cfg(unix)]
+        let records = records
+            .with_project(&crate::names::state(&self.plane))
+            .with_plane(&self.plane)
+            // A run's own marks tell no one ([`crate::marksmoved`]): the next run's read, as it
+            // begins, hears them.
+            .telling_no_one();
+        records
+    }
+
+    #[cfg(unix)]
+    fn recover_marks(&self) {
+        let records = self.records();
+        let workspaces: Vec<String> = every_folder(&self.plane)
+            .workspaces()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        // Production's clock (R-606 binds tests): the wall, as the deleting child reads it.
+        let wall = self.time.wall();
+        let Some(now) = i64::try_from(wall)
+            .ok()
+            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        else {
+            tracing::warn!("purlis: recovery waits: this machine's clock reads no time ({wall})");
+            return;
+        };
+        let limits = Limits::default();
+        let restore = |ws: &str, id: ulid::Ulid| {
+            let with = super::restore::Restoring {
+                plane: &self.plane,
+                standing: &Standing::Sweeps,
+                volume: &crate::measure::volume::ThisMachine,
+                now,
+                limits: &limits,
+            };
+            if let Err(why) = super::restore::recover(&with, ws, id) {
+                tracing::warn!(
+                    "purlis: a restore of {id} cut short waits: {}",
+                    why.in_window()
+                );
+            }
+        };
+        let queue = self
+            .deleting
+            .as_deref()
+            .map(|queue| queue as &dyn super::Later);
+        let recovered =
+            super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
+                super::recover(
+                    &self.plane,
+                    &workspaces,
+                    &super::Recovering {
+                        records: &records,
+                        trash,
+                        limits: &limits,
+                        isolation: &self.isolation,
+                        restore: &restore,
+                        // The run that follows on this thread rolls them forward, once (R-119).
+                        rolls_forward: false,
+                    },
+                    now,
+                )
+            });
+        if recovered != super::Recovered::default() {
+            tracing::info!(?recovered, "purlis: recovery settled what a run left");
         }
     }
 }

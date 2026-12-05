@@ -883,7 +883,8 @@ fn step_six_reads_the_holder_last_so_a_claim_made_while_it_reads_keeps_the_folde
         kept,
         Some(crate::sweep::PruneKept::HeldBy {
             by: "chat 9".to_owned(),
-            why: "chat 9 holds it and has declared neither done nor abandoned".to_owned(),
+            // Found after the folder was judged: design §3.6's words (R-157), the chat named.
+            why: "a chat started in it meanwhile".to_owned(),
         })
     );
 }

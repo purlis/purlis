@@ -10131,7 +10131,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Status:** **internal**. The store, its reader, its writer and its expiry are built
   (`sweep::removed`, R1.1 #8139); nothing in a shipped path writes a line yet, since the removal
   path that does is phase 2's A2, after these readers ship in a stable release (D27.3).
-- **Tier:** Machine, device-bound — this machine's own; nothing rebuilds it.
+- **Tier:** Machine, device-bound — this machine's own; nothing rebuilds it. A move of the
+  project carries its months to the new clone key, each added to one of the same name there
+  (R-152, R-528); a copy carries none.
 - **Written by:** `sweep::removed::Removed::append`, `freed`, `branch_for` and `restored`: only
   the person's processes (the app, its brokered half, or their own terminal).
 - **Removed by:** `sweep::removed::expire`, which deletes a month's file whole once that month
@@ -10151,7 +10153,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `setting-hold.json` is not one of them: it reads unreadable as held (design §3.10).
 - **Status:** **internal**, decided, not yet written: the reader and the writer are built
   (R1.1 #8139); nothing calls them yet.
-- **Tier:** Machine, device-bound — this machine's own; nothing rebuilds them.
+- **Tier:** Machine, device-bound — this machine's own; nothing rebuilds them. A move of the
+  project carries `folders-seen.json` alone, where the new clone key has none; never
+  `sweep-consent.json`, which the person gives again, nor `clock.json`. A copy carries none.
   `folders-seen.json` holds when a chat last stood in each folder, which git does not record, and
   its entries go with their folders at the daily full sweep; `sweep-consent.json` and
   `clock.json` are never expired.
@@ -10277,7 +10281,10 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   deletes only the entries of `trash/<mark>/` whose `dev` and `ino` a `clearing_entry` line
   names, writes `deleted`, and removes each empty `trash/<mark>/`.
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
-  record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them.
+  record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them. A
+  move of the project carries it to the new clone key, so a removal under way is settled there
+  (`appstate::REMOVALS_CARRIED_ON_A_MOVE`, R-152); a copy carries none, and FR-10's backup
+  leaves it out.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,
   `settle_marker`) and `sweep::intent::recover`: only the person's processes. The restore
   record and its lock are Restore's (`sweep::restore::folder_restore` and `recover`, through
@@ -10330,8 +10337,12 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   state folder and where `$PURLIS_HOME` puts it, as the vaults rows are. Neither is a pattern, so
   every backend holds both.
 - **Status:** **internal**. The places and the move (`sweep::trash::move_in`) are built, and the
-  removal's step 10 moves into them where a run is given the trash path (A3b.2): only tests do
-  until A4.2's switch. Step 11 renames a folder that changed back to its place
+  removal's step 10 moves into them where a run is given the trash path (A3b.2). Since A4.2's
+  switch (`sweep::removes_through_the_trash`, macOS and Linux; Windows keeps `remove_as` until
+  G1) production does on the paths that run through `sweep::run`: the sweeper's runs, the
+  terminal's and the brokered prune, and the explorer's Remove. `purlis worktree remove` and a
+  chat's brokered removal still delete in place and leave no entry (#8980).
+  Step 11 renames a folder that changed back to its place
   (`sweep::trash::move_back`), and an empty mark folder goes with it or with its deleted entry.
   The deleter of entries is `sweep::deleter::HeldWalk` (A4.1), run by the deleting child,
   purlis's own binary as `purlis _delete-removed <mark>`, which the queue (`sweep::queue`)
@@ -10360,11 +10371,14 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   part of it cannot be read or it is deeper than `Limits::manifest_depth`, and an `rm -rf` line
   for the person to run; one whose own entry cannot be read is listed too, with why.
 - **Tier:** Machine, device-bound, transient — a removed folder between its move and its
-  deletion; nothing rebuilds it, and a project's copy or backup carries none of it.
+  deletion; nothing rebuilds it, and a project's copy or backup carries none of it. A move of
+  the project carries the app state's entries to its new clone key, each by one rename
+  (`appstate::REMOVALS_CARRIED_ON_A_MOVE`, R-152); FR-10's backup leaves the trash out.
 - **Written by:** `sweep::trash::move_in`, only the person's processes.
 - **Removed by:** the deleting child (`sweep::child`, through `sweep::deleter::HeldWalk`), after
   the mark's `removed`, which also removes the empty `<trash>/<mark>/` with `rmdir`; an entry
-  set aside stays while it exists. Nothing in production starts the child until A4.2's switch.
+  set aside stays while it exists, or, where the data home was moved, by the run itself, in
+  process.
 - **Git:** the app state's is outside every project, in the data home; the project's is in the
   project's state folder, which git does not track.
 

@@ -37,11 +37,7 @@ use crate::forge::budget::Time;
 use super::Limits;
 use super::child;
 
-/// **Where the core hands a removed entry on** (D28.34): the mark's id, after the core has let go
-/// of its lock.
-pub trait Later: Sync {
-    fn later(&self, mark: ulid::Ulid);
-}
+pub use super::Later;
 
 /// The `PATH` the child is given on macOS and Linux: the system's alone, so the priority
 /// wrappers resolve only from there (R-618).
@@ -319,6 +315,17 @@ impl<'a> Queue<'a> {
         command
     }
 
+    /// **The clock every wait of this queue is on**, and of whoever waits on its passes
+    /// ([`super::here::Foreground::finish`], the app's [`super::here::Deleting`]).
+    pub fn clock(&self) -> &'a dyn Time {
+        self.time
+    }
+
+    /// **The limits it was given**: its retry and its waits among them.
+    pub fn limits(&self) -> &'a Limits {
+        self.limits
+    }
+
     /// **Why children run plain**, where one has: the fact A4.2's doctor row says.
     pub fn ran_plain(&self) -> Option<String> {
         self.plain
@@ -344,6 +351,12 @@ impl<'a> Queue<'a> {
             .plain
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(why);
+    }
+
+    /// **When the next waiting mark may start**, on the queue's clock: the soonest of their
+    /// waits, a held lock's doubled one among them. `None` where nothing waits.
+    pub fn due_at(&self) -> Option<u64> {
+        self.held_waiting().iter().map(|w| w.not_before).min()
     }
 
     /// The next mark due now, taken off the queue.
@@ -426,7 +439,7 @@ impl<'a> Queue<'a> {
                             // Its mark keeps its place: it waits for a later pass.
                             tracing::warn!("purlis: an unthrottled deleter did not start: {why}");
                             let held = attempts.get(&child.mark).copied().unwrap_or(0);
-                            back.push(self.after(child.mark, held, false));
+                            back.push(self.after(child.mark, held));
                         }
                     }
                 }
@@ -448,7 +461,7 @@ impl<'a> Queue<'a> {
                     }
                     Err(why) => {
                         tracing::warn!("purlis: a deleter did not start: {why}");
-                        back.push(due);
+                        back.push(self.after(due.mark, due.held));
                     }
                 }
             }
@@ -477,7 +490,7 @@ impl<'a> Queue<'a> {
                         passed.overran += 1;
                         moved = true;
                         let held = attempts.get(&child.mark).copied().unwrap_or(0);
-                        back.push(self.after(child.mark, held, true));
+                        back.push(self.after(child.mark, held));
                         continue;
                     }
                     Ok(Some(code)) => code,
@@ -507,16 +520,16 @@ impl<'a> Queue<'a> {
                             Ok(plain) => still.push(plain),
                             Err(why) => {
                                 tracing::warn!("purlis: a plain deleter did not start: {why}");
-                                back.push(self.after(child.mark, held, false));
+                                back.push(self.after(child.mark, held));
                             }
                         }
                     }
                     Some(code) if code == i32::from(child::DONE) => passed.done.push(child.mark),
                     Some(code) if code == i32::from(child::LOCK_HELD) => {
-                        back.push(self.after(child.mark, held, true));
+                        back.push(self.after(child.mark, held));
                     }
                     Some(code) if code == i32::from(child::LATER) => {
-                        back.push(self.after(child.mark, held, false));
+                        back.push(self.after(child.mark, held));
                     }
                     other => {
                         // Refused, or ended by a signal: nothing more is tried on it here; the
@@ -548,17 +561,12 @@ impl<'a> Queue<'a> {
         passed
     }
 
-    /// `mark` waiting again: where its lock was `held`, after the doubled wait; else at the next
-    /// pass.
-    fn after(&self, mark: ulid::Ulid, held: u32, lock_held: bool) -> Waiting {
+    /// `mark` waiting again, after a wait doubled at each try (`held` tries so far), up to
+    /// `deleter_lock_retry_most`: whether its lock was held, its child asked for a later run, or
+    /// its child did not start. A mark given back with no wait would be passed again at once, for
+    /// ever.
+    fn after(&self, mark: ulid::Ulid, held: u32) -> Waiting {
         let now = self.time.monotonic();
-        if !lock_held {
-            return Waiting {
-                mark,
-                not_before: now,
-                held,
-            };
-        }
         let first = self.limits.deleter_lock_retry;
         let wait = first
             .checked_mul(1u32.checked_shl(held).unwrap_or(u32::MAX))
