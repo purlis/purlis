@@ -258,10 +258,6 @@ export function queueVerdict(runs, want) {
   return red.length === 0 ? { green: true, why: "" } : { green: false, why: `not green in the merge queue: ${red.join("; ")}` };
 }
 
-/** What a pull request's run and a merge group's run know (`ci-stages.mjs`, #7335). */
-export const PULL_REQUEST = { "github.event_name": "pull_request" };
-export const MERGE_GROUP = { "github.event_name": "merge_group" };
-
 /** Whether a job can run on a push: only an `if:` known to be false says it cannot. */
 export const onPush = (job) => job.if === undefined || evaluate(job.if) !== false;
 

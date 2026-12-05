@@ -13,10 +13,8 @@ import { fileURLToPath } from "node:url";
 
 import {
   LISTED,
-  MERGE_GROUP,
   NIGHTLY_CACHES,
   ON_PUSH,
-  PULL_REQUEST,
   QUEUE_GATES,
   REQUIRED_CHECKS,
   REQUIRED_ELSEWHERE,
@@ -329,14 +327,43 @@ test("the jobs of ci.yml that run on a push to main are exactly ON_PUSH", () => 
   for (const [id, reason] of Object.entries(ON_PUSH)) assert.ok(reason.length >= 40, `${id}: say why it runs on a push`);
 });
 
+/**
+ * Each job #9069 took off a push, with its `if:` as main had it the commit before
+ * (a2f1655f50): what a pull request's and a merge group's run still read. Removing the push's
+ * clause cannot change what either reads (it is true on both), so only a record kept apart from
+ * ci.yml can say whether the rest moved. A change to one of these that is meant goes here too.
+ */
+const BEFORE_9069 = {
+  rust: "${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build.result == 'success' }}",
+  "rust-app": "${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build-app.result == 'success' }}",
+  "rust-app-e2e-parts": "${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build-app-e2e.result == 'success' }}",
+  "rust-app-e2e": "${{ !cancelled() && needs.changes.outputs.rust != 'false' }}",
+  "git-lfs": "${{ !cancelled() && needs.changes.outputs.rust != 'false' }}",
+  "rust-doctests": "${{ !cancelled() && needs.changes.outputs.rust != 'false' }}",
+  forgeroute: "${{ !cancelled() && needs.changes.outputs.rust != 'false' }}",
+  "rust-checks": "${{ !cancelled() }}",
+  web: "${{ !cancelled() }}",
+  "web-checks": "${{ !cancelled() }}",
+  recorded: "${{ !cancelled() }}",
+  scenario: "${{ !cancelled() && needs.changes.outputs.scenario != 'false' && github.event_name != 'pull_request' }}",
+  "scenario-checks": "${{ !cancelled() }}",
+  "scenario-linux": "${{ !cancelled() && needs.changes.outputs.scenario != 'false' }}",
+  "pool-setup-scenario": "${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.pool-setup != 'false') }}",
+  "pool-setup-scenario-checks": "${{ !cancelled() }}",
+  "scenario-linux-checks": "${{ !cancelled() }}",
+};
+
+/** A job's `if:` less the clause that takes it off a push, wherever in the `&&`s it stands. */
+const lessThePush = (source) =>
+  source.replace("github.event_name != 'push' && ", "").replace(" && github.event_name != 'push'", "");
+
 test("a pull request's and a merge group's run are what they were: only a push is slimmed", () => {
-  for (const job of jobsOf(readFileSync(CI, "utf8"))) {
-    if (job.if === undefined) continue;
-    // The clause that slims the push is the only part of an `if:` that names a push.
-    const without = job.if.replace(/github\.event_name != 'push' && /, "");
-    for (const facts of [PULL_REQUEST, MERGE_GROUP]) {
-      assert.equal(evaluate(job.if, facts), evaluate(without, facts), `${job.id} on ${facts["github.event_name"]}`);
-    }
+  const jobs = new Map(jobsOf(readFileSync(CI, "utf8")).map((job) => [job.id, job]));
+  for (const [id, before] of Object.entries(BEFORE_9069)) {
+    const job = jobs.get(id);
+    assert.ok(job, `${id} is gone from ci.yml: take it off BEFORE_9069`);
+    assert.match(job.if, /github\.event_name != 'push'/, `${id} runs on a push again: take it off BEFORE_9069`);
+    assert.equal(lessThePush(job.if), before, `${id}'s if: moved for a pull request or a merge group`);
   }
 });
 
