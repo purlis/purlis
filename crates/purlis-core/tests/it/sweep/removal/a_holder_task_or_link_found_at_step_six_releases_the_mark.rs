@@ -216,7 +216,7 @@ fn a_holder_task_or_link_found_at_step_six_releases_the_mark() {
     purlis_core::unsteered!();
     releases(
         Arrives::StandingIn,
-        |k| matches!(k, Kept::HeldBy { by, why } if by == "a chat" && why == "an open chat stands in it"),
+        |k| matches!(k, Kept::HeldBy { by, why } if by == "a chat" && why == "a chat started in it meanwhile"),
     );
     releases(Arrives::RunningTask, |k| matches!(k, Kept::Task(_)));
     releases(Arrives::Link, |k| matches!(k, Kept::Linked(_)));
@@ -231,7 +231,10 @@ fn a_chat_found_at_step_six_is_said_to_have_started_meanwhile() {
     let (kept, _, _, said) = arriving(Some(Arrives::StandingIn));
     assert_eq!(
         kept,
-        Some(Kept::Held("a chat started in it meanwhile".to_owned())),
+        Some(Kept::HeldBy {
+            by: "a chat".to_owned(),
+            why: "a chat started in it meanwhile".to_owned()
+        }),
         "{said}"
     );
     let prune = Mode::Prune {

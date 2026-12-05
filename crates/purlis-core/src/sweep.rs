@@ -1773,7 +1773,9 @@ pub mod said {
     pub fn kept(named: &str, sized: &str, kept: &super::Kept) -> String {
         use super::{Kept, NotFinished};
         match kept {
-            Kept::Held(why) if why == CHAT_MEANWHILE => format!("Kept {named}: {why}."),
+            Kept::Held(why) | Kept::HeldBy { why, .. } if why == CHAT_MEANWHILE => {
+                format!("Kept {named}: {why}.")
+            }
             Kept::Not(NotFinished::Unread(why)) if why == CHANGED_WHILE_REMOVING => {
                 format!("Kept {named}: {why}.")
             }

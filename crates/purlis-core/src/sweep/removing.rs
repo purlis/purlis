@@ -223,10 +223,11 @@ fn holder_since_marked(
 ) -> Option<PruneKept> {
     let me = asked.asker.who.chat.as_deref();
     finished::held::held(plane, at, path, open, me).map(|holder| match holder {
-        finished::held::Holder::Chat { .. } => {
-            PruneKept::HeldOpen(super::said::CHAT_MEANWHILE.to_owned())
-        }
-        finished::held::Holder::NotKnown(why) => PruneKept::HeldOpen(why),
+        finished::held::Holder::Chat { by, .. } => PruneKept::HeldBy {
+            by,
+            why: super::said::CHAT_MEANWHILE.to_owned(),
+        },
+        not @ finished::held::Holder::NotKnown { .. } => not.kept(),
     })
 }
 
