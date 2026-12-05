@@ -77,9 +77,13 @@ async function untilListed(expected: string[]): Promise<void> {
  * Focused rather than assumed, for the reason in this file's own docstring: one app process
  * serves the whole run, so what this spec finds depends on what ran before it.
  */
+/** **What core names the fixture branch `fix-login`** (`reposmodel::folder_name`, D28.37,
+ *  #8804): its words, which the narrowed head and its tree are named by. */
+const FIX_LOGIN_NAMED = "Fix login";
+
 /** The narrowed head's title for the fixture branch (N2.1), and nothing else that names the
  *  branch. `aria/` finds the element that holds the name as its `aria-label`: the title. */
-const COCKPIT_TITLE = "aria/Explorer: only fix-login, svc";
+const COCKPIT_TITLE = `aria/Explorer: only ${FIX_LOGIN_NAMED}, svc`;
 
 /** **The narrowed head itself**: the region its title names (`aria-labelledby`), whose text is
  *  the title and both lines under it. */
@@ -106,11 +110,12 @@ async function onAlpha(): Promise<void> {
  * what the section draws the files of, and waits for the section to be of it. {@link onAlpha}
  * picks the workspace itself again.
  */
-async function showFilesOf(piece: string): Promise<void> {
+async function showFilesOf(piece: string, named: string): Promise<void> {
   const row = await $(inExplorer(`.spot[data-testid="piece-svc-${piece}"]`));
   await row.waitForExist({ timeout: 20_000 });
   await row.click();
-  await $(inExplorer(`[role="treegrid"][aria-label^="Files of ${piece}"]`)).waitForExist({
+  // Its tree is named as core names the folder, `named` (#8804).
+  await $(inExplorer(`[role="treegrid"][aria-label^="Files of ${named}"]`)).waitForExist({
     timeout: 20_000,
     timeoutMsg: `Files never showed the files of ${piece}`,
   });
@@ -273,7 +278,7 @@ describe("the explorer", () => {
    */
   it("expands the fixture branch into its files and opens one in its file tab", async () => {
     await onAlpha();
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
     const readme = await fileRow("fix-login", "README.md");
     await readme.click();
 
@@ -448,7 +453,7 @@ describe("the explorer", () => {
 
   it("shows a file an agent creates in an expanded folder without a refresh", async () => {
     await onAlpha();
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
     await fileRow("fix-login", "README.md");
 
     // What an agent writing in the branch does: a file appears in its folder on disk.
@@ -476,7 +481,7 @@ describe("the explorer", () => {
     const branch = join(plane, "workspaces", "alpha", ".worktrees", "svc", "fix-login");
     mkdirSync(join(branch, "notes"), { recursive: true });
     writeFileSync(join(branch, "notes", "first.md"), "one\n");
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
     const notes = await fileRow("fix-login", "notes", 60_000);
     await notes.click();
     await fileRow("fix-login", "notes/first.md");
@@ -494,7 +499,7 @@ describe("the explorer", () => {
     await onAlpha();
     const plane = (await ask<string[]>("open_planes"))[0];
     const branch = join(plane, "workspaces", "alpha", ".worktrees", "svc", "fix-login");
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
     await explorerRow("fix-login", "README.md");
     const readme = readFileSync(join(branch, "README.md"), "utf8");
 
@@ -520,7 +525,7 @@ describe("the explorer", () => {
     await onAlpha();
     const plane = (await ask<string[]>("open_planes"))[0];
     const branch = join(plane, "workspaces", "alpha", ".worktrees", "svc", "fix-login");
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
     // `.claude` holds a file git tracks, is closed, and the branch has changed nothing in it.
     const folder = await explorerRow("fix-login", ".claude");
     await expect(folder).toHaveAttribute("aria-expanded", "false");
@@ -545,7 +550,7 @@ describe("the explorer", () => {
     const branch = join(plane, "workspaces", "alpha", ".worktrees", "svc", "fix-login");
     mkdirSync(join(branch, "changed-dir"), { recursive: true });
     writeFileSync(join(branch, "changed-dir", "deep.md"), "changed\n");
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
     await explorerRow("fix-login", "README.md");
     // By role and name: a toggle button, and the search box beside the tree. The button's
     // words are its label part (#2904), so it is the button whose words they are, not the
@@ -607,7 +612,7 @@ describe("the explorer", () => {
       await menu.waitForDisplayed({ timeout: 20_000 });
       await pressMenuPath(ROW.focus);
 
-      // By its name: the narrowed head, "Only fix-login", and the cockpit's own tree. Inside the
+      // By its name as core says it: the narrowed head, "Only Fix login", and the cockpit's own tree. Inside the
       // Explorer: the Search view's scope list names the branch too (#1676).
       const head = await cockpitHead();
       await head.waitForDisplayed({ timeout: 20_000 });
@@ -806,7 +811,7 @@ describe("the explorer", () => {
    */
   it("draws a file's and a folder's icon from the icon theme", async () => {
     await onAlpha();
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
 
     const readme = await explorerRow("fix-login", "README.md");
     await expect(readme.$("svg.file-icon")).toHaveAttribute("data-icon", "readme");
@@ -1031,7 +1036,7 @@ describe("the explorer", () => {
     const branch = join(plane, "workspaces", "alpha", ".worktrees", "svc", "fix-login");
     mkdirSync(join(branch, "shell-here"), { recursive: true });
     writeFileSync(join(branch, "shell-here", "keep.md"), "kept\n");
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
     await fileRow("fix-login", "shell-here", 60_000);
 
     const sent = await sendContextMenu('[data-row="file:svc/fix-login:shell-here"]');
@@ -1066,7 +1071,7 @@ describe("the explorer", () => {
     await startARawPromptChat(plane);
     const rows = paneRows;
 
-    await showFilesOf("fix-login");
+    await showFilesOf("fix-login", FIX_LOGIN_NAMED);
     await fileRow("fix-login", "README.md");
     // Quiet for the second the core waits on a harness of this kind before it types.
     await browser.pause(1_500);
@@ -1129,7 +1134,7 @@ describe("the explorer", () => {
     const chat = await aRawPromptChat(plane);
     for (const name of files) writeFileSync(join(branch, name), `${name}\n`);
     try {
-      await showFilesOf("fix-login");
+      await showFilesOf("fix-login", FIX_LOGIN_NAMED);
       for (const name of files) await explorerRow("fix-login", name, 60_000);
 
       // One modified click at a time, each waited for: the second is read against the picks the
@@ -1335,7 +1340,7 @@ describe("the explorer", () => {
         { timeout: 30_000, interval: 250, timeoutMsg: "the touching profile started no chat" },
       );
 
-      await showFilesOf("fix-login");
+      await showFilesOf("fix-login", FIX_LOGIN_NAMED);
       const readme = inExplorer('[data-row="file:svc/fix-login:README.md"] .touch-mark');
       await explorerRow("fix-login", "README.md");
       await $(readme).waitForExist({
