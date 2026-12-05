@@ -208,6 +208,13 @@ export const commands = {
 	 *  is gone.
 	 */
 	reposModel: (plane: PlaneId) => typedError<ReposModel, string>(__TAURI_INVOKE("repos_model", { plane })),
+	/**
+	 *  **Why a folder was kept** (F2.1, R-310, R-502; class `Model`): every reason the row
+	 *  `id` of workspace `ws` is kept for, in window words, at once from the readings held; then its
+	 *  sweeper reads that folder again, and a fresh reading follows through the event. A row
+	 *  purlis does not know has no reason it knows of, and nothing is read for it.
+	 */
+	folderWhyKept: (plane: PlaneId, ws: string, id: string) => typedError<Reason[], string>(__TAURI_INVOKE("folder_why_kept", { plane, ws, id })),
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
@@ -2162,6 +2169,7 @@ export const commands = {
 	poolSetupCreate: __WINDOW_ONLY_RESULT,
 	poolSetupSignInsByHand: __WINDOW_ONLY_RESULT,
 	poolSetupMoveRunner: __WINDOW_ONLY_RESULT,
+	poolSetupRunnerUpdate: __WINDOW_ONLY_RESULT,
 	poolSetupSizes: __WINDOW_ONLY_RESULT,
 	poolSetupSkip: __WINDOW_ONLY_RESULT,
 	poolSetupWake: __WINDOW_ONLY_RESULT,
@@ -2714,6 +2722,12 @@ export const commands = {
 	 */
 	changeLandQuestion: (plane: PlaneId, workspace: string, change: string, repo: string) => typedError<LandQuestion, string>(__TAURI_INVOKE("change_land_question", { plane, workspace, change, repo })),
 	changeLand: __WINDOW_ONLY_RESULT,
+	repoFolderPush: __WINDOW_ONLY_RESULT,
+	repoClonePull: __WINDOW_ONLY_RESULT,
+	repoFolderWireAgain: __WINDOW_ONLY_RESULT,
+	repoCheckPage: __WINDOW_ONLY_RESULT,
+	repoBranchMergeWhenChecksPass: __WINDOW_ONLY_RESULT,
+	repoBranchChange: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Every row `charter doctor` would print for this plane, run inside the app.
 	 * 
@@ -2890,6 +2904,10 @@ export const ENGINE_DOWNLOAD = "engine-download" as const;
 
 export const ENGINE_SANDBOX_NEEDED = "engine-sandbox-needed" as const;
 
+export const OLDER_RUNNER_CLUSTER = "Ask whoever looks after this pool in the cluster to put its runner on the current image." as const;
+
+export const OLDER_RUNNER_OWN_IMAGE = "purlis never moves your team's image: build it from this version of purlis, remove the pool, then add it again." as const;
+
 export const PERSONA_SCOPE_KEY = "persona/" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
@@ -2964,11 +2982,17 @@ export type Act =
 	task: number,
 } } | { kind: "put_back" } | { kind: "delete_set_aside" } | { kind: "reveal" };
 
+/**  **How an act ended**: carried out, with what it did, or refused, with why. */
+export type ActOutcome = { kind: "applied"; of: Applied } | { kind: "refused"; of: Reason };
+
 /**
- *  **What an act came to** (design §7.2, review3 G1): none until phase 2's F2 makes the acts,
- *  so no value of it exists yet and `acts` is always empty.
+ *  **What an act came to** (F2.1, R-303; design §7.2, C95): the act's id, as `Accepted`
+ *  answered it, and its outcome. Sent only to the window that asked.
  */
-export type ActResult = never;
+export type ActResult = {
+	id: string,
+	outcome: ActOutcome,
+};
 
 /**  What running an action answered (charter-app#341). */
 export type ActionAnswer = {
@@ -3444,6 +3468,18 @@ export type AnswerSpread = {
 	n: number,
 	p50_ms: number,
 	p99_ms: number,
+};
+
+/**
+ *  **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
+ *  the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
+ *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
+ */
+export type Applied = {
+	removed: string[],
+	kept: ([string, Reason])[],
+	lines: string[],
+	failed: ([string, FailWhy])[],
 };
 
 /**
@@ -9147,6 +9183,13 @@ export type LimitRefused = {
 	 *  it beside this refusal ([`purlis_core::profilesignin::attempt`]), never read from words.
 	 */
 	secret_ask?: StartSecretAsk | null,
+	/**
+	 *  **The pool a sign-in was to run on, where its runner runs an older purlis than this
+	 *  desktop** (#8650): nothing started, and the window asks whether it can update the runner
+	 *  (`pool_setup_runner_update`). Only where this machine found it so ([`runner_behind`]),
+	 *  never read from words. Absent for every other refusal.
+	 */
+	runner_behind?: RunnerBehind | null,
 };
 
 /**  A range of lines, as the window names one: both ends counted from 1 and included. */
@@ -14229,7 +14272,10 @@ export type ReposModelChanged = {
 	removed_gone: string[],
 	/**  Everything that is not a row, sent whole ([`head`]). */
 	head: ReposModel,
-	/**  What an act the asking window made came to: phase 2's F2 fills it. */
+	/**
+	 *  What the acts this window asked came to (R-303): only the asking window's copy of an
+	 *  event carries them, and every other window's is empty.
+	 */
 	acts: ActResult[],
 };
 
@@ -15016,6 +15062,11 @@ export type RunnerAway = {
 	ended: RunEndedOnARunner[],
 };
 
+/**  **A sign-in's pool whose runner runs an older purlis than this desktop** (#8650). */
+export type RunnerBehind = {
+	pool: string,
+};
+
 /**  One branch of a pool's runner, as this machine last fetched it (#2046). */
 export type RunnerBranch = {
 	pool: string,
@@ -15152,6 +15203,19 @@ export type RunnerStanding = { state: "running" } |
  *  is not known.
  */
 { state: "unanswered" };
+
+/**
+ *  **Whether the window offers Replace the runner on a pool whose runner is not this desktop's
+ *  version** (#8650), and why not where it does not.
+ */
+export type RunnerUpdate = 
+/**
+ *  The pool is of purlis's own image, and this version's runner image is known: Update
+ *  runner moves the pool to it ([`pool_setup_move_runner`]).
+ */
+{ state: "offered" } | 
+/**  Neither, and why, in words a sentence is made of. */
+{ state: "not_offered"; why: string };
 
 /**
  *  **A held write whole, as its own tab draws it**: what it would do with every text whole, and

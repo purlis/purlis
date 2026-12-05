@@ -1320,6 +1320,9 @@ pub struct ExplorerRemove<'a> {
     pub open: &'a (dyn Fn() -> OpenChats + Sync),
     pub isolation: &'a git::Isolated,
     pub now: jiff::Timestamp,
+    /// **Where its removed entry is handed to be deleted** (A4.2, D28.34): the app's deleting
+    /// queue; `None` deletes it in this process, under the core's lock.
+    pub queue: Option<&'a dyn crate::sweep::Later>,
 }
 
 /// **The explorer's Remove of `piece`** (#5476, ADR 0110 as amended 2026-11-28): what
@@ -1347,23 +1350,27 @@ pub fn remove_from_the_explorer(
     forge: crate::finished::Forge<'_>,
     asked: &ExplorerRemove<'_>,
 ) -> Result<(), String> {
-    remove_from_the_explorer_through(
-        root,
-        workspace,
-        repo,
-        piece,
-        force,
-        no_discard_there,
-        forge,
-        asked,
-        None,
-    )
+    // Through this machine's trash where removals go through it (A4.2, R-622): the folder
+    // moves first, then its entry is handed to the app's queue.
+    crate::sweep::here::with_trash(root, asked.queue, |trash| {
+        remove_from_the_explorer_through(
+            root,
+            workspace,
+            repo,
+            piece,
+            force,
+            no_discard_there,
+            forge,
+            asked,
+            trash,
+        )
+    })
 }
 
 /// [`remove_from_the_explorer`], its steps through `trash` where one is given (A3b.2): a step
 /// 10 that fails reads "purlis could not remove it: {why}." (J-2), and a folder set aside reads
-/// design §7.1's sentence with its path (B-2). No production caller gives a trash path until
-/// A4.2's switch (B-12).
+/// design §7.1's sentence with its path (B-2). [`remove_from_the_explorer`] gives this
+/// machine's (A4.2's switch, B-12).
 #[allow(clippy::too_many_arguments)]
 pub fn remove_from_the_explorer_through(
     root: &Path,
@@ -2688,7 +2695,8 @@ pub struct OpenChats {
 
 /// **Why the session host did not say who is open** (H1.1, R-630, D24.12): each reads
 /// [`OpenChats::unknown`], so every folder is kept, and none stops the sweeper's thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HostUnknown {
     /// It did not answer within `sweep::Limits.host_answer_within`.
     NotAnswered,

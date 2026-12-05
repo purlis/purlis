@@ -15,10 +15,10 @@ use super::backend::{
 };
 use super::checks::{self, Annotation, Checks, FailedCheck};
 use super::pr::{
-    AutoMerge, GITLAB_ACTIVE, GITLAB_NOT_MERGEABLE, Gate, Gated, HeadAt, Image, MergeAs, MergedAt,
-    Opened, Pinned, Pr, Ready, Request, State, check_gate, commit_named, held_to_the_forges_clock,
-    is_object_name, is_ours, is_proof_name, none_will_run, not_queued_when, not_this_saves, own_mr,
-    pr_of, unknown_state,
+    AutoMerge, GITLAB_ACTIVE, GITLAB_NOT_MERGEABLE, Gate, Gated, HeadAt, Image, Landing, MergeAs,
+    MergedAt, Opened, Pinned, Pr, Ready, Request, State, check_gate, commit_named,
+    held_to_the_forges_clock, is_object_name, is_ours, is_proof_name, none_will_run,
+    not_queued_when, not_this_saves, own_mr, pr_of, unknown_state,
 };
 use super::transport::{Call, Field, Method, Reply};
 use super::{
@@ -187,6 +187,12 @@ fn no_branch(answer: &Reply) -> bool {
     answer.status == Some(404)
         || both.contains("(HTTP 404)")
         || both.to_lowercase().contains("404 not found")
+}
+
+/// Whether GitLab answered that the merge request has no car on a merge train: a `404`, read
+/// as [`no_branch`] reads one, since the train's API answers a request on no train with it.
+fn no_car(answer: &Reply) -> bool {
+    no_branch(answer)
 }
 
 /// One GitLab repo as a neutral record (Python's `_normalize`). Its name is its `path`, the
@@ -800,6 +806,19 @@ impl Requests for GitLab {
         super::closed::read(Kind::GitLab, &reply, &doing)
     }
 
+    /// GitLab's list of merge requests says how each merges already (D28.32), so this read is
+    /// never made of it.
+    fn open_mergeability(
+        &self,
+        _caller: &Caller,
+        path: &str,
+    ) -> Result<Vec<super::pr::Merging>, ForgeError> {
+        Err(ForgeError::new(format!(
+            "reading how the open requests of {path} merge: GitLab's list of merge requests \
+             says it, and it is not read again"
+        )))
+    }
+
     fn by_head(
         &self,
         caller: &Caller,
@@ -1264,6 +1283,61 @@ impl Requests for GitLab {
         Ok(())
     }
 
+    /// The merge request's `state` and `sha`: a closed one is closed at any head (#8659). Then,
+    /// for an open one at `head_sha`, its car on the merge train (`doc/api/merge_trains.md`, "Get
+    /// the status of a merge request on a merge train", since 15.11). A 404 there is no car: a
+    /// request on no train, or a GitLab without trains. A car GitLab says merged (`merged`,
+    /// `skip_merged`) is merged.
+    fn landing_at(
+        &self,
+        caller: &Caller,
+        path: &str,
+        pr: &Pr,
+        head_sha: &str,
+    ) -> Result<Landing, ForgeError> {
+        let api = format!("projects/{}/merge_requests/{}", quote(path), pr.number);
+        let doing = format!(
+            "reading whether merge request !{} of {path} landed at {head_sha}",
+            pr.number
+        );
+        let record = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let (Some(state), Some(sha)) = (record["state"].as_str(), record["sha"].as_str()) else {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitLab named no state or head commit"
+            )));
+        };
+        if state == "closed" {
+            return Ok(Landing::Closed);
+        }
+        if sha != head_sha {
+            return Ok(Landing::Open);
+        }
+        if state == "merged" {
+            return Ok(Landing::Merged);
+        }
+        if state != "opened" {
+            return Ok(Landing::Open);
+        }
+        let train = format!(
+            "projects/{}/merge_trains/merge_requests/{}",
+            quote(path),
+            pr.number
+        );
+        let Some(car) = self.0.found(caller, &train, &doing, no_car)? else {
+            return Ok(Landing::Open);
+        };
+        if car["merge_request"]["iid"].as_u64() != Some(pr.number) {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitLab's answer names no car for !{}",
+                pr.number
+            )));
+        }
+        Ok(match car["status"].as_str() {
+            Some("merged" | "skip_merged") => Landing::Merged,
+            _ => Landing::Queued,
+        })
+    }
+
     fn checks_at(&self, caller: &Caller, path: &str, sha: &str, request: u64) -> Checks {
         checks::guarded(sha, || {
             let answer = self.pipelines_of(caller, path, request)?;
@@ -1320,14 +1394,29 @@ impl Requests for GitLab {
         Ok(own_mr(&answer).and_then(|mr| mr.get("iid").cloned()))
     }
 
-    fn ci_word(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised> {
+    fn ci_at(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<super::backend::CiAt, Raised> {
         let asked = format!(
             "projects/{}/pipelines?ref={}&per_page=1",
             quote(path),
             quote(branch)
         );
-        let status = first_field(self.0.best_effort(caller, &asked), "status")?;
-        Ok(mapped(&CI, word_of(status.as_ref())))
+        let answer = self.0.best_effort(caller, &asked);
+        let at = first_field(answer.clone(), "sha")
+            .ok()
+            .flatten()
+            .as_ref()
+            .and_then(Value::as_str)
+            .and_then(super::pr::whole_commit);
+        let status = first_field(answer, "status")?;
+        Ok(super::backend::CiAt {
+            word: mapped(&CI, word_of(status.as_ref())),
+            at,
+        })
     }
 
     fn keep_images(

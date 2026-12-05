@@ -198,6 +198,146 @@ fn node_and_nodes_work_only_for_ids_tied_to_the_chats_repos_and_the_types_the_ta
     assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
 }
 
+/// What `gh pr checks` (gh 2.106) sends once `PullRequestByNumber` has answered the pull
+/// request's node id, captured on the listener's CI runner (#9040): it reads the checks by
+/// `node(id:)`, no longer by `repository(...)`.
+const GH_PR_CHECKS: &str = "\n\tquery PullRequestStatusChecks($id: ID!, $endCursor: String) {\n\t\tnode(id: $id) {\n\t\t\t...on PullRequest {\n\t\t\t\tstatusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts(first:100,after:$endCursor) {nodes {__typename...on StatusContext {context,state,targetUrl,createdAt,description,isRequired(pullRequestId: $id)},...on CheckRun {name,checkSuite{workflowRun{event,workflow{name}}},status,conclusion,startedAt,completedAt,detailsUrl,isRequired(pullRequestId: $id)}},pageInfo{hasNextPage,endCursor}}}}}}\n\t\t\t}\n\t\t}\n\t}";
+
+#[test]
+fn gh_pr_checks_reads_the_checks_of_a_pull_request_it_names_by_node_id() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let checks = |id: &str| {
+        s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(GH_PR_CHECKS, serde_json::json!({"id": id})),
+        )
+    };
+    let out = checks("PR_kwDO_1");
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    // An id placed in another repo, or one the proxy cannot place, is another repo's.
+    for id in ["PR_kwDO_other", "PR_1"] {
+        let out = checks(id);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{id}: {out:?}");
+    }
+}
+
+/// What `gh pr status` (gh 2.106) sends, captured on the listener's CI runner (#9040): its base's
+/// protection rule, for whether checks must be up to date, and its checks' counts by state.
+const GH_PR_STATUS: &str = "\n\tfragment pr on PullRequest {number,title,state,url,isDraft,isCrossRepository,headRefName,headRepositoryOwner{id,login,...on User{name}},mergeStateStatus,baseRef{branchProtectionRule{requiresStrictStatusChecks}},autoMergeRequest {authorEmail,commitBody,commitHeadline,mergeMethod,enabledAt,enabledBy{login,...on User{id,name}}},statusCheckRollup: commits(last: 1) {nodes {commit {statusCheckRollup {contexts {checkRunCount,checkRunCountsByState {state,count},statusContextCount,statusContextCountsByState {state,count}}}}}}}\n\tfragment prWithReviews on PullRequest {...pr,reviewDecision,latestReviews(first: 100) {nodes {author{login},authorAssociation,submittedAt,body,state}}}\n\t\n\tquery PullRequestStatus($owner: String!, $repo: String!, $headRefName: String!, $viewerQuery: String!, $reviewerQuery: String!, $per_page: Int = 10) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tdefaultBranchRef {\n\t\t\t\tname\n\t\t\t}\n\t\t\tpullRequests(headRefName: $headRefName, first: $per_page, orderBy: { field: CREATED_AT, direction: DESC }) {\n\t\t\t\ttotalCount\n\t\t\t\tedges {\n\t\t\t\t\tnode {\n\t\t\t\t\t\t...prWithReviews\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t\n\t\t\tviewerCreated: search(query: $viewerQuery, type: ISSUE, first: $per_page) {\n\t\t\t\ttotalCount: issueCount\n\t\t\t\tedges {\n\t\t\t\t\tnode {\n\t\t\t\t\t...prWithReviews\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\treviewRequested: search(query: $reviewerQuery, type: ISSUE, first: $per_page) {\n\t\t\t\ttotalCount: issueCount\n\t\t\t\tedges {\n\t\t\t\t\tnode {\n\t\t\t\t\t...pr\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t";
+
+fn pr_status(s: &Scene, document: &str, owner: &str, repo: &str) -> Outcome {
+    s.send(
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &graphql(
+            document,
+            serde_json::json!({
+                "headRefName": "",
+                "number": 0,
+                "owner": owner,
+                "repo": repo,
+                "reviewerQuery": format!("repo:{owner}/{repo} state:open review-requested:@me"),
+                "viewerQuery": format!("repo:{owner}/{repo} state:open is:pr author:@me"),
+            }),
+        ),
+    )
+}
+
+#[test]
+fn gh_pr_status_reads_whether_its_base_requires_up_to_date_checks_in_the_chats_repo() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let out = pr_status(&s, GH_PR_STATUS, "acme", "app");
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+}
+
+#[test]
+fn a_protection_rule_is_read_for_its_strict_checks_alone() {
+    purlis_core::unsteered!();
+    let s = scene();
+    const ASKED: &str = "branchProtectionRule{requiresStrictStatusChecks}";
+    assert!(GH_PR_STATUS.contains(ASKED));
+    for more in [
+        "id",
+        "pattern",
+        "requiresApprovingReviews",
+        "requiredStatusCheckContexts",
+        "isAdminEnforced",
+        "pushAllowances(first:1){totalCount}",
+        "bypassPullRequestAllowances(first:1){nodes{id}}",
+        "repository{name}",
+    ] {
+        let document = GH_PR_STATUS.replace(
+            ASKED,
+            &format!("branchProtectionRule{{requiresStrictStatusChecks,{more}}}"),
+        );
+        let out = pr_status(&s, &document, "acme", "app");
+        assert!(
+            is_refused(&out, Refusal::GraphqlFieldNotCarried),
+            "{more}: {out:?}"
+        );
+    }
+    // Nowhere but on a ref of the chat's repo: on a head, which may be a fork's, it is a reach
+    // into another repo.
+    let out = gh(
+        &s,
+        "query($o:String!,$n:String!){ repository(owner:$o, name:$n){ pullRequest(number:1){ headRef{ branchProtectionRule{ requiresStrictStatusChecks } } } } }",
+    );
+    assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
+    // Nor through the repo's own list of rules.
+    let out = gh(
+        &s,
+        "query($o:String!,$n:String!){ repository(owner:$o, name:$n){ branchProtectionRules(first:1){ nodes{ requiresStrictStatusChecks } } } }",
+    );
+    assert!(is_refused(&out, Refusal::GraphqlFieldNotCarried), "{out:?}");
+}
+
+#[test]
+fn gh_pr_status_of_another_repo_is_refused() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let out = pr_status(&s, GH_PR_STATUS, "acme", "other");
+    assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
+}
+
+#[test]
+fn a_status_rollups_contexts_are_counted_by_kind_and_by_state() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let counts = "contexts{ checkRunCount checkRunCountsByState{ state count } statusContextCount statusContextCountsByState{ state count } }";
+    let read = |below: &str| {
+        gh(
+            &s,
+            &format!(
+                "query($o:String!,$n:String!){{ repository(owner:$o, name:$n){{ pullRequest(number:1){{ commits(last:1){{ nodes{{ commit{{ statusCheckRollup{{ {below} }} }} }} }} }} }} }}"
+            ),
+        )
+    };
+    let out = read(counts);
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    for below in [
+        // A count row holds its state and its count, nothing more.
+        "contexts{ checkRunCountsByState{ state count somethingNew } }",
+        "contexts{ statusContextCountsByState{ state count somethingNew } }",
+    ] {
+        let out = read(below);
+        assert!(
+            is_refused(&out, Refusal::GraphqlFieldNotCarried),
+            "{below}: {out:?}"
+        );
+    }
+    // The counts are the rollup's contexts' alone, not every connection's.
+    let out = gh(
+        &s,
+        "query($o:String!,$n:String!){ repository(owner:$o, name:$n){ pullRequests(first:1){ checkRunCount } } }",
+    );
+    assert!(is_refused(&out, Refusal::GraphqlFieldNotCarried), "{out:?}");
+}
+
 #[test]
 fn a_gitlab_document_is_read_against_gitlabs_tables() {
     purlis_core::unsteered!();
@@ -435,6 +575,10 @@ fn the_schemas_own_description_is_read_only_metadata_and_is_answered() {
         "query{ A: __type(name:\"Issue\"){ fields{ name type{ name kind ofType{ name } } } } B: __type(name:\"Repository\"){ fields{ name } } }",
         "query{ __schema{ queryType{ name } types{ name kind } } }",
         "query{ __type(name:\"CreateIssueInput\"){ inputFields{ name } } }",
+        // What gh 2.106's `pr status` and `pr checks` send to learn what the forge supports
+        // (#9040): aliased, with an argument, naming no repo.
+        "query PullRequest_fields{PullRequest: __type(name: \"PullRequest\"){fields(includeDeprecated: true){name}},StatusCheckRollupContextConnection: __type(name: \"StatusCheckRollupContextConnection\"){fields(includeDeprecated: true){name}}}",
+        "query PullRequest_fields2{WorkflowRun: __type(name: \"WorkflowRun\"){fields(includeDeprecated: true){name}}}",
     ] {
         assert!(matches!(gh(&s, q), Outcome::Forward(_)), "{q}");
     }

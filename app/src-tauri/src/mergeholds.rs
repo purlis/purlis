@@ -39,6 +39,8 @@
 //! head moved asks the forge for the commits since the head the person viewed ([`counted`]).
 //! While any merge ask waits, the app watches the forge ([`watch`]): a head that moved retires
 //! its ask for one at the new head, and facts that changed at the same head redraw its row. A
+//! request the forge already has queued or merged at the ask's head settles the ask, which goes
+//! with a line in its Chat log saying why, and the watch merges and queues nothing (#9038). A
 //! merge takes two presses whatever they say (Q268), and **a press is bound to every fact its
 //! row showed**, by their digest: one shown other facts than the fresh read gives merges
 //! nothing.
@@ -50,9 +52,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError, Weak};
 
-use purlis_core::eventlog::stops::{AskGroup, AskRaised, Hold, Stop, Target};
+use purlis_core::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Hold, Stop, Target};
 use purlis_core::forge::backend::{Caller, ForgeBackend};
-use purlis_core::forge::pr::{Changes, Repo as OnForge};
+use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
@@ -166,6 +168,10 @@ pub(crate) trait Project {
     /// How many commits `to` is ahead of `from` in the repo `on` names, as the forge counts
     /// them with the app's own login, where it says (R-123).
     fn commits(&self, on: &OnForge, from: &HeadSha, to: &HeadSha) -> Option<u32>;
+    /// Whether the forge `on` names has `key`'s request already queued or merged at `key`'s
+    /// head, read with the app's own login ([`mergehold::landed`], #9038): nothing where it
+    /// did not say.
+    fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing>;
 }
 
 impl Project for Held {
@@ -222,6 +228,10 @@ impl Project for Held {
         on.backend()
             .commits_between(&Caller::window(), &on.path, from.as_str(), to.as_str())
             .ok()
+    }
+
+    fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
+        mergehold::landed(on.backend().as_ref(), &on.path, key)
     }
 }
 
@@ -369,8 +379,21 @@ fn watched_once(project: &dyn Project) -> bool {
         let now = key_at(key, &read.at).ok()?;
         Some((now, read.facts))
     };
-    let watched = holds.holds.watch(&read);
+    let landed = |key: &MergeKey| {
+        let on = holds.forge_for(key)?;
+        project.landed(&on, key)
+    };
+    let watched = holds.holds.watch(&landed, &read);
     for one in &watched {
+        if let Watched::Settled {
+            session,
+            key,
+            landing,
+        } = one
+        {
+            settled(project, *session, key, *landing);
+            continue;
+        }
         let Watched::Moved(one) = one else {
             continue;
         };
@@ -390,6 +413,21 @@ fn watched_once(project: &dyn Project) -> bool {
         project.moved();
     }
     true
+}
+
+/// **Chat `session`'s ask for `key` went because the forge has its request already queued or
+/// merged at its head** (#9038): its Chat log says so, as an answer by the forge, never by the
+/// person, and nothing was merged or queued.
+fn settled(project: &dyn Project, session: u32, key: &MergeKey, landing: Landing) {
+    let Some(answered) = AskAnswered::settled_by_the_forge(landing) else {
+        return;
+    };
+    tracing::info!(
+        "purlis: chat {session}'s held merge of #{} went: the forge has it {landing:?} at {}",
+        key.number,
+        key.head.as_str()
+    );
+    project.record(session, Stop::AskAnswered(answered));
 }
 
 /// **"N commits since you looked"** (R-123, Q277): every waiting ask whose head is not the one

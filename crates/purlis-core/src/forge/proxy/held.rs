@@ -56,7 +56,12 @@ pub struct Held {
 pub(super) fn is_a_held_route(refusal: Refusal) -> bool {
     matches!(
         refusal,
-        Refusal::Merge | Refusal::ReleaseOrTag | Refusal::Admin | Refusal::NotOnList
+        Refusal::Merge
+            | Refusal::ReleaseOrTag
+            | Refusal::Admin
+            | Refusal::NotOnList
+            // A tag made through `POST git/refs` (#9035).
+            | Refusal::RefWrite
     )
 }
 

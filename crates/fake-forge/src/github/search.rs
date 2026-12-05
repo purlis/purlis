@@ -1,0 +1,185 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **GitHub's issue search query, as the fake models it** (spec-verified-forge §3.3): the one
+//! matcher REST's `search/issues` and GraphQL's `search(type: ISSUE)` (A2b) both read a `q` with.
+//!
+//! It models `repo:`, `is:issue`, `is:pr` (`is:pull-request`), `is:open`, `is:closed`, `state:`,
+//! `label:` (a comma is either label, two qualifiers are both), `author:` (`@me` too) and
+//! `review-requested:` (`@me` too; the fake never records a review request, so it matches
+//! nothing), each qualifier joined by AND, and a quoted value (`label:"good first issue"`). Anything else (a free
+//! word, `in:`, a negated `-qualifier`, `is:merged`, a query naming no `repo:`) is a term it does
+//! not model, which the caller answers with the unknown-path rule, never with a list GitHub would
+//! not send.
+
+use super::model::{Item, State};
+
+/// The one repo the fake serves, and the one login it knows.
+const REPO: &str = "acme/app";
+const LOGIN: &str = "octocat";
+
+/// A parsed issue search: what an item must be to match.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Search {
+    /// Each kind an `is:` asks for: `true` for a pull request, `false` for an issue.
+    pulls: Vec<bool>,
+    states: Vec<State>,
+    /// Each entry is one `label:` qualifier: an item holds at least one of its names.
+    labels: Vec<Vec<String>>,
+    /// A `review-requested:` qualifier: no item has a review requested of anyone in the fake.
+    review_requested: bool,
+}
+
+/// Why a query is not searched.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// No `q`, or an empty one: GitHub's `missing` validation error.
+    Missing,
+    /// A `repo:` or `author:` GitHub would not find: its `422` naming the listed users and
+    /// repositories.
+    Unsearchable,
+    /// The terms the fake does not model, each as written in `q`.
+    Unmodelled(Vec<String>),
+}
+
+impl Search {
+    /// `q`, decoded, as a search; or why it is not one.
+    pub(crate) fn parse(q: &str) -> Result<Self, Refusal> {
+        let terms = terms(q);
+        if terms.is_empty() {
+            return Err(Refusal::Missing);
+        }
+        let mut search = Self::default();
+        let mut unmodelled = Vec::new();
+        let mut unsearchable = false;
+        let mut repo = false;
+        for term in &terms {
+            let Some((key, value)) = term.split_once(':').filter(|_| !term.starts_with('-')) else {
+                unmodelled.push(term.clone());
+                continue;
+            };
+            let value = value.trim_matches('"');
+            match (key.to_ascii_lowercase().as_str(), value) {
+                ("repo", v) => {
+                    repo = true;
+                    unsearchable |= !v.eq_ignore_ascii_case(REPO);
+                }
+                ("is", "issue") => search.pulls.push(false),
+                ("is", "pr" | "pull-request") => search.pulls.push(true),
+                ("is" | "state", "open") => search.states.push(State::Open),
+                ("is" | "state", "closed") => search.states.push(State::Closed),
+                ("label", v) if !v.is_empty() => search.labels.push(
+                    v.split(',')
+                        .map(|l| l.trim_matches('"').to_owned())
+                        .collect(),
+                ),
+                ("author", v) => {
+                    unsearchable |= !(v == "@me" || v.eq_ignore_ascii_case(LOGIN));
+                }
+                ("review-requested", v) => {
+                    search.review_requested = true;
+                    unsearchable |= !(v == "@me" || v.eq_ignore_ascii_case(LOGIN));
+                }
+                _ => unmodelled.push(term.clone()),
+            }
+        }
+        if !repo {
+            unmodelled.push("(no repo:)".to_owned());
+        }
+        if !unmodelled.is_empty() {
+            return Err(Refusal::Unmodelled(unmodelled));
+        }
+        if unsearchable {
+            return Err(Refusal::Unsearchable);
+        }
+        Ok(search)
+    }
+
+    /// Whether `item` matches every qualifier.
+    pub(crate) fn matches(&self, item: &Item) -> bool {
+        !self.review_requested
+            && self.pulls.iter().all(|p| item.pull.is_some() == *p)
+            && self.states.iter().all(|s| item.state == *s)
+            && self.labels.iter().all(|any| {
+                any.iter()
+                    .any(|want| item.labels.iter().any(|l| l.eq_ignore_ascii_case(want)))
+            })
+    }
+}
+
+/// `q`'s terms, split at spaces outside double quotes.
+fn terms(q: &str) -> Vec<String> {
+    let mut terms = Vec::new();
+    let mut term = String::new();
+    let mut quoted = false;
+    for c in q.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                term.push(c);
+            }
+            c if c.is_whitespace() && !quoted => {
+                if !term.is_empty() {
+                    terms.push(std::mem::take(&mut term));
+                }
+            }
+            c => term.push(c),
+        }
+    }
+    if !term.is_empty() {
+        terms.push(term);
+    }
+    terms
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quoted_value_keeps_its_spaces_and_a_bare_space_splits_terms() {
+        assert_eq!(
+            terms(r#"repo:acme/app  label:"good first issue" is:open"#),
+            ["repo:acme/app", r#"label:"good first issue""#, "is:open"]
+        );
+        let search = Search::parse(r#"repo:acme/app label:"good first issue",bug"#).unwrap();
+        assert_eq!(
+            search.labels,
+            [vec!["good first issue".to_owned(), "bug".to_owned()]]
+        );
+    }
+
+    #[test]
+    fn every_term_it_does_not_model_is_named_and_an_empty_query_is_missing() {
+        assert_eq!(
+            Search::parse("is:issue word -label:x sort:created"),
+            Err(Refusal::Unmodelled(vec![
+                "word".into(),
+                "-label:x".into(),
+                "sort:created".into(),
+                "(no repo:)".into(),
+            ]))
+        );
+        assert_eq!(Search::parse("  "), Err(Refusal::Missing));
+        assert_eq!(
+            Search::parse("repo:Acme/App is:issue"),
+            Ok(Search {
+                pulls: vec![false],
+                ..Search::default()
+            }),
+            "a repo's name is read case aside, as GitHub reads it"
+        );
+    }
+
+    #[test]
+    fn a_review_requested_of_the_one_user_matches_nothing_and_of_another_is_unsearchable() {
+        // What `gh pr status` asks (#9041).
+        let search = Search::parse("repo:acme/app state:open review-requested:@me").unwrap();
+        assert!(search.review_requested);
+        assert!(Search::parse("repo:acme/app review-requested:octocat").is_ok());
+        assert_eq!(
+            Search::parse("repo:acme/app review-requested:someone"),
+            Err(Refusal::Unsearchable)
+        );
+    }
+}

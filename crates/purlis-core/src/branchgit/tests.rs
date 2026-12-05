@@ -1479,3 +1479,56 @@ fn git_after_a_heredoc_or_run_from_one_is_still_read() {
         Some("add")
     );
 }
+
+/// A line the reader cannot split into commands is not read: in a project with a branch
+/// folder, a sandboxed chat's guard refuses it unread where it may name git.
+#[test]
+fn a_line_that_does_not_lex_and_may_name_git_is_refused_unread() {
+    let l = Layout::new();
+    for cmd in [
+        "git commit -m \"never closed",
+        "git add 'never closed",
+        "echo ok && git add -A \\",
+    ] {
+        for cwd in [&l.folder, &l.clone, &l.root] {
+            let (sub, why) = l
+                .ask(cmd, cwd)
+                .unwrap_or_else(|| panic!("{cmd:?} in {} was let through", cwd.display()));
+            assert_eq!(sub, "<subcommand>", "{cmd:?}");
+            assert!(why.contains("cannot read this command"), "{why}");
+        }
+    }
+    assert_eq!(l.ask("ls \"never closed", &l.folder), None);
+}
+
+/// Everyday lines are read and judged as before: a commit or pull request body with
+/// apostrophes, quotes and parentheses, whichever way its heredoc is quoted, and a comment
+/// holding an apostrophe.
+#[test]
+fn everyday_messages_with_apostrophes_quotes_and_parentheses_are_read() {
+    let l = Layout::new();
+    for cmd in [
+        "git status # it's clean",
+        "ls # don't",
+        "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- git's reading (it's closed) doesn't move\nEOF\n)\"",
+        "gh pr create --title t --body \"$(cat <<EOF\n- git's reading (it's closed)\nEOF\n)\"",
+    ] {
+        assert_eq!(l.ask(cmd, &l.folder), None, "{cmd}");
+        assert_eq!(l.unplaced(cmd, &l.folder), None, "{cmd}");
+    }
+    for cmd in [
+        "git commit -m \"it's done\"",
+        "git commit -F - <<'EOF'\nIt's read (as \"it is\") and closed.\nEOF",
+        "git commit -F - <<EOF\nIt's read (as \"it is\") and closed.\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nThe guard's reading (the layout's) holds.\n\nIt doesn't move \"quoted\" text.\nEOF\n)\"",
+        "git commit -m \"$(cat <<EOF\nThe guard's reading (the layout's) holds.\nEOF\n)\"",
+    ] {
+        let (sub, why) = l
+            .ask(cmd, &l.folder)
+            .unwrap_or_else(|| panic!("{cmd:?} was let through"));
+        assert_eq!(sub, "commit", "{cmd:?}");
+        assert!(!why.contains("cannot read this command"), "{why}");
+        assert_eq!(l.unplaced(cmd, &l.folder), None, "{cmd}");
+        assert_eq!(l.ask(cmd, &l.clone), None, "{cmd}");
+    }
+}

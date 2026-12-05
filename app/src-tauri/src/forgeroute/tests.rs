@@ -196,7 +196,7 @@ impl Recorded for FakeRecorded {
             ));
         }
     }
-    fn forget_created(&self, gone: &[CreatedBranch]) {
+    fn forget_created(&self, _project: &Path, _chat: &str, gone: &[CreatedBranch]) {
         for ended in gone {
             lock(&self.cut).push((
                 PathBuf::new(),

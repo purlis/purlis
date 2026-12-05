@@ -203,3 +203,14 @@ fn none_is_offered_from_a_manifest_with_no_image_or_of_an_older_version() {
     );
     assert!(offered(&serde_json::json!({}), &key.public(), ours).is_err());
 }
+
+/// **Only a runner of an older purlis is behind** (#8650): moving one that is newer, or whose
+/// version is not one, to this desktop's image would take it back, so neither is.
+#[test]
+fn only_a_runner_of_an_older_purlis_is_behind() {
+    assert!(behind("0.5.2-dev.2685", "0.5.2-dev.2719"));
+    assert!(behind("0.5.1", "0.5.2-dev.2719"));
+    assert!(!behind("0.5.2-dev.2723", "0.5.2-dev.2719"));
+    assert!(!behind("0.5.2-dev.2719", "0.5.2-dev.2719"));
+    assert!(!behind("not a version", "0.5.2-dev.2719"));
+}

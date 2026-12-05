@@ -397,7 +397,10 @@ fn a_finished_folder_is_kept_until_the_session_host_answers() {
         swept.kept,
         [(
             on_base(),
-            Kept::Held("purlis does not know yet which chats are open".to_owned())
+            Kept::HeldNotKnown {
+                why: "purlis does not know yet which chats are open".to_owned(),
+                host: Some(purlis_core::dispatchplace::HostUnknown::NotAnswered),
+            }
         )]
     );
 
@@ -500,7 +503,10 @@ fn a_folder_kept_not_known_before_the_put_back_is_judged_after_it() {
         before.kept,
         [(
             on_base(),
-            Kept::Held("purlis does not know yet which chats are open".to_owned())
+            Kept::HeldNotKnown {
+                why: "purlis does not know yet which chats are open".to_owned(),
+                host: Some(purlis_core::dispatchplace::HostUnknown::NotAnswered),
+            }
         )]
     );
 
@@ -740,7 +746,7 @@ fn a_match_sends_one_trigger_for_the_due_folders() {
     let watches = crate::mergewatch::tests::every_clone_as_octocat(&clock);
     let asked = crate::mergeseen::tests::Asked::default();
     let seen = crate::mergeseen::MergesSeen::new(
-        Arc::new(crate::mergeseen::tests::NoRequest(Arc::clone(&asked))),
+        Arc::new(crate::mergeseen::tests::NoRequest::counting(&asked)),
         Arc::new(|_: &crate::mergewatch::CloneAt| Ok(())),
         Arc::clone(&clock) as _,
         Limits::default(),

@@ -220,6 +220,9 @@ pub struct StateRecords {
     project: Option<PathBuf>,
     /// The project's root, which a [`PlaceRoot::Plane`] place is relative to.
     plane: Option<PathBuf>,
+    /// Who is told a workspace's open marks moved (#8803), as the registry had it when
+    /// [`Self::with_plane`] named the project: none for records with no project root.
+    told: Option<crate::marksmoved::Told>,
     volume: Arc<dyn Volume>,
     reserve: u64,
 }
@@ -246,6 +249,7 @@ impl StateRecords {
             state: state.to_path_buf(),
             project: None,
             plane: None,
+            told: None,
             volume,
             reserve,
         }
@@ -260,9 +264,36 @@ impl StateRecords {
 
     /// The same records, with the project's root `plane`, which an entry set aside where it
     /// stands ([`PlaceRoot::Plane`], A3b.2) is read against.
+    ///
+    /// They also take who holds the project now ([`crate::marksmoved`]): each line that starts
+    /// or ends a mark tells it the workspace, with no lock and no read while the line is
+    /// written, which may be under the workspace's claims lock (R-113).
     pub fn with_plane(mut self, plane: &Path) -> Self {
+        self.told = crate::marksmoved::told_of(plane);
         self.plane = Some(plane.to_path_buf());
         self
+    }
+
+    /// The same records, telling no one when a mark starts or ends ([`crate::marksmoved`]):
+    /// the sweeper's own, whose marks the next run's read hears as it begins.
+    pub fn telling_no_one(mut self) -> Self {
+        self.told = None;
+        self
+    }
+
+    /// **Whether mark `id` has a folder in a trash place**, `trash/<id>` in `<state>` or in the
+    /// project's state folder, read without following a link. One that cannot be read may be
+    /// there.
+    fn in_trash(&self, id: ulid::Ulid) -> bool {
+        let name = id.to_string();
+        std::iter::once(&self.state)
+            .chain(self.project.as_ref())
+            .any(
+                |root| match root.join(super::trash::DIR).join(&name).symlink_metadata() {
+                    Ok(_) => true,
+                    Err(why) => why.kind() != io::ErrorKind::NotFound,
+                },
+            )
     }
 
     /// `<state>`.
@@ -439,6 +470,16 @@ impl StateRecords {
     /// R-629). A mark that cannot be read, where it names its folder, reads as that folder's
     /// open removal, never the person's (review of #8604).
     pub fn view_marks(&self, ws: &str) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        self.view_marks_of(&[ws])
+    }
+
+    /// **[`Self::view_marks`] of each of `wss`, in one scan** (#8803): the open marks of every
+    /// workspace named, read once however many there are.
+    pub fn view_marks_of(
+        &self,
+        wss: &[&str],
+    ) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        crate::forklock::counting::note_a_mark_scan();
         Ok(self
             .marks()?
             .into_iter()
@@ -458,11 +499,26 @@ impl StateRecords {
                     )
                 }),
             })
-            .filter(|(folder, _)| folder.ws == ws)
+            .filter(|(folder, _)| wss.contains(&folder.ws.as_str()))
             .collect())
     }
 
-    /// One mark's lines as the view reads them; `None` where it is no open removal.
+    /// **Tells whoever holds the project that `ws`'s open marks moved** (#8803,
+    /// [`crate::marksmoved`]), where a line of `kind` changes what [`Self::view_mark`] reads.
+    /// Only the name: no lock is taken and nothing is read, since a `marked` line is written
+    /// under the workspace's claims lock (R-113). Nothing where these records know no project
+    /// root or nobody held it when they were built.
+    fn tell_marks(&self, ws: &str, kind: StepKind) {
+        if !changes_the_view(kind) {
+            return;
+        }
+        if let Some(told) = &self.told {
+            told(ws);
+        }
+    }
+
+    /// One mark's lines as the view reads them; `None` where it is no open removal. What it
+    /// reads moves only with a line [`changes_the_view`] names: keep the two together.
     fn view_mark(&self, lines: &[IntentLine]) -> Option<(Folder, crate::reposmodel::Marked)> {
         let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
             return None;
@@ -712,7 +768,8 @@ impl Records for StateRecords {
     /// is taken on a disk with no room for it (R-134). Then its open marker is made or removed
     /// as its lines now say (R-106).
     fn step(&self, mark: &Mark, step: Step) -> io::Result<()> {
-        let first = matches!(step.kind(), StepKind::Marked | StepKind::Clearing);
+        let kind = step.kind();
+        let first = matches!(kind, StepKind::Marked | StepKind::Clearing);
         if first {
             self.ready()?;
         }
@@ -722,6 +779,9 @@ impl Records for StateRecords {
             step,
         };
         self.spending_reserve(|| self.append(&line))?;
+        // Written: whoever holds the project hears its open marks, where this line starts or
+        // ends one (#8803), whatever its marker comes to below.
+        self.tell_marks(&mark.folder.ws, kind);
         match self.read(mark.id)? {
             Some(MarkFile::Lines(lines)) => self.mark_as(mark.id, &lines),
             // The line is written, and a torn tail before it now reads as a whole line that
@@ -784,6 +844,19 @@ impl Records for StateRecords {
             }
         }
         Ok(open)
+    }
+
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        let mut every = Vec::new();
+        for (id, read) in self.marks()? {
+            let MarkFile::Lines(lines) = read else {
+                continue;
+            };
+            if let Some(folder) = folder_of(&lines).filter(|folder| folder.ws == ws) {
+                every.push(Mark { id, folder });
+            }
+        }
+        Ok(every)
     }
 
     fn unreadable_marks(&self, ws: &str) -> io::Result<Vec<UnreadableMark>> {
@@ -914,6 +987,31 @@ impl Records for StateRecords {
 }
 
 /// The folder a mark's lines name: its `marked`'s or its `clearing`'s.
+/// **Whether a line of `kind` changes what the Repos view reads of its mark**
+/// (`StateRecords::view_mark`'s rules, #8803): `marked` opens it, a `removed` anywhere or a
+/// last `released` or `deleted` ends it, and `set_aside` gives it its note. Every other line
+/// leaves it as it was, and tells no one.
+pub fn changes_the_view(kind: StepKind) -> bool {
+    match kind {
+        StepKind::Marked
+        | StepKind::Removed
+        | StepKind::Released
+        | StepKind::Deleted
+        | StepKind::SetAside => true,
+        StepKind::GitRemoving
+        | StepKind::Moved
+        | StepKind::Branch
+        | StepKind::InPlace
+        | StepKind::Deleting
+        | StepKind::Emptied
+        | StepKind::ForwardFailed
+        | StepKind::DeleteAsked
+        | StepKind::Clearing
+        | StepKind::ClearingEntry
+        | StepKind::Cleared => false,
+    }
+}
+
 fn folder_of(lines: &[IntentLine]) -> Option<Folder> {
     match &lines.first()?.step {
         Step::Marked(marked) => Some(marked.folder()),
@@ -1025,8 +1123,12 @@ pub fn recover_between(
             }
             None => continue,
         };
+        // A `marked` mark whose folder may be in the trash (a run that died between its rename
+        // and `moved`) is not released here: `sweep::recover` puts its folder back first.
         let settles = match lines.as_slice() {
-            [only] if only.step.kind() == StepKind::Marked => folder_of(&lines),
+            [only] if only.step.kind() == StepKind::Marked && !records.in_trash(id) => {
+                folder_of(&lines)
+            }
             _ => None,
         };
         let done = if let Some(folder) = settles {

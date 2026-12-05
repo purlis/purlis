@@ -692,6 +692,199 @@ fn a_row_s_words_state_the_limits_its_sweeper_was_built_with() {
     );
 }
 
+/// `folder_why_kept`, asked of `alpha`'s row `id`, driven to its answer on this thread.
+pub(crate) fn why_kept(app: &tauri::App<MockRuntime>, plane: &PlaneId, id: &str) -> Vec<String> {
+    why_kept_by(app, plane, id, super::AskedBy::Window)
+}
+
+/// [`why_kept`], asked `by`.
+fn why_kept_by(
+    app: &tauri::App<MockRuntime>,
+    plane: &PlaneId,
+    id: &str,
+    by: super::AskedBy,
+) -> Vec<String> {
+    let read = super::why_kept(&app.state::<Planes>(), plane, "alpha", id, by).expect("held");
+    tauri::async_runtime::block_on(crate::answer("folder_why_kept", super::WHY_KEPT, read))
+        .expect("an answer")
+        .iter()
+        .map(purlis_core::reposmodel::Reason::sentence)
+        .collect()
+}
+
+/// The id of `alpha`'s row of `repo`'s branch `branch`.
+pub(crate) fn id_of(repo: &str, branch: &str) -> String {
+    purlis_core::reposmodel::row_id(
+        purlis_core::reposmodel::RowKind::Branch,
+        repo,
+        Some(branch),
+        None,
+    )
+    .expect("an id")
+}
+
+/// **`folder_why_kept` names every reason of a folder at once** (F2.1, R-502): a folder kept
+/// for its uncommitted file, its commit no base has and a file git ignores that no build made
+/// is told all three, as the open sweep read them.
+#[test]
+fn why_kept_names_every_reason_of_a_folder() {
+    let project = a_project_of(&[("api", &["three"])]);
+    let folder = project.folder("api", "three");
+    std::fs::write(folder.join(".gitignore"), ".env\n").unwrap();
+    git(&folder, &["add", ".gitignore"]);
+    git(&folder, &["commit", "-q", "-m", "only here"]);
+    std::fs::write(folder.join(".env"), "TOKEN=x\n").unwrap();
+    std::fs::write(folder.join("notes.txt"), "not committed\n").unwrap();
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = sweeping(&clock, &scope, &project, None);
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    clock.until_waiting(1);
+
+    assert_eq!(
+        why_kept(&app, &plane, &id_of("api", "three")),
+        [
+            "Has uncommitted changes (`notes.txt`). Commit or discard them.",
+            // No forge is set for this project, so no request is asked after.
+            "Has commits that are not merged or in a pull request.",
+            "Has files git ignores that a build did not make (`.env`).",
+        ]
+    );
+    drop(project.dir);
+}
+
+/// A row purlis does not know has no reason it knows of, and nothing is read for it.
+#[test]
+fn why_kept_of_a_row_not_known_answers_none() {
+    let project = a_project_of(&[("api", &["on-base"])]);
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = sweeping(&clock, &scope, &project, None);
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    clock.until_waiting(1);
+
+    assert!(why_kept(&app, &plane, &id_of("api", "no-such")).is_empty());
+    assert_eq!(
+        app.state::<Planes>()
+            .held(&plane)
+            .expect("held")
+            .folders_read_again(),
+        0
+    );
+    drop(project.dir);
+}
+
+/// **A link's `folder_why_kept` reads only what is held** (F2.1): the same answer as the
+/// window's, and no pass of the sweeper; a re-read is the person's window's alone.
+#[test]
+fn a_link_s_why_kept_reads_what_is_held_and_starts_no_pass() {
+    let project = a_project_of(&[("api", &["dirty"])]);
+    std::fs::write(project.folder("api", "dirty").join("a.md"), "one\n").unwrap();
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = sweeping(&clock, &scope, &project, None);
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    clock.until_waiting(1);
+
+    let id = id_of("api", "dirty");
+    assert_eq!(
+        why_kept_by(&app, &plane, &id, super::AskedBy::Link),
+        ["Has uncommitted changes (`a.md`). Commit or discard them."]
+    );
+    let held = app.state::<Planes>().held(&plane).expect("held");
+    assert_eq!(held.folders_read_again(), 0, "no pass for a link");
+    assert_eq!(
+        held.sweeper_seen().expect("seen").runs,
+        1,
+        "the open sweep alone"
+    );
+    drop(project.dir);
+}
+
+/// **Quick asks from the window are one pass** (F2.1): asked five times while the sweeper is
+/// busy, the folder is handed to it once, and one run follows the one under way.
+#[test]
+fn quick_asks_of_why_kept_from_the_window_start_one_pass() {
+    let project = a_project();
+    let (clock, scope, gate) = (a_clock(), a_scope(), Arc::new(Gate::default()));
+    let planes = sweeping(&clock, &scope, &project, Some(&gate));
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    let released = Released(Arc::clone(&gate));
+    gate.until_held();
+
+    let id = id_of("web", "dirty");
+    for _ in 0..5 {
+        why_kept(&app, &plane, &id);
+    }
+    let held = app.state::<Planes>().held(&plane).expect("held");
+    assert_eq!(held.folders_read_again(), 1, "handed once");
+    drop(released);
+    clock.until_waiting(1);
+    assert_eq!(
+        held.sweeper_seen().expect("seen").runs,
+        2,
+        "the open sweep, then one pass"
+    );
+    drop(project.dir);
+}
+
+/// **A mark the app did not see taken is read with the listing** (#8803, R-033): one open
+/// before the project was held here, as an earlier launch's or another process's is, reads
+/// Removing once the open sweep has listed its workspace, never Finished.
+#[test]
+fn a_mark_taken_before_the_project_was_held_reads_removing_after_the_open_sweep() {
+    let project = a_project();
+    // The sweeper's state is the one every removal path writes its marks in.
+    let state = purlis_core::appstate::made(&project.root).expect("the app state");
+    let marking = purlis_core::prune::mark_removal(
+        &project.root,
+        &purlis_core::sweep::Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: "on-base".to_owned(),
+        },
+        false,
+        false,
+        &purlis_core::pieces::Who::here(None, None, None),
+        jiff::Timestamp::from_second(1_764_000_100).expect("a time"),
+    )
+    .expect("marked")
+    .expect("recorded");
+    let (clock, scope) = (a_clock(), a_scope());
+    let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+        .telling_sweeper(crate::sweeper::counted(
+            Arc::clone(&clock) as _,
+            scope,
+            state,
+            Some(Arc::new(Nobody)),
+        ));
+    let plane = planes.open(&project.root);
+    let app = an_app(planes);
+    clock.until_waiting(1);
+
+    let model = asked(&app, &plane);
+    assert_eq!(
+        rows(&model),
+        [
+            (
+                "api".to_owned(),
+                Some("on-base".to_owned()),
+                FolderState::Removing { by_you: true }
+            ),
+            (
+                "web".to_owned(),
+                Some("dirty".to_owned()),
+                FolderState::Unfinished
+            ),
+        ],
+        "{model:#?}"
+    );
+    drop(app);
+    drop(marking);
+    drop(project.dir);
+}
+
 /// **A row's needs come from what its sweeper read, and the badge counts them** (M2, R-287,
 /// R-288, R-293): a folder whose forge-cache entry recorded a failed pipeline, and that lacks a
 /// layer the plane carries, reads `NeedsYou` with both facts in urgency order; a folder wired as
@@ -726,9 +919,11 @@ fn a_row_s_needs_come_from_what_its_sweeper_read_and_the_badge_counts_them() {
             state: Some(ci.to_owned()),
             request: Some(8005),
             at,
+            head: None,
         }),
         plane_layers: layers(&[".claude/settings.json"]),
         folder_layers: layers(folder_layers),
+        tip: None,
     };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned()],
@@ -784,7 +979,8 @@ fn a_row_s_needs_come_from_what_its_sweeper_read_and_the_badge_counts_them() {
 /// read with that state, the request the entry names and the time it was written, aged on the
 /// sweeper's clock; one the plane's ask rules were never wired into lacks that layer, and one
 /// wired as the plane is lacks none. An entry older than two hours on that clock is not read,
-/// as Changes would not show it.
+/// as Changes would not show it. The commit an entry names is read with it, and each folder's
+/// tip from its git files alone (#8855).
 #[test]
 fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     use purlis_core::reposmodel::RecordedCi;
@@ -806,13 +1002,16 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     purlis_core::guest::wire(&project.root, &fine);
     let written = 1_764_000_000_u64;
     let entry = |branch: &str, ci: &str| serde_json::json!({"branch": branch, "ts": written as f64, "change": 8005, "ci": ci, "sigil": "#"});
+    const TIP: &str = "1111111111111111111111111111111111111111";
     let cache = purlis_core::cistate::cache(&project.root);
     std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    let mut fine_entry = entry("fine", "success");
+    fine_entry["sha"] = serde_json::json!(TIP);
     std::fs::write(
         &cache,
         serde_json::json!({
             red.display().to_string(): entry("red", "failed"),
-            fine.display().to_string(): entry("fine", "success"),
+            fine.display().to_string(): fine_entry,
         })
         .to_string(),
     )
@@ -847,6 +1046,7 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
             state: Some("failed".to_owned()),
             request: Some(8005),
             at: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            head: None,
         })
     );
     assert!(red_read.plane_layers.contains(&settings), "{red_read:?}");
@@ -865,6 +1065,23 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
         Some("success")
     );
     assert_eq!(
+        fine_read.ci.as_ref().and_then(|ci| ci.head.as_deref()),
+        Some(TIP),
+        "the commit the entry names"
+    );
+    let tip_of = |path: &Path| {
+        let mut command = std::process::Command::new("git");
+        command.args(["rev-parse", "HEAD"]).current_dir(path);
+        let run = purlis_core::forklock::output(&mut command).expect("git runs");
+        String::from_utf8(run.stdout).unwrap().trim().to_owned()
+    };
+    assert_eq!(
+        fine_read.tip.as_deref(),
+        Some(tip_of(&fine).as_str()),
+        "the folder's tip, read from its files"
+    );
+    assert_eq!(red_read.tip.as_deref(), Some(tip_of(&red).as_str()));
+    assert_eq!(
         fine_read.folder_layers, fine_read.plane_layers,
         "{fine_read:?}"
     );
@@ -877,6 +1094,7 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
             chat_in_it: false,
             plane_layers: fine_read.plane_layers.clone(),
             folder_layers: fine_read.folder_layers.clone(),
+            tip: fine_read.tip.clone(),
         }),
         vec![],
         "a folder wired as the plane is, whose pipeline passed, needs nothing"
@@ -885,6 +1103,22 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     // Past two hours on the sweeper's clock the entry is not served.
     let late = super::needs_read(&project.root, &folders, written + 3 * 60 * 60);
     assert_eq!(late[&folders[0].folder].ci, None);
+
+    // The tip is the clone's: a folder whose own `.git` names another git directory, with
+    // the branch at another commit there, does not move it.
+    let clone_tip = tip_of(&fine);
+    let fake = project.root.join("fake-gitdir");
+    std::fs::create_dir_all(fake.join("refs/heads")).unwrap();
+    std::fs::write(fake.join("HEAD"), "ref: refs/heads/fine\n").unwrap();
+    std::fs::write(fake.join("commondir"), ".\n").unwrap();
+    std::fs::write(fake.join("refs/heads/fine"), format!("{TIP}\n")).unwrap();
+    std::fs::write(fine.join(".git"), format!("gitdir: {}\n", fake.display())).unwrap();
+    let pointed = super::needs_read(&project.root, &folders, written + 60);
+    assert_eq!(
+        pointed[&folders[1].folder].tip.as_deref(),
+        Some(clone_tip.as_str()),
+        "the clone's tip, not the one the folder's .git points at"
+    );
 }
 
 /// **The sweeper's status adds each folder's open request from the RequestCache** (M2, R-287,
@@ -904,6 +1138,7 @@ fn the_sweepers_status_adds_the_open_request_the_cache_keeps() {
         state: Some("failed".to_owned()),
         request: Some(12),
         at,
+        head: None,
     };
     struct Reads(RecordedCi);
     impl Status for Reads {
@@ -938,6 +1173,7 @@ fn the_sweepers_status_adds_the_open_request_the_cache_keeps() {
             number: 12,
             mergeable: Mergeable::Conflicts,
             checks: Checks::None,
+            head: None,
         },
     );
     let status = crate::sweeper::TellingStatus {
@@ -970,6 +1206,7 @@ fn the_sweepers_status_adds_the_open_request_the_cache_keeps() {
                 number: 12,
                 mergeable: Mergeable::Conflicts,
                 checks: Checks::None,
+                head: None,
             }),
             ci: Some(recorded.clone()),
             ..NeedsRead::default()
@@ -1025,6 +1262,7 @@ fn a_change_s_branch_carries_land_the_change_and_another_carries_merge() {
             number,
             mergeable: purlis_core::forge::pr::Mergeable::Clean,
             checks: purlis_core::reposmodel::Checks::Passing,
+            head: None,
         }),
         ..NeedsRead::default()
     };

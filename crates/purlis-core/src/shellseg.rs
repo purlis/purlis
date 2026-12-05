@@ -1339,6 +1339,16 @@ pub struct JoinedSegment {
     pub argv: Vec<String>,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// It stands inside a substitution or a `{ … }` group: a move in it may not run, or runs
+    /// in a subshell (#8742 round 6). A line that does not lex marks every segment so.
+    pub enclosed: bool,
+    /// How many `( … )` subshells it stands in: a move in one does not outlive it.
+    pub subshells: usize,
+    /// How many `{ … }` groups are open around it, at any level (#9000): a group runs in the
+    /// shell that reads it, so a balanced one can be read straight through.
+    pub groups: usize,
+    /// It stands inside a substitution, whose moves never outlive it (#9000).
+    pub substituted: bool,
 }
 
 /// [`segment_tokens`] with each segment's [`JoinedSegment::before`] and
@@ -1666,6 +1676,13 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
         own: Vec<Tok>,
     }
     let texts = |toks: Vec<Tok>| toks.into_iter().map(|t| t.text).collect::<Vec<_>>();
+    // Whether a segment closed now stands in a substitution or a group, and in how many
+    // subshells.
+    let around = |stack: &[Open], braces: usize| {
+        let subshells = stack.iter().filter(|o| matches!(o, Open::Subshell)).count();
+        let substituted = subshells < stack.len();
+        (substituted || braces > 0, subshells, braces, substituted)
+    };
     let split_in_braces = |seg: &Seg| {
         seg.outward
             .iter()
@@ -1684,13 +1701,22 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
     // Where the last substitution closed: a word that starts there is, in the own reading, the
     // rest of the word the substitution stands in (`A=$(true)x`).
     let mut word_goes_on_at: Option<isize> = None;
-    let mut close = |seg: Seg, before: &mut Option<String>, after: &str| {
+    // How many `{ … }` groups are open, at any level.
+    let mut braces = 0usize;
+    let mut close = |seg: Seg,
+                     before: &mut Option<String>,
+                     after: &str,
+                     (enclosed, subshells, groups, substituted)| {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
                 argv: texts(seg.outward),
                 before: before.clone(),
                 after: Some(after.to_string()),
+                enclosed,
+                subshells,
+                groups,
+                substituted,
             },
             split_in_braces,
             own: seg.own,
@@ -1721,7 +1747,14 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 deepest = deepest.max(open_segs.len() - 1);
                 continue;
             }
-            if open_segs.last().is_some_and(|s| s.outward.is_empty()) {
+            // Command position: nothing yet, or only a keyword a command follows (`do (`,
+            // `then (`, #9000), where a subshell opens.
+            let at_command = |s: &Seg| {
+                s.outward
+                    .iter()
+                    .all(|t| t.bare && matches!(t.text.as_str(), "then" | "do" | "else" | "!"))
+            };
+            if open_segs.last().is_some_and(at_command) {
                 // command position: a subshell opens
                 stack.push(Open::Subshell);
                 if let Some(b) = befores.last_mut() {
@@ -1736,7 +1769,7 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 Some(Open::Subst) => {
                     let seg = open_segs.pop().unwrap_or_default();
                     let mut before = befores.pop().flatten();
-                    close(seg, &mut before, ")");
+                    close(seg, &mut before, ")", around(&stack, braces));
                     stack.pop();
                     // The word the substitution stands in runs in the source to its `)`.
                     if let Some(word) = open_segs.last_mut().and_then(|s| s.own.last_mut()) {
@@ -1747,7 +1780,7 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 }
                 Some(Open::Subshell) => {
                     if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
-                        close(std::mem::take(seg), before, ")");
+                        close(std::mem::take(seg), before, ")", around(&stack, braces));
                     }
                     stack.pop();
                     continue;
@@ -1760,15 +1793,20 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 if t.text == "}" && matches!(stack.last(), Some(Open::Funsub)) {
                     let seg = open_segs.pop().unwrap_or_default();
                     let mut before = befores.pop().flatten();
-                    close(seg, &mut before, "}");
+                    close(seg, &mut before, "}", around(&stack, braces));
                     stack.pop();
+                } else if t.text == "{" {
+                    braces += 1;
+                } else {
+                    braces = braces.saturating_sub(1);
                 }
                 continue; // command position: the reserved word
             }
             // mid-command: an ordinary argument to the program already named.
         } else if t.is_any_op() {
+            let at = around(&stack, braces);
             if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
-                close(std::mem::take(seg), before, &t.text);
+                close(std::mem::take(seg), before, &t.text, at);
             }
             continue;
         }
@@ -1807,13 +1845,18 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
         }
         deepest = deepest.max(open_segs.len() - 1);
     }
-    for (seg, before) in open_segs.into_iter().zip(befores) {
+    let (enclosed, subshells, groups, substituted) = around(&stack, braces);
+    for (k, (seg, before)) in open_segs.into_iter().zip(befores).enumerate() {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
                 argv: texts(seg.outward),
                 before,
                 after: None,
+                enclosed: enclosed || k > 0,
+                subshells,
+                groups,
+                substituted: substituted || k > 0,
             },
             split_in_braces,
             own: seg.own,
@@ -2172,6 +2215,36 @@ fn read(cmd: &str) -> (Vec<Vec<String>>, bool, usize) {
         Err(_) => {
             let (segments, deepest) = fallback_segments(&cmd);
             (segments, false, deepest)
+        }
+    }
+}
+
+/// [`segment_argv_parsed`], each segment with the operators around it and whether it stands
+/// enclosed ([`JoinedSegment`]), from one reading. A line that does not lex gives the guessed
+/// segments, each enclosed and with no operators.
+pub fn segment_joined_parsed(cmd: &str) -> (Vec<JoinedSegment>, bool) {
+    let cmd = unbacktick(cmd);
+    match lex(&cmd) {
+        Ok(toks) => {
+            let (segments, deepest) = walk_segments(toks);
+            let joined = segments.into_iter().map(|w| w.joined).collect();
+            (joined, deepest <= MAX_NESTING)
+        }
+        Err(_) => {
+            let (segments, _) = fallback_segments(&cmd);
+            let joined = segments
+                .into_iter()
+                .map(|argv| JoinedSegment {
+                    argv,
+                    before: None,
+                    after: None,
+                    enclosed: true,
+                    subshells: 0,
+                    groups: 0,
+                    substituted: true,
+                })
+                .collect();
+            (joined, false)
         }
     }
 }

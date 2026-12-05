@@ -413,21 +413,48 @@ pub fn watch<R: Runtime>(app: &tauri::AppHandle<R>) {
     });
 }
 
-/// **This version's update manifest, as the channel serves it** (#2749): read for the runner
-/// image a pool follows the desktop to (`crate::poolfollow`). None where the channel's manifest
-/// is of another version. One updater read, listed in the network log as every read is.
+/// **This version's update manifest** (#2749): read for the runner image a pool follows the
+/// desktop to (`crate::poolfollow`). Its own release's ([`Channel::release_endpoint`]), which
+/// stays this version's after the channel moves on, on the dev channel too (#8650); where that
+/// cannot be read, as for a dev build published before its own was, the channel's. None where
+/// neither is of this version. Each read is one updater read, listed in the network log as
+/// every read is.
 #[cfg(unix)]
 pub async fn this_versions_manifest<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<Option<serde_json::Value>, String> {
-    read_manifest(app, &channel_now().endpoint(), true).await
+    let channel = channel_now();
+    let ours = app.package_info().version.to_string();
+    own_release_first(
+        app,
+        &channel.release_endpoint(&ours),
+        &channel.endpoint(),
+        false,
+    )
+    .await
+}
+
+/// **The manifest of this version's own release at `own`, else the channel's at `channel`**
+/// (#8650): only one of this very version from `own`; from `channel`, only one of this version
+/// too, unless `any_on_the_channel`. Each read is one updater read, listed in the network log.
+#[cfg(unix)]
+async fn own_release_first<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    own: &str,
+    channel: &str,
+    any_on_the_channel: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    if let Ok(Some(manifest)) = read_manifest(app, own, true).await {
+        return Ok(Some(manifest));
+    }
+    read_manifest(app, channel, !any_on_the_channel).await
 }
 
 /// **The update manifest a new pool's runner image is offered from** (the person's ruling of
-/// 2026-10-30, `crate::poolfollow::image_offered`): on the stable channel, this version's own
-/// release's ([`Channel::release_endpoint`]), so a machine with an update waiting still reads
-/// what its own version's release says; where that has none for this version, or on the dev
-/// channel, whose one manifest is always its newest build's, the channel's, of whichever
+/// 2026-10-30, `crate::poolfollow::image_offered`): this version's own release's
+/// ([`Channel::release_endpoint`]), on the dev channel too (#8650), so a machine with an update
+/// waiting still reads what its own version's release says and a pool made in setup starts on
+/// this desktop's version; where that has none for this version, the channel's, of whichever
 /// version it is. Every image in it is checked by the caller, as this version's is.
 #[cfg(unix)]
 pub async fn manifest_for_a_new_pool<R: Runtime>(
@@ -435,14 +462,14 @@ pub async fn manifest_for_a_new_pool<R: Runtime>(
 ) -> Result<serde_json::Value, String> {
     let channel = channel_now();
     let ours = app.package_info().version.to_string();
-    if let Some(own) = channel.release_endpoint(&ours)
-        && let Ok(Some(manifest)) = read_manifest(app, &own, true).await
-    {
-        return Ok(manifest);
-    }
-    read_manifest(app, &channel.endpoint(), false)
-        .await?
-        .ok_or_else(|| "purlis's update channel answered with no manifest".to_owned())
+    own_release_first(
+        app,
+        &channel.release_endpoint(&ours),
+        &channel.endpoint(),
+        true,
+    )
+    .await?
+    .ok_or_else(|| "purlis's update channel answered with no manifest".to_owned())
 }
 
 /// **The update manifest at `endpoint`**, as the updater reads it: one read, listed in the
@@ -649,6 +676,108 @@ mod tests {
             tauri::async_runtime::block_on(offer_from(app.handle(), Channel::Stable, &url, &url));
         assert!(matches!(found, Ok(None)), "{found:?}");
         assert_eq!(served.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// Set in the child [`a_dev_desktop_behind_its_channel_reads_its_own_builds_manifest`] runs in.
+    #[cfg(unix)]
+    const OWN_CHILD: &str = "CHARTER_TEST_UPDATER_OWN_CHILD";
+
+    /// A manifest server on loopback that answers `/own.json` with a manifest of `own`,
+    /// `/dev.json` with one of `newest`, and any other path with 404, as the `dev` release
+    /// answers for a build published before #8650.
+    #[cfg(unix)]
+    fn a_dev_release(own: &str, newest: &str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let manifest = |version: &str| {
+            format!(
+                r#"{{"version":"{version}","notes":"","pub_date":"2020-01-01T00:00:00Z","url":"http://127.0.0.1:1/x","signature":"x"}}"#
+            )
+        };
+        let (own, newest) = (manifest(own), manifest(newest));
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let asked = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let body = if asked.starts_with("GET /own.json ") {
+                    Some(&own)
+                } else if asked.starts_with("GET /dev.json ") {
+                    Some(&newest)
+                } else {
+                    None
+                };
+                let _ = match body {
+                    Some(body) => write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    ),
+                    None => write!(
+                        stream,
+                        "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    ),
+                };
+            }
+        });
+        base
+    }
+
+    /// **A dev desktop one build behind its channel still reads its own build's manifest**
+    /// (#8650): `dev.json` names a newer build, and the build's own manifest on the `dev` release
+    /// is what both the follow and a new pool read, so the runner image they find is this
+    /// version's. Where the release has none, as before #8650, the follow finds nothing of this
+    /// version, and a new pool is offered the channel's.
+    #[cfg(unix)]
+    #[test]
+    fn a_dev_desktop_behind_its_channel_reads_its_own_builds_manifest() {
+        if std::env::var_os(OWN_CHILD).is_none() {
+            let store = tempfile::tempdir().expect("a machine store");
+            purlis_core::testrun::rerun(
+                &["updates::tests::a_dev_desktop_behind_its_channel_reads_its_own_builds_manifest"],
+                &[
+                    (OWN_CHILD, std::ffi::OsStr::new("1")),
+                    (purlis_core::machine::HOME_VAR, store.path().as_os_str()),
+                    ("XDG_CONFIG_HOME", std::ffi::OsStr::new("")),
+                ],
+            );
+            return;
+        }
+        let mut context = tauri_context!(test = true);
+        let ours = context.package_info().version.to_string();
+        let newer = "999.0.0-dev.1".to_owned();
+        let base = a_dev_release(&ours, &newer);
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({ "pubkey": A_KEY, "endpoints": [format!("{base}/dev.json")] }),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .expect("the app builds with its updater");
+        let version =
+            |manifest: &serde_json::Value| manifest["version"].as_str().map(str::to_owned);
+        let (own, channel, gone) = (
+            format!("{base}/own.json"),
+            format!("{base}/dev.json"),
+            format!("{base}/gone.json"),
+        );
+
+        // The follow takes only this version's; a new pool takes the channel's where its own is gone.
+        let read = |from: &str, any_on_the_channel| {
+            tauri::async_runtime::block_on(own_release_first(
+                app.handle(),
+                from,
+                &channel,
+                any_on_the_channel,
+            ))
+            .map(|found| found.as_ref().and_then(version))
+        };
+        assert_eq!(read(&own, false), Ok(Some(ours.clone())));
+        assert_eq!(read(&own, true), Ok(Some(ours)));
+        assert_eq!(read(&gone, false), Ok(None));
+        assert_eq!(read(&gone, true), Ok(Some(newer)));
     }
 
     /// Set in the children [`no_machine_sends_anything_of_its_own_in_the_weekly_check`] runs.

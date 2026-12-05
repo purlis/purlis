@@ -32,6 +32,9 @@ pub struct Asked<'a> {
     pub repo: Option<&'a str>,
     pub dry_run: bool,
     pub keep_branches: bool,
+    /// **`--no-wait`** (R-157): the folders it removed are left in the trash for the next app
+    /// to delete, and it does not wait on their deletion.
+    pub no_wait: bool,
     /// The forge a branch neither on its base nor carried is asked of: its tip may be inside a
     /// merged request's head (#5439).
     pub forge: finished::Forge<'a>,
@@ -333,11 +336,50 @@ pub use crate::sweep::Asker;
 
 /// **Prunes `asked.ws`**, saying what went and what stayed. `0` where every finished folder
 /// went (or would, in a dry run), `1` where a removal failed or anything could not be read.
+///
+/// **The production switch** (A4.2, D24.7, R-622): a prune that records removes through this
+/// machine's trash, after recovery has settled what earlier runs left (R-157), and the terminal
+/// deletes its own entries before it exits unless `--no-wait` leaves them for the app. A chat's
+/// own prune records nothing (`records_for`), so never reaches the trash or starts a deleting
+/// child; the app's brokered one does, as the app.
 pub fn prune(
     asked: &Asked<'_>,
     asker: &Asker<'_>,
     plane: &Path,
     now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
+    prune_through(asked, asker, plane, now, say, |may_start, then| {
+        crate::sweep::here::with_foreground(plane, may_start, then)
+    })
+}
+
+/// [`prune`], its foreground made by `foreground`, given whether this prune may start the
+/// deleting child (D28.34: only the person's own, never a chat's or the app's brokered one).
+/// [`prune`]'s is [`crate::sweep::here::with_foreground`]; a test's records what it was asked.
+pub fn prune_through(
+    asked: &Asked<'_>,
+    asker: &Asker<'_>,
+    plane: &Path,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+    foreground: impl FnOnce(bool, &mut dyn FnMut(&crate::sweep::here::Foreground<'_>) -> u8) -> u8,
+) -> u8 {
+    let removes = !asked.dry_run && asked.records.unrecorded().is_none();
+    let may_start = starts_a_deleting_child(removes, asker.brokered, asker.who.chat.is_some());
+    foreground(may_start, &mut |fg| {
+        prune_with(asked, asker, plane, now, fg, say)
+    })
+}
+
+/// [`prune`], its removed entries handed to `foreground`'s queue: waited on, or left for the
+/// next app where `asked.no_wait`.
+pub fn prune_with(
+    asked: &Asked<'_>,
+    asker: &Asker<'_>,
+    plane: &Path,
+    now: Timestamp,
+    foreground: &crate::sweep::here::Foreground<'_>,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
     let ws = asked.ws;
@@ -366,7 +408,6 @@ pub fn prune(
         failed.set(failed.get() || matches!(line, Say::Fail(_)));
         say(line);
     };
-    let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
     let isolation = worktree::git::isolation().unwrap_or_default();
     let limits = crate::sweep::Limits::default();
     // A dry run says each folder's kept size (R-157): read from the cache, never measured.
@@ -375,7 +416,114 @@ pub fn prune(
         .then(|| crate::appstate::data_home(plane))
         .flatten()
         .map(|data| crate::measure::sizes::Sizes::load(&data, plane));
-    let swept = crate::sweep::run(
+    let removes = !asked.dry_run && asked.records.unrecorded().is_none();
+    let (swept, left) = {
+        let queue = foreground.later();
+        let swept = crate::sweep::here::with_trash(plane, queue, |trash| {
+            let trash = trash.filter(|_| removes);
+            if trash.is_some() {
+                crate::sweep::recover(
+                    plane,
+                    &[ws.to_owned()],
+                    &crate::sweep::Recovering {
+                        records: asked.records,
+                        trash,
+                        limits: &limits,
+                        isolation: &isolation,
+                        // Only the app that sweeps restores (R-545): a prune leaves a restore
+                        // cut short to it.
+                        restore: &|_, _| {},
+                        // The prune's run rolls them forward, once (R-119).
+                        rolls_forward: false,
+                    },
+                    now,
+                );
+            }
+            pruned(
+                plane,
+                asked,
+                asker,
+                &isolation,
+                &limits,
+                sizes.as_ref(),
+                trash,
+                now,
+                &mut said,
+            )
+        });
+        let left = if asked.no_wait {
+            foreground.waiting()
+        } else {
+            foreground.finish(&mut said)
+        };
+        (swept, left)
+    };
+    if left > 0 {
+        said(Say::Info(left_in_the_trash(left, asked.no_wait).into()));
+    }
+    said(Say::Info(
+        if asked.dry_run {
+            format!(
+                "Would remove {} and keep {}. Nothing was removed.",
+                counted(swept.proposed.len(), "finished folder", "finished folders"),
+                swept.kept.len()
+            )
+        } else {
+            format!(
+                "Removed {}, kept {}.",
+                counted(swept.removed.len(), "finished folder", "finished folders"),
+                swept.kept.len()
+            )
+        }
+        .into(),
+    ));
+    u8::from(failed.get() || !swept.failed.is_empty())
+}
+
+/// **Whether a prune starts a deleting child of its own** (A4.2, D28.34): only the person's own
+/// terminal, and only where it `removes`. A chat never starts one (B-6): its brokered prune
+/// deletes in the app's process, under the core's lock, and its own records nothing.
+pub fn starts_a_deleting_child(removes: bool, brokered: bool, by_a_chat: bool) -> bool {
+    removes && !brokered && !by_a_chat
+}
+
+/// **What the terminal says of `n` removed folders it left in the trash** (R-157): handed to the
+/// next app by `--no-wait`, or still waiting after the lock's retries.
+pub fn left_in_the_trash(n: usize, no_wait: bool) -> String {
+    let folders = counted(n, "removed folder", "removed folders");
+    let them = crate::counts::plural(n, "it", "them");
+    if no_wait {
+        format!(
+            "Left {folders} in purlis's trash; the purlis app deletes {them} when it next opens \
+             this project."
+        )
+    } else {
+        // Still waiting: another purlis may hold its lock, or its child did not finish.
+        let is = crate::counts::plural(n, "is", "are");
+        format!(
+            "{folders} {is} still in purlis's trash. The purlis app deletes {them} when it next \
+             opens this project."
+        )
+    }
+}
+
+/// **The prune's run**: [`crate::sweep::run`] in `Mode::Prune`, through `trash` where it removes
+/// through one.
+#[allow(clippy::too_many_arguments)]
+fn pruned(
+    plane: &Path,
+    asked: &Asked<'_>,
+    asker: &Asker<'_>,
+    isolation: &worktree::git::Isolated,
+    limits: &crate::sweep::Limits,
+    sizes: Option<&crate::measure::sizes::Sizes>,
+    trash: Option<&crate::sweep::TrashPath<'_>>,
+    now: Timestamp,
+    said: &mut dyn FnMut(Say),
+) -> crate::sweep::Swept {
+    let ws = asked.ws;
+    let ask = |_: &str, repo: &str, branch: &str| asked.forge.ask(repo, branch);
+    crate::sweep::run(
         plane,
         &crate::sweep::Asked {
             scope: crate::sweep::Scope::Every {
@@ -394,35 +542,18 @@ pub fn prune(
             open: asked.open,
             asker: *asker,
             who: asker.who,
-            isolation: &isolation,
+            isolation,
             forge: finished::Forges::asking(&ask),
             records: asked.records,
-            limits: &limits,
+            limits,
             trigger: crate::sweep::Trigger::Prune,
-            sizes: sizes.as_ref(),
+            sizes,
             mounts: None,
-            trash: None,
+            trash,
         },
         now,
-        &mut said,
-    );
-    said(Say::Info(
-        if asked.dry_run {
-            format!(
-                "Would remove {} and keep {}. Nothing was removed.",
-                counted(swept.proposed.len(), "finished folder", "finished folders"),
-                swept.kept.len()
-            )
-        } else {
-            format!(
-                "Removed {}, kept {}.",
-                counted(swept.removed.len(), "finished folder", "finished folders"),
-                swept.kept.len()
-            )
-        }
-        .into(),
-    ));
-    u8::from(failed.get() || !swept.failed.is_empty())
+        said,
+    )
 }
 
 #[cfg(test)]

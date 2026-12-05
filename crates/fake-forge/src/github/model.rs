@@ -5,7 +5,7 @@
 //! REST renders them as. A pull request is an issue with a [`Pull`] part, as on GitHub, so the two
 //! draw from one number sequence and share comments, labels, the milestone and the timeline.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -89,6 +89,20 @@ pub(crate) enum EventKind {
     Commented(u64),
     /// Another issue or pull request mentioned this one, by its number.
     CrossReferenced(u64),
+    /// A draft pull request was marked ready for review.
+    ReadyForReview,
+    /// A pull request was merged, at this commit.
+    Merged(String),
+    /// A pull request joined its base's merge queue.
+    AddedToMergeQueue,
+    /// A pull request left its base's merge queue, with the reason (`CI_FAILURE`,
+    /// `MERGE_CONFLICT`, `REMOVED_BY_USER`, `PULL_REQUEST_CLOSED`, `HEAD_BRANCH_PUSHED`).
+    /// Unverified: the reason words wait for a capture (A7c).
+    RemovedFromMergeQueue(String),
+    /// A pull request's base changed: a merge deleted the branch it was based on, and it now
+    /// reads against that merge's base. Unverified: the event's fields beyond its name wait
+    /// for a capture (A7c).
+    BaseRefChanged,
 }
 
 /// An issue, or the issue half of a pull request.
@@ -130,6 +144,50 @@ pub(crate) struct Pull {
     pub(crate) head_sha: String,
     pub(crate) draft: bool,
     pub(crate) mergeable: Mergeable,
+    /// How it was merged, once it has been: the pull request is then closed.
+    pub(crate) merged: Option<Merged>,
+}
+
+impl Pull {
+    /// The base tip the pull request's diff is read against: its base branch's tip, or, once
+    /// merged, the tip before the merge (the diff GitHub keeps for a merged pull request).
+    pub(crate) fn base_sha(&self, tips: &BTreeMap<String, String>) -> String {
+        match &self.merged {
+            Some(merged) => merged.base_before.clone(),
+            None => tips.get(&self.base).cloned().unwrap_or_default(),
+        }
+    }
+}
+
+/// **How a pull request was merged**: when, the commit that landed on the base, by which method,
+/// and the base's tip just before it.
+pub(crate) struct Merged {
+    pub(crate) at: Duration,
+    pub(crate) sha: String,
+    pub(crate) base_before: String,
+}
+
+/// How a pull request is merged: GitHub's three merge methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeMethod {
+    /// All commits of the head, with a merge commit.
+    Merge,
+    /// All commits of the head as one commit on the base.
+    Squash,
+    /// Each commit of the head replayed onto the base.
+    Rebase,
+}
+
+impl MergeMethod {
+    /// The method REST's `merge_method` names.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name {
+            "merge" => Some(Self::Merge),
+            "squash" => Some(Self::Squash),
+            "rebase" => Some(Self::Rebase),
+            _ => None,
+        }
+    }
 }
 
 /// **`mergeable`, null until computed** (§3.2): the base and head tips it is about, when a read
@@ -164,6 +222,14 @@ pub(crate) struct Repo {
     pub(crate) items: BTreeMap<u64, Item>,
     pub(crate) labels: Vec<Label>,
     pub(crate) milestones: BTreeMap<u64, Milestone>,
+    /// Each base branch's merge queue, its entries in order (#8833).
+    pub(crate) queues: BTreeMap<String, Vec<super::queue::Entry>>,
+    /// The base branches whose ruleset requires the merge queue: a direct merge is refused there.
+    pub(crate) queue_required: BTreeSet<String>,
+    /// How the queue merges a group.
+    pub(crate) queue_method: MergeMethod,
+    /// The repository's "automatically delete head branches" setting, off as GitHub's default.
+    pub(crate) delete_branch_on_merge: bool,
     /// Ids of comments, events and labels, from one counter, as GitHub's are unique.
     next_id: u64,
 }
@@ -194,6 +260,10 @@ impl Default for Repo {
             items: BTreeMap::new(),
             labels: Vec::new(),
             milestones: BTreeMap::new(),
+            queues: BTreeMap::new(),
+            queue_required: BTreeSet::new(),
+            queue_method: MergeMethod::Merge,
+            delete_branch_on_merge: false,
             next_id: 100,
         };
         for (name, color, description) in defaults {
@@ -252,6 +322,30 @@ impl Repo {
             item.timeline.push(Event { id, at, kind });
             item.updated_at = at;
         }
+    }
+
+    /// Marks pull request `number` ready for review, with its timeline event, as GraphQL's
+    /// `markPullRequestReadyForReview` does (REST has no route for it). It changes nothing where
+    /// the pull request is not open, or not a draft. Unverified: GitHub's two messages wait for a
+    /// capture (A7c).
+    pub(crate) fn ready_for_review(&mut self, number: u64, at: Duration) -> Result<(), String> {
+        let item = self
+            .items
+            .get_mut(&number)
+            .filter(|i| i.pull.is_some())
+            .ok_or_else(|| {
+                format!("Could not resolve to a PullRequest with the number of {number}.")
+            })?;
+        if item.state != State::Open {
+            return Err("Pull request is closed".to_owned());
+        }
+        let pull = item.pull.as_mut().expect("a pull request");
+        if !pull.draft {
+            return Err("Pull request is not a draft".to_owned());
+        }
+        pull.draft = false;
+        self.event(number, at, EventKind::ReadyForReview);
+        Ok(())
     }
 
     /// Sets an item's labels to `names`, with a timeline event for each label added or taken.
@@ -441,7 +535,7 @@ impl Repo {
                 "html_url": format!("{HTML}/pull/{number}"),
                 "diff_url": format!("{HTML}/pull/{number}.diff"),
                 "patch_url": format!("{HTML}/pull/{number}.patch"),
-                "merged_at": Value::Null,
+                "merged_at": pull.merged.as_ref().map(|m| stamp(m.at)),
             });
         }
         issue
@@ -497,9 +591,10 @@ impl Repo {
             "created_at": stamp(item.created_at),
             "updated_at": stamp(item.updated_at),
             "closed_at": item.closed_at.map(stamp),
-            "merged_at": Value::Null,
-            "merge_commit_sha": match &pull.mergeable.answer {
-                Some(Merge::Clean(sha)) => json!(sha),
+            "merged_at": pull.merged.as_ref().map(|m| stamp(m.at)),
+            "merge_commit_sha": match (&pull.merged, &pull.mergeable.answer) {
+                (Some(merged), _) => json!(merged.sha),
+                (None, Some(Merge::Clean(sha))) => json!(sha),
                 _ => Value::Null,
             },
             "assignee": Value::Null,
@@ -560,6 +655,20 @@ impl Repo {
                 e
             }
             EventKind::Reopened => base("reopened"),
+            EventKind::ReadyForReview => base("ready_for_review"),
+            EventKind::AddedToMergeQueue => base("added_to_merge_queue"),
+            EventKind::BaseRefChanged => base("base_ref_changed"),
+            EventKind::RemovedFromMergeQueue(reason) => {
+                let mut e = base("removed_from_merge_queue");
+                e["reason"] = json!(reason);
+                e
+            }
+            EventKind::Merged(sha) => {
+                let mut e = base("merged");
+                e["commit_id"] = json!(sha);
+                e["commit_url"] = json!(format!("{API}/commits/{sha}"));
+                e
+            }
             EventKind::Renamed { from, to } => {
                 let mut e = base("renamed");
                 e["rename"] = json!({"from": from, "to": to});

@@ -36,7 +36,9 @@
 //!   host and the repo ([`OnHost`], Q277). A head the person viewed an older head of says how
 //!   many commits lie between, whichever path found the move ([`Holds::uncounted`]). A watch of
 //!   the forge retires an ask whose head moved, and redraws one whose facts changed at the same
-//!   head ([`Holds::watch`]). A merge takes two presses whatever they say ([`PRESSES`], Q268).
+//!   head ([`Holds::watch`]), and settles one whose request the forge already has queued or
+//!   merged at its head, merging nothing (#9038). A merge takes two presses whatever they say
+//!   ([`PRESSES`], Q268).
 //! - **A press is bound to every fact it was shown** (the follow-up Q269 named): the window
 //!   hands back the digest of what its row showed ([`Facts::digest`], [`Holds::shows`]), and a
 //!   press's own read that finds any fact changed asks once more.
@@ -50,6 +52,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use crate::forge::pr::Landing;
 use crate::harness::asks::{Answerer, HumanScope};
 
 mod looked;
@@ -946,6 +949,28 @@ pub fn read(
     })
 }
 
+/// **Whether the forge has `key`'s request already queued or merged at `key`'s own head**
+/// (#9038), read with the window's login ([`crate::forge::backend::Requests::landing_at`]):
+/// what [`Holds::watch`] settles an ask by. A read that fails is `None`, never landed.
+pub fn landed(
+    backend: &dyn crate::forge::backend::ForgeBackend,
+    path: &str,
+    key: &MergeKey,
+) -> Option<Landing> {
+    let pr = crate::forge::pr::Pr {
+        number: key.number,
+        url: String::new(),
+    };
+    backend
+        .landing_at(
+            &crate::forge::backend::Caller::window(),
+            path,
+            &pr,
+            key.head.as_str(),
+        )
+        .ok()
+}
+
 /// Runs `read` against `backend` on a thread of its own and hands back where its answer comes.
 /// The thread is never joined: a read that comes too late finishes, and its answer is dropped.
 /// A thread that cannot be started sends nothing, so it reads as late.
@@ -1533,10 +1558,35 @@ impl Holds {
     /// ask keeps its asked mark only while every fact shows as it did; a moved head retires the
     /// ask for one at the new head (Q242). What the window must redraw is said: each ask that
     /// moved, and each whose facts changed at the same head (Q277).
-    pub fn watch(&self, read: &dyn Fn(&MergeKey) -> Option<(MergeKey, Facts)>) -> Vec<Watched> {
+    ///
+    /// **`landed` is read first** (#9038): whether the forge has the request already queued or
+    /// merged at the ask's own head, or closed without merging at any (#8659) ([`landed`]).
+    /// Where it has, the ask goes, and its chat's slot with it, and is said
+    /// [`Watched::Settled`], and nothing is merged or queued: the watch only reads. Where it says
+    /// open, or nothing, `read` is asked as before, so a head that moved is still asked again.
+    pub fn watch(
+        &self,
+        landed: &dyn Fn(&MergeKey) -> Option<crate::forge::pr::Landing>,
+        read: &dyn Fn(&MergeKey) -> Option<(MergeKey, Facts)>,
+    ) -> Vec<Watched> {
         let mut watched = Vec::new();
         let waiting = self.lock().clone();
         for one in waiting {
+            if let Some(landing @ (Landing::Queued | Landing::Merged | Landing::Closed)) =
+                landed(&one.key)
+            {
+                let mut held = self.lock();
+                let before = held.len();
+                held.retain(|it| !(it.session == one.session && it.key == one.key));
+                if held.len() < before {
+                    watched.push(Watched::Settled {
+                        session: one.session,
+                        key: one.key,
+                        landing,
+                    });
+                }
+                continue;
+            }
             let Some((now, facts)) = read(&one.key) else {
                 continue;
             };

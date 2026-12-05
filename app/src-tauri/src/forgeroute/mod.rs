@@ -238,8 +238,9 @@ pub trait Recorded: Send + Sync {
     /// where no chat can write, keyed by the project's stable id, the chat and the forge's id of
     /// the repo.
     fn record_created(&self, _project: &Path, _chat: &str, _created: &[CreatedBranch]) {}
-    /// The forge no longer lists these recorded branches: their record ends.
-    fn forget_created(&self, _gone: &[CreatedBranch]) {}
+    /// The forge, as `chat`'s route read it, no longer lists these branches: `chat`'s record of
+    /// them ends, and never another chat's (#7848).
+    fn forget_created(&self, _project: &Path, _chat: &str, _gone: &[CreatedBranch]) {}
     /// The chat that owns the branch `branch` of the repo with forge id `repo_id` on `host` now,
     /// for the Let this chat push ask to name. Any doubt is none.
     fn branch_owner(&self, _host: &str, _repo_id: u64, _branch: &str) -> Option<String> {
@@ -938,6 +939,7 @@ impl ForgeRoutes {
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
             let listed_project = project.clone();
+            let (gone_chat, gone_project) = (chat.clone(), project.clone());
             // A branch is this chat's to move only from the tip it last put there, read from the
             // app's record at each update: a push of another chat through the route moves it, so
             // a branch someone made again is refused, whatever this run read or was told at start.
@@ -967,7 +969,9 @@ impl ForgeRoutes {
                 .with_created(Box::new(move |created| {
                     recorded.record_created(&project, &chat, created);
                 }))
-                .with_gone(Box::new(move |gone| forgets.forget_created(gone)));
+                .with_gone(Box::new(move |gone| {
+                    forgets.forget_created(&gone_project, &gone_chat, gone);
+                }));
         }
         // An update of a branch this chat has no record of raises one ask, Let this chat push it
         // (ADR 0128, amended 2026-11-23): in the window, where only the person's press records
@@ -2011,6 +2015,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         }
         Refusal::NotYourBranch => {
             "the push updates a branch this chat has no record of (the person can let it)"
+        }
+        Refusal::RefWrite => {
+            "a ref is moved only by a push, never through the API: push with `purlis worktree push`"
         }
         Refusal::PushOption => "the push carried push options",
         Refusal::BodyUnreadable => "the body was missing, too big or could not be read",
