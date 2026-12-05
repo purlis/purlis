@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796446945379,
+  "lastUpdate": 1796455979599,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69636,6 +69636,48 @@ window.BENCHMARK_DATA = {
             "value": 101.894983,
             "unit": "ms",
             "extra": "median of 5 runs: 101.070, 101.222, 101.895, 101.958, 103.576 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a2f1655f50ff83356aab040368bcf36d7da7f1c5",
+          "message": "Guard: the heredoc layout's close reading steps past later bodies (#8970) (#9066)\n\nThe layout settles where every heredoc body lies before it reads what\nruns them, and the reading of the lines after a header steps past later\nbodies as the layout does. A reading from one point is then the same\nwhichever header began it, and the memo keeps it by the innermost of the\nheader's substitutions still open, with the end of the text kept too.\nAn outer substitution left unclosed, later bodies holding a quote or a\nsubstitution, and a chain of inner reopens are read in time proportional\nto the command's length.\n\nWhere GNU bash 3.2 would read a later body for its brackets otherwise\nthan the other shells, the lines from there are read as before, spending\na per-layout budget of four times the command plus 64 K characters; past\nit the layout reports a string too deep to check, and the command is\nrefused at once.\n\nCommit-message heredocs, one after another, go back into the ratio tests\nand off the known-over list.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M925SSFSZGGCRRPK3AYEDJ0X\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T06:51:37Z",
+          "tree_id": "f5af658350466b1c1e52e5d3fffc16bdd9682554",
+          "url": "https://github.com/purlis/purlis/commit/a2f1655f50ff83356aab040368bcf36d7da7f1c5"
+        },
+        "date": 1796455969292,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6900395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.683, 0.689, 0.690, 0.692, 0.694 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6557825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.508, 16.604, 16.656, 16.712, 16.798 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.51648,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.225, 101.362, 101.516, 102.152, 102.163 ms"
           }
         ]
       }
