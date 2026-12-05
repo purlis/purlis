@@ -4436,7 +4436,10 @@ fn doctor_lists_what_purlis_left_in_window_words() {
     use crate::sweep::{FailWhy, Mark, Place, PlaceRoot, Records, SetAsideWhy, Step};
 
     let (_dir, root) = plane("schema = 1\n");
-    assert!(left::rows(&doctor(&root)).is_empty(), "no app state, no row");
+    assert!(
+        left::rows(&doctor(&root)).is_empty(),
+        "no app state, no row"
+    );
     let state = crate::appstate::made(&root).expect("the app state");
     let records = StateRecords::at(&state)
         .with_project(&crate::names::state(&root))
@@ -4450,7 +4453,10 @@ fn doctor_lists_what_purlis_left_in_window_words() {
             piece: piece.to_owned(),
         },
     };
-    assert!(left::rows(&doctor(&root)).is_empty(), "an empty state, no row");
+    assert!(
+        left::rows(&doctor(&root)).is_empty(),
+        "an empty state, no row"
+    );
 
     // No mark at all.
     let unmarked = trash_entry(&state, "odd", 10);
@@ -4470,7 +4476,12 @@ fn doctor_lists_what_purlis_left_in_window_words() {
     let refused = mark("refused", 3);
     records.step(&refused, a_marked("refused")).unwrap();
     records
-        .step(&refused, Step::Removed { ts: "2026-11-29T09:12:05Z".to_owned() })
+        .step(
+            &refused,
+            Step::Removed {
+                ts: "2026-11-29T09:12:05Z".to_owned(),
+            },
+        )
         .unwrap();
     let refused_entry = trash_entry(&state, &refused.id.to_string(), 4);
     private_dir(&state.with_file_name("another-key"));
@@ -4481,7 +4492,12 @@ fn doctor_lists_what_purlis_left_in_window_words() {
     let waiting = mark("waiting", 4);
     records.step(&waiting, a_marked("waiting")).unwrap();
     records
-        .step(&waiting, Step::Removed { ts: "2026-11-29T09:12:05Z".to_owned() })
+        .step(
+            &waiting,
+            Step::Removed {
+                ts: "2026-11-29T09:12:05Z".to_owned(),
+            },
+        )
         .unwrap();
     trash_entry(&state, &waiting.id.to_string(), 5);
     // A set-aside entry.
@@ -4514,7 +4530,10 @@ fn doctor_lists_what_purlis_left_in_window_words() {
         unreachable!()
     };
     Removed::at(&state)
-        .append("alpha", &line.removed_line(gone.id, crate::sweep::BranchFate::Kept))
+        .append(
+            "alpha",
+            &line.removed_line(gone.id, crate::sweep::BranchFate::Kept),
+        )
         .unwrap();
     let place = crate::worktree::path_for(&root, "alpha", "api", "gone").unwrap();
     std::fs::create_dir_all(&place).unwrap();
@@ -4525,7 +4544,9 @@ fn doctor_lists_what_purlis_left_in_window_words() {
         &state,
         crate::sweep::small::Small::DeletingPriority,
         &crate::sweep::small::Priority {
-            plain: Some("this system refused the background class: its wrapper exited 70".to_owned()),
+            plain: Some(
+                "this system refused the background class: its wrapper exited 70".to_owned(),
+            ),
         },
     )
     .unwrap();
@@ -4543,13 +4564,19 @@ fn doctor_lists_what_purlis_left_in_window_words() {
     assert_eq!(
         said,
         [
-            row("Folders purlis began to remove and left: 4".to_owned(), advice),
+            row(
+                "Folders purlis began to remove and left: 4".to_owned(),
+                advice
+            ),
             row(format!("{} · 2.0 KB", at(&stopped_entry)), ""),
             row(format!("{} · 3 bytes", at(&garbled_entry)), ""),
             row(format!("{} · 4 bytes", at(&refused_entry)), ""),
             row(format!("{} · 10 bytes", at(&unmarked)), ""),
             row(
-                format!("{}: set aside, see the notice", at(&aside_entry.join("piece"))),
+                format!(
+                    "{}: set aside, see the notice",
+                    at(&aside_entry.join("piece"))
+                ),
                 ""
             ),
             row("Something is where a removed folder was: 1".to_owned(), ""),

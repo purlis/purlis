@@ -28,7 +28,12 @@ fn set_aside(path: &str, why: SetAsideWhy) -> Step {
 fn the_records_list_every_standing_set_aside_mark() {
     purlis_core::unsteered!();
     let (s, volume) = state();
-    for entry in ["trash/a/before", "trash/b/after", "trash/c/settled", "trash/e/other"] {
+    for entry in [
+        "trash/a/before",
+        "trash/b/after",
+        "trash/c/settled",
+        "trash/e/other",
+    ] {
         std::fs::create_dir_all(s.project.join(entry)).unwrap();
     }
 
@@ -38,7 +43,10 @@ fn the_records_list_every_standing_set_aside_mark() {
     s.records
         .step(
             &before,
-            set_aside("trash/a/before", SetAsideWhy::CouldNotPutBack(FailWhy::InUse)),
+            set_aside(
+                "trash/a/before",
+                SetAsideWhy::CouldNotPutBack(FailWhy::InUse),
+            ),
         )
         .unwrap();
     // Set aside after `removed`, as the deleting child sets an entry that changed.
@@ -48,13 +56,19 @@ fn the_records_list_every_standing_set_aside_mark() {
         .step(&after, Step::Removed { ts: TS.to_owned() })
         .unwrap();
     s.records
-        .step(&after, set_aside("trash/b/after", SetAsideWhy::ChangedAfterRemoval))
+        .step(
+            &after,
+            set_aside("trash/b/after", SetAsideWhy::ChangedAfterRemoval),
+        )
         .unwrap();
     // Set aside, then settled: it ended `deleted`.
     let settled = mark("fix-settled", 3);
     s.records.step(&settled, marked(&settled, 1)).unwrap();
     s.records
-        .step(&settled, set_aside("trash/c/settled", SetAsideWhy::Unexpected))
+        .step(
+            &settled,
+            set_aside("trash/c/settled", SetAsideWhy::Unexpected),
+        )
         .unwrap();
     s.records
         .step(

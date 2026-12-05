@@ -37,5 +37,8 @@ fn a_copy_s_recovery_unlocks_a_registration_locked_for_a_mark_it_does_not_hold()
         "a copy's registration locked for a mark it does not hold is unlocked"
     );
     assert!(done.is_dir(), "the folder itself is untouched");
-    assert!(copy.steps().is_empty(), "nothing is written for a mark it does not hold");
+    assert!(
+        copy.steps().is_empty(),
+        "nothing is written for a mark it does not hold"
+    );
 }

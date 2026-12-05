@@ -26,9 +26,9 @@ use purlis_same_user::{HeldDirectory, PrivateDirectory};
 use super::super::support::Fixture;
 use super::{How, swept_as};
 
+mod a_copy_s_recovery_unlocks_a_registration_locked_for_a_mark_it_does_not_hold;
 pub mod a_crash_at_any_step_leaves_the_files_or_a_recoverable_mark;
 mod a_delete_that_waits_after_removed_is_counted;
-mod a_copy_s_recovery_unlocks_a_registration_locked_for_a_mark_it_does_not_hold;
 mod a_failed_rename_back_sets_the_entry_aside_with_its_manifest;
 mod a_folder_on_another_disk_is_left_for_the_person;
 mod a_folder_on_another_disk_waits_for_the_person;

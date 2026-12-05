@@ -9,10 +9,10 @@
 
 use purlis_core::background::Platform;
 use purlis_core::forge::budget::VirtualClock;
-use purlis_core::sweep::small::{self, Priority, Small};
-use purlis_core::sweep::{FullVolume, Limits};
 use purlis_core::sweep::child::{REFUSED, UNREADABLE};
 use purlis_core::sweep::queue::{Later as _, Queue};
+use purlis_core::sweep::small::{self, Priority, Small};
+use purlis_core::sweep::{FullVolume, Limits};
 
 use super::Spy;
 
@@ -64,7 +64,11 @@ fn the_queue_records_why_it_ran_plain_and_which_children_refused() {
     let q = queue(&spy, &room, &clock, &limits, &state);
     q.later(mark);
     assert_eq!(q.pass().done, [mark]);
-    assert_eq!(priority(), Priority::default(), "cleared once it ran lowered");
+    assert_eq!(
+        priority(),
+        Priority::default(),
+        "cleared once it ran lowered"
+    );
 
     // Children that refuse, or cannot read the record, are told apart from a wait.
     let (refused, unreadable, waits) = (super::fresh(), super::fresh(), super::fresh());

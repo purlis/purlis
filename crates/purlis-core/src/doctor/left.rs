@@ -120,7 +120,11 @@ fn where_removed(d: &Doctor, state: &Path, records: &StateRecords, depth: usize)
         );
     }
     if let Ok(marks) = records.marks() {
-        pieces.extend(marks.into_iter().filter_map(|(_, read)| open_mark_piece(read)));
+        pieces.extend(
+            marks
+                .into_iter()
+                .filter_map(|(_, read)| open_mark_piece(read)),
+        );
     }
     let mut listed: BTreeMap<(String, String), Option<Vec<String>>> = BTreeMap::new();
     let mut found: Vec<PathBuf> = Vec::new();
@@ -131,13 +135,11 @@ fn where_removed(d: &Doctor, state: &Path, records: &StateRecords, depth: usize)
         if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
             continue;
         }
-        let names = listed
-            .entry((ws.clone(), repo.clone()))
-            .or_insert_with(|| {
-                crate::worktree::list(&d.root, &ws, &repo)
-                    .ok()
-                    .map(|listed| listed.into_iter().map(|one| one.piece).collect())
-            });
+        let names = listed.entry((ws.clone(), repo.clone())).or_insert_with(|| {
+            crate::worktree::list(&d.root, &ws, &repo)
+                .ok()
+                .map(|listed| listed.into_iter().map(|one| one.piece).collect())
+        });
         // Where git cannot answer, nothing is said of what it would list.
         if names.as_ref().is_some_and(|names| !names.contains(&piece)) {
             found.push(path);
@@ -152,8 +154,10 @@ fn where_removed(d: &Doctor, state: &Path, records: &StateRecords, depth: usize)
         "",
     )];
     rows.extend(found.iter().map(|path| {
-        let size = trash::size_of(path, depth)
-            .map_or_else(|| "size unknown".to_owned(), crate::browserfiles::bytes_said);
+        let size = trash::size_of(path, depth).map_or_else(
+            || "size unknown".to_owned(),
+            crate::browserfiles::bytes_said,
+        );
         Row::warn(NAME, format!("{} · {size}", path.display()), "")
     }));
     rows
@@ -178,9 +182,5 @@ fn open_mark_piece(read: MarkFile) -> Option<(String, String, String)> {
     {
         return None;
     }
-    Some((
-        marked.ws.clone(),
-        marked.repo.clone(),
-        marked.piece.clone(),
-    ))
+    Some((marked.ws.clone(), marked.repo.clone(), marked.piece.clone()))
 }

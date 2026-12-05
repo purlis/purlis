@@ -40,7 +40,7 @@ mod fetching_the_base_moves_origin_s_branches;
 mod five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the_first_trigger;
 mod forge_data_cannot_finish_a_folder;
 #[cfg(unix)]
-mod intent;
+pub(crate) mod intent;
 #[cfg(unix)]
 mod manifest;
 mod one_fresh_trigger_does_not_make_a_cache_only_sweep_ask_the_forge;

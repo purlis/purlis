@@ -1381,7 +1381,12 @@ fn purlis_s_own(who: &Who) -> Who {
 /// lock this run can take; a lock naming an open mark, one whose mark cannot be read, and one
 /// anyone else wrote, each stay. Best-effort: what cannot be read is left, and said in the log.
 pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
-    unlock_where(plane, ws, records, &|steps| matches!(steps, Some(steps) if has_ended(steps)));
+    unlock_where(
+        plane,
+        ws,
+        records,
+        &|steps| matches!(steps, Some(steps) if has_ended(steps)),
+    );
 }
 
 /// **Takes off the registration locks in `ws` whose mark these records do not hold** (A4.2b,

@@ -6,7 +6,7 @@
 //! folder: each standing set-aside mark with its sentence and path, read from the marks, never
 //! from what one recovery did. It is read at project open, when an intent record changes, and
 //! when the app reaps a deleting child, whose lines no run of this app wrote and which tells no
-//! one. A change sends `repos-model-changed`; a settled mark leaves the list. Every timed case
+//! one. A change sends the model's event; a settled mark leaves the list. Every timed case
 //! runs on the shared `VirtualClock` (R-606).
 
 use std::path::Path;
@@ -92,8 +92,7 @@ fn notice(state: &Path, mark: &Mark, sentence: &str) -> SetAsideNotice {
 
 const PUT_BACK: &str = "purlis moved this folder aside and could not finish: something has files \
                         open in it.";
-const CHANGED: &str =
-    "purlis kept this folder aside: files changed while it was being removed.";
+const CHANGED: &str = "purlis kept this folder aside: files changed while it was being removed.";
 
 fn listed(model: &ReposModel) -> Vec<String> {
     model
@@ -108,14 +107,12 @@ fn the_model_lists_every_standing_set_aside_mark() {
     let project = model::a_project_of(&[("api", &["one", "two", "three"])]);
     let state = purlis_core::appstate::made(&project.root).expect("its app state");
     let project_state = purlis_core::names::state(&project.root);
-    // Records a run of this app writes, which tell whoever holds the project; and the deleting
-    // child's, another process, which tell no one.
-    let told = || {
+    // The deleting child's records, another process's, which tell no one.
+    let untold = || {
         StateRecords::at(&state)
             .with_project(&project_state)
-            .with_plane(&project.root)
+            .telling_no_one()
     };
-    let untold = || told().telling_no_one();
 
     // An earlier session set one aside: it could not be put back.
     let earlier = mark("one", 1);
@@ -124,7 +121,11 @@ fn the_model_lists_every_standing_set_aside_mark() {
     records
         .step(
             &earlier,
-            set_aside(&state, &earlier, SetAsideWhy::CouldNotPutBack(FailWhy::InUse)),
+            set_aside(
+                &state,
+                &earlier,
+                SetAsideWhy::CouldNotPutBack(FailWhy::InUse),
+            ),
         )
         .unwrap();
 
@@ -139,6 +140,13 @@ fn the_model_lists_every_standing_set_aside_mark() {
         ));
     let plane = planes.open(&project.root);
     let held = planes.held(&plane).expect("held");
+    // Records a run of this app writes, which tell whoever holds the project, by its root.
+    let root = held.root().to_path_buf();
+    let told = || {
+        StateRecords::at(&state)
+            .with_project(&project_state)
+            .with_plane(&root)
+    };
     // The marks read as the run begins, its listing and its answers.
     after_the_run(&planes, &plane, &clock, 3);
     let opened = crate::reposmodel::of_held(&held);
@@ -154,7 +162,11 @@ fn the_model_lists_every_standing_set_aside_mark() {
     told()
         .step(
             &by_a_run,
-            set_aside(&state, &by_a_run, SetAsideWhy::CouldNotPutBack(FailWhy::InUse)),
+            set_aside(
+                &state,
+                &by_a_run,
+                SetAsideWhy::CouldNotPutBack(FailWhy::InUse),
+            ),
         )
         .unwrap();
     after_the_run(&planes, &plane, &clock, 4);
@@ -167,7 +179,7 @@ fn the_model_lists_every_standing_set_aside_mark() {
     assert_eq!(
         listed(&last.head),
         listed(&after_run),
-        "repos-model-changed carries it"
+        "the event carries it"
     );
 
     // The deleting child sets its entry aside after `removed`: nothing is told until the app

@@ -1986,6 +1986,8 @@ pub enum Heard {
     Marks {
         ws: String,
         marks: Vec<(Folder, crate::reposmodel::Marked)>,
+        /// Its standing set-aside marks, read in the same scan (R-628).
+        set_aside: Vec<crate::reposmodel::SetAsideNotice>,
     },
 }
 

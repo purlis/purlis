@@ -822,6 +822,9 @@ pub struct Seen {
     /// Which read each workspace's marks are from ([`MarksReads`]): a read begun before it is
     /// never kept over it.
     pub marks_read: BTreeMap<String, u64>,
+    /// Each workspace's standing set-aside marks, as its last [`Heard::Marks`] said (R-628):
+    /// the Repos view's notices, read in the marks' own scan, so they follow it.
+    pub set_aside: BTreeMap<String, Vec<crate::reposmodel::SetAsideNotice>>,
     /// What needs the person in each folder beyond the sweep's reading, read after the last
     /// run, the view open or closed ([`Status::needs`], R-287, D28.35).
     pub needs: BTreeMap<Folder, crate::reposmodel::NeedsRead>,
@@ -847,12 +850,12 @@ impl MarksReads {
         &self,
         seen: &Mutex<Seen>,
         wss: &[String],
-        scan: impl FnOnce() -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>>,
+        scan: impl FnOnce() -> io::Result<Scanned>,
         at: jiff::Timestamp,
     ) -> bool {
         let number = self.begun.fetch_add(1, Ordering::SeqCst) + 1;
-        let marks = match scan() {
-            Ok(marks) => marks,
+        let Scanned { marks, set_aside } = match scan() {
+            Ok(scanned) => scanned,
             Err(why) => {
                 tracing::warn!(%why, "purlis: the open removal marks were not read for the Repos view");
                 return false;
@@ -876,16 +879,40 @@ impl MarksReads {
                 .filter(|(folder, _)| folder.ws == *ws)
                 .map(|(folder, mark)| (folder.clone(), mark.clone()))
                 .collect();
-            changed |= before != of_ws;
+            let notices: Vec<_> = set_aside
+                .iter()
+                .filter(|notice| notice.ws == *ws)
+                .cloned()
+                .collect();
+            changed |= before != of_ws
+                || seen.set_aside.get(ws).map_or(&[][..], Vec::as_slice) != notices.as_slice();
             seen.heard(
                 Heard::Marks {
                     ws: ws.clone(),
                     marks: of_ws,
+                    set_aside: notices,
                 },
                 at,
             );
         }
         changed
+    }
+}
+
+/// **What one scan of the intent record read** for the Repos view: the open marks, and the
+/// standing set-aside ones with their notices (R-628).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scanned {
+    pub marks: Vec<(Folder, crate::reposmodel::Marked)>,
+    pub set_aside: Vec<crate::reposmodel::SetAsideNotice>,
+}
+
+impl From<Vec<(Folder, crate::reposmodel::Marked)>> for Scanned {
+    fn from(marks: Vec<(Folder, crate::reposmodel::Marked)>) -> Self {
+        Self {
+            marks,
+            set_aside: Vec::new(),
+        }
     }
 }
 
@@ -940,9 +967,18 @@ impl Seen {
                     );
                 }
             }
-            Heard::Marks { ws, marks } => {
+            Heard::Marks {
+                ws,
+                marks,
+                set_aside,
+            } => {
                 self.marks.retain(|folder, _| folder.ws != ws);
                 self.marks.extend(marks);
+                if set_aside.is_empty() {
+                    self.set_aside.remove(&ws);
+                } else {
+                    self.set_aside.insert(ws, set_aside);
+                }
             }
         }
     }
@@ -1020,29 +1056,37 @@ fn read_marks(shared: &Shared, time: &dyn Time, wss: &[String]) {
     let Some(state) = lock(&shared.state).clone() else {
         return;
     };
-    let changed = shared
-        .reads
-        .read(&shared.seen, wss, || scan_marks(&state, wss), wall(time));
+    let changed = shared.reads.read(
+        &shared.seen,
+        wss,
+        || scan_marks(&state, &shared.plane, wss),
+        wall(time),
+    );
     if changed && let Some(moved) = lock(&shared.marks_moved).clone() {
         moved();
     }
 }
 
-/// `wss`' open marks in the intent record in `state`, in one scan (F1.2's `view_marks`).
-/// Windows records no removal yet (D27.2), so none is open there.
-fn scan_marks(
-    state: &Path,
-    wss: &[String],
-) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+/// `wss`' open marks in the intent record in `state`, and its standing set-aside ones (R-628),
+/// their places read against the project at `plane` (F1.2's `view_marks`). Windows records no
+/// removal yet (D27.2), so none is open there.
+fn scan_marks(state: &Path, plane: &Path, wss: &[String]) -> io::Result<Scanned> {
     #[cfg(unix)]
     {
         let wss: Vec<&str> = wss.iter().map(String::as_str).collect();
-        super::intent::StateRecords::at(state).view_marks_of(&wss)
+        let records = super::intent::StateRecords::at(state)
+            .with_project(&crate::names::state(plane))
+            .with_plane(plane)
+            .telling_no_one();
+        Ok(Scanned {
+            marks: records.view_marks_of(&wss)?,
+            set_aside: records.set_aside_notices_of(&wss)?,
+        })
     }
     #[cfg(not(unix))]
     {
-        let _ = (state, wss);
-        Ok(Vec::new())
+        let _ = (state, plane, wss);
+        Ok(Scanned::default())
     }
 }
 
@@ -1067,6 +1111,8 @@ struct Shared {
     seen: Mutex<Seen>,
     /// The project's app state once made, where the open marks are read (#8803).
     state: Mutex<Option<PathBuf>>,
+    /// The project's root, which a mark's place is read against (R-628).
+    plane: PathBuf,
     /// Every read of the open marks, in order (#8803).
     reads: MarksReads,
     /// Told each time a read changes the marks kept, so the Repos view's model follows
@@ -1139,6 +1185,7 @@ impl Sweeper {
             waiting: Mutex::default(),
             seen: Mutex::default(),
             state: Mutex::default(),
+            plane: built.plane.clone(),
             reads: MarksReads::default(),
             marks_moved: Mutex::default(),
         });
@@ -1236,6 +1283,15 @@ impl Sweeper {
             // Gone only once the sweeper is: nothing is read for it any more.
             let _ = marks.send(Some(ws.to_owned()));
         })
+    }
+
+    /// **Reads every workspace's marks again**, on its marks' thread (R-628): what the app asks
+    /// when a deleting child ended, since the child's own lines (a `set_aside` where the entry
+    /// changed after `removed`, a `deleted`) tell no one.
+    pub fn read_every_mark(&self) {
+        for ws in lock(&self.shared.seen).workspaces.clone() {
+            let _ = self.marks.send(Some(ws));
+        }
     }
 
     /// What it has seen so far.

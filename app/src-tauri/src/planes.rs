@@ -519,6 +519,9 @@ pub struct Held {
     /// Its telling of the open removal marks a mark's start or end moved (#8803), while it
     /// has a sweeper.
     marks_told: Mutex<Option<purlis_core::marksmoved::Telling>>,
+    /// What its deleting queue tells once a child ended (R-628): its sweeper reads every
+    /// workspace's marks again. Set beside [`Self::marks_told`], once it has a sweeper.
+    reaped: Arc<Mutex<Option<purlis_core::sweep::here::Reaped>>>,
     /// Its Repos view's count of events, the registry's for this project (R-304).
     repos_generation: Arc<std::sync::atomic::AtomicU64>,
     /// How many folders a cut or a claim had its sweeper read again: for a test to see the
@@ -3194,7 +3197,17 @@ impl Held {
                 {
                     let data = purlis_core::appstate::data_home(&self.root)?;
                     let state = purlis_core::appstate::made(&self.root).ok()?;
-                    purlis_core::sweep::here::Deleting::start(&data, &state).map(|queue| {
+                    let slot = Arc::clone(&self.reaped);
+                    let reaped: purlis_core::sweep::here::Reaped = Arc::new(move || {
+                        let tell = slot
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clone();
+                        if let Some(tell) = tell {
+                            tell();
+                        }
+                    });
+                    purlis_core::sweep::here::Deleting::start(&data, &state, reaped).map(|queue| {
                         Arc::new(queue) as Arc<dyn purlis_core::sweep::Later + Send + Sync>
                     })
                 }
@@ -3206,8 +3219,20 @@ impl Held {
             .clone()
     }
 
-    /// **A deleting child of its queue ended** (R-628): stub.
-    pub(crate) fn deleting_child_reaped(&self) {}
+    /// **A deleting child of its queue ended** (R-628): what its queue tells. The child's own
+    /// lines tell no one, so its sweeper reads every workspace's marks again, and the Repos
+    /// view's model follows where they changed (a set-aside notice comes or goes).
+    #[cfg(test)]
+    pub(crate) fn deleting_child_reaped(&self) {
+        let tell = self
+            .reaped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(tell) = tell {
+            tell();
+        }
+    }
 
     /// The flag its sweeper's recovery waits on ([`Self::who_is_open_is_known`] sets it).
     pub(crate) fn arrival_followed(&self) -> Arc<std::sync::atomic::AtomicBool> {
@@ -4867,6 +4892,22 @@ impl Planes {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = teller
                 .map(|teller| purlis_core::marksmoved::tell_when_marks_move(held.root(), teller));
+            // A deleting child that ended tells no one by its own lines (R-628): its queue asks
+            // the sweeper to read every workspace's marks again. A `Weak`, so the queue's
+            // thread does not keep a closed plane alive.
+            let reread = Arc::downgrade(&held);
+            *held.reaped.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Arc::new(move || {
+                    if let Some(held) = reread.upgrade()
+                        && let Some(sweeper) = held
+                            .sweeper
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .as_ref()
+                    {
+                        sweeper.read_every_mark();
+                    }
+                }));
         }
         // The picker's first answer, read ahead on a thread of its own (h19): a `Weak`, so a
         // plane closed meanwhile is not kept alive for it.
@@ -7197,6 +7238,7 @@ impl Planes {
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
             marks_told: Mutex::new(None),
+            reaped: Arc::default(),
             repos_generation,
             #[cfg(test)]
             read_again: std::sync::atomic::AtomicUsize::new(0),

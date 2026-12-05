@@ -35,6 +35,7 @@ mod a_prune_that_does_not_wait_leaves_its_entries_for_the_app;
 mod a_second_deleter_on_one_mark_exits_at_once;
 mod a_set_aside_mark_outlives_its_month_while_its_entry_exists;
 mod a_swapped_in_entry_is_set_aside_not_deleted;
+mod a_terminal_prune_that_ends_set_aside_says_where;
 mod a_terminal_prune_with_no_app_deletes_through_the_child;
 mod an_in_place_folder_is_deleted_only_as_it_was_judged;
 mod an_in_place_mark_left_without_emptied_is_finished_by_the_child;
@@ -284,6 +285,10 @@ pub struct Spy {
     pub tried: std::sync::atomic::AtomicUsize,
     /// Set by a test that finds its work spinning: the next start panics, ending the work.
     pub poisoned: std::sync::atomic::AtomicBool,
+    /// Run on each child's mark as it starts, as the child's own work would: a test's way to
+    /// write the line a real child writes.
+    #[allow(clippy::type_complexity)]
+    pub on_start: Mutex<Option<Box<dyn FnMut(ulid::Ulid) + Send>>>,
 }
 
 impl Spy {
@@ -365,6 +370,14 @@ impl purlis_core::sweep::queue::Spawner for Spy {
         }
         if !wrapped && self.refuse_plain.load(Ordering::SeqCst) {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        if let Some(mark) = words
+            .last()
+            .and_then(|word| word.to_str())
+            .and_then(|word| ulid::Ulid::from_string(word).ok())
+            && let Some(on_start) = self.on_start.lock().unwrap().as_mut()
+        {
+            on_start(mark);
         }
         self.commands.lock().unwrap().push((words, wrapped));
         let (polls, exit) = self

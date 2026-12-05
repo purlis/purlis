@@ -527,6 +527,23 @@ impl StateRecords {
     }
 
     /// One mark's notice, where it stands set aside ([`Self::set_aside_notices_of`]).
+    /// **The terminal's line for mark `id`, where it stands set aside** (R-628): its folder's
+    /// name, then the same sentence the window's notice says, with where it is. `None` where it
+    /// is not set aside, its entry is gone, or its record cannot be read.
+    pub fn set_aside_said(&self, id: ulid::Ulid) -> Option<String> {
+        let Ok(Some(MarkFile::Lines(lines))) = self.read(id) else {
+            return None;
+        };
+        let notice = self.set_aside_notice(id, &lines)?;
+        let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+            return None;
+        };
+        Some(format!(
+            "{} · {}: {}",
+            marked.repo, marked.piece, notice.sentence
+        ))
+    }
+
     fn set_aside_notice(
         &self,
         id: ulid::Ulid,
@@ -794,6 +811,57 @@ impl StateRecords {
                 })
             })
             .collect()
+    }
+
+    /// **The files of `<state>/removing` that expire at `now`** (R-169, R-121, design §3.6), by
+    /// name: every file of each mark [`mark_expires`] says has expired, its record, its lock, its
+    /// kept manifest, and Restore's record and lock, which are kept while their mark is and go
+    /// with it. A mark's set-aside entry counts as there where its place is. Read only: R1.2's
+    /// expiry deletes them.
+    pub fn expired_files(
+        &self,
+        now: jiff::Timestamp,
+        keep_for: std::time::Duration,
+    ) -> io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(self.state.join("removing")) {
+            Ok(entries) => entries,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(why) => return Err(why),
+        };
+        let mut by_mark: std::collections::BTreeMap<ulid::Ulid, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(id) = name
+                .split_once('.')
+                .and_then(|(id, _)| ulid::Ulid::from_string(id).ok())
+            else {
+                continue;
+            };
+            by_mark.entry(id).or_default().push(name);
+        }
+        let mut going = Vec::new();
+        for (id, names) in by_mark {
+            let Some(MarkFile::Lines(lines)) = self.read(id)? else {
+                continue;
+            };
+            let steps: Vec<Step> = lines.iter().map(|line| line.step.clone()).collect();
+            let entry_there = lines.iter().rev().find_map(|line| match &line.step {
+                Step::SetAside { at, .. } => Some(!self.gone(at)),
+                _ => None,
+            });
+            if mark_expires(id, &steps, entry_there.unwrap_or(false), now, keep_for) {
+                going.extend(names);
+            }
+        }
+        going.sort();
+        Ok(going)
     }
 
     /// **Restore's own lock on mark `id`** (R-173): `<state>/removing/<mark>.restore.lock`,
