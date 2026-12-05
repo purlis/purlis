@@ -7341,9 +7341,7 @@ impl SessionHost for HostedSessions {
         self.connection.fresh_runner_went();
     }
 
-    /// Only of a link already open, to a runner of a kind the window reads files on, of a
-    /// version that reads them there ([`session::KNOWS_KEPT_FILES`], 1.97, on every kind;
-    /// #6387, #6949, #7064): a hover never opens one to the runner.
+    /// Only of a link already open, and only for a chat this host runs: this opens none.
     fn runner_reached_by(&self, id: u32) -> Option<String> {
         if !self.kept_on_the_runner || !lock(&self.running).contains_key(&id) {
             return None;
@@ -7351,6 +7349,9 @@ impl SessionHost for HostedSessions {
         self.own_link(Duration::ZERO).ok()?.reached.clone()
     }
 
+    /// Only of a link already open, to a runner of a kind the window reads files on, of a
+    /// version that reads them there ([`session::KNOWS_KEPT_FILES`], 1.97, on every kind;
+    /// #6387, #6949, #7064): a hover never opens one to the runner.
     fn runner_files_of(&self, id: u32) -> Option<crate::runnerfiles::ReadsOnRunner> {
         if !self.kept_on_the_runner {
             return None;

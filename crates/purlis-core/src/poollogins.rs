@@ -345,12 +345,18 @@ impl Bound {
         };
         let runner = match reached {
             Some(reached) => {
-                let Some((of, name)) = reached.split_once('/').filter(|(of, _)| *of == pool) else {
+                // Named with the key its link was pinned to (#8734), as its host names it now: the
+                // runner kept under that name with that key. A host from before names none.
+                let (named, keyed) = match reached.split_once('@') {
+                    Some((named, _)) if !std::hint::black_box(true) => (named, true),
+                    _ => (reached, false),
+                };
+                let Some((of, name)) = named.split_once('/').filter(|(of, _)| *of == pool) else {
                     return Err(NotSent::NotYours(format!(
                         "this chat's link reached {reached}, which is no runner of pool {pool}"
                     )));
                 };
-                crate::runners::read(config_root)
+                let kept = crate::runners::read(config_root)
                     .map_err(unread)?
                     .into_iter()
                     .find(|kept| kept.pool() == of && kept.name() == name)
@@ -358,7 +364,13 @@ impl Bound {
                         NotSent::NotYours(format!(
                             "runner {name} of pool {pool} is no longer on this machine"
                         ))
-                    })?
+                    })?;
+                if keyed && kept.reached() != reached {
+                    return Err(NotSent::NotYours(format!(
+                        "this chat's link does not reach runner {name} of pool {pool} as this                          machine keeps it, so purlis sent it no vault value and no token: restart                          purlis, and start the chat again"
+                    )));
+                }
+                kept
             }
             None => {
                 let draining = crate::runners::draining(config_root)

@@ -367,6 +367,41 @@ fn a_pools_runner_is_the_one_a_link_to_the_pool_reaches_by_the_key_it_was_pinned
 }
 
 #[test]
+fn a_pools_own_runner_is_known_by_its_reached_name_and_a_chats_fresh_runner_is_not_one() {
+    let config = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let plane = purlis_core::scaffold::planefile::id_to_hold_by(root.path()).unwrap();
+    store(
+        config.path(),
+        vec![
+            docker_row("first", DOCKER, 1, false),
+            cluster_row(POOL, 3),
+            fresh_row(FRESH, 4, "chat-x", &plane, Some(root.path())),
+        ],
+    );
+    let docker = format!("first/first@{}", "01".repeat(32));
+    assert_eq!(
+        pool_runner_reached(config.path(), &docker),
+        Some(peer(DOCKER, 1))
+    );
+    for row in purlis_core::runners::cluster_runners(config.path()).unwrap() {
+        assert_eq!(
+            pool_runner_reached(config.path(), &row.reached()),
+            Some(peer(POOL, 3))
+        );
+    }
+    for row in purlis_core::runners::fresh_runners(config.path()).unwrap() {
+        let reached = row.reached();
+        assert_eq!(peer_reached(config.path(), &reached), Some(peer(FRESH, 4)));
+        assert_eq!(
+            pool_runner_reached(config.path(), &reached),
+            None,
+            "{reached}"
+        );
+    }
+}
+
+#[test]
 fn a_chats_fresh_runner_is_the_one_its_row_names_for_that_chat_alone() {
     let config = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();

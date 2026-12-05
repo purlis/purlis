@@ -5804,10 +5804,11 @@ impl Chats {
                         }
                         // On its pool's own runner (#8734, C): of the project this window
                         // holds it in, never one the runner names, for the runner its link
-                        // reached (a draining one among them), by the key it was pinned with. A
-                        // fresh runner kept no more is no one's: no row names it.
+                        // reached (a draining one among them), by the key it was pinned with,
+                        // and only a pool's own: a fresh runner is served by its own pairing.
                         let reached = self.sessions.runner_reached_by(chat.number?)?;
-                        let peer = crate::forgeroute::pairings::peer_reached(config, &reached)?;
+                        let peer =
+                            crate::forgeroute::pairings::pool_runner_reached(config, &reached)?;
                         crate::forgeroute::guard_pool_runner_reattached(
                             &peer,
                             chat_id,

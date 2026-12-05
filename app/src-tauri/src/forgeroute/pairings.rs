@@ -142,14 +142,17 @@ pub fn peer_reached(config: &Path, reached: &str) -> Option<RunnerPeer> {
 /// chat's route on a pool's runner is made for it. None where the pool keeps none, this desktop
 /// is out of its peers, or the store cannot be read.
 pub fn pool_runner_of(config: &Path, pool: &str) -> Option<RunnerPeer> {
-    let reached = match crate::runnerlinks::cluster_reached(config, pool).ok()? {
-        Some((_, kept)) => kept.reached(),
-        None => purlis_core::runners::reachable(config, pool)
-            .ok()?
-            .0
-            .reached(),
-    };
-    peer_reached(config, &reached)
+    let reached = crate::runnerlinks::reaches(config, pool).ok()?.reached();
+    pool_runner_reached(config, &reached)
+}
+
+/// [`peer_reached`], of a pool's own runner alone: a Docker pool's or a cluster pool's, never a
+/// chat's fresh runner, whose chat is served by its own pairing (#8734, C).
+pub fn pool_runner_reached(config: &Path, reached: &str) -> Option<RunnerPeer> {
+    rows(config)
+        .into_iter()
+        .find(|row| row.reached == reached && row.pairing.chat.is_none())
+        .map(|row| row.pairing.peer())
 }
 
 /// **The fresh runner of chat `chat`** (#8734), as its pairing pinned it: the runner its route is

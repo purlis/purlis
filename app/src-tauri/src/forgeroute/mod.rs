@@ -1480,12 +1480,12 @@ impl ForgeRoutes {
         }
     }
 
-    /// The project a runner's `run` of `chat` is of, by the link's record of it or, on a pool's
-    /// own runner, by this desktop's start of it (`of`): refused where the runner is not paired
-    /// or the pairing names none, and pinned where
-    /// every repo of it is on a forge the administrator pinned. A project whose every repo is on
-    /// a pinned forge keeps no token connection either: the pin is the administrator's, and the
-    /// runner's chat is refused, not left to its tokens.
+    /// The project a runner's `run` of `chat` is of (`of`): the one its pairing names for a
+    /// chat's fresh runner, or the one this desktop started the chat in on a pool's own runner.
+    /// Refused where the runner is not paired, or where `of` is its pairing and that names none;
+    /// pinned where every repo of it is on a forge the administrator pinned. A project whose
+    /// every repo is on a pinned forge keeps no token connection either: the pin is the
+    /// administrator's, and the runner's chat is refused, not left to its tokens.
     fn runner_project(
         &self,
         peer: &RunnerPeer,

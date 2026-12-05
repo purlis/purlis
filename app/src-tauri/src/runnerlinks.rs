@@ -581,8 +581,9 @@ pub fn relays_to(config_root: PathBuf) -> purlis_host::RelaysTo {
     };
     // A cluster pool's runner, through kubectl (#3292); a Docker pool's otherwise.
     Arc::new(move |pool: &str| {
-        let Some((cluster, kept)) = cluster_reached(&config_root, pool)? else {
-            return docker(pool);
+        let (cluster, kept) = match reaches(&config_root, pool)? {
+            Reaches::Cluster(cluster) => *cluster,
+            Reaches::Docker(_) => return docker(pool),
         };
         let to = ToARunner::of_cluster(
             &config_root,
@@ -595,6 +596,41 @@ pub fn relays_to(config_root: PathBuf) -> purlis_host::RelaysTo {
     })
 }
 
+/// **The runner a link that names `name` reaches** (#3292, #2865, #8734): a cluster pool's
+/// runner, or a chat's own, where one is kept under that name, and a Docker pool's runner
+/// otherwise ([`purlis_core::runners::reachable`]). What [`relays_to`] relays a link to, and what
+/// a chat's forge route on that runner is made for (`forgeroute::pairings::pool_runner_of`), so
+/// the two never disagree.
+pub fn reaches(config: &Path, name: &str) -> Result<Reaches, String> {
+    match cluster_reached(config, name)? {
+        Some((cluster, kept)) => Ok(Reaches::Cluster(Box::new((cluster, kept)))),
+        None => docker_reaches(config, name).map(|kept| Reaches::Docker(Box::new(kept))),
+    }
+}
+
+/// What [`reaches`] answers.
+pub enum Reaches {
+    Cluster(Box<(ClusterPool, ClusterKept)>),
+    Docker(Box<Kept>),
+}
+
+impl Reaches {
+    /// The name a link to it reports, with the key it was pinned with.
+    pub fn reached(&self) -> String {
+        match self {
+            Reaches::Cluster(cluster) => cluster.1.reached(),
+            Reaches::Docker(kept) => kept.reached(),
+        }
+    }
+}
+
+/// A Docker pool's runner a link that names `name` reaches ([`reaches`]).
+fn docker_reaches(config: &Path, name: &str) -> Result<Kept, String> {
+    purlis_core::runners::reachable(config, name)
+        .map(|(kept, _)| kept)
+        .map_err(|why| why.to_string())
+}
+
 /// [`relays_to`], on the machine `machine` answers as each `relay_to` is taken.
 pub fn relaying(
     machine: impl Fn() -> Result<Machine, String> + Send + Sync + 'static,
@@ -602,8 +638,7 @@ pub fn relaying(
     Arc::new(move |pool: &str| {
         let machine = machine()?;
         // A pool's runner, or one of its runners that drains (`<pool>/<runner>`, #2865).
-        let (kept, _) = purlis_core::runners::reachable(&machine.config, pool)
-            .map_err(|why| why.to_string())?;
+        let kept = docker_reaches(&machine.config, pool)?;
         // A runner of another version than this desktop's is said, every time (#2749).
         if let Some(behind) = behind(&machine, &kept) {
             tracing::warn!("purlis: pool {pool}: {behind}");

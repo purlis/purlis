@@ -74,6 +74,8 @@ struct Pool {
     followed: Arc<std::sync::atomic::AtomicBool>,
     config: tempfile::TempDir,
     relays: Arc<Mutex<Vec<String>>>,
+    /// The runners' link key, as a relayed link's name carries it (#8734).
+    runner_key: String,
     desktop_host: Hosting,
     handle: tokio::runtime::Handle,
     /// The old runner's host, which can start again behind the relay (#8851).
@@ -111,6 +113,12 @@ impl Pool {
             Arc::new(KeptKey::new("01JB0RUNNER0000000000000000")),
         );
         let pinned = runner.pinned();
+        let runner_key: String = pinned
+            .key
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         let to_old = Restarting {
             host: Arc::new(Mutex::new(old_host)),
             serving: Arc::default(),
@@ -126,6 +134,7 @@ impl Pool {
         };
         let looks: purlis_host::RelaysTo = Arc::new({
             let (followed, relays) = (Arc::clone(&followed), Arc::clone(&relays));
+            let key = runner_key.clone();
             move |name: &str| {
                 relays.lock().unwrap().push(name.to_owned());
                 // A draining runner is reached by its own name, whatever the pool's runner is.
@@ -136,6 +145,7 @@ impl Pool {
                     (to_old.clone(), OLD)
                 };
                 let (desktop, pinned) = (Arc::clone(&desktop), pinned.clone());
+                let key = key.clone();
                 Ok((
                     Arc::new(move || {
                         purlis_session_protocol::hostlink::keep_linked(
@@ -146,7 +156,8 @@ impl Pool {
                             purlis_session_protocol::hostlink::Liveness::default(),
                         )
                     }) as purlis_host::Keep,
-                    format!("{OLD}/{runner}"),
+                    // As `runnerlinks::relaying` names it: with the key its link is pinned to.
+                    format!("{OLD}/{runner}@{key}"),
                 ))
             }
         });
@@ -175,6 +186,7 @@ impl Pool {
             followed,
             config,
             relays,
+            runner_key,
             desktop_host,
             handle,
             old_runner,
@@ -693,9 +705,10 @@ fn a_chat_put_back_from_a_draining_runner_names_the_runner_its_link_reached() {
     let stayed = started
         .open(None, &their_shell, &|_| {})
         .expect("it starts on the runner");
+    let key = &pool.runner_key;
     assert_eq!(
-        started.runner_reached_by(stayed).as_deref(),
-        Some("builds/builds")
+        started.runner_reached_by(stayed),
+        Some(format!("builds/builds@{key}"))
     );
     drop(started);
     pool.follows();
@@ -708,8 +721,8 @@ fn a_chat_put_back_from_a_draining_runner_names_the_runner_its_link_reached() {
     sessions.reattach(stayed, &|_| {}).expect("taken back");
 
     assert_eq!(
-        sessions.runner_reached_by(stayed).as_deref(),
-        Some(format!("{OLD}/{OLD}").as_str())
+        sessions.runner_reached_by(stayed),
+        Some(format!("{OLD}/{OLD}@{key}"))
     );
     assert_eq!(sessions.runner_reached_by(stayed + 1000), None);
 }
