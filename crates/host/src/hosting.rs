@@ -2505,11 +2505,7 @@ impl Hosting {
         start.program = Some(program.clone());
         let started_by = peer.scope();
         // A Probe reports nothing (#8288): nothing it says is read, so it is issued no token.
-        let reporting = match channel
-            .as_ref()
-            .filter(|_| start.kind != ProgramKind::Probe)
-            .map(|channel| channel.report_to(number))
-        {
+        let reporting = match channel.as_ref().map(|channel| channel.report_to(number)) {
             Some(Ok(reporting)) => Some(reporting),
             Some(Err(why)) => {
                 self.end_confinements_of(&program);
@@ -2801,7 +2797,7 @@ impl Hosting {
             // **No route outlives a Probe** (#8288): its confinement, and the doors to the
             // desktop held with it, end with its program, before anyone is told it ended. This
             // thread is not the runtime's, so they end here.
-            if a_probe {
+            if !a_probe {
                 drop(take_confinements(&mut hosting.state(), |owner| {
                     *owner == Owner::Program(ended.clone())
                 }));
