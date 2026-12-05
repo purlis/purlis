@@ -19,8 +19,6 @@ fn a_mutation_that_is_not_on_the_list_is_refused() {
     for q in [
         "mutation{ deleteIssue(input:{issueId:\"x\"}){ clientMutationId } }",
         "mutation{ addStar(input:{starrableId:\"R_acme_app\"}){ clientMutationId } }",
-        "mutation{ createRef(input:{repositoryId:\"R_acme_app\", name:\"refs/heads/x\", oid:\"abc\"}){ clientMutationId } }",
-        "mutation{ deleteRef(input:{refId:\"x\"}){ clientMutationId } }",
         "mutation{ updateBranchProtectionRuleX(input:{repositoryId:\"R_acme_app\"}){ clientMutationId } }",
         "mutation{ somethingNewGitHubShipped(input:{repositoryId:\"R_acme_app\"}){ clientMutationId } }",
     ] {
@@ -36,6 +34,14 @@ fn a_mutation_that_is_not_on_the_list_is_refused() {
         serde_json::json!({}),
     );
     assert!(is_refused(&out, Refusal::GraphqlUnknownMutation), "{out:?}");
+    // A ref write is refused as one of its own, which points at the push (#9035).
+    for q in [
+        "mutation{ createRef(input:{repositoryId:\"R_acme_app\", name:\"refs/heads/x\", oid:\"abc\"}){ clientMutationId } }",
+        "mutation{ deleteRef(input:{refId:\"x\"}){ clientMutationId } }",
+    ] {
+        let out = gh(&s, q, serde_json::json!({}));
+        assert!(is_refused(&out, Refusal::RefWrite), "{q}: {out:?}");
+    }
 }
 
 #[test]
