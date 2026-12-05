@@ -447,9 +447,16 @@ fn read_workspace(
             .pieces
             .iter()
             .flat_map(|(repo, pieces)| {
-                // The repo's clone, the one its folders were listed from: each branch's last
-                // commit is read from its files alone, starting no process (R-279, #8995).
-                let clone = worktree::clone_folder(plane, ws, repo).ok();
+                // The repo's clone, the one its folders were listed from, gated to the
+                // workspace as every path git is pointed at is: each branch's last commit is
+                // read from its files alone, starting no process (R-279, #8995), with the
+                // clone's pack store opened once for all of them.
+                let commits = worktree::clone_folder(plane, ws, repo)
+                    .ok()
+                    .and_then(|clone| worktree::confine::within_workspace(plane, ws, &clone).ok())
+                    .map(|clone| {
+                        crate::glrefresh::Commits::of(&clone, asked.limits.last_commit_bytes)
+                    });
                 pieces.iter().map(move |piece| ListedFolder {
                     folder: Folder {
                         ws: ws.to_owned(),
@@ -461,16 +468,10 @@ fn read_workspace(
                     gone: piece.prunable.is_some(),
                     // A folder gone has no row to show it on.
                     last_commit: (piece.prunable.is_none())
-                        .then_some(clone.as_deref())
+                        .then_some(commits.as_ref())
                         .flatten()
                         .zip(piece.branch.as_deref())
-                        .and_then(|(clone, branch)| {
-                            crate::glrefresh::last_commit_of(
-                                clone,
-                                branch,
-                                asked.limits.last_commit_bytes,
-                            )
-                        }),
+                        .and_then(|(commits, branch)| commits.last_commit(branch)),
                 })
             })
             .collect(),

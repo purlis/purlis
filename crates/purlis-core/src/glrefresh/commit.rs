@@ -8,20 +8,32 @@
 //! same bounded read the ref is read with ([`super::plain_bytes`]), and inflated to at most the
 //! bytes asked; or, where no loose file is there, from the clone's packs, by gitoxide's object
 //! store, which reads a pack's entry and its deltas as git does. Never git itself: a read model
-//! starts no process (R-279).
+//! starts no process (R-279). The store is opened once for a clone ([`Commits`]), however many
+//! of its branches are read, as git opens its packs once per process.
 //!
-//! `None`, and so no last commit, wherever git's answer is not read for certain: a loose object
-//! that is declined (a symlink, a FIFO, a folder, larger than asked, not deflated, or not whole),
-//! an object that is not a commit or is larger than asked, a pack folder holding anything but
-//! plain files, a clone that borrows objects from another (`objects/info/alternates`), and a
-//! commit whose committer line does not parse.
+//! `None`, and so no last commit, wherever git's answer is not read for certain: an `objects`
+//! or pack folder that is not a plain folder, a loose object that is declined (a symlink, a
+//! FIFO, a folder, larger than asked, not deflated, or not whole), an object that is not a
+//! commit or is larger than asked, a pack folder holding anything but plain files, a clone that
+//! borrows objects from another (`objects/info/alternates`), and a commit whose committer line
+//! does not parse.
 //!
-//! The subject is git's `%s`, the message's first paragraph with its lines joined, read as
-//! UTF-8 with any other byte replaced: a commit's `encoding` header, which `git log` re-encodes
-//! by, is not read, so a subject written in another encoding can show a replacement character.
+//! **What the bound bounds.** `most` bounds a loose object's file and its inflated bytes, and a
+//! packed object's own size. A packed commit stored as a delta is rebuilt from its bases, and
+//! the bases' sizes are not bounded: the read costs what git's own read of that commit costs,
+//! and it ends. `pack-objects` deltas a commit only against another commit, and never against a
+//! base more than 32 times its size, so it takes a lane making very large commits to make it
+//! dear.
+//!
+//! **The subject is text a chat wrote** (D28.14): git's `%s`, the message's first paragraph
+//! with its lines joined, said as one plain line by [`crate::finished::held::one_line`], the
+//! one helper that rule has. Its control characters part words, what draws as nothing or turns
+//! the text around goes, and it is cut at a word to at most 80 characters, with an ellipsis. It
+//! is read as UTF-8 with any other byte replaced: a commit's `encoding` header is not read.
 
+use std::cell::OnceCell;
 use std::io::Read as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gix::objs::Find as _;
 use gix::odb::Header as _;
@@ -31,24 +43,100 @@ use crate::reposmodel::Commit;
 
 /// **The commit `branch` is at in the clone at `clone`, with its subject and its committer's
 /// time**, read from git's files alone (#8995), as [`super::tip_of`] reads the branch, and the
-/// commit's object as the [module](self) says. `most` bounds every read: a loose object's file,
-/// its inflated bytes, and a packed object's size.
+/// commit's object as the [module](self) says. For one branch; [`Commits`] reads many of one
+/// clone with one object store.
 pub fn last_commit_of(clone: &Path, branch: &str, most: u64) -> Option<Commit> {
-    let sha = super::tip_of(clone, branch)?;
-    let id = gix::ObjectId::from_hex(sha.as_bytes()).ok()?;
-    let objects = clone.join(".git").join("objects");
-    let data = match loose(&objects, &id, most) {
-        Plain::Text(data) => data,
-        Plain::Absent => packed(&objects, &id, most)?,
-        Plain::Folder | Plain::Declined => return None,
-    };
-    let commit = gix::objs::CommitRef::from_bytes(&data, gix::hash::Kind::Sha1).ok()?;
-    let time = commit.committer().ok()?.time().ok()?;
-    Some(Commit {
-        sha,
-        subject: commit.message().summary().to_string(),
-        at: jiff::Timestamp::from_second(time.seconds).ok()?,
-    })
+    Commits::of(clone, most).last_commit(branch)
+}
+
+/// **A clone's last commits, for one pass** (#8995): its branches' commits, read as
+/// [`last_commit_of`] reads one, with the clone's pack store opened once, at the first branch
+/// whose commit is packed, and kept for the rest. A new pass makes a new one, so a pack the
+/// clone gained since is seen.
+///
+/// Counted ([`crate::forklock::counting::note_a_git_file_read`]): each branch's loose ref,
+/// each loose object looked for, the store's opening, once (the pack folder's indexes), and
+/// each packed object read from it.
+pub struct Commits {
+    clone: PathBuf,
+    objects: PathBuf,
+    most: u64,
+    store: OnceCell<Option<gix::odb::Handle>>,
+}
+
+impl Commits {
+    /// The commits of the clone at `clone`, each read to at most `most` bytes.
+    pub fn of(clone: &Path, most: u64) -> Self {
+        Commits {
+            clone: clone.to_owned(),
+            objects: clone.join(".git").join("objects"),
+            most,
+            store: OnceCell::new(),
+        }
+    }
+
+    /// The commit `branch` is at, as [`last_commit_of`] says.
+    pub fn last_commit(&self, branch: &str) -> Option<Commit> {
+        let sha = super::tip_of(&self.clone, branch)?;
+        let id = gix::ObjectId::from_hex(sha.as_bytes()).ok()?;
+        // As `tip_of` holds `.git` to a plain folder, so `objects`: never one a link names.
+        if !plain_folder(&self.objects) {
+            return None;
+        }
+        let data = match loose(&self.objects, &id, self.most) {
+            Plain::Text(data) => data,
+            Plain::Absent => self.packed(&id)?,
+            Plain::Folder | Plain::Declined => return None,
+        };
+        let commit = gix::objs::CommitRef::from_bytes(&data, gix::hash::Kind::Sha1).ok()?;
+        let time = commit.committer().ok()?.time().ok()?;
+        Some(Commit {
+            sha,
+            subject: crate::finished::held::one_line(&commit.message().summary().to_string())
+                .unwrap_or_default(),
+            at: jiff::Timestamp::from_second(time.seconds).ok()?,
+        })
+    }
+
+    /// **The packed commit `id`'s data**, from the clone's store, opened once, and only where
+    /// it can be ([`open`]), and kept where it is a commit of at most `most` bytes.
+    fn packed(&self, id: &gix::oid) -> Option<Vec<u8>> {
+        let store = self.store.get_or_init(|| open(&self.objects)).as_ref()?;
+        crate::forklock::counting::note_a_git_file_read();
+        let header = store.try_header(id).ok()??;
+        if header.kind() != gix::objs::Kind::Commit || header.size() > self.most {
+            return None;
+        }
+        let mut data = Vec::new();
+        let found = store.try_find(id, &mut data).ok()??;
+        Some(found.data.to_vec())
+    }
+}
+
+/// Whether `path` is a folder itself, not a link to one.
+fn plain_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+/// **The clone's pack store, from `objects`**, only where every file in its pack folder is a
+/// plain one (none can hold the open, none is a link out of the clone), the pack folder is a
+/// folder itself, and the clone borrows no objects.
+fn open(objects: &Path) -> Option<gix::odb::Handle> {
+    if std::fs::symlink_metadata(objects.join("info").join("alternates")).is_ok() {
+        return None;
+    }
+    let pack = objects.join("pack");
+    if !plain_folder(&pack) {
+        return None;
+    }
+    for entry in std::fs::read_dir(&pack).ok()? {
+        let plain = entry.ok()?.file_type().is_ok_and(|kind| kind.is_file());
+        if !plain {
+            return None;
+        }
+    }
+    crate::forklock::counting::note_a_git_file_read();
+    gix::odb::at(objects, gix::hash::Kind::Sha1).ok()
 }
 
 /// **The loose commit `id`'s data**, from its file under `objects`: inflated to at most `most`
@@ -80,30 +168,6 @@ fn loose(objects: &Path, id: &gix::oid, most: u64) -> Plain<Vec<u8>> {
         return Plain::Declined;
     }
     Plain::Text(data)
-}
-
-/// **The packed commit `id`'s data**, from the packs under `objects`, by gitoxide's object
-/// store, only where every file in the pack folder is a plain one (none can hold the open), the
-/// clone borrows no objects, and the object is a commit of at most `most` bytes.
-fn packed(objects: &Path, id: &gix::oid, most: u64) -> Option<Vec<u8>> {
-    if std::fs::symlink_metadata(objects.join("info").join("alternates")).is_ok() {
-        return None;
-    }
-    for entry in std::fs::read_dir(objects.join("pack")).ok()? {
-        let plain = entry.ok()?.file_type().is_ok_and(|kind| kind.is_file());
-        if !plain {
-            return None;
-        }
-    }
-    crate::forklock::counting::note_a_git_file_read();
-    let store = gix::odb::at(objects, gix::hash::Kind::Sha1).ok()?;
-    let header = store.try_header(id).ok()??;
-    if header.kind() != gix::objs::Kind::Commit || header.size() > most {
-        return None;
-    }
-    let mut data = Vec::new();
-    let found = store.try_find(id, &mut data).ok()??;
-    Some(found.data.to_vec())
 }
 
 #[cfg(test)]

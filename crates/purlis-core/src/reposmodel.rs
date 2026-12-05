@@ -549,7 +549,7 @@ pub enum RowOwner {
 }
 
 /// A commit, as a row or a Removed line names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Commit {
     pub sha: String,

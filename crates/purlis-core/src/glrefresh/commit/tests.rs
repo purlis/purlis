@@ -256,6 +256,24 @@ fn a_packed_last_commit_is_read_only_from_plain_pack_files_of_the_clones_own() {
 
     #[cfg(unix)]
     {
+        // A pack that is a link out of the clone, its real index beside it.
+        let pack = std::fs::read_dir(clone.join(".git/objects/pack"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "pack"))
+            .expect("a pack");
+        let away = clone.parent().unwrap().join("away.pack");
+        std::fs::rename(&pack, &away).unwrap();
+        std::os::unix::fs::symlink(&away, &pack).unwrap();
+        assert_eq!(
+            last_commit_of(&clone, "lane", MOST),
+            None,
+            "a pack that is a link"
+        );
+        std::fs::remove_file(&pack).unwrap();
+        std::fs::rename(&away, &pack).unwrap();
+        assert!(last_commit_of(&clone, "lane", MOST).is_some(), "put back");
+
         // A FIFO in the pack folder, which the store's plain open could wait on for ever.
         let fifo = clone.join(".git/objects/pack/pack-0000.idx");
         let made =
@@ -284,4 +302,95 @@ fn a_packed_last_commit_is_read_only_from_plain_pack_files_of_the_clones_own() {
         None,
         "a clone that borrows its objects"
     );
+}
+
+/// The subject a branch's last commit is read with, its message `message`.
+fn subject_of(message: &str) -> String {
+    let (_dir, clone) = a_clone();
+    committed(&clone, "lane", message);
+    last_commit_of(&clone, "lane", MOST)
+        .expect("the commit is read")
+        .subject
+}
+
+/// **A subject's control characters part its words** (D28.14): a bell or an escape a chat
+/// wrote never reaches the window.
+#[test]
+fn a_subjects_control_characters_part_its_words() {
+    assert_eq!(subject_of("Fix\u{7}the\u{1b}queue\n"), "Fix the queue");
+}
+
+/// **A subject's bidi controls go** (D28.14): "Fix gnp.exe" is never drawn turned around.
+#[test]
+fn a_subjects_bidi_controls_go() {
+    assert_eq!(subject_of("Fix \u{202e}gnp.exe\u{202c}\n"), "Fix gnp.exe");
+}
+
+/// **What a subject draws as nothing goes** (D28.14): a zero-width space hides nothing.
+#[test]
+fn what_a_subject_draws_as_nothing_goes() {
+    assert_eq!(subject_of("Re\u{200b}try\u{feff} once\n"), "Retry once");
+}
+
+/// **An oversized subject is cut at a word, to at most 80 characters, with an ellipsis**
+/// (D28.14).
+#[test]
+fn an_oversized_subject_is_cut_at_a_word() {
+    let subject = subject_of(&format!("Retry {}\n", "word ".repeat(400)));
+    assert!(subject.chars().count() <= 80, "{subject:?}");
+    assert!(subject.ends_with(" word…"), "{subject:?}");
+}
+
+/// **A subject of many lines is one line** (D28.14): its first paragraph's lines, and any
+/// line end inside them, join with a space.
+#[test]
+fn a_subject_of_many_lines_is_one_line() {
+    assert_eq!(
+        subject_of("Retry\r\nthe\u{b}queue\u{85}once\n\nWhy.\n"),
+        "Retry the queue once"
+    );
+}
+
+/// **A clone's pack store is opened once for all its branches** (#8995): each packed commit
+/// is one read of it, and the pack folder's indexes are read at its one opening.
+#[test]
+fn a_clones_pack_store_is_opened_once_for_all_its_branches() {
+    let (_dir, clone) = a_clone();
+    for branch in ["one", "two", "three"] {
+        committed(&clone, branch, &format!("On {branch}\n"));
+    }
+    for args in [&["repack", "-a", "-d", "-q"][..], &["prune-packed"]] {
+        let done = crate::testgit::run(&clone, args);
+        assert!(done.ok(), "git {args:?}: {done:?}");
+    }
+    let commits = Commits::of(&clone, MOST);
+
+    let (read, tally) = crate::forklock::counting::counted(|| {
+        ["one", "two", "three"].map(|branch| commits.last_commit(branch))
+    });
+
+    assert!(read.iter().all(Option::is_some), "{read:?}");
+    assert_eq!(tally.started, 0, "no process");
+    // Each branch: its loose ref, its loose object looked for, its packed object; and the
+    // store's one opening.
+    assert_eq!(tally.git_file_reads, 3 * 3 + 1);
+}
+
+/// **A last commit is never read through a linked `objects` folder** (#8995): as `tip_of`
+/// holds `.git` to a plain folder, the reader holds `objects` to one, loose or packed.
+#[cfg(unix)]
+#[test]
+fn a_last_commit_is_never_read_through_a_linked_objects_folder() {
+    let (_dir, clone) = a_clone();
+    committed(&clone, "lane", "Linked\n");
+    assert!(
+        last_commit_of(&clone, "lane", MOST).is_some(),
+        "the control"
+    );
+    let objects = clone.join(".git/objects");
+    let away = clone.parent().unwrap().join("away-objects");
+    std::fs::rename(&objects, &away).unwrap();
+    std::os::unix::fs::symlink(&away, &objects).unwrap();
+
+    assert_eq!(last_commit_of(&clone, "lane", MOST), None);
 }

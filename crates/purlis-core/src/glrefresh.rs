@@ -56,7 +56,7 @@ use crate::forge::{self, Caller, Raised};
 use crate::worktree::git;
 
 mod commit;
-pub use commit::last_commit_of;
+pub use commit::{Commits, last_commit_of};
 
 /// The cache this writes — the same path the reader uses, so the two can never drift apart.
 pub use crate::cistate::cache;
