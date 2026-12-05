@@ -251,6 +251,28 @@ impl World {
         )
     }
 
+    /// [`Self::recording_with_dispatches`] under `guards.merge` = `log`, the proxy asking `objects`
+    /// for a pull request's head and whether the forge deletes it once merged (#7848).
+    pub fn merging_with_dispatches(
+        config: std::path::PathBuf,
+        project: std::path::PathBuf,
+        objects: Box<dyn ObjectRepo>,
+    ) -> Self {
+        let stance = purlis_core::forge::mergestance::PolicyMergeStance::reading(
+            || purlis_core::enforcement::Mode::Log,
+            |_, _| {},
+        );
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), objects),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            Some(Arc::new(stance)),
+            Some(config),
+            Some(project),
+            None,
+        )
+    }
+
     /// [`Self::recording_with_dispatches`], the repos also protecting `names` exactly, as the app
     /// wires a project's `[risk] protected_branches` (`forgeroute`'s `repos`).
     pub fn recording_with_dispatches_protecting(
