@@ -2756,6 +2756,7 @@ impl Hosting {
         let hosting = self.clone();
         let ended = program.clone();
         let run = start.run.clone();
+        let a_probe = start.kind == ProgramKind::Probe;
         running.when_it_ends(Box::new(move |exit| {
             {
                 let mut state = hosting.state();
@@ -2792,6 +2793,15 @@ impl Hosting {
                 host_record.ended(&ended);
             }
             end_kept.store(true, Ordering::Release);
+            // **No route outlives a Probe** (#8288): its confinement, and the doors to the
+            // desktop held with it, end with its program, before anyone is told it ended. This
+            // thread is not the runtime's, so they end here.
+            if a_probe {
+                let ending = take_confinements(&mut hosting.state(), |owner| {
+                    *owner == Owner::Program(ended.clone())
+                });
+                drop(ending);
+            }
             hosting.tell(&Pushed::Ended {
                 program: ended,
                 run,
