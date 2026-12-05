@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796502254332,
+  "lastUpdate": 1796506419082,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70224,6 +70224,48 @@ window.BENCHMARK_DATA = {
             "value": 101.49197749999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.543, 100.892, 101.492, 102.112, 102.539 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "309b7c66bd5fadca3dcd5f36ed0619c6d6b07e9e",
+          "message": "Repos view: a row carries its folder's last commit, read from files (#8995) (#9090)\n\n* Repos view: a row carries its folder's last commit, read from files (#8995)\n\nThe sweep's listing reads each branch folder's last commit (sha, subject,\ncommitter time) from the clone's files alone: tip_of's ref, the loose object\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n wsFcBAABCAAQBQJrFHVPCRC1aQ7uu5UhlAAAIC0QAFRpz/Ez6GXtvDcd0LBzlC4i\n i3G4Tb20NkpAy++/Wb0xQ+2CccMLCZ8h2kZE/MofxwQ8N5XZxuFNPol2vBhFWgXt\n jX/bNJzhFolzTDL8RJ/IXs/mt1/vK22BO2vKg9tSE28IFxO/03IltaMqZMcL3aMq\n RZnyfzjDAqLb4wa33kDW8NUHHU/K/1/uzmuwYT5t6DBlkP7th/4TjMErLiVN3Za1\n /kg1I2a5wvu5oiss0Qu6m6O6e9IyELXoNHkYrbFSHdRadee4hBtltIo0SNE9BQu9\n QkDdESPvr1inVlgLwVBkst5yjGtedniGCof5bsjUmeB4QqDkTMYDGwUxoCGxSiH7\n EZVKroZWkPNuxzO83PEikfKttdUb+enVrcXyRxJtb6SRXLqbTjebA5Y/SMlhfGfO\n DmWUOctj5+refUDKN4TN8I4R8srs8SZu8n0xQZB0M9L31HDV7uLTwShoJZ2geAhy\n djXeH9j9m7Fieaq5VoTs9Gde39jjUL+VTS8t/ovKo/wGwg2YjCRonzSHs0OaQdty\n 5GxVxxJj79nEj1CEyll8jzyJtVYn47R4l/Y+4pW7efee459ubqrqzccL3sGbhtBQ\n +uaKOqbmB4/DqR4aNR8M6M8mLWkadqxXlQUmksNGBPGrd4O0pqp9sse8dGjwIpAs\n N185BRGcKWWUaeQ4GWZ2\n =31Ll\n -----END PGP SIGNATURE-----\n \nthrough glrefresh's bounded non-blocking plain read, or the clone's packs via\ngix's object store once every pack file is plain and no alternates are set.\nListedFolder carries it; the Repos row shows it, and the checks' tip is that\nsame read, so Merge when checks pass pins to the sha the checks ran on.\n\nLimits::last_commit_bytes bounds every read. Tally.git_file_reads counts them:\n2 per folder in the open-read k test, with k unchanged.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XSQ8M66XGY2SF41C77S4F\nPurlis-Persona: steward\n\n* Repos view #8995: the reader, its tests, the carry test and the changelog fragment\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XSQ8M66XGY2SF41C77S4F\nPurlis-Persona: steward\n\n* Repos view #8995: review fixes\n\n- A listing keeps a folder's answer when only its branch's commit moved: it\n  compares branch, path and gone, never last_commit.\n- The needs pass reads the tip fresh with tip_of again, as #8988 had it, and a\n  row shows its listed commit only where it is that tip: an unreadable commit\n  object no longer costs a folder its checks, and a listing from before the\n  branch moved shows no commit and counts no checks at it.\n- last_commit is never kept in the folder readings, so their format is as\n  plane-format.md records it.\n- A gone folder's commit is not read; the subject's encoding is documented.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XSQ8M66XGY2SF41C77S4F\nPurlis-Persona: steward\n\n* Repos view #8995: the subject as one plain line, one pack store per clone\n\nFrom the #9090 review:\n- The commit subject is chat-written text (D28.14): it is said through\n  finished::held::one_line, so control characters part words, bidi and\n  invisible characters go, and it is cut at a word to 80 characters.\n- A clone's pack store is opened once per pass (glrefresh::Commits), and the\n  k test packs one clone and counts the opening and each packed read.\n- Tests: a gone folder is not read; a pack that is a link is refused; a\n  linked objects folder is refused.\n- The listing's clone is gated by within_workspace; the module doc says\n  what most bounds (not a packed commit's delta bases); Commit drops the\n  Deserialize it no longer needs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XSQ8M66XGY2SF41C77S4F\nPurlis-Persona: steward\n\n* Repos view #8995: a pass's pack store never refreshes\n\nFrom the #9090 delta review:\n- open() sets refresh_never on the gix store, so a miss within a pass never\n  rescans the pack folder or follows an alternates file outside open()'s checks.\n  Tested: a pack, and an alternates file, that appear after the pass's first\n  packed read are not read in it; the next pass reads what it can check.\n- A subject of only bidi or zero-width characters is \"\" and the commit kept.\n- The Commits doc says when the indexes load.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92XSQ8M66XGY2SF41C77S4F\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T20:34:08Z",
+          "tree_id": "86b2d358a0bf3b95021579dfed537062b181efa4",
+          "url": "https://github.com/purlis/purlis/commit/309b7c66bd5fadca3dcd5f36ed0619c6d6b07e9e"
+        },
+        "date": 1796506411847,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7199085000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.701, 0.704, 0.720, 0.722, 0.726 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7094365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.589, 16.686, 16.709, 16.751, 16.868 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1800985,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.365, 101.859, 102.180, 102.332, 103.564 ms"
           }
         ]
       }
