@@ -15,6 +15,10 @@
 //! an object that is not a commit or is larger than asked, a pack folder holding anything but
 //! plain files, a clone that borrows objects from another (`objects/info/alternates`), and a
 //! commit whose committer line does not parse.
+//!
+//! The subject is git's `%s`, the message's first paragraph with its lines joined, read as
+//! UTF-8 with any other byte replaced: a commit's `encoding` header, which `git log` re-encodes
+//! by, is not read, so a subject written in another encoding can show a replacement character.
 
 use std::io::Read as _;
 use std::path::Path;

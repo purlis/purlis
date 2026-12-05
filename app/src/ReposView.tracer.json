@@ -83,11 +83,7 @@
                 },
                 "untouched_since": null,
                 "owner": null,
-                "last_commit": {
-                  "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-                  "subject": "one",
-                  "at": "2026-11-28T18:00:00Z"
-                },
+                "last_commit": null,
                 "request": null,
                 "ahead": null,
                 "behind": null,
@@ -138,11 +134,7 @@
                 },
                 "untouched_since": null,
                 "owner": null,
-                "last_commit": {
-                  "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-                  "subject": "one",
-                  "at": "2026-11-28T18:00:00Z"
-                },
+                "last_commit": null,
                 "request": null,
                 "ahead": null,
                 "behind": null,
@@ -193,11 +185,7 @@
                 },
                 "untouched_since": null,
                 "owner": null,
-                "last_commit": {
-                  "sha": "7021901617006d2b2f7798500682e76c4d8b4524",
-                  "subject": "one",
-                  "at": "2026-11-28T18:00:00Z"
-                },
+                "last_commit": null,
                 "request": null,
                 "ahead": null,
                 "behind": null,
@@ -264,11 +252,7 @@
                 },
                 "untouched_since": null,
                 "owner": null,
-                "last_commit": {
-                  "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-                  "subject": "one",
-                  "at": "2026-11-28T18:00:00Z"
-                },
+                "last_commit": null,
                 "request": null,
                 "ahead": null,
                 "behind": null,
@@ -309,11 +293,7 @@
                 },
                 "untouched_since": null,
                 "owner": null,
-                "last_commit": {
-                  "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-                  "subject": "one",
-                  "at": "2026-11-28T18:00:00Z"
-                },
+                "last_commit": null,
                 "request": null,
                 "ahead": null,
                 "behind": null,
@@ -351,11 +331,7 @@
                 },
                 "untouched_since": null,
                 "owner": null,
-                "last_commit": {
-                  "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-                  "subject": "one",
-                  "at": "2026-11-28T18:00:00Z"
-                },
+                "last_commit": null,
                 "request": null,
                 "ahead": null,
                 "behind": null,
@@ -393,11 +369,7 @@
                 },
                 "untouched_since": null,
                 "owner": null,
-                "last_commit": {
-                  "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-                  "subject": "one",
-                  "at": "2026-11-28T18:00:00Z"
-                },
+                "last_commit": null,
                 "request": null,
                 "ahead": null,
                 "behind": null,
@@ -472,11 +444,7 @@
             },
             "untouched_since": null,
             "owner": null,
-            "last_commit": {
-              "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-              "subject": "one",
-              "at": "2026-11-28T18:00:00Z"
-            },
+            "last_commit": null,
             "request": null,
             "ahead": null,
             "behind": null,
@@ -530,11 +498,7 @@
             },
             "untouched_since": null,
             "owner": null,
-            "last_commit": {
-              "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-              "subject": "one",
-              "at": "2026-11-28T18:00:00Z"
-            },
+            "last_commit": null,
             "request": null,
             "ahead": null,
             "behind": null,
@@ -588,11 +552,7 @@
             },
             "untouched_since": null,
             "owner": null,
-            "last_commit": {
-              "sha": "7021901617006d2b2f7798500682e76c4d8b4524",
-              "subject": "one",
-              "at": "2026-11-28T18:00:00Z"
-            },
+            "last_commit": null,
             "request": null,
             "ahead": null,
             "behind": null,
@@ -640,11 +600,7 @@
             },
             "untouched_since": null,
             "owner": null,
-            "last_commit": {
-              "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-              "subject": "one",
-              "at": "2026-11-28T18:00:00Z"
-            },
+            "last_commit": null,
             "request": null,
             "ahead": null,
             "behind": null,
@@ -688,11 +644,7 @@
             },
             "untouched_since": null,
             "owner": null,
-            "last_commit": {
-              "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-              "subject": "one",
-              "at": "2026-11-28T18:00:00Z"
-            },
+            "last_commit": null,
             "request": null,
             "ahead": null,
             "behind": null,
@@ -733,11 +685,7 @@
             },
             "untouched_since": null,
             "owner": null,
-            "last_commit": {
-              "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-              "subject": "one",
-              "at": "2026-11-28T18:00:00Z"
-            },
+            "last_commit": null,
             "request": null,
             "ahead": null,
             "behind": null,
@@ -778,11 +726,7 @@
             },
             "untouched_since": null,
             "owner": null,
-            "last_commit": {
-              "sha": "750b19515b9d774607882f1357b4c677a6d1cf36",
-              "subject": "one",
-              "at": "2026-11-28T18:00:00Z"
-            },
+            "last_commit": null,
             "request": null,
             "ahead": null,
             "behind": null,

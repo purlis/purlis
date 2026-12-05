@@ -2001,9 +2001,11 @@ pub struct ListedFolder {
     pub gone: bool,
     /// The commit its branch is at in the repo's clone, with its subject and its committer's
     /// time, read from the clone's files as the run listed it (#8995,
-    /// [`crate::glrefresh::last_commit_of`]); `None` on no branch, or where it is not read for
-    /// certain.
-    #[serde(default)]
+    /// [`crate::glrefresh::last_commit_of`]); `None` on no branch, for a folder gone, or where it
+    /// is not read for certain. Never kept in the folder readings (`sweep::kept`): a commit
+    /// kept from the last launch may be one the branch has left, so a kept listing has none
+    /// until the open sweep lists it again.
+    #[serde(skip)]
     pub last_commit: Option<crate::reposmodel::Commit>,
 }
 

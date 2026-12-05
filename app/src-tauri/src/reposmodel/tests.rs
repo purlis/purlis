@@ -26,9 +26,6 @@ fn git(dir: &Path, args: &[&str]) {
             .arg(dir)
             .args(["-c", "user.email=t@e.invalid", "-c", "user.name=t"])
             .args(["-c", "commit.gpgsign=false"])
-            // A fixed time, so a commit's id, which a row shows (#8995), is the same each run.
-            .env("GIT_AUTHOR_DATE", "2026-11-28T18:00:00Z")
-            .env("GIT_COMMITTER_DATE", "2026-11-28T18:00:00Z")
             .args(args),
     )
     .unwrap();
@@ -1032,12 +1029,7 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
         branch: Some(piece.to_owned()),
         path: path.to_path_buf(),
         gone: false,
-        // As the sweep's listing reads it, from the clone's files (#8995).
-        last_commit: purlis_core::glrefresh::last_commit_of(
-            &project.root.join("workspaces/alpha/api"),
-            piece,
-            purlis_core::sweep::Limits::default().last_commit_bytes,
-        ),
+        last_commit: None,
     };
     let folders = [listed("red", &red), listed("fine", &fine)];
 
@@ -1117,76 +1109,75 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     let late = super::needs_read(&project.root, &folders, written + 3 * 60 * 60);
     assert_eq!(late[&folders[0].folder].ci, None);
 
-    // That the tip is the clone's, not the one a folder's own `.git` points at, is the
-    // listing's to hold now (#8995): `a_listed_folder_carries_its_branchs_last_commit`.
+    // The tip is the clone's: a folder whose own `.git` names another git directory, with
+    // the branch at another commit there, does not move it.
+    let clone_tip = tip_of(&fine);
+    let fake = project.root.join("fake-gitdir");
+    std::fs::create_dir_all(fake.join("refs/heads")).unwrap();
+    std::fs::write(fake.join("HEAD"), "ref: refs/heads/fine\n").unwrap();
+    std::fs::write(fake.join("commondir"), ".\n").unwrap();
+    std::fs::write(fake.join("refs/heads/fine"), format!("{TIP}\n")).unwrap();
+    std::fs::write(fine.join(".git"), format!("gitdir: {}\n", fake.display())).unwrap();
+    let pointed = super::needs_read(&project.root, &folders, written + 60);
+    assert_eq!(
+        pointed[&folders[1].folder].tip.as_deref(),
+        Some(clone_tip.as_str()),
+        "the clone's tip, not the one the folder's .git points at"
+    );
 }
 
-/// **A row shows the last commit its listing read, and its checks count only at that commit**
-/// (#8995): the row's `last_commit` is the one the sweep's listing carries, and the tip the
-/// recorded CI is judged against is that same read, never a second one of the clone. A folder
-/// whose recorded CI names that commit waits on the person's Merge, which the window then offers
-/// pinned to the commit the row shows (Merge when checks pass, `actions.ts`).
+/// **A row shows the last commit its listing read only where its checks are judged at it**
+/// (#8995): the row's `last_commit` is the one the sweep's listing carries, shown where it is
+/// the tip the needs pass read from the clone just now, the commit the recorded CI is judged
+/// at. A folder whose recorded CI names that commit waits on the person's Merge, and the window
+/// offers Merge when checks pass pinned to the commit the row shows (`actions.ts`). A listing
+/// whose commit the branch has since left shows none, and the CI recorded at it counts for
+/// nothing.
 #[test]
-fn a_row_shows_the_last_commit_its_listing_read_and_its_checks_count_only_at_it() {
+fn a_row_shows_its_listed_commit_only_where_its_checks_are_judged_at_it() {
     use purlis_core::reposmodel::{Checks, Commit, FolderNeedsYou, OpenRequest};
     use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
     use purlis_core::sweep::{Folder, Kept, ListedFolder};
-    let project = a_project_of(&[("api", &["lane", "none"])]);
+    let project = a_project_of(&[("api", &["lane", "moved"])]);
     let written = 1_764_000_000_u64;
-    // The commit the listing read: another than the clone's branch is at now, so a reader that
-    // read the clone a second time would judge the checks at a commit the row does not show.
-    const SHOWN: &str = "2222222222222222222222222222222222222222";
+    let clone = project.root.join("workspaces/alpha/api");
+    let most = purlis_core::sweep::Limits::default().last_commit_bytes;
+    let commit = purlis_core::glrefresh::last_commit_of(&clone, "lane", most)
+        .expect("the listing reads lane's commit");
+    // A commit `moved`'s branch has since left: the listing that read it is older than the
+    // branch, and CI was recorded at it.
+    const LEFT: &str = "2222222222222222222222222222222222222222";
+    let left = Commit {
+        sha: LEFT.to_owned(),
+        ..commit.clone()
+    };
     let cache = purlis_core::cistate::cache(&project.root);
     std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
-    let entry = |branch: &str| serde_json::json!({"branch": branch, "ts": written as f64, "change": 8005, "ci": "success", "sigil": "#", "sha": SHOWN});
+    let entry = |branch: &str, sha: &str| serde_json::json!({"branch": branch, "ts": written as f64, "change": 8005, "ci": "success", "sigil": "#", "sha": sha});
     std::fs::write(
         &cache,
         serde_json::json!({
-            project.folder("api", "lane").display().to_string(): entry("lane"),
-            project.folder("api", "none").display().to_string(): entry("none"),
+            project.folder("api", "lane").display().to_string(): entry("lane", &commit.sha),
+            project.folder("api", "moved").display().to_string(): entry("moved", LEFT),
         })
         .to_string(),
     )
     .unwrap();
     let at = jiff::Timestamp::from_second(written as i64).unwrap();
-    let commit = Commit {
-        sha: SHOWN.to_owned(),
-        subject: "Retry once".to_owned(),
-        at,
-    };
     let folder = |piece: &str| Folder {
         ws: "alpha".to_owned(),
         repo: "api".to_owned(),
         piece: piece.to_owned(),
     };
-    let listed = |piece: &str, last_commit: Option<Commit>| ListedFolder {
+    let listed = |piece: &str, last_commit: Commit| ListedFolder {
         folder: folder(piece),
         branch: Some(piece.to_owned()),
         path: project.folder("api", piece),
         gone: false,
-        last_commit,
+        last_commit: Some(last_commit),
     };
-    let folders = vec![listed("lane", Some(commit.clone())), listed("none", None)];
-
-    let read = super::needs_read(&project.root, &folders, written + 60);
-
-    assert_eq!(
-        read[&folder("lane")].tip.as_deref(),
-        Some(SHOWN),
-        "the tip is the commit the listing read"
-    );
-    assert_eq!(
-        read[&folder("none")].tip,
-        None,
-        "a folder whose last commit was not read has no tip to judge its checks at"
-    );
-
-    let unfinished = Answer {
-        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
-        at,
-        stale: false,
-    };
-    let mut needs = read;
+    let folders = vec![listed("lane", commit.clone()), listed("moved", left)];
+    let mut needs = super::needs_read(&project.root, &folders, written + 60);
     for one in needs.values_mut() {
         one.request = Some(OpenRequest {
             number: 8005,
@@ -1195,6 +1186,11 @@ fn a_row_shows_the_last_commit_its_listing_read_and_its_checks_count_only_at_it(
             head: None,
         });
     }
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+        stale: false,
+    };
     let seen = Seen {
         workspaces: vec!["alpha".to_owned()],
         listings: [(
@@ -1208,7 +1204,7 @@ fn a_row_shows_the_last_commit_its_listing_read_and_its_checks_count_only_at_it(
         .into(),
         answers: [
             (folder("lane"), unfinished.clone()),
-            (folder("none"), unfinished),
+            (folder("moved"), unfinished),
         ]
         .into(),
         needs,
@@ -1228,11 +1224,14 @@ fn a_row_shows_the_last_commit_its_listing_read_and_its_checks_count_only_at_it(
         FolderState::NeedsYou(vec![FolderNeedsYou::MergeWaiting { request: 8005 }]),
         "its recorded checks name the commit it shows"
     );
-    assert_eq!(rows[1].last_commit, None);
+    assert_eq!(
+        rows[1].last_commit, None,
+        "a commit the branch has left is not shown"
+    );
     assert_eq!(
         rows[1].state,
         FolderState::Unfinished,
-        "no commit shown, so no checks counted"
+        "nor do the checks recorded at it count"
     );
 }
 

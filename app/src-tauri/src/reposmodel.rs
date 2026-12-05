@@ -276,8 +276,12 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         },
         untouched_since: None,
         owner: None,
-        // As the sweep's listing read it from the clone's files (#8995).
-        last_commit: listed.last_commit.clone(),
+        // As the sweep's listing read it from the clone's files (#8995), shown only where it is
+        // the tip the needs pass judged its checks at, so the commit a row shows, and Merge
+        // when checks pass is pinned to, is the one its checks are about.
+        last_commit: listed.last_commit.clone().filter(|commit| {
+            seen.needs.get(folder).and_then(|read| read.tip.as_deref()) == Some(commit.sha.as_str())
+        }),
         request: None,
         ahead: None,
         behind: None,
@@ -351,11 +355,12 @@ fn needs_of(
 /// The forge cache's entries are aged against `now`, in seconds on the sweeper's clock, never
 /// the real one (R-606), and served as Changes serves them: two hours at most.
 ///
-/// **The tip** is the folder's last commit as the sweep's listing read it (#8995,
-/// [`ListedFolder::last_commit`]): the commit its branch is at in the repo's clone, read from
-/// git's own files ([`purlis_core::glrefresh::last_commit_of`]), never through the folder's own
-/// `.git`. It is the commit the row shows, and the recorded CI stands for an open request's
-/// checks only where it is about that commit (#8855). None where the listing read none.
+/// **The tip** is the commit the folder's listed branch is at in the repo's clone, the one its
+/// listing came from, read from git's own files ([`purlis_core::glrefresh::tip_of`]), never
+/// through the folder's own `.git`, and read again at each pass, so a listing kept from earlier
+/// never stands for it: the recorded CI stands for an open request's checks only where it is
+/// about that commit (#8855), and a row shows its listed commit only where it is this one
+/// (#8995, [`row`]).
 ///
 /// **The layers** are what the plane wires into a checkout (`guest::layers`): each generated
 /// document, and each mirrored root as one, never a fact per file, named without reading any
@@ -372,6 +377,9 @@ pub(crate) fn needs_read(
     let cache = cistate::read_at(plane, now).ok();
     let layers = purlis_core::guest::layers(plane);
     let plane_layers: Vec<String> = layers.keys().cloned().collect();
+    // Each repo's clone, found once: the folder git listed came from it, and its branches are
+    // the clone's. Files alone, as the rest of this reading.
+    let mut clones: BTreeMap<(String, String), Option<std::path::PathBuf>> = BTreeMap::new();
     folders
         .iter()
         .filter(|listed| !listed.gone)
@@ -405,9 +413,20 @@ pub(crate) fn needs_read(
                 ci,
                 plane_layers: plane_layers.clone(),
                 folder_layers,
-                // The commit the row shows, as the listing read it: one read, so the checks are
-                // judged at the sha the row and its Merge when checks pass are pinned to.
-                tip: listed.last_commit.as_ref().map(|commit| commit.sha.clone()),
+                // From the clone's files alone, as the layers are: the reader starts no process.
+                tip: listed.branch.as_deref().and_then(|branch| {
+                    let clone = clones
+                        .entry((listed.folder.ws.clone(), listed.folder.repo.clone()))
+                        .or_insert_with(|| {
+                            purlis_core::worktree::clone_folder(
+                                plane,
+                                &listed.folder.ws,
+                                &listed.folder.repo,
+                            )
+                            .ok()
+                        });
+                    purlis_core::glrefresh::tip_of(clone.as_deref()?, branch)
+                }),
             };
             (listed.folder.clone(), read)
         })

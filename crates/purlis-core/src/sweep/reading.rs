@@ -459,15 +459,18 @@ fn read_workspace(
                     branch: piece.branch.clone(),
                     path: piece.path.clone(),
                     gone: piece.prunable.is_some(),
-                    last_commit: clone.as_deref().zip(piece.branch.as_deref()).and_then(
-                        |(clone, branch)| {
+                    // A folder gone has no row to show it on.
+                    last_commit: (piece.prunable.is_none())
+                        .then_some(clone.as_deref())
+                        .flatten()
+                        .zip(piece.branch.as_deref())
+                        .and_then(|(clone, branch)| {
                             crate::glrefresh::last_commit_of(
                                 clone,
                                 branch,
                                 asked.limits.last_commit_bytes,
                             )
-                        },
-                    ),
+                        }),
                 })
             })
             .collect(),
