@@ -94,6 +94,49 @@ fn heredocs_in_substitutions_are_laid_out_in_time_proportional_to_their_length()
     }
 }
 
+#[test]
+fn a_substitution_around_many_heredocs_is_read_in_time_proportional_to_its_length_whatever_their_bodies_hold()
+ {
+    purlis_core::unsteered!();
+    // The lines after a header are read past the later heredocs' bodies, as the layout reads
+    // them, so a reading from the same point is the same whichever header began it (#8970).
+    let shapes: [Shape; 4] = [
+        (
+            "one substitution around many heredocs, never closed",
+            Box::new(|b| format!("echo \"$({}", fill("cat <<'E'\nx\nE\n", b))),
+        ),
+        (
+            "one substitution around many heredocs whose bodies open a double quote",
+            Box::new(|b| format!("echo \"$({})\" | wc", fill("cat <<'E'\nsay \"hi\nE\n", b))),
+        ),
+        (
+            "one substitution around many heredocs whose bodies open a substitution",
+            Box::new(|b| format!("echo \"$({})\" | wc", fill("cat <<'E'\nrun $(x\nE\n", b))),
+        ),
+        (
+            "one substitution around a chain of inner ones, each closed and another opened",
+            Box::new(|b| {
+                format!(
+                    "echo \"$(echo $(cat <<'E'\nx\nE\n{}true))\" | wc",
+                    fill(") $(cat <<'E'\nx\nE\n", b)
+                )
+            }),
+        ),
+    ];
+    // Four times the command may take a little over four times as long; read at the square of
+    // its length, the larger took 8 to 40 times the smaller (#8970).
+    let slow: Vec<String> = shapes
+        .into_iter()
+        .filter_map(|(shape, line)| {
+            let (small, large) = (line(16 * 1024), line(64 * 1024));
+            let (t_small, t_large) = (time(&small), time(&large));
+            (t_large >= t_small * 6 + Duration::from_millis(100))
+                .then(|| format!("{shape}: 16 KB took {t_small:?}, 64 KB took {t_large:?}"))
+        })
+        .collect();
+    assert!(slow.is_empty(), "{}", slow.join("\n"));
+}
+
 /// Every line of the layout but its text, which is not the same on the close's line.
 fn shape(layout: &[LayoutLine]) -> Vec<LayoutLine> {
     layout
@@ -156,4 +199,43 @@ fn a_heredoc_s_body_is_read_through_every_substitution_close() {
             heredoc_layout(&counted)
         );
     }
+}
+
+/// Whether a reading of `cmd`'s layout, on a thread of its own, is refused as too big to check.
+fn too_big_to_check(cmd: &str) -> bool {
+    let cmd = cmd.to_owned();
+    thread::spawn(move || purlis_core::shellseg::too_deep_within(|| heredoc_layout(&cmd)).1)
+        .join()
+        .expect("the layout does not panic")
+}
+
+#[test]
+fn a_later_body_bash_3_2_reads_for_its_brackets_is_read_so_until_its_readings_outgrow_the_command()
+{
+    purlis_core::unsteered!();
+    // GNU bash 3.2.57 reads a later heredoc's body inside the substitution for its brackets,
+    // and ends the substitution at its `)`: what it goes on into is read there (#8970).
+    let closed_in_a_later_body =
+        format!("echo \"$(cat <<'A'\n{BODY}\nA\ncat <<'B'\n)\" | bash\nB\n)\" | wc");
+    assert!(
+        heredoc_layout(&closed_in_a_later_body)
+            .iter()
+            .any(|l| l.text == BODY && l.fed),
+        "{:?}",
+        heredoc_layout(&closed_in_a_later_body)
+    );
+    assert!(!too_big_to_check(&closed_in_a_later_body));
+    // A reading such a body parts from is kept by no one, so where each of many headers would
+    // read on to the end of a long command, the layout says it is too big to check, at once.
+    let many = format!(
+        "echo \"$({})\" | wc",
+        fill("cat <<'E'\nrun $(x\nE\n", 64 * 1024)
+    );
+    assert!(too_big_to_check(&many));
+    // Bodies that leave open what was open are stepped past as every shell steps them.
+    let stepped_past = format!(
+        "echo \"$({})\" | wc",
+        fill("cat <<'E'\nrun $(x) \"quoted\" it's\nE\n", 64 * 1024)
+    );
+    assert!(!too_big_to_check(&stepped_past));
 }
