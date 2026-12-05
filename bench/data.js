@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796490879941,
+  "lastUpdate": 1796491218144,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70056,6 +70056,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3484875,
             "unit": "ms",
             "extra": "median of 5 runs: 100.531, 100.906, 101.348, 101.667, 102.146 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f9fadbf09b6fa9ada3673463aadac7b118e12a00",
+          "message": "Held GraphQL merge: test the number read, read it once, and word an outage honestly (#8685) (#9079)\n\nThe number read of a held GraphQL merge is now tested (a pull request's\nanswer, a null node, an empty node, and pull_of naming 7). merge_target\nreads the number once, not once per recorded repo on the host. A forge\nthat did not answer is now told apart from a document purlis could not\nread: ObjectRepo::pull_of returns Unanswered, and the chat is told the\nforge did not answer and to send the request again.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92HGDTSVGMQX7T5A3FT3N15\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T16:26:19Z",
+          "tree_id": "9d347389a93da489ed7f6f5fdb1d9797a354401e",
+          "url": "https://github.com/purlis/purlis/commit/f9fadbf09b6fa9ada3673463aadac7b118e12a00"
+        },
+        "date": 1796491206421,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.460629,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.433, 0.455, 0.461, 0.461, 0.465 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3344865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.116, 16.221, 16.334, 16.373, 16.414 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.05796799999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.001, 102.017, 102.058, 102.473, 102.650 ms"
           }
         ]
       }
