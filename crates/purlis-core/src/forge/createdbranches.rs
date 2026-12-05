@@ -16,12 +16,12 @@
 //!
 //! **A chat may move a branch only from the tip it last put there.** For one `(host, repo id,
 //! branch)` **the last line decides** ([`tip_of`]): a push line makes its project and chat the
-//! owner and its `tip` the branch's tip; a `gone` line makes nobody. The route reads this at every
-//! update it checks, not once at a run's start, and lets an update through only when its old id
-//! *is* that tip. So a branch deleted and made again (by a colleague, or by another chat through
-//! the route, whose push line becomes the last), or pushed to by anyone else, has another tip and
-//! the update is refused, whether or not a `gone` line was written and whether or not the chat's
-//! run read an advertisement.
+//! owner and its `tip` the branch's tip; a `gone` line of that chat makes nobody. The route reads
+//! this at every update it checks, not once at a run's start, and lets an update through only when
+//! its old id *is* that tip. So a branch deleted and made again (by a colleague, or by another chat
+//! through the route, whose push line becomes the last), or pushed to by anyone else, has another
+//! tip and the update is refused, whether or not a `gone` line was written and whether or not the
+//! chat's run read an advertisement.
 //!
 //! **A record is never inherited**: a chat with another id (a resumed chat gets one) owns none of
 //! them, and neither does a chat of another project with the same id; the route refuses every
@@ -41,7 +41,10 @@
 //!
 //! **A `gone` line is an earlier end of the record**, not the guard: the route reads the forge's
 //! advertisement of the repo before a push, and a recorded branch it does not list gets a `gone`
-//! line ([`forget`]). A branch made again, by this chat or another through the route, is a new
+//! line ([`forget`]), **naming the chat whose route read it**, and it ends that chat's record
+//! only: a merge can delete a chat's head branch and another chat make the name again through the
+//! route before the first chat's route notes what it read, and that `gone` ends nothing of the
+//! other chat's (#7848). A branch made again, by this chat or another through the route, is a new
 //! push line.
 //!
 //! **Fail closed.** A line with no project id or no repo id (written before they were keys) is
@@ -98,7 +101,9 @@ struct Line {
     branch: String,
     #[serde(default)]
     tip: String,
-    /// The branch was seen gone from the forge: nobody owns it from here.
+    /// The branch was seen gone from the forge by the route of the chat the line names: that
+    /// chat's record of it ends ([`standing`]). With no chat (a line written before #7848), the
+    /// record that stands ends, whoever's it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     gone: bool,
     /// How the line came to be written; absent before the key.
@@ -205,14 +210,26 @@ pub fn record_via(
     append(config_root, &lines)
 }
 
-/// Ends the record of each of `gone`: the forge's advertisement no longer lists it.
-pub fn forget(config_root: &Path, gone: &[CreatedBranch]) -> io::Result<()> {
+/// Ends `chat`'s record of each of `gone`, in the project `project_id`: the forge's advertisement,
+/// as that chat's route read it, no longer lists it. **The line names its chat, so it ends that
+/// chat's record only** (#7848): where another chat has since made the name again through the
+/// route (a merge deleted the branch, and that chat's push line is now the last), it ends nothing.
+/// With no project or chat named it writes nothing: a line with no chat ends whoever's record.
+pub fn forget(
+    config_root: &Path,
+    project_id: &str,
+    chat: &str,
+    gone: &[CreatedBranch],
+) -> io::Result<()> {
+    if project_id.is_empty() || chat.is_empty() {
+        return Ok(());
+    }
     let lines: Vec<Line> = gone
         .iter()
         .filter(|c| c.repo_id.is_some())
         .map(|c| Line {
-            project_id: None,
-            chat: String::new(),
+            project_id: Some(project_id.to_owned()),
+            chat: chat.to_owned(),
             host: c.host.clone(),
             repo: c.repo.clone(),
             repo_id: c.repo_id,
@@ -243,25 +260,63 @@ fn decided(
     let Ok(text) = std::fs::read_to_string(file_in(config_root)) else {
         return Vec::new();
     };
-    let mut decided: Vec<(String, Option<String>)> = Vec::new();
+    standing(&text, host, repo_id, None)
+        .into_iter()
+        .map(|(branch, line)| {
+            let tip = line
+                .filter(|l| {
+                    l.project_id.as_deref() == Some(project_id)
+                        && l.chat == chat
+                        && is_commit_id(&l.tip)
+                })
+                .map(|l| l.tip.to_ascii_lowercase());
+            (branch, tip)
+        })
+        .collect()
+}
+
+/// **The push line that stands** for each branch of the repo `repo_id` on `host` (only `branch`
+/// where one is named), in the order first seen: the last push line, unless a `gone` line ended
+/// it since. **A `gone` line ends only the record of the chat it names** (#7848): the standing
+/// line's project and chat must be the `gone` line's, so a chat whose route read the forge while
+/// a merge had deleted the name never ends the record of a chat that made it again since. A
+/// `gone` line with no chat (written before the key) ends whichever line stands.
+fn standing(
+    text: &str,
+    host: &str,
+    repo_id: u64,
+    branch: Option<&str>,
+) -> Vec<(String, Option<Line>)> {
+    let mut standing: Vec<(String, Option<Line>)> = Vec::new();
     for line in text.lines() {
         let Ok(line) = serde_json::from_str::<Line>(line) else {
             continue;
         };
-        if line.host != host || line.repo_id != Some(repo_id) {
+        if line.host != host
+            || line.repo_id != Some(repo_id)
+            || branch.is_some_and(|b| b != line.branch)
+        {
             continue;
         }
-        let mine = !line.gone
-            && line.project_id.as_deref() == Some(project_id)
-            && line.chat == chat
-            && is_commit_id(&line.tip);
-        let tip = mine.then(|| line.tip.to_ascii_lowercase());
-        match decided.iter_mut().find(|(b, _)| *b == line.branch) {
-            Some(entry) => entry.1 = tip,
-            None => decided.push((line.branch, tip)),
+        let at = match standing.iter().position(|(b, _)| *b == line.branch) {
+            Some(at) => at,
+            None => {
+                standing.push((line.branch.clone(), None));
+                standing.len() - 1
+            }
+        };
+        let entry = &mut standing[at].1;
+        if !line.gone {
+            *entry = Some(line);
+        } else if line.chat.is_empty()
+            || entry
+                .as_ref()
+                .is_some_and(|s| s.project_id == line.project_id && s.chat == line.chat)
+        {
+            *entry = None;
         }
     }
-    decided
+    standing
 }
 
 /// Who the last line for `branch` of the repo `repo_id` on `host` makes its owner, and the tip it
@@ -306,16 +361,10 @@ pub fn owner_read(
 /// [`owner_of`], with the line's [`Via`].
 pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) -> Option<Owner> {
     let text = std::fs::read_to_string(file_in(config_root)).ok()?;
-    let mut last: Option<Line> = None;
-    for line in text.lines() {
-        let Ok(line) = serde_json::from_str::<Line>(line) else {
-            continue;
-        };
-        if line.host == host && line.repo_id == Some(repo_id) && line.branch == branch {
-            last = Some(line);
-        }
-    }
-    let line = last.filter(|l| !l.gone && is_commit_id(&l.tip))?;
+    let line = standing(&text, host, repo_id, Some(branch))
+        .pop()
+        .and_then(|(_, line)| line)
+        .filter(|l| is_commit_id(&l.tip))?;
     let project = line.project_id.filter(|p| !p.is_empty())?;
     (!line.chat.is_empty()).then(|| Owner {
         project,
@@ -665,7 +714,7 @@ mod tests {
     fn a_branch_seen_gone_is_nobodys_until_made_again() {
         let dir = tempfile::tempdir().unwrap();
         record(dir.path(), PROJECT, "chat-a", &[made("work"), made("keep")]).unwrap();
-        forget(dir.path(), &[made("work")]).unwrap();
+        forget(dir.path(), PROJECT, "chat-a", &[made("work")]).unwrap();
         assert_eq!(own(dir.path(), PROJECT, "chat-a"), ["keep"]);
         record(dir.path(), PROJECT, "chat-a", &[made("work")]).unwrap();
         assert_eq!(own(dir.path(), PROJECT, "chat-a"), ["work", "keep"]);
@@ -790,7 +839,10 @@ mod tests {
             owner_of(dir.path(), "github.com", REPO_ID, "work"),
             Some((PROJECT.to_owned(), "asker".to_owned(), "b".repeat(40)))
         );
-        forget(dir.path(), &[made("work")]).unwrap();
+        // The task's route saw it gone: the asker's record stands; the asker's ends it.
+        forget(dir.path(), PROJECT, "task", &[made("work")]).unwrap();
+        assert!(owner_of(dir.path(), "github.com", REPO_ID, "work").is_some());
+        forget(dir.path(), PROJECT, "asker", &[made("work")]).unwrap();
         assert!(owner_of(dir.path(), "github.com", REPO_ID, "work").is_none());
     }
 

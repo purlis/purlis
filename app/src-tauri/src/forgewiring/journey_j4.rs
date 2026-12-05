@@ -145,8 +145,8 @@ impl Recorded for OneRepo {
     fn record_created(&self, project: &Path, chat: &str, created: &[CreatedBranch]) {
         self.record.record_created(project, chat, created);
     }
-    fn forget_created(&self, gone: &[CreatedBranch]) {
-        self.record.forget_created(gone);
+    fn forget_created(&self, project: &Path, chat: &str, gone: &[CreatedBranch]) {
+        self.record.forget_created(project, chat, gone);
     }
     fn branch_owner(&self, host: &str, repo_id: u64, branch: &str) -> Option<String> {
         self.record.branch_owner(host, repo_id, branch)
