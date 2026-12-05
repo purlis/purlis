@@ -27,6 +27,7 @@ use crate::planes::{Holding, PlaneId, Planes, Showing};
 use crate::reposmodel::tests as model;
 use crate::windows::{MAIN, REPOS_GLANCE, REPOS_MODEL_CHANGED};
 
+mod removing;
 mod tracer;
 
 /// Each event sent, by plane, in the order sent.

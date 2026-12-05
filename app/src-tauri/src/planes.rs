@@ -507,6 +507,9 @@ pub struct Held {
     repos_events: Mutex<Option<Arc<crate::reposevents::Emitter>>>,
     /// Its telling of the folders a cut or a claim moved (D28.15), while it has a sweeper.
     folders_told: Mutex<Option<purlis_core::foldermoved::Telling>>,
+    /// Its telling of the open removal marks a mark's start or end moved (#8803), while it
+    /// has a sweeper.
+    marks_told: Mutex<Option<purlis_core::marksmoved::Telling>>,
     /// Its Repos view's count of events, the registry's for this project (R-304).
     repos_generation: Arc<std::sync::atomic::AtomicU64>,
     /// How many folders a cut or a claim had its sweeper read again: for a test to see the
@@ -3010,6 +3013,13 @@ impl Held {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
+        // Nor are its marks heard.
+        drop(
+            self.marks_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         // Its Repos view's events stop: nothing assembles the model past here. Its thread is
         // joined by whoever lets go of the emitter last.
         let events = self
@@ -4795,6 +4805,26 @@ impl Planes {
                         }
                     }),
                 ));
+            // A mark's start or end reaches the Repos view's model (#8803): its line hands the
+            // workspace to the sweeper, which reads its marks in order and tells the model.
+            let told = Arc::downgrade(&held);
+            let teller = held
+                .sweeper
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|sweeper| {
+                    sweeper.marks_teller(Arc::new(move || {
+                        if let Some(held) = told.upgrade() {
+                            held.repos_model_moved();
+                        }
+                    }))
+                });
+            *held
+                .marks_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = teller
+                .map(|teller| purlis_core::marksmoved::tell_when_marks_move(held.root(), teller));
         }
         // The picker's first answer, read ahead on a thread of its own (h19): a `Weak`, so a
         // plane closed meanwhile is not kept alive for it.
@@ -7122,6 +7152,7 @@ impl Planes {
             app_clock: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
+            marks_told: Mutex::new(None),
             repos_generation,
             #[cfg(test)]
             read_again: std::sync::atomic::AtomicUsize::new(0),

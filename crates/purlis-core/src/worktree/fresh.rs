@@ -329,7 +329,7 @@ pub fn followed(clone: &Path, branch: &str) -> Result<Option<String>, Refusal> {
 
 /// The worktree of the clone that has `branch` checked out, if one does.
 pub fn checked_out_in(clone: &Path, branch: &str) -> Result<Option<std::path::PathBuf>, Refusal> {
-    let listed = git::run(clone, &["worktree", "list", "--porcelain"], git::READ)?;
+    let listed = super::walk::run(clone, &["worktree", "list", "--porcelain"], git::READ)?;
     if !listed.ok() {
         return Err(Refusal::Unreadable {
             what: clone.display().to_string(),

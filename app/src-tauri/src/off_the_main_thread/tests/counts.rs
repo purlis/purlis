@@ -118,6 +118,27 @@ fn counted<T>(asked: impl Future<Output = Result<T, String>>) -> Tally {
     counting::counted(|| tauri::async_runtime::block_on(asked)).1
 }
 
+/// `pool_setup_standing` as [`MEASURED`] asks it: pool `builds`, of a config home of the
+/// test's own, which keeps no pool (#8972). The command's own home is this machine's, outside
+/// the test fence, and a fenced build's door caught the fence's panic on each ask.
+async fn pool_setup_standing_asked() -> Result<crate::poolsetuptab::PoolSetupStanding, String> {
+    #[cfg(unix)]
+    {
+        let home = tempfile::tempdir().expect("a config home");
+        let config = home.path().to_path_buf();
+        crate::answer(
+            "pool_setup_standing",
+            "reading where a pool's link stands",
+            move || crate::poolsetuptab::standing_under(&config, "builds"),
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        crate::poolsetuptab::pool_setup_standing("builds".to_owned()).await
+    }
+}
+
 /// One read, asked of the project `plane` the app `app` holds, and what it cost.
 type Ask = fn(&tauri::AppHandle<MockRuntime>, &PlaneId) -> Tally;
 
@@ -211,9 +232,7 @@ const MEASURED: &[(&str, Ask)] = &[
     // Read from the links the window keeps and the pools' file: no pool here, so refused, and
     // nothing started either way.
     ("pool_setup_standing", |_, _| {
-        counted(crate::poolsetuptab::pool_setup_standing(
-            "builds".to_owned(),
-        ))
+        counted(pool_setup_standing_asked())
     }),
     ("tasks_sharing_a_folder", |app, plane| {
         counted(crate::taskchanges::tasks_sharing_a_folder(
@@ -799,4 +818,18 @@ fn the_repos_reads_start_no_process() {
     assert_eq!(answer_class("repos_model"), Class::Model);
     assert_eq!(answer_class("folder_why_kept"), Class::Model);
     drop(project.dir);
+}
+
+/// **The count of `pool_setup_standing` is of its answer, not of a fence's panic** (#8972): the
+/// ask reads a config home inside the test fence and is refused in words, for the pool it does
+/// not keep, so the app's lib run prints no `fence.rs` panic beside whichever test fails.
+#[test]
+#[cfg(unix)]
+fn pool_setup_standing_is_counted_without_reaching_past_the_fence() {
+    let answered = tauri::async_runtime::block_on(pool_setup_standing_asked());
+    let refused = answered.expect_err("a config home of the test's own keeps no pool");
+    assert!(
+        refused.contains("no pool named 'builds'"),
+        "the ask is refused for the pool it does not keep, not by the fence: {refused}"
+    );
 }

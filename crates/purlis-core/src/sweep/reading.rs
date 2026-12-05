@@ -502,7 +502,8 @@ fn read_workspace(
     }
     // Links are read across the whole workspace: a folder of another repo may link in too.
     // `unread` starts with every repo git would not list and every folder with no real path.
-    let (mut unread, paths) = finished::linkable(plane, ws, &listed);
+    let going = |one: &finished::Folder| going_away(plane, asked.records, ws, one);
+    let (mut unread, paths) = finished::linkable(plane, ws, &listed, &going);
     let path_of = |folder: &Folder| {
         let at = plain(folder);
         paths
@@ -599,7 +600,7 @@ fn read_workspace(
     }
     // Where a folder could not be read, it may link into any other, so none that is still
     // there goes; one already gone has nothing to link into.
-    let links = finished::linked(there, &mut unread).unwrap_or_else(|unread| {
+    let links = finished::linked(there, &mut unread, &going).unwrap_or_else(|unread| {
         let why = PruneKept::NotFinished(NotFinished::Unread(finished::unread_links(&unread)));
         let (gone, stay): (Vec<Candidate>, Vec<Candidate>) =
             candidates.drain(..).partition(|one| one.gone);
@@ -962,3 +963,59 @@ fn would_go(
 
 #[cfg(test)]
 mod tests;
+
+/// **Whether a folder of `ws` that could not be read is going away** (#8967), not unread: a
+/// removal of the same clone takes it while this one reads. Another's open mark of it is past
+/// the line after which its folder may be gone (`git_removing`, or the trash's `moved`,
+/// `in_place` and `deleting` lines), and that removal is live and still owns the place: its
+/// lock is held by another (liveness is the lock alone, R-108), and it has no `removed` step,
+/// after which the place is free to be cut again (`intent::marks_its_folder`). A crashed
+/// removal's mark, one past `removed` or one set aside counts for nothing: a folder re-cut at
+/// its place may link in. Or git, asked again, no longer lists the folder, or lists it as gone.
+/// A folder held by no such mark, still listed as there, stays unread (fail closed), and so
+/// does one whose marks, lock or listing cannot be read. Asked only of a folder whose read
+/// failed.
+pub(super) fn going_away(
+    plane: &Path,
+    records: &dyn super::Records,
+    ws: &str,
+    folder: &finished::Folder,
+) -> bool {
+    // `deleted` is not among the lines: it is written only after `removed`.
+    let past_its_line_and_still_its_place = |steps: Vec<super::Step>| {
+        let kinds = || steps.iter().map(super::Step::kind);
+        kinds().all(|kind| kind != super::StepKind::Removed)
+            && kinds().any(|kind| {
+                matches!(
+                    kind,
+                    super::StepKind::GitRemoving
+                        | super::StepKind::Moved
+                        | super::StepKind::InPlace
+                        | super::StepKind::Deleting
+                )
+            })
+    };
+    // Held by another: a free lock is a removal that stopped, and the brief hold taken here to
+    // see so is let go of at once.
+    let live = |mark: &super::Mark| matches!(records.lock_mark(mark), Ok(None));
+    let taken = records.open_marks(ws).is_ok_and(|marks| {
+        marks
+            .iter()
+            .filter(|mark| mark.folder.repo == folder.repo && mark.folder.piece == folder.piece)
+            .any(|mark| {
+                records
+                    .steps_of(mark.id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(past_its_line_and_still_its_place)
+                    && live(mark)
+            })
+    });
+    taken
+        || worktree::list(plane, ws, &folder.repo).is_ok_and(|pieces| {
+            pieces
+                .iter()
+                .find(|p| p.piece == folder.piece)
+                .is_none_or(|p| p.prunable.is_some())
+        })
+}
