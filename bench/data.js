@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796465583518,
+  "lastUpdate": 1796466145074,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69846,6 +69846,48 @@ window.BENCHMARK_DATA = {
             "value": 101.85621,
             "unit": "ms",
             "extra": "median of 5 runs: 100.814, 101.652, 101.856, 102.001, 102.392 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4bce0d017145481025c8dc9b0eb930dc1aeb61f8",
+          "message": "CI: a push to main runs only what its merge group didn't (#9069, replaces #9074) (#9075)\n\n* CI: a push to main runs only what the merge queue did not (#9069)\n\nThe diff of PR #9074 (cab860d378, 2dd4333e53) applied onto main, as the\nsandbox refuses a reset to that branch.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n* ADR 0127 amendment: a push to main runs only what the queue did not (#9069)\n\nThe PR's second commit (2dd4333e53), whose new file the first commit left out.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n* CI: queue-verdict asks the merge group only for checks the queue gates on (#9069 review)\n\nThe queue merges once the ruleset's ten checks pass, and stale-group then\ncancels the rest of the group's run. outcome bars (ubuntu-24.04) is required\nbut not one of the ten, so a group could merge before it ended, queue-verdict\nread its cancelled, and the push run went red: no dev build, and land.mjs stops.\n\nQUEUE_GATES now holds the ruleset's ten. queueChecks asks only for those, and\nthe outcome bars' Linux leg runs on the push again, to the end. A test fails\nwhen queue-verdict would ask for an ungated check, or when the push skips a\nrequired check the queue does not gate. Another shows a cancelled ungated\ncheck cannot make the verdict red; it was seen red first.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n* spec-times: read the macOS parts from merge group runs (#9069 review)\n\nA push to main runs no macOS scenario part since #9069, so the tool found no\nrun to measure. It now reads ci.yml's merge group runs whose four parts all\npassed: most such runs end cancelled once their group merges, after the parts\n(which the queue gates on) are done.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n* queue-verdict: ask GitHub for about three minutes, and fail with an error that names the cause (#9069 review)\n\nAn API failure was retried for 45 s and then surfaced as a stack trace. Each\nread is now tried again after 10, 20, 30, 40, 50 and 60 s, and a read that\nnever answers ends in one ::error line naming what gh said and asking for a\nre-run. A commit no merge group ran gets an ::error that names the checks\nnothing ran and says to land a fixes-main pull request through the queue. The\njob's timeout is 10 minutes, to hold a whole retry. Both behaviours were\nmutated and seen red.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n* Guard: a slimmed job's if: is pinned as main had it before #9069 (#9069 review)\n\nThe test compared each if: with itself less the push clause, which is true on\na pull request and a merge group, so it could not fail. It now holds each of\nthe 17 slimmed jobs' if: as of a2f1655f50 and compares ci.yml with that. A\npull_request clause mutated in pool-setup-scenario turns it red. The event facts\nthat only fed the old test are gone.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n* ci-health: name the #9069 follow-up where it reads push runs\n\nA push to main runs no Rust test part since #9069, so the slowest tests read\nfrom green push runs come back empty, and evidence jobs off ON_PUSH are read\nfrom the nightlies alone. Pointing these at merge group runs needs a part-level\nfilter (those runs mostly end cancelled), so it is a follow-up, named in TODOs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n* CI: a push uploads no test archive that nothing on it takes, and queue-verdict is documented (#9069 review)\n\nA push runs rust-build, rust-build-app and rust-build-app-e2e to save main's\ncaches, and skips the parts that take their archives, so the three uploads\nspent minutes and storage nothing read. They are skipped on a push now, and a\ntest fails when a push job hands an artifact to a job when no job of the push\ntakes it (seen red on rust-build first). The tool's header says what\nqueue-verdict reads and how a person runs it by hand.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n* ADR 0127 amendment: count the outcome bars' Linux leg in the push's cost\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92PH2AMY4BRS93D8QM4DRAQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T09:40:28Z",
+          "tree_id": "f0a376c26cf7dac96293d1804e7d131696c3f55a",
+          "url": "https://github.com/purlis/purlis/commit/4bce0d017145481025c8dc9b0eb930dc1aeb61f8"
+        },
+        "date": 1796466134419,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.730869,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.705, 0.727, 0.731, 0.742, 0.763 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3931365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.365, 16.393, 16.393, 16.480, 16.502 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5247125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.924, 101.204, 101.525, 102.044, 102.420 ms"
           }
         ]
       }
