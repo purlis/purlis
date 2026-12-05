@@ -1508,6 +1508,7 @@ fn a_line_that_does_not_lex_and_may_name_git_is_refused_unread() {
 fn everyday_messages_with_apostrophes_quotes_and_parentheses_are_read() {
     let l = Layout::new();
     for cmd in [
+        "x=$(cat <<'EOF'\ndon't merge yet\nEOF\n)",
         "git status # it's clean",
         "ls # don't",
         "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- git's reading (it's closed) doesn't move\nEOF\n)\"",
@@ -1518,6 +1519,9 @@ fn everyday_messages_with_apostrophes_quotes_and_parentheses_are_read() {
     }
     for cmd in [
         "git commit -m \"it's done\"",
+        "MSG=$(cat <<EOF\nit's (now) fixed\nEOF\n)\ngit commit -m \"$MSG\"",
+        "MSG=$(cat <<'EOF'\nFix the parser's handling of (nested) quotes\nEOF\n)\ngit commit -m \"$MSG\"",
+        "MSG=$(cat <<EOF\ndon't merge yet\nEOF\n)\ngit commit -m \"$MSG\"",
         "git commit -F - <<'EOF'\nIt's read (as \"it is\") and closed.\nEOF",
         "git commit -F - <<EOF\nIt's read (as \"it is\") and closed.\nEOF",
         "git commit -m \"$(cat <<'EOF'\nThe guard's reading (the layout's) holds.\n\nIt doesn't move \"quoted\" text.\nEOF\n)\"",
@@ -1528,7 +1532,29 @@ fn everyday_messages_with_apostrophes_quotes_and_parentheses_are_read() {
             .unwrap_or_else(|| panic!("{cmd:?} was let through"));
         assert_eq!(sub, "commit", "{cmd:?}");
         assert!(!why.contains("cannot read this command"), "{why}");
-        assert_eq!(l.unplaced(cmd, &l.folder), None, "{cmd}");
         assert_eq!(l.ask(cmd, &l.clone), None, "{cmd}");
+        if !cmd.starts_with("MSG=") {
+            assert_eq!(l.unplaced(cmd, &l.folder), None, "{cmd}");
+        }
+    }
+    // A body only another language runs is no shell's: the sandboxed chat's guard lets it
+    // through, as it did before it read lines it cannot split.
+    let js = "node <<'JS'\nconst s = `it's ${1}`;\nconsole.log(s, 'git');\nJS";
+    assert_eq!(l.ask(js, &l.folder), None, "{js}");
+}
+
+/// A line that does not lex is read body line by body line where the layout cannot say which
+/// bodies a shell runs: one whose body holds an index write, in any reading, is refused.
+#[test]
+fn a_line_that_does_not_lex_is_read_body_line_by_body_line() {
+    let l = Layout::new();
+    for cmd in [
+        "echo \"$(cat <<-'E' # )\n)\nstray \" ; git add -A ;\nE\ncat <<'F'\n\"\nF\n)",
+        "echo \"$(cat <<-'E' # )\ngit add -A\ntrue\nE\ncat <<'F'\n\"\nF\n)\" |\nbash",
+        "echo `cat <<'E'\n`\ncat <<F\n(\nF\ngit \\\nadd -A\nE\n\"\n) | bash",
+        "echo `cat <<'E'\n`\ngit \\\nadd -A\n$(\n`\nE\n`\n\\",
+        "echo \"$(cat <<E\n)\n(now)\na \" b\ngit push # it's\nE\ny=$(true\n$P add -A\n)\"",
+    ] {
+        assert!(l.ask(cmd, &l.folder).is_some(), "{cmd:?}");
     }
 }
