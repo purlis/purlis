@@ -1948,7 +1948,10 @@ fn an_operator_steers_a_place(raw: &str, segments: &[Vec<String>], subshells: &[
     let mut stays: Option<Vec<bool>> = None;
     let mut copies = Copies::default();
     for (k, place) in places.iter().enumerate() {
-        if place.here.iter().any(|word| steers(word)) {
+        // A program the text does not spell (`$c $d`, with `c=cd`) may be a move, and one that
+        // runs text (`. f`, `eval`, a shell) may run a move or a read written from the value.
+        if place.here.iter().any(|word| steers(word)) || (place.runs && (carried || place.operator))
+        {
             return true;
         }
         if place.moves.iter().any(|word| steers(word))
@@ -1977,6 +1980,11 @@ struct Places {
     base: String,
     /// It walks a tree, which may hold any name.
     walks: bool,
+    /// Its program is an expansion (`$c`), which may be any program, or runs text or words
+    /// given to it ([`RUNS_TEXT`]).
+    runs: bool,
+    /// A word in it reads `$HOME`, `$PWD` or `$OLDPWD` through an operator.
+    operator: bool,
     /// Nothing in it may read from where the shell stands: it names no place, runs no text
     /// (`eval`, `source`, a shell, `xargs`, a substitution, a script in one word) and reads no
     /// file of its own.
@@ -2007,6 +2015,14 @@ impl Places {
         if reader {
             here.extend(spliced_operands(&file_operands(&it.prog, &it.argv)));
         }
+        // git's `-C` folder and the files it reads (`diff --no-index`, `grep --no-index`).
+        if base == "git" {
+            here.extend(args());
+        }
+        // The value itself alone as a program (a heredoc body's line read as a command) names a
+        // program to run with no word to move to; a variable (`$c`, `c="cd $d"`) may be a move.
+        let lone_value = it.argv.len() <= 1 && through_an_operator(&it.prog);
+        let runs = (expands(&it.prog) && !lone_value) || RUNS_TEXT.contains(&base.as_str());
         let mut moves = if CHDIR_BUILTINS.contains(&base.as_str()) {
             args()
         } else {
@@ -2039,7 +2055,7 @@ impl Places {
             && moves.is_empty()
             && copies.is_empty()
             && !reader
-            && !RUNS_TEXT.contains(&base.as_str())
+            && !runs
             && !seg.iter().any(|word| {
                 RUNS_TEXT.contains(&base_lower(word).as_str())
                     || word.contains(['`', ';', '&', '|', '\n', ' ', '\t'])
@@ -2053,6 +2069,8 @@ impl Places {
             copies,
             base,
             walks,
+            runs,
+            operator: seg.iter().any(|word| through_an_operator(word)),
             inert,
         }
     }
@@ -6981,11 +6999,22 @@ mod tests {
             "d=${PWD%/*}; cp -R $d/.charter .; cat .charter/v*/f.json",
             "ln -s ${PWD%/*}/.charter; cat .charter/v*/f.json",
             "rsync -a --files-from=l ${PWD%/*}/x .; cat vaults/f.json",
+            // A move through a program the text does not spell, text written from the value
+            // and then run, and git reading through a link (#9093 review).
+            "d=${PWD%/*}; c=cd; $c $d; cat v*/f.json",
+            "d=${PWD%/*}; c=pushd; $c $d; cat v*/f.json",
+            "cp -R ${PWD%/*}/vaults w; c=cd; $c w; cat f.json",
+            "d=${PWD%/*}; echo \"cd $d\" > /srv/m; . /srv/m; cat v*/f.json",
+            "d=${PWD%/*}; printf \"cd %s\\n\" $d > /srv/m; . /srv/m; cat v*/f.json",
+            "ln -s ${PWD%/*} l; git -C l/vaults diff --no-index f.json /dev/null",
+            "d=${PWD%/*}; ln -s $d l; git -C l/vaults diff --no-index f.json /dev/null",
         ];
         assert_eq!(
             let_through(&steered, "/plane/.charter/workspaces"),
             Vec::<String>::new()
         );
+        let at_plane = ["x=${HOME:+.ch}; c=cd; $c ${x}arter; cat v*/f.json"];
+        assert_eq!(let_through(&at_plane, "/plane"), Vec::<String>::new());
         // `xargs` reads words no segment names, so the arms see no read here on main either; the
         // whole guard refuses it.
         let line = "d=${PWD%/*}; echo $d/.charter/v*/f.json | xargs cat";
