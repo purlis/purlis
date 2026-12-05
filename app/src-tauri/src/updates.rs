@@ -682,11 +682,11 @@ mod tests {
     #[cfg(unix)]
     const OWN_CHILD: &str = "CHARTER_TEST_UPDATER_OWN_CHILD";
 
-    /// A manifest server on loopback that answers `/own.json` with a manifest of `own`,
-    /// `/dev.json` with one of `newest`, and any other path with 404, as the `dev` release
-    /// answers for a build published before #8650.
+    /// A manifest server on loopback that answers each of `serves`' paths with a manifest of its
+    /// version, and any other path with 404, as the `dev` release answers for a build whose own
+    /// manifest was never published or was pruned.
     #[cfg(unix)]
-    fn a_dev_release(own: &str, newest: &str) -> String {
+    fn a_dev_release(serves: Vec<(String, String)>) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -695,19 +695,19 @@ mod tests {
                 r#"{{"version":"{version}","notes":"","pub_date":"2020-01-01T00:00:00Z","url":"http://127.0.0.1:1/x","signature":"x"}}"#
             )
         };
-        let (own, newest) = (manifest(own), manifest(newest));
+        let serves: Vec<(String, String)> = serves
+            .into_iter()
+            .map(|(path, version)| (format!("GET {path} "), manifest(&version)))
+            .collect();
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let asked = String::from_utf8_lossy(&buf[..n]).into_owned();
-                let body = if asked.starts_with("GET /own.json ") {
-                    Some(&own)
-                } else if asked.starts_with("GET /dev.json ") {
-                    Some(&newest)
-                } else {
-                    None
-                };
+                let body = serves
+                    .iter()
+                    .find(|(line, _)| asked.starts_with(line.as_str()))
+                    .map(|(_, body)| body);
                 let _ = match body {
                     Some(body) => write!(
                         stream,
@@ -722,6 +722,16 @@ mod tests {
             }
         });
         base
+    }
+
+    /// The path of `url`, one of [`Channel`]'s endpoints, which [`a_dev_release`] answers on
+    /// loopback in place of GitHub.
+    #[cfg(unix)]
+    fn path_of(url: &str) -> String {
+        tauri::Url::parse(url)
+            .expect("a channel's endpoint is a url")
+            .path()
+            .to_owned()
     }
 
     /// **A dev desktop one build behind its channel still reads its own build's manifest**
@@ -747,10 +757,25 @@ mod tests {
         let mut context = tauri_context!(test = true);
         let ours = context.package_info().version.to_string();
         let newer = "999.0.0-dev.1".to_owned();
-        let base = a_dev_release(&ours, &newer);
+        // The names the app reads, from `Channel` itself: this build's own, the channel's, and
+        // that of an older build whose own manifest was pruned with its runner binary.
+        let (own, channel, gone) = (
+            path_of(&Channel::Dev.release_endpoint(&ours)),
+            path_of(&Channel::Dev.endpoint()),
+            path_of(&Channel::Dev.release_endpoint("0.0.1-dev.1")),
+        );
+        let base = a_dev_release(vec![
+            (own.clone(), ours.clone()),
+            (channel.clone(), newer.clone()),
+        ]);
+        let (own, channel, gone) = (
+            format!("{base}{own}"),
+            format!("{base}{channel}"),
+            format!("{base}{gone}"),
+        );
         context.config_mut().plugins.0.insert(
             "updater".into(),
-            serde_json::json!({ "pubkey": A_KEY, "endpoints": [format!("{base}/dev.json")] }),
+            serde_json::json!({ "pubkey": A_KEY, "endpoints": [&channel] }),
         );
         let app = tauri::test::mock_builder()
             .plugin(tauri_plugin_updater::Builder::new().build())
@@ -758,11 +783,6 @@ mod tests {
             .expect("the app builds with its updater");
         let version =
             |manifest: &serde_json::Value| manifest["version"].as_str().map(str::to_owned);
-        let (own, channel, gone) = (
-            format!("{base}/own.json"),
-            format!("{base}/dev.json"),
-            format!("{base}/gone.json"),
-        );
 
         // The follow takes only this version's; a new pool takes the channel's where its own is gone.
         let read = |from: &str, any_on_the_channel| {
