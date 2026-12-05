@@ -155,3 +155,63 @@ fn only_the_person_s_own_prune_starts_a_deleting_child() {
         "nothing removed"
     );
 }
+
+/// **D28.34, as `prune` wires it** (review of #9005, delta SHOULD B): each prune, run whole over
+/// a finished folder, asks for its foreground with the child allowed only where it is the
+/// person's own terminal prune that removes: never the app's brokered prune for a chat, never a
+/// chat's own, never a dry run. The predicate alone is tested above; this is what `prune` hands
+/// on.
+#[test]
+fn a_prune_asks_for_the_deleting_child_only_where_it_is_the_person_s_own() {
+    use purlis_core::pieces::Who;
+    use purlis_core::prune::{self, Asked, Asker};
+
+    purlis_core::unsteered!();
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let cases: [(&str, bool, bool, bool, bool); 4] = [
+        // (who, brokered, a chat, dry run, may start)
+        ("the person's terminal", false, false, false, true),
+        (
+            "the app's brokered prune for a chat",
+            true,
+            true,
+            false,
+            false,
+        ),
+        ("a chat's own", false, true, false, false),
+        ("a dry run", false, false, true, false),
+    ];
+    for (whose, brokered, a_chat, dry_run, may) in cases {
+        let f = support::plane_with_clone("api");
+        cut(&f, "done");
+        let records = prune::records_for(&f.plane, a_chat && !brokered, dry_run, at).unwrap();
+        let who = Who::here(None, None, None).for_chat(a_chat.then(|| "chat-7".to_owned()));
+        let mut asked_for = Vec::new();
+        prune::prune_through(
+            &Asked {
+                ws: &f.ws,
+                repo: None,
+                dry_run,
+                keep_branches: true,
+                no_wait: false,
+                forge: purlis_core::finished::merged::Forge::none(),
+                records: &*records,
+                open: &prune::by_a_terminal,
+            },
+            &Asker {
+                who: &who,
+                live: None,
+                brokered,
+                stands_in: None,
+            },
+            &f.plane,
+            at,
+            &mut |_| {},
+            |may_start, then| {
+                asked_for.push(may_start);
+                purlis_core::sweep::here::with_foreground(&f.plane, false, then)
+            },
+        );
+        assert_eq!(asked_for, [may], "{whose}");
+    }
+}

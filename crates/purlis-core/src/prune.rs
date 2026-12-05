@@ -349,10 +349,26 @@ pub fn prune(
     now: Timestamp,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
+    prune_through(asked, asker, plane, now, say, |may_start, then| {
+        crate::sweep::here::with_foreground(plane, may_start, then)
+    })
+}
+
+/// [`prune`], its foreground made by `foreground`, given whether this prune may start the
+/// deleting child (D28.34: only the person's own, never a chat's or the app's brokered one).
+/// [`prune`]'s is [`crate::sweep::here::with_foreground`]; a test's records what it was asked.
+pub fn prune_through(
+    asked: &Asked<'_>,
+    asker: &Asker<'_>,
+    plane: &Path,
+    now: Timestamp,
+    say: &mut dyn FnMut(Say),
+    foreground: impl FnOnce(bool, &mut dyn FnMut(&crate::sweep::here::Foreground<'_>) -> u8) -> u8,
+) -> u8 {
     let removes = !asked.dry_run && asked.records.unrecorded().is_none();
     let may_start = starts_a_deleting_child(removes, asker.brokered, asker.who.chat.is_some());
-    crate::sweep::here::with_foreground(plane, may_start, |foreground| {
-        prune_with(asked, asker, plane, now, foreground, say)
+    foreground(may_start, &mut |fg| {
+        prune_with(asked, asker, plane, now, fg, say)
     })
 }
 

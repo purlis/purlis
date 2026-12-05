@@ -937,32 +937,12 @@ fn removals_carried(old: &Path, into: &Path) -> Vec<String> {
         let entries = held_private(&to).and_then(|()| std::fs::read_dir(&from));
         match entries {
             Err(why) => left.push(format!("{trash} was not carried: {why}")),
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = match entry {
-                        Ok(entry) => entry,
-                        Err(why) => {
-                            left.push(format!("{trash} was not carried: an entry: {why}"));
-                            continue;
-                        }
-                    };
-                    if entry.file_name() == NEVER_INDEX {
-                        continue;
-                    }
-                    let target = to.join(entry.file_name());
-                    let moved = if std::fs::symlink_metadata(&target).is_ok() {
-                        Err("its place holds something else".to_owned())
-                    } else {
-                        std::fs::rename(entry.path(), &target).map_err(|why| why.to_string())
-                    };
-                    if let Err(why) = moved {
-                        left.push(format!(
-                            "{trash} was not carried: {}: {why}",
-                            entry.path().display()
-                        ));
-                    }
-                }
-            }
+            Ok(entries) => trash_entries_carried(
+                entries.map(|entry| entry.map(|entry| entry.file_name())),
+                &from,
+                &to,
+                &mut left,
+            ),
         }
     }
     // The folders seen: the new key's own, where it has one, is newer.
@@ -975,6 +955,43 @@ fn removals_carried(old: &Path, into: &Path) -> Vec<String> {
         left.push(format!("{seen} was not carried: {why}"));
     }
     left
+}
+
+/// **Each trash entry `names` gives carried from `from` to `to`**, whole, by one rename beside
+/// what `to` holds; the trash's own marker is not an entry. Each that is not carried goes into
+/// `left`, an entry that could not be read among them, so the old app state is kept with it
+/// inside.
+fn trash_entries_carried(
+    names: impl Iterator<Item = std::io::Result<std::ffi::OsString>>,
+    from: &Path,
+    to: &Path,
+    left: &mut Vec<String>,
+) {
+    let trash = REMOVALS_CARRIED_ON_A_MOVE[1];
+    for name in names {
+        let name = match name {
+            Ok(name) => name,
+            Err(why) => {
+                left.push(format!("{trash} was not carried: an entry: {why}"));
+                continue;
+            }
+        };
+        if name == NEVER_INDEX {
+            continue;
+        }
+        let (source, target) = (from.join(&name), to.join(&name));
+        let moved = if std::fs::symlink_metadata(&target).is_ok() {
+            Err("its place holds something else".to_owned())
+        } else {
+            std::fs::rename(&source, &target).map_err(|why| why.to_string())
+        };
+        if let Err(why) = moved {
+            left.push(format!(
+                "{trash} was not carried: {}: {why}",
+                source.display()
+            ));
+        }
+    }
 }
 
 /// **The folder `from` carried to `to`**, which is made where it is not, and what of it was not

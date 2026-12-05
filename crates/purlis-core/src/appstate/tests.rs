@@ -826,3 +826,35 @@ fn the_removals_a_move_carries_are_no_store_carried_otherwise() {
 fn the_carry_skips_the_trash_s_own_marker_by_its_name() {
     assert_eq!(super::NEVER_INDEX, crate::sweep::trash::NEVER_INDEX);
 }
+
+/// **An entry of the old trash that cannot be read is said as left** (R-152; review of #9005,
+/// SHOULD 2): so the move keeps the old app state, with the entry inside, rather than removing
+/// it. The rest are carried; the marker is not.
+#[test]
+fn a_trash_entry_that_cannot_be_read_is_left_and_the_rest_carried() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("old"), dir.path().join("new"));
+    write(
+        &from.join("01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one/README.md"),
+        "one\n",
+    );
+    write(&from.join(".metadata_never_index"), "");
+    std::fs::create_dir_all(&to).unwrap();
+    let names = [
+        Ok("01KBX7Q3M2N4P5R6S7T8V9W0XY".into()),
+        Err(std::io::Error::other("an unreadable entry")),
+        Ok(".metadata_never_index".into()),
+    ];
+    let mut left = Vec::new();
+    super::trash_entries_carried(names.into_iter(), &from, &to, &mut left);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].contains("an unreadable entry"), "{left:?}");
+    assert!(
+        to.join("01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one/README.md")
+            .is_file()
+    );
+    assert!(
+        !to.join(".metadata_never_index").exists(),
+        "the marker stays"
+    );
+}
