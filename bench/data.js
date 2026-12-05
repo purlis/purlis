@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796498012521,
+  "lastUpdate": 1796502254332,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70182,6 +70182,48 @@ window.BENCHMARK_DATA = {
             "value": 101.59087,
             "unit": "ms",
             "extra": "median of 5 runs: 101.361, 101.409, 101.591, 101.691, 102.506 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cae98335e2c37830f3031da0b0b29d5f710957e2",
+          "message": "Merge guard: read a line's segments once for its bindings, commands and words (part of #8774) (#9094)\n\nA line with no heredoc and nothing blanked gives Level/Bindings, commands_of and the\nword loop the same text, so it is segmented once and the reading is shared. Any other\nline is read as before. About 7% faster on the padded line (release, n=3000: 0.0508 s\non main, 0.0472 s here).\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92YV1NFVV41RWAFJV4J098R\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T19:39:14Z",
+          "tree_id": "ed2034c1cb9945cf676266b74bbd77da15e5db69",
+          "url": "https://github.com/purlis/purlis/commit/cae98335e2c37830f3031da0b0b29d5f710957e2"
+        },
+        "date": 1796502246864,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.389256,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.373, 0.382, 0.389, 0.395, 0.397 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3278885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.262, 16.290, 16.328, 16.397, 16.734 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.49197749999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.543, 100.892, 101.492, 102.112, 102.539 ms"
           }
         ]
       }
