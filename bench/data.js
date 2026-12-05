@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796466145074,
+  "lastUpdate": 1796466266001,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -69888,6 +69888,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5247125,
             "unit": "ms",
             "extra": "median of 5 runs: 100.924, 101.204, 101.525, 102.044, 102.420 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ab8a4088cc727d51824f990e2c1a7cf7adedbf42",
+          "message": "Repos view M2b: the carriers, their commands, and a change's branch never merged alone (#8168) (#8964)\n\n* Repos view M2b: red tests for the carriers and the three-carrier refusal (#8168)\n\neach_act_calls_its_carrier (vitest over actions.ts' act table), push_never_creates_a_commit,\na_change_s_branch_offers_land_the_change_and_refuses_merge_alone, the check's page, Wire again\nand Pull N commits, over stubs that do nothing yet.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the carriers, their commands, and a change's branch never merged alone (#8168)\n\nactions.ts: REPOS_ACTS, one table from each Repos act (the core's NeedsAct verbs and the menu's)\nto its Does; six verbs, pushCommits, pullCommits, wireAgain, openCheck, mergeWhenChecksPass and\nlandChange, each carried by a command of its own (reposacts.rs, window-only); the acts whose\ncommands are not built are mapped in REPOS_ACTS_NOT_YET and offered on no row.\n\nR-611: provenance::merge_alone_refused, read by worktree::merge_at (mergeWorktree and the task's\nmerge) and before Merge when checks pass asks the forge, with spec.md's words.\n\nPush N commits is purlis worktree push and never commits.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the self-review's fixes (#8168)\n\n- Wire again confines the folder to the workspace before writing (a link out is refused).\n- Pull N commits puts the clone back when its rebase stops: the window has no Continue/Abort.\n- Merge when checks pass runs in the repo's turn and is pinned to the folder's own commit.\n- The refusal fails closed on a change store that cannot be listed, and a member that landed\n  with its change is no change's any more (the row and the refusal both).\n- onePerPiece's doc back on it; two refusals say what to do; the changelog names the carriers.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the delta review's fixes (#8168)\n\n- Core tests for the R-611 refusal: provenance's words and None elsewhere, and an it test\n  where worktree::merge and merge_at both refuse a member's folder and leave main unmoved.\n- Merge when checks pass behind a forge seam (AutoMergeForge), tested with a fake: pinned to\n  the commit the row showed (passed from the window), only an open request, each answer's words.\n- Wire again confines the folder per guest::wire's contract (worktree::confined).\n- No contraction in See check's refusal; doc nits on checks_page, merge_piece, request: u32.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: bindings regenerated, the not-yet acts cite #7990 (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the second delta review's fixes (#8168)\n\n- Pull refuses a clone already stopped before the press, and puts back only its own update.\n- A change record the store refuses fails the merge closed, naming the file.\n- worktree::confined has core tests, and the git dir the folder's .git names (gitdir, then\n  commondir) must be the workspace clone's own .git; wire writes only inside it.\n- Merge when checks pass reads the forge with the repo's turn free and holds it only for the\n  ask; a differing head is said for both directions.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: confined answers the exclude file it checked, and the wire writes there (#8168)\n\n- worktree::confined: the gitdir the folder's .git names is within the workspace; its\n  commondir equals the clone's own .git as written, never resolved; the clone's\n  info/exclude is checked down to the file and answered (Confined { folder, exclude }).\n- guest::wire_to writes the exclude block only to the file it is handed; Wire again uses it.\n- Tests: a commondir through a link, a linked .git/info, a gitdir outside leading back,\n  and the handed file is the one written.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: the gitdir and commondir are held to what the filesystem resolves (#8168)\n\n- worktree::confined: each of the gitdir and commondir must resolve on disk to the path it\n  folds to (rebased onto the plane as given), so the directory checked is the one git uses;\n  git's own relative pointers pass.\n- guest::wire_to hands the checked exclude file to each exclude write of the wire\n  (register_excludes, settle_block) explicitly; the thread-local pin is gone.\n- Tests: a gitdir and a commondir with a link before a '..', and git's relative pointers.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: confined reads the .git file and commondir as git does (#8168)\n\n- The literal 'gitdir: ' prefix; only trailing \\n and \\r stripped; a pointer with white space at\n  either end, or another line, is refused rather than trimmed.\n- A commondir that cannot be read or is not UTF-8 is refused, not taken as none.\n- Tests: a .git pointer ending in a space, a commondir ending in or starting with a space, and a\n  non-UTF-8 commondir, each red against the trimming reading.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n* Repos view M2b: confined's doc wrapped as the lines around it (#8168)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M90FFFXP3PTF75522VN59KTY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T09:41:30Z",
+          "tree_id": "d71447b1d52b08198eda2c59871646b5b7ed10ee",
+          "url": "https://github.com/purlis/purlis/commit/ab8a4088cc727d51824f990e2c1a7cf7adedbf42"
+        },
+        "date": 1796466255364,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5685340000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.565, 0.569, 0.571, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3902195,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.307, 16.317, 16.390, 16.399, 16.431 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3976035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.921, 101.117, 101.398, 101.994, 103.316 ms"
           }
         ]
       }
