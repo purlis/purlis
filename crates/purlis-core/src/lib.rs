@@ -185,6 +185,7 @@ pub mod loginstart;
 pub mod looping;
 pub mod machine;
 pub mod manifest;
+pub mod marksmoved;
 pub mod mdsection;
 pub mod measure;
 pub mod memorypressure;

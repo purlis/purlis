@@ -31,6 +31,7 @@ mod a_re_cut_at_a_folder_git_is_removing_is_refused;
 mod a_re_cut_folder_s_claim_survives_a_roll_forward;
 mod a_record_that_cannot_be_read_keeps_the_folder;
 mod a_roll_forward_records_the_mark_s_own_actor;
+mod a_sibling_another_removal_is_taking_is_read_as_going;
 mod a_start_and_a_mark_never_both_proceed;
 mod an_older_purlis_tidies_beside_the_new_records;
 mod being_removed_refuses_a_chat_s_git;

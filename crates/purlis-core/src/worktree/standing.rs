@@ -571,7 +571,7 @@ pub(crate) fn drop_in_clone(
 /// Whether any folder of the clone at `clone`, the clone's own checkout included, is on the
 /// branch whose full ref is `heads`; `Err` where git would not list them.
 fn open_in_a_folder(clone: &Path, heads: &str) -> Result<bool, String> {
-    let listed = git::run(clone, &["worktree", "list", "--porcelain"], git::READ)
+    let listed = super::walk::run(clone, &["worktree", "list", "--porcelain"], git::READ)
         .map_err(|why| why.to_string())?;
     if !listed.ok() {
         return Err(format!(

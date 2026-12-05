@@ -137,8 +137,8 @@ fn run(args: Vec<String>) -> Result<Vec<PathBuf>, String> {
         runner_image.as_ref(),
     )
     .map_err(|refused| refused.to_string())?;
-    // The manifest and its weekly twin (OB-17), from one string.
-    published(channel, &text)
+    // The manifest, its weekly twin (OB-17) and a dev build's own (#8650), from one string.
+    published(channel, &version, &text)
         .into_iter()
         .map(|(name, body)| {
             let path = out.join(name);

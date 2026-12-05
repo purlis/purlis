@@ -281,7 +281,7 @@ fn no_sweep_takes_a_gone_registration() {
                 Heard::Listed { folders, .. } => {
                     folders.iter().find(|one| one.folder.piece == "gone")
                 }
-                Heard::Read { .. } => None,
+                Heard::Read { .. } | Heard::Marks { .. } => None,
             })
             .expect("the gone registration is listed");
         let answer = heard
@@ -291,7 +291,7 @@ fn no_sweep_takes_a_gone_registration() {
                     .iter()
                     .find(|(folder, _)| folder.piece == "gone")
                     .map(|(_, answer)| answer.clone()),
-                Heard::Listed { .. } => None,
+                Heard::Listed { .. } | Heard::Marks { .. } => None,
             })
             .expect("the gone registration is read");
         let facts = reposmodel::Facts {

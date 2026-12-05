@@ -134,13 +134,43 @@ fn every_channel_publishes_its_weekly_manifest_as_the_manifest_byte_for_byte() {
     let rows = signer.entries("0.2.0");
     for channel in Channel::ALL {
         let (name, text) = assemble(channel, &signer.pubkey(), "0.2.0", "x", "", &rows).unwrap();
-        let files = published(channel, &text);
-        let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, [name, channel.weekly_manifest()]);
+        let files = published(channel, "0.2.0", &text);
+        let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names[..2], [name, channel.weekly_manifest()]);
         // Identical bytes: a machine reading either is updated the same way, and the
         // weekly one's download count is the only thing that tells them apart (OB-17).
         assert!(files.iter().all(|(_, body)| *body == text));
     }
+}
+
+/// **A dev build publishes its manifest under the name its own desktop reads it by** (#8650):
+/// the one [`Channel::release_endpoint`] ends in, so a desktop the channel has moved past still
+/// finds its own version's runner image. Stable needs no third name: its release is its own.
+#[test]
+fn a_dev_build_publishes_its_own_manifest_under_the_name_its_desktop_reads() {
+    let signer = Signer::new();
+    let version = "0.2.0-dev.7";
+    let rows = signer.entries(version);
+    let (_, text) = assemble(Channel::Dev, &signer.pubkey(), version, "x", "", &rows).unwrap();
+    let files = published(Channel::Dev, version, &text);
+    let read = Channel::Dev.release_endpoint(version);
+    let own = files
+        .iter()
+        .find(|(name, _)| read.ends_with(&format!("/dev/{name}")))
+        .unwrap_or_else(|| panic!("nothing published is read at {read}: {files:?}"));
+    assert_eq!(own.1, text);
+    assert_eq!(own.0, "dev-0.2.0-dev.7.json");
+
+    let (_, text) = assemble(
+        Channel::Stable,
+        &signer.pubkey(),
+        "0.2.0",
+        "x",
+        "",
+        &signer.entries("0.2.0"),
+    )
+    .unwrap();
+    assert_eq!(published(Channel::Stable, "0.2.0", &text).len(), 2);
 }
 
 #[test]
