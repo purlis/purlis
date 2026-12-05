@@ -66,6 +66,23 @@ pub struct ReposModel {
     pub badge: u32,
 }
 
+/// **A folder purlis set aside, before the Repos view is mounted** (R-628, D24.6, D25.5): one
+/// per standing set-aside mark, read from the marks themselves, never from what one recovery
+/// did, so the deleting child's set-asides and an earlier session's are listed too. A4.3 draws
+/// it on the Explorer's notice line, with Reveal and Dismiss; X1 retires it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SetAsideNotice {
+    /// The mark's id, a ULID: what Dismiss and Reveal name it by.
+    pub mark: String,
+    /// The workspace whose folder it was.
+    pub ws: String,
+    /// The set-aside sentence for its why, with where it is (design §7.1, `said::set_aside`).
+    pub sentence: String,
+    /// Where the entry is.
+    pub path: String,
+}
+
 /// **One filesystem that holds folders** (design §5.4).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]

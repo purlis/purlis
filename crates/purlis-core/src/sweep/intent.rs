@@ -503,6 +503,60 @@ impl StateRecords {
             .collect())
     }
 
+    /// **Every standing set-aside mark of `wss`** (R-628, D24.6, D25.5): each mark whose last
+    /// step (a `forward_failed` aside) is `set_aside`, or `delete_asked` after one (it stays set
+    /// aside until **Delete it…** ends it), with the set-aside sentence for its why and where its
+    /// entry is, in the order of their ids. Read from the marks themselves, before `removed` or
+    /// after it, so the deleting child's set-asides and an earlier session's are listed: never
+    /// from what one recovery did. A mark whose entry is gone is not listed: recovery settles it
+    /// (R-629), and a notice would point at nothing. A mark that cannot be read is not one. It
+    /// only reads.
+    pub fn set_aside_notices_of(
+        &self,
+        wss: &[&str],
+    ) -> io::Result<Vec<crate::reposmodel::SetAsideNotice>> {
+        Ok(self
+            .marks()?
+            .into_iter()
+            .filter_map(|(id, read)| match read {
+                MarkFile::Lines(lines) => self.set_aside_notice(id, &lines),
+                MarkFile::Unreadable(_) => None,
+            })
+            .filter(|notice| wss.contains(&notice.ws.as_str()))
+            .collect())
+    }
+
+    /// One mark's notice, where it stands set aside ([`Self::set_aside_notices_of`]).
+    fn set_aside_notice(
+        &self,
+        id: ulid::Ulid,
+        lines: &[IntentLine],
+    ) -> Option<crate::reposmodel::SetAsideNotice> {
+        let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+            return None;
+        };
+        if !matches!(
+            last_step(lines)?.step.kind(),
+            StepKind::SetAside | StepKind::DeleteAsked
+        ) {
+            return None;
+        }
+        let (at, why) = lines.iter().rev().find_map(|line| match &line.step {
+            Step::SetAside { at, why, .. } => Some((at, why)),
+            _ => None,
+        })?;
+        if self.gone(at) {
+            return None;
+        }
+        let path = self.place_path(at).display().to_string();
+        Some(crate::reposmodel::SetAsideNotice {
+            mark: id.to_string(),
+            ws: marked.ws.clone(),
+            sentence: super::said::set_aside(why, &path),
+            path,
+        })
+    }
+
     /// **Tells whoever holds the project that `ws`'s open marks moved** (#8803,
     /// [`crate::marksmoved`]), where a line of `kind` changes what [`Self::view_mark`] reads.
     /// Only the name: no lock is taken and nothing is read, since a `marked` line is written
