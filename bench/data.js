@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796509321914,
+  "lastUpdate": 1796509586795,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70392,6 +70392,48 @@ window.BENCHMARK_DATA = {
             "value": 101.463047,
             "unit": "ms",
             "extra": "median of 5 runs: 100.902, 101.249, 101.463, 101.580, 101.596 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f658de39a6cee1aee2677b91e9d93c6c3f3b2214",
+          "message": "Forge route: a grouped issue search and a quoted title beyond ASCII on the chat's own repo (#8081, #8084) (#9105)\n\n* Forge route: an issue list's type filter is carried; real-gh cases for #8399, #8303, #8081, #8310\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92WMR1FE5TFJAKZV01BHCPM\nPurlis-Persona: steward\n\n* Forge route: a search of the chat's repo may group its words, as gh 2.106's issue list --search does (#8081)\n\nA parenthesis is read only as a term of its own, balanced, with the scoping repo: outside\nevery group; operators, a repo: in a group and a joined or quoted parenthesis stay refused.\nThe fake forge models gh 2.106's group and type: qualifier. ADR 0128 amendment and a\nchangelog fragment. Code search stays off (#8310).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92WMR1FE5TFJAKZV01BHCPM\nPurlis-Persona: steward\n\n* Forge route: an issue search reads a quoted milestone title's letters beyond ASCII (#8084), and #8078's reads are pinned\n\ngh issue list --milestone \"M66 · UI system\" sends an issue search naming the\nmilestone by its quoted title. search_repos read only printable ASCII, so the\ntitle's middle dot refused the whole search as another repo's. A quoted value\nmay now hold a letter or digit of any script and a title's dot and dashes;\nany other space, quote or format character is still refused (ADR 0128,\namended 2026-12-05).\n\nThe fake forge models milestone: and type: in its issue search, and the real\ngh is run on issue list --milestone, api search/issues and issue create\n--milestone. #8078's REST timeline and Actions variable stay refused, pinned.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GXYRJSBEFA66KR030YXMS\nPurlis-Persona: steward\n\n* Issue search: pin a grouped search naming a milestone's quoted title beyond ASCII, in GraphQL and REST (#8081, #8084)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93VCXTAAPYN2E6A1FWBKSAX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T21:23:22Z",
+          "tree_id": "6b5621be11e9bab3dc07504e286cb88be567adca",
+          "url": "https://github.com/purlis/purlis/commit/f658de39a6cee1aee2677b91e9d93c6c3f3b2214"
+        },
+        "date": 1796509579337,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.727967,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.718, 0.724, 0.728, 0.730, 0.738 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.51357,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.302, 16.344, 16.514, 16.555, 16.607 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.908229,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.697, 100.775, 100.908, 101.640, 102.095 ms"
           }
         ]
       }
