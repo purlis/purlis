@@ -37,7 +37,7 @@ use graphql_parser::query::{
 use serde_json::Value as Json;
 
 use super::commands;
-use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal};
+use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal, Unanswered};
 use super::repo::{AllowedRepo, Kind, normalise_repo_path};
 use super::rest;
 use super::schema::{self, Ty};
@@ -466,41 +466,55 @@ fn mutation_arguments(body: &[u8]) -> Option<(String, Val)> {
 /// **The pull request a merge document is about**: the path of the one recorded repo of `repos`
 /// it is in and its number, for a document that is exactly one holdable merge mutation
 /// ([`merge_act`]), with that act. On GitHub the node id is resolved by `objects`; on GitLab the
-/// project path and `iid` are in the document. `None` where any of it is missing or not a plain
-/// number.
+/// project path and `iid` are in the document. `Ok(None)` where any of it is missing or not a
+/// plain number, and [`Unanswered`] where the forge did not answer the read of its number.
+/// `repos` are all on the request's one host, so the number is read once, whichever repo it
+/// names (#8685).
 /// Never decides whether the request is allowed: [`decide`] does that.
 pub(super) fn merge_target(
     kind: Kind,
     repos: &[&AllowedRepo],
     body: &[u8],
     objects: &dyn ObjectRepo,
-) -> Option<(String, u64, crate::mergehold::LandAs)> {
-    let (name, arguments) = mutation_arguments(body)?;
-    let act = merge_act(kind, &name)?;
-    match kind {
+) -> Result<Option<(String, u64, crate::mergehold::LandAs)>, Unanswered> {
+    let Some((name, arguments)) = mutation_arguments(body) else {
+        return Ok(None);
+    };
+    let Some(act) = merge_act(kind, &name) else {
+        return Ok(None);
+    };
+    Ok(match kind {
         Kind::GitHub => {
-            let id = find_str(&arguments, "pullRequestId")?;
-            repos.iter().filter(|r| r.kind == kind).find_map(|r| {
-                objects
-                    .pull_of(r.kind, &r.host, id)
-                    .filter(|(path, number)| *path == r.path && *number > 0)
-                    .map(|(path, number)| (path, number, act))
-            })
+            let (Some(id), Some(first)) = (
+                find_str(&arguments, "pullRequestId"),
+                repos.iter().find(|r| r.kind == kind),
+            ) else {
+                return Ok(None);
+            };
+            objects
+                .pull_of(kind, &first.host, id)?
+                .filter(|(path, number)| {
+                    *number > 0 && repos.iter().any(|r| r.kind == kind && r.path == *path)
+                })
+                .map(|(path, number)| (path, number, act))
         }
         Kind::GitLab => {
-            let project = find_str(&arguments, "projectPath")?;
-            let iid = find_str(&arguments, "iid")?;
-            let number = iid
-                .parse::<u64>()
-                .ok()
-                .filter(|n| *n > 0 && iid.bytes().all(|b| b.is_ascii_digit()))?;
-            let path = normalise_repo_path(kind, project).ok()?;
-            repos
-                .iter()
-                .find(|r| r.kind == kind && r.path == path)
-                .map(|r| (r.path.clone(), number, act))
+            let named = || {
+                let project = find_str(&arguments, "projectPath")?;
+                let iid = find_str(&arguments, "iid")?;
+                let number = iid
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| *n > 0 && iid.bytes().all(|b| b.is_ascii_digit()))?;
+                let path = normalise_repo_path(kind, project).ok()?;
+                repos
+                    .iter()
+                    .find(|r| r.kind == kind && r.path == path)
+                    .map(|r| (r.path.clone(), number, act))
+            };
+            named()
         }
-    }
+    })
 }
 
 /// What a mutation not on the list is, by its name, so the refusal says so.
