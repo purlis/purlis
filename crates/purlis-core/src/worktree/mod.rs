@@ -2187,8 +2187,9 @@ pub struct Confined {
 /// its `.git` file names must be inside the workspace, and the common directory that names
 /// (`commondir`) must be the workspace clone's own `.git`, compared as written, links never
 /// resolved; each of the two must also resolve on disk to the path it folds to, so the
-/// directory checked is the one git uses. Answers the folder and that clone's `info/exclude`, checked down to the file, which
-/// are the paths to write through ([`crate::guest::wire_to`]).
+/// directory checked is the one git uses. Answers the folder and that clone's `info/exclude`,
+/// checked down to the file, which are the paths to write through
+/// ([`crate::guest::wire_to`]).
 ///
 /// A check before the write, as [`merge_at`]'s is: a folder swapped for a link between this
 /// answer and the write is not caught here (`guest::wire` confines each path below the folder
