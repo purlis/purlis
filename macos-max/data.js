@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796426941373,
+  "lastUpdate": 1796430095182,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -9546,6 +9546,126 @@ window.BENCHMARK_DATA = {
             "value": 136,
             "unit": "ms",
             "extra": "median of 10 switches: 135, 128, 142, 141, 135, 129, 129, 137, 139, 146 ms; worst 146 ms; commit 6379a41963feeacdb00c6a9b373557f7ba55081c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8ad130316ed27739a127fb84bf91d319bfb350db",
+          "message": "A2d: the fake forge's GitLab mode, REST only, round 2 (#8832) (#9049)\n\n* Fake forge: GitHub REST for pull requests and issues, with mergeable null until computed (#8829)\n\nThe fake answers pulls (create, read, list, patch, files, commits, update-branch) and issues\n(create, read, list, patch, comments, labels, the timeline, sub_issues, dependencies/blocked_by),\nrepo labels and milestones, over one number sequence. mergeable is null on the first read after\na head or base move and git merge-tree's answer once the fake's clock has moved past it. Lists\npage with GitHub's Link header (repositories/41/...), every API GET carries an ETag and answers\n304 to a matching If-None-Match, and the merge queue is a static empty one until A2e.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90XYG72ZSDHX4HTQQBGZF97\nPurlis-Persona: steward\n\n* A2a round 2: the fake forge's GitHub REST, fidelity fixes from the Fable review (#8829)\n\n- POST issues records a labeled event per label and milestoned, through set_labels.\n- A query key or value the fake does not model is a 404 naming it and an unknown row;\n  since (on updated_at), sort=comments for issues and sort/direction for pulls are modelled.\n- pulls?head=<branch> without an owner ignores the filter, as GitHub does (unverified, A7c).\n- Removing a label matches it case aside.\n- PATCH pulls checks the whole patch before moving the base, and ignores labels, a milestone\n  and a state reason.\n- state_reason is validated (422) and changes while an issue stays closed.\n- update-branch: GitHub's documented url and head-mismatch message (unverified, A7c).\n- mergeable: the first read after any move is null, even a tick after it; the answer comes a\n  tick after that read.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90Z2RGRE33XJ83GZX8VWB3K\nPurlis-Persona: steward\n\n* A2d: the fake forge's GitLab mode, REST only (#8832)\n\nGitLab's REST for group/proj: projects by path and id, merge requests\n(create, read, list, update, merge, pipelines, approvals, notes) with an\niid per project and kind, pipelines and jobs (trace, play, retry),\nrepository files, compare, branches, tags and commits, protected branches\nwith push and merge access levels, x-next-page pagination and GitLab's\nerror bodies (each unverified until a capture). A GitLab GraphQL call is\nan unknown row; an unmodelled query or body parameter is one too.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M910V648HP6X6JPPX9MAVS3D\nPurlis-Persona: steward\n\n* A2d round 2: the real glab against GitLab mode in CI, and the Fable review's fidelity fixes (#8832)\n\n- Listener case drives glab mr view and glab ci get -b main, then assert_clean.\n- Merge: 405 for a conflict already known or a deleted source; 422 for one found at merge.\n- remove_source_branch_after_merge is false, as the MR default.\n- Pipeline status: panics on an unmodelled job status, all-skipped is skipped,\n  allow_failure applies to any job (gitlab_allow_failure).\n- gitlab.rs names the unenforced push levels and allow_force_push for A2e (#8833).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M912RKJDRDM1P78EWF371C64\nPurlis-Persona: steward\n\n* glab_views_a_merge_request test opens with unsteered!() (PR #9007's red)\n\nThe steering gate wants purlis_core::unsteered!(); as each test's first\nstatement; a use line came before it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91BCVK6V3GJQHRD9W1FZX93\nPurlis-Persona: steward\n\n* fake-forge: name GitLab's repository compare and commit apart from GitHub's (#9028 after #9029)\n\nA2a2 (#9029) added FakeForge::compare and ::commit for GitHub's reads; A2d\nadded methods of the same names for GitLab's repository/compare and\nrepository/commits/:sha. Git merged both into one inherent impl set, which\ndoes not compile (E0592). They answer different forges with different\nsignatures, so neither can serve the other: GitHub's keep their names,\nGitLab's become repository_compare and repository_commit, after their paths.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91K8DBASWD2CBZ9DC5J6EET\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-04T23:39:33Z",
+          "tree_id": "d81a8a2a4419425145afc754aac890fc40abc7fb",
+          "url": "https://github.com/purlis/purlis/commit/8ad130316ed27739a127fb84bf91d319bfb350db"
+        },
+        "date": 1796430084145,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 44, 42, 40, 43, 41, 40, 43, 41, 40 ms; worst 47 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 44, 46, 45, 45, 43, 44, 46, 45 ms; worst 55 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 55, 51, 49, 50, 52, 50, 48, 53, 47 ms; worst 55 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 67, 50, 47, 50, 53, 49, 51, 49, 51 ms; worst 67 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 48, 48, 42, 36, 44, 37, 41, 41 ms; worst 48 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 310,
+            "unit": "ms",
+            "extra": "median of 10 switches: 310, 305, 306, 329, 310, 310, 313, 338, 308, 320 ms; worst 338 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 43, 41, 39, 42, 44, 42, 49, 41, 49 ms; worst 66 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 126, 144, 140, 132, 126, 120, 126, 125, 126 ms; worst 144 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 41, 43, 42, 43, 59, 40, 35, 40 ms; worst 59 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 39, 38, 37, 38, 38, 38, 38, 39, 40 ms; worst 40 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 37, 39, 41, 43, 41, 43, 43, 44, 42 ms; worst 44 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 42, 37, 44, 40, 39, 42, 43, 39 ms; worst 44 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 51, 37, 41, 40, 35, 50, 40, 53 ms; worst 53 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 263, 268, 261, 264, 276, 255, 265, 260, 265, 279 ms; worst 279 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 48, 40, 49, 44, 41, 42, 48, 43, 45 ms; worst 49 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 121, 135, 132, 123, 119, 128, 127, 116, 136 ms; worst 143 ms; commit 8ad130316ed27739a127fb84bf91d319bfb350db, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
