@@ -1,5 +1,5 @@
 {
-  "source": "GitHub GraphQL API (schema.graphql): PullRequest.merged, PullRequest.closed, PullRequest.headRefOid and PullRequest.mergeQueueEntry, read for #9038 and #8659",
+  "source": "GitHub GraphQL API (schema.graphql): PullRequest.merged, PullRequest.closed, PullRequest.headRefOid, PullRequest.baseRefName and PullRequest.mergeQueueEntry, read for #9038, #8659 and #9056",
   "exchanges": [
     {
       "call": {
@@ -8,7 +8,7 @@
           {
             "text": [
               "query",
-              "# Whether a pull request is merged, closed, or waits in its base branch's merge queue, and the head it is at: what settles a merge ask whose request landed another way (#9038) or was closed (#8659).\nquery Landing($owner: String!, $name: String!, $number: Int!) {\n  repository(owner: $owner, name: $name) {\n    pullRequest(number: $number) {\n      merged\n      closed\n      headRefOid\n      mergeQueueEntry {\n        state\n      }\n    }\n  }\n}\n"
+              "# Whether a pull request is merged, closed, or waits in its base branch's merge queue, and the head and base it is at: what settles a merge ask whose request landed another way (#9038) or was closed (#8659).\nquery Landing($owner: String!, $name: String!, $number: Int!) {\n  repository(owner: $owner, name: $name) {\n    pullRequest(number: $number) {\n      merged\n      closed\n      headRefOid\n      baseRefName\n      mergeQueueEntry {\n        state\n      }\n    }\n  }\n}\n"
             ]
           },
           {
@@ -33,7 +33,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"data\": {\"repository\": {\"pullRequest\": {\"merged\": false, \"closed\": false, \"headRefOid\": \"0123456789abcdef0123456789abcdef01234567\", \"mergeQueueEntry\": null}}}}",
+        "out": "{\"data\": {\"repository\": {\"pullRequest\": {\"merged\": false, \"closed\": false, \"headRefOid\": \"0123456789abcdef0123456789abcdef01234567\", \"baseRefName\": \"main\", \"mergeQueueEntry\": null}}}}",
         "err": ""
       }
     }

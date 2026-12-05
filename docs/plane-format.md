@@ -434,6 +434,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`<data>/app-state/<clone key>/skill-levels/<chat id>.json`](#dataapp-stateclone-keyskill-levelschat-idjson)
   - [`<data>/app-state/<clone key>/removed-folders/<ws>/<yyyy-mm>.jsonl`](#dataapp-stateclone-keyremoved-folderswsyyyy-mmjsonl)
   - [`<data>/app-state/<clone key>/folders-seen.json`, `sweep-consent.json` and `clock.json`](#dataapp-stateclone-keyfolders-seenjson-sweep-consentjson-and-clockjson)
+  - [`<data>/app-state/<clone key>/deleting-priority.json`](#dataapp-stateclone-keydeleting-priorityjson)
   - [`<data>/app-state/<clone key>/sweeper.lock`](#dataapp-stateclone-keysweeperlock)
   - [`<data>/app-state/<clone key>/removing/`](#dataapp-stateclone-keyremoving)
   - [`<data>/app-state/<clone key>/reserve`](#dataapp-stateclone-keyreserve)
@@ -10162,6 +10163,20 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 - **Written by:** `sweep::small::write`, from the sweeper.
 - **Git:** outside every project, in the data home.
 
+### `<data>/app-state/<clone key>/deleting-priority.json`
+- **Format:** one small JSON object, `{"plain": <string or null>}`, read and written as the
+  files above are (`sweep::small`, `Small::DeletingPriority`, `sweep::small::Priority`): why the
+  deleting queue last ran its children at normal priority, because this system refused the
+  background class (the wrapper exited 70, or could not be started; R-146), or `null` once a
+  child ran in that class again. A file not there, or unreadable, reads as `null`.
+- **Status:** **internal** (A4.2b, #8160). `purlis doctor` reads it for its row "Folders are
+  deleted at normal priority: this system refused the background class." (R-501).
+- **Tier:** Machine, device-bound — a fact about this machine's scheduler; deleting it only
+  hides the doctor row until the next child runs plain.
+- **Written by:** the deleting queue (`sweep::queue::Queue::recording_in`), on the app's queue
+  thread, only when what it holds changes.
+- **Git:** outside every project, in the data home.
+
 ### `<data>/app-state/<clone key>/sweeper.lock`
 - **Format:** an empty file, `0600`, opened through no link, whose `flock` the project's sweeper
   holds for as long as the app holds the project (map #7990, design §3.2, V2.3): one sweeper per
@@ -10284,7 +10299,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them. A
   move of the project carries it to the new clone key, so a removal under way is settled there
   (`appstate::REMOVALS_CARRIED_ON_A_MOVE`, R-152); a copy carries none, and FR-10's backup
-  leaves it out.
+  leaves it out. A mark's files (its `.jsonl`, `.lock`, kept manifest, `.restore.jsonl` and
+  `.restore.lock`) are kept while it is and expire together, once `mark_expires` says it has
+  (R-169): `StateRecords::expired_files` names them, and R1.2's expiry deletes them.
 - **Written by:** `sweep::intent::StateRecords` (`Records::step`, `lock_mark`,
   `settle_marker`) and `sweep::intent::recover`: only the person's processes. The restore
   record and its lock are Restore's (`sweep::restore::folder_restore` and `recover`, through

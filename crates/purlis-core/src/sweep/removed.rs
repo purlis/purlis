@@ -278,6 +278,19 @@ impl Removed {
         Ok(read)
     }
 
+    /// **Every removal of every workspace, whatever its age**, as `(workspace, entry)`: what
+    /// `purlis doctor` looks for a removed folder's place by (R-501). A workspace's folder that
+    /// cannot be opened is an error.
+    pub fn every_entry(&self) -> io::Result<Vec<(String, Entry)>> {
+        let mut every = Vec::new();
+        for ws in self.workspaces()? {
+            if let Some(dir) = self.ws_dir(&ws, false)? {
+                every.extend(read_dir(&dir)?.entries.into_iter().map(|e| (ws.clone(), e)));
+            }
+        }
+        Ok(every)
+    }
+
     /// What every workspace's Removed could not read, for `purlis doctor`. A workspace's folder
     /// that cannot be opened is an error.
     pub fn unreadable(&self) -> io::Result<Unreadable> {
