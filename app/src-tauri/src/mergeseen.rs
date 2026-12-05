@@ -64,6 +64,10 @@ pub(crate) trait Heads: Send + Sync {
         key: &WatchKey,
         caller: &Caller,
     ) -> Result<Vec<purlis_core::forge::pr::Merging>, ForgeError>;
+
+    /// **The commit `branch` is at in clone `at`**, read from git's files alone
+    /// ([`purlis_core::glrefresh::tip_of`]); `None` where it is not read for certain (#9071).
+    fn tip(&self, at: &CloneAt, branch: &str) -> Option<String>;
 }
 
 /// How a clone's `origin` is fetched: `fetch_remote` in the app.
@@ -437,10 +441,11 @@ impl MergesSeen {
     ///
     /// - the list `changed`, so a base may have moved;
     /// - a request is kept that no read was made for, as `by_head` keeps each new one, Unknown;
-    /// - or the last read left one it listed in Conflict, or not worked out, and its backoff is
-    ///   out: `Limits::mergeability_retry`, doubled at each read that leaves one so, up to
-    ///   `Limits::mergeability_retry_cap`. A request the read did not list (it lists
-    ///   `pr::OPEN_MERGEABILITY_LISTED`) is not one of them.
+    /// - or the last read left one it listed in Conflict, or not worked out, or Clean at a head
+    ///   that is not its branch's tip in a listed folder's clone (a push the closed list does
+    ///   not show, #9071), and its backoff is out: `Limits::mergeability_retry`, doubled at
+    ///   each read that leaves one so, up to `Limits::mergeability_retry_cap`. A request the
+    ///   read did not list (it lists `pr::OPEN_MERGEABILITY_LISTED`) is not one of them.
     ///
     /// Background, as the watch's own reads are, so the account's meter holds it once the hour
     /// is spent. Its answer is kept with each open answer; a request it does not name, and every
@@ -461,7 +466,7 @@ impl MergesSeen {
             return 0;
         }
         let now = self.time.monotonic();
-        let (caches, due) = {
+        let (caches, opens) = {
             let mut state = lock(&self.state);
             let caches: Vec<(&CloneAt, Arc<RequestCache>)> = clones
                 .iter()
@@ -475,6 +480,17 @@ impl MergesSeen {
                 state.settling.remove(key);
                 return 0;
             }
+            (caches, opens)
+        };
+        // Each open request's branch tip in a listed folder's clone, read outside the lock.
+        let (tips, stale) = self.tips(clones, &caches);
+        let behind = |number: u64, head: Option<&str>| {
+            tips.get(&number)
+                .zip(head)
+                .is_some_and(|(tip, head)| tip != head)
+        };
+        let due = {
+            let mut state = lock(&self.state);
             let settling = state.settling.entry(key.clone()).or_default();
             let unsettled = |listed: Option<&bool>| listed != Some(&false);
             let fresh = opens.iter().any(|(number, merges)| {
@@ -484,11 +500,8 @@ impl MergesSeen {
                 *merges != Mergeable::Clean && unsettled(settling.seen.get(number))
             });
             let out = settling.backoff.is_none_or(|backoff| now >= backoff.at);
-            let due = changed || fresh || (waiting && out);
-            (
-                caches,
-                due.then(|| opens.iter().map(|(number, _)| *number).collect::<Vec<_>>()),
-            )
+            let due = changed || fresh || ((waiting || stale) && out);
+            due.then(|| opens.iter().map(|(number, _)| *number).collect::<Vec<_>>())
         };
         let Some(asked) = due else {
             return 1;
@@ -513,7 +526,9 @@ impl MergesSeen {
             .collect();
         let left = read.is_err()
             || said.values().any(|one| {
-                one.mergeable != Mergeable::Clean && settling.seen.contains_key(&one.number)
+                settling.seen.contains_key(&one.number)
+                    && (one.mergeable != Mergeable::Clean
+                        || behind(one.number, one.head.as_deref()))
             });
         settling.backoff = left.then(|| {
             let wait = settling
@@ -543,6 +558,40 @@ impl MergesSeen {
         }
         settling.failing = read.is_err();
         1
+    }
+
+    /// **The tip of each open request's branch** in the clone of a listed folder on that branch
+    /// (#9071), by the request's number, where it is read for certain; and whether a request kept
+    /// Clean names a head that is not its tip, so the Clean is about another commit.
+    fn tips(
+        &self,
+        clones: &[(CloneAt, Vec<purlis_core::sweep::ListedFolder>)],
+        caches: &[(&CloneAt, Arc<RequestCache>)],
+    ) -> (BTreeMap<u64, String>, bool) {
+        use purlis_core::forge::pr::Mergeable;
+        let mut tips = BTreeMap::new();
+        let mut stale = false;
+        for (at, cache) in caches {
+            let listed = clones
+                .iter()
+                .filter(|(other, _)| other == *at)
+                .flat_map(|(_, folders)| folders)
+                .filter(|folder| !folder.gone);
+            for branch in listed.filter_map(|folder| folder.branch.as_deref()) {
+                let Some(open) =
+                    purlis_core::reposmodel::open_request(cache, &at.ws, &at.repo, branch)
+                else {
+                    continue;
+                };
+                let Some(tip) = self.heads.tip(at, branch) else {
+                    continue;
+                };
+                stale |= open.mergeable == Mergeable::Clean
+                    && open.head.as_deref().is_some_and(|head| head != tip);
+                tips.insert(open.number, tip);
+            }
+        }
+        (tips, stale)
     }
 
     /// **A fresh run's ask of the forge** for the project at `plane` (R-218): `by_head` of the
@@ -609,6 +658,11 @@ impl Heads for OfTheForge {
             host: key.account.host.clone(),
         };
         forge.backend().open_mergeability(caller, &key.path)
+    }
+
+    fn tip(&self, at: &CloneAt, branch: &str) -> Option<String> {
+        let clone = purlis_core::worktree::clone_within(&at.plane, &at.ws, &at.repo).ok()?;
+        purlis_core::glrefresh::tip_of(&clone, branch)
     }
 }
 

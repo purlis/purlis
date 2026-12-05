@@ -5,6 +5,7 @@
 //! read as the watch tells it, over merge watches on T1's `VirtualClock` that read nothing
 //! themselves, a fake `by_head` and a fake fetch. Nothing here reaches a forge or a remote.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -38,6 +39,8 @@ type Said = Result<Vec<purlis_core::forge::pr::Merging>, String>;
 pub(crate) struct Merging {
     pub(crate) answer: Arc<Mutex<Said>>,
     pub(crate) sent: Arc<Mutex<Vec<(String, Priority)>>>,
+    /// The commit each branch is at in its clone, as the fake reads it: none where not set.
+    pub(crate) tips: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 impl Default for Merging {
@@ -45,6 +48,7 @@ impl Default for Merging {
         Merging {
             answer: Arc::new(Mutex::new(Ok(Vec::new()))),
             sent: Arc::default(),
+            tips: Arc::default(),
         }
     }
 }
@@ -63,6 +67,28 @@ impl Merging {
                     .collect()
             })
             .map_err(str::to_owned);
+    }
+
+    /// The read answers `answer` from now on: each request's word and the commit its head is at.
+    pub(crate) fn says_at(&self, answer: &[(u64, Mergeable, &str)]) {
+        *self.answer.lock().unwrap() = Ok(answer
+            .iter()
+            .map(
+                |(number, mergeable, head)| purlis_core::forge::pr::Merging {
+                    number: *number,
+                    mergeable: *mergeable,
+                    head: Some((*head).to_owned()),
+                },
+            )
+            .collect());
+    }
+
+    /// `branch` is at `tip` in its clone from now on.
+    pub(crate) fn tip(&self, branch: &str, tip: &str) {
+        self.tips
+            .lock()
+            .unwrap()
+            .insert(branch.to_owned(), tip.to_owned());
     }
 
     /// The reads sent so far.
@@ -107,6 +133,10 @@ impl Heads for NoRequest {
             .unwrap()
             .clone()
             .map_err(ForgeError::new)
+    }
+
+    fn tip(&self, _at: &CloneAt, branch: &str) -> Option<String> {
+        self.1.tips.lock().unwrap().get(branch).cloned()
     }
 }
 
@@ -913,4 +943,50 @@ fn a_round_that_may_read_nothing_counts_nothing() {
         1,
         "an open request it may read for"
     );
+}
+
+/// **A Clean request whose head is not its branch's tip is read again on the backoff** (#9071,
+/// the #8988 review): once the branch moves in its clone (a push the closed list does not
+/// show), the Clean the last read gave is about another commit, so an unchanged round reads
+/// again, and keeps reading on `Limits::mergeability_retry`'s backoff while the read names a
+/// head that is not the tip. A read that names the tip settles it.
+#[test]
+fn a_clean_request_whose_head_is_not_its_branch_s_tip_is_read_again_on_the_backoff() {
+    const PUSHED: &str = "2222222222222222222222222222222222222222";
+    let bench = Bench::over(&["lane"], true);
+    bench.keep_open(&[("lane", 7)]);
+    bench.merging.tip("lane", TIP);
+    bench.merging.says_at(&[(7, Mergeable::Clean, TIP)]);
+    bench.hear(Vec::new());
+    assert_eq!(bench.reads().len(), 1);
+    for _ in 0..30 {
+        a_round_later(&bench, 1);
+    }
+    assert_eq!(bench.reads().len(), 1, "Clean at the tip is not read again");
+
+    // The branch moves on: the next round reads, and the forge has not seen it yet.
+    bench.merging.tip("lane", PUSHED);
+    a_round_later(&bench, 1);
+    assert_eq!(
+        bench.reads().len(),
+        2,
+        "Clean at a head that is not the tip"
+    );
+    a_round_later(&bench, 1);
+    assert_eq!(
+        bench.reads().len(),
+        3,
+        "read again once the first wait is out"
+    );
+    a_round_later(&bench, 1);
+    assert_eq!(bench.reads().len(), 3, "and the wait doubles");
+
+    // The forge names the tip: settled, and not read again.
+    bench.merging.says_at(&[(7, Mergeable::Clean, PUSHED)]);
+    a_round_later(&bench, 1);
+    assert_eq!(bench.reads().len(), 4);
+    for _ in 0..30 {
+        a_round_later(&bench, 1);
+    }
+    assert_eq!(bench.reads().len(), 4, "Clean at the tip again");
 }
