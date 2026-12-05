@@ -143,6 +143,32 @@ fn an_issue_or_commit_search_not_scoped_to_the_chats_repo_alone_is_refused() {
     }
 }
 
+/// #8399: a chat lists its own repo's issues with the filters GitHub documents for
+/// `GET /repos/{owner}/{repo}/issues`, each of which only narrows the list.
+#[test]
+fn the_chats_issue_list_is_carried_with_every_filter_github_documents() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for target in [
+        "/repos/acme/app/issues",
+        "/repos/acme/app/issues?state=open&labels=bug,flake&per_page=100",
+        "/repos/acme/app/issues?milestone=29&assignee=octocat&creator=octocat&mentioned=octocat",
+        "/repos/acme/app/issues?sort=updated&direction=desc&since=2026-11-01T00:00:00Z&page=2",
+        "/repos/acme/app/issues?type=Bug&state=all",
+    ] {
+        let out = get(&s, target);
+        assert!(forwarded(&out), "{target}: {out:?}");
+    }
+    // Another repo's list, and a key the list does not document, stay refused.
+    for target in [
+        "/repos/acme/other/issues?state=open",
+        "/repos/acme/app/issues?q=repo:acme/other",
+    ] {
+        let out = get(&s, target);
+        assert!(!forwarded(&out), "{target}: {out:?}");
+    }
+}
+
 #[test]
 fn a_pull_requests_merge_queue_entry_is_read_on_the_chats_repo() {
     purlis_core::unsteered!();

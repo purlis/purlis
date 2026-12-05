@@ -669,6 +669,8 @@ const READ_QUERY_KEYS: &[&str] = &[
     "labels",
     "label_name",
     "milestone",
+    // An issue list's issue type (`?type=Bug`), which only narrows it (#8399).
+    "type",
     "assignee",
     "assignee_id",
     "assignee_username",

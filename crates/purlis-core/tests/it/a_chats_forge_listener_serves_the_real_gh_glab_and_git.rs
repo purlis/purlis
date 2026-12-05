@@ -603,6 +603,136 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
     }
 }
 
+/// Issues made on the fake's own side, as earlier work would have left them.
+fn seed_issues(forge: &FakeForge, titles: &[&str]) {
+    for title in titles {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: "https://api.github.com/repos/acme/app/issues".to_owned(),
+                headers: Vec::new(),
+                body: serde_json::json!({ "title": title })
+                    .to_string()
+                    .into_bytes(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST issues {title}");
+    }
+}
+
+/// Every request the listener read so far, as `METHOD target`, for a failure to show.
+fn requests_seen(s: &Setup) -> String {
+    s.seen
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(method, target, body)| format!("{method} {target} {body}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// #8399 and #8303: the chat's own issue list, filtered, and `--paginate` past its first page,
+/// whose next page GitHub's `Link` names by `repositories/{id}/`.
+#[test]
+fn gh_lists_and_paginates_the_chats_own_issues_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_issues(&s.forge, &["First flake", "Second flake", "Third flake"]);
+    let (ok, text) = s.gh(&["api", "repos/acme/app/issues?state=all&per_page=100"]);
+    assert!(
+        ok && text.contains("Third flake"),
+        "{text}\n--- seen:\n{}",
+        requests_seen(&s)
+    );
+    let (ok, text) = s.gh(&[
+        "api",
+        "--paginate",
+        "repos/acme/app/issues?state=all&per_page=1",
+        "--jq",
+        ".[].title",
+    ]);
+    assert!(
+        ok && ["First flake", "Second flake", "Third flake"]
+            .iter()
+            .all(|t| text.contains(t)),
+        "{text}\n--- seen:\n{}",
+        requests_seen(&s)
+    );
+    assert!(
+        s.forge_was_sent("repositories/41/issues"),
+        "the second page was not asked by the repo's id: {}",
+        requests_seen(&s)
+    );
+    s.assert_clean();
+}
+
+/// #8081: `gh search issues` and `gh issue list --search`, scoped to the chat's own repo.
+#[test]
+fn gh_searches_the_chats_own_issues_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_a_pull_request_and_an_issue(&s.forge);
+    let mut refused = Vec::new();
+    for args in [
+        vec!["search", "issues", "--repo", "acme/app", "--state", "open"],
+        vec![
+            "issue",
+            "list",
+            "-R",
+            "github.localhost/acme/app",
+            "--search",
+            "is:open",
+        ],
+    ] {
+        let (_, text) = s.gh(&args);
+        if text.contains("purlis refused") {
+            refused.push(format!("gh {}: {}", args.join(" "), text.trim()));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "the proxy refused a search of the chat's own repo:\n{}\n--- seen:\n{}",
+        refused.join("\n"),
+        requests_seen(&s)
+    );
+    s.assert_clean();
+}
+
+/// #8310: code search stays off, even scoped to the chat's own repo (ADR 0128, amended
+/// 2026-12-02: "Code, repository and user searches stay off"), and nothing of it reaches the
+/// forge.
+#[test]
+fn gh_search_code_is_refused_even_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    for args in [
+        vec!["search", "code", "--repo", "acme/app", "fix"],
+        vec!["api", "search/code?q=fix+repo:acme/app"],
+    ] {
+        let (ok, text) = s.gh(&args);
+        assert!(
+            !ok && text.contains("purlis refused"),
+            "gh {}: {text}\n--- seen:\n{}",
+            args.join(" "),
+            requests_seen(&s)
+        );
+    }
+    assert!(
+        !s.forge_was_sent("search/code"),
+        "code search reached the forge"
+    );
+}
+
 #[test]
 fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
     purlis_core::unsteered!();
