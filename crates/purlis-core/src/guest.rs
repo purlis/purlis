@@ -999,6 +999,12 @@ fn exclude_state(
 /// the note of what was offered. So a caller holding the project's claim or lock, as a doctor
 /// fix does, can call it without waiting on itself. Keep it so.
 pub fn wire(plane: &Path, tree: &Path) -> Wired {
+    wire_with(plane, tree, None)
+}
+
+/// [`wire`], with each exclude write to `exclude` where one is given ([`wire_to`]), else to
+/// the file [`exclude_file`] finds.
+fn wire_with(plane: &Path, tree: &Path, exclude: Option<&Path>) -> Wired {
     // One listing per repository for the length of this wire, even when the caller did not
     // open a block: a wire asks the exclude's question twice over by construction.
     let _answers = crate::worktree::listing::answers();
@@ -1075,7 +1081,7 @@ pub fn wire(plane: &Path, tree: &Path) -> Wired {
     } else {
         let mut rels: Vec<String> = first_pass.into_iter().collect();
         rels.push(MARKER.to_owned());
-        register_excludes(plane, tree, &rels, Leaving::No)
+        register_excludes(plane, tree, &rels, Leaving::No, exclude)
     };
     if listed && !matches!(first, Wrote::Blocked(_)) {
         // The block now lists the purlis name, so a record charter wrote under the old one
@@ -1253,7 +1259,7 @@ pub fn wire(plane: &Path, tree: &Path) -> Wired {
     // The second pass settles the block on what the record says NOW: a withdrawal takes its
     // line with it, and a checkout left with nothing of charter's loses the block altogether
     // — which reading the record from before the writes would skip.
-    let (second, owned) = settle_block(plane, tree);
+    let (second, owned) = settle_block(plane, tree, exclude);
     // One row for the two passes, worst first: blocked whichever pass hit it, then a line
     // left out over a file of yours, then the pass that actually wrote. Two rows would report
     // one file twice.
@@ -1294,9 +1300,9 @@ fn commits_a_marker(tree: &Path) -> Option<&'static str> {
 /// After the files, never before: a withdrawal takes its line with it, a line added for a
 /// file that was then not written leaves again (its path is confirmed absent), and a checkout
 /// left with nothing of charter's loses the block altogether.
-fn settle_block(plane: &Path, tree: &Path) -> (Wrote, Vec<String>) {
+fn settle_block(plane: &Path, tree: &Path, exclude: Option<&Path>) -> (Wrote, Vec<String>) {
     let owned = charter_owned(tree, &layer::read_record(tree));
-    let (wrote, _) = register_excludes(plane, tree, &owned, Leaving::No);
+    let (wrote, _) = register_excludes(plane, tree, &owned, Leaving::No, exclude);
     (wrote, owned)
 }
 
@@ -1405,7 +1411,7 @@ fn guide(plane: &Path, tree: &Path, text: &str) -> Guidance {
     if !rels.iter().any(|r| r == MARKER) {
         rels.push(MARKER.to_owned());
     }
-    let (first, left) = register_excludes(plane, tree, &rels, Leaving::No);
+    let (first, left) = register_excludes(plane, tree, &rels, Leaving::No, None);
     if !matches!(first, Wrote::Blocked(_)) {
         // As in `wire`: hidden first, then moved.
         let _ = layer::carry_over(tree);
@@ -1424,7 +1430,7 @@ fn guide(plane: &Path, tree: &Path, text: &str) -> Guidance {
     let outcome = write_guidance(tree, text, &record);
     // Always, whatever the write did: a line added above for a file that was then not written
     // leaves again here, because its path is confirmed absent.
-    settle_block(plane, tree);
+    settle_block(plane, tree, None);
     outcome
 }
 
@@ -1970,15 +1976,6 @@ pub fn git_dir(root: &Path) -> Option<PathBuf> {
 /// pattern in the main repository's `.git/info/exclude` hides it. `commondir` is the pointer
 /// git itself leaves for this, holding a path relative to the worktree's gitdir.
 pub fn exclude_file(root: &Path) -> Option<PathBuf> {
-    if let Some(pinned) = PINNED.with(|pinned| {
-        pinned
-            .borrow()
-            .as_ref()
-            .filter(|(tree, _)| tree == root)
-            .map(|(_, exclude)| exclude.clone())
-    }) {
-        return Some(pinned);
-    }
     let mut dir = git_dir(root)?;
     if let Ok(common) = std::fs::read_to_string(dir.join("commondir")) {
         let common = common.trim();
@@ -1990,28 +1987,12 @@ pub fn exclude_file(root: &Path) -> Option<PathBuf> {
     Some(dir.join("info").join("exclude"))
 }
 
-thread_local! {
-    /// The exclude file [`wire_to`] was handed for its tree, while that wire runs: every
-    /// [`exclude_file`] of that tree answers it, so the file is never looked up again.
-    static PINNED: std::cell::RefCell<Option<(PathBuf, PathBuf)>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 /// **[`wire`], writing the exclude block only to `exclude`**, the file its caller confined
-/// ([`crate::worktree::confined`]): nothing in the wire looks the file up from `tree`'s `.git`
-/// again, so what was checked is what is written.
+/// ([`crate::worktree::confined`]): it is handed to each exclude write of the wire, so the file
+/// is never looked up from `tree`'s `.git` for a write. Reads of the block's state still look it
+/// up, which for a folder `confined` passed answers the same file.
 pub fn wire_to(plane: &Path, tree: &Path, exclude: &Path) -> Wired {
-    struct Unpin;
-    impl Drop for Unpin {
-        fn drop(&mut self) {
-            PINNED.with(|pinned| *pinned.borrow_mut() = None);
-        }
-    }
-    PINNED.with(|pinned| {
-        *pinned.borrow_mut() = Some((tree.to_path_buf(), exclude.to_path_buf()));
-    });
-    let _unpin = Unpin;
-    wire(plane, tree)
+    wire_with(plane, tree, Some(exclude))
 }
 
 /// A path with its `.` and `..` folded lexically. Not `canonicalize`: `commondir` is git's own
@@ -2296,8 +2277,13 @@ fn register_excludes(
     tree: &Path,
     rels: &[String],
     leaving: Leaving<'_>,
+    exclude: Option<&Path>,
 ) -> (Wrote, BTreeSet<String>) {
-    let Some(path) = exclude_file(tree) else {
+    // Handed in by a wire whose caller confined the file ([`wire_to`]): written as handed.
+    let Some(path) = exclude
+        .map(Path::to_path_buf)
+        .or_else(|| exclude_file(tree))
+    else {
         return (
             Wrote::Blocked(format!(
                 "{} has no git directory purlis can find",
@@ -4180,7 +4166,7 @@ mod tests {
         let (dir, plane, tree, record) = mirrored_once(PLAIN, "# ops\n");
         layer::publish_io(&tree, &record).unwrap();
         let owned = charter_owned(&tree, &record);
-        let (wrote, left) = register_excludes(&plane, &tree, &owned, Leaving::No);
+        let (wrote, left) = register_excludes(&plane, &tree, &owned, Leaving::No, None);
         assert_eq!((wrote, left.len()), (Wrote::Created, 0));
         let want = BTreeMap::from([(PLAIN.to_owned(), "# ops\n".to_owned())]);
         let offered = offered_as(&record);

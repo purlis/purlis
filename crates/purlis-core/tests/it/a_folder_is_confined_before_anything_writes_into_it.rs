@@ -229,3 +229,111 @@ fn the_wire_writes_only_the_exclude_file_it_was_handed() {
         "the file a lookup would find is untouched"
     );
 }
+
+/// The relative path from directory `from` to `to`, both resolved, through their common
+/// ancestor: as git writes a relative pointer.
+fn relative(from: &std::path::Path, to: &std::path::Path) -> std::path::PathBuf {
+    let from = from.canonicalize().unwrap();
+    let to = to.canonicalize().unwrap();
+    let shared = from
+        .components()
+        .zip(to.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out = std::path::PathBuf::new();
+    for _ in shared..from.components().count() {
+        out.push("..");
+    }
+    for part in to.components().skip(shared) {
+        out.push(part);
+    }
+    out
+}
+
+/// **A gitdir with a link before a `..` is refused** (M2): lexically it folds into the folder,
+/// but git and the kernel follow the link and then climb from where it leads.
+#[cfg(unix)]
+#[test]
+fn a_gitdir_with_a_link_before_a_dot_dot_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    let sub = folder.join("sub");
+    let folded = sub.join("g");
+    std::fs::create_dir_all(&folded).unwrap();
+    std::fs::write(
+        folded.join("commondir"),
+        format!("{}\n", f.clone.join(".git").display()),
+    )
+    .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(outside.path().join("x")).unwrap();
+    std::fs::create_dir_all(outside.path().join("g")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("x"), sub.join("lnk")).unwrap();
+    std::fs::write(
+        folder.join(".git"),
+        format!("gitdir: {}/lnk/../g\n", sub.display()),
+    )
+    .unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// **A commondir with a link before a `..` is refused** (M2): it folds to the clone's `.git`,
+/// but on disk it climbs from where the link leads.
+#[cfg(unix)]
+#[test]
+fn a_commondir_with_a_link_before_a_dot_dot_is_refused() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    let gitdir = folder.join("sub").join("g");
+    std::fs::create_dir_all(&gitdir).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(outside.path().join("deep").join("x")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("deep").join("x"), gitdir.join("lnk2")).unwrap();
+    let climb = relative(&gitdir, &f.clone.join(".git"));
+    std::fs::write(
+        gitdir.join("commondir"),
+        format!("lnk2/../{}\n", climb.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join(".git"),
+        format!("gitdir: {}\n", gitdir.display()),
+    )
+    .unwrap();
+
+    let refused = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").unwrap_err();
+
+    assert!(matches!(refused, Refusal::Outside(_)), "{refused:?}");
+}
+
+/// **git's own relative pointers pass** (M2): a `.git` file naming its gitdir relatively, as
+/// `worktree.useRelativePaths` writes it, with the `../..` commondir git always writes.
+#[test]
+fn git_s_own_relative_pointers_pass() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    let folder = cut(&f, "piece");
+    let text = std::fs::read_to_string(folder.join(".git")).unwrap();
+    let gitdir = std::path::PathBuf::from(text.trim().trim_start_matches("gitdir:").trim());
+    assert_eq!(
+        std::fs::read_to_string(gitdir.join("commondir"))
+            .unwrap()
+            .trim(),
+        "../..",
+        "git writes its commondir relatively"
+    );
+    std::fs::write(
+        folder.join(".git"),
+        format!("gitdir: {}\n", relative(&folder, &gitdir).display()),
+    )
+    .unwrap();
+
+    let confined = worktree::confined(&f.plane, &f.ws, &f.repo, "piece").expect("confined");
+
+    assert_eq!(confined.folder, folder);
+}

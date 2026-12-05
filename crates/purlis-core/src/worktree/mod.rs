@@ -2185,7 +2185,8 @@ pub struct Confined {
 /// through no link, the same checks [`merge_at`] makes. And its git directory: the `gitdir`
 /// its `.git` file names must be inside the workspace, and the common directory that names
 /// (`commondir`) must be the workspace clone's own `.git`, compared as written, links never
-/// resolved. Answers the folder and that clone's `info/exclude`, checked down to the file, which
+/// resolved; each of the two must also resolve on disk to the path it folds to, so the
+/// directory checked is the one git uses. Answers the folder and that clone's `info/exclude`, checked down to the file, which
 /// are the paths to write through ([`crate::guest::wire_to`]).
 ///
 /// A check before the write, as [`merge_at`]'s is: a folder swapped for a link between this
@@ -2220,12 +2221,21 @@ pub fn confined(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Confi
                 .map(|dir| PathBuf::from(dir.trim()))
         })
         .ok_or_else(|| outside(&dot))?;
-    let gitdir = as_given(crate::guest::normalise(&folder.join(named)));
-    let gitdir = within_workspace(plane, ws, &gitdir)?;
-    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(common) if !common.trim().is_empty() => {
-            as_given(crate::guest::normalise(&gitdir.join(common.trim())))
+    // Folded lexically to be checked, and held to what the filesystem makes of the path as
+    // written, which is what git and the kernel follow: a link before a `..` folds away
+    // lexically but is followed on disk, so a path that resolves anywhere but its fold is
+    // refused. git's own relative pointers (`../..`, `worktree.useRelativePaths`) resolve to
+    // their fold and pass.
+    let held = |written: PathBuf| -> Result<PathBuf, Refusal> {
+        let folded = as_given(crate::guest::normalise(&written));
+        match written.canonicalize() {
+            Ok(real) if as_given(real.clone()) == folded => Ok(folded),
+            _ => Err(outside(&written)),
         }
+    };
+    let gitdir = within_workspace(plane, ws, &held(folder.join(named))?)?;
+    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
+        Ok(common) if !common.trim().is_empty() => held(gitdir.join(common.trim()))?,
         _ => gitdir.clone(),
     };
     if common != own {
