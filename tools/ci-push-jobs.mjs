@@ -397,43 +397,90 @@ export function requiredDrift(live) {
   };
 }
 
-/** `gh` with JSON out, tried three times: an API error is not an answer. */
-function gh(args) {
-  for (let attempt = 1; ; attempt += 1) {
+/**
+ * How long `queue-verdict` waits before each new try of a read GitHub did not answer: about three
+ * minutes in all, longer than a secondary rate limit or a short outage usually lasts. Each wait is
+ * longer than the one before it.
+ */
+export const RETRY_SECONDS = [10, 20, 30, 40, 50, 60];
+
+/** `gh` with JSON out, once: its error carries what `gh` said on stderr. */
+function ghOnce(args) {
+  try {
+    return JSON.parse(execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  } catch (error) {
+    const said = String(error.stderr ?? "").trim().split("\n").at(-1);
+    throw new Error(said || error.message);
+  }
+}
+
+const sleepSeconds = (seconds) => execFileSync("sleep", [String(seconds)]);
+
+/** `call()`, tried again after each wait in `RETRY_SECONDS`: an API error is not an answer. */
+function retried(call, sleep) {
+  for (let attempt = 0; ; attempt += 1) {
     try {
-      return JSON.parse(execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }));
+      return call();
     } catch (error) {
-      if (attempt === 3) throw error;
-      execFileSync("sleep", [String(attempt * 15)]);
+      if (attempt === RETRY_SECONDS.length) {
+        const waited = RETRY_SECONDS.reduce((a, b) => a + b, 0);
+        throw new Error(`${attempt + 1} tries over ${waited} s: ${error.message}`);
+      }
+      sleep(RETRY_SECONDS[attempt]);
     }
   }
 }
 
+const ERROR = "::error title=queue verdict::";
+
 /**
  * `queue-verdict [sha]`: the push run's job of the same name. It reads every merge group run of
- * the commit and fails unless each check `queueChecks` names passed in one of them.
+ * the commit and returns 1, with one `::error` line, unless each check in `want` passed in one of
+ * them. `gh` runs one `gh` command and returns its JSON; `sleep` waits so many seconds.
  */
-function queueVerdictMain(sha, workflow) {
-  const repo = process.env.GITHUB_REPOSITORY;
-  if (!sha || !repo) throw new Error("queue-verdict needs a commit and GITHUB_REPOSITORY");
-  const want = queueChecks(readFileSync(workflow, "utf8"));
-  const { workflow_runs: listed } = gh(["api", `repos/${repo}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${sha}&per_page=100`]);
-  const runs = listed.map((run) =>
-    gh(["api", "--paginate", "--slurp", `repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`]).flatMap((page) => page.jobs),
-  );
+export function queueVerdictMain({ sha, repo, want, gh = ghOnce, sleep = sleepSeconds, log = console.log }) {
+  let runs;
+  try {
+    const read = (args) => retried(() => gh(args), sleep);
+    const { workflow_runs: listed } = read(["api", `repos/${repo}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${sha}&per_page=100`]);
+    runs = listed.map((run) =>
+      read(["api", "--paginate", "--slurp", `repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`]).flatMap((page) => page.jobs),
+    );
+  } catch (error) {
+    log(
+      `${ERROR}Could not read ${sha}'s merge group runs from GitHub's API, after ${error.message}. ` +
+        "Nothing is known to be wrong with the commit: re-run this job once the API answers, and this run goes green if the queue passed it.",
+    );
+    return 1;
+  }
+  if (runs.length === 0) {
+    log(
+      `${ERROR}${sha} reached main without the merge queue (a push past it, or a bypass), so nothing ran the checks this push leaves to it: ${want.join("; ")}. ` +
+        "main stays red, and tools/land.mjs lands nothing, until a commit after it passes. To clear it, land a pull request through the queue labelled fixes-main " +
+        "(the fix, if the commit needs one): its merge group runs every check on main as it then is, and its push run reads that.",
+    );
+    return 1;
+  }
   const { green, why } = queueVerdict(runs, want);
   if (green) {
-    console.log(`The merge queue passed ${sha}'s ${want.length} checks this push does not run: ${want.join("; ")}.`);
+    log(`The merge queue passed ${sha}'s ${want.length} checks this push does not run: ${want.join("; ")}.`);
     return 0;
   }
-  console.log(`::error title=queue verdict::${sha}: ${why}. This push runs only what the queue does not (#9069), so its run is red; the nightly runs everything.`);
+  log(`${ERROR}${sha}: ${why}. This push runs only what the queue does not (#9069), so its run is red; the nightly runs everything.`);
   return 1;
 }
 
 function main(argv) {
   const ci = fileURLToPath(new URL("../.github/workflows/ci.yml", import.meta.url));
   if (argv[0] === "queue-verdict") {
-    process.exitCode = queueVerdictMain(argv[1] ?? process.env.GITHUB_SHA, ci);
+    const sha = argv[1] ?? process.env.GITHUB_SHA;
+    const repo = process.env.GITHUB_REPOSITORY;
+    if (!sha || !repo) {
+      console.log(`${ERROR}queue-verdict needs a commit (its argument or GITHUB_SHA) and GITHUB_REPOSITORY.`);
+      process.exitCode = 1;
+      return;
+    }
+    process.exitCode = queueVerdictMain({ sha, repo, want: queueChecks(readFileSync(ci, "utf8")) });
     return;
   }
   const path = argv[0] ?? ci;

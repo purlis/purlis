@@ -26,6 +26,7 @@ import {
   onPush,
   queueChecks,
   queueVerdict,
+  queueVerdictMain,
   requiredDrift,
   sortJobs,
 } from "./ci-push-jobs.mjs";
@@ -452,3 +453,58 @@ test("queue-verdict asks the merge group only for checks the queue gates on, and
   assert.deepEqual(new Set(queueChecks(text)), new Set(skipped));
 });
 
+
+/** The two reads `queue-verdict` makes, answered: the commit's merge group runs, and each one's jobs. */
+const answering = (runs) => (args) => {
+  const path = args.find((arg) => arg.startsWith("repos/"));
+  if (path.includes("/workflows/ci.yml/runs?")) return { workflow_runs: runs.map((_, id) => ({ id })) };
+  const id = Number(/\/runs\/(\d+)\/jobs/.exec(path)[1]);
+  return [{ jobs: runs[id] }];
+};
+const verdictOf = ({ gh, want = ["web"] }) => {
+  const lines = [];
+  const slept = [];
+  const code = queueVerdictMain({ sha: "abc", repo: "o/r", want, gh, sleep: (s) => slept.push(s), log: (line) => lines.push(line) });
+  return { code, lines, slept };
+};
+
+test("queue-verdict asks GitHub again for about three minutes before it gives up", () => {
+  let calls = 0;
+  const flaky = (args) => {
+    calls += 1;
+    if (calls <= 3) throw new Error("HTTP 502: Bad Gateway");
+    return answering([[{ name: "web", conclusion: "success" }]])(args);
+  };
+  const { code, slept } = verdictOf({ gh: flaky });
+  assert.equal(code, 0);
+  assert.equal(slept.length, 3);
+  const never = verdictOf({ gh: () => { throw new Error("HTTP 403: API rate limit exceeded"); } });
+  const waited = never.slept.reduce((a, b) => a + b, 0);
+  assert.ok(waited >= 170 && waited <= 240, `waited ${waited} s`);
+});
+
+test("queue-verdict that cannot read GitHub says so in one error, naming the cause, and throws nothing", () => {
+  const { code, lines } = verdictOf({ gh: () => { throw new Error("HTTP 403: API rate limit exceeded"); } });
+  assert.equal(code, 1);
+  const errors = lines.filter((line) => line.startsWith("::error"));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /^::error title=queue verdict::/);
+  assert.match(errors[0], /GitHub's API/);
+  assert.match(errors[0], /API rate limit exceeded/);
+  assert.match(errors[0], /re-run/i);
+});
+
+test("a commit no merge group ran is red, with an error that says how to clear it", () => {
+  const { code, lines } = verdictOf({ gh: answering([]) });
+  assert.equal(code, 1);
+  const [error] = lines.filter((line) => line.startsWith("::error"));
+  assert.match(error, /without the merge queue/);
+  assert.match(error, /web/, "it names the checks nothing ran");
+  assert.match(error, /fixes-main/, "it says how main goes green again");
+});
+
+test("queue-verdict is green when the merge group passed every check it asks for", () => {
+  const { code, lines } = verdictOf({ gh: answering([[{ name: "web", conclusion: "success" }]]) });
+  assert.equal(code, 0);
+  assert.ok(!lines.some((line) => line.startsWith("::error")));
+});

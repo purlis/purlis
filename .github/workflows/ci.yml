@@ -234,7 +234,9 @@ jobs:
     name: the merge queue passed this commit
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # Each read of GitHub's API is tried for about three minutes (`RETRY_SECONDS`) before the job
+    # names the outage in an error: room for one read's whole wait and the rest's answers.
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
