@@ -23,6 +23,9 @@
 //!    due until the cache its sweeper's runs read holds an answer for its branch, and is handed
 //!    on again at the repo's next read. A trigger merged into a cache-only run asks nothing.
 //!
+//! 5. **How the open requests merge** (#8855): on GitHub, one read a round at most, for every
+//!    open request the RequestCache keeps of the repo ([`MergesSeen::merging`]).
+//!
 //! **Making a folder due removes nothing** (R-221). The sweeper's judge decides, and only
 //! `merged::holding`'s whole-commit check and ancestry test on the local tip reach
 //! `InMergedRequest`: a spoofed or stale entry finishes nothing.
@@ -53,6 +56,14 @@ pub(crate) trait Heads: Send + Sync {
         caller: &Caller,
         branch: &str,
     ) -> Result<Option<purlis_core::forge::pr::Request>, ForgeError>;
+
+    /// **How each open request of `key`'s repo merges**, in one read (#8855): the forge's
+    /// `open_mergeability`.
+    fn mergeability(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+    ) -> Result<Vec<purlis_core::forge::pr::Merging>, ForgeError>;
 }
 
 /// How a clone's `origin` is fetched: `fetch_remote` in the app.
@@ -92,6 +103,21 @@ struct Backoff {
     wait: std::time::Duration,
 }
 
+/// **What GitHub's last mergeability read of a repo left** (#8855): each open request it was
+/// made for, and whether it listed it; when one it left unsettled is read again; and whether
+/// the read failed, which is logged once until it is made again.
+#[derive(Debug, Default)]
+struct Settling {
+    /// Each request the last read was made for: `true` where it listed it. One it did not list
+    /// is Unknown, never Clean, and is not read again for until the list changes.
+    seen: BTreeMap<u64, bool>,
+    /// When a request listed in Conflict, or not worked out, is read again: doubled at each
+    /// read that leaves one so, from `Limits::mergeability_retry` to its cap.
+    backoff: Option<Backoff>,
+    /// Whether the last read failed.
+    failing: bool,
+}
+
 /// A due folder: the request it was matched to, and its branch.
 type Due = BTreeMap<Folder, (u64, String)>;
 
@@ -113,6 +139,9 @@ struct State {
     failing: BTreeMap<CloneAt, Backoff>,
     /// Each held project's sweeper, by its plane, with the token it was registered under.
     hands: BTreeMap<PathBuf, Handing>,
+    /// **Each GitHub repo's mergeability reads** (#8855): what the last one left, and when
+    /// the next is due.
+    settling: BTreeMap<WatchKey, Settling>,
     /// The token the next registration gets.
     tokens: u64,
     /// Every trigger handed, for a test: to which project, and what.
@@ -152,9 +181,7 @@ impl MergesSeen {
     pub(crate) fn hears(self: &Arc<Self>) -> Hears {
         let seen = Arc::downgrade(self);
         Arc::new(move |key: &WatchKey, read: &Read| {
-            if let Some(seen) = seen.upgrade() {
-                seen.heard(key, read);
-            }
+            seen.upgrade().map_or(0, |seen| seen.heard(key, read))
         })
     }
 
@@ -230,20 +257,34 @@ impl MergesSeen {
     /// makes nothing due. A changed list makes due each folder whose branch is a new own
     /// entry's head ref; then, changed or not, each clone with a folder due is fetched once,
     /// and each project's due folders whose clone fetched, with those handed on before that no
-    /// fresh run has answered yet, are handed on as one trigger.
-    pub(crate) fn heard(&self, key: &WatchKey, read: &Read) {
+    /// fresh run has answered yet, are handed on as one trigger. Last, on GitHub, how the
+    /// repo's open requests merge is read where it could have moved ([`MergesSeen::merging`]).
+    pub(crate) fn heard(&self, key: &WatchKey, read: &Read) -> u32 {
         let Ok(polled) = read else {
-            return;
+            // Nothing is read on a failed list, and the next round may read as before.
+            return u32::from(lock(&self.state).settling.contains_key(key));
         };
         let Some(watches) = self.watches.get().and_then(Weak::upgrade) else {
-            return;
+            return 0;
         };
         let clones = watches.clones_of(key);
+        self.made_due(key, polled, &clones);
+        self.merging(key, matches!(polled, Polled::Changed(_)), &clones)
+    }
+
+    /// Steps 1-4 of [`MergesSeen::heard`]: what a changed list makes due, the fetch and the
+    /// trigger.
+    fn made_due(
+        &self,
+        key: &WatchKey,
+        polled: &Polled<Vec<purlis_core::forge::pr::Closed>>,
+        clones: &[(CloneAt, Vec<purlis_core::sweep::ListedFolder>)],
+    ) {
         let mut handing: BTreeMap<PathBuf, Vec<(Folder, u64)>> = BTreeMap::new();
         {
             let mut state = lock(&self.state);
             // Handed on before: still due where no fresh run has kept an answer for the branch.
-            for (at, _) in &clones {
+            for (at, _) in clones {
                 let Some(asking) = state.asking.remove(at) else {
                     continue;
                 };
@@ -269,7 +310,7 @@ impl MergesSeen {
             }
             if let Polled::Changed(list) = polled {
                 let new = state.marks.entry(key.clone()).or_default().new_in(list);
-                for (at, folders) in &clones {
+                for (at, folders) in clones {
                     let matched = purlis_core::sweep::merges::matched(&new, folders);
                     let Some(cache) = Self::cache_of(&state, &at.plane) else {
                         continue;
@@ -389,6 +430,121 @@ impl MergesSeen {
         }
     }
 
+    /// **How the open requests of `key`'s repo merge** (#8855, R-287; R-533, R-229): on
+    /// GitHub, whose list of pull requests does not say (D28.32), one read for every open
+    /// request the RequestCaches of the repo's clones keep, at most once a round, and only where
+    /// it could tell something new:
+    ///
+    /// - the list `changed`, so a base may have moved;
+    /// - a request is kept that no read was made for, as `by_head` keeps each new one, Unknown;
+    /// - or the last read left one it listed in Conflict, or not worked out, and its backoff is
+    ///   out: `Limits::mergeability_retry`, doubled at each read that leaves one so, up to
+    ///   `Limits::mergeability_retry_cap`. A request the read did not list (it lists
+    ///   `pr::OPEN_MERGEABILITY_LISTED`) is not one of them.
+    ///
+    /// Background, as the watch's own reads are, so the account's meter holds it once the hour
+    /// is spent. Its answer is kept with each open answer; a request it does not name, and every
+    /// one after a read that failed, is Unknown, never Clean. A failed read is logged once, and
+    /// its reading again once more. The checks are not read here: the folder's recorded CI
+    /// stands for them (D28.35).
+    ///
+    /// Answers the reads the repo's next round may make, for the watch to pace as its own: one
+    /// where an open request is kept, none otherwise.
+    fn merging(
+        &self,
+        key: &WatchKey,
+        changed: bool,
+        clones: &[(CloneAt, Vec<purlis_core::sweep::ListedFolder>)],
+    ) -> u32 {
+        use purlis_core::forge::pr::Mergeable;
+        if key.account.kind != purlis_core::forge::Kind::GitHub {
+            return 0;
+        }
+        let now = self.time.monotonic();
+        let (caches, due) = {
+            let mut state = lock(&self.state);
+            let caches: Vec<(&CloneAt, Arc<RequestCache>)> = clones
+                .iter()
+                .filter_map(|(at, _)| Some((at, Self::cache_of(&state, &at.plane)?)))
+                .collect();
+            let opens: Vec<(u64, Mergeable)> = caches
+                .iter()
+                .flat_map(|(at, cache)| cache.opens(&at.ws, &at.repo))
+                .collect();
+            if opens.is_empty() {
+                state.settling.remove(key);
+                return 0;
+            }
+            let settling = state.settling.entry(key.clone()).or_default();
+            let unsettled = |listed: Option<&bool>| listed != Some(&false);
+            let fresh = opens.iter().any(|(number, merges)| {
+                *merges != Mergeable::Clean && !settling.seen.contains_key(number)
+            });
+            let waiting = opens.iter().any(|(number, merges)| {
+                *merges != Mergeable::Clean && unsettled(settling.seen.get(number))
+            });
+            let out = settling.backoff.is_none_or(|backoff| now >= backoff.at);
+            let due = changed || fresh || (waiting && out);
+            (
+                caches,
+                due.then(|| opens.iter().map(|(number, _)| *number).collect::<Vec<_>>()),
+            )
+        };
+        let Some(asked) = due else {
+            return 1;
+        };
+        let caller = Caller::window()
+            .as_account(key.account.clone())
+            .background();
+        let read = self.heads.mergeability(key, &caller);
+        let said: BTreeMap<u64, purlis_core::forge::pr::Merging> = match &read {
+            Ok(said) => said.iter().map(|one| (one.number, one.clone())).collect(),
+            Err(_) => BTreeMap::new(),
+        };
+        for (at, cache) in &caches {
+            cache.merging(&at.ws, &at.repo, &said);
+        }
+        let mut state = lock(&self.state);
+        let settling = state.settling.entry(key.clone()).or_default();
+        // After a failed read every request is Unknown, each read again on the backoff.
+        settling.seen = asked
+            .iter()
+            .map(|number| (*number, read.is_err() || said.contains_key(number)))
+            .collect();
+        let left = read.is_err()
+            || said.values().any(|one| {
+                one.mergeable != Mergeable::Clean && settling.seen.contains_key(&one.number)
+            });
+        settling.backoff = left.then(|| {
+            let wait = settling
+                .backoff
+                .map_or(self.limits.mergeability_retry, |was| {
+                    was.wait
+                        .saturating_mul(2)
+                        .min(self.limits.mergeability_retry_cap)
+                });
+            Backoff {
+                at: now.saturating_add(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
+                wait,
+            }
+        });
+        match (&read, settling.failing) {
+            (Err(why), false) => tracing::info!(
+                "purlis: how {}'s open pull requests merge was not read, so none is known \
+                 until a read is made: {}",
+                purlis_core::shown::one_line(&key.path, 120),
+                purlis_core::shown::one_line(&why.to_string(), 200)
+            ),
+            (Ok(_), true) => tracing::info!(
+                "purlis: how {}'s open pull requests merge is read again",
+                purlis_core::shown::one_line(&key.path, 120)
+            ),
+            _ => {}
+        }
+        settling.failing = read.is_err();
+        1
+    }
+
     /// **A fresh run's ask of the forge** for the project at `plane` (R-218): `by_head` of the
     /// branch, as the account the clone's merge watch reads it as, background, as the watch's
     /// own reads are, so the account's meter holds it once the hour is spent. A clone not
@@ -441,6 +597,18 @@ impl Heads for OfTheForge {
             host: key.account.host.clone(),
         };
         forge.backend().by_head(caller, &key.path, branch)
+    }
+
+    fn mergeability(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+    ) -> Result<Vec<purlis_core::forge::pr::Merging>, ForgeError> {
+        let forge = purlis_core::forge::Forge {
+            kind: key.account.kind,
+            host: key.account.host.clone(),
+        };
+        forge.backend().open_mergeability(caller, &key.path)
     }
 }
 

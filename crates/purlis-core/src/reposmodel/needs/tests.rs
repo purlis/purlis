@@ -24,8 +24,15 @@ fn open(number: u64, mergeable: Mergeable, checks: Checks) -> OpenRequest {
         number,
         mergeable,
         checks,
+        head: None,
     }
 }
+
+/// The commit a folder's branch is at, in the cases where its recorded CI is about it.
+const TIP: &str = "1111111111111111111111111111111111111111";
+/// Another commit: the one a push or a force-push left the branch at, or the local commit
+/// not yet pushed.
+const OTHER: &str = "2222222222222222222222222222222222222222";
 
 fn layers(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
@@ -41,6 +48,7 @@ fn quiet() -> Sources {
         chat_in_it: false,
         plane_layers: layers(&["claude"]),
         folder_layers: layers(&["claude"]),
+        tip: None,
     }
 }
 
@@ -75,6 +83,7 @@ fn each_needs_you_fact_comes_from_its_source() {
             state: Some("failed".to_owned()),
             request: Some(8007),
             at: at(),
+            head: None,
         }),
         ..quiet()
     };
@@ -128,7 +137,7 @@ fn a_source_that_says_nothing_to_do_yields_no_fact() {
         open(4, Mergeable::Unknown, Checks::Passing),
     ] {
         let sources = Sources {
-            request: Some(request),
+            request: Some(request.clone()),
             ..quiet()
         };
         assert_eq!(needs_you(&sources), vec![], "{request:?}");
@@ -144,6 +153,7 @@ fn a_source_that_says_nothing_to_do_yields_no_fact() {
                 state: state.map(str::to_owned),
                 request,
                 at: at(),
+                head: None,
             }),
             ..quiet()
         };
@@ -164,6 +174,119 @@ fn a_source_that_says_nothing_to_do_yields_no_fact() {
         };
         assert_eq!(needs_you(&sources), vec![], "{behind:?} {changed:?}");
     }
+}
+
+/// **An open request's checks are the CI recorded for it** (#8855, D28.35): where the request
+/// itself says nothing of its checks, as `by_head` never does, the folder's recorded pipeline
+/// stands for them, but only when it names that same request. So a clean request whose
+/// recorded CI passed waits on a merge, and one whose CI is still running, or recorded for
+/// another request, or whose mergeability is not known, does not.
+#[test]
+fn an_open_request_s_checks_are_the_ci_recorded_for_it() {
+    let with = |mergeable, state: &str, request| Sources {
+        request: Some(open(8005, mergeable, Checks::None)),
+        ci: Some(RecordedCi {
+            state: Some(state.to_owned()),
+            request: Some(request),
+            at: at(),
+            head: Some(TIP.to_owned()),
+        }),
+        tip: Some(TIP.to_owned()),
+        ..quiet()
+    };
+    assert_eq!(
+        needs_you(&with(Mergeable::Clean, "success", 8005)),
+        vec![FolderNeedsYou::MergeWaiting { request: 8005 }],
+        "clean, and the CI recorded for it passed"
+    );
+    assert_eq!(
+        needs_you(&with(Mergeable::Clean, "running", 8005)),
+        vec![],
+        "its CI still runs"
+    );
+    assert_eq!(
+        needs_you(&with(Mergeable::Clean, "success", 8004)),
+        vec![],
+        "the CI recorded is another request's"
+    );
+    assert_eq!(
+        needs_you(&with(Mergeable::Unknown, "success", 8005)),
+        vec![],
+        "Unknown stays Unknown: nothing is offered on a guess"
+    );
+    let said = Sources {
+        request: Some(open(8005, Mergeable::Clean, Checks::Running)),
+        ..with(Mergeable::Clean, "success", 8005)
+    };
+    assert_eq!(
+        needs_you(&said),
+        vec![],
+        "checks the request itself carries are not overruled by the record"
+    );
+}
+
+/// **The recorded CI stands for the checks only at the folder's own tip** (#8855, the #8988
+/// review): the refresh records which commit its word is about, and a clean request waits on a
+/// merge only where that commit is the folder's tip, and the commit the forge last named as the
+/// request's head, where it named one. A push or a force-push after the refresh, a local
+/// commit not yet pushed, and a record that names no commit all leave the checks unknown, so
+/// no Merge is offered on a word about another commit.
+#[test]
+fn the_recorded_ci_stands_for_the_checks_only_at_the_folder_s_tip() {
+    let at_tip = |recorded: Option<&str>, tip: Option<&str>, forge: Option<&str>| Sources {
+        request: Some(OpenRequest {
+            head: forge.map(str::to_owned),
+            ..open(8005, Mergeable::Clean, Checks::None)
+        }),
+        ci: Some(RecordedCi {
+            state: Some("success".to_owned()),
+            request: Some(8005),
+            at: at(),
+            head: recorded.map(str::to_owned),
+        }),
+        tip: tip.map(str::to_owned),
+        ..quiet()
+    };
+    assert_eq!(
+        needs_you(&at_tip(Some(TIP), Some(TIP), Some(TIP))),
+        [FolderNeedsYou::MergeWaiting { request: 8005 }],
+        "the record, the folder and the forge name one commit"
+    );
+    assert_eq!(
+        needs_you(&at_tip(Some(TIP), Some(TIP), None)),
+        [FolderNeedsYou::MergeWaiting { request: 8005 }],
+        "the forge named no head: the record and the folder agree"
+    );
+    assert_eq!(
+        needs_you(&at_tip(Some(TIP), Some(OTHER), Some(OTHER))),
+        [],
+        "pushed after the refresh: the record is about the commit before"
+    );
+    assert_eq!(
+        needs_you(&at_tip(Some(OTHER), Some(TIP), Some(TIP))),
+        [],
+        "force-pushed after the refresh: the record is about a commit the branch left"
+    );
+    assert_eq!(
+        needs_you(&at_tip(Some(TIP), Some(OTHER), Some(TIP))),
+        [],
+        "a local commit not yet pushed: the checks never ran on it"
+    );
+    assert_eq!(
+        needs_you(&at_tip(Some(TIP), Some(TIP), Some(OTHER))),
+        [],
+        "pushed to the request from elsewhere, not fetched here: the forge's head moved on"
+    );
+    assert_eq!(
+        needs_you(&at_tip(None, Some(TIP), Some(TIP))),
+        [],
+        "a record that names no commit, as Python's entries"
+    );
+    assert_eq!(
+        needs_you(&at_tip(Some(TIP), None, Some(TIP))),
+        [],
+        "a folder whose tip could not be read"
+    );
 }
 
 /// **Two facts on a row follow the urgency order** (R-287, D4.9): whatever order the sources
@@ -192,6 +315,7 @@ fn two_facts_on_a_row_follow_the_urgency_order() {
             state: Some("failed".to_owned()),
             request: Some(8006),
             at: at(),
+            head: None,
         }),
         behind: Some(2),
         changed: Some(1),
@@ -503,6 +627,7 @@ fn the_open_request_is_the_request_cache_s() {
             number: 12,
             mergeable: Mergeable::Conflicts,
             checks: Checks::None,
+            head: None,
         },
     );
     cache.keep(
@@ -568,5 +693,44 @@ fn a_change_s_branch_offers_land_the_change_in_merge_s_place() {
         resolving.act,
         Some(Act::Offer(NeedsAct::Resolve.offer(&conflict.id))),
         "only a merge is landed instead"
+    );
+}
+
+/// **Merge and Land the change wake once the checks have their source** (#8855, D28.35): an
+/// open request as `by_head` keeps it, which says nothing of its checks, with the CI recorded
+/// for it passed and its mergeability read clean, makes the row's act Merge, and Land the change
+/// on a change's branch.
+#[test]
+fn a_clean_request_whose_recorded_ci_passed_offers_merge_or_land_the_change() {
+    use crate::reposmodel::{Act, NeedsAct, Now, words};
+    let now = Now {
+        at: at(),
+        zone: jiff::tz::TimeZone::UTC,
+    };
+    let sources = Sources {
+        request: Some(open(8005, Mergeable::Clean, Checks::None)),
+        ci: Some(RecordedCi {
+            state: Some("success".to_owned()),
+            request: Some(8005),
+            at: at(),
+            head: Some(TIP.to_owned()),
+        }),
+        tip: Some(TIP.to_owned()),
+        ..quiet()
+    };
+    let needs = needs_you(&sources);
+    let [one] = needs.as_slice() else {
+        panic!("one fact, not {needs:?}");
+    };
+    let row = needing("in-a-change", one.clone());
+    let mut said = words(&row, &crate::sweep::Limits::default(), &now);
+    assert_eq!(
+        said.act,
+        Some(Act::Offer(NeedsAct::MergeWorktree.offer(&row.id)))
+    );
+    in_change(&mut said, &row.id, Some("billing-v2"));
+    assert_eq!(
+        said.act,
+        Some(Act::Offer(NeedsAct::LandChange.offer(&row.id)))
     );
 }

@@ -26,7 +26,9 @@
 //!   reads as `Unchanged`.
 //! - **Budget** (R-229, R-230): one request per repo per interval whatever its branches, every
 //!   read background (`Caller::window()…background()`), so the account's meter holds it once the
-//!   hour is spent and never a person's call. No search, no webhook, no per-branch read.
+//!   hour is spent and never a person's call. No search, no webhook, no per-branch read. A
+//!   further read the consumer may make in a repo's round (GitHub's mergeability, #8855) is
+//!   paced as one of the watch's own: the interval counts it as it counts a repo.
 //!
 //! It also holds each held project's RequestCache (R-222), which that project's sweeper answers
 //! from, and which C3.1 tells what a changed list names.
@@ -55,8 +57,10 @@ pub(crate) trait Lists: Send + Sync {
     fn usage(&self, account: &Account) -> Usage;
 }
 
-/// Who hears each read: one consumer for every watch, which C3.1 fills.
-pub(crate) type Hears = Arc<dyn Fn(&WatchKey, &Read) + Send + Sync>;
+/// Who hears each read: one consumer for every watch, which C3.1 fills. It answers **the most
+/// further forge reads the repo's next round may make** beyond its list (#8855: GitHub's one
+/// mergeability read), which the watch paces as reads of its own.
+pub(crate) type Hears = Arc<dyn Fn(&WatchKey, &Read) -> u32 + Send + Sync>;
 
 /// Which repo of a clone a forge account reads it as: `None` where it has no forge or no
 /// purlis sign-in on it, and is not watched.
@@ -419,6 +423,9 @@ struct State {
     changes: u64,
     /// The repos read at least once in this watch's life: the others are read whole.
     read: BTreeSet<WatchKey>,
+    /// **The further reads each repo's next round may make**, as its consumer last answered
+    /// (#8855): paced as reads of the watch's own, so they and the lists stay in the hour.
+    also: BTreeMap<WatchKey, u32>,
 }
 
 impl MergeWatch {
@@ -437,6 +444,7 @@ impl MergeWatch {
                 stopped: false,
                 changes: 0,
                 read: BTreeSet::new(),
+                also: BTreeMap::new(),
             }),
             parts,
         });
@@ -482,6 +490,7 @@ impl MergeWatch {
         self.shared.changed(|state, _| {
             state.poller.forget(key);
             state.read.remove(key);
+            state.also.remove(key);
             empty = state.poller.is_empty();
         });
         empty
@@ -554,7 +563,11 @@ fn watching(shared: &Shared) {
             let focus = if shown { state.focus } else { Focus::Hidden };
             let wall = parts.time.wall() / 1_000;
             let now = shared.now();
-            let every = poll::interval(focus, state.poller.len(), &usage, wall);
+            // Each repo's list, and each further read its round may make (#8855).
+            let reads = state.also.values().fold(state.poller.len(), |reads, also| {
+                reads.saturating_add(usize::try_from(*also).unwrap_or(usize::MAX))
+            });
+            let every = poll::interval(focus, reads, &usage, wall);
             let due = state.poller.due(now, every);
             let due: Vec<(WatchKey, Asking)> = due
                 .into_iter()
@@ -593,7 +606,11 @@ fn watching(shared: &Shared) {
                     state.read.remove(&key);
                 }
             }
-            (parts.hears)(&key, &read);
+            let also = (parts.hears)(&key, &read);
+            let mut state = lock(&shared.state);
+            if state.poller.keys().any(|one| *one == key) {
+                state.also.insert(key, also);
+            }
         }
         let at = next.map_or(u64::MAX, |secs| secs.saturating_mul(1_000));
         if at <= parts.time.monotonic() {

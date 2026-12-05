@@ -511,6 +511,30 @@ pub enum Mergeable {
     Unknown,
 }
 
+/// **A whole commit id**, lowercased: 40 hex characters (SHA-1) or 64 (SHA-256), or `None`
+/// (#8855). What a forge or a file names as a commit is taken only as one: a short id, a word,
+/// or anything with a byte that could be drawn, is no commit.
+pub fn whole_commit(said: &str) -> Option<String> {
+    (matches!(said.len(), 40 | 64) && said.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| said.to_ascii_lowercase())
+}
+
+/// **How many open requests one mergeability read lists** (#8855): GitHub's `first`, the
+/// requests updated most lately. One the read does not list is not known to merge, and is not
+/// read again for it until the list changes ([`crate::finished::RequestCache::merging`]).
+pub const OPEN_MERGEABILITY_LISTED: u32 = 100;
+
+/// **How one open request merges, and where its head is**, as one mergeability read said it
+/// (`Requests::open_mergeability`, #8855).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merging {
+    pub number: u64,
+    pub mergeable: Mergeable,
+    /// The commit its head is at, a whole commit id, lowercase; `None` where the read named
+    /// none, or something that is not one.
+    pub head: Option<String>,
+}
+
 /// A pull or merge request found by its head branch: what `charter change show` reads of each
 /// member (ADR 0060).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -525,7 +549,8 @@ pub struct Request {
     /// `target_branch` (R-065). `None` where the forge did not name one.
     pub base: Option<String>,
     /// How it merges, where the same answer says (M2, D28.32): GitLab's list does; GitHub's
-    /// does not, and no further request is sent to ask.
+    /// does not, and `by_head` sends no further request to ask. The merge watch reads it for
+    /// every open request of a GitHub repo in one read a round (`open_mergeability`, #8855).
     pub mergeable: Mergeable,
 }
 

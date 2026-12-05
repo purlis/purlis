@@ -806,6 +806,19 @@ impl Requests for GitLab {
         super::closed::read(Kind::GitLab, &reply, &doing)
     }
 
+    /// GitLab's list of merge requests says how each merges already (D28.32), so this read is
+    /// never made of it.
+    fn open_mergeability(
+        &self,
+        _caller: &Caller,
+        path: &str,
+    ) -> Result<Vec<super::pr::Merging>, ForgeError> {
+        Err(ForgeError::new(format!(
+            "reading how the open requests of {path} merge: GitLab's list of merge requests \
+             says it, and it is not read again"
+        )))
+    }
+
     fn by_head(
         &self,
         caller: &Caller,
@@ -1377,14 +1390,29 @@ impl Requests for GitLab {
         Ok(own_mr(&answer).and_then(|mr| mr.get("iid").cloned()))
     }
 
-    fn ci_word(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised> {
+    fn ci_at(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<super::backend::CiAt, Raised> {
         let asked = format!(
             "projects/{}/pipelines?ref={}&per_page=1",
             quote(path),
             quote(branch)
         );
-        let status = first_field(self.0.best_effort(caller, &asked), "status")?;
-        Ok(mapped(&CI, word_of(status.as_ref())))
+        let answer = self.0.best_effort(caller, &asked);
+        let at = first_field(answer.clone(), "sha")
+            .ok()
+            .flatten()
+            .as_ref()
+            .and_then(Value::as_str)
+            .and_then(super::pr::whole_commit);
+        let status = first_field(answer, "status")?;
+        Ok(super::backend::CiAt {
+            word: mapped(&CI, word_of(status.as_ref())),
+            at,
+        })
     }
 
     fn keep_images(

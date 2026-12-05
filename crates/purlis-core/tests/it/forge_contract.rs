@@ -57,7 +57,7 @@ use scene::{MERGE, SAVE, SHA, Scene};
 const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
 
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-const CASES: [&str; 41] = [
+const CASES: [&str; 43] = [
     "owned",
     "about",
     "reachable",
@@ -99,6 +99,8 @@ const CASES: [&str; 41] = [
     "open_draft_from_fork",
     "by_head_from_fork",
     "recently_closed",
+    "open_mergeability",
+    "ci_at",
 ];
 
 /// The cases the live run does not run, each with why and the ticket that will run it. Each one
@@ -1226,6 +1228,66 @@ mod cases {
         spent(&over);
     }
 
+    /// **The branch's CI word and the commit it is about, in one read** (#8855): what
+    /// `gl-refresh` records, so a reader takes the word only for the commit it is about.
+    pub fn ci_at(kind: &str, how: How) {
+        let Some(over) = over(kind, "ci_at", how) else {
+            return;
+        };
+        let scene = &over.scene;
+        let ci = over
+            .backend
+            .ci_at(&over.caller, &scene.path("api"), SAVE)
+            .unwrap();
+        assert!(ci.word.is_some(), "a word: {ci:?}");
+        let at = ci.at.as_deref().expect("the commit the word is about");
+        assert!(
+            at.len() == 40 && at.bytes().all(|b| b.is_ascii_hexdigit()),
+            "a whole commit id: {at}"
+        );
+        // Live, the branch's CI and its commit are the forge's of the day.
+        if !matches!(how, How::Live) {
+            assert_eq!(ci.word.as_deref(), Some("success"));
+            assert_eq!(at, scene.head);
+        }
+        spent(&over);
+    }
+
+    /// **How each open request merges, in one read** (#8855): GitHub's answer lists the
+    /// fixture's open request, clean in the recording; GitLab's list of merge requests says it
+    /// already (D28.32), so nothing is asked of it, and it answers an error.
+    pub fn open_mergeability(kind: &str, how: How) {
+        let Some(over) = over(kind, "open_mergeability", how) else {
+            return;
+        };
+        let scene = &over.scene;
+        let said = over
+            .backend
+            .open_mergeability(&over.caller, &scene.path("api"));
+        if kind == "gitlab" {
+            assert!(said.is_err(), "GitLab is not asked: {said:?}");
+            return spent(&over);
+        }
+        let said = said.unwrap();
+        assert!(
+            said.iter().any(|merging| merging.number == scene.open),
+            "#{} is listed: {said:?}",
+            scene.open
+        );
+        // A live request's mergeability is GitHub's of the day, so only the recording pins it.
+        if !matches!(how, How::Live) {
+            assert_eq!(
+                said,
+                [purlis_core::forge::pr::Merging {
+                    number: scene.open,
+                    mergeable: purlis_core::forge::pr::Mergeable::Clean,
+                    head: Some(scene.head.clone()),
+                }]
+            );
+        }
+        spent(&over);
+    }
+
     /// The issue number a created issue's page ends with.
     fn number_of(url: &str) -> Option<u64> {
         url.rsplit('/').next().and_then(|n| n.parse().ok())
@@ -1774,6 +1836,18 @@ macro_rules! contract {
             fn recently_closed_lists_a_merged_request_of_the_recorded_page() {
                 purlis_core::unsteered!();
                 super::cases::recently_closed(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn ci_at_names_the_commit_the_word_is_about() {
+                purlis_core::unsteered!();
+                super::cases::ci_at(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn open_mergeability_reads_every_open_request_in_one_read() {
+                purlis_core::unsteered!();
+                super::cases::open_mergeability(stringify!($forge), super::How::$how);
             }
         }
     };
@@ -2849,10 +2923,11 @@ mod network_log {
             // two pages, three full ones, and two compares. A repo's closed list (R-212) is one
             // call on each, and its recorded 304 one more. Whether a request landed at its head
             // (#9038) is two calls on GitLab, the request and its merge train entry, and none on
-            // GitHub, which asks it in one GraphQL query.
+            // GitHub, which asks it in one GraphQL query. A branch's CI word and the commit it is
+            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL.
             let expected = match kind {
                 "github" => 114,
-                _ => 115,
+                _ => 116,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
             for path in paths {

@@ -117,6 +117,9 @@ pub enum Reading {
         change: Option<u64>,
         sigil: Option<char>,
         seconds_ago: u64,
+        /// The commit `state` is about, where the refresh recorded one that is a whole commit
+        /// id (#8855); `None` for an entry with none, as every one the Python charter wrote.
+        sha: Option<String>,
     },
     /// Nothing to serve, and why — never a blank cell.
     NotFetched(String),
@@ -251,6 +254,10 @@ impl Cache {
             change: change_of(entry.get("change").or_else(|| entry.get("mr"))),
             sigil: sigil_of(entry.get("sigil")),
             seconds_ago,
+            sha: entry
+                .get("sha")
+                .and_then(Value::as_str)
+                .and_then(crate::forge::pr::whole_commit),
         }
     }
 
