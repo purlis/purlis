@@ -125,10 +125,17 @@ fn entries(bench: &Bench) -> Vec<std::path::PathBuf> {
 /// What one death leaves, then what one recovery makes of it; `None` where the run finished
 /// before it reached that line.
 fn after(died: Died) -> Option<String> {
+    after_on(died, false)
+}
+
+/// [`after`], the removal `in_place` where both renames answer `EXDEV`: the folder deleted where
+/// it stands (design §3.5 *Where* 2).
+fn after_on(died: Died, in_place: bool) -> Option<String> {
     let (f, done) = plane_and_folder("done");
     let rename = match died {
         Died::BeforeTheRename => Scripted::default().before(|_| panic!("died before the rename")),
         Died::AfterTheRename => Scripted::default().after(|_| panic!("died after the rename")),
+        Died::AfterLine(_) if in_place => Scripted::default().exdev(2),
         Died::AfterLine(_) => Scripted::default(),
     };
     let bench = Bench::new(&f, rename);
@@ -149,6 +156,9 @@ fn after(died: Died) -> Option<String> {
     }
     let mut wrong = Vec::new();
     let steps = kinds_of(&records, "done");
+    if in_place && steps.len() > 1 && !steps.contains(&StepKind::InPlace) {
+        wrong.push(format!("{died:?}: not the in-place path: {steps:?}"));
+    }
     // Before anything recovers: the files are somewhere whole, or the record says they went.
     let in_trash = entries(&bench)
         .iter()
@@ -218,6 +228,33 @@ fn a_crash_at_any_step_leaves_the_files_or_a_recoverable_mark() {
     assert!(
         lines >= 5,
         "a removal through the trash writes at least five lines: {lines}"
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// **The in-place path too** (#8160: "from step 1 to `deleted`, the in-place path … included"):
+/// a folder on neither trash place's disk, removed by the person where it stands, dies just after
+/// each line, `in_place` through `emptied` and `deleted`. Each time the files are whole at their
+/// place or the record says their delete began, and one recovery settles the mark.
+#[test]
+fn a_crash_at_any_step_of_an_in_place_removal_leaves_the_files_or_a_recoverable_mark() {
+    purlis_core::unsteered!();
+    let mut wrong = Vec::new();
+    let mut lines = 0;
+    for n in 1.. {
+        match after_on(Died::AfterLine(n), true) {
+            None => break,
+            Some(said) => {
+                lines = n;
+                if !said.is_empty() {
+                    wrong.push(said);
+                }
+            }
+        }
+    }
+    assert!(
+        lines >= 5,
+        "an in-place removal writes at least five lines: {lines}"
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
