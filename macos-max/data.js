@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796498861771,
+  "lastUpdate": 1796500193964,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -11584,6 +11584,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 144, 147, 130, 104, 128, 126, 126, 124, 119 ms; worst 147 ms; commit d9e9bdbe628d81f5b4c2239beac421989492c03a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "142e7e232973d28bed4af796cc7c1b85bff4f2c4",
+          "message": "Repos view #8804: the narrowed head shows the folder's name as core makes it, so a long branch is cut at a word (takes over #8930) (#9092)\n\n* Repos view #8804: one name rule in core, carried as Piece.name; tests for the head's long hyphenated branch (red)\n\nfolder_name is the rule RowWords.name is made by, and worktree_list's Piece\ncarries it (D28.37). The story TheHyphenatedBranchInTheHead is red until the\nhead reads Piece.name.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: the long branch's name, as core's snapshot writes it\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: the narrowed head is named by Piece.name, as core names the folder's row\n\ncockpitOf drops the branch fallback: the head reads the name core made\n(D28.37), so a long hyphenated branch is cut at a word.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: an empty branch is no branch, so the folder's own name says it (D28.30)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: CI scope knows core's test reads aLongBranchNamed.json\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: a branch or folder name that draws as nothing never names a folder empty; one title source (review of #8930)\n\nfolder_name falls through the branch's words, the folder's own name's words,\nthen 'Unnamed folder' (D28.30). The Repos row and the Explorer's listing take\ntheir title from one place, so the head and the row cannot drift.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: TheHyphenatedBranchInTheHead's baselines, as #8930's stories run drew them\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n* Repos view #8804: the Explorer scenario finds the narrowed head and its tree by core's name for fix-login\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M900C6RS59B5W9A05G8QWPST\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T18:24:33Z",
+          "tree_id": "cd7524d1096bc5ec701e299a969545bb1aa5fb1b",
+          "url": "https://github.com/purlis/purlis/commit/142e7e232973d28bed4af796cc7c1b85bff4f2c4"
+        },
+        "date": 1796500183220,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 44, 39, 44, 40, 44, 40, 40, 41, 43 ms; worst 45 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 43, 42, 45, 43, 43, 45, 44, 42, 44 ms; worst 53 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 51, 53, 50, 52, 51, 51, 50, 53, 50 ms; worst 53 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 54, 49, 46, 57, 53, 48, 47, 51, 44 ms; worst 57 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 39, 40, 39, 41, 53, 39, 38, 49, 66 ms; worst 66 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 307.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 303, 307, 329, 306, 315, 308, 306, 303, 331 ms; worst 331 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 41, 46, 48, 46, 43, 50, 41, 45 ms; worst 50 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 145, 148, 128, 124, 127, 129, 129, 124, 136, 135 ms; worst 148 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 41, 39, 37, 38, 38, 37, 40, 40 ms; worst 46 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 39, 41, 39, 40, 39, 39, 39, 39, 38 ms; worst 41 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 42, 42, 42, 45, 43, 44, 43, 45 ms; worst 47 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 38, 39, 44, 40, 43, 40, 44, 39, 43 ms; worst 58 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 39, 49, 44, 40, 44, 40, 41, 51, 47 ms; worst 51 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 260.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 264, 255, 263, 257, 258, 268, 261, 256, 260 ms; worst 268 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 41, 38, 51, 46, 45, 51, 46, 48, 40 ms; worst 68 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 134,
+            "unit": "ms",
+            "extra": "median of 10 switches: 145, 135, 144, 126, 145, 129, 133, 133, 129, 140 ms; worst 145 ms; commit 142e7e232973d28bed4af796cc7c1b85bff4f2c4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
