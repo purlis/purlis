@@ -14,8 +14,8 @@ use std::sync::Once;
 use purlis_core::dispatchplace::{HostUnknown, OpenChats};
 use purlis_core::filelock::Held;
 use purlis_core::sweep::{
-    BranchFate, Folder, Kept, Mark, Memory, Records, RemovedLine, Step, StepKind, UnreadableMark,
-    Unrecorded,
+    BranchFate, Folder, Kept, Mark, Memory, Mode, Records, RemovedLine, Step, StepKind,
+    UnreadableMark, Unrecorded,
 };
 
 use super::super::super::support::{self, Fixture};
@@ -106,6 +106,11 @@ impl Records for Arriving<'_> {
 /// Runs a Remove of `done` beside a dirty `stays`, `what` arriving once `done`'s marker stands:
 /// what it was kept as and its marks' steps; or, where it went, `None`.
 fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String) {
+    arriving_in(what, you())
+}
+
+/// [`arriving`], the run in `mode`.
+fn arriving_in(what: Option<Arrives>, mode: Mode) -> (Option<Kept>, Vec<StepKind>, bool, String) {
     let f = support::plane_with_clone("api");
     let done = cut(&f, "done");
     let stays = cut(&f, "stays");
@@ -145,7 +150,7 @@ fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String
             _ => OpenChats::nobody(),
         }
     };
-    let (swept, said) = swept_with(&f.plane, every(&f), you(), &arriving, &open);
+    let (swept, said) = swept_with(&f.plane, every(&f), mode, &arriving, &open);
     let said = format!("{}\n{swept:?}", said.join("\n"));
     let kept = swept
         .kept
@@ -212,6 +217,33 @@ fn a_holder_task_or_link_found_at_step_six_releases_the_mark() {
     releases(Arrives::StandingIn, |k| matches!(k, Kept::Held(_)));
     releases(Arrives::RunningTask, |k| matches!(k, Kept::Task(_)));
     releases(Arrives::Link, |k| matches!(k, Kept::Linked(_)));
+}
+
+/// **R-157: a chat that started in the folder after it was judged** is said in design §3.6's
+/// words, by the person's prune too: the mark is released with them, and the terminal prints
+/// "Kept {x}: a chat started in it meanwhile." as the design has it.
+#[test]
+fn a_chat_found_at_step_six_is_said_to_have_started_meanwhile() {
+    purlis_core::unsteered!();
+    let (kept, _, _, said) = arriving(Some(Arrives::StandingIn));
+    assert_eq!(
+        kept,
+        Some(Kept::Held("a chat started in it meanwhile".to_owned())),
+        "{said}"
+    );
+    let prune = Mode::Prune {
+        dry_run: false,
+        keep_branches: true,
+        repo: None,
+    };
+    let (_, steps, there, said) = arriving_in(Some(Arrives::StandingIn), prune);
+    assert!(there, "{said}");
+    assert_eq!(steps, [StepKind::Marked, StepKind::Released], "{said}");
+    assert!(
+        said.lines()
+            .any(|line| line == "Kept api · done: a chat started in it meanwhile."),
+        "{said}"
+    );
 }
 
 #[test]
