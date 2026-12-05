@@ -315,6 +315,17 @@ impl<'a> Queue<'a> {
         command
     }
 
+    /// **The clock every wait of this queue is on**, and of whoever waits on its passes
+    /// ([`super::here::Foreground::finish`], the app's [`super::here::Deleting`]).
+    pub fn clock(&self) -> &'a dyn Time {
+        self.time
+    }
+
+    /// **The limits it was given**: its retry and its waits among them.
+    pub fn limits(&self) -> &'a Limits {
+        self.limits
+    }
+
     /// **Why children run plain**, where one has: the fact A4.2's doctor row says.
     pub fn ran_plain(&self) -> Option<String> {
         self.plain
@@ -340,6 +351,12 @@ impl<'a> Queue<'a> {
             .plain
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(why);
+    }
+
+    /// **When the next waiting mark may start**, on the queue's clock: the soonest of their
+    /// waits, a held lock's doubled one among them. `None` where nothing waits.
+    pub fn due_at(&self) -> Option<u64> {
+        self.held_waiting().iter().map(|w| w.not_before).min()
     }
 
     /// The next mark due now, taken off the queue.

@@ -336,11 +336,34 @@ pub use crate::sweep::Asker;
 
 /// **Prunes `asked.ws`**, saying what went and what stayed. `0` where every finished folder
 /// went (or would, in a dry run), `1` where a removal failed or anything could not be read.
+///
+/// **The production switch** (A4.2, D24.7, R-622): a prune that records removes through this
+/// machine's trash, after recovery has settled what earlier runs left (R-157), and the terminal
+/// deletes its own entries before it exits unless `--no-wait` leaves them for the app. A chat's
+/// own prune records nothing (`records_for`), so never reaches the trash or starts a deleting
+/// child; the app's brokered one does, as the app.
 pub fn prune(
     asked: &Asked<'_>,
     asker: &Asker<'_>,
     plane: &Path,
     now: Timestamp,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
+    let removes = !asked.dry_run && asked.records.unrecorded().is_none();
+    let may_start = starts_a_deleting_child(removes, asker.brokered, asker.who.chat.is_some());
+    crate::sweep::here::with_foreground(plane, may_start, |foreground| {
+        prune_with(asked, asker, plane, now, foreground, say)
+    })
+}
+
+/// [`prune`], its removed entries handed to `foreground`'s queue: waited on, or left for the
+/// next app where `asked.no_wait`.
+pub fn prune_with(
+    asked: &Asked<'_>,
+    asker: &Asker<'_>,
+    plane: &Path,
+    now: Timestamp,
+    foreground: &crate::sweep::here::Foreground<'_>,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
     let ws = asked.ws;
@@ -377,14 +400,8 @@ pub fn prune(
         .then(|| crate::appstate::data_home(plane))
         .flatten()
         .map(|data| crate::measure::sizes::Sizes::load(&data, plane));
-    // **The production switch** (A4.2, D24.7, R-622): a prune that records removes through this
-    // machine's trash, after recovery has settled what earlier runs left (R-157), and the
-    // terminal deletes its own entries before it exits unless `--no-wait` leaves them for the
-    // app. A chat's own prune records nothing (`records_for`), so never reaches the trash or
-    // starts a deleting child; the app's brokered one does, as the app.
     let removes = !asked.dry_run && asked.records.unrecorded().is_none();
-    let may_start = starts_a_deleting_child(removes, asker.brokered, asker.who.chat.is_some());
-    let (swept, left) = crate::sweep::here::with_foreground(plane, may_start, |foreground| {
+    let (swept, left) = {
         let queue = foreground.later();
         let swept = crate::sweep::here::with_trash(plane, queue, |trash| {
             let trash = trash.filter(|_| removes);
@@ -424,7 +441,7 @@ pub fn prune(
             foreground.finish(&mut said)
         };
         (swept, left)
-    });
+    };
     if left > 0 {
         said(Say::Info(left_in_the_trash(left, asked.no_wait).into()));
     }

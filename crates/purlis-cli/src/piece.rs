@@ -204,7 +204,8 @@ pub enum WorktreeCommand {
         #[arg(long)]
         keep_branches: bool,
         /// Leave the removed folders for the purlis app to delete, and exit without waiting
-        /// for their deletion.
+        /// for their deletion. Where purlis's data folder was moved (`$PURLIS_DATA_HOME`),
+        /// the app cannot find them, so they are deleted before it exits all the same.
         #[arg(long)]
         no_wait: bool,
         /// The workspace (default: the active one).

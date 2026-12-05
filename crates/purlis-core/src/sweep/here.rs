@@ -182,8 +182,16 @@ fn deleting(data: &Path, state: &Path, from: &mpsc::Receiver<ulid::Ulid>) {
             return;
         }
     };
-    use crate::forge::budget::Time as _;
-    let retry = u64::try_from(limits.deleter_lock_retry.as_millis()).unwrap_or(u64::MAX);
+    drain(&queue, from);
+}
+
+/// **The app's queue thread's loop** over `queue`: a pass for each hand-over, and again after a
+/// lock's wait, on the queue's own clock, while marks wait; it ends when the last handle goes
+/// and nothing waits.
+#[cfg(unix)]
+pub fn drain(queue: &Queue<'_>, from: &mpsc::Receiver<ulid::Ulid>) {
+    let clock = queue.clock();
+    let retry = u64::try_from(queue.limits().deleter_lock_retry.as_millis()).unwrap_or(u64::MAX);
     loop {
         if queue.waiting().is_empty() {
             // Nothing waits: until a mark is handed on, or the last handle goes.
@@ -220,7 +228,14 @@ pub struct Foreground<'a> {
     _none: std::marker::PhantomData<&'a ()>,
 }
 
-impl Foreground<'_> {
+impl<'a> Foreground<'a> {
+    /// **A foreground over `queue`**: the one [`with_foreground`] gives where the child may be
+    /// started, or a test's over a scripted child and T1's clock.
+    #[cfg(unix)]
+    pub fn over(queue: Queue<'a>) -> Self {
+        Self { queue: Some(queue) }
+    }
+
     /// Where the run hands its removed entries: none deletes them in the run's process.
     pub fn later(&self) -> Option<&dyn Later> {
         #[cfg(unix)]
@@ -264,11 +279,11 @@ pub fn deleting_said(n: usize) -> String {
     )
 }
 
+/// [`Foreground::finish`]'s loop, every wait on the queue's own clock (R-606).
 #[cfg(unix)]
 fn finish(queue: &Queue<'_>, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize {
-    use crate::forge::budget::Time as _;
-    let limits = Limits::default();
-    let clock = SystemClock::new();
+    let limits = queue.limits();
+    let clock = queue.clock();
     let most = u64::try_from(limits.deleter_lock_retry_most.as_millis()).unwrap_or(u64::MAX);
     let until = clock.monotonic().saturating_add(most);
     loop {
