@@ -288,7 +288,7 @@ fn a_mutation_is_never_carried_as_a_read() {
 fn an_argument_or_an_input_key_given_twice_is_refused() {
     purlis_core::unsteered!();
     let s = scene();
-    for q in [
+    let read = [
         r#"{repository(owner:"acme",name:"app",owner:"evil"){id}}"#,
         r#"{repository(owner:"acme",name:"app"){pullRequest(number:1,number:2){id}}}"#,
         r#"{repository(owner:"acme",name:"app"){pullRequests(first:1,orderBy:{field:CREATED_AT,field:UPDATED_AT,direction:DESC}){nodes{id}}}}"#,
@@ -299,10 +299,22 @@ fn an_argument_or_an_input_key_given_twice_is_refused() {
         "{repository(owner:\"acme\",name:\"app\",owner\u{feff}:\"evil\"){id}}",
         "mutation{addComment(input:{subjectId:\"I_other\",body:\"x\",subjectId\u{feff}:\"I_kwDO_2\"}){clientMutationId}}",
         "query($o:String=\"acme\",$o\u{feff}:String=\"evil\"){repository(owner:$o,name:\"app\"){id}}",
-    ] {
-        let out = query(&s, q);
-        assert!(is_refused(&out, Refusal::GraphqlParse), "{q}: {out:?}");
-    }
+        // A merge's pin and its pull request, each given twice: the proxy and the forge could
+        // each read another (#8418).
+        r#"mutation{enqueuePullRequest(input:{pullRequestId:"PR_kwDO_1",expectedHeadOid:"0000000000000000000000000000000000000000",expectedHeadOid:"6dcb09b5b57875f334f61aebed695e2e4193db5e"}){clientMutationId}}"#,
+        r#"mutation{enqueuePullRequest(input:{pullRequestId:"PR_other",pullRequestId:"PR_kwDO_1"}){clientMutationId}}"#,
+        // A variable and a literal for the same key.
+        r#"query($n:String="evil"){repository(owner:"acme",name:$n,name:"app"){id}}"#,
+        r#"mutation($s:ID="I_other"){addComment(input:{subjectId:$s,body:"x",subjectId:"I_kwDO_2"}){clientMutationId}}"#,
+        // A directive's argument, and a key of an object in a list.
+        r#"{repository(owner:"acme",name:"app"){id @include(if:false, if:true)}}"#,
+        r#"query($l:[UpdateIssueInput]=[{id:"I_kwDO_2"},{id:"I_kwDO_2",id:"I_other"}]){repository(owner:"acme",name:"app"){id}}"#,
+    ]
+    .into_iter()
+    .map(|q| (q, query(&s, q)))
+    .filter(|(_, out)| !is_refused(out, Refusal::GraphqlParse))
+    .collect::<Vec<_>>();
+    assert!(read.is_empty(), "read as one document: {read:#?}");
     // The same key in two objects, or as a field and an argument, is no duplicate.
     for q in [
         r#"mutation{updateIssue(input:{id:"I_kwDO_2",title:"a"}){issue{id title}}}"#,
@@ -315,6 +327,50 @@ fn an_argument_or_an_input_key_given_twice_is_refused() {
         let out = query(&s, q);
         assert!(forwarded(&out), "{q}: {out:?}");
     }
+}
+
+/// **A key given twice in the request's JSON is refused** (#8418): `serde_json` keeps the last of
+/// two, and the forge may read the first. A variable, a key of an input object a variable holds,
+/// and the document itself are each refused given twice, a key spelled with an escape included.
+#[test]
+fn a_key_given_twice_in_the_requests_json_is_refused() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let read = r#"query($o:String!){repository(owner:$o,name:"app"){id}}"#;
+    let by_input = r#"mutation($i:AddCommentInput!){addComment(input:$i){clientMutationId}}"#;
+    let raw = |query: &str, variables: &str| {
+        format!(
+            r#"{{"query":{},"variables":{variables}}}"#,
+            serde_json::json!(query)
+        )
+    };
+    let carried = [
+        raw(read, r#"{"o":"evil","o":"acme"}"#),
+        raw(read, r#"{"o":"evil","\u006f":"acme"}"#),
+        raw(
+            by_input,
+            r#"{"i":{"subjectId":"I_other","body":"x","subjectId":"I_kwDO_2"}}"#,
+        ),
+        format!(
+            r#"{{"query":{},"query":{},"variables":{{}}}}"#,
+            serde_json::json!(r#"{repository(owner:"evil",name:"app"){id}}"#),
+            serde_json::json!(r#"{repository(owner:"acme",name:"app"){id}}"#),
+        ),
+    ]
+    .into_iter()
+    .map(|body| {
+        let out = s.send("POST", "api.github.com", "/graphql", body.as_bytes());
+        (body, out)
+    })
+    .filter(|(_, out)| {
+        !is_refused(out, Refusal::BodyUnreadable) && !is_refused(out, Refusal::GraphqlParse)
+    })
+    .collect::<Vec<_>>();
+    assert!(carried.is_empty(), "read as one request: {carried:#?}");
+    // Each key once is carried.
+    let once = raw(read, r#"{"o":"acme"}"#);
+    let out = s.send("POST", "api.github.com", "/graphql", once.as_bytes());
+    assert!(forwarded(&out), "{out:?}");
 }
 
 /// **purlis's own mergeability read, and its rollup read with the commit it is about, are
