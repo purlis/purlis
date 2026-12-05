@@ -330,12 +330,17 @@ fn turns_auto_merge_on(kind: Kind, name: &str) -> bool {
 
 /// What a chat is told when it asks for auto-merge, which is refused in every mode and never
 /// held: it pins the head only when it is turned on, so the forge would merge any head pushed
-/// later, unseen (#8766).
+/// later, unseen (#8766). `gh pr merge` sends it wherever the base lands through a merge queue,
+/// whatever strategy it is given, so the chat is told the request that does reach the person: an
+/// enqueue pinned to the head, which `enforce` holds as an Ask and `log` or `off` carries (#8678).
 pub(super) fn unheld_merge_said(kind: Kind, name: &str) -> Option<&'static str> {
     match (kind, name) {
         (Kind::GitHub, "enablePullRequestAutoMerge") => Some(concat!(
             crate::mergehold::auto_merge_why!(),
-            " Ask the person to merge it, or ask to enqueue it"
+            " `gh pr merge` sends auto-merge where the base lands through a merge queue. Send an \
+             enqueue pinned to the head instead, with `gh api graphql`: `enqueuePullRequest` with \
+             its `pullRequestId` and `expectedHeadOid` set to the head. purlis asks the person to \
+             enqueue it in Asks, or sends it where `guards.merge` lets merges through"
         )),
         _ => None,
     }
