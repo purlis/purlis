@@ -1270,7 +1270,8 @@ impl Requests for GitLab {
         Ok(())
     }
 
-    /// The merge request's `state` and `sha`, then, for an open one at `head_sha`, its car on
+    /// The merge request's `state` and `sha`: a closed one is closed at any head (#8659). Then,
+    /// for an open one at `head_sha`, its car on
     /// the merge train (`doc/api/merge_trains.md`, "Get the status of a merge request on a merge
     /// train", since 15.11). A 404 there is no car: a request on no train, or a GitLab without
     /// trains. A car GitLab says merged (`merged`, `skip_merged`) is merged.
@@ -1292,6 +1293,9 @@ impl Requests for GitLab {
                 "{doing}: GitLab named no state or head commit"
             )));
         };
+        if state == "closed" {
+            return Ok(Landing::Closed);
+        }
         if sha != head_sha {
             return Ok(Landing::Open);
         }
