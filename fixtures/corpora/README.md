@@ -488,6 +488,15 @@ Round 4 of #8742 (a place below a glob or an expansion is kept normalised, climb
 segments after the part the shell decides but never that part) moved no recorded row either:
 the mismatch list is the same on round 3 and on round 4.
 
+**And the sandboxed chat's two git guards refuse a line they cannot split into commands, where it
+may name git.** The guard for git on the project's own repository and the guard for `git add`
+and `git commit` in a branch folder now take the plane-root guard's rule: a line that does not
+lex, even without the body lines read as commands for bash 3.2's hedge, is refused where it may
+name git or holds a `$`. No recorded row moved, since no corpus here records either guard's
+answer. Read over every command of the plane-root and shellseg corpora, from four folders, no
+answer of either guard became weaker. 187 commands are newly refused, and none of them parses
+in bash or zsh.
+
 ## The session recording
 
 Re-record with:

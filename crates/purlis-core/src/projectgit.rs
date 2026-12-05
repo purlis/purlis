@@ -24,6 +24,9 @@
 //! - and it fails OPEN wherever it cannot place the command: a `cd` on the line, a wrapper's own
 //!   chdir, a shell expansion in what names the repository.
 //!
+//! A line it cannot read at all is another matter: one that does not lex, and may name git or
+//! holds a `$`, is refused unread, since nothing on it was placed or read ([`refusal`]).
+//!
 //! **Brokering is the other answer, and a later one.** Saving and syncing the project from a
 //! chat through the app, as `save` will be (#1333), would let these run. Until then a sentence
 //! that names who does it is the honest answer.
@@ -114,7 +117,45 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(Str
     let project_git = real_git_dir(&root_real)?;
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
-    let segments = shellseg::joined_argv(&crate::heredoc::commands_a_shell_runs(cmd))?;
+    if let Some(segments) = shellseg::joined_argv(&crate::heredoc::commands_a_shell_runs(cmd)) {
+        return locking(&segments, cwd, &project_git);
+    }
+    // A body line read as a command only as bash 3.2's hedge may be prose with a quote left
+    // open: the line is read without those, and each of them on its own, as the shell that
+    // runs them does. Where the rest does not lex either, it is refused unread where it may
+    // name git.
+    let unhedged = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
+    let Some(segments) = shellseg::joined_argv(&unhedged) else {
+        return (shellwrap::may_name(&unhedged, "git") || unhedged.contains('$'))
+            .then(|| (UNREAD.to_owned(), unread_said()));
+    };
+    locking(&segments, cwd, &project_git).or_else(|| {
+        crate::heredoc::hedged_body_lines(cmd)
+            .iter()
+            .filter_map(|line| shellseg::joined_argv(line))
+            .find_map(|hedged| locking(&hedged, cwd, &project_git))
+    })
+}
+
+/// What the refusal of a line that does not lex names in place of a subcommand.
+const UNREAD: &str = "<subcommand>";
+
+/// What the chat is told of a line that does not lex and may name git.
+pub fn unread_said() -> String {
+    "cannot read this command: a quote in it is never closed, or it ends in a backslash, so \
+     purlis cannot tell whether a `git` in it takes one of git's lock files in the project's own \
+     git folder, which this chat's sandbox does not let it write. Close the quote, or write the \
+     script to a file and run the file."
+        .to_owned()
+}
+
+/// The first git among the line's `segments`, run in `cwd`, that takes a lock in the
+/// repository `project_git`: `(subcommand, sentence)`, or `None`.
+fn locking(
+    segments: &[shellseg::JoinedSegment],
+    cwd: &str,
+    project_git: &Path,
+) -> Option<(String, String)> {
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let exported = shellwrap::exported_env_shared(&argvs);
     for (i, segment) in segments.iter().enumerate() {
@@ -138,7 +179,7 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(Str
         // Earlier exports first, then this invocation's own assignments, which override them.
         let mut env = before.to_vec();
         env.extend(call.env.iter().cloned());
-        if repository(Path::new(cwd), &pre, &env).as_ref() == Some(&project_git) {
+        if repository(Path::new(cwd), &pre, &env).as_deref() == Some(project_git) {
             return Some((sub.clone(), said(sub)));
         }
     }
@@ -350,6 +391,52 @@ mod tests {
             None,
             "the root's chat writes the root"
         );
+    }
+
+    /// A line the reader cannot split into commands is not read: where it may name git it is
+    /// refused unread, from the folder that may hold the project's own repository as from any.
+    #[test]
+    fn a_line_that_does_not_lex_and_may_name_git_is_refused_unread() {
+        let p = Project::new();
+        for cmd in [
+            "git commit -m \"never closed",
+            "git fetch 'never closed",
+            "echo ok && git push \\",
+        ] {
+            for cwd in [p.workspace(), p.clone()] {
+                let (sub, why) = p
+                    .asked_from_workspace(cmd, &cwd)
+                    .unwrap_or_else(|| panic!("{cmd:?} in {cwd} was let through"));
+                assert_eq!(sub, "<subcommand>", "{cmd:?}");
+                assert!(why.contains("cannot read this command"), "{why}");
+            }
+        }
+        assert_eq!(
+            p.asked_from_workspace("ls \"never closed", &p.workspace()),
+            None
+        );
+    }
+
+    /// Everyday lines a chat runs in its own clone are read, and let through: a commit or pull
+    /// request body with apostrophes, quotes and parentheses, whichever way its heredoc is
+    /// quoted, and a comment holding an apostrophe.
+    #[test]
+    fn everyday_messages_with_apostrophes_quotes_and_parentheses_are_read_and_let_through() {
+        let p = Project::new();
+        let clone = p.clone();
+        for cmd in [
+            "git commit -m \"it's done\"",
+            "ls # don't",
+            "git status # it's clean",
+            "git commit -F - <<'EOF'\nIt's read (as \"it is\") and closed.\nEOF",
+            "git commit -F - <<EOF\nIt's read (as \"it is\") and closed.\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nThe guard's reading (the layout's) holds.\n\nIt doesn't move \"quoted\" text.\nEOF\n)\"",
+            "git commit -m \"$(cat <<EOF\nThe guard's reading (the layout's) holds.\nEOF\n)\"",
+            "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- git's reading (it's closed) doesn't move\nEOF\n)\"",
+            "gh pr create --title t --body \"$(cat <<EOF\n- git's reading (it's closed)\nEOF\n)\"",
+        ] {
+            assert_eq!(p.asked_from_workspace(cmd, &clone), None, "{cmd}");
+        }
     }
 
     #[test]
