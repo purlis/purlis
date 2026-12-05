@@ -8645,7 +8645,10 @@ at: string | null; cause: string; protection: StartProtection | null } |
 { kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string } | 
 /**  The chat raised an ask, by its group's word. */
 { kind: "ask_raised"; at: string | null; ask: string } | 
-/**  The chat's ask was answered: `allowed` or `refused`, and by whom: `window` or `inbox`. */
+/**
+ *  The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
+ *  settled, `already_queued` or `already_merged`; and by whom: `window`, `inbox` or `forge`.
+ */
 { kind: "ask_answered"; at: string | null; ask: string; answer: string; by: string } | 
 /**
  *  purlis held an action and asked the person: the tool, and the guard's arm it was held
