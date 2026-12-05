@@ -46,6 +46,9 @@ struct Kept {
     restoring: Vec<ulid::Ulid>,
     /// Whether every read of a mark fails, as a record that cannot be read does.
     unreadable: bool,
+    /// The marks whose own file cannot be read, by their workspace: listed apart, never among
+    /// the marks.
+    garbled: Vec<(String, UnreadableMark)>,
     /// Each kept tree manifest, by its mark, in order.
     manifests: Vec<(ulid::Ulid, Vec<u8>)>,
     /// Whether keeping a manifest fails, as an unwritable trash does.
@@ -158,6 +161,12 @@ impl Memory {
     /// fails, as a record that cannot be read does (fail closed).
     pub fn unreadable(&self) {
         self.kept().unreadable = true;
+    }
+
+    /// A mark of workspace `ws` whose own file cannot be read, as a torn or foreign line leaves
+    /// it: [`Records::unreadable_marks`] lists it, and no other read sees it.
+    pub fn garbled(&self, ws: &str, mark: UnreadableMark) {
+        self.kept().garbled.push((ws.to_owned(), mark));
     }
 
     /// Fails where [`Memory::unreadable`] was called.
@@ -337,8 +346,14 @@ impl Records for Memory {
         Ok(false)
     }
 
-    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<UnreadableMark>> {
-        Ok(Vec::new())
+    fn unreadable_marks(&self, ws: &str) -> io::Result<Vec<UnreadableMark>> {
+        Ok(self
+            .read()?
+            .garbled
+            .iter()
+            .filter(|(of, _)| of == ws)
+            .map(|(_, mark)| mark.clone())
+            .collect())
     }
 
     fn unrecorded(&self) -> Option<Unrecorded> {

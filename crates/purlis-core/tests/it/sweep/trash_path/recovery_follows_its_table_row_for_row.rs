@@ -16,15 +16,17 @@
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
 
 use purlis_core::sweep::{
     self, BranchFate, Limits, Mark, Memory, Place, PlaceRoot, Records, Recovered, Recovering,
-    SetAsideWhy, Step, StepKind,
+    SetAsideWhy, Step, StepKind, UnreadableMark,
 };
 use purlis_core::worktree::git::Isolated;
 
 use super::super::super::support::Fixture;
 use super::super::manifest::{locked_by_purlis, plane_and_folder};
+use super::a_crash_at_any_step_leaves_the_files_or_a_recoverable_mark::Crashing;
 use super::three_failed_roll_forwards_set_the_entry_aside::stopped_after_moved;
 use super::{Bench, Scripted, kinds_of, mark_of, removed_by_you, steps_of};
 
@@ -354,6 +356,87 @@ fn recovery_follows_its_table_row_for_row() {
         assert_eq!(kinds.last(), Some(&StepKind::Deleted), "{kinds:?}");
         assert!(kinds.contains(&StepKind::Removed), "{kinds:?}");
         assert_eq!(records.lines().len(), 1);
+    }
+
+    // `deleting`, in the trash: a delete that began and died part way. What is left is deleted
+    // by the remainder rule, never judged against the whole tree again, then `deleted`, with
+    // the one Removed line the first run wrote.
+    {
+        let (f, records, bench) = stopped_after_moved(std::io::ErrorKind::PermissionDenied);
+        records.removed_fails(None);
+        let mark = mark_of(&records, "done");
+        // A roll-forward that dies just after its `deleting` line (`removed`, then `deleting`).
+        let crashing = Crashing {
+            inner: &records,
+            after: 2,
+            written: AtomicUsize::new(0),
+        };
+        let died = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            recover(&f, &crashing, &bench);
+        }));
+        assert!(died.is_err(), "the roll-forward died after `deleting`");
+        assert_eq!(
+            kinds_of(&records, "done")[3..],
+            [StepKind::Removed, StepKind::Deleting]
+        );
+        assert_eq!(records.lines().len(), 1, "its Removed line, written");
+        // Part of it was deleted before the process died.
+        let entry = bench.entry(mark.id, "done");
+        std::fs::remove_file(entry.join("README.md")).unwrap();
+        recover(&f, &records, &bench);
+        assert_eq!(
+            written_after(&records, 5),
+            [StepKind::Deleted],
+            "deleting, in the trash"
+        );
+        assert!(!entry.exists(), "what was left is deleted");
+        assert_eq!(records.lines().len(), 1, "no second Removed line");
+    }
+
+    // `deleted`, at its place: a folder cut again at the old name after the removal ended is
+    // another folder. Nothing is written and nothing of it is touched.
+    {
+        let (f, done) = plane_and_folder("done");
+        let bench = Bench::new(&f, Scripted::default());
+        let records = Memory::new().unwrap();
+        let _ = removed_by_you(&f, "done", &records, &bench);
+        let kinds = kinds_of(&records, "done");
+        assert_eq!(kinds.last(), Some(&StepKind::Deleted), "{kinds:?}");
+        assert!(!done.exists());
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("new.txt"), "cut again").unwrap();
+        let calls = bench.deleter.calls();
+        let did = recover(&f, &records, &bench);
+        assert_eq!(kinds_of(&records, "done"), kinds, "deleted, at its place");
+        assert_eq!(
+            std::fs::read_to_string(done.join("new.txt")).unwrap(),
+            "cut again"
+        );
+        assert_eq!(bench.deleter.calls(), calls, "nothing deleted");
+        assert_eq!(did, Recovered::default());
+    }
+
+    // Any row, its mark unreadable: counted as set aside, nothing written for it, and every
+    // other mark of the workspace still settles.
+    {
+        let (f, done, records, bench) = crashed(true);
+        let mark = mark_of(&records, "done");
+        let garbled = ulid::Ulid::from_parts(1, 7);
+        records.garbled(
+            &f.ws,
+            UnreadableMark {
+                id: garbled,
+                folder: None,
+            },
+        );
+        let did = recover(&f, &records, &bench);
+        assert_eq!(did.set_aside, [garbled.to_string()], "counted");
+        assert!(
+            records.steps().iter().all(|(m, _)| m.id != garbled),
+            "nothing is written for it"
+        );
+        assert!(done.join("README.md").is_file(), "the other mark settles");
+        assert_eq!(did.settled, [mark.id.to_string()]);
     }
 
     // `set_aside`, in the trash, and `delete_asked`, in the trash: nothing automatic.
