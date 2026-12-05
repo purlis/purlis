@@ -337,32 +337,27 @@ pub fn branch_of(tree: &Path) -> String {
     text.chars().take(7).collect()
 }
 
-/// **The commit `tree`'s branch is at**, read from git's files alone, as [`branch_of`] reads
-/// the branch (#8855): `HEAD`, then the ref it names as a loose file, in the tree's own git
-/// directory and then the common one a linked worktree shares, then `packed-refs`. A detached
-/// `HEAD` is its own commit. `None` where any of it cannot be read, or is not a whole commit
-/// id: a reftable repository's refs, above all, which only git reads. Never git itself: the
-/// Repos view asks it on every sweep, and a read model starts no process (R-279).
-pub fn tip_of(tree: &Path) -> Option<String> {
-    let own = git_dir(tree)?;
-    let head = std::fs::read_to_string(own.join("HEAD")).ok()?;
-    let head = head.trim();
-    let Some(name) = head.strip_prefix("ref:") else {
-        return crate::forge::pr::whole_commit(head);
-    };
-    let name = name.trim();
-    // A ref is a path under `refs/`: one that climbs out of it names no ref, and is not read.
-    if !name.starts_with("refs/")
-        || name
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
+/// **The commit `branch` is at in `tree`'s repository**, read from git's files alone and where
+/// git reads a branch (#8855): `refs/heads/<branch>` as a loose file in the common git
+/// directory (the clone's own, or the one a linked worktree's `commondir` names), then in its
+/// `packed-refs`. Never a worktree's own directory, which holds no branch git reads, and never
+/// `HEAD`: the tip is the listed branch's, the one the row and its Merge name, wherever the
+/// folder stands. `None` where any of it cannot be read, is not a plain file, or is not a whole
+/// commit id: a reftable repository's refs, above all, which only git reads. Never git itself:
+/// the Repos view asks it on every sweep, and a read model starts no process (R-279).
+pub fn tip_of(tree: &Path, branch: &str) -> Option<String> {
+    // A branch is a path under `refs/heads/`: a name that climbs out of it names none.
+    if branch
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
     {
         return None;
     }
+    let own = git_dir(tree)?;
     // A linked worktree keeps its branches in the common directory its `commondir` names,
-    // relative to its own unless absolute.
-    let common = match std::fs::read_to_string(own.join("commondir")) {
-        Ok(named) => {
+    // relative to its own unless absolute; a clone's own directory is its common one.
+    let common = match plain_text(&own.join("commondir"), MOST_REF_BYTES) {
+        Some(named) => {
             let named = PathBuf::from(named.trim());
             if named.is_absolute() {
                 named
@@ -370,21 +365,46 @@ pub fn tip_of(tree: &Path) -> Option<String> {
                 own.join(named)
             }
         }
-        Err(_) => own.clone(),
+        None => own,
     };
-    for dir in [&own, &common] {
-        if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
-            return crate::forge::pr::whole_commit(text.trim());
-        }
+    let name = format!("refs/heads/{branch}");
+    if let Some(text) = plain_text(&common.join(&name), MOST_REF_BYTES) {
+        return crate::forge::pr::whole_commit(text.trim());
     }
-    let packed = std::fs::read_to_string(common.join("packed-refs")).ok()?;
-    packed
+    plain_text(&common.join("packed-refs"), MOST_PACKED_REFS_BYTES)?
         .lines()
         .filter(|line| !line.starts_with('#') && !line.starts_with('^'))
         .find_map(|line| match line.split_once(' ') {
             Some((sha, named)) if named == name => crate::forge::pr::whole_commit(sha),
             _ => None,
         })
+}
+
+/// The most a loose ref, `commondir` or a `.git` file is read for: each is one line.
+const MOST_REF_BYTES: u64 = 4 * 1024;
+/// The most `packed-refs` is read for: past it, the tip is not known rather than read slowly.
+const MOST_PACKED_REFS_BYTES: u64 = 32 * 1024 * 1024;
+
+/// **The text of the plain file at `path`, up to `most` bytes**, or `None`: one that is not a
+/// plain file (a FIFO would hold a plain read for ever, so it is opened without waiting and
+/// refused), is larger, or is not text.
+fn plain_text(path: &Path, most: u64) -> Option<String> {
+    use std::io::Read as _;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let opened = open.open(path).ok()?;
+    let meta = opened.metadata().ok()?;
+    if !meta.is_file() || meta.len() > most {
+        return None;
+    }
+    let mut text = String::new();
+    opened.take(most).read_to_string(&mut text).ok()?;
+    Some(text)
 }
 
 /// The git directory backing `tree`, or `None` when `tree` is not a working tree.
@@ -397,7 +417,7 @@ fn git_dir(tree: &Path) -> Option<PathBuf> {
     if dot.is_dir() {
         return Some(dot);
     }
-    let text = std::fs::read_to_string(&dot).ok()?;
+    let text = plain_text(&dot, MOST_REF_BYTES)?;
     let rest = text.trim().strip_prefix("gitdir:")?;
     let named = PathBuf::from(rest.trim());
     // `git worktree add` writes an absolute path, but the format permits a relative one (and
@@ -707,11 +727,15 @@ mod tests {
         );
     }
 
-    /// **A tree's tip is read from its files alone** (#8855): a loose ref in its own git
-    /// directory, one in the common directory a linked worktree shares, a packed one, and a
-    /// detached `HEAD`; a ref that is not there, or holds no whole commit id, is no tip.
+    /// **A branch's tip is read from its files alone, where git reads it** (#8855, the #8988
+    /// delta review): `refs/heads/<branch>` as a loose file in the common git directory, then in
+    /// its `packed-refs`, and nowhere else. A linked worktree's own directory holds no branch git
+    /// reads, so a file planted there is not read; `HEAD` is not read either, so one naming a ref
+    /// outside `refs/heads/` does not move the branch's tip. A branch that is not there, a ref
+    /// that holds no whole commit id, a name that climbs out of `refs/heads/`, and a ref that is
+    /// not a plain file (a FIFO, which a plain read would block on) are no tip.
     #[test]
-    fn a_tree_s_tip_is_read_from_its_files_alone() {
+    fn a_branch_s_tip_is_read_from_its_files_alone_where_git_reads_it() {
         let one = "1111111111111111111111111111111111111111";
         let two = "2222222222222222222222222222222222222222";
         let three = "3333333333333333333333333333333333333333";
@@ -725,7 +749,7 @@ mod tests {
         let clone = dir.path().join("clone");
         write(&clone.join(".git/HEAD"), "ref: refs/heads/lane\n");
         write(&clone.join(".git/refs/heads/lane"), &format!("{one}\n"));
-        assert_eq!(tip_of(&clone).as_deref(), Some(one), "a loose ref");
+        assert_eq!(tip_of(&clone, "lane").as_deref(), Some(one), "a loose ref");
 
         // Its packed refs, for a branch with no loose file.
         write(
@@ -734,32 +758,64 @@ mod tests {
                 "# pack-refs with: peeled fully-peeled sorted\n{two} refs/heads/packed\n^{three}\n"
             ),
         );
-        write(&clone.join(".git/HEAD"), "ref: refs/heads/packed\n");
-        assert_eq!(tip_of(&clone).as_deref(), Some(two), "a packed ref");
+        assert_eq!(
+            tip_of(&clone, "packed").as_deref(),
+            Some(two),
+            "a packed ref"
+        );
 
-        // A linked worktree: `.git` is a file, its own HEAD, refs in the common directory.
+        // A linked worktree: `.git` is a file, branches in the common directory.
         let tree = dir.path().join("tree");
         let own = clone.join(".git/worktrees/tree");
         write(&tree.join(".git"), &format!("gitdir: {}\n", own.display()));
         write(&own.join("HEAD"), "ref: refs/heads/lane\n");
         write(&own.join("commondir"), "../..\n");
         assert_eq!(
-            tip_of(&tree).as_deref(),
+            tip_of(&tree, "lane").as_deref(),
             Some(one),
             "a ref in the common directory"
         );
 
-        // Detached.
-        write(&own.join("HEAD"), &format!("{three}\n"));
-        assert_eq!(tip_of(&tree).as_deref(), Some(three), "a detached HEAD");
+        // (a) A branch planted in the worktree's own directory is not one git reads.
+        write(&own.join("refs/heads/lane"), &format!("{three}\n"));
+        assert_eq!(
+            tip_of(&tree, "lane").as_deref(),
+            Some(one),
+            "the worktree's own refs/heads is not read"
+        );
 
-        // Nothing there, and not a commit id.
-        write(&clone.join(".git/HEAD"), "ref: refs/heads/gone\n");
-        assert_eq!(tip_of(&clone), None, "a ref that is not there");
-        write(&clone.join(".git/HEAD"), "ref: refs/heads/odd\n");
+        // (b) HEAD naming a ref outside refs/heads does not move the listed branch's tip.
+        write(&own.join("HEAD"), "ref: refs/other/lane\n");
+        write(&clone.join(".git/refs/other/lane"), &format!("{two}\n"));
+        assert_eq!(
+            tip_of(&tree, "lane").as_deref(),
+            Some(one),
+            "HEAD is not followed"
+        );
+
+        // Nothing there, not a commit id, and a name out of refs/heads.
+        assert_eq!(tip_of(&clone, "gone"), None, "a branch that is not there");
         write(&clone.join(".git/refs/heads/odd"), "not-a-commit\n");
-        assert_eq!(tip_of(&clone), None, "a ref that holds no commit id");
-        assert_eq!(tip_of(&dir.path().join("none")), None, "no tree at all");
+        assert_eq!(tip_of(&clone, "odd"), None, "a ref that holds no commit id");
+        for name in ["../other/lane", "", "a//b", "./lane"] {
+            assert_eq!(tip_of(&clone, name), None, "{name:?} names no branch");
+        }
+        assert_eq!(
+            tip_of(&dir.path().join("none"), "lane"),
+            None,
+            "no tree at all"
+        );
+
+        // (c) A ref that is not a plain file is refused, never waited on.
+        #[cfg(unix)]
+        {
+            let fifo = clone.join(".git/refs/heads/fifo");
+            let mut command = std::process::Command::new("mkfifo");
+            command.arg(&fifo);
+            let made = crate::forklock::output(&mut command).expect("mkfifo runs");
+            assert!(made.status.success(), "{made:?}");
+            assert_eq!(tip_of(&clone, "fifo"), None, "a FIFO is no ref");
+        }
     }
 
     #[test]

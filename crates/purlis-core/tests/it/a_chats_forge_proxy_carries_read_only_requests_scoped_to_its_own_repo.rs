@@ -336,7 +336,8 @@ fn purlis_s_mergeability_and_rollup_reads_are_carried_on_the_chats_repo() {
         ),
     );
     assert!(forwarded(&out), "{out:?}");
-    let rollup = "\nquery($owner:String!, $name:String!, $ref:String!) {\n  repository(owner:$owner, name:$name) {\n    ref(qualifiedName:$ref) { target { oid ... on Commit {\n      statusCheckRollup { state } } } }\n  }\n}\n";
+    // The query gl-refresh sends, as it sends it: the file ROLLUP_QUERY is.
+    let rollup = include_str!("../../src/forge/github/queries/ci_rollup.graphql");
     let out = s.send(
         "POST",
         "api.github.com",

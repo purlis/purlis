@@ -62,10 +62,11 @@ const CI: [(&str, &str); 5] = [
 /// commit carries N check runs plus legacy commit statuses, and GitHub computes the rollup
 /// only here. Inventing an aggregation would either lose information or state something
 /// GitHub does not.
-const ROLLUP_QUERY: &str = "\nquery($owner:String!, $name:String!, $ref:String!) {\n  \
-                            repository(owner:$owner, name:$name) {\n    \
-                            ref(qualifiedName:$ref) { target { oid ... on Commit {\n      \
-                            statusCheckRollup { state } } } }\n  }\n}\n";
+///
+/// Its text is the file `queries/ci_rollup.graphql`: Python's `_ROLLUP_QUERY` byte for byte,
+/// but for the target's `oid` (#8855). The parity test pins it, and the chat proxy's test
+/// reads the same file.
+const ROLLUP_QUERY: &str = include_str!("queries/ci_rollup.graphql");
 
 /// What a GitHub repo allows, and the PR's node id, in one question.
 const SETTINGS: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){autoMergeAllowed rebaseMergeAllowed mergeCommitAllowed squashMergeAllowed pullRequest(number:$number){id}}}";

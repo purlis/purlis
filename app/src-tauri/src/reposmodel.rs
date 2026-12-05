@@ -402,7 +402,10 @@ pub(crate) fn needs_read(
                 plane_layers: plane_layers.clone(),
                 folder_layers,
                 // From git's files alone, as the layers are: the reader starts no process.
-                tip: purlis_core::glrefresh::tip_of(&listed.path),
+                tip: listed
+                    .branch
+                    .as_deref()
+                    .and_then(|branch| purlis_core::glrefresh::tip_of(&listed.path, branch)),
             };
             (listed.folder.clone(), read)
         })

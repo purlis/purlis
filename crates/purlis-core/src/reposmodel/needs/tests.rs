@@ -273,6 +273,11 @@ fn the_recorded_ci_stands_for_the_checks_only_at_the_folder_s_tip() {
         "a local commit not yet pushed: the checks never ran on it"
     );
     assert_eq!(
+        needs_you(&at_tip(Some(TIP), Some(TIP), Some(OTHER))),
+        [],
+        "pushed to the request from elsewhere, not fetched here: the forge's head moved on"
+    );
+    assert_eq!(
         needs_you(&at_tip(None, Some(TIP), Some(TIP))),
         [],
         "a record that names no commit, as Python's entries"
