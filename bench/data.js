@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796506419082,
+  "lastUpdate": 1796508553059,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70266,6 +70266,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1800985,
             "unit": "ms",
             "extra": "median of 5 runs: 101.365, 101.859, 102.180, 102.332, 103.564 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7fec8b5d9d92276c98a27ef2da024cb24a5863de",
+          "message": "Forge route: every GraphQL reader refuses a key given twice; quoted advice only where it passes (#8418) (#9097)\n\nThe readers that decide whether a merge is pinned to its head and which\npull request it merges now read the request as decide does: the JSON\nstrictly (a repeated key refuses), and the document through\ngives_a_key_twice, so no reader acts on one value while the forge acts\non another. Seam rows cover arguments, input objects, a variable beside\na literal, directive arguments, lists, and repeated JSON keys.\n\nA merge refusal names the quoted field form only when the whole call\nwould then pass; otherwise it asks for the value to be written out.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GV8PS91BXXRGKGA9KYGGX\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T21:15:38Z",
+          "tree_id": "c76d0d8fc0655379f8290d91bf112e52c507ee27",
+          "url": "https://github.com/purlis/purlis/commit/7fec8b5d9d92276c98a27ef2da024cb24a5863de"
+        },
+        "date": 1796508542035,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7203744999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.690, 0.692, 0.720, 0.726, 0.739 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6433515,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.126, 16.561, 16.643, 16.676, 16.778 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.215282,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.590, 101.671, 102.215, 102.786, 102.992 ms"
           }
         ]
       }
