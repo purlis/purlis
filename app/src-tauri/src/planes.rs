@@ -3206,6 +3206,9 @@ impl Held {
             .clone()
     }
 
+    /// **A deleting child of its queue ended** (R-628): stub.
+    pub(crate) fn deleting_child_reaped(&self) {}
+
     /// The flag its sweeper's recovery waits on ([`Self::who_is_open_is_known`] sets it).
     pub(crate) fn arrival_followed(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.arrival_followed)

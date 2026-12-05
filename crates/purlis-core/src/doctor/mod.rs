@@ -54,6 +54,8 @@ mod profiles;
 mod readiness;
 mod remote;
 #[cfg(unix)]
+#[cfg(unix)]
+mod left;
 mod removed;
 mod repos_folder;
 mod rules;
@@ -610,6 +612,8 @@ impl Doctor {
         rows.extend(repos_folder::rows(self));
         #[cfg(unix)]
         rows.extend(removed::rows(self));
+        #[cfg(unix)]
+        rows.extend(left::rows(self));
         rows.extend(clones::hidden_agents_md(self));
         rows.extend(clones::clone_git_config(self));
         rows.extend(clones::unrecorded_clones(self));

@@ -615,7 +615,7 @@ impl StateRecords {
     }
 
     /// Where `place` is: below its root where the root is known, else as written.
-    fn place_path(&self, place: &Place) -> PathBuf {
+    pub(crate) fn place_path(&self, place: &Place) -> PathBuf {
         let root = match place.at {
             PlaceRoot::State => Some(self.state.as_path()),
             PlaceRoot::Project => self.project.as_deref(),

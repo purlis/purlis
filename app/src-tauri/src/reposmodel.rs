@@ -145,6 +145,7 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: purlis_core::sweep::view_is_mounted(),
+        set_aside_notices: Vec::new(),
         badge: 0,
     };
     // The one count (R-293): every reader takes it from here.

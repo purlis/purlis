@@ -177,6 +177,24 @@ pub fn find(data: &Path, mark: ulid::Ulid) -> Result<Found, Refused> {
     })
 }
 
+/// **Whether the deleting child would refuse `mark`** in the data home `data`, as it reads it
+/// before it takes the lock (R-501, #9065's item 3): no data home, a state it cannot find or
+/// does not trust ([`find`]), or a record it may not append to. What `purlis doctor` asks of a
+/// removed entry, so it lists one that no child of any app will delete. It writes nothing.
+pub fn refuses(data: Option<&Path>, mark: ulid::Ulid) -> Option<Refused> {
+    let Some(data) = data else {
+        return Some(Refused::NoDataHome);
+    };
+    let found = match find(data, mark) {
+        Ok(found) => found,
+        Err(why) => return Some(why),
+    };
+    StateRecords::at(&found.state)
+        .appendable(mark)
+        .err()
+        .map(|why| Refused::MayNotWrite { mark, why })
+}
+
 /// **What one child run came to**: its exit code and what it says on standard error.
 #[derive(Debug)]
 pub struct Outcome {

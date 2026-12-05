@@ -61,6 +61,11 @@ pub struct ReposModel {
     /// [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
     /// keeps no constant of its own (R-625, D24.4).
     pub view_is_mounted: bool,
+    /// **Every standing set-aside mark of the project's workspaces** (R-628, D24.6, D25.5),
+    /// in the order of their ids: until X1 mounts Repos, the window's one feed of a set-aside
+    /// folder, which A4.3 draws on the Explorer's notice line. Read from the marks, at project
+    /// open, when an intent record changes and when the app reaps a deleting child.
+    pub set_aside_notices: Vec<SetAsideNotice>,
     /// The Repos badge: every workspace's needs-you rows and failed clones, as
     /// `reposmodel::badge_of` counts them (R-293).
     pub badge: u32,
