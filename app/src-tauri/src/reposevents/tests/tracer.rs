@@ -138,7 +138,7 @@ impl Steps for SlowGit {
                         .filter(|(folder, _)| Self::answered(folder))
                         .collect(),
                 }),
-                listed @ Heard::Listed { .. } => heard(listed),
+                other @ (Heard::Listed { .. } | Heard::Marks { .. }) => heard(other),
             })
     }
 }

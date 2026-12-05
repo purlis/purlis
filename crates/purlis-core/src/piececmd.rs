@@ -1110,7 +1110,7 @@ fn carried_branch(
             Read::Goes(Carried::InClosedRequestOnOrigin(number))
         }
         Err(NotFinished::ClosedNotOnOrigin(number)) => Read::ClosedNotOnOrigin(number),
-        Err(NotFinished::AheadUnasked(why)) => Read::Unasked(why),
+        Err(NotFinished::AheadUnasked(why)) => Read::Unasked(why.to_string()),
         _ => Read::Neither,
     }
 }

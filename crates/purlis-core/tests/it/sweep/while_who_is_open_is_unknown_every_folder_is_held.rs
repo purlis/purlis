@@ -43,7 +43,10 @@ fn while_who_is_open_is_unknown_every_folder_is_held() {
         held.kept,
         [(
             on_base.clone(),
-            Kept::Held("purlis does not know yet which chats are open".to_owned())
+            Kept::HeldNotKnown {
+                why: "purlis does not know yet which chats are open".to_owned(),
+                host: Some(purlis_core::dispatchplace::HostUnknown::NotAnswered),
+            }
         )]
     );
 

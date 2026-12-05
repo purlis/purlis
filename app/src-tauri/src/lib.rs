@@ -249,6 +249,9 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+// Read by tests alone until an act of the Repos view is built (F2.1, #8152).
+#[cfg(test)]
+mod personcommands;
 mod reposacts;
 mod reposevents;
 mod reposmodel;
@@ -3882,6 +3885,13 @@ fn commands() -> Builder<tauri::Wry> {
             "POOL_SIGN_IN_NEXT_WITHIN_SECS",
             purlis_core::profilestore::sign_in::driven::NEXT_WITHIN.as_secs(),
         )
+        // What helps a pool whose runner runs an older purlis, where the window can't move it
+        // (#5175, #8650): the core's own words, so the step and the sign-in say it once.
+        .constant(
+            "OLDER_RUNNER_OWN_IMAGE",
+            poolsetuptab::OLDER_RUNNER_OWN_IMAGE,
+        )
+        .constant("OLDER_RUNNER_CLUSTER", poolsetuptab::OLDER_RUNNER_CLUSTER)
         // The one rule for a character a reader does not see (SK-51, #3202): the window marks
         // what it draws itself from the core's own tables, never from a list of its own.
         .constant(unicoderule::UNICODE_RULE, unicoderule::rule())
@@ -5417,8 +5427,9 @@ pub fn run() {
                         let window = app.handle().clone();
                         std::sync::Arc::new(
                             move |plane: &PlaneId,
-                                  event: &purlis_core::reposmodel::changed::ReposModelChanged| {
-                                windows::emit_repos_model_changed(&window, plane, event);
+                                  event: &purlis_core::reposmodel::changed::ReposModelChanged,
+                                  acts: &[reposevents::Acted]| {
+                                windows::emit_repos_model_changed(&window, plane, event, acts);
                             },
                         )
                     },

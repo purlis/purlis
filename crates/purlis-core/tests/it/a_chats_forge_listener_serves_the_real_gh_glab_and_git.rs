@@ -16,12 +16,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use fake_forge::FakeForge;
 use purlis_core::forge::pin::{NoPin, Pin};
 use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
-use purlis_core::forge::proxy::{EndpointKind, Verdict};
+use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
+use purlis_core::forge::proxy::{EndpointKind, Kind, ObjectRepo, Verdict};
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 
@@ -126,9 +127,53 @@ fn app_relay(door: std::net::SocketAddr, world: &World, pin: Arc<dyn Pin>) -> Do
     .expect("the app's relay")
 }
 
-/// [`setup`], its listeners checking every push with `gate`.
+/// [`setup`], its listeners checking every push with `gate`. The proxy places a GraphQL node id
+/// by asking the fake forge, as the app's proxy asks the forge ([`AsksTheForge`]).
 fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
-    setup_in(gate, World::new())
+    let forge = Arc::new(OnceLock::new());
+    let s = setup_in(
+        gate,
+        World::with_objects(Box::new(AsksTheForge(Arc::clone(&forge)))),
+    );
+    assert!(forge.set(Arc::clone(&s.forge)).is_ok(), "set once");
+    s
+}
+
+/// **Which repo a GraphQL node id is in, asked of the fake forge** with the query the app's own
+/// lookup sends (`app/src-tauri/src/forgeroute/objects.rs`, `QUERY`), its answer read as that
+/// lookup reads it: a lower-case `owner/name`. Without it the proxy can place no node id, and
+/// `gh pr checks` (gh 2.106 reads the checks by `node(id:)`) was refused as another repo's
+/// (`GraphqlOtherRepo`), which the app's proxy does not do (#9040).
+struct AsksTheForge(Arc<OnceLock<Arc<FakeForge>>>);
+
+impl ObjectRepo for AsksTheForge {
+    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<String> {
+        const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
+            ... on PullRequest { repository { nameWithOwner } } \
+            ... on Issue { repository { nameWithOwner } } \
+            ... on Milestone { repository { nameWithOwner } } } }";
+        if kind != Kind::GitHub {
+            return None;
+        }
+        let body = serde_json::json!({ "query": QUERY, "variables": { "id": node_id } });
+        let answer = self
+            .0
+            .get()?
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: "https://api.github.com/graphql".to_owned(),
+                headers: vec![("Authorization".to_owned(), format!("bearer {REAL}"))],
+                body: serde_json::to_vec(&body).ok()?,
+            })
+            .ok()?;
+        let mut text = Vec::new();
+        let mut reader = answer.body;
+        std::io::Read::read_to_end(&mut reader, &mut text).ok()?;
+        let json: serde_json::Value = serde_json::from_slice(&text).ok()?;
+        json["data"]["node"]["repository"]["nameWithOwner"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+    }
 }
 
 /// [`setup_with`], on `world`.
@@ -333,7 +378,15 @@ impl Setup {
 
     /// Nothing the tools sent was refused, and the forge saw the real token and never the sentinel.
     fn assert_clean(&self) {
-        self.assert_clean_but(false);
+        self.assert_clean_but(false, 0);
+    }
+
+    /// [`Self::assert_clean`] once `gh pr status` has been refused on purpose: exactly
+    /// `pr_status_refusals` refusals of a field the proxy does not carry are that command's,
+    /// which stays refused until #9041 is ruled on. Any further refusal, of that kind or another,
+    /// still fails.
+    fn assert_clean_after_pr_status(&self, pr_status_refusals: usize) {
+        self.assert_clean_but(false, pr_status_refusals);
     }
 
     /// [`Self::assert_clean`] for `git`, which sends its first request with no credential and is
@@ -341,11 +394,12 @@ impl Setup {
     /// `Refused(NoSentinel)` and is how git is meant to be answered, so it is not a refusal here.
     /// A wrong credential, or any other refusal, still is.
     fn assert_clean_after_git_challenges(&self) {
-        self.assert_clean_but(true);
+        self.assert_clean_but(true, 0);
     }
 
-    fn assert_clean_but(&self, challenges_are_fine: bool) {
+    fn assert_clean_but(&self, challenges_are_fine: bool, pr_status_refusals: usize) {
         use purlis_core::forge::proxy::Refusal;
+        let mut expected_field_refusals = pr_status_refusals;
         let refused: Vec<_> = self
             .world
             .proxy
@@ -353,10 +407,20 @@ impl Setup {
             .into_iter()
             .filter(|r| match r.verdict {
                 Verdict::Refused(Refusal::NoSentinel) => !challenges_are_fine,
+                Verdict::Refused(Refusal::GraphqlFieldNotCarried)
+                    if expected_field_refusals > 0 =>
+                {
+                    expected_field_refusals -= 1;
+                    false
+                }
                 Verdict::Refused(_) => true,
                 _ => false,
             })
             .collect();
+        assert_eq!(
+            expected_field_refusals, 0,
+            "fewer refusals of an uncarried field than gh pr status made"
+        );
         assert!(
             refused.is_empty(),
             "the proxy refused what a tool sent: {refused:?}"
@@ -412,6 +476,47 @@ impl Setup {
     }
 }
 
+/// Pull request #1, from a branch `fix` one commit ahead of `main`, and issue #2, made on the
+/// fake's own side as earlier work would have left them, never through the listener: the fake
+/// answers only what its model holds (#9036). Answers #1's head.
+fn seed_a_pull_request_and_an_issue(forge: &FakeForge) -> String {
+    let bare = forge.bare();
+    let out = purlis_core::forklock::output(
+        Command::new("git")
+            .args(["-c", "user.name=t", "-c", &author_email()])
+            .args(["commit-tree", "main^{tree}", "-p", "main", "-m", "fix"])
+            .current_dir(bare)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1"),
+    )
+    .expect("git");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let head = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    git_ok(bare, &["update-ref", "refs/heads/fix", &head]);
+    for (path, body) in [
+        (
+            "pulls",
+            r#"{"title":"Fix","head":"fix","base":"main","body":"b"}"#,
+        ),
+        ("issues", r#"{"title":"An issue"}"#),
+    ] {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: format!("https://api.github.com/repos/acme/app/{path}"),
+                headers: Vec::new(),
+                body: body.as_bytes().to_vec(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST {path}");
+    }
+    head
+}
+
 #[test]
 fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
     purlis_core::unsteered!();
@@ -419,6 +524,23 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         return;
     }
     let s = setup();
+    seed_a_pull_request_and_an_issue(&s.forge);
+    // `gh pr status` asks whether its base's protection rule requires strict status checks
+    // (`baseRef { branchProtectionRule { requiresStrictStatusChecks } }`, gh 2.106), and a
+    // protection rule is the repo's administration, which a chat is not given (ADR 0128 D3e,
+    // `forge/proxy/schema.rs`): it is refused before it reaches the forge, until #9041 is ruled
+    // on. Its refusals are counted here so the closing `assert_clean` lets through those alone.
+    let before = s.refusals();
+    let (ok, text) = s.gh(&["pr", "status", "-R", "github.localhost/acme/app"]);
+    let pr_status_refusals = s.refusals() - before;
+    assert!(
+        !ok && text.contains("GraphqlFieldNotCarried") && pr_status_refusals > 0,
+        "gh pr status: {text}"
+    );
+    assert!(
+        !s.forge_was_sent("PullRequestStatus"),
+        "gh pr status reached the forge"
+    );
     let mut outcomes = Vec::new();
     let mut refused = Vec::new();
     for args in [
@@ -428,9 +550,8 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         vec!["pr", "list", "-R", "github.localhost/acme/app"],
         vec!["pr", "view", "1", "-R", "github.localhost/acme/app"],
         vec!["pr", "checks", "1", "-R", "github.localhost/acme/app"],
-        vec!["pr", "status", "-R", "github.localhost/acme/app"],
         vec!["issue", "list", "-R", "github.localhost/acme/app"],
-        vec!["issue", "view", "1", "-R", "github.localhost/acme/app"],
+        vec!["issue", "view", "2", "-R", "github.localhost/acme/app"],
         vec!["release", "list", "-R", "github.localhost/acme/app"],
         vec!["repo", "view", "github.localhost/acme/app"],
     ] {
@@ -463,14 +584,17 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
             outcomes.join("\n")
         );
     }
-    s.assert_clean();
+    s.assert_clean_after_pr_status(pr_status_refusals);
     assert!(s.forge_saw_the_real_token(), "{outcomes:#?}");
     // The calls that cannot depend on a fake's fidelity must have worked.
     for wanted in [
         "gh api user: ok",
         "gh api graphql -f query={ viewer { login } }: ok",
         "gh pr list -R github.localhost/acme/app: ok",
+        "gh pr view 1 -R github.localhost/acme/app: ok",
         "gh issue list -R github.localhost/acme/app: ok",
+        "gh issue view 2 -R github.localhost/acme/app: ok",
+        "gh release list -R github.localhost/acme/app: ok",
     ] {
         assert!(
             outcomes.iter().any(|o| o.starts_with(wanted)),
@@ -496,6 +620,43 @@ fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
     assert!(s.forge_saw_the_real_token());
 }
 
+/// **The real `glab mr view` and `glab ci get` against GitLab mode** (#8832's acceptance): the
+/// sequences `crates/fake-forge/src/gitlab/glab_tests.rs` replays without a listener, here sent by
+/// glab itself. `glab ci view` needs a terminal, so `ci get` reads the same pipeline.
+#[test]
+fn glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
+    if !tool("glab") {
+        return;
+    }
+    let s = setup();
+    git_ok(s.forge.bare(), &["branch", "fix", "main"]);
+    // The merge request is the test's setup, so it goes to the fake directly, not through glab.
+    let opened = s
+        .forge
+        .send(UpstreamRequest {
+            method: "POST".into(),
+            url: "https://gitlab.com/api/v4/projects/group%2Fproj/merge_requests".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: br#"{"source_branch":"fix","target_branch":"main","title":"Fix it"}"#.to_vec(),
+        })
+        .expect("the fake forge answers");
+    assert_eq!(opened.status, 201, "opening the merge request");
+    s.forge.gitlab_pipeline(
+        "main",
+        &[("build", "success", "built\n"), ("deploy", "manual", "")],
+    );
+
+    let (ok, text) = s.glab(&["mr", "view", "1", "-R", "group/proj"]);
+    assert!(ok && text.contains("Fix it"), "glab mr view: {text}");
+    let (ok, text) = s.glab(&["ci", "get", "-b", "main", "-R", "group/proj"]);
+    assert!(ok && text.contains("build"), "glab ci get: {text}");
+
+    s.assert_clean();
+    assert!(s.forge_saw_the_real_token());
+}
+
 #[test]
 fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route() {
     purlis_core::unsteered!();
@@ -504,19 +665,23 @@ fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route
         return;
     }
     let s = setup();
+    // GitLab mode's pipeline on `main`, whose one job failed (#8832).
+    let pipeline = s.forge.gitlab_pipeline(
+        "main",
+        &[("build", "failed", "Running with the runner\nJOBLOGLINE\n")],
+    );
+    let (job, retry) = (
+        pipeline.jobs[0].to_string(),
+        format!("projects/group%2Fproj/pipelines/{}/retry", pipeline.id),
+    );
     let (ok, text) = s.glab(&["ci", "list", "-R", "group/proj"]);
     assert!(ok, "glab ci list: {text}");
-    let (ok, text) = s.glab(&["ci", "trace", "5", "-R", "group/proj"]);
+    let (ok, text) = s.glab(&["ci", "trace", &job, "-R", "group/proj"]);
     assert!(ok && text.contains("JOBLOGLINE"), "glab ci trace: {text}");
-    let (ok, text) = s.glab(&[
-        "api",
-        "-X",
-        "POST",
-        "projects/group%2Fproj/pipelines/9/retry",
-    ]);
+    let (ok, text) = s.glab(&["api", "-X", "POST", &retry]);
     assert!(ok, "glab api pipeline retry: {text}");
     assert!(
-        s.forge_was_sent("pipelines/9/retry"),
+        s.forge_was_sent(&format!("pipelines/{}/retry", pipeline.id)),
         "the retry did not reach the forge"
     );
     // Nothing a tool sent was refused, and the forge saw the real token only.
@@ -524,10 +689,10 @@ fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route
     assert!(s.forge_saw_the_real_token());
     // A job's retry can start a manual job at once, so it is not carried: `glab ci retry` fails
     // and the forge never hears of it.
-    let (ok, text) = s.glab(&["ci", "retry", "5", "-R", "group/proj"]);
+    let (ok, text) = s.glab(&["ci", "retry", &job, "-R", "group/proj"]);
     assert!(!ok, "glab ci retry of a job succeeded: {text}");
     assert!(
-        !s.forge_was_sent("jobs/5/retry"),
+        !s.forge_was_sent(&format!("jobs/{job}/retry")),
         "a job retry reached the forge"
     );
 }
@@ -651,6 +816,8 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
         move |_, said| kept.lock().unwrap().push(said.to_owned()),
     );
     let s = setup_in(None, World::with_merge_stance(Arc::new(stance)));
+    // The fake merges only a pull request it holds, at its head (#9036).
+    let head = seed_a_pull_request_and_an_issue(&s.forge);
     if have_gh {
         let (ok, text) = s.gh(&[
             "api",
@@ -660,7 +827,7 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             "-f",
             "merge_method=merge",
             "-f",
-            "sha=abc1234def5678abc1234def5678abc1234def56",
+            &format!("sha={head}"),
         ]);
         assert!(ok, "gh, a merge under log: {text}");
         assert!(s.forge_was_sent("pulls/1/merge"), "the merge was not sent");
@@ -765,6 +932,81 @@ fn git_clones_fetches_and_pushes_a_branch_it_made_but_not_the_default_branch() {
         .filter(|r| r.method == "POST")
         .count();
     assert_eq!(posts, 0, "a refused push reached the forge");
+}
+
+/// #7679 on the fake's scripted CI (#8831): a push of the chat's own branch starts a run, and
+/// `gh run view <id> --json jobs` reads the run, then follows its `jobs_url`, an absolute
+/// `https://api.github.com/...` address on the fake's real host name, through the socket.
+#[test]
+fn gh_run_view_json_jobs_follows_a_scripted_runs_jobs_url_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") || !tool("git") {
+        return;
+    }
+    let s = setup();
+    s.forge.ci().on_push(
+        "mine",
+        fake_forge::Plan::new("CI")
+            .job(fake_forge::Job::new(
+                "build",
+                fake_forge::Conclusion::Success,
+            ))
+            .job(fake_forge::Job::new(
+                "test",
+                fake_forge::Conclusion::Failure,
+            )),
+    );
+    let work = s.dir.path().join("clone");
+    let (ok, text) = s.git(
+        s.dir.path(),
+        &[
+            "clone",
+            "https://github.com/acme/app.git",
+            work.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    std::fs::write(work.join("a.txt"), "a\n").unwrap();
+    git_ok(&work, &["add", "-A"]);
+    git_ok(&work, &["commit", "-q", "-m", "a"]);
+    let (ok, text) = s.git(&work, &["push", "origin", "HEAD:refs/heads/mine"]);
+    assert!(ok, "{text}");
+    // The clock moves past the push, the queue and both jobs: the run has finished.
+    s.forge
+        .clock()
+        .advance(std::time::Duration::from_secs(3600));
+
+    let (ok, text) = s.gh(&[
+        "api",
+        "repos/acme/app/actions/runs?branch=mine",
+        "--jq",
+        ".workflow_runs[0].id",
+    ]);
+    assert!(ok, "gh api actions/runs: {text}");
+    let id = text.trim().to_owned();
+    let (ok, text) = s.gh(&[
+        "run",
+        "view",
+        &id,
+        "--json",
+        "jobs",
+        "-R",
+        "github.localhost/acme/app",
+    ]);
+
+    assert!(ok, "gh run view --json jobs: {text}");
+    assert!(
+        text.contains("\"build\"") && text.contains("\"failure\""),
+        "{text}"
+    );
+    assert!(
+        s.forge
+            .seen()
+            .iter()
+            .any(|r| r.url.contains(&format!("/actions/runs/{id}/jobs"))),
+        "the jobs were not read from the run's jobs_url"
+    );
+    s.assert_clean_after_git_challenges();
 }
 
 /// A gate that holds a push of a branch named `ci-…`, as the app's holds a push that changes CI

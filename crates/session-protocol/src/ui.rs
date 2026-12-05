@@ -1084,6 +1084,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_create",
     "pool_setup_sign_ins_by_hand",
     "pool_setup_move_runner",
+    // Whether the sign-in strip offers Replace the runner (#8650): read only, for the press that
+    // moves the runner, which is the window's alone as above.
+    "pool_setup_runner_update",
     "pool_setup_sizes",
     "pool_setup_skip",
     "pool_setup_wake",
@@ -1579,6 +1582,9 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "activity_chat",
     "adopt_layout",
     "agents_stopped",
+    // Why a Repos view row was kept (F2.1, #8152): a read of the model, as `repos_model` is,
+    // whose fresh reading is a local one.
+    "folder_why_kept",
     // The runners a re-arm re-arms with this machine (#2051): a read, as whether it is stopped.
     // The project's `[policy]` as it stands for you (Q308): a read; Accept stays the window's.
     "project_policy_state",

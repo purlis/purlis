@@ -318,6 +318,51 @@ fn shapes() -> Vec<(String, Shells)> {
         ),
         ("cat <(echo hi # '(' ) $(cat {V})\n)", SomeRead(&[Bash3])),
         ("cat <(echo hi # \\( ) $(cat {V})\n)", SomeRead(&[Bash3])),
+        // A move one shell makes and another does not (#8742 round 5): `chdir` is zsh's alone,
+        // and `-n` keeps bash's `pushd` and `popd` from moving while it turns their stack.
+        (
+            "cd .purlis/vaults; chdir /tmp; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        ("chdir .purlis/vaults; cat f.json", SomeRead(&[Zsh])),
+        (
+            "cd .purlis/vaults; cd /tmp; chdir /usr; cd -; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "cd .purlis/vaults; chdir /tmp || cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "pushd -n .purlis/vaults; popd; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "pushd -n .purlis/vaults && popd && cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        ("pushd .purlis; cd vaults; popd -n; cat f.json", Read),
+        (
+            "cd .purlis/vaults; pushd -n /tmp; popd -n; cat f.json",
+            Read,
+        ),
+        (
+            "cd .purlis/vaults; cd /tmp; pushd -n /usr; cd -; cat f.json",
+            Read,
+        ),
+        // Any option but `-L` and `-P` is one some shell refuses, and stays where it stood.
+        (
+            "cd .purlis/vaults; cd -q /tmp; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "cd .purlis/vaults; pushd -q /tmp; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "cd .purlis/vaults; cd -e /tmp; cat f.json",
+            SomeRead(&[Bash3, Zsh]),
+        ),
         // Accepted false refusals: near a vault, a comment holding a paren inside a substitution
         // is refused (ruling 2026-12-03, fail closed). No shell reads these.
         ("echo \"$(echo hi # $(cat {V})\n)\"", OverRead),

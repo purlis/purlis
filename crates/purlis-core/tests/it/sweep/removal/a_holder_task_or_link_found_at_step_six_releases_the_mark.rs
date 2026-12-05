@@ -209,7 +209,10 @@ fn releases(what: Arrives, kept_as: fn(&Kept) -> bool) {
 #[test]
 fn a_holder_task_or_link_found_at_step_six_releases_the_mark() {
     purlis_core::unsteered!();
-    releases(Arrives::StandingIn, |k| matches!(k, Kept::Held(_)));
+    releases(
+        Arrives::StandingIn,
+        |k| matches!(k, Kept::HeldBy { by, why } if by == "a chat" && why == "an open chat stands in it"),
+    );
     releases(Arrives::RunningTask, |k| matches!(k, Kept::Task(_)));
     releases(Arrives::Link, |k| matches!(k, Kept::Linked(_)));
 }
@@ -217,8 +220,18 @@ fn a_holder_task_or_link_found_at_step_six_releases_the_mark() {
 #[test]
 fn a_sweep_releases_the_mark_when_who_is_open_cannot_be_told_at_step_six() {
     purlis_core::unsteered!();
-    releases(Arrives::NoId, |k| matches!(k, Kept::Held(_)));
-    releases(Arrives::NotAnswered, |k| matches!(k, Kept::Held(_)));
+    releases(Arrives::NoId, |k| {
+        matches!(k, Kept::HeldNotKnown { host: None, .. })
+    });
+    releases(Arrives::NotAnswered, |k| {
+        matches!(
+            k,
+            Kept::HeldNotKnown {
+                host: Some(purlis_core::dispatchplace::HostUnknown::NotAnswered),
+                ..
+            }
+        )
+    });
 }
 
 #[test]

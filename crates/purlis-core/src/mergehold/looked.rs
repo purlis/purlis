@@ -233,4 +233,12 @@ pub enum Watched {
     /// The head is where it was, and what the ask shows of it changed: chat `session`'s ask
     /// for `key` shows the new read.
     Changed { session: u32, key: MergeKey },
+    /// The forge said chat `session`'s request was already queued or merged at `key`'s head
+    /// (#9038): its ask went, with nothing merged or queued by the watch, and `landing` says
+    /// why.
+    Settled {
+        session: u32,
+        key: MergeKey,
+        landing: crate::forge::pr::Landing,
+    },
 }

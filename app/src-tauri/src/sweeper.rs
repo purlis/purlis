@@ -613,6 +613,7 @@ pub(crate) fn who_is_open(held: &Held, time: &Arc<dyn Time>) -> Arc<dyn WhoIsOpe
                 purlis_core::sweep::Limits::default().host_answer_within,
             ),
             without_a_program: Box::new(move || window.upgrade()?.without_a_program()),
+            record_of: Some(held.root().to_path_buf()),
         })
     } else {
         Arc::new(Window(held.weak()))
@@ -634,6 +635,9 @@ pub(crate) struct HostSide {
     ask: AskTheHost,
     /// The window's chats that no program runs for: `None` while the window does not know them.
     without_a_program: Box<dyn Fn() -> Option<Vec<crate::chats::NoProgram>> + Send + Sync>,
+    /// The plane whose record of what was open is read while the window does not know its
+    /// chats ([`with_what_the_record_names`], #8974): `None` reads none.
+    record_of: Option<std::path::PathBuf>,
 }
 
 impl HostSide {
@@ -648,6 +652,17 @@ impl HostSide {
             sessions: Arc::downgrade(&sessions),
             ask: AskTheHost::new(time, within),
             without_a_program: Box::new(|| Some(Vec::new())),
+            record_of: None,
+        }
+    }
+
+    /// The same, reading the record of what was open in the plane at `root` while the window
+    /// does not know its chats, as the app's does.
+    #[cfg(test)]
+    pub(crate) fn reading_the_record_of(self, root: &std::path::Path) -> HostSide {
+        HostSide {
+            record_of: Some(root.to_path_buf()),
+            ..self
         }
     }
 
@@ -667,19 +682,19 @@ impl HostSide {
 /// **Who is open, the host's answer and the window's chats without a program together**
 /// (#8926): each such chat holds what it claimed, by its id, and stands in its folder, as an open
 /// chat does. One with no id makes `unnamed`, so a claim of a chat not open by its id is kept, as
-/// is every such claim where the window does not know its chats yet (`None`). An answer that is
-/// not known stays so: every folder is kept.
+/// is every such claim where a reading of the window did not know its chats (`!every_known`).
+/// What a reading that did know names still counts (#8965). An answer that is not known stays
+/// so: every folder is kept.
 fn with_those_without_a_program(
     mut open: OpenChats,
-    asleep: Option<Vec<crate::chats::NoProgram>>,
+    (asleep, every_known): (Vec<crate::chats::NoProgram>, bool),
 ) -> OpenChats {
     if open.unknown {
         return open;
     }
-    let Some(asleep) = asleep else {
+    if !every_known {
         open.unnamed = true;
-        return open;
-    };
+    }
     for chat in asleep {
         match (chat.id, open.live.as_mut()) {
             (Some(id), Some(live)) => live.push(purlis_core::piececlaim::Live {
@@ -699,18 +714,52 @@ fn with_those_without_a_program(
 }
 
 /// **The chats without a program in either of the window's two readings** (#8926's review), each
-/// once. Where either does not know its chats, neither is trusted: `None`.
+/// once, and whether both readings knew their chats. A reading that does not know adds nothing,
+/// and the other's chats are still passed on (#8965): its ids and stands only keep more.
 fn either_reading(
     before: Option<Vec<crate::chats::NoProgram>>,
     after: Option<Vec<crate::chats::NoProgram>>,
-) -> Option<Vec<crate::chats::NoProgram>> {
-    let (mut both, after) = (before?, after?);
-    for chat in after {
+) -> (Vec<crate::chats::NoProgram>, bool) {
+    let every_known = before.is_some() && after.is_some();
+    let mut both: Vec<crate::chats::NoProgram> = Vec::new();
+    for chat in before.into_iter().chain(after).flatten() {
         if !both.contains(&chat) {
             both.push(chat);
         }
     }
-    Some(both)
+    (both, every_known)
+}
+
+/// **Who is open, with every folder the record of what was open names as stood in** (#8974):
+/// read while a reading of the window does not know its chats, before its put back has
+/// registered them. A chat the record holds hibernated comes back with no program, so the host
+/// will not name it, and the window does not hold it yet; its stand would otherwise count for
+/// nothing. Each chat the record holds stands in its folder, whatever comes of it at the put
+/// back: that only keeps more.
+///
+/// Fail closed: a record that is there and cannot be read, or is not one this purlis reads
+/// ([`purlis_core::reopen::read_strictly`]), may name any folder, so who is open is not known
+/// and every folder is kept. No record names no chat. An answer that is not known stays so.
+fn with_what_the_record_names(mut open: OpenChats, plane: &std::path::Path) -> OpenChats {
+    if open.unknown {
+        return open;
+    }
+    match purlis_core::reopen::read_strictly(plane) {
+        Ok(None) => {}
+        Ok(Some(record)) => {
+            for chat in record.chats {
+                open.stand_at.extend(chat.cwd);
+            }
+        }
+        Err(why) => {
+            tracing::debug!(
+                "purlis: the record of what was open could not be read ({why}); every folder \
+                 is kept until the window knows its chats"
+            );
+            open.unknown = true;
+        }
+    }
+    open
 }
 
 impl WhoIsOpen for HostSide {
@@ -726,7 +775,12 @@ impl WhoIsOpen for HostSide {
         let before = (self.without_a_program)();
         let open = self.ask.open_chats(|said| sessions.ask_who_is_open(said));
         let after = (self.without_a_program)();
-        with_those_without_a_program(open, either_reading(before, after))
+        let (asleep, every_known) = either_reading(before, after);
+        let open = with_those_without_a_program(open, (asleep, every_known));
+        match &self.record_of {
+            Some(plane) if !every_known => with_what_the_record_names(open, plane),
+            _ => open,
+        }
     }
 }
 

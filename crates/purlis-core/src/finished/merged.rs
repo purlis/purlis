@@ -50,7 +50,33 @@ pub enum Request {
     /// No request has the branch as its head.
     None,
     /// The forge could not be asked, and why: offline, or no forge for the clone.
-    Unasked(String),
+    Unasked(Unasked),
+}
+
+/// **Why the forge was not asked of a branch** (F2.1, D28.31): each cause the window words
+/// apart, every one carrying the clause prune prints, which `Display` gives.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "of", rename_all = "snake_case")]
+pub enum Unasked {
+    /// No forge was asked yet: a sweep that asks none, or a cache that holds no answer.
+    NotAskedYet(String),
+    /// purlis could not reach the forge.
+    Offline(String),
+    /// The clone's origin is on no forge purlis knows.
+    NoForge(String),
+    /// Anything else, in its own words.
+    Other(String),
+}
+
+impl std::fmt::Display for Unasked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAskedYet(said)
+            | Self::Offline(said)
+            | Self::NoForge(said)
+            | Self::Other(said) => f.write_str(said),
+        }
+    }
 }
 
 impl Request {
@@ -64,6 +90,21 @@ impl Request {
         }
     }
 }
+
+impl From<String> for Unasked {
+    fn from(said: String) -> Self {
+        Self::Other(said)
+    }
+}
+
+impl From<&str> for Unasked {
+    fn from(said: &str) -> Self {
+        Self::Other(said.to_owned())
+    }
+}
+
+/// What [`Forge::none`] says.
+pub const NO_FORGE_WAS_ASKED: &str = "no forge was asked";
 
 /// How the forge is asked of a repo's branch: [`Forge::of_the_plane`]'s answer for a real
 /// plane, or a test's own. Each folder of a prune is read on a thread of its own, so it is
@@ -87,7 +128,7 @@ impl<'a> Forge<'a> {
     /// request. For a reading that has no forge to ask, a test's above all.
     pub fn none() -> Forge<'static> {
         static NONE: fn(&str, &str) -> Request =
-            |_, _| Request::Unasked("no forge was asked".to_owned());
+            |_, _| Request::Unasked(Unasked::NotAskedYet(NO_FORGE_WAS_ASKED.to_owned()));
         Forge(&NONE)
     }
 
@@ -278,7 +319,7 @@ impl<'a> Forges<'a> {
     /// The ask of no forge: [`Request::Unasked`] for every branch.
     pub fn unasked() -> &'static (dyn Fn(&str, &str, &str) -> Request + Sync) {
         static NONE: fn(&str, &str, &str) -> Request =
-            |_, _, _| Request::Unasked("no forge was asked".to_owned());
+            |_, _, _| Request::Unasked(Unasked::NotAskedYet(NO_FORGE_WAS_ASKED.to_owned()));
         &NONE
     }
 
@@ -303,10 +344,10 @@ impl<'a> Forges<'a> {
         match self.0 {
             Asks::Forge(ask) => ask(ws, repo, branch),
             Asks::Cache(cache) => cache.answered(ws, repo, branch).unwrap_or_else(|| {
-                Request::Unasked(
+                Request::Unasked(Unasked::NotAskedYet(
                     "this sweep asks the forge nothing, and no answer for the branch is kept"
                         .to_owned(),
-                )
+                ))
             }),
             Asks::Cached(ask, cache) => {
                 if let Some(answer) = cache.answered(ws, repo, branch) {
@@ -358,11 +399,11 @@ pub fn of_the_plane<'a>(
     move |repo, branch| {
         let clone = match worktree::clone_dir(plane, ws, repo) {
             Ok(clone) => clone,
-            Err(why) => return Request::Unasked(why.to_string()),
+            Err(why) => return Request::Unasked(Unasked::Other(why.to_string())),
         };
         let found = match Repo::of_clone(plane, &clone) {
             Ok(found) => found,
-            Err(why) => return Request::Unasked(why),
+            Err(why) => return Request::Unasked(Unasked::NoForge(why)),
         };
         answered(
             found.forge.kind,
@@ -398,7 +439,11 @@ pub fn answered(
             },
         },
         Ok(None) => Request::None,
-        Err(why) => Request::Unasked(why.to_string()),
+        // charter could not ask: no network, no CLI, a deadline.
+        Err(why) if matches!(why.failure(), crate::forge::Failure::Transport) => {
+            Request::Unasked(Unasked::Offline(why.to_string()))
+        }
+        Err(why) => Request::Unasked(Unasked::Other(why.to_string())),
     }
 }
 
@@ -442,7 +487,44 @@ pub fn holding(
     repo: &str,
     branch: &str,
     forge: Forge<'_>,
-) -> Result<Found, String> {
+) -> Result<Found, Unasked> {
+    holding_said(plane, ws, repo, branch, forge)
+}
+
+/// [`holding`]'s reading: why it could not be told, as a [`Unasked`]; any failure of its own
+/// git is [`Unasked::Other`].
+fn holding_said(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+    forge: Forge<'_>,
+) -> Result<Found, Unasked> {
+    holding_read(plane, ws, repo, branch, forge).map_err(|why| match why {
+        Said::Unasked(why) => why,
+        Said::Other(why) => Unasked::Other(why),
+    })
+}
+
+/// Why [`holding_read`] could not tell.
+enum Said {
+    Unasked(Unasked),
+    Other(String),
+}
+
+impl From<String> for Said {
+    fn from(why: String) -> Self {
+        Self::Other(why)
+    }
+}
+
+fn holding_read(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+    forge: Forge<'_>,
+) -> Result<Found, Said> {
     if name::branch_name_ok(branch).is_err() {
         return Ok(Found::Nothing);
     }
@@ -459,24 +541,24 @@ pub fn holding(
             head_ref,
         } => (number, head, head_ref, None),
         Request::Open { .. } | Request::None => return Ok(Found::Nothing),
-        Request::Unasked(why) => return Err(why),
+        Request::Unasked(why) => return Err(Said::Unasked(why)),
     };
     // A head is a whole commit id, SHA-1 or SHA-256, and nothing else is passed to git as one:
     // a shorter one would be looked up as a prefix.
     if !whole_commit(&head) {
-        return Err(format!(
+        return Err(Said::Other(format!(
             "the forge named '{}' as the head",
             crate::shown::short(&head)
-        ));
+        )));
     }
     let clone = worktree::clone_dir(plane, ws, repo).map_err(|why| why.to_string())?;
     if !has(&clone, &head) {
         crate::repocmd::sync::fetch_ref(plane, &clone, "origin", &head_ref, None)?;
         if !has(&clone, &head) {
-            return Err(format!(
+            return Err(Said::Other(format!(
                 "the head of request {number} ({}) is not in the clone after fetching {head_ref}",
                 crate::shown::short(&head)
-            ));
+            )));
         }
     }
     let inside = |tip: &str| -> Result<bool, String> {

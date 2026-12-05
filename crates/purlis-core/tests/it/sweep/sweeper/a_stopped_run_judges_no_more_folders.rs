@@ -64,7 +64,7 @@ fn a_stopped_run_judges_no_more_folders() {
         stopping
             .kept
             .iter()
-            .all(|(_, why)| matches!(why, Kept::Held(_)))
+            .all(|(_, why)| matches!(why, Kept::HeldNotKnown { .. }))
     );
     assert!(
         started < read,

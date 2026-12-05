@@ -209,11 +209,7 @@ fn holder(
     open: &crate::dispatchplace::OpenChats,
 ) -> Option<PruneKept> {
     let me = asked.asker.who.chat.as_deref();
-    finished::held::held(plane, at, path, open, me).map(|holder| match holder {
-        finished::held::Holder::Chat { why, .. } | finished::held::Holder::NotKnown(why) => {
-            PruneKept::HeldOpen(why)
-        }
-    })
+    finished::held::held(plane, at, path, open, me).map(finished::held::Holder::kept)
 }
 
 /// The mark ended `released`, for `why`, its folder in place: best-effort, since recovery
@@ -550,7 +546,8 @@ fn links_into(
 ) -> Result<Vec<String>, String> {
     let ws = folder.ws.as_str();
     let listed = finished::folders(plane, ws)?;
-    let (mut unread, paths) = finished::linkable(plane, ws, &listed);
+    let going = |one: &finished::Folder| super::reading::going_away(plane, asked.records, ws, one);
+    let (mut unread, paths) = finished::linkable(plane, ws, &listed, &going);
     let there = paths
         .into_iter()
         .map(|(one, real)| {
@@ -569,7 +566,7 @@ fn links_into(
             (one, real, targets)
         })
         .collect();
-    finished::linked(there, &mut unread)
+    finished::linked(there, &mut unread, &going)
         .map(|links| finished::linking_into(&links, &plain(folder)))
         .map_err(|unread| finished::unread_links(&unread))
 }
