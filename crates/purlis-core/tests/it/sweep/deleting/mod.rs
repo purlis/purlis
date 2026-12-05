@@ -350,7 +350,7 @@ impl purlis_core::sweep::queue::Spawner for Spy {
         );
         if self
             .refuse_next
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
         {
             return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
