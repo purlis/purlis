@@ -275,7 +275,11 @@ fn a_merge_request_closed_at_its_head_on_gitlab_settles_its_ask_and_its_train_is
         vec![gitlab_request("closed", HEAD), gitlab_car(12, "fresh")],
         Some((key(HEAD), facts())),
     );
-    assert_eq!(found, settled(Landing::Closed), "closed without merging (#8659)");
+    assert_eq!(
+        found,
+        settled(Landing::Closed),
+        "closed without merging (#8659)"
+    );
     assert!(holds.every().is_empty(), "the ask went");
     assert!(!read, "nothing is left to ask about");
     assert_eq!(unspent.len(), 1, "the train is not read: {unspent:?}");
