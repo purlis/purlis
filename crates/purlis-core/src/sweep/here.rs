@@ -200,8 +200,11 @@ pub fn drain(queue: &Queue<'_>, from: &mpsc::Receiver<ulid::Ulid>) {
                 Err(_) => return,
             }
         } else {
-            // Marks wait for a lock another holds: the next pass after its wait, on the clock.
-            clock.wait_until(clock.monotonic().saturating_add(retry));
+            // Marks wait for a lock another holds: the next pass when the soonest is due.
+            let next = queue
+                .due_at()
+                .unwrap_or_else(|| clock.monotonic().saturating_add(retry));
+            clock.wait_until(next);
         }
         loop {
             match from.try_recv() {
@@ -279,7 +282,10 @@ pub fn deleting_said(n: usize) -> String {
     )
 }
 
-/// [`Foreground::finish`]'s loop, every wait on the queue's own clock (R-606).
+/// [`Foreground::finish`]'s loop, every wait on the queue's own clock (R-606): a pass whenever
+/// a mark is due, saying how many wait before it, and a wait until the next is due, a held
+/// lock's doubled wait among them; a mark not due before `deleter_lock_retry_most` has gone by
+/// is left for the app.
 #[cfg(unix)]
 fn finish(queue: &Queue<'_>, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize {
     let limits = queue.limits();
@@ -287,21 +293,19 @@ fn finish(queue: &Queue<'_>, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize 
     let most = u64::try_from(limits.deleter_lock_retry_most.as_millis()).unwrap_or(u64::MAX);
     let until = clock.monotonic().saturating_add(most);
     loop {
-        let waiting = queue.waiting().len();
-        if waiting == 0 {
+        let Some(due) = queue.due_at() else {
             return 0;
+        };
+        if due > clock.monotonic() {
+            if due > until {
+                return queue.waiting().len();
+            }
+            clock.wait_until(due);
         }
-        say(crate::repocmd::Say::Info(deleting_said(waiting).into()));
-        let passed = queue.pass();
-        if passed.later.is_empty() {
-            return queue.waiting().len();
-        }
-        let retry = u64::try_from(limits.deleter_lock_retry.as_millis()).unwrap_or(u64::MAX);
-        let next = clock.monotonic().saturating_add(retry);
-        if next > until {
-            return queue.waiting().len();
-        }
-        clock.wait_until(next);
+        say(crate::repocmd::Say::Info(
+            deleting_said(queue.waiting().len()).into(),
+        ));
+        let _ = queue.pass();
     }
 }
 
