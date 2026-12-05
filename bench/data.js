@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796491218144,
+  "lastUpdate": 1796497528402,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70098,6 +70098,48 @@ window.BENCHMARK_DATA = {
             "value": 102.05796799999999,
             "unit": "ms",
             "extra": "median of 5 runs: 102.001, 102.017, 102.058, 102.473, 102.650 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d9e9bdbe628d81f5b4c2239beac421989492c03a",
+          "message": "Runners C: a chat on a pool's own runner forwards its forge calls through the desktop (#8734) (#9025)\n\n* Switch three refusals off, to see each test fail in CI (#8734)\n\nCompares a route's runner by device alone, skips the re-read of the pairing,\nand drops a stream to an app with no routes unanswered. Reverted by the next\ncommit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the three refusals back on (#8734)\n\nReverts the commit before it, whose forge route tests failed on each.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch B's runner route, start route, doors' wiring and folder removal off, to see their tests fail in CI (#8734)\n\nReverted by the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch B's runner route, start route, doors' wiring and folder removal back on (#8734)\n\nReverts the switched-off commit, whose run showed each of their tests fail\nin CI. The doors' integration test opens without the shell's steering, as\nevery test there does.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch off the review fixes' guards, to see their tests fail in CI (#8734, B)\n\nReverted in the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch off the pinned refusal too, to see its tests fail in CI (#8734, B)\n\nReverted with the commit before.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the review fixes' guards back on, and shed the shell's steering first in the doors' folder test (#8734, B)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch off the doors' cap, to see the cap test fail in CI (#8734, B)\n\nReverted in the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the doors' cap back on (#8734, B)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* A chat on a pool's own runner gets a forge route of the project the desktop started it in, and a pool runner's link is bound to the key it was proved with; the route's project switched off to see its tests fail in CI (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the pool route's project back on; a chat put back takes the runner its own link reached, and both runner kinds share one reached name (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Move forgeroute::pairings' tests into their own file, as a move alone (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* A Docker pool's runner is judged for its chat's logins by its keyed name, a put-back looks only at pool runners, and the pool runner choice is shared with the relay; the keyed name's login match switched off to see its test fail in CI (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n* Switch the keyed name's login match back on (#8734, C)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M8WW97XEFXHJ9BG9R9S56ZQF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T18:18:51Z",
+          "tree_id": "f6ec501c89d07e4360e39bde539ca0c508340f7a",
+          "url": "https://github.com/purlis/purlis/commit/d9e9bdbe628d81f5b4c2239beac421989492c03a"
+        },
+        "date": 1796497519312,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6907565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.649, 0.688, 0.691, 0.698, 0.708 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.606959,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.452, 16.602, 16.607, 16.660, 16.750 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6611905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.236, 101.659, 101.661, 101.705, 102.031 ms"
           }
         ]
       }
