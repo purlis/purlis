@@ -74,6 +74,13 @@ pub enum Refusal {
     /// A push to the default branch, a protected one, a ref that is not a branch, a delete, or a
     /// branch the chat owns but from a tip it did not leave there.
     ProtectedRef,
+    /// **A write to a ref through the API** (#9035): GitHub's `POST git/refs`, a `PATCH` or
+    /// `DELETE` of a ref under `git/refs`, or a GraphQL `createRef`, `updateRef`, `deleteRef` or
+    /// `updateRefs`. It is a push by another name, which would skip the push's own checks, so it
+    /// is refused and the chat is told the way a branch is carried: `purlis worktree push`, or
+    /// `git push` through the chat's route. A tag made this way is still held for the person's
+    /// press ([`super::held::is_a_held_route`]).
+    RefWrite,
     /// An update to a branch that is not protected and that this chat has no record of owning:
     /// no one's, or another chat's. **The one push refusal the person may answer**: an ask in the
     /// window lets this chat push it ([`crate::windowonly::Control::LetChatPush`]); nothing else
@@ -170,6 +177,9 @@ pub enum DispatchRef {
     NotListed,
 }
 
+/// What a chat refused [`Refusal::RefWrite`] is told to do instead (#9035).
+const REF_WRITE_ADVICE: &str = "a ref moves by a push, not through the API: push the branch with `purlis worktree push`, or with `git push` through this chat's forge route, which checks it as the push it is. A tag or a release is the person's to make";
+
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.
     #[must_use]
@@ -202,6 +212,7 @@ impl Refusal {
             Self::UnownedPullHead => Some(
                 "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. Ask the person to open a pull request from another chat's branch. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
             ),
+            Self::RefWrite => Some(REF_WRITE_ADVICE),
             Self::WorkflowDispatch(why) => Some(why.advice()),
             _ => None,
         }
@@ -359,6 +370,12 @@ pub enum BodyNeed {
     Json,
 }
 
+/// **The forge did not answer** a read [`ObjectRepo`] made of it: a time-out, an outage, a
+/// refused sign-in. Not "no such object": what was asked may be there, so asking again may name
+/// it (#8685).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unanswered;
+
 /// Which allowed repo, if any, a GraphQL object id belongs to. The forge alone knows; the proxy
 /// asks. Until a resolver is wired in ([`NoObjects`]), a mutation on an object (not a new one,
 /// which names its repo) is refused.
@@ -367,10 +384,16 @@ pub trait ObjectRepo: Send + Sync {
     fn repo_of(&self, kind: Kind, host: &str, node_id: &str) -> Option<String>;
 
     /// The normalised `owner/repo` path and the number of the pull request `node_id` is, on
-    /// `host`: what a held merge names (#7543). `None` where the id is not a pull request or the
-    /// forge could not say, and the merge is then not asked about.
-    fn pull_of(&self, _kind: Kind, _host: &str, _node_id: &str) -> Option<(String, u64)> {
-        None
+    /// `host`: what a held merge names (#7543). `Ok(None)` where the id is not a pull request,
+    /// and [`Unanswered`] where the forge did not answer (#8685); either way the merge is not
+    /// asked about, and the chat is told which.
+    fn pull_of(
+        &self,
+        _kind: Kind,
+        _host: &str,
+        _node_id: &str,
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        Ok(None)
     }
 
     /// The head of the pull request `pull` names, on `host`, or `None` when the forge cannot say.
@@ -1092,7 +1115,12 @@ impl ChatPolicy {
         if let Some(said) = graphql::strategy_said(kind, body) {
             return Some(Err(said));
         }
-        let named = graphql::merge_target(kind, &repos, body, objects)
+        let Ok(target) = graphql::merge_target(kind, &repos, body, objects) else {
+            return Some(Err(
+                "the forge did not answer when purlis asked which pull request the document merges; send the same request again in a moment",
+            ));
+        };
+        let named = target
             .and_then(|(path, number, act)| {
                 let repo = crate::mergehold::Repo::try_from(path).ok()?;
                 Some(crate::heldact::Requested::land_of(repo, number, act))

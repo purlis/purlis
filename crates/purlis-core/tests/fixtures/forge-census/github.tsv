@@ -290,9 +290,9 @@ POST	/repos/{owner}/{repo}/git/commits	refuse	NotOnList
 GET	/repos/{owner}/{repo}/git/commits/{commit_sha}	allow	ApiRead
 GET	/repos/{owner}/{repo}/git/matching-refs/{ref}	allow	ApiRead
 GET	/repos/{owner}/{repo}/git/ref/{ref}	allow	ApiRead
-POST	/repos/{owner}/{repo}/git/refs	refuse	NotOnList
-PATCH	/repos/{owner}/{repo}/git/refs/{ref}	refuse	NotOnList
-DELETE	/repos/{owner}/{repo}/git/refs/{ref}	refuse	NotOnList
+POST	/repos/{owner}/{repo}/git/refs	refuse	RefWrite
+PATCH	/repos/{owner}/{repo}/git/refs/{ref}	refuse	RefWrite
+DELETE	/repos/{owner}/{repo}/git/refs/{ref}	refuse	RefWrite
 POST	/repos/{owner}/{repo}/git/tags	refuse	ReleaseOrTag
 GET	/repos/{owner}/{repo}/git/tags/{tag_sha}	refuse	NotOnList
 POST	/repos/{owner}/{repo}/git/trees	refuse	NotOnList

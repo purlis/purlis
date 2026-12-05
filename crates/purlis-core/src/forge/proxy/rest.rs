@@ -612,6 +612,18 @@ fn named_refusal(
     None
 }
 
+/// **A write to a ref through GitHub's API** (#9035): `POST git/refs`, or a `PATCH` or `DELETE`
+/// of a ref under it. None is carried; it is refused as [`Refusal::RefWrite`], which points the
+/// chat at the push.
+fn writes_a_ref(kind: Kind, method: &str, rel: &[String]) -> bool {
+    kind == Kind::GitHub
+        && match method {
+            "POST" => matches(rel, &["git", "refs"]),
+            "PATCH" | "DELETE" => rel.len() > 2 && matches(&rel[..2], &["git", "refs"]),
+            _ => false,
+        }
+}
+
 /// The writes a chat may make on its repo.
 fn write_class(kind: Kind, method: &str, rel: &[String]) -> Option<Class> {
     let allow = |rows: &[(&str, &[&str], Class)]| {
@@ -1481,7 +1493,11 @@ pub(crate) fn decide(
     }
     let class = write_class(kind, method, rel)
         .or_else(|| merging.then(|| merge_class(kind, method, rel)).flatten())
-        .ok_or(Refusal::NotOnList)?;
+        .ok_or(if writes_a_ref(kind, method, rel) {
+            Refusal::RefWrite
+        } else {
+            Refusal::NotOnList
+        })?;
     check_body(kind, method, rel, target, body, repo, merging)?;
     check_opened_head(kind, method, rel, body, repo, objects, owns)?;
     // A merge the merge routes carry names the head it merges (#8712): one without it would merge

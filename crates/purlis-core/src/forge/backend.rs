@@ -746,7 +746,8 @@ pub trait Requests {
 
     /// **Whether `pr` of the repo at `path` landed, or waits in its queue to, at exactly
     /// `head_sha`** (#9038): the merge-hold watch's read of a request queued or merged another
-    /// way. A request at another head is [`Landing::Open`]. It only reads: it never merges or
+    /// way. A request at another head is [`Landing::Open`], and one closed without merging is
+    /// [`Landing::Closed`] at any head (#8659). It only reads: it never merges or
     /// queues anything. A forge purlis does not read it on says so. Strict.
     fn landing_at(
         &self,

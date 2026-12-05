@@ -880,3 +880,104 @@ fn a_model_as_long_as_one_is_kept_still_fits_beside_every_harness_and_reads_back
     };
     assert_eq!(too_long.trailers(Form::Full)[0], "Assisted-by: claude-code");
 }
+
+/// **A member that landed with its change is no change's any more** (M2, R-611): its landing
+/// recorded, the row offers no Land the change… and a merge of the branch is not refused, so a
+/// branch name the change once used is never held by a finished change.
+#[test]
+fn a_member_that_landed_with_its_change_is_no_change_s_any_more() {
+    let (plane, _clone) = project_with_a_change("main");
+    let at = || merge_alone_refused(plane.path(), "ws", "api", "change/billing-v2");
+    assert_eq!(at(), Some(not_merged_alone("billing-v2")));
+
+    let landed = crate::change::landing::Landing::new(
+        "billing-v2",
+        "api",
+        12,
+        &"a".repeat(40),
+        "merge",
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+    );
+    crate::change::landing::append(plane.path(), "ws", "device", &landed).unwrap();
+
+    assert_eq!(
+        change_of_branch(plane.path(), "ws", "api", "change/billing-v2"),
+        None
+    );
+    assert_eq!(at(), None);
+}
+
+/// **A change store that cannot be listed refuses the merge** (M2, R-611): it may hold the
+/// change this branch is in, so the refusal fails closed and names what to make readable, while
+/// the row, which only offers, offers no landing.
+#[cfg(unix)]
+#[test]
+fn a_change_store_that_cannot_be_listed_refuses_the_merge() {
+    let (plane, _clone) = project_with_a_change("main");
+    let changes = crate::change::store::dir(plane.path(), "ws");
+    let elsewhere = plane.path().join("elsewhere");
+    std::fs::rename(&changes, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &changes).unwrap();
+
+    let refused = merge_alone_refused(plane.path(), "ws", "api", "change/billing-v2")
+        .expect("refused while the changes cannot be read");
+    assert!(
+        refused.starts_with("Not merged: purlis could not read this workspace's changes"),
+        "{refused}"
+    );
+    assert!(
+        merge_alone_refused(plane.path(), "ws", "api", "a-branch-in-no-change").is_some(),
+        "any branch: an unread store cannot say it is in none"
+    );
+    assert_eq!(
+        change_of_branch(plane.path(), "ws", "api", "change/billing-v2"),
+        None
+    );
+}
+
+/// **A member's branch is refused in spec.md's words, and no other branch or repo is** (M2,
+/// R-611).
+#[test]
+fn a_member_s_branch_is_refused_in_the_spec_s_words_and_no_other() {
+    let (plane, _clone) = project_with_a_change("main");
+    assert_eq!(
+        merge_alone_refused(plane.path(), "ws", "api", "change/billing-v2").as_deref(),
+        Some(
+            "Not merged: this branch is part of the change “billing-v2”. Land the change to \
+             merge its branches in order."
+        )
+    );
+    for (ws, repo, branch) in [
+        ("ws", "api", "main"),
+        ("ws", "web", "change/billing-v2"),
+        ("other", "api", "change/billing-v2"),
+    ] {
+        assert_eq!(
+            merge_alone_refused(plane.path(), ws, repo, branch),
+            None,
+            "{ws} {repo} {branch}"
+        );
+    }
+}
+
+/// **A change record that cannot be read refuses the merge** (M2, R-611): it may be the record
+/// that names this branch, so it is never read as "no change"; the refusal names the file.
+#[test]
+fn a_change_record_that_cannot_be_read_refuses_the_merge() {
+    let (plane, _clone) = project_with_a_change("main");
+    let bad = crate::change::store::dir(plane.path(), "ws").join("broken.json");
+    std::fs::write(&bad, "{ not a record").unwrap();
+
+    let refused = merge_alone_refused(plane.path(), "ws", "api", "a-branch-in-no-change")
+        .expect("refused while a record cannot be read");
+    assert!(
+        refused.starts_with("Not merged: purlis could not read the change record "),
+        "{refused}"
+    );
+    assert!(refused.contains(&bad.display().to_string()), "{refused}");
+    assert_eq!(
+        change_of_branch(plane.path(), "ws", "api", "change/billing-v2"),
+        None,
+        "the row offers no landing it cannot vouch for"
+    );
+}

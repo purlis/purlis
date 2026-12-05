@@ -863,6 +863,10 @@ async function measure({ repo, token, dayCount, sampleSize }) {
   runs.sort((a, b) => a.created_at.localeCompare(b.created_at));
   const completed = runs.filter((run) => run.status === "completed" && run.conclusion !== "skipped");
   const sampled = sample(completed, sampleSize);
+  // TODO(#9069 follow-up): a push to main runs no Rust test part since #9069, so these runs carry
+  // no `rust tests (part …)` annotations and `slowest` comes back empty. Read the parts from merge
+  // group runs instead: most end `cancelled` once their group merges (`stale-group`), after the
+  // parts, which the queue gates on, passed, so pick parts by their own SUCCESS, not the run's.
   const mainGreen = completed
     .filter((run) => run.event === "push" && run.head_branch === "main" && run.conclusion === "success")
     .slice(-SLOWEST_RUNS);
@@ -879,6 +883,9 @@ async function measure({ repo, token, dayCount, sampleSize }) {
   const onMain = (run) => run.head_branch === "main" && run.conclusion === "success";
   const greenRuns = [
     ...completed.filter((run) => onMain(run) && run.event === "schedule"),
+    // TODO(#9069 follow-up): since #9069 a push runs only `ON_PUSH` (tools/ci-push-jobs.mjs), so
+    // evidence jobs off that list are read from the nightlies alone. Whether to read merge group
+    // runs for them as well is the follow-up.
     ...sample(completed.filter((run) => onMain(run) && run.event === "push"), EVIDENCE_PUSHES),
   ];
   const greenSuites = await suitesOf(greenRuns.map((run) => run.check_suite_node_id), token);

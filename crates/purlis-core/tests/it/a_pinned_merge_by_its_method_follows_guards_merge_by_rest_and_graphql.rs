@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{
-    ChatId, HeldSink, Kind, ObjectRepo, Outcome, PullHead, PullRef, Refusal,
+    ChatId, HeldSink, Kind, ObjectRepo, Outcome, PullHead, PullRef, Refusal, Unanswered,
 };
 use purlis_core::heldact::Requested;
 
@@ -41,9 +41,13 @@ impl ObjectRepo for Pulls {
         }
     }
 
-    fn pull_of(&self, kind: Kind, host: &str, id: &str) -> Option<(String, u64)> {
-        let path = self.repo_of(kind, host, id)?;
-        Some((path, 7))
+    fn pull_of(
+        &self,
+        kind: Kind,
+        host: &str,
+        id: &str,
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        Ok(self.repo_of(kind, host, id).map(|path| (path, 7)))
     }
 
     /// Pull request 7 of `acme/app` is from a branch no chat here pushed, which the forge keeps

@@ -564,6 +564,14 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The explorer's remove and merge of any branch folder (#1534).
     "worktree_remove",
     "worktree_merge",
+    // The Repos view's acts (M2, R-300, R-611): the person's push, pull, wire, open check and
+    // merge when checks pass, and the change a branch lands with.
+    "repo_folder_push",
+    "repo_clone_pull",
+    "repo_folder_wire_again",
+    "repo_check_page",
+    "repo_branch_merge_when_checks_pass",
+    "repo_branch_change",
     // The answer to a chat's sandbox block (#1538), and one to several tasks' (#1508).
     "allow_sandbox_block",
     "allow_sandbox_block_for_tasks",

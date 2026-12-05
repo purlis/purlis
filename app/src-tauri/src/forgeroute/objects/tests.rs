@@ -831,3 +831,71 @@ fn the_forges_own_lookup_asks_for_a_pull_requests_number_and_says_when_it_could_
     let answer = lookup.pull_number_of_node(&request, "PR_kwDOAbCdEf");
     assert!(answer.is_err(), "{answer:?}");
 }
+
+#[test]
+fn a_pull_requests_number_is_read_from_its_node_and_nothing_else_is_one() {
+    // #8685: every stub answered `Ok(None)`, so nothing showed that a number is ever read.
+    assert_eq!(number_in(r#"{"data":{"node":{"number":7}}}"#), Ok(Some(7)));
+    assert_eq!(
+        number_in(r#"{"data":{"node":null}}"#),
+        Ok(None),
+        "no such node"
+    );
+    assert_eq!(
+        number_in(r#"{"data":{"node":{}}}"#),
+        Ok(None),
+        "not a pull request"
+    );
+    assert_eq!(number_in(r#"{"data":{"node":{"number":0}}}"#), Ok(None));
+    assert!(number_in("<html>").is_err());
+}
+
+/// The forge's answers by node id: its repo, and its number as a pull request.
+struct Pulls {
+    repo: Result<Option<&'static str>, &'static str>,
+    number: Result<Option<u64>, &'static str>,
+}
+
+impl NodeRepos for Pulls {
+    fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+        self.repo
+            .map(|r| r.map(str::to_owned))
+            .map_err(str::to_owned)
+    }
+
+    fn pull_number_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<u64>, String> {
+        self.number.map_err(str::to_owned)
+    }
+}
+
+fn pull_of(
+    repo: Result<Option<&'static str>, &'static str>,
+    number: Result<Option<u64>, &'static str>,
+) -> Result<Option<(String, u64)>, Unanswered> {
+    run(Arc::new(Pulls { repo, number })).pull_of(Kind::GitHub, "github.com", "PR_kwDOA")
+}
+
+#[test]
+fn a_pull_request_the_forge_numbers_is_its_repo_and_number() {
+    assert_eq!(
+        pull_of(Ok(Some("acme/widgets")), Ok(Some(7))),
+        Ok(Some(("acme/widgets".to_owned(), 7)))
+    );
+}
+
+#[test]
+fn a_node_that_is_no_pull_request_or_in_no_repo_is_none() {
+    assert_eq!(pull_of(Ok(Some("acme/widgets")), Ok(None)), Ok(None));
+    assert_eq!(pull_of(Ok(None), Ok(Some(7))), Ok(None));
+}
+
+#[test]
+fn a_forge_that_does_not_answer_either_read_is_unanswered_not_no_pull_request() {
+    // #8685: the chat was told purlis could not read the document, where the forge had not
+    // answered; it should be told to try again.
+    assert_eq!(
+        pull_of(Ok(Some("acme/widgets")), Err("timed out")),
+        Err(Unanswered)
+    );
+    assert_eq!(pull_of(Err("timed out"), Ok(Some(7))), Err(Unanswered));
+}
