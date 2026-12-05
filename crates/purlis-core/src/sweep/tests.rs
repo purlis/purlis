@@ -454,6 +454,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             deleter_runs_at_most: hour,
             deleter_said_bytes: 4096,
             deleter_said_wait: Duration::from_secs(1),
+            last_commit_bytes: 1024 * 1024,
         }
     );
     assert_eq!(
@@ -673,6 +674,7 @@ fn no_limit_literal_outside_limits() {
         "rename_retry_over",
         "set_aside_after",
         "reason_names_at_most",
+        "last_commit_bytes",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {
@@ -827,6 +829,7 @@ fn each_commits_kind_deletes_or_keeps_its_branch() {
 fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
     // V2.4: an answer is the folder's only while the listing says the same of it. A folder
     // cut again under the same name on another branch, or gone since, is read afresh.
+    // One whose branch only gained a commit (#8995) is the same folder: its answer stays.
     let at = |s| jiff::Timestamp::from_second(s).unwrap();
     let folder = |piece: &str| Folder {
         ws: "alpha".to_owned(),
@@ -838,6 +841,7 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
         branch: Some(branch.to_owned()),
         path: std::path::PathBuf::from(format!("/p/{piece}")),
         gone,
+        last_commit: None,
     };
     let listing = |folders: Vec<ListedFolder>| Heard::Listed {
         ws: "alpha".to_owned(),
@@ -850,13 +854,14 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
             listed("same", "a", false),
             listed("recut", "old", false),
             listed("went", "w", false),
+            listed("moved", "m", false),
         ]),
         at(1),
     );
     seen.heard(
         Heard::Read {
             ws: "alpha".to_owned(),
-            answers: ["same", "recut", "went"]
+            answers: ["same", "recut", "went", "moved"]
                 .map(|piece| (folder(piece), Ok(Removal::Proposed(Because::NotChosenYet))))
                 .to_vec(),
         },
@@ -867,11 +872,19 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
             listed("same", "a", false),
             listed("recut", "feat", false),
             listed("went", "w", true),
+            ListedFolder {
+                last_commit: Some(crate::reposmodel::Commit {
+                    sha: "9f31e19d0c2b9f31e19d0c2b9f31e19d0c2b9f31".to_owned(),
+                    subject: "One more".to_owned(),
+                    at: at(3),
+                }),
+                ..listed("moved", "m", false)
+            },
         ]),
         at(3),
     );
     let kept: Vec<&str> = seen.answers.keys().map(|f| f.piece.as_str()).collect();
-    assert_eq!(kept, ["same"]);
+    assert_eq!(kept, ["moved", "same"]);
 }
 
 #[test]
