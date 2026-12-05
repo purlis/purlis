@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796460092224,
+  "lastUpdate": 1796464956416,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -10626,6 +10626,126 @@ window.BENCHMARK_DATA = {
             "value": 129,
             "unit": "ms",
             "extra": "median of 10 switches: 140, 151, 127, 129, 123, 122, 129, 128, 140, 147 ms; worst 151 ms; commit e7bb9bbfcdcdf4ade13468aa20893c8be1dacabf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a4e51b4c01360d6a8399105c53ebf7313417eefa",
+          "message": "Leak guard (#8971, #9000) round 4: the directory stack judges each place once; dotglob and an operator on HOME/PWD read more spellings (replaces #9064) (#9072)\n\n* Leak guard: a read is read from where a cd, env -C or git -C moved, through a link, or below an expansion that climbs (#8742)\n\nThe leak guard's arms now read a word a reader opens from the directory the\nline moved to, as the shell completes it there (a glob or an expansion\nwritten outside single quotes), and from the call's own directory when that\nis inside the state folder. Where the line moves somewhere it cannot know\n(cd -, popd, a directory in a variable), a later word that names a secret\nfrom the state folder is refused. git -C moves git's words the same way, ln\nand link to a secret are refused, and an expansion below the state folder on\na line that spells .. may climb back to the vaults. A place the shell stands\nin is kept normalised, which makes reads after a long run of cd ../a linear.\n\nTier 1 (the allowlist) is untouched. Six generated corpus rows' lr keys are\nre-recorded (fixtures/corpora/README.md).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZKZW7JFDW4KTN7G6Y76FW2\nPurlis-Persona: steward\n\n* Leak guard round 2: moves back keep every known place, a second move below the state folder, nested wrapper folders, braces, links to the state folder, linear places (#8742)\n\nMoves back (cd -, popd, pushd alone) go to the place the line made, and\nadd the place made before the line and the stack where they cannot know,\nnever replacing a known place. A folder the shell completes below the state\nfolder is asked whether it may hold a secret. A wrapper's chdir inside\nanother's is joined. A brace the shell completes is read as each word it\nmakes, and below the state folder it may climb. A link to the state folder\nitself is refused. A climb is a .. path segment; an unknown folder's\nwritten tail is used, and only a secret entry's whole name counts from it.\nzsh's chdir, ~+/~- words, an operand glued to its option and git's\n--attr-source are read. A place keeps the first and the last few plain\nsegments of its run, so reads after a run of moves stay linear.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M8ZXMPHWXFXA7ZA4A0738VM3\nPurlis-Persona: steward\n\n* Leak guard round 3 (#8742): a bounded carried place, the shell's own directories from a call in the state folder\n\n- A place carried along a run of moves stays bounded: a run of .. it begins\n  with is capped where further climbs land the same, plain segments taken out\n  are counted so later climbs land where the shell does, and past a few dozen\n  segments its start is cut and read as a folder that cannot be known, below\n  the state folder where the cut part could hold it.\n- ~-/$OLDPWD and ~+/$PWD are read from the shell's own places, joined onto the\n  call's directory where it stands in the state folder, not a wrapper's -C.\n- The unknown-folder guess's false positives are documented as its known cost.\n- Three hostile shapes join the linear-time tests.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M907KHJ6V7WK24642WM96ZNJ\nPurlis-Persona: steward\n\n* Leak guard round 4 (#8742): a place below a glob or an expansion climbs the plain segments after it, never the part itself\n\nA deep move below a part the shell decides kept its place unnormalised, so a run of plain\nsegments taken out of it was later counted as one segment, and climbs grouped two at a time\nlanded above the head that may be the state folder. The place is now normalised like any\nother, with a glob or an expansion never climbed out of.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90E4SB6WDS6XPYQXVME93SW\nPurlis-Persona: steward\n\n* Leak guard round 5 (#8742): a move one shell makes and another does not is read both ways\n\nA move builtin that exists in one shell only, and a stack push that does not move, were\nfollowed as every shell follows a plain cd, so the shell that stayed was never read. Such\na move, and any cd, chdir, pushd or popd option other than -L and -P, now keeps the place\nthe shell stood in beside the one it moved to, OLDPWD as either shell's, and a stack the\nshells read apart as one a later move back may take anywhere.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90P1CSW0NNNFGD63BGT4418\nPurlis-Persona: steward\n\n* Leak guard round 6 (#8742): each shell's moves, stack and last answer are followed on its own\n\nA stack op one shell refuses leaves that shell where it stood; the\ndirectory stack is read both ways, one per shell; a move behind && or ||\nruns, is skipped or is read both ways as that shell's last command\nanswered, and a subshell's moves end at its ). The place sets stay\nlinear, so everyday runs of moves that come back are allowed at any\nlength under the same budget.\n\nA generated differential test runs 6,048 lines in real bash and zsh and\nasserts the guard refuses every line either shell reads the secret with.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M90W66Q8M45V7DC0F3DE9KDA\nPurlis-Persona: steward\n\n* leak guard: open the generator-size test with unsteered!() like its siblings (#8742)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n* Leak guard (#8971, #9000): moves in doubt read both ways where a place matters; compound bodies read straight through once\n\nA cd, pushd or chdir that may fail, that runs behind another command's\nanswer, that may not be the builtin, that goes back by ~- or OLDPWD, or\nthat runs under a CDPATH or HOME the line sets is read both ways when a\nplace the shell may stand in could reach the state folder. A numbered\nstack entry in a read word opens from every place on the stack. Between\nplain folders, the move is followed as one that ran.\n\nA compound or group body that comes back to the same places is read\nstraight through once. Otherwise it is replayed the round-6 way, with\nevery move in it read as one that may not have run. A subshell after\nthen, do, else or ! now lexes as one. The generator's link reads are\nabsolute, with a link name per shell, and the reviewer's six compound\nshapes must pass at 1,000 repeats.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91B5J24WRM8EPWZC9JYTMFR\nPurlis-Persona: steward\n\n* Leak guard (#8971, #9000) round 2: a condition that moves, a hidden break, a pop that fails, doubts read from words\n\nA compound read straight through no longer assumes its body ran: an if,\nwhile or until whose condition moves is replayed the round-6 way, and so\nis a body with a command the text does not spell (which may be a break),\nor any body on a line that defines a function or may redefine a builtin.\n\nEvery move is doubted where a place matters, popd and cd - too. What\nleaves a move in doubt is read from each text's lexed words, so a quote\nhides none of it and JAVA_HOME is no HOME. zsh's pushd alone may go home.\nA line whose place no track can follow (eval, a shell option that changes\nwhere cd lands, a named directory, a tilde in braces, OLDPWD, PWD or HOME\nthrough an operator, an assigned PWD or OLDPWD) has every relative read\nand walk refused.\n\nThe copy budget goes from 4 to 32 bytes per byte, so in-state everyday\nruns are followed about as far as before. Four generated corpus rows'\nlr moved (eval over a heredoc), recorded in fixtures/corpora/README.md.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M91QJTARKMWX4T9FS7SQMZZC\nPurlis-Persona: steward\n\n* Leak guard round 3 (#8971, #9000): an operator on HOME, PWD or OLDPWD is a doubt only where it names a place; a glob that cannot be the state folder is a folder outside it\n\nThe lost doubt counted ${HOME…}, ${PWD…} and ${OLDPWD…} with an operator in any word, so a\nheredoc body, echo text, a grep pattern or another variable's value refused every relative read\n(the red of a_parameter_expansions_default_is_read_as_bash_expands_it). It now counts one only\nwhere it names a place: a move's word, a reader's file operand, a walk's, a redirection's target\nor a wrapper's directory.\n\nDoubts::matter counted any glob character, and the state folder's letters anywhere in a place,\nso every move below `a*` or `dev.purlis.app` was read both ways and a long run was refused as\ntoo big to check (the red of long_runs_of_moves_that_reach_no_vault_pass). It now counts a\nsegment that may be the state folder or hold it: an expansion, a brace, a glob that may complete\ninto its name, or its name. A line that lets a glob match a dot folder (dotglob, globdots,\nGLOBIGNORE, a (D) qualifier) has every glob segment count.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M921BYAVYY3YK1VGBXXCPW50\nPurlis-Persona: steward\n\n* Leak guard round 4 (#8971, #9000): the directory stack judges each place once, the dotglob doubt reads zsh's -4 and options built by an expansion, and an operator on HOME or PWD carried through a variable or a copy stays a doubt\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92ATG2AP26YTK3QNCTZNYNF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T09:11:34Z",
+          "tree_id": "4919fcad4ea8948cc0b6b62742af9e71e0a38309",
+          "url": "https://github.com/purlis/purlis/commit/a4e51b4c01360d6a8399105c53ebf7313417eefa"
+        },
+        "date": 1796464945617,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 56, 42, 39, 41, 41, 38, 43, 44, 39 ms; worst 56 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 44, 42, 45, 44, 41, 42, 44, 44, 44 ms; worst 55 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 51, 50, 50, 52, 50, 51, 50, 52, 49 ms; worst 52 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 47, 50, 43, 57, 49, 48, 47, 51, 44 ms; worst 57 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 37, 46, 40, 44, 56, 40, 46, 47, 47 ms; worst 56 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 310.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 305, 308, 319, 300, 302, 313, 300, 314, 338, 324 ms; worst 338 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 47, 48, 48, 49, 41, 41, 65, 45, 55 ms; worst 66 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 133.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 140, 104, 124, 139, 150, 126, 143, 123, 128, 154 ms; worst 154 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 37, 40, 40, 37, 39, 38, 39, 42 ms; worst 47 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 40, 39, 39, 38, 38, 38, 37, 39 ms; worst 41 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 43, 43, 41, 45, 42, 43, 43, 45 ms; worst 46 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 34, 40, 42, 40, 44, 41, 43, 40, 43 ms; worst 56 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 37, 51, 52, 43, 44, 46, 38, 39, 42 ms; worst 52 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 273, 261, 280, 257, 265, 270, 266, 255, 258, 264 ms; worst 280 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 46, 41, 45, 52, 41, 36, 51, 45, 45 ms; worst 68 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 130.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 128, 129, 129, 125, 143, 155, 135, 131, 143 ms; worst 155 ms; commit a4e51b4c01360d6a8399105c53ebf7313417eefa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
