@@ -610,6 +610,279 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
     }
 }
 
+/// Issues made on the fake's own side, as earlier work would have left them.
+fn seed_issues(forge: &FakeForge, titles: &[&str]) {
+    for title in titles {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: "https://api.github.com/repos/acme/app/issues".to_owned(),
+                headers: Vec::new(),
+                body: serde_json::json!({ "title": title })
+                    .to_string()
+                    .into_bytes(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST issues {title}");
+    }
+}
+
+/// Every request the listener read so far, as `METHOD target`, for a failure to show.
+fn requests_seen(s: &Setup) -> String {
+    s.seen
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(method, target, body)| format!("{method} {target} {body}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// #8399 and #8303: the chat's own issue list, filtered, and `--paginate` past its first page,
+/// whose next page GitHub's `Link` names by `repositories/{id}/`.
+#[test]
+fn gh_lists_and_paginates_the_chats_own_issues_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_issues(&s.forge, &["First flake", "Second flake", "Third flake"]);
+    let (ok, text) = s.gh(&["api", "repos/acme/app/issues?state=all&per_page=100"]);
+    assert!(
+        ok && text.contains("Third flake"),
+        "{text}\n--- seen:\n{}",
+        requests_seen(&s)
+    );
+    let (ok, text) = s.gh(&[
+        "api",
+        "--paginate",
+        "repos/acme/app/issues?state=all&per_page=1",
+        "--jq",
+        ".[].title",
+    ]);
+    assert!(
+        ok && ["First flake", "Second flake", "Third flake"]
+            .iter()
+            .all(|t| text.contains(t)),
+        "{text}\n--- seen:\n{}",
+        requests_seen(&s)
+    );
+    assert!(
+        s.forge_was_sent("repositories/41/issues"),
+        "the second page was not asked by the repo's id: {}",
+        requests_seen(&s)
+    );
+    s.assert_clean();
+}
+
+/// #8081: `gh search issues` and `gh issue list --search`, scoped to the chat's own repo.
+#[test]
+fn gh_searches_the_chats_own_issues_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_a_pull_request_and_an_issue(&s.forge);
+    let mut unanswered = Vec::new();
+    for args in [
+        vec!["search", "issues", "--repo", "acme/app", "--state", "open"],
+        vec![
+            "issue",
+            "list",
+            "-R",
+            "github.localhost/acme/app",
+            "--search",
+            "is:open",
+        ],
+    ] {
+        let (ok, text) = s.gh(&args);
+        if !ok || !text.contains("An issue") {
+            unanswered.push(format!("gh {}: {}", args.join(" "), text.trim()));
+        }
+    }
+    assert!(
+        unanswered.is_empty(),
+        "a search of the chat's own repo did not answer its issue:\n{}\n--- seen:\n{}",
+        unanswered.join("\n"),
+        requests_seen(&s)
+    );
+    s.assert_clean();
+}
+
+/// #8310: code search stays off, even scoped to the chat's own repo (ADR 0128, amended
+/// 2026-12-02: "Code, repository and user searches stay off"), and nothing of it reaches the
+/// forge.
+#[test]
+fn gh_search_code_is_refused_even_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    for args in [
+        vec!["search", "code", "--repo", "acme/app", "fix"],
+        vec!["api", "search/code?q=fix+repo:acme/app"],
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.gh(&args);
+        assert!(
+            !ok && s.refusals() > before && text.contains("doesn't carry this request"),
+            "gh {}: {text}\n--- seen:\n{}",
+            args.join(" "),
+            requests_seen(&s)
+        );
+    }
+    assert!(
+        !s.forge_was_sent("search/code"),
+        "code search reached the forge"
+    );
+}
+
+/// Milestone 1, titled as #8084's was (a space and a `·`), holding issue #1, made on the fake's
+/// own side.
+fn seed_an_issue_in_a_milestone(forge: &FakeForge) {
+    for (path, body) in [
+        ("milestones", r#"{"title":"M66 · UI system"}"#),
+        ("issues", r#"{"title":"In the milestone","milestone":1}"#),
+        ("issues", r#"{"title":"In none"}"#),
+    ] {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: format!("https://api.github.com/repos/acme/app/{path}"),
+                headers: Vec::new(),
+                body: body.as_bytes().to_vec(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST {path}");
+    }
+}
+
+/// #8078 and #8084: what a steward chat was refused on its own repo on 2026-11-28 is carried now.
+/// `gh issue list --milestone <title>` is a GraphQL issue search naming the milestone by its
+/// quoted title (#8084, refused then as `GraphqlOtherRepo`); `GET search/issues` scoped by
+/// `repo:` finds an issue before filing a duplicate (#8078); and `gh issue create --milestone`
+/// with no labels sends an empty `labelIds`, which names no label (#8084, refused then as
+/// `LabelById`; carried by #8360).
+#[test]
+fn gh_lists_searches_and_files_issues_by_milestone_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_an_issue_in_a_milestone(&s.forge);
+    let repo = "github.localhost/acme/app";
+    let mut outcomes = Vec::new();
+    for args in [
+        vec![
+            "issue",
+            "list",
+            "-R",
+            repo,
+            "--milestone",
+            "M66 · UI system",
+            "--state",
+            "open",
+        ],
+        vec![
+            "api",
+            "search/issues?q=repo:acme/app+is:issue+milestone:%22M66+%C2%B7+UI+system%22",
+        ],
+        vec![
+            "issue",
+            "create",
+            "-R",
+            repo,
+            "--title",
+            "Filed in the milestone",
+            "--body",
+            "b",
+            "--milestone",
+            "M66 · UI system",
+        ],
+    ] {
+        let (ok, text) = s.gh(&args);
+        outcomes.push((args.join(" "), ok, text));
+    }
+    let documents = || -> String {
+        s.seen
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, target, _)| target.ends_with("/graphql"))
+            .map(|(_, _, body)| body.clone())
+            .collect::<Vec<_>>()
+            .join("\n---\n")
+    };
+    for (args, ok, text) in &outcomes {
+        assert!(
+            *ok,
+            "gh {args}: {text}\n--- every GraphQL document gh sent:\n{}",
+            documents()
+        );
+    }
+    let (_, _, listed) = &outcomes[0];
+    assert!(
+        listed.contains("In the milestone") && !listed.contains("In none"),
+        "gh issue list --milestone: {listed}"
+    );
+    let (_, _, found) = &outcomes[1];
+    let found: serde_json::Value = serde_json::from_str(found).expect("search JSON");
+    let titles: Vec<&str> = found["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|i| i["title"].as_str())
+        .collect();
+    assert_eq!(titles, ["In the milestone"], "{found}");
+    assert!(
+        s.forge_was_sent("Filed in the milestone"),
+        "gh issue create did not reach the forge"
+    );
+    s.assert_clean();
+}
+
+/// #8078's other two reads stay refused, by policy, before the forge is asked: REST's issue
+/// timeline carries cross-referenced issues of other repos (ADR 0128, amended 2026-12-02; the
+/// merge-queue events are read through GraphQL's `timelineItems` instead), and a repo's Actions
+/// variable is its administration (the census's `Admin` row), for the person's ruling.
+#[test]
+fn gh_is_refused_an_issues_rest_timeline_and_an_actions_variable_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_an_issue_in_a_milestone(&s.forge);
+    for (path, rule) in [
+        ("repos/acme/app/issues/1/timeline", "NotOnList"),
+        (
+            "repos/acme/app/actions/variables/BUDGET_RUN_RUNNER",
+            "Admin",
+        ),
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.gh(&["api", path]);
+        assert!(!ok && s.refusals() == before + 1, "gh api {path}: {text}");
+        let refused = s
+            .world
+            .proxy
+            .audit(&s.world.chat)
+            .into_iter()
+            .last()
+            .map(|r| format!("{:?}", r.verdict))
+            .unwrap_or_default();
+        assert!(refused.contains(rule), "gh api {path}: {refused}");
+        let last = path.rsplit('/').next().unwrap_or(path);
+        assert!(!s.forge_was_sent(last), "gh api {path} reached the forge");
+    }
+}
+
 #[test]
 fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
     purlis_core::unsteered!();
