@@ -42,6 +42,8 @@ fn an_app_parking(dir: &std::path::Path, path: &std::path::Path) -> (Reading, Ch
     let keeping = Arc::clone(&kept);
     let reading = listener.hear(hearing(Box::new(move |ask, mut slot| {
         parked(&mut slot).expect("told");
+        // Red first (to be removed): widen the window between telling and keeping.
+        std::thread::sleep(Duration::from_millis(200));
         keeping.lock().unwrap().push((ask, slot));
     })));
     (reading, token, kept)
