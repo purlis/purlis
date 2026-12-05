@@ -119,6 +119,8 @@ fn page_two_of_an_allowed_read_in_the_repositories_form_is_allowed() {
     for rest in [
         format!("commits/{sha}/check-runs?per_page=100&page=2"),
         "pulls?state=open&per_page=100&page=2".to_owned(),
+        // #8303: `gh api 'repos/o/r/issues?...' --paginate`'s second page.
+        "issues?state=all&labels=flake&per_page=100&page=2".to_owned(),
         "actions/runs?per_page=100&page=3".to_owned(),
         format!("commits/{sha}/statuses?page=2"),
     ] {

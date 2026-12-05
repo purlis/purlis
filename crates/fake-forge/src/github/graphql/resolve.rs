@@ -469,7 +469,7 @@ fn search(cx: &Cx<'_>, args: &Args) -> Result<Out, Fail> {
             .items
             .values()
             .rev()
-            .filter(|i| search.matches(i))
+            .filter(|i| search.matches(i, &model.github.milestones))
             .map(item_obj)
             .collect()
     };

@@ -150,6 +150,14 @@ const DECLARERS: [&str; 5] = ["export", "declare", "typeset", "local", "readonly
 impl Bindings {
     /// The names `text` sets.
     pub(super) fn of(text: &str) -> Self {
+        // The lines a shell runs: a heredoc body nothing runs is data, whose lines set nothing.
+        let readings = crate::shellseg::segment_readings(&crate::heredoc::lines_a_shell_runs(text));
+        Self::read(text, &readings)
+    }
+
+    /// The names `text` sets, from `readings`, the segments of the lines a shell runs in it
+    /// (#8774: the floor's own reading of the line, where it is the same, is not made twice).
+    fn read(text: &str, readings: &[crate::shellseg::Reading]) -> Self {
         let mut read: HashMap<String, (usize, Binding)> = HashMap::new();
         let mut record = |name: &str, value: Option<Binding>| {
             let value = value.unwrap_or(Binding::Unreadable);
@@ -172,9 +180,7 @@ impl Bindings {
         let mut sets_a_built_name = false;
         // The names handed to a program's environment (`env x=…`), not set here.
         let mut handed: HashSet<String> = HashSet::new();
-        // The lines a shell runs: a heredoc body nothing runs is data, whose lines set nothing.
-        let readings = crate::shellseg::segment_readings(&crate::heredoc::lines_a_shell_runs(text));
-        for reading in &readings {
+        for reading in readings {
             let spelled: Vec<&str> = (0..reading.own.len())
                 .map(|k| {
                     reading
@@ -386,8 +392,13 @@ pub(super) struct Level {
 }
 
 impl Level {
-    pub(super) fn on(text: &str) -> Self {
-        let own = Bindings::of(text);
+    /// The level of `text`. `readings`, when given, are the segments of
+    /// [`crate::heredoc::lines_a_shell_runs`] of `text`, already made by the caller.
+    pub(super) fn on(text: &str, readings: Option<&[crate::shellseg::Reading]>) -> Self {
+        let own = match readings {
+            Some(readings) => Bindings::read(text, readings),
+            None => Bindings::of(text),
+        };
         let outer = BINDINGS.with(|b| b.borrow().clone());
         let now = match &outer {
             Some(outer) => own.within(Rc::clone(outer)),

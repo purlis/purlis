@@ -324,6 +324,25 @@ impl World {
         )
     }
 
+    /// [`Self::with_objects`], the acts that are held handed to `held`, which asks the person, as
+    /// the app wires its proxy, and `guards.merge` read from `stance`.
+    #[allow(dead_code)]
+    pub fn holding_with_objects(
+        objects: Box<dyn ObjectRepo>,
+        held: Box<dyn purlis_core::forge::proxy::HeldSink>,
+        stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+    ) -> Self {
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), objects).with_held(held),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            Some(stance),
+            None,
+            None,
+            None,
+        )
+    }
+
     /// [`Self::new`]'s repos, the proxy asking `credentials` for the person's credential.
     #[allow(dead_code)]
     pub fn with_credentials(credentials: Box<dyn CredentialSource>) -> Self {

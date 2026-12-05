@@ -62,6 +62,10 @@ pub struct Tally {
     pub wakeups: usize,
     /// Reads of a folder's stamp ([`note_a_stamp_read`]).
     pub stamp_reads: usize,
+    /// Files of git's read in this process for a branch's tip and last commit
+    /// ([`note_a_git_file_read`], #8995): each loose ref, `packed-refs`, loose object or pack
+    /// lookup.
+    pub git_file_reads: usize,
     /// Asks of the app's state cache for its folders' states ([`note_a_state_ask`]).
     pub state_asks: usize,
     /// Times a workspace's claims lock was taken and let go of on a counted thread
@@ -100,6 +104,7 @@ impl Tally {
             doors: self.doors.saturating_sub(before.doors),
             wakeups: self.wakeups.saturating_sub(before.wakeups),
             stamp_reads: self.stamp_reads.saturating_sub(before.stamp_reads),
+            git_file_reads: self.git_file_reads.saturating_sub(before.git_file_reads),
             state_asks: self.state_asks.saturating_sub(before.state_asks),
             claims_windows: self.claims_windows.saturating_sub(before.claims_windows),
             started_under_claims: self
@@ -134,6 +139,7 @@ struct Counts {
     doors: AtomicUsize,
     wakeups: AtomicUsize,
     stamp_reads: AtomicUsize,
+    git_file_reads: AtomicUsize,
     state_asks: AtomicUsize,
     claims_windows: AtomicUsize,
     started_under_claims: AtomicUsize,
@@ -159,6 +165,7 @@ impl Counts {
             doors: self.doors.load(Ordering::Relaxed),
             wakeups: self.wakeups.load(Ordering::Relaxed),
             stamp_reads: self.stamp_reads.load(Ordering::Relaxed),
+            git_file_reads: self.git_file_reads.load(Ordering::Relaxed),
             state_asks: self.state_asks.load(Ordering::Relaxed),
             claims_windows: self.claims_windows.load(Ordering::Relaxed),
             started_under_claims: self.started_under_claims.load(Ordering::Relaxed),
@@ -333,6 +340,12 @@ pub fn note_a_wakeup() {
 pub fn note_a_stamp_read() {
     #[cfg(any(test, feature = "test-support"))]
     note(|counts| &counts.stamp_reads);
+}
+
+/// A file of git's is being read in this process for a branch's tip or last commit (#8995).
+pub fn note_a_git_file_read() {
+    #[cfg(any(test, feature = "test-support"))]
+    note(|counts| &counts.git_file_reads);
 }
 
 /// **The open removal marks are being scanned for the Repos view** (#8803): one scan reads

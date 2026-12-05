@@ -482,3 +482,99 @@ fn a_gitlab_graphql_merge_request_from_the_default_branch_is_refused_inline_and_
         assert!(is_refused(&out, Refusal::UnownedPullHead), "{how}: {out:?}");
     }
 }
+
+/// **What `glab mr create` and `glab mr update` send, on the chat's own project** (#8450): the
+/// project read with `license` and `with_custom_attributes`, the open-request check, the create
+/// with glab's JSON body (its `target_project_id` a number), and the edit of the title and
+/// description, each forwarded by path or by numeric id. The same create naming another project,
+/// by its path or as its target, is refused, and so is a source on the default branch.
+#[test]
+fn a_gitlab_merge_request_is_opened_and_edited_on_the_chats_own_project_as_glab_sends_it() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let send = |method: &str, path: &str, body: &serde_json::Value| {
+        let bytes = if body.is_null() {
+            Vec::new()
+        } else {
+            body.to_string().into_bytes()
+        };
+        s.send(method, "gitlab.com", path, &bytes)
+    };
+    let create = |source: &str, target_project: serde_json::Value| {
+        serde_json::json!({
+            "title": "Fix it", "description": "Why it is fixed",
+            "source_branch": source, "target_branch": "main",
+            "target_project_id": target_project})
+    };
+    let none = serde_json::Value::Null;
+
+    for project in ["group%2Fproj", "42"] {
+        let at = |rest: &str| format!("/api/v4/projects/{project}{rest}");
+        for (method, path, body) in [
+            (
+                "GET",
+                at("?license=true&with_custom_attributes=true"),
+                none.clone(),
+            ),
+            (
+                "GET",
+                at("/merge_requests?source_branch=work&state=opened&target_branch=main"),
+                none.clone(),
+            ),
+            (
+                "POST",
+                at("/merge_requests"),
+                create("work", serde_json::json!(42)),
+            ),
+            ("GET", at("/merge_requests/5"), none.clone()),
+            (
+                "PUT",
+                at("/merge_requests/5"),
+                serde_json::json!({"title": "Fix it well", "description": "Why, at length"}),
+            ),
+        ] {
+            let out = send(method, &path, &body);
+            assert!(forwarded(&out), "{method} {path}: {out:?}");
+        }
+    }
+
+    for (path, body, refusal) in [
+        (
+            "/api/v4/projects/other%2Fproj/merge_requests",
+            create("work", serde_json::json!(42)),
+            Refusal::OtherRepo,
+        ),
+        (
+            "/api/v4/projects/43/merge_requests",
+            create("work", serde_json::json!(43)),
+            Refusal::OtherRepo,
+        ),
+        (
+            "/api/v4/projects/42/merge_requests",
+            create("work", serde_json::json!(43)),
+            Refusal::OtherRepo,
+        ),
+        (
+            "/api/v4/projects/42/merge_requests",
+            create("work", serde_json::json!("43")),
+            Refusal::OtherRepo,
+        ),
+        (
+            "/api/v4/projects/group%2Fproj/merge_requests",
+            create("main", serde_json::json!(42)),
+            Refusal::ProtectedPullHead,
+        ),
+    ] {
+        let out = send("POST", path, &body);
+        assert!(is_refused(&out, refusal), "{path} {body}: {out:?}");
+    }
+    let edit_another = send(
+        "PUT",
+        "/api/v4/projects/43/merge_requests/5",
+        &serde_json::json!({"title": "Theirs"}),
+    );
+    assert!(
+        is_refused(&edit_another, Refusal::OtherRepo),
+        "{edit_another:?}"
+    );
+}
