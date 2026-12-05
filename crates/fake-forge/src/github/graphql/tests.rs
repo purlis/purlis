@@ -620,6 +620,39 @@ fn an_empty_merge_queue_reads_empty_and_milestones_are_read() {
     );
 }
 
+/// `gh pr edit --add-label` (gh 2.106) first lists the repo's labels by name
+/// (`orderBy: {field: NAME, direction: ASC}`) to find each one's id (#8023).
+#[test]
+fn a_repos_labels_are_listed_in_the_order_asked_for() {
+    let fx = Fx::new();
+    fx.seeded();
+    let made = fx.call(
+        "POST",
+        "labels",
+        &json!({"name": "a-first", "color": "ededed"}),
+    );
+    assert_eq!(made.status, 201, "POST labels");
+    let data = fx.data(
+        "{ repository(owner: \"acme\", name: \"app\") {
+             byName: labels(first: 3, orderBy: {field: NAME, direction: ASC}) { nodes { name } }
+             last: labels(first: 1, orderBy: {direction: DESC, field: NAME}) { nodes { name } }
+             newest: labels(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { name } }
+         } }",
+        &json!({}),
+    );
+    let names = |key: &str| {
+        data["repository"][key]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("byName"), ["a-first", "bug", "documentation"]);
+    assert_eq!(names("last"), ["wontfix"]);
+    assert_eq!(names("newest"), ["a-first"]);
+}
+
 #[test]
 fn type_introspection_answers_from_the_schema() {
     let fx = Fx::new();

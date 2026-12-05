@@ -581,17 +581,7 @@ fn repo(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
                 Out::Null
             })
         }
-        "labels" => {
-            let labels: Vec<Out> = cx
-                .forge
-                .model()
-                .github
-                .labels
-                .iter()
-                .map(|l| Out::Obj(Obj::Label(l.name.clone())))
-                .collect();
-            conn(labels, args)
-        }
+        "labels" => repo_labels(cx, args),
         "label" => {
             let wanted = args.str("name").unwrap_or_default();
             let model = cx.forge.model();
@@ -821,6 +811,29 @@ fn milestones(cx: &Cx<'_>, args: &Args) -> Result<Out, Fail> {
         found
             .into_iter()
             .map(|(n, _)| Out::Obj(Obj::Milestone(*n)))
+            .collect()
+    };
+    conn(found, args)
+}
+
+/// A repo's `labels`, oldest first unless `orderBy: {field, direction}` (`LabelOrder`) says
+/// otherwise: gh 2.106's `gh pr edit --add-label` lists them by `NAME` (#8023).
+fn repo_labels(cx: &Cx<'_>, args: &Args) -> Result<Out, Fail> {
+    let order = args.object("orderBy");
+    let found: Vec<Out> = {
+        let model = cx.forge.model();
+        let mut found: Vec<_> = model.github.labels.iter().collect();
+        match order.str("field") {
+            None | Some("CREATED_AT") => found.sort_by_key(|l| l.id),
+            Some("NAME") => found.sort_by(|a, b| a.name.cmp(&b.name)),
+            Some(other) => return Err(Fail::NotModelled(format!("orderBy field {other}"))),
+        }
+        if order.str("direction") == Some("DESC") {
+            found.reverse();
+        }
+        found
+            .into_iter()
+            .map(|l| Out::Obj(Obj::Label(l.name.clone())))
             .collect()
     };
     conn(found, args)
