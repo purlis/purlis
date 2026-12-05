@@ -966,6 +966,22 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     // Past two hours on the sweeper's clock the entry is not served.
     let late = super::needs_read(&project.root, &folders, written + 3 * 60 * 60);
     assert_eq!(late[&folders[0].folder].ci, None);
+
+    // The tip is the clone's: a folder whose own `.git` names another git directory, with
+    // the branch at another commit there, does not move it.
+    let clone_tip = tip_of(&fine);
+    let fake = project.root.join("fake-gitdir");
+    std::fs::create_dir_all(fake.join("refs/heads")).unwrap();
+    std::fs::write(fake.join("HEAD"), "ref: refs/heads/fine\n").unwrap();
+    std::fs::write(fake.join("commondir"), ".\n").unwrap();
+    std::fs::write(fake.join("refs/heads/fine"), format!("{TIP}\n")).unwrap();
+    std::fs::write(fine.join(".git"), format!("gitdir: {}\n", fake.display())).unwrap();
+    let pointed = super::needs_read(&project.root, &folders, written + 60);
+    assert_eq!(
+        pointed[&folders[1].folder].tip.as_deref(),
+        Some(clone_tip.as_str()),
+        "the clone's tip, not the one the folder's .git points at"
+    );
 }
 
 /// **The sweeper's status adds each folder's open request from the RequestCache** (M2, R-287,

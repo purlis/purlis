@@ -349,9 +349,10 @@ fn needs_of(
 /// The forge cache's entries are aged against `now`, in seconds on the sweeper's clock, never
 /// the real one (R-606), and served as Changes serves them: two hours at most.
 ///
-/// **The tip** is the commit the folder's branch is at, from git's own files
-/// ([`purlis_core::glrefresh::tip_of`]): the recorded CI stands for an open request's checks
-/// only where it is about that commit (#8855).
+/// **The tip** is the commit the folder's listed branch is at in the repo's clone, the one its
+/// listing came from, read from git's own files ([`purlis_core::glrefresh::tip_of`]), never
+/// through the folder's own `.git`: the recorded CI stands for an open request's checks only
+/// where it is about that commit (#8855).
 ///
 /// **The layers** are what the plane wires into a checkout (`guest::layers`): each generated
 /// document, and each mirrored root as one, never a fact per file, named without reading any
@@ -368,6 +369,9 @@ pub(crate) fn needs_read(
     let cache = cistate::read_at(plane, now).ok();
     let layers = purlis_core::guest::layers(plane);
     let plane_layers: Vec<String> = layers.keys().cloned().collect();
+    // Each repo's clone, found once: the folder git listed came from it, and its branches are
+    // the clone's. Files alone, as the rest of this reading.
+    let mut clones: BTreeMap<(String, String), Option<std::path::PathBuf>> = BTreeMap::new();
     folders
         .iter()
         .filter(|listed| !listed.gone)
@@ -401,11 +405,20 @@ pub(crate) fn needs_read(
                 ci,
                 plane_layers: plane_layers.clone(),
                 folder_layers,
-                // From git's files alone, as the layers are: the reader starts no process.
-                tip: listed
-                    .branch
-                    .as_deref()
-                    .and_then(|branch| purlis_core::glrefresh::tip_of(&listed.path, branch)),
+                // From the clone's files alone, as the layers are: the reader starts no process.
+                tip: listed.branch.as_deref().and_then(|branch| {
+                    let clone = clones
+                        .entry((listed.folder.ws.clone(), listed.folder.repo.clone()))
+                        .or_insert_with(|| {
+                            purlis_core::worktree::clone_folder(
+                                plane,
+                                &listed.folder.ws,
+                                &listed.folder.repo,
+                            )
+                            .ok()
+                        });
+                    purlis_core::glrefresh::tip_of(clone.as_deref()?, branch)
+                }),
             };
             (listed.folder.clone(), read)
         })

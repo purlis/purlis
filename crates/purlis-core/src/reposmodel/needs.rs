@@ -63,7 +63,8 @@ pub struct NeedsRead {
     pub plane_layers: Vec<String>,
     /// The layers wired into the folder.
     pub folder_layers: Vec<String>,
-    /// The commit its branch is at, read from git's files alone ([`crate::glrefresh::tip_of`]).
+    /// The commit its listed branch is at in the repo's clone, read from git's files alone
+    /// ([`crate::glrefresh::tip_of`]); `None` where they are not read for certain.
     pub tip: Option<String>,
 }
 
