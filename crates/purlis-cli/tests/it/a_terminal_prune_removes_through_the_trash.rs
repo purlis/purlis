@@ -82,7 +82,8 @@ impl Project {
     }
 
     /// The binary, as the person's terminal runs it: `home` its `$HOME`, `data` its data home
-    /// where one is named (none: the account's own), `fence` what it may act in.
+    /// where one is named (none: a fenced build's own, in the project's state), `fence` what it
+    /// may act in.
     fn purlis_as(&self, home: &Path, data: Option<&Path>, fence: &str) -> Command {
         let mut command = support::purlis();
         command
@@ -229,10 +230,13 @@ fn a_terminal_prune_deletes_through_the_real_child() {
         state: state.clone(),
         created,
     };
-    // A finished folder, cut with the account's data home, as the person's terminal would.
+    // A finished folder, cut with the account's data home, as the person's terminal would. A
+    // fenced build keeps a data home no variable names inside the project's state, so the
+    // prune is told the account's own by name; the child is not (its environment is cleared),
+    // and finds it only as the user database says (B-6).
     let fence = format!("{}:{}", p.base.display(), data.display());
     let cut = p
-        .purlis_as(&home, None, &fence)
+        .purlis_as(&home, Some(&data), &fence)
         .args(["wt", "add", "svc", "fix-one", "-w", "alpha"])
         .output()
         .unwrap();
@@ -240,7 +244,7 @@ fn a_terminal_prune_deletes_through_the_real_child() {
     let one = p.root.join("workspaces/alpha/.worktrees/svc/fix-one");
 
     let out = p
-        .purlis_as(&home, None, &fence)
+        .purlis_as(&home, Some(&data), &fence)
         .args(["wt", "prune", "--keep-branches", "-w", "alpha"])
         .output()
         .unwrap();
