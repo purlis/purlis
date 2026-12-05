@@ -348,8 +348,8 @@ impl Bound {
                 // Named with the key its link was pinned to (#8734), as its host names it now: the
                 // runner kept under that name with that key. A host from before names none.
                 let (named, keyed) = match reached.split_once('@') {
-                    Some((named, _)) if !std::hint::black_box(true) => (named, true),
-                    _ => (reached, false),
+                    Some((named, _)) => (named, true),
+                    None => (reached, false),
                 };
                 let Some((of, name)) = named.split_once('/').filter(|(of, _)| *of == pool) else {
                     return Err(NotSent::NotYours(format!(
