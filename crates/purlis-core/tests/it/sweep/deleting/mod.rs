@@ -31,6 +31,7 @@ use super::{How, swept_as};
 mod a_changed_entry_is_set_aside_and_a_half_deleted_one_is_finished;
 mod a_child_that_outlives_its_app_still_finishes;
 mod a_cleared_entry_that_cannot_be_read_is_never_recorded_deleted;
+mod a_prune_that_does_not_wait_leaves_its_entries_for_the_app;
 mod a_second_deleter_on_one_mark_exits_at_once;
 mod a_set_aside_mark_outlives_its_month_while_its_entry_exists;
 mod a_swapped_in_entry_is_set_aside_not_deleted;
@@ -51,6 +52,7 @@ mod the_deleting_child_starts_from_current_exe_with_a_clean_environment;
 mod the_deleting_child_takes_no_path_from_its_caller;
 mod the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain;
 mod the_queue_bounds_each_child_and_keeps_what_it_said;
+mod the_terminal_and_the_app_retry_a_held_lock_on_the_clock;
 mod the_trash_deletes_only_its_own;
 mod the_trash_keeps_only_what_retention_allows;
 mod the_window_between_the_core_and_the_child_keeps_the_files;
@@ -275,6 +277,12 @@ pub struct Spy {
     pub refuse_lowered: std::sync::atomic::AtomicBool,
     /// Plain starts refused.
     pub refuse_plain: std::sync::atomic::AtomicBool,
+    /// This many next starts refused, of either kind.
+    pub refuse_next: std::sync::atomic::AtomicUsize,
+    /// Every start asked for, refused ones too.
+    pub tried: std::sync::atomic::AtomicUsize,
+    /// Set by a test that finds its work spinning: the next start panics, ending the work.
+    pub poisoned: std::sync::atomic::AtomicBool,
 }
 
 impl Spy {
@@ -335,6 +343,18 @@ impl purlis_core::sweep::queue::Spawner for Spy {
         _said_most: usize,
     ) -> std::io::Result<Box<dyn purlis_core::sweep::queue::Running>> {
         use std::sync::atomic::Ordering;
+        let tried = self.tried.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(
+            !self.poisoned.load(Ordering::SeqCst),
+            "the work spun: {tried} starts asked for with the clock standing still"
+        );
+        if self
+            .refuse_next
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
+        }
         let words = purlis_core::sweep::queue::words(&command);
         let wrapped = std::env::current_exe()
             .map(|exe| words.first() != Some(&exe.into_os_string()))

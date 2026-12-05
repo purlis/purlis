@@ -503,15 +503,85 @@ pub fn change_of(plane: &Path, top: &Path) -> Option<String> {
 }
 
 /// **The change `branch` of `repo` in workspace `ws` belongs to** (M2, R-611): the one whose
-/// record has a member for that repo on that branch. Read from the change records alone, never
-/// stored, and starting no process, so the Repos view's model and every merge carrier's refusal
-/// read the same answer (R-279). `None` where no change names it.
+/// record has a member for that repo on that branch, and whose landing log records no landing
+/// of that member yet: once it has landed with its change, the branch is no change's any more.
+/// Read from the change records and their landing logs alone, never stored, and starting no
+/// process, so the Repos view's model and every merge carrier's refusal read the same answer
+/// (R-279). `None` where no change names it, and where the records cannot be read (the row
+/// then offers no landing; the refusal refuses on that, [`merge_alone_refused`]).
 pub fn change_of_branch(plane: &Path, ws: &str, repo: &str, branch: &str) -> Option<String> {
-    crate::change::store::read_all(plane, ws)
+    change_of_branch_read(plane, ws, repo, branch)
+        .ok()
+        .flatten()
+}
+
+/// Why the workspace's change records cannot say which change a branch is in: they could not
+/// be listed, or one of them could not be read. Either may hold the change, so neither is "none".
+enum Unknown {
+    Unread(crate::change::store::Unread),
+    /// A record file the store would not act on, by its slug, and why.
+    Refused(String, String),
+}
+
+/// [`change_of_branch`], or why the workspace's change records cannot say.
+fn change_of_branch_read(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+) -> Result<Option<String>, Unknown> {
+    let listing = crate::change::store::read_all(plane, ws);
+    if let Some(unread) = listing.unread {
+        return Err(Unknown::Unread(unread));
+    }
+    if let Some((slug, why)) = listing.refused.into_iter().next() {
+        return Err(Unknown::Refused(slug, why));
+    }
+    Ok(listing
         .records
         .into_iter()
-        .find(|record| record.member(repo).is_some_and(|m| m.branch == branch))
-        .map(|record| record.change)
+        .filter(|record| record.member(repo).is_some_and(|m| m.branch == branch))
+        .find(|record| {
+            !crate::change::landing::landings(plane, ws, &record.change).contains_key(repo)
+        })
+        .map(|record| record.change))
+}
+
+/// **The words a merge of a change's branch on its own is refused with** (M2, R-611, D21.1):
+/// spec.md's Window copy row, word for word, naming the change.
+pub fn not_merged_alone(change: &str) -> String {
+    format!(
+        "Not merged: this branch is part of the change “{change}”. Land the change to merge its \
+         branches in order."
+    )
+}
+
+/// **The refusal in front of every merge carrier** (M2, R-611): `Some` with
+/// [`not_merged_alone`]'s words where `branch` of `repo` in `ws` belongs to a change, which is
+/// then landed in order and never merged alone. It reads [`change_of_branch`], as the Repos
+/// view's row does, so the row's Land the change… and this refusal cannot disagree.
+/// `mergeWorktree` and the task's merge meet it in [`crate::worktree::merge_at`], and
+/// Merge when checks pass before it asks the forge.
+pub fn merge_alone_refused(plane: &Path, ws: &str, repo: &str, branch: &str) -> Option<String> {
+    match change_of_branch_read(plane, ws, repo, branch) {
+        Ok(change) => change.map(|change| not_merged_alone(&change)),
+        // Fails closed: a store that cannot be listed, or a record that cannot be read, may hold
+        // the change this branch is in.
+        Err(Unknown::Unread(unread)) => Some(format!(
+            "Not merged: purlis could not read this workspace's changes ({}), so it cannot tell \
+             whether this branch is part of one. Make {} readable, then merge again.",
+            unread.why,
+            unread.path.display()
+        )),
+        Err(Unknown::Refused(slug, why)) => Some(format!(
+            "Not merged: purlis could not read the change record {} ({why}), so it cannot tell \
+             whether this branch is part of that change. Fix or remove that file, then merge \
+             again.",
+            crate::change::store::dir(plane, ws)
+                .join(format!("{slug}.json"))
+                .display()
+        )),
+    }
 }
 
 /// What a commit's trailers claim for one of the provenance keys, read by the one rule every
