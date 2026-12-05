@@ -341,54 +341,157 @@ pub fn branch_of(tree: &Path) -> String {
 }
 
 /// **The commit `branch` is at in the clone at `clone`**, read from git's files alone and as git
-/// reads a branch (#8855): `refs/heads/<branch>` as a loose file in the clone's own `.git`
-/// directory, and, only where that file is not there or is a directory, its `packed-refs`. The
-/// clone is the one the folder's listing came from, so the row's branch and its tip come from
-/// one repository: a folder's own `.git` file and `commondir` are not read, nor is `HEAD`.
-///
-/// `None`, and so checks unknown, wherever git's answer is not read for certain: a file that is
-/// there but declined (larger than a ref, not text, a symlink, or not a plain file such as a
-/// FIFO, which a plain read would block on), a branch name `git check-ref-format` refuses, a
-/// loose ref with whitespace before its id, a `packed-refs` line whose name ends in `\r` (git
-/// splits on `\n` alone, #9071), a branch `packed-refs` names twice, a ref that holds no whole
-/// commit id, a clone whose `.git` is not a directory (so its checks stay unknown), and a reftable
-/// repository's refs, which only git reads. Never git itself: the Repos view asks it on every
-/// sweep, and a read model starts no process (R-279).
+/// reads a branch (#8855): see [`Refs`], which reads several branches of one clone.
 pub fn tip_of(clone: &Path, branch: &str) -> Option<String> {
-    // A branch is a name `git check-ref-format` takes under `refs/heads/`: one git refuses (a
-    // part that climbs out, a `.lock`, a space, a control character, a backslash, which is also
-    // a separator on Windows) names no branch, whatever file has that name.
-    if gix::validate::reference::name(format!("refs/heads/{branch}").as_str().into()).is_err() {
-        return None;
+    Refs::of(clone).tip(branch)
+}
+
+/// **A clone's branches, read from git's files alone and as git reads them** (#8855, #9071):
+/// `refs/heads/<branch>` as a loose file in the clone's own `.git` directory, and, only where
+/// that file is not there or is a directory, its `packed-refs`. The clone is the one the
+/// folder's listing came from, so the row's branch and its tip come from one repository: a
+/// folder's own `.git` file and `commondir` are not read, nor is `HEAD`. The repository's
+/// `config` and `packed-refs` are each read once, at the first branch that needs them, so a
+/// `Refs` is for one pass: it does not see a later change to them.
+///
+/// A branch has no tip, and so its checks are unknown, wherever git's answer is not read for
+/// certain:
+///
+/// - a file that is there but declined: larger than a ref, not text, a symlink, or not a plain
+///   file, such as a FIFO, which a plain read would block on;
+/// - a branch name `git check-ref-format` refuses;
+/// - a loose ref with whitespace before its id;
+/// - a commit id whose length is not the repository's object format's (`extensions.objectFormat`:
+///   SHA-1 where it is not set), or a `config` that is declined or does not parse;
+/// - a `packed-refs` git refuses whole: its last line has no `\n`, or one line is neither its
+///   header, a ref nor a peeled line (lines end at `\n` alone, so a `\r` is part of a name);
+/// - a branch `packed-refs` names twice, or a ref that holds no whole commit id;
+/// - a clone whose `.git` is not a directory, and a reftable repository's refs, which only git
+///   reads.
+///
+/// Never git itself: the Repos view asks it on every sweep, and a read model starts no process
+/// (R-279).
+pub struct Refs {
+    git: PathBuf,
+    /// How many hex digits a commit id has here: `None` where that is not known for certain.
+    digits: std::cell::OnceCell<Option<usize>>,
+    /// Each packed branch's commit: `None` where `packed-refs` is declined or refused whole.
+    packed: std::cell::OnceCell<Option<std::collections::BTreeMap<String, Option<String>>>>,
+}
+
+impl Refs {
+    /// The branches of the clone at `clone`.
+    pub fn of(clone: &Path) -> Self {
+        Refs {
+            git: clone.join(".git"),
+            digits: std::cell::OnceCell::new(),
+            packed: std::cell::OnceCell::new(),
+        }
     }
-    let git = clone.join(".git");
-    if !std::fs::symlink_metadata(&git).is_ok_and(|meta| meta.is_dir()) {
-        return None;
+
+    /// The commit `branch` is at, as [`Refs`] reads it.
+    pub fn tip(&self, branch: &str) -> Option<String> {
+        // A branch is a name `git check-ref-format` takes under `refs/heads/`: one git refuses
+        // (a part that climbs out, a `.lock`, a space, a control character, a backslash, which
+        // is also a separator on Windows) names no branch, whatever file has that name.
+        let name = format!("refs/heads/{branch}");
+        if gix::validate::reference::name(name.as_str().into()).is_err() {
+            return None;
+        }
+        if !std::fs::symlink_metadata(&self.git).is_ok_and(|meta| meta.is_dir()) {
+            return None;
+        }
+        let digits = self.digits()?;
+        crate::forklock::counting::note_a_git_file_read();
+        match plain(&self.git.join(&name), MOST_REF_BYTES) {
+            // Git trims what follows the id, never what comes before it.
+            Plain::Text(text) => return commit_id(text.trim_end(), digits),
+            Plain::Declined => return None,
+            Plain::Absent | Plain::Folder => {}
+        }
+        self.packed
+            .get_or_init(|| self.read_packed(digits))
+            .as_ref()?
+            .get(&name)?
+            .clone()
     }
-    let name = format!("refs/heads/{branch}");
-    crate::forklock::counting::note_a_git_file_read();
-    match plain(&git.join(&name), MOST_REF_BYTES) {
-        // Git trims what follows the id, never what comes before it.
-        Plain::Text(text) => return crate::forge::pr::whole_commit(text.trim_end()),
-        Plain::Declined => return None,
-        Plain::Absent | Plain::Folder => {}
+
+    /// How many hex digits a commit id has in this repository, from its `config`.
+    fn digits(&self) -> Option<usize> {
+        *self.digits.get_or_init(|| {
+            crate::forklock::counting::note_a_git_file_read();
+            let text = match plain(&self.git.join("config"), MOST_CONFIG_BYTES) {
+                Plain::Text(text) => text,
+                // No config: git's own default.
+                Plain::Absent => return Some(SHA1_DIGITS),
+                Plain::Folder | Plain::Declined => return None,
+            };
+            let config: gix::config::File = text.parse().ok()?;
+            match config.string("extensions.objectFormat") {
+                None => Some(SHA1_DIGITS),
+                Some(format) if format.eq_ignore_ascii_case(b"sha1") => Some(SHA1_DIGITS),
+                Some(format) if format.eq_ignore_ascii_case(b"sha256") => Some(SHA256_DIGITS),
+                Some(_) => None,
+            }
+        })
     }
-    crate::forklock::counting::note_a_git_file_read();
-    let Plain::Text(packed) = plain(&git.join("packed-refs"), MOST_PACKED_REFS_BYTES) else {
-        return None;
-    };
-    // Lines end at `\n` alone, as git reads them: a `\r` before it is part of the ref's name.
-    let mut named = packed
-        .split('\n')
-        .filter(|line| !line.starts_with('#') && !line.starts_with('^'))
-        .filter_map(|line| line.split_once(' '))
-        .filter(|(_, ref_name)| *ref_name == name);
-    match (named.next(), named.next()) {
-        (Some((sha, _)), None) => crate::forge::pr::whole_commit(sha),
-        // Named twice is not a list git wrote: which one git takes is not read here.
-        _ => None,
+
+    /// **`packed-refs`, read as git reads it**: each branch it names and its commit, `None` for
+    /// one named twice. `None` for the whole file where it is declined, or where git refuses
+    /// it: a last line with no `\n`, or a line that is neither the header (first), a ref
+    /// (`<id> <name>`) nor a peeled line after a ref (`^<id>`).
+    fn read_packed(
+        &self,
+        digits: usize,
+    ) -> Option<std::collections::BTreeMap<String, Option<String>>> {
+        crate::forklock::counting::note_a_git_file_read();
+        let text = match plain(&self.git.join("packed-refs"), MOST_PACKED_REFS_BYTES) {
+            Plain::Text(text) => text,
+            Plain::Absent | Plain::Folder | Plain::Declined => return None,
+        };
+        let mut named = std::collections::BTreeMap::new();
+        if text.is_empty() {
+            return Some(named);
+        }
+        // Lines end at `\n` alone: a `\r` before it is part of the ref's name.
+        let body = text.strip_suffix('\n')?;
+        let mut after_a_ref = false;
+        for (at, line) in body.split('\n').enumerate() {
+            if at == 0 && line.starts_with("# pack-refs with:") {
+                continue;
+            }
+            if let Some(peeled) = line.strip_prefix('^') {
+                commit_id(peeled, digits).filter(|_| after_a_ref)?;
+                after_a_ref = false;
+                continue;
+            }
+            let (id, name) = line.split_once(' ')?;
+            let id = commit_id(id, digits)?;
+            if name.is_empty() {
+                return None;
+            }
+            // Named twice is not a list git wrote: which one git takes is not read here.
+            named
+                .entry(name.to_owned())
+                .and_modify(|seen: &mut Option<String>| *seen = None)
+                .or_insert(Some(id));
+            after_a_ref = true;
+        }
+        Some(named)
     }
 }
+
+/// `said` as a whole commit id of `digits` hex digits, lowercase.
+fn commit_id(said: &str, digits: usize) -> Option<String> {
+    crate::forge::pr::whole_commit(said).filter(|id| id.len() == digits)
+}
+
+/// A SHA-1 commit id's hex digits.
+const SHA1_DIGITS: usize = 40;
+/// A SHA-256 commit id's hex digits.
+const SHA256_DIGITS: usize = 64;
+/// The most a repository's `config` is read for: past it, the object format is not known.
+const MOST_CONFIG_BYTES: u64 = 64 * 1024;
 
 /// The most a loose ref or a `.git` file is read for: each is one line.
 const MOST_REF_BYTES: u64 = 4 * 1024;

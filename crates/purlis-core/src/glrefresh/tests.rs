@@ -312,6 +312,94 @@ fn a_packed_refs_line_ending_in_cr_names_no_branch() {
     assert_eq!(tip_of(&clone, "lane"), None, "a line ending in CR");
 }
 
+/// **A `packed-refs` whose last line has no newline names no branch**: git refuses the
+/// unterminated line, and so the whole file (#9071, the #9109 review).
+#[test]
+fn a_packed_refs_whose_last_line_has_no_newline_names_no_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clone, write) = a_clone(dir.path());
+    write("packed-refs", format!("{TIP} refs/heads/lane\n").as_bytes());
+    assert_eq!(
+        tip_of(&clone, "lane").as_deref(),
+        Some(TIP),
+        "a terminated line"
+    );
+    write(
+        "packed-refs",
+        format!("{TIP} refs/heads/plain\n{TIP} refs/heads/lane").as_bytes(),
+    );
+    assert_eq!(tip_of(&clone, "lane"), None, "the unterminated line");
+    assert_eq!(tip_of(&clone, "plain"), None, "a line before it");
+}
+
+/// **A `packed-refs` holding a line git cannot read names no branch**: git refuses the whole
+/// file over one line that is neither its header, a ref nor a peeled line (#9071, the #9109
+/// review).
+#[test]
+fn a_packed_refs_holding_a_line_git_cannot_read_names_no_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (clone, write) = a_clone(dir.path());
+    let header = "# pack-refs with: peeled fully-peeled sorted\n";
+    let peeled = "^2222222222222222222222222222222222222222\n";
+    write(
+        "packed-refs",
+        format!("{header}{TIP} refs/heads/lane\n{peeled}{TIP} refs/heads/other\n").as_bytes(),
+    );
+    assert_eq!(
+        tip_of(&clone, "lane").as_deref(),
+        Some(TIP),
+        "a header, refs and a peeled line"
+    );
+    for garbage in [
+        "garbage\n",
+        "# a comment past the header\n",
+        "1234 refs/heads/short\n",
+        "^not-hex\n",
+        "\n",
+    ] {
+        write(
+            "packed-refs",
+            format!("{header}{TIP} refs/heads/lane\n{garbage}{TIP} refs/heads/other\n").as_bytes(),
+        );
+        assert_eq!(tip_of(&clone, "lane"), None, "beside {garbage:?}");
+    }
+}
+
+/// **A commit id of the wrong length for the repository is no tip**: a SHA-1 repository's ids
+/// are 40 digits, and a SHA-256 one's 64, as its `extensions.objectFormat` says; git refuses
+/// the other length, loose or packed (#9071, the #9109 review).
+#[test]
+fn a_commit_id_of_the_wrong_length_for_the_repository_is_no_tip() {
+    let long = "3".repeat(64);
+    let dir = tempfile::tempdir().unwrap();
+    let (clone, write) = a_clone(dir.path());
+    write("config", b"[core]\n\trepositoryformatversion = 0\n");
+    write("refs/heads/loose", format!("{long}\n").as_bytes());
+    write(
+        "packed-refs",
+        format!("{long} refs/heads/packed\n").as_bytes(),
+    );
+    assert_eq!(tip_of(&clone, "loose"), None, "64 digits, loose, SHA-1");
+    assert_eq!(tip_of(&clone, "packed"), None, "64 digits, packed, SHA-1");
+
+    write(
+        "config",
+        b"[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha256\n",
+    );
+    assert_eq!(
+        tip_of(&clone, "loose").as_deref(),
+        Some(long.as_str()),
+        "SHA-256, loose"
+    );
+    assert_eq!(
+        tip_of(&clone, "packed").as_deref(),
+        Some(long.as_str()),
+        "SHA-256, packed"
+    );
+    write("refs/heads/short", format!("{TIP}\n").as_bytes());
+    assert_eq!(tip_of(&clone, "short"), None, "40 digits, SHA-256");
+}
+
 #[test]
 fn an_entry_is_written_in_the_order_python_builds_it() {
     let state = State {
