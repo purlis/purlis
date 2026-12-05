@@ -303,7 +303,12 @@ pub fn with_foreground<T>(
         let data = (may_start && removes_through_the_trash())
             .then(|| crate::appstate::data_home(plane))
             .flatten();
-        let state = crate::appstate::dir(plane);
+        // Made where it is not yet, as [`with_trash`] makes it: a project's first prune on this
+        // machine hands its folders to the child too, not only the ones after.
+        let state = data
+            .is_some()
+            .then(|| crate::appstate::made(plane).ok())
+            .flatten();
         let (Some(data), Some(state)) = (data, state) else {
             return then(&Foreground { queue: None });
         };
