@@ -708,6 +708,8 @@ fn removals_at(data: &Path, old: &Path) -> crate::reopen::CloneSeat {
         &was.join("removed-folders/alpha/2026-11.jsonl"),
         "{\"old\":1}\n",
     );
+    // The trash's own marker, which every trash place holds (macOS's indexer leaves it alone).
+    write(&was.join("trash/.metadata_never_index"), "");
     write(&was.join("folders-seen.json"), "{\"seen\":1}");
     write(&was.join("sweep-consent.json"), "{\"yes\":true}");
     write(&was.join("clock.json"), "{\"at\":1}");
@@ -726,14 +728,30 @@ fn a_move_carries_the_removals_and_a_copy_keeps_none() {
     let new = moved_to(old.path());
     std::fs::remove_dir_all(old.path()).unwrap();
     let root = new.path();
-    // The new key already holds a Removed month of the same name.
+    // The new key already holds a Removed month of the same name, and a trash of its own, made
+    // by a terminal prune run there before the app opened it: its marker and another mark's
+    // entry.
     let here = made_in(data.path(), root).unwrap();
     write(
         &here.join("removed-folders/alpha/2026-11.jsonl"),
         "{\"new\":1}\n",
     );
+    write(&here.join("trash/.metadata_never_index"), "");
+    write(
+        &here.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0ZZ/fix-two/README.md"),
+        "two\n",
+    );
     let moved = follow_arrival_in(data.path(), root, &was, Arrived::Moved);
     assert!(moved.left.is_empty(), "{:?}", moved.left);
+    assert!(
+        !in_data(data.path(), old.path()).exists(),
+        "the old app state is let go of once all of it is carried"
+    );
+    assert!(
+        here.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0ZZ/fix-two/README.md")
+            .is_file(),
+        "the new key's own entry stays"
+    );
     assert!(
         here.join("removing/01KBX7Q3M2N4P5R6S7T8V9W0XY.jsonl")
             .is_file()
