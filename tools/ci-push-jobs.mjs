@@ -19,6 +19,13 @@
 // `ci-push-jobs.test.mjs` runs this on `ci.yml`, in the tools' tests of `web`'s part 2, which
 // `web (types, lint, format, test)` reads, so a job that has not chosen fails a pull request.
 // `node tools/ci-push-jobs.mjs [workflow]` prints every job's standing.
+//
+// `node tools/ci-push-jobs.mjs queue-verdict [sha]` is the push run's `queue-verdict` job (#9069):
+// it reads, through `gh`, every `ci.yml` merge group run of `sha` (default `GITHUB_SHA`) in
+// `GITHUB_REPOSITORY`, and exits 1 with one `::error` line unless each check `queueChecks` names
+// (those the queue gates on, `QUEUE_GATES`, that the push does not run) passed in one of them. A
+// read GitHub does not answer is tried again for about three minutes. It only reads, so a person
+// can run it by hand with `GITHUB_REPOSITORY=purlis/purlis` to see why a push run on main is red.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import process from "node:process";
@@ -257,6 +264,10 @@ export function queueVerdict(runs, want) {
     });
   return red.length === 0 ? { green: true, why: "" } : { green: false, why: `not green in the merge queue: ${red.join("; ")}` };
 }
+
+/** What a pull request's run and a merge group's run know (`ci-stages.mjs`, #7335). */
+export const PULL_REQUEST = { "github.event_name": "pull_request" };
+export const MERGE_GROUP = { "github.event_name": "merge_group" };
 
 /** Whether a job can run on a push: only an `if:` known to be false says it cannot. */
 export const onPush = (job) => job.if === undefined || evaluate(job.if) !== false;

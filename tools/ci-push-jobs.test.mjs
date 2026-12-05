@@ -535,3 +535,29 @@ test("queue-verdict is green when the merge group passed every check it asks for
   assert.equal(code, 0);
   assert.ok(!lines.some((line) => line.startsWith("::error")));
 });
+
+/** Each artifact step of `job`: `{ uses: "upload" | "download", name, if }`, read from its steps' text. */
+const artifactSteps = (job) =>
+  job.text
+    .split(/\n(?= {6}- )/)
+    .map((step) => ({
+      uses: /uses: actions\/(upload|download)-artifact@/.exec(step)?.[1],
+      name: /\n {10}name: (.+)/.exec(step)?.[1]?.trim(),
+      if: /(?:^ {6}- |\n {8})if: (.+)/.exec(step)?.[1]?.trim(),
+    }))
+    .filter((step) => step.uses !== undefined);
+
+// A push runs a build to save its cache (#9069), not for the parts that took its archive, which
+// the push skips: uploading the archive there spent minutes and storage that nothing read.
+test("a push hands no artifact to a job when no job of the push takes it", () => {
+  const jobs = jobsOf(readFileSync(CI, "utf8"));
+  const pushed = jobs.filter(onPush);
+  const handedOn = new Set(jobs.flatMap(artifactSteps).filter((step) => step.uses === "download").map((step) => step.name));
+  const takenOnPush = new Set(pushed.flatMap(artifactSteps).filter((step) => step.uses === "download").map((step) => step.name));
+  for (const job of pushed) {
+    for (const step of artifactSteps(job)) {
+      if (step.uses !== "upload" || !handedOn.has(step.name) || takenOnPush.has(step.name)) continue;
+      assert.equal(evaluate(step.if ?? "true"), false, `${job.id} uploads ${step.name} on a push, where no job takes it`);
+    }
+  }
+});

@@ -383,7 +383,9 @@ jobs:
           fi
       # Three days, so a part re-run the next morning still finds it; the parts start when this ends. Already zstd, so no second compression.
       # `overwrite`: a re-run of this job replaces its own archive, and the parts that follow take it.
+      # Not on a push: it builds to save main's cache, and skips the parts that take this (#9069).
       - name: The archive, for the parts
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-tests-archive
@@ -493,7 +495,9 @@ jobs:
           fi
       # Three days, so a part re-run the next morning still finds it; the parts start when this ends. Already zstd, so no second compression.
       # `overwrite`: a re-run of this job replaces its own archive, and the parts that follow take it.
+      # Not on a push, as `rust-build`'s (#9069).
       - name: The archive, for the parts
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-tests-archive-app
@@ -922,7 +926,9 @@ jobs:
         timeout-minutes: 30
         run: cargo nextest archive --locked -p purlis-app --features e2e --profile ci --archive-file "$RUNNER_TEMP/rust-tests/purlis-tests-app-e2e.tar.zst"
       # As `rust-build-app`'s: three days, no second compression, and a re-run replaces it.
+      # Not on a push, as `rust-build`'s (#9069).
       - name: The archive, for the parts
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-tests-archive-app-e2e
