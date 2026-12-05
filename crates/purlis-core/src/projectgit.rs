@@ -121,20 +121,24 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(Str
         return locking(&segments, cwd, &project_git);
     }
     // A body line read as a command only as bash 3.2's hedge may be prose with a quote left
-    // open: the line is read without those, and each of them on its own, as the shell that
-    // runs them does. Where the rest does not lex either, it is refused unread where it may
-    // name git.
-    let unhedged = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
+    // open: the line is read without those, and those as the shell that runs them may
+    // ([`crate::heredoc::in_place_reading`]). Where the rest does not lex either, or one of
+    // those cannot be read, it is refused unread where it may name git.
+    let unread = || (UNREAD.to_owned(), unread_said());
+    let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
     let Some(segments) = shellseg::joined_argv(&unhedged) else {
-        return (shellwrap::may_name(&unhedged, "git") || unhedged.contains('$'))
-            .then(|| (UNREAD.to_owned(), unread_said()));
+        return (shellwrap::may_name(&unhedged, "git") || unhedged.contains('$')).then(unread);
     };
-    locking(&segments, cwd, &project_git).or_else(|| {
-        crate::heredoc::hedged_body_lines(cmd)
-            .iter()
-            .filter_map(|line| shellseg::joined_argv(line))
-            .find_map(|hedged| locking(&hedged, cwd, &project_git))
-    })
+    let hedged = crate::heredoc::in_place_reading(cmd);
+    locking(&segments, cwd, &project_git)
+        .or_else(|| {
+            hedged
+                .texts
+                .iter()
+                .filter_map(|text| shellseg::joined_argv(text))
+                .find_map(|segments| locking(&segments, cwd, &project_git))
+        })
+        .or_else(|| hedged.unread_where_it_may_name(cmd, "git").then(unread))
 }
 
 /// What the refusal of a line that does not lex names in place of a subcommand.
@@ -425,6 +429,11 @@ mod tests {
         let p = Project::new();
         let clone = p.clone();
         for cmd in [
+            "x=$(cat <<'EOF'\ndon't merge yet\nEOF\n)",
+            "MSG=$(cat <<EOF\nit's (now) fixed\nEOF\n)\ngit commit -m \"$MSG\"",
+            "MSG=$(cat <<'EOF'\nFix the parser's handling of (nested) quotes\nEOF\n)\ngit commit -m \"$MSG\"",
+            "MSG=$(cat <<EOF\ndon't merge yet\nEOF\n)\ngit commit -m \"$MSG\"",
+            "node <<'JS'\nconst s = `it's ${1}`;\nconsole.log(s, 'git');\nJS",
             "git commit -m \"it's done\"",
             "ls # don't",
             "git status # it's clean",
@@ -450,6 +459,53 @@ mod tests {
             "git --git-dir=~/r/.git commit -m x",
         ] {
             assert_eq!(p.asked_from_workspace(cmd, &p.workspace()), None, "{cmd}");
+        }
+    }
+
+    /// A body line read as a command only for bash 3.2, which does not lex on its own, is read from where bash 3.2 begins it.
+    #[test]
+    fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
+        let p = Project::new();
+        let cmd = crate::heredoc::hedged_shapes::unlexed_alone("git", "push");
+        assert!(p.asked_from_workspace(&cmd, &p.workspace()).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 that ends in a backslash is read with the line it continues onto.
+    #[test]
+    fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
+        let p = Project::new();
+        let cmd = crate::heredoc::hedged_shapes::continued("git", "push");
+        assert!(p.asked_from_workspace(&cmd, &p.workspace()).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 is read from inside the double quote around the substitution, which bash 3.2 still holds there.
+    #[test]
+    fn a_body_line_is_read_from_inside_the_quote_bash_3_2_still_holds() {
+        let p = Project::new();
+        let cmd = crate::heredoc::hedged_shapes::inside_the_quote("git", "push");
+        assert!(p.asked_from_workspace(&cmd, &p.workspace()).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 whose program is a variable is not let through.
+    #[test]
+    fn a_body_line_whose_program_is_a_variable_is_not_let_through() {
+        let p = Project::new();
+        let cmd = crate::heredoc::hedged_shapes::through_a_variable("git", "push");
+        assert!(p.asked_from_workspace(&cmd, &p.workspace()).is_some(), "{cmd:?}");
+    }
+
+    /// Everyday commit and pull request bodies that name git inside quotes and parentheses, with
+    /// apostrophes, whichever way their heredoc is quoted, are read as before.
+    #[test]
+    fn everyday_bodies_naming_git_in_quotes_and_parentheses_are_read_as_before() {
+        let p = Project::new();
+        for cmd in [
+            "git commit -m \"$(cat <<'EOF'\nGuard: read \"git add\" lines (#12)\n\n- It's \"done\" (it's fine)\n- Fix git's parser\nEOF\n)\"",
+            "git commit -m \"$(cat <<EOF\nGuard: read \"git add\" lines (see 12)\n\n- It's \"done\" (it's fine)\nEOF\n)\"",
+            "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
+            "gh pr create --title t --body \"$(cat <<EOF\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
+        ] {
+            assert_eq!(p.asked_from_workspace(cmd, &p.clone()), None, "{cmd}");
         }
     }
 }

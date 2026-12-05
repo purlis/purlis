@@ -2875,7 +2875,59 @@ fn a_line_that_does_not_lex_is_refused_where_it_may_name_git() {
         "git commit -m \"$(cat <<'EOF'\n1) build \"\nfix git's reader\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF'\nFix git's parser (closes #1)\nEOF\n)\"",
         "git log --format='%h %s' # it's fine",
+        "x=$(cat <<'EOF'\ndon't merge yet\nEOF\n)",
+        "MSG=$(cat <<EOF\nit's (now) fixed\nEOF\n)\ngit commit -m \"$MSG\"",
+        "MSG=$(cat <<'EOF'\nFix the parser's handling of (nested) quotes\nEOF\n)\ngit commit -m \"$MSG\"",
+        "MSG=$(cat <<EOF\ndon't merge yet\nEOF\n)\ngit commit -m \"$MSG\"",
+        "node <<'JS'\nconst s = `it's ${1}`;\nconsole.log(s, 'git');\nJS",
         "python3 - <<'EOF'\n# don't\nprint('git')\nEOF",
+    ] {
+        assert_eq!(branch(&f, cmd), None, "{cmd:?}");
+    }
+}
+
+/// A body line read as a command only for bash 3.2, which does not lex on its own, is read from where bash 3.2 begins it.
+#[test]
+fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
+    let f = fixture();
+    let cmd = crate::heredoc::hedged_shapes::unlexed_alone("git", "checkout feature");
+    assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
+}
+
+/// A body line read as a command only for bash 3.2 that ends in a backslash is read with the line it continues onto.
+#[test]
+fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
+    let f = fixture();
+    let cmd = crate::heredoc::hedged_shapes::continued("git", "checkout feature");
+    assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
+}
+
+/// A body line read as a command only for bash 3.2 is read from inside the double quote around the substitution, which bash 3.2 still holds there.
+#[test]
+fn a_body_line_is_read_from_inside_the_quote_bash_3_2_still_holds() {
+    let f = fixture();
+    let cmd = crate::heredoc::hedged_shapes::inside_the_quote("git", "checkout feature");
+    assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
+}
+
+/// A body line read as a command only for bash 3.2 whose program is a variable is not let through.
+#[test]
+fn a_body_line_whose_program_is_a_variable_is_not_let_through() {
+    let f = fixture();
+    let cmd = crate::heredoc::hedged_shapes::through_a_variable("git", "checkout feature");
+    assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
+}
+
+/// Everyday commit and pull request bodies that name git inside quotes and parentheses, with
+/// apostrophes, whichever way their heredoc is quoted, are read as before.
+#[test]
+fn everyday_bodies_naming_git_in_quotes_and_parentheses_are_read_as_before() {
+    let f = fixture();
+    for cmd in [
+        "git commit -m \"$(cat <<'EOF'\nGuard: read \"git add\" lines (#12)\n\n- It's \"done\" (it's fine)\n- Fix git's parser\nEOF\n)\"",
+        "git commit -m \"$(cat <<EOF\nGuard: read \"git add\" lines (see 12)\n\n- It's \"done\" (it's fine)\nEOF\n)\"",
+        "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
+        "gh pr create --title t --body \"$(cat <<EOF\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
     ] {
         assert_eq!(branch(&f, cmd), None, "{cmd:?}");
     }

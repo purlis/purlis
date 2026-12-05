@@ -2338,6 +2338,12 @@ pub struct LayoutLine {
     /// reason (a shift, a delimiter the shells read differently, a substitution closed on its
     /// line) nor on one after a body that was: those lines are commands in some shell outright.
     pub hedge: bool,
+    /// A program that runs shell text is known to be handed this body as its script (`bash
+    /// <<'EOF'`, a reader whose output a shell reads), or the pipeline its substitution's close
+    /// goes on into runs it. Not set on a body only a program of another language runs, nor on
+    /// one a substitution captures where nothing says a shell reads it (`x=$(cat <<EOF … )`),
+    /// which may be `fed` all the same.
+    pub shell: bool,
 }
 
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
@@ -2726,6 +2732,13 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
                         && !run_after(k)
                         && !executed.get(&k).copied().unwrap_or(false)
                 }),
+                // Where the plan is unknown, no program is known to be a shell: such a body is
+                // read where it stands, as a line may run it in place.
+                shell: idx.is_some_and(|k| {
+                    run_after(k)
+                        || (executed.get(&k).copied().unwrap_or(false)
+                            && by_a_shell.get(&k) == Some(&true))
+                }),
             });
         }
     }
@@ -2760,13 +2773,40 @@ pub fn strip_reader_heredocs(cmd: &str) -> String {
 /// For a guard that reads a line by its segments ([`shellseg::joined_argv`]), whose lexer knows
 /// no heredoc and would read every line of a body as a command.
 pub fn commands_a_shell_runs(cmd: &str) -> String {
-    shell_runs(cmd, true, true)
+    shell_runs(cmd, true, LeaveOut::Nothing)
 }
 
 /// [`commands_a_shell_runs`] without the body lines read as commands only as a hedge
-/// ([`hedged_body_lines`]), which the floor reads on their own.
+/// ([`hedged_body_lines`]).
 pub fn commands_a_shell_runs_without_the_hedge(cmd: &str) -> String {
-    shell_runs(cmd, true, false)
+    shell_runs(cmd, true, LeaveOut::Hedge)
+}
+
+/// [`commands_a_shell_runs`] without the body lines a shell may run in place
+/// ([`in_place_reading`]), which a guard reads on their own; the substitutions of such a line
+/// whose body the shell expands stand in its place.
+pub fn commands_a_shell_runs_without_lines_in_place(cmd: &str) -> String {
+    shell_runs(cmd, true, LeaveOut::InPlace)
+}
+
+/// Which body lines [`shell_runs`] leaves out, but for the last of a run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeaveOut {
+    Nothing,
+    /// Those read as commands only as bash 3.2's hedge ([`LayoutLine::hedge`]).
+    Hedge,
+    /// Those a shell may run in place ([`runs_in_place`]), and those only a program of another
+    /// language runs ([`LayoutLine::foreign`]), which no shell does.
+    InPlace,
+}
+
+/// Whether a body line is one a shell may run in place, as a line of the command it stands
+/// in, and no shell is handed as its script: one the shells read differently
+/// ([`LayoutLine::executed`] but not [`LayoutLine::shell`]), the hedge among them, or one a
+/// substitution captures where nothing says a shell reads it. Not one only a program of another
+/// language runs ([`LayoutLine::foreign`]).
+fn runs_in_place(line: &LayoutLine) -> bool {
+    line.body && line.executed && !line.shell && !line.foreign
 }
 
 /// [`commands_a_shell_runs`] without the substitutions of a body nothing runs, and without a
@@ -2774,35 +2814,60 @@ pub fn commands_a_shell_runs_without_the_hedge(cmd: &str) -> String {
 /// <<'EOF'`): the lines a shell runs as commands of their own, where a word's place on the line
 /// still says what it is (#7131). A substitution in a body is read by its own body's text.
 pub fn lines_a_shell_runs(cmd: &str) -> String {
-    shell_runs(cmd, false, true)
+    shell_runs(cmd, false, LeaveOut::Nothing)
 }
 
 /// [`lines_a_shell_runs`] without the body lines that are read as commands only as a hedge
 /// (`Enclosed`: bash 3.2 may end a substitution at a `)` in the body): the lines a shell runs
 /// on every reading of the text.
 pub fn lines_a_shell_runs_without_the_hedge(cmd: &str) -> String {
-    shell_runs(cmd, false, false)
+    shell_runs(cmd, false, LeaveOut::Hedge)
 }
 
-/// Each run of body lines a heredoc whose delimiter is quoted feeds a shell, and not only an
-/// interpreter of another language ([`LayoutLine::fed`], [`LayoutLine::expands`],
-/// [`LayoutLine::foreign`]), as one text: the scripts the shells on the line are handed, each as
-/// it is written.
+/// Each run of body lines a heredoc whose delimiter is quoted hands a shell as its script
+/// ([`LayoutLine::shell`], [`LayoutLine::expands`]), as one text: the scripts the shells on the
+/// line are handed, each as it is written.
 pub fn scripts_fed_to_a_shell(cmd: &str) -> Vec<String> {
+    shell_scripts(cmd)
+        .into_iter()
+        .filter(|(_, expands)| !expands)
+        .map(|(text, _)| text)
+        .collect()
+}
+
+/// Each run of body lines a heredoc hands a shell as its script ([`LayoutLine::shell`]), as one
+/// text, its line continuations taken out; a body the shell that opens it expands is given as
+/// written and as expanded ([`as_a_heredoc_expands`]), which is what the shell it feeds receives.
+/// For a guard that reads those scripts as lines of their own.
+pub fn scripts_a_shell_reads(cmd: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (text, expands) in shell_scripts(cmd) {
+        let as_expanded = (expands && text.contains('\\')).then(|| as_a_heredoc_expands(&text));
+        out.push(text.replace("\\\n", ""));
+        out.extend(as_expanded.filter(|it| out.last() != Some(it)));
+    }
+    out
+}
+
+/// Each run of body lines [`LayoutLine::shell`] marks, as written, with whether the shell that
+/// opens it expands it.
+fn shell_scripts(cmd: &str) -> Vec<(String, bool)> {
     if !cmd.contains("<<") {
         return Vec::new();
     }
     let mut out = Vec::new();
     let mut run: Vec<String> = Vec::new();
+    let mut expands = false;
     for line in heredoc_layout(cmd) {
-        if line.body && line.fed && !line.expands && !line.foreign {
+        if line.body && line.shell {
+            expands |= line.expands;
             run.push(line.text);
         } else if !run.is_empty() {
-            out.push(std::mem::take(&mut run).join("\n"));
+            out.push((std::mem::take(&mut run).join("\n"), std::mem::take(&mut expands)));
         }
     }
     if !run.is_empty() {
-        out.push(run.join("\n"));
+        out.push((run.join("\n"), expands));
     }
     out
 }
@@ -2821,7 +2886,170 @@ pub fn hedged_body_lines(cmd: &str) -> Vec<String> {
         .collect()
 }
 
-fn shell_runs(cmd: &str, with_body_substitutions: bool, with_hedged: bool) -> String {
+/// The body lines a shell may run in place ([`runs_in_place`]), as a guard that reads a line by
+/// its segments reads them ([`in_place_reading`]).
+#[derive(Debug, Default)]
+pub struct InPlaceReading {
+    /// Each line as written, with a line that ends in a backslash joined to the next.
+    pub lines: Vec<String>,
+    /// The texts to read as commands, each of which lexes on its own: each line, with a line
+    /// that ends in a backslash joined to the next, read from each place it may begin.
+    pub texts: Vec<String>,
+    /// The lines that do not lex from some place they may begin, even with the quote they leave
+    /// open closed where they end: nothing on them was read.
+    pub unlexed: Vec<String>,
+    /// Whether a text runs a program the shell fills in (`$P`, a backtick): nothing says what
+    /// it runs.
+    pub program_filled_in: bool,
+}
+
+impl InPlaceReading {
+    /// Whether a guard for the program `name` (lower-case) must refuse `cmd` unread for these
+    /// lines: one that did not lex may name `name` or holds a `$`, or a program the shell fills
+    /// in may be `name`, on a line `cmd` that may name it.
+    pub fn unread_where_it_may_name(&self, cmd: &str, name: &str) -> bool {
+        self.unlexed
+            .iter()
+            .any(|line| crate::shellwrap::may_name(line, name) || line.contains('$'))
+            || (self.program_filled_in && crate::shellwrap::may_name(cmd, name))
+    }
+}
+
+/// Where a line a shell reads may begin: outside any quote, or inside a `"…"` or a `'…'` an
+/// earlier line opened.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineStart {
+    Unquoted,
+    DoubleQuoted,
+    SingleQuoted,
+}
+
+/// The quote `text`, read from outside any quote, leaves open where it ends, if any, as the
+/// character that closes it. A `#` that begins a word begins a comment, and a backslash
+/// outside single quotes takes the character after it.
+fn quote_left_open(text: &str) -> Option<char> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut open: Option<char> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match open {
+            Some('\'') => {
+                if c == '\'' {
+                    open = None;
+                }
+            }
+            Some(_) => match c {
+                '\\' => i += 1,
+                '"' => open = None,
+                _ => {}
+            },
+            None => match c {
+                '\\' => i += 1,
+                '\'' | '"' => open = Some(c),
+                '#' if i == 0 || BEFORE_COMMENT.contains(chars[i - 1]) => {
+                    // A comment, to the end of its line.
+                    while i < chars.len() && chars[i] != '\n' {
+                        i += 1;
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    open
+}
+
+/// **How a guard reads the body lines a shell may run in place** ([`runs_in_place`]): those
+/// read as commands only as bash 3.2's hedge ([`hedged_body_lines`]), and the others the shells
+/// read differently. The one reading every guard that reads a line by its segments takes of
+/// them, where the line does not lex with them in it, and the floor of the hedge always.
+///
+/// - A line that ends in a backslash is one with the next, as the shell splices them.
+/// - Each line is read from each place it may begin: bash 3.2 ends the `"$( … )"` at a `)` of
+///   the body, so what follows is inside the double quotes around it until a `"` ends them, and
+///   a quote one line leaves open is open where the next begins. Which of those holds where is
+///   not read off the body: each line is read as written, from inside a `"…"`, and from inside
+///   a `'…'`.
+/// - A reading that leaves a quote open where the line ends is read with that quote closed
+///   there: what the line runs before the quote is read, and the quote runs on into the lines
+///   after it, which are read from inside it.
+/// - A reading that does not lex even so is not read ([`InPlaceReading::unlexed`]), and a program
+///   the shell fills in is named ([`InPlaceReading::program_filled_in`]): a guard refuses either
+///   unread where it may name its program ([`InPlaceReading::unread_where_it_may_name`]).
+///
+/// A line read twice reads the same, and a blank one holds no command: each distinct text is
+/// read once, however long the body that repeats it.
+pub fn in_place_reading(cmd: &str) -> InPlaceReading {
+    let in_place: Vec<String> = if cmd.contains("<<") {
+        heredoc_layout(cmd)
+            .into_iter()
+            .filter(runs_in_place)
+            .map(|line| line.text)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let mut continued = false;
+    for line in in_place {
+        let ends_continued = ends_in_line_continuation(&line);
+        match lines.last_mut().filter(|_| continued) {
+            Some(last) => {
+                last.push('\n');
+                last.push_str(&line);
+            }
+            None => lines.push(line),
+        }
+        continued = ends_continued;
+    }
+    let mut reading = InPlaceReading::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut distinct: HashSet<&str> = HashSet::new();
+    for line in lines
+        .iter()
+        .filter(|line| !line.trim().is_empty() && distinct.insert(line.as_str()))
+    {
+        for start in [
+            LineStart::Unquoted,
+            LineStart::DoubleQuoted,
+            LineStart::SingleQuoted,
+        ] {
+            let mut text = match start {
+                LineStart::Unquoted => line.clone(),
+                LineStart::DoubleQuoted => format!("\"{line}"),
+                LineStart::SingleQuoted => format!("'{line}"),
+            };
+            if let Some(close) = quote_left_open(&text) {
+                text.push(close);
+            } else if ends_in_line_continuation(&text) {
+                // The last line of the body continues onto none of it.
+                text.pop();
+            }
+            if !seen.insert(text.clone()) {
+                continue;
+            }
+            match shellseg::joined_argv(&text) {
+                Some(segments) => {
+                    reading.program_filled_in |= segments.iter().any(|segment| {
+                        crate::shellwrap::split_env(&segment.argv)
+                            .0
+                            .contains(['$', '`'])
+                    });
+                    if !segments.is_empty() {
+                        reading.texts.push(text);
+                    }
+                }
+                None => reading.unlexed.push(text),
+            }
+        }
+    }
+    reading.lines = lines;
+    reading
+}
+
+fn shell_runs(cmd: &str, with_body_substitutions: bool, leave_out: LeaveOut) -> String {
     if !cmd.contains("<<") {
         return cmd.to_owned();
     }
@@ -2837,13 +3065,17 @@ fn shell_runs(cmd: &str, with_body_substitutions: bool, with_hedged: bool) -> St
     // The character offset the line starts at: the layout keeps every line, in order.
     let mut at = 0usize;
     let layout = heredoc_layout(cmd);
-    // A line read as commands only as a hedge; the last of a run is its terminator, which stays
-    // so the text around the heredoc is read as it stands.
-    let hedged = |l: &LayoutLine| l.hedge;
+    // A line left out; the last of a run is its terminator, which stays so the text around the
+    // heredoc is read as it stands.
+    let left_out = |l: &LayoutLine| match leave_out {
+        LeaveOut::Nothing => false,
+        LeaveOut::Hedge => l.hedge,
+        LeaveOut::InPlace => runs_in_place(l) || (l.body && l.foreign),
+    };
     let leaves_out: Vec<bool> = layout
         .iter()
         .enumerate()
-        .map(|(k, l)| !with_hedged && hedged(l) && layout.get(k + 1).is_some_and(hedged))
+        .map(|(k, l)| left_out(l) && layout.get(k + 1).is_some_and(left_out))
         .collect();
     for (k, line) in layout.into_iter().enumerate() {
         let len = line.text.chars().count();
@@ -3061,6 +3293,37 @@ fn as_a_heredoc_expands(body: &str) -> String {
     out
 }
 
+/// Lines in which a body line of a `"$(cat <<'E' … )"` is read as a command only as bash 3.2's
+/// hedge, each running `program` with `words` where GNU bash 3.2.57 runs it (each measured
+/// against /bin/bash 3.2.57 with a stand-in for the program). For the guards' tests.
+#[cfg(test)]
+pub(crate) mod hedged_shapes {
+    fn around(body: &str) -> String {
+        format!("echo \"$(cat <<'E'\nx)\n{body}\nE\n)\"")
+    }
+
+    /// The line does not lex on its own.
+    pub(crate) fn unlexed_alone(program: &str, words: &str) -> String {
+        around(&format!("stray \" ; {program} {words} ;"))
+    }
+
+    /// The program and its words are on two lines, joined by a backslash.
+    pub(crate) fn continued(program: &str, words: &str) -> String {
+        around(&format!("\"\n{program} \\\n{words}"))
+    }
+
+    /// The line lexes on its own, as one quoted word, but bash 3.2 reads it from inside the
+    /// quotes around the substitution.
+    pub(crate) fn inside_the_quote(program: &str, words: &str) -> String {
+        around(&format!("\" ; {program} {words} # \""))
+    }
+
+    /// The program is named through a variable the line sets.
+    pub(crate) fn through_a_variable(program: &str, words: &str) -> String {
+        format!("P={program}\n{}", around(&format!("\"\n$P {words}")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3264,3 +3527,4 @@ mod tests {
         }
     }
 }
+
