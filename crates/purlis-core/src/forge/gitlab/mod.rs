@@ -1271,10 +1271,9 @@ impl Requests for GitLab {
     }
 
     /// The merge request's `state`, `sha` and `target_branch`, then, for an open one at
-    /// `head_sha` into `base`, its car on
-    /// the merge train (`doc/api/merge_trains.md`, "Get the status of a merge request on a merge
-    /// train", since 15.11). A 404 there is no car: a request on no train, or a GitLab without
-    /// trains. A car GitLab says merged (`merged`, `skip_merged`) is merged.
+    /// `head_sha` into `base`, its car on the merge train (`doc/api/merge_trains.md`, "Get the
+    /// status of a merge request on a merge train", since 15.11). A 404 there is no car: a
+    /// request on no train, or a GitLab without trains. A car GitLab says merged (`merged`, `skip_merged`) is merged.
     fn landing_at(
         &self,
         caller: &Caller,
