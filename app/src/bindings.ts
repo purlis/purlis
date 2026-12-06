@@ -456,6 +456,7 @@ export const commands = {
 	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
 	 */
 	reposViewClosed: (plane: PlaneId) => __TAURI_INVOKE<void>("repos_view_closed", { plane }),
+	folderReveal: (plane: PlaneId, ws: string, mark: string) => typedError<null, string>(__TAURI_INVOKE("folder_reveal", { plane, ws, mark })),
 	/**  The project's harness declarations, read-only, for Settings (#1389). */
 	projectHarnessDeclarations: (plane: PlaneId) => typedError<ProjectHarnesses, string>(__TAURI_INVOKE("project_harness_declarations", { plane })),
 	/**  **Open file** on a harness declaration in Settings (#1389): the file in your editor. */

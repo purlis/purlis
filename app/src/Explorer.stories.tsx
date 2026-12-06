@@ -25,6 +25,8 @@ import type { FileScope, FolderEntry, Panels as PanelsModel, PlaneId } from "./b
 import type { WorkspaceState } from "./workspaceState";
 import { Panel, PanelTitle } from "./ui/panel/Panel";
 import { HeadActions } from "./viewHead";
+import { aModel, aWorkspace } from "./ReposView.fixtures";
+import type { SetAsideNotice } from "./bindings";
 
 const PLANE = "/plane" as unknown as PlaneId;
 
@@ -79,10 +81,13 @@ const kept = (folder: string, listed: FolderEntry[]): FolderEntry[] =>
 
 /** The core, as the view asks it: folders, what `purlis` changed, and files found by name. The
  *  workspace is LIVE when `live` says (#5377). */
-function core(live = false) {
+function core(live = false, setAside: readonly SetAsideNotice[] = []) {
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
+      // The Repos model the set-aside lines follow (A4.3): only the notices are in it.
+      if (cmd === "repos_model")
+        return { ...aModel([aWorkspace([])]), set_aside_notices: [...setAside] };
       if (cmd === "workspace_tree") {
         const folder = String(a.folder ?? "");
         const listed = OWN[folder] ?? [];
@@ -179,6 +184,27 @@ function stateOf(repos: string[], absent: string[] = []): WorkspaceState {
 }
 
 const NO_OFFERS = new Map<string, Offer>();
+
+const STATE_AT = "/Users/dev/Library/Application Support/purlis/state/7f3a";
+
+/** A folder purlis set aside, as the model lists it for `smart-ide`. */
+const setAsideNotice = (mark: string, sentence: string, piece: string): SetAsideNotice => {
+  const path = `${STATE_AT}/trash/${mark}/${piece}`;
+  return { mark, ws: "smart-ide", sentence: `${sentence} It is at \`${path}\`.`, path };
+};
+
+const SET_ASIDE = [
+  setAsideNotice(
+    "01KBQ0Z8M2Y3V4W5X6Y7Z8A9B0",
+    "purlis moved this folder aside and could not finish: something has files open in it.",
+    "fix-login",
+  ),
+  setAsideNotice(
+    "01KBQ0Z8M2Y3V4W5X6Y7Z8A9B1",
+    "purlis kept this folder aside: files changed while it was being removed.",
+    "spike",
+  ),
+];
 
 /** The catalogue's two rows for a failed clone the workspace does not name. */
 function offersFor(repo: string): ReadonlyMap<string, Offer> {
@@ -438,6 +464,37 @@ export const ARepoNotClonedHere: Story = {
     const cloned = name("purlis", canvasElement);
     if (notCloned === undefined || cloned === undefined) throw new Error("no repo name drawn");
     await expect(getComputedStyle(notCloned).color).not.toBe(getComputedStyle(cloned).color);
+    await settled();
+  },
+};
+
+/**
+ * **Two folders purlis set aside, on the Explorer's notice line** (A4.3, #8160; R-641): a line
+ * each, its sentence with its path and the next step, with **Reveal in {Finder}** and
+ * **Dismiss**, in the Repos view beside where a refused read is said. Walked with the keyboard:
+ * Tab goes to each press in turn, and Dismiss with Enter takes its line away.
+ */
+export const ExplorerSetAside: Story = {
+  args: { repos: ["purlis"], part: "repos" },
+  beforeEach: () => {
+    core(false, SET_ASIDE);
+    return () => clearMocks();
+  },
+  play: async ({ canvas, userEvent }) => {
+    const lines = await canvas.findAllByTestId("set-aside-line");
+    await expect(lines).toHaveLength(2);
+    await expect(lines[0]).toHaveTextContent(
+      "Take what you need from it, then delete it. purlis then finishes the removal by itself.",
+    );
+    (document.activeElement as HTMLElement | null)?.blur();
+    for (const name of [/^Reveal in /, /Dismiss/, /^Reveal in /, /Dismiss/]) {
+      await userEvent.tab();
+      await expect(document.activeElement).toHaveAccessibleName(name);
+      expectFocusInSight();
+    }
+    // Dismiss, from the keyboard, takes the line it is on away.
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getAllByTestId("set-aside-line")).toHaveLength(1));
     await settled();
   },
 };
