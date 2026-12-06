@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796532784934,
+  "lastUpdate": 1796534588035,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70812,6 +70812,48 @@ window.BENCHMARK_DATA = {
             "value": 101.37242,
             "unit": "ms",
             "extra": "median of 5 runs: 100.676, 100.729, 101.372, 101.488, 101.492 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "43ff7d8818a7f10a71b7bcac2f8f938c247ebaef",
+          "message": "Repos view A4.3: set-aside notices on the Explorer's line, folder_reveal by held walk (#8160) (#9131)\n\n* Repos view A4.3 (#8160): folder_reveal opens a set-aside place by its held walk (R-124, #9115)\n\nThe core entry StateRecords::reveal_set_aside takes a ULID mark of the\nworkspace standing set aside, opens its place with Place::open_held and\nhands the file manager the path that walk reached; a link part-way down,\na climbing or absolute place, another workspace's mark or one not set\naside is refused. view_mark's SetAsideNote names only a place plainly\nbelow its root. The app's folder_reveal is a person-only command served\non no link. Adds #9115's place_below test for trash::left.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n* Repos view A4.3 (#8160): the Explorer draws set-aside notices on its notice line (R-641)\n\nUntil X1 mounts Repos, each standing set-aside mark of the workspace is a\nNotice beside the read refusal's: its sentence with its path, the next\nstep word for word, Reveal in {Finder} (folder_reveal by mark) and\nDismiss, which hides it until the project is next opened. Nothing is\ndrawn while view_is_mounted. One follow of the Repos model per project\nin the window, shared by its Explorers. Window test, and a story at 200%\ntext.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n* Repos view A4.3 (#8160): the set-aside follow takes an answer that is no model as nothing set aside\n\nA stand-in core answers repos_model with null or []; the follow read its\nlist and threw in every window test and story that mounts an Explorer.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n* A4.3 review fixes: Reveal hands the opener the held folder's canonical path, stories, tests, changelog (#8160)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n* A4.3: story baselines for the set-aside lines, pulled from run 47603141390 (#8160)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T04:39:04Z",
+          "tree_id": "e862fcc5e41885e1a46f2500d24f11c8663819f6",
+          "url": "https://github.com/purlis/purlis/commit/43ff7d8818a7f10a71b7bcac2f8f938c247ebaef"
+        },
+        "date": 1796534580624,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.33881150000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.323, 0.333, 0.339, 0.341, 0.343 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.505458500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.124, 16.256, 16.505, 16.725, 16.809 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.63657599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.585, 101.609, 101.637, 101.870, 102.129 ms"
           }
         ]
       }
