@@ -580,6 +580,24 @@ fn commits_lists_newest_first_from_the_default_branch_a_named_one_and_by_path() 
 }
 
 #[test]
+fn git_ref_heads_reads_a_branch_with_slashes_and_not_a_tag_or_a_sha() {
+    let fx = Fx::new();
+    let head = fx.branch("live/42/j4", "a.txt", "one\n");
+    crate::git_ok(fx.forge.bare(), &["update-ref", "refs/tags/v1", &head]);
+
+    let found = fx.get("git/ref/heads/live/42/j4");
+    assert_eq!(found.status, 200, "{}", found.body);
+    assert_eq!(found.body["ref"], "refs/heads/live/42/j4");
+    assert_eq!(found.body["object"]["sha"], head);
+    assert_eq!(found.body["object"]["type"], "commit");
+    for not_a_branch in ["git/ref/heads/v1", &format!("git/ref/heads/{head}")] {
+        let missing = fx.get(not_a_branch);
+        assert_eq!(missing.status, 404, "{not_a_branch}");
+    }
+    fx.no_unknown();
+}
+
+#[test]
 fn commits_sha_reads_one_commit_with_its_stats_and_files() {
     let fx = Fx::new();
     let root = fx.forge.tip("main").unwrap();

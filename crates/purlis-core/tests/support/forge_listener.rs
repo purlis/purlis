@@ -358,6 +358,24 @@ impl World {
         )
     }
 
+    /// `repos` in place of [`Self::new`]'s, the proxy asking `credentials` for the person's
+    /// credential: the scenario runner's real side holds the fixture's token in memory this way.
+    #[allow(dead_code)]
+    pub fn with_repos_and_credentials(
+        repos: Vec<AllowedRepo>,
+        credentials: Box<dyn CredentialSource>,
+    ) -> Self {
+        Self::build_with(
+            ForgeProxy::new(credentials, Box::new(NoObjects)),
+            repos,
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
     fn build(
         repos: Vec<AllowedRepo>,
         pin: Arc<dyn purlis_core::forge::pin::Pin>,

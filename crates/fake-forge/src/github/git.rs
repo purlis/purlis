@@ -79,6 +79,17 @@ pub(crate) fn resolve(bare: &Path, name: &str, kind: &str) -> Option<String> {
     })
 }
 
+/// The tip of the branch `name` (`refs/heads/{name}`), `None` for a name that is no branch: a tag
+/// or an object id is not one, which `git/ref/heads/{name}` tells apart and [`resolve`] does not.
+pub(crate) fn branch_tip(bare: &Path, name: &str) -> Option<String> {
+    if !plain(name) {
+        return None;
+    }
+    let peeled = format!("refs/heads/{name}^{{commit}}");
+    let (code, out) = run(bare, &["rev-parse", "--verify", "--quiet", &peeled]);
+    (code == Some(0)).then(|| out.trim().to_owned())
+}
+
 /// How many commits `range` (`a..b`) holds.
 pub(crate) fn count(bare: &Path, range: &str) -> u64 {
     run(bare, &["rev-list", "--count", range])

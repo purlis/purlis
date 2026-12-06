@@ -23,6 +23,9 @@ base64 = "0.23"
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true
+# A scenario is a TOML file (`scenario`). The version purlis-core takes, so it adds no crate to
+# the tree.
+toml = "1.1"
 # GitHub's GraphQL (`github::graphql`): a document is parsed and executed by selection against
 # the public schema purlis-core vendors, never matched as text. The version purlis-core takes,
 # so it adds no crate to the tree.
