@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796531481778,
+  "lastUpdate": 1796534149864,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -13144,6 +13144,126 @@ window.BENCHMARK_DATA = {
             "value": 134.5,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 128, 130, 143, 135, 134, 126, 143, 139, 144 ms; worst 144 ms; commit 0ee9592da9e975a733c655b249903d6893ab8684, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c65729f80133043b472e5ba50d5662fada2cd23c",
+          "message": "Runners: a Probe proves a pool runner's forge calls by its exit code (#8288, PR 1) (#9111)\n\n* Protocol 1.108: a Probe start names its clone, judged by named exit codes (#8288)\n\nProgramKind::Probe and StartProgram::probe_clone, the exit codes the\nrunner and the desktop share (probe::GH_FAILED, probe::PUSH_FAILED), and\nPROBES_FORGE, the version a desktop sends a Probe to. Part of #8734.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* A runner composes a Probe only in a sandbox wired to the desktop's route (#8288)\n\nhoststart::compose takes Harness and Probe. A Probe runs a fixed script by\n/bin/sh in the sandbox of the profile its start names, wired to doors of\nits own held with its confinement; its clone reaches the script through\nPURLIS_PROBE_CLONE. It is refused, with nothing started, with no sandbox,\nin Claude Code's own sandbox, with no forge route, on a host that opens no\nforge streams, where its doors do not open, with no clone or one outside\nits workspace, and by a launch of its own words. A start of another kind\nthat names a clone is refused. Part of #8734.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* No route outlives a Probe: its doors end with its program (#8288)\n\nA runner's host ends a Probe's confinement as its program ends, before\nanyone is told it ended, so the doors to the desktop held with it go and\nnothing keeps an opener of its forge streams. A chat's stays until it is\nclosed, as before. Part of #8734.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* ADR 0128 amendment: a probe proves forge calls on a pool (#8288)\n\nRecords the steward's design: a Probe judged by its exit code alone, run\nonly in a sandbox wired to the desktop's route, whose route ends with it,\nin session protocol 1.108. Part of #8734.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* Switch the Probe's guards off, to see each new test fail in CI (#8288)\n\nEvery refusal of a Probe falls back to what a chat would do, its clone is\nnot handed to its script, the host ends every program's confinement at\nits exit but a Probe's, and the protocol writes the kind and clone as a\nhost before 1.108 would not read them. Reverted by the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* Switch the Probe's guards back on (#8288)\n\nReverts the commit before it, whose tests are to fail in CI once the\npull request is ready.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* Review fixes: a Probe is issued no hook token, and says its own refusals (#8288)\n\nThe host issues no hook token to a Probe, whose output nothing reads. A\nProbe with no sandbox on a runner that mints is refused in its own words,\nnot a chat's. A refusal whose doors did not open gives its reason after a\ncolon and ends on what to do. The refusals speak of the desktop in one\nvoice, a start is checked for a clone once, and the tests share one\nshell launch.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* Switch the Probe's guards off again, review's included, to see each new test fail in CI (#8288)\n\nAs the earlier switched-off commit, which a draft's run never tested, and\nthe host issues a Probe a hook token as it does a chat. Reverted by the\nnext commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* Switch the Probe's guards back on (#8288)\n\nRun 47571731174 showed each new test red with them off.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* Probe review fixes, guards switched off to see each new test fail in CI (#8288)\n\nThe new tests cover:\n- a Probe's end that calls back into the host;\n- a Probe's doors gone before its end is told;\n- a clone that resolves outside the workspace or is not there;\n- a route that does not record exactly one repository;\n- a push that goes to the route's own repository and ignores the clone's hooks and remote settings;\n- a start of any kind but a Probe naming a clone.\n\nThe next commit switches the guards back on.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* Probe test: an end told before its doors went is seen, guards still off (#8288)\n\nThe held doors now take a while to drop, and the program ends on a thread of its own, so the window can see the order its end is told in.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n* Switch the Probe review fixes' guards on, and say them in the ADR (#8288)\n\nRuns 47588038642 and 47592050684 showed each new test red with the guards off.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93YW0NGYZ0PSHTRA8Z97DPA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T04:06:55Z",
+          "tree_id": "3d3f17d436ad76d5b0af14a4220d6f7c341cf295",
+          "url": "https://github.com/purlis/purlis/commit/c65729f80133043b472e5ba50d5662fada2cd23c"
+        },
+        "date": 1796534139020,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 42, 39, 40, 40, 39, 41, 42, 39, 42 ms; worst 59 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 44, 42, 42, 43, 44, 43, 41, 44 ms; worst 55 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 73, 50, 51, 51, 65, 52, 47, 52, 68, 50 ms; worst 73 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 54, 50, 50, 50, 59, 50, 51, 50, 55 ms; worst 59 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 37, 54, 41, 44, 40, 45, 44, 52, 46 ms; worst 54 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 310, 309, 309, 304, 330, 327, 306, 317, 306, 342 ms; worst 342 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 53, 41, 45, 41, 41, 41, 38, 44, 47 ms; worst 53 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 145, 124, 124, 137, 121, 125, 142, 125, 139 ms; worst 145 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 41, 40, 38, 38, 39, 41, 40, 40 ms; worst 47 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 40, 38, 40, 39, 39, 38, 37, 39 ms; worst 41 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 39, 43, 40, 45, 43, 43, 41, 43 ms; worst 45 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 33, 44, 41, 44, 45, 44, 43, 45, 41 ms; worst 45 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 37, 49, 44, 43, 38, 43, 39, 42, 37 ms; worst 49 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264,
+            "unit": "ms",
+            "extra": "median of 10 switches: 264, 270, 261, 257, 281, 256, 264, 269, 265, 257 ms; worst 281 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 51, 41, 39, 45, 52, 39, 47, 45, 42 ms; worst 52 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 135,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 122, 143, 135, 142, 135, 149, 162, 130, 132 ms; worst 162 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
