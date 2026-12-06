@@ -24,6 +24,8 @@ use std::time::Duration;
 mod github;
 mod gitlab;
 pub use gitlab::ScriptedPipeline;
+pub mod normalise;
+pub mod scenario;
 pub mod scrub;
 
 pub use github::ci::{Ci, Conclusion, Job, LOG_HOST, Plan};

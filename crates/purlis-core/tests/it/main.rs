@@ -335,6 +335,7 @@ mod forge_accounts;
 mod forge_contract;
 mod forge_device_sign_in;
 mod forge_one_start_asks_the_keychain_once;
+mod forge_scenarios;
 mod forge_state_is_read_from_a_cache_and_never_fetched;
 mod gh_auth_status_and_own_repo_issue_search_are_answered_on_the_chats_repo;
 mod gh_milestone_is_carried_on_the_chats_repo;
