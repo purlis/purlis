@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796518391531,
+  "lastUpdate": 1796519767743,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70602,6 +70602,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2274415,
             "unit": "ms",
             "extra": "median of 5 runs: 100.786, 101.645, 102.227, 102.245, 102.916 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "215c15c8ab6933d03734857cad170071e81076c3",
+          "message": "Forge route: a held GraphQL merge or enqueue pins its head, and a push retires a pinned Ask (#9070) (#9124)\n\n* Forge route: a held GraphQL merge or enqueue pins its head (#9070)\n\nThe person's ruling on #9070: a held mergePullRequest, enqueuePullRequest\nor GitLab mergeRequestAccept must name expectedHeadOid (GitLab: sha), a\nwhole commit id, as a held REST merge names its sha. One without it is\nrefused, nobody is asked, and the chat is told how to pin it (in every\nguards.merge mode, so #9023's log-mode enqueue now hears it too).\n\nThe pin goes to the Ask (mergehold::Request::pin): the app raises it only\nwhile the forge says the request is at that head, so the person's press\nlands the commit the chat named, never a push that came after it. A\nhook's merge command names no pin and is unchanged.\n\nADR 0128 amended 2026-12-05; docs/policy.md and a changelog fragment say so.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93FVT5C65KW0XW7F19M5BFN\nPurlis-Persona: steward\n\n* Held GraphQL merge: the Ask keeps its pin, a push retires it, and the advice is per act (#9070)\n\nA pinned Ask whose head moves is now retired, not raised again at the new\nhead (Refreshed::Retired, Watched::Retired); the Chat log says head_moved,\nanswered by the forge, and the chat is told up front that a push puts the\nAsk away. The unpinned refusal tells a merge to use gh pr merge\n--match-head-commit and an enqueue to send enqueuePullRequest through gh api\ngraphql, since gh pr merge sends auto-merge on a merge-queue repo. #9079's\ntests now send a pin; rows for a null pin, a pin named twice and two inputs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93V1VPH95JD7Q4XGXHG88ET\nPurlis-Persona: steward\n\n* Held GraphQL merge: main's merge-queue test asks for the enqueue pinned to its head (#9070)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93V1VPH95JD7Q4XGXHG88ET\nPurlis-Persona: steward\n\n* Held merge: a pinned ask a push retired is answered head_moved on every path, and View changes says it was retired (#9070)\n\nreread() now records AskAnswered::retired_by_a_push() whenever the core\nretires the ask, so a press, a re-read and View changes each close the\nask_raised in the Chat log, as the watch already did. The core removes the\nask under its lock, so only one path ever sees it retired: exactly one\nask_answered head_moved. View changes on a pinned ask returns RETIRED, not\nVIEW_MOVED. Doc comments on MergeReread.head and reread_held_merge no\nlonger say a moved head always re-raises the ask (bindings regenerated).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M945PCA23NC2CRP9Y9MS9ZJ4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T00:27:37Z",
+          "tree_id": "56950e833b28bd4324dbb774792b0d20b588cffc",
+          "url": "https://github.com/purlis/purlis/commit/215c15c8ab6933d03734857cad170071e81076c3"
+        },
+        "date": 1796519757135,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.558279,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.545, 0.552, 0.558, 0.566, 0.575 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.312416,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.217, 16.228, 16.312, 16.367, 16.462 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8886785,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.487, 100.814, 100.889, 101.818, 102.573 ms"
           }
         ]
       }
