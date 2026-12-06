@@ -76,6 +76,7 @@ function core({ repos = 0, branches = 0 }: { repos?: number; branches?: number }
           piece: "one",
           path: `${ALPHA}/.worktrees/svc/one`,
           branch: "one",
+          name: "one",
           wired: true,
           stale: false,
         },

@@ -1,30 +1,11 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { memo, useEffect, useRef, useState, type ComponentType } from "react";
+import { memo, useEffect, useState, type ComponentType } from "react";
 import { CircleCheck, FolderGit2, GitBranch, Pause } from "lucide-react";
-import {
-  REPOS_MODEL_CHANGED,
-  commands,
-  type FolderRow,
-  type FolderState,
-  type PlaneId,
-  type ReposModel,
-  type ReposModelChanged,
-} from "./bindings";
+import type { FolderRow, FolderState, PlaneId, ReposModel } from "./bindings";
 import { counted } from "./dispatches";
-import { listen, untilStopped } from "./here";
-import {
-  ASKING,
-  answered,
-  failed,
-  heard,
-  retried,
-  type Following,
-  type Step,
-  FIRST_RETRY_MS,
-  LAST_RETRY_MS,
-} from "./reposViewFollow";
+import { ASKING, followModel, type Following } from "./reposViewFollow";
 import { askSettingsLink } from "./settings/links";
 import { Button } from "./ui/button/Button";
 import { EmptyState } from "./ui/empty-state/EmptyState";
@@ -132,19 +113,10 @@ const MARKS: Partial<
   unfinished: { Icon: Pause, said: "Not finished" },
 };
 
-/** **A row's name**: `RowWords.name` once M1 fills it; until then its title, else its branch,
- *  else its folder's own name. */
+/** **A row's name** is `RowWords.name`, made by core's one rule (`words::folder_name`, D28.37)
+ *  and drawn as sent: the window derives none of its own, so the head and the row agree (#9089). */
 export function nameOf(row: FolderRow): string {
-  return (
-    row.words.name ||
-    row.title ||
-    row.branch ||
-    (row.path
-      ?.split(/[\\/]/)
-      .filter((part) => part !== "")
-      .at(-1) ??
-      row.id)
-  );
+  return row.words.name;
 }
 
 /** **One folder**: its mark, then its name. Drawn again only when its row moves. The row is
@@ -166,68 +138,13 @@ const ReposRow = memo(function ReposRow({ row }: { row: FolderRow }) {
 });
 
 /**
- * **The model of `plane`, followed** (for one `plane` only: `ReposView` keys it): asked once the view listens for its event, so no event
- * falls between the answer and the listener, then kept by each event in order
- * (`reposViewFollow.ts`). `undefined` until the first answer; an ask that fails leaves the view
- * as it was, and is asked again after a wait that doubles each time, or at the next event,
- * whichever comes first. As it goes, it tells the app the view is closed, once its ask settled.
+ * **The model of `plane`, followed** (for one `plane` only: `ReposView` keys it) by
+ * `followModel` (`reposViewFollow.ts`). `undefined` until the first answer. As it goes, it tells
+ * the app the view is closed, once its ask settled.
  */
 function useReposModel(plane: PlaneId): ReposModel | undefined {
   const [following, setFollowing] = useState<Following>(ASKING);
-  const held = useRef<Following>(ASKING);
-  useEffect(() => {
-    let gone = false;
-    /** The last ask sent, settled or not: the close waits for it. */
-    let last: Promise<unknown> = Promise.resolve();
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
-    const step = ({ following: next, ask: again }: Step) => {
-      held.current = next;
-      setFollowing(next);
-      if (again) ask();
-    };
-    const fails = () => {
-      if (gone) return;
-      held.current = failed(held.current);
-      setFollowing(held.current);
-      const wait = Math.min(FIRST_RETRY_MS * 2 ** failures, LAST_RETRY_MS);
-      failures += 1;
-      retry = setTimeout(() => {
-        retry = undefined;
-        if (!gone) step(retried(held.current));
-      }, wait);
-    };
-    const ask = () => {
-      clearTimeout(retry);
-      retry = undefined;
-      last = commands.reposModel(plane).then((answer) => {
-        if (gone) return;
-        if (answer.status !== "ok") return fails();
-        failures = 0;
-        step(answered(held.current, answer.data));
-      }, fails);
-    };
-    const listening = listen<ReposModelChanged>(REPOS_MODEL_CHANGED, ({ payload }) => {
-      if (gone || payload.plane !== plane) return;
-      step(heard(held.current, payload));
-    });
-    const stop = untilStopped(listening);
-    listening.then(
-      () => !gone && ask(),
-      () => !gone && ask(),
-    );
-    return () => {
-      gone = true;
-      clearTimeout(retry);
-      stop();
-      // The app sends this window the view's event no longer (`Viewers`, R-305). Sent once the
-      // last ask has settled: `repos_model` answers off the window's thread and this on it, so
-      // sent at once it could land first and leave the window holding the plane. A window gone
-      // first has let go already, so a close that cannot be sent is no loss.
-      void last.finally(() => commands.reposViewClosed(plane).catch(() => {}));
-    };
-  }, [plane]);
+  // The state is the follower's own once it starts, so another plane starts from nothing.
+  useEffect(() => followModel(plane, setFollowing), [plane]);
   return following.model;
 }
-
-export { FIRST_RETRY_MS, LAST_RETRY_MS };

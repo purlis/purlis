@@ -15,7 +15,15 @@ import {
   type ReposModelChanged,
 } from "./bindings";
 import { ReposView } from "./ReposView";
-import { aFolder, aModel, aRepo, aWorkspace, anEvent } from "./ReposView.fixtures";
+import {
+  aFolder,
+  aModel,
+  aRepo,
+  aWorkspace,
+  anEvent,
+  PLANE as FIXTURE_PLANE,
+  WORKSPACE as FIXTURE_WORKSPACE,
+} from "./ReposView.fixtures";
 import { EVERY_STATE } from "./reposModelStates.testkit";
 import { unlike } from "./reposModelShape.testkit";
 
@@ -107,6 +115,27 @@ describe("the tracer runs end to end (K1, design §13)", () => {
     });
     render(<ReposView plane={SENT.events[0].plane} workspace={WORKSPACE} />);
     await the_view_draws_what_the_app_sent();
+  });
+});
+
+describe("a row's name is core's alone (#9089)", () => {
+  it("draws no title, branch or folder name of its own when core's name is empty", async () => {
+    const row = aFolder("api", "feature", EVERY_STATE[0], { title: "A title" });
+    const model = aModel([
+      aWorkspace([
+        aRepo("api", [
+          { ...row, words: { ...row.words, name: "Core's words" } },
+          {
+            ...aFolder("api", "other", EVERY_STATE[0], { title: "Another" }),
+            words: { ...row.words, name: "" },
+          },
+        ]),
+      ]),
+    ]);
+    mockIPC((cmd) => (cmd === "repos_model" ? model : undefined), { shouldMockEvents: true });
+    render(<ReposView plane={FIXTURE_PLANE} workspace={FIXTURE_WORKSPACE} />);
+
+    await waitFor(() => expect(folderRows().map(nameOf)).toEqual(["Core's words", ""]));
   });
 });
 
