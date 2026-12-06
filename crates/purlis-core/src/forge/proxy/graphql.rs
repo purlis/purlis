@@ -37,7 +37,9 @@ use graphql_parser::query::{
 use serde_json::Value as Json;
 
 use super::commands;
-use super::policy::{Class, HeadWrite, ObjectRepo, OwnsHead, PullRef, Refusal, Unanswered};
+use super::policy::{
+    Class, HeadWrite, MergedHead, ObjectRepo, OwnsHead, PullRef, Refusal, Unanswered,
+};
 use super::repo::{AllowedRepo, Kind, normalise_repo_path};
 use super::rest;
 use super::schema::{self, Ty};
@@ -150,12 +152,12 @@ impl Vars<'_> {
 }
 
 /// **A request's document and its variables**, as every reader of a GraphQL body here reads them
-/// ([`decide`], [`merges_unpinned`], [`mutation_arguments`]): `None` where the body is not one
-/// JSON object whose `query` is a string and whose `variables` are an object or `null`, or where
-/// it gives a key twice (#8418), anywhere in its JSON ([`commands::strict_json`]: `serde_json`
-/// keeps the last of two, and the forge may read the first) or in its document
-/// ([`gives_a_key_twice`]). Each reader reads the same request, so none can be told a value
-/// another does not see.
+/// ([`decide`], [`merges_unpinned`], [`mutation_arguments`], [`merged_head`]): `None` where the
+/// body is not one JSON object whose `query` is a string and whose `variables` are an object or
+/// `null`, or where it gives a key twice (#8418), anywhere in its JSON
+/// ([`commands::strict_json`]: `serde_json` keeps the last of two, and the forge may read the
+/// first) or in its document ([`gives_a_key_twice`]). Each reader reads the same request, so none
+/// can be told a value another does not see.
 fn read_request(body: &[u8]) -> Option<(String, serde_json::Map<String, Json>)> {
     let Json::Object(mut object) = commands::strict_json(body)? else {
         return None;
@@ -272,10 +274,7 @@ pub(super) fn is_commit_id(text: &str) -> bool {
 /// `autoMergeStrategy` merges when its pipeline succeeds, so either merges a head pushed later.
 /// Each counts as unpinned, pin or none, and falls back to the hold, which refuses it.
 pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
-    let pin = match kind {
-        Kind::GitHub => "expectedHeadOid",
-        Kind::GitLab => "sha",
-    };
+    let pin = pin_key(kind);
     let Some((query, given)) = read_request(body) else {
         return true;
     };
@@ -320,6 +319,66 @@ pub(super) fn merges_unpinned(kind: Kind, body: &[u8]) -> bool {
             !pinned || (kind == Kind::GitLab && has_key(&input, STRATEGY_KEYS))
         })
     })
+}
+
+/// The input field a merge or an enqueue pins its head with.
+fn pin_key(kind: Kind) -> &'static str {
+    match kind {
+        Kind::GitHub => "expectedHeadOid",
+        Kind::GitLab => "sha",
+    }
+}
+
+/// **The head a held merge document pins** (#9070), in lower case as a forge spells a commit:
+/// for a document that is exactly one mutation with one field, the one `expectedHeadOid` (GitLab:
+/// `sha`) at the top level of its one argument, `input`, as a whole commit id: where
+/// [`merges_unpinned`] reads a pin. `None` for any other document: it names no head the hold can
+/// ask at. Which mutation it is, and whether it is auto-merge or sets a strategy, the hold reads
+/// before it ([`super::policy::ChatPolicy::held_graphql_merge`]).
+pub(super) fn merge_pin(kind: Kind, body: &[u8]) -> Option<String> {
+    let (_, arguments) = mutation_arguments(body)?;
+    let Val::Obj(arguments) = &arguments else {
+        return None;
+    };
+    let [(argument, Val::Obj(input))] = arguments.as_slice() else {
+        return None;
+    };
+    if argument != "input" {
+        return None;
+    }
+    let mut pins = input.iter().filter(|(key, _)| key == pin_key(kind));
+    match (pins.next(), pins.next()) {
+        (Some((_, Val::Str(one))), None) if is_commit_id(one) => Some(one.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+/// **What a chat is told when its held merge or enqueue names no head** (#9070): nobody is
+/// asked, and it is told how to pin it, as a held REST merge must name its `sha`. The way is
+/// told per act: `gh pr merge --match-head-commit` sends a pinned `mergePullRequest`, but where
+/// the base lands through a merge queue it sends `enablePullRequestAutoMerge`, which is refused
+/// (#8766), so an enqueue is told the `gh api graphql` request that holds, in the words
+/// [`unheld_merge_said`] uses for it (#8678).
+pub(super) fn unpinned_said(kind: Kind, act: crate::mergehold::LandAs) -> &'static str {
+    use crate::mergehold::LandAs;
+    match (kind, act) {
+        (Kind::GitHub, LandAs::Merge) => {
+            "a held merge must pin the head it lands, so the person's press lands the commit you \
+             reviewed and no later push. Send it again with `expectedHeadOid` set to the head \
+             commit's whole id in its input: `gh pr merge --match-head-commit <sha>` sends it"
+        }
+        (Kind::GitHub, LandAs::Enqueue) => {
+            "a held enqueue must pin the head it lands, so the person's press queues the commit \
+             you reviewed and no later push. Send an enqueue pinned to the head instead, with \
+             `gh api graphql`: `enqueuePullRequest` with its `pullRequestId` and \
+             `expectedHeadOid` set to the head"
+        }
+        (Kind::GitLab, _) => {
+            "a held merge must pin the head it lands, so the person's press lands the commit you \
+             reviewed and no later push. Send it again with `sha` set to the head commit's whole \
+             id in its input"
+        }
+    }
 }
 
 /// Whether the mutation `name` turns auto-merge on, which pins no head that holds
@@ -443,6 +502,12 @@ fn find_str<'v>(val: &'v Val, key: &str) -> Option<&'v str> {
 /// resolved: `None` where the document is not exactly one mutation with one field, or an
 /// argument cannot be resolved.
 fn mutation_arguments(body: &[u8]) -> Option<(String, Val)> {
+    mutation_call(body, false)
+}
+
+/// [`mutation_arguments`], where `repeated` also reads a mutation of several fields that are each
+/// the same call, by name and written arguments, under other aliases: one call, sent twice.
+fn mutation_call(body: &[u8], repeated: bool) -> Option<(String, Val)> {
     let (query, given) = read_request(body)?;
     let given = &given;
     let parsed = parse(&query)?;
@@ -456,8 +521,19 @@ fn mutation_arguments(body: &[u8]) -> Option<(String, Val)> {
     if operations.next().is_some() {
         return None;
     }
-    let [Selection::Field(field)] = mutation.selection_set.items.as_slice() else {
-        return None;
+    let field = match mutation.selection_set.items.as_slice() {
+        [Selection::Field(field)] => field,
+        [Selection::Field(field), rest @ ..] if repeated => {
+            let same = rest.iter().all(|other| {
+                matches!(other, Selection::Field(other)
+                    if other.name == field.name && other.arguments == field.arguments)
+            });
+            if !same {
+                return None;
+            }
+            field
+        }
+        _ => return None,
     };
     let vars = Vars {
         given,
@@ -523,6 +599,124 @@ pub(super) fn merge_target(
             named()
         }
     })
+}
+
+/// The keys by which a GitLab mutation asks the forge to delete a merge request's source branch
+/// once merged (#7848).
+const GQL_DELETE_KEYS: &[&str] = &[
+    "removeSourceBranch",
+    "shouldRemoveSourceBranch",
+    "forceRemoveSourceBranch",
+];
+
+/// The names of every field of every mutation of a document, or `None` where it does not read as
+/// a document of fields alone.
+fn mutation_fields(body: &[u8]) -> Option<Vec<String>> {
+    let (query, _) = read_request(body)?;
+    let parsed = parse(&query)?;
+    let mut names = Vec::new();
+    for definition in &parsed.definitions {
+        if let Definition::Operation(OperationDefinition::Mutation(mutation)) = definition {
+            for selection in &mutation.selection_set.items {
+                let Selection::Field(field) = selection else {
+                    return None;
+                };
+                names.push(field.name.clone());
+            }
+        }
+    }
+    Some(names)
+}
+
+/// **What a carried merge document merges** (#7848), for whether it may delete a head: nothing,
+/// where none of its mutations merges or enqueues ([`merge_act`]); else the one pull request it is
+/// exactly one mutation of (an aliased repeat of the same call counts as one), in one of `repos`,
+/// with its head as the forge says it, and whether the document asks GitLab to delete it
+/// ([`GQL_DELETE_KEYS`], whatever the value). Anything that cannot be read so is
+/// [`MergedHead::Unread`].
+pub(super) fn merged_head<'r>(
+    kind: Kind,
+    repos: &[&'r AllowedRepo],
+    body: &[u8],
+    objects: &dyn ObjectRepo,
+) -> MergedHead<'r> {
+    let merges = mutation_fields(body)
+        .is_none_or(|names| names.iter().any(|n| merge_act(kind, n).is_some()));
+    if !merges {
+        return MergedHead::Nothing;
+    }
+    let Some((name, arguments)) = mutation_call(body, true) else {
+        return MergedHead::Unread;
+    };
+    if merge_act(kind, &name).is_none() {
+        return MergedHead::Unread;
+    }
+    let asks_delete = has_key(&arguments, GQL_DELETE_KEYS);
+    let pin = top_level_pin(kind, &arguments);
+    let found = match kind {
+        Kind::GitHub => find_str(&arguments, "pullRequestId").and_then(|id| {
+            repos.iter().filter(|r| r.kind == kind).find_map(|r| {
+                objects
+                    .repo_of(r.kind, &r.host, id)
+                    .filter(|path| *path == r.path)?;
+                objects
+                    .pull_head(r.kind, &r.host, PullRef::Node(id))
+                    .map(|head| (*r, head))
+            })
+        }),
+        Kind::GitLab => (|| {
+            let project = find_str(&arguments, "projectPath")?;
+            let iid = find_str(&arguments, "iid")?;
+            if !iid.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let number = iid.parse::<u64>().ok().filter(|n| *n > 0)?;
+            let path = normalise_repo_path(kind, project).ok()?;
+            let repo = repos.iter().find(|r| r.kind == kind && r.path == path)?;
+            objects
+                .pull_head(
+                    kind,
+                    &repo.host,
+                    PullRef::Number {
+                        repo: &repo.path,
+                        number,
+                    },
+                )
+                .map(|head| (*repo, head))
+        })(),
+    };
+    match found {
+        Some((repo, head)) => MergedHead::Head {
+            repo,
+            head,
+            asks_delete,
+            pin,
+        },
+        None => MergedHead::Unread,
+    }
+}
+
+/// The pin of a merge mutation's arguments, read where [`merges_unpinned`] reads it: the one
+/// `input`'s top-level `expectedHeadOid` (GitHub) or `sha` (GitLab), given once.
+fn top_level_pin(kind: Kind, arguments: &Val) -> Option<String> {
+    let key = match kind {
+        Kind::GitHub => "expectedHeadOid",
+        Kind::GitLab => "sha",
+    };
+    let Val::Obj(arguments) = arguments else {
+        return None;
+    };
+    let [(name, Val::Obj(input))] = arguments.as_slice() else {
+        return None;
+    };
+    if name != "input" {
+        return None;
+    }
+    let mut pins = input.iter().filter(|(k, _)| k == key).map(|(_, v)| v);
+    match (pins.next(), pins.next()) {
+        (Some(Val::Str(pin)), None) => Some(pin.clone()),
+        _ => None,
+    }
 }
 
 /// What a mutation not on the list is, by its name, so the refusal says so.
@@ -1484,6 +1678,12 @@ impl<'d> Context<'_, 'd> {
             if field.name == "updatePullRequestBranch" {
                 self.check_update_branch_head(&field.arguments, vars)?;
             }
+            if matches!(
+                field.name.as_str(),
+                "createPullRequest" | "mergeRequestCreate" | "mergeRequestUpdate"
+            ) {
+                self.check_opened_head(&field.name, &field.arguments, vars)?;
+            }
             // What a mutation asks back is read like any query: it may not walk out of the repo.
             self.walk(&Ty::Obj("Payload"), &field.selection_set, vars, 0)?;
             class = Some(Class::GraphqlMutation(field.name.clone()));
@@ -1538,6 +1738,96 @@ impl<'d> Context<'_, 'd> {
             match head {
                 Some((r, head)) if (self.owns)(r, &head, write) => {}
                 _ => return Err(Refusal::ProtectedPullHead),
+            }
+        }
+        Ok(())
+    }
+
+    /// **A pull request or merge request is opened only from a branch this chat owns** (#7848),
+    /// as REST's is ([`rest::opens_from`]): `createPullRequest`'s `headRefName` in the repo its
+    /// one `repositoryId` names (a `headRepositoryId` must name the same repo), and
+    /// `mergeRequestCreate`'s `sourceBranch` in its one `projectPath`. A key that asks GitLab to
+    /// delete the source branch once merged ([`GQL_DELETE_KEYS`], whatever its value, which the
+    /// proxy does not read) takes only a branch the chat pushed itself; on `mergeRequestUpdate`,
+    /// which names no head, it is refused.
+    fn check_opened_head(
+        &self,
+        name: &str,
+        arguments: &[(String, Value<'d, String>)],
+        vars: &Vars<'_>,
+    ) -> Result<(), Refusal> {
+        let refused = Err(Refusal::UnownedPullHead);
+        let mut resolved = Vec::new();
+        for (key, value) in arguments {
+            let val = vars.resolve(value).map_err(|()| Refusal::UnownedPullHead)?;
+            resolved.push((key.clone(), val));
+        }
+        let val = Val::Obj(resolved);
+        let deleting = has_key(&val, GQL_DELETE_KEYS);
+        if name == "mergeRequestUpdate" {
+            return if deleting { refused } else { Ok(()) };
+        }
+        let named = |key: &str| {
+            let mut out = Vec::new();
+            collect_named(key, &val, &mut out);
+            out
+        };
+        let repo = match self.kind {
+            Kind::GitHub => {
+                let ids = named("repositoryId");
+                let [id] = ids.as_slice() else {
+                    return refused;
+                };
+                let repo = self
+                    .repos
+                    .iter()
+                    .find(|r| r.node_ids.iter().any(|n| n == id));
+                if let Some(repo) = repo
+                    && named("headRepositoryId")
+                        .iter()
+                        .any(|h| !repo.node_ids.iter().any(|n| n == h))
+                {
+                    return refused;
+                }
+                repo
+            }
+            Kind::GitLab => {
+                let paths = named("projectPath");
+                let [path] = paths.as_slice() else {
+                    return refused;
+                };
+                let path =
+                    normalise_repo_path(self.kind, path).map_err(|_| Refusal::GraphqlOtherRepo)?;
+                self.repos.iter().find(|r| r.path == path)
+            }
+        };
+        let Some(repo) = repo else {
+            return Err(Refusal::GraphqlOtherRepo);
+        };
+        let heads = named(match self.kind {
+            Kind::GitHub => "headRefName",
+            Kind::GitLab => "sourceBranch",
+        });
+        let write = if deleting {
+            HeadWrite::OpenToDelete
+        } else {
+            HeadWrite::Open
+        };
+        if heads.is_empty() {
+            return refused;
+        }
+        for side in &heads {
+            match rest::branch_of_side(side) {
+                Some(branch)
+                    if rest::opens_from(
+                        self.kind,
+                        repo,
+                        branch,
+                        write,
+                        self.objects,
+                        self.owns,
+                    ) => {}
+                _ => return refused,
             }
         }
         Ok(())

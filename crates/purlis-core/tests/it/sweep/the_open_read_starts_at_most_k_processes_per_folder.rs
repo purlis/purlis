@@ -67,7 +67,7 @@ fn the_open_read_starts_at_most_k_processes_per_folder() {
     // store is opened once.
     assert_eq!(
         tally.git_file_reads,
-        LOOSE_READS * FOLDERS / 2 + PACKED_READS * FOLDERS / 2 + 1,
+        LOOSE_READS * FOLDERS / 2 + PACKED_READS * FOLDERS / 2 + 1 + CONFIG_READS,
         "the open read reads {} of git's files per folder for its last commit",
         tally.git_file_reads as f64 / FOLDERS as f64,
     );
@@ -76,6 +76,10 @@ fn the_open_read_starts_at_most_k_processes_per_folder() {
 /// **The files of git's read for a folder's last commit, loose** (#8995, R-279): its branch's
 /// loose ref and its commit's loose object, with no process.
 const LOOSE_READS: usize = 2;
+
+/// **The reads of a clone's `config`, for its object format** (#9071): one per clone, the
+/// fixture's two.
+const CONFIG_READS: usize = 2;
 
 /// **The reads for a folder's last commit, packed** (#8995): its branch's loose ref, its loose
 /// object looked for, and its object read from the clone's store; the store's one opening
