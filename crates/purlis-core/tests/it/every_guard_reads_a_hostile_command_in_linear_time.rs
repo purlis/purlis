@@ -1475,6 +1475,12 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "other programs' operands after an operator value copied",
             "cp ${HOME%/}/a b; sort c d; ",
         ),
+        // A search path exported and an interpreter after it, each word read once (#9118
+        // round 4).
+        (
+            "a search path exported before an interpreter",
+            "export PATH=${HOME%/}/b:$PATH; python3 a; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));
