@@ -87,10 +87,24 @@ enum __DirectiveLocation { QUERY MUTATION SUBSCRIPTION FIELD FRAGMENT_DEFINITION
 
 /// **What github.com serves and the pinned public schema leaves out**: fields in GitHub's public
 /// preview when octokit's dump was taken, so not in it, which `gh` sends and github.com answers
-/// (`gh issue view`, in `tests/fixtures/one-login-graphql/gh-captured.json`). Only what a
-/// capture shows `gh` selecting, plus the paging every connection takes. A test fails once the
-/// pinned schema has any of them, so each leaves this list when the schema is refreshed.
+/// (`gh issue view`, in `tests/fixtures/one-login-graphql/gh-captured.json`, and `gh pr edit`'s
+/// `assignedActors`, #8023). Only what a capture shows `gh` selecting, plus the paging every
+/// connection takes. A test fails once the pinned schema has any of them, so each leaves this
+/// list when the schema is refreshed.
 pub(crate) const PREVIEW: &str = r#"
+extend type PullRequest {
+  assignedActors(after: String, before: String, first: Int, last: Int): AssigneeConnection!
+}
+type AssigneeConnection {
+  edges: [AssigneeEdge]
+  nodes: [Assignee]
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+type AssigneeEdge {
+  cursor: String!
+  node: Assignee
+}
 extend type Issue {
   issueType: IssueType
   blockedBy(after: String, before: String, first: Int, last: Int): IssueConnection!
