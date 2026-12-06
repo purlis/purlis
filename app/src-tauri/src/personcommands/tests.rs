@@ -39,12 +39,13 @@ const THE_PERSON_S_COMMANDS: [&str; 19] = [
 ];
 
 /// **The trash's readers** (B-7; design §3.5, §7.3): A3b.1's kept-manifest reader (and
-/// `Records::kept_manifest`, which reads it), A4.1's `trash::leftovers`, and the walk of a
-/// set-aside entry again (`manifest::again`). A name not yet in the tree is looked for all the
+/// `Records::kept_manifest`, which reads it), A4.1's `trash::leftovers`, A4.2b's `trash::left`
+/// (doctor's), and the walk of a set-aside entry again (`manifest::again`). A name not yet in the tree is looked for all the
 /// same, so the ticket that adds it is held by this test in its own pull request.
-const TRASH_READERS: [Sought; 3] = [
+const TRASH_READERS: [Sought; 4] = [
     ("", "kept_manifest"),
     ("trash", "leftovers"),
+    ("trash", "left"),
     ("manifest", "again"),
 ];
 
@@ -106,6 +107,13 @@ const MAY_CALL: &[(&str, &str, &str)] = &[
         "crates/purlis-core/src/sweep/removing/moving.rs",
         "delete",
         "kept_manifest",
+    ),
+    // `purlis doctor`'s leftovers rows (R-501), which only read and size what purlis left, and
+    // say "purlis cannot read this from a chat" in a chat's run.
+    (
+        "crates/purlis-core/src/doctor/left.rs",
+        "leftovers",
+        "trash::left",
     ),
 ];
 

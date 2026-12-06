@@ -949,9 +949,11 @@ pub fn read(
     })
 }
 
-/// **Whether the forge has `key`'s request already queued or merged at `key`'s own head**
-/// (#9038), read with the window's login ([`crate::forge::backend::Requests::landing_at`]):
-/// what [`Holds::watch`] settles an ask by. A read that fails is `None`, never landed.
+/// **Whether the forge has `key`'s request already queued or merged at `key`'s own head and
+/// into `key`'s own base** (#9038, #9056), or closed without merging at any head and into any
+/// base (#8659), read with the window's login
+/// ([`crate::forge::backend::Requests::landing_at`]): what [`Holds::watch`] settles an ask by.
+/// A read that fails is `None`, never landed.
 pub fn landed(
     backend: &dyn crate::forge::backend::ForgeBackend,
     path: &str,
@@ -967,6 +969,7 @@ pub fn landed(
             path,
             &pr,
             key.head.as_str(),
+            key.base.as_str(),
         )
         .ok()
 }
@@ -1560,7 +1563,8 @@ impl Holds {
     /// moved, and each whose facts changed at the same head (Q277).
     ///
     /// **`landed` is read first** (#9038): whether the forge has the request already queued or
-    /// merged at the ask's own head, or closed without merging at any (#8659) ([`landed`]).
+    /// merged at the ask's own head and into its own base (#9056), or closed without merging at
+    /// any (#8659) ([`landed`]).
     /// Where it has, the ask goes, and its chat's slot with it, and is said
     /// [`Watched::Settled`], and nothing is merged or queued: the watch only reads. Where it says
     /// open, or nothing, `read` is asked as before, so a head that moved is still asked again.

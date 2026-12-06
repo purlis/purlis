@@ -168,6 +168,7 @@ export function aModel(workspaces: WorkspaceRepos[], generation = 0, badge = 0):
     merge_watch: { kind: "not_yet" },
     generation,
     view_is_mounted: false,
+    set_aside_notices: [],
     badge,
   };
 }

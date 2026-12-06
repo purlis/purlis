@@ -4374,3 +4374,250 @@ fn a_removed_file_that_cannot_be_read_is_named_in_a_row_of_its_own() {
         rows[0].detail
     );
 }
+
+/// A mark's `marked` line for `alpha`'s `api` folder `piece`, as a run writes it.
+#[cfg(unix)]
+fn a_marked(piece: &str) -> crate::sweep::Step {
+    use crate::sweep::{BranchFate, LastCommit, Marked, RemovedWhy, Step, Trigger, Writer};
+    Step::Marked(Box::new(Marked {
+        ts: "2026-11-29T09:12:03Z".to_owned(),
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+        branch: piece.to_owned(),
+        judged_tip: "9f31e19d0c2b".to_owned(),
+        base: "main".to_owned(),
+        fate: BranchFate::Kept,
+        last_commit: LastCommit {
+            sha: "9f31e19d0c2b".to_owned(),
+            subject: "one".to_owned(),
+            at: "2026-11-28T18:00:00Z".to_owned(),
+        },
+        checkout_bytes: 0,
+        why: RemovedWhy::OnBase,
+        trigger: Trigger::You,
+        title: None,
+        by: "you".to_owned(),
+        writer: Writer { pid: 1 },
+    }))
+}
+
+/// `dir` made, this user's alone (`0700`), as purlis makes its own folders.
+#[cfg(unix)]
+fn private_dir(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// An entry of `<state>/trash/` named `name`, holding one file of `bytes` bytes.
+#[cfg(unix)]
+fn trash_entry(state: &Path, name: &str, bytes: usize) -> PathBuf {
+    let trash = state.join("trash");
+    private_dir(&trash);
+    let entry = trash.join(name);
+    private_dir(&entry.join("piece"));
+    std::fs::write(entry.join("piece/file"), vec![b'x'; bytes]).unwrap();
+    entry
+}
+
+/// R-501's A4 part (A4.2b, #8160; design §10, D24.6, B-12), and #9065's item 3: what purlis left
+/// in its trash, one fixture per row, in window words. An entry with no mark, one whose mark did
+/// not end `removed`, one whose record cannot be read, and one `removed` that the deleting child
+/// refuses (its mark is in two projects' states) are each listed with path and size under the
+/// header and its advice; a set-aside entry is listed apart, with its path and no delete advice;
+/// a removed entry the child will delete is not listed. A directory at a removed folder's place
+/// that git does not list is the second row; the background class refused is the third.
+#[cfg(unix)]
+#[test]
+fn doctor_lists_what_purlis_left_in_window_words() {
+    use crate::sweep::intent::StateRecords;
+    use crate::sweep::removed::Removed;
+    use crate::sweep::{FailWhy, Mark, Place, PlaceRoot, Records, SetAsideWhy, Step};
+
+    let (_dir, root) = plane("schema = 1\n");
+    assert!(
+        left::rows(&doctor(&root)).is_empty(),
+        "no app state, no row"
+    );
+    let state = crate::appstate::made(&root).expect("the app state");
+    let records = StateRecords::at(&state)
+        .with_project(&crate::names::state(&root))
+        .with_plane(&root)
+        .telling_no_one();
+    let mark = |piece: &str, n: u128| Mark {
+        id: ulid::Ulid::from_parts(1_764_000_000_000, n),
+        folder: crate::sweep::Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: piece.to_owned(),
+        },
+    };
+    assert!(
+        left::rows(&doctor(&root)).is_empty(),
+        "an empty state, no row"
+    );
+
+    // No mark at all.
+    let unmarked = trash_entry(&state, "odd", 10);
+    // A mark that stopped at `marked`, its folder in the trash.
+    let stopped = mark("stopped", 1);
+    records.step(&stopped, a_marked("stopped")).unwrap();
+    let stopped_entry = trash_entry(&state, &stopped.id.to_string(), 2048);
+    // A mark whose record cannot be read: the child exits UNREADABLE on it.
+    let garbled = mark("garbled", 2);
+    std::fs::write(
+        state.join("removing").join(format!("{}.jsonl", garbled.id)),
+        "not a line\n",
+    )
+    .unwrap();
+    let garbled_entry = trash_entry(&state, &garbled.id.to_string(), 3);
+    // A removed mark the child refuses: another state holds its record too.
+    let refused = mark("refused", 3);
+    records.step(&refused, a_marked("refused")).unwrap();
+    records
+        .step(
+            &refused,
+            Step::Removed {
+                ts: "2026-11-29T09:12:05Z".to_owned(),
+            },
+        )
+        .unwrap();
+    let refused_entry = trash_entry(&state, &refused.id.to_string(), 4);
+    private_dir(&state.with_file_name("another-key"));
+    let other = state.with_file_name("another-key").join("removing");
+    private_dir(&other);
+    std::fs::write(other.join(format!("{}.jsonl", refused.id)), "").unwrap();
+    // A removed mark the child will delete: not a leftover.
+    let waiting = mark("waiting", 4);
+    records.step(&waiting, a_marked("waiting")).unwrap();
+    records
+        .step(
+            &waiting,
+            Step::Removed {
+                ts: "2026-11-29T09:12:05Z".to_owned(),
+            },
+        )
+        .unwrap();
+    trash_entry(&state, &waiting.id.to_string(), 5);
+    // A set-aside entry.
+    let aside = mark("aside", 5);
+    records.step(&aside, a_marked("aside")).unwrap();
+    let aside_entry = trash_entry(&state, &aside.id.to_string(), 6);
+    records
+        .step(
+            &aside,
+            Step::SetAside {
+                ts: "2026-11-29T09:12:05Z".to_owned(),
+                at: Place {
+                    at: PlaceRoot::State,
+                    path: format!("trash/{}/piece", aside.id),
+                },
+                why: SetAsideWhy::CouldNotDelete(FailWhy::InUse),
+            },
+        )
+        .unwrap();
+
+    // Something at a removed folder's place, which git does not list.
+    let clone = root.join("workspaces/alpha/api");
+    std::fs::create_dir_all(&clone).unwrap();
+    git(&clone, &["init", "-q", "-b", "main", "."]);
+    std::fs::write(clone.join("README.md"), "one\n").unwrap();
+    git(&clone, &["add", "README.md"]);
+    git(&clone, &["commit", "-q", "-m", "one"]);
+    let gone = mark("gone", 6);
+    let crate::sweep::Step::Marked(line) = a_marked("gone") else {
+        unreachable!()
+    };
+    Removed::at(&state)
+        .append(
+            "alpha",
+            &line.removed_line(gone.id, crate::sweep::BranchFate::Kept),
+        )
+        .unwrap();
+    let place = crate::worktree::path_for(&root, "alpha", "api", "gone").unwrap();
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(place.join("left.txt"), vec![b'y'; 7]).unwrap();
+
+    // The background class refused, as the deleting queue records it.
+    crate::sweep::small::write(
+        &state,
+        crate::sweep::small::Small::DeletingPriority,
+        &crate::sweep::small::Priority {
+            plain: Some(
+                "this system refused the background class: its wrapper exited 70".to_owned(),
+            ),
+        },
+    )
+    .unwrap();
+
+    let said: Vec<(String, String, String)> = left::rows(&doctor(&root))
+        .into_iter()
+        .map(|row| {
+            assert_eq!(row.status, Status::Warn, "{row:?}");
+            (row.name, row.detail, row.hint)
+        })
+        .collect();
+    let at = |path: &Path| path.display().to_string();
+    let row = |detail: String, hint: &str| ("removed folders".to_owned(), detail, hint.to_owned());
+    let advice = "Look inside, then delete them yourself.";
+    assert_eq!(
+        said,
+        [
+            row(
+                "Folders purlis began to remove and left: 4".to_owned(),
+                advice
+            ),
+            row(format!("{} · 2.0 KB", at(&stopped_entry)), ""),
+            row(format!("{} · 3 bytes", at(&garbled_entry)), ""),
+            row(format!("{} · 4 bytes", at(&refused_entry)), ""),
+            row(format!("{} · 10 bytes", at(&unmarked)), ""),
+            row(
+                format!(
+                    "{}: set aside, see the notice",
+                    at(&aside_entry.join("piece"))
+                ),
+                ""
+            ),
+            row("Something is where a removed folder was: 1".to_owned(), ""),
+            row(format!("{} · 7 bytes", at(&place)), ""),
+            row(
+                "Folders are deleted at normal priority: this system refused the background \
+                 class."
+                    .to_owned(),
+                ""
+            ),
+        ]
+    );
+}
+
+/// R-501: run inside a chat's sandbox, which denies purlis's trash to a read, the leftovers row
+/// says so, and never a count.
+#[cfg(unix)]
+#[test]
+fn doctor_in_a_chat_says_it_cannot_read_the_trash() {
+    let (_dir, root) = plane("schema = 1\n");
+    let state = crate::appstate::made(&root).expect("the app state");
+    trash_entry(&state, "odd", 10);
+    let mut d = doctor(&root);
+    d.confined = true;
+    let rows = left::rows(&d);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].detail, "purlis cannot read this from a chat");
+    assert!(
+        !rows.iter().any(|row| row.detail.contains("left:")),
+        "no count from a chat: {rows:?}"
+    );
+}
+
+/// R-501: in a chat, doctor says once that it cannot read purlis's app state, even where a look
+/// at it finds nothing: a sandbox's denial can read as nothing there, and is never silence.
+#[cfg(unix)]
+#[test]
+fn doctor_in_a_chat_says_it_cannot_read_even_where_it_sees_no_app_state() {
+    let (_dir, root) = plane("schema = 1\n");
+    let mut d = doctor(&root);
+    d.confined = true;
+    let details: Vec<String> = left::rows(&d).into_iter().map(|row| row.detail).collect();
+    assert_eq!(details, ["purlis cannot read this from a chat"]);
+}

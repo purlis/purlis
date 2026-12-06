@@ -679,6 +679,83 @@ pub fn leftovers(places: &[&Path], state: &Path, depth: usize) -> io::Result<Vec
     Ok(found)
 }
 
+/// **What purlis left in its trash places** (R-501, design §10, D24.6): the entries no app of
+/// purlis's will delete by itself, and apart from them the set-aside ones, which the person is
+/// shown by their notice (R-628).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Left {
+    /// Each entry with no mark, or whose mark did not end `removed`, or cannot be read, or ended
+    /// `removed` where the deleting child refuses it ([`super::child::refuses`]), by path.
+    pub leftovers: Vec<Leftover>,
+    /// Where each set-aside entry stands, by path.
+    pub set_aside: Vec<std::path::PathBuf>,
+}
+
+/// **[`Left`] of the trash places `places`**, marks read from `records` and the deleting child
+/// asked of in the data home `data`. Read through held descriptors, `O_NOFOLLOW`; a trash place
+/// that is not there has none. An entry ended `removed` that the child will delete is waiting,
+/// not left. It writes nothing.
+pub fn left(
+    places: &[&Path],
+    records: &super::intent::StateRecords,
+    data: Option<&Path>,
+    depth: usize,
+) -> io::Result<Left> {
+    use super::StepKind;
+    use super::intent::MarkFile;
+
+    let mut left = Left::default();
+    for place in places {
+        let trash = match HeldDirectory::open_below(place, Path::new(DIR)) {
+            Ok(trash) => trash,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+            Err(why) => return Err(why),
+        };
+        for name in trash.names()? {
+            if let Ok(id) = ulid::Ulid::from_string(&name)
+                && let Some(MarkFile::Lines(lines)) = records.read(id)?
+            {
+                let last = super::intent::last_step(&lines).map(|line| line.step.kind());
+                if matches!(last, Some(StepKind::SetAside | StepKind::DeleteAsked)) {
+                    let at = super::intent::last_set_aside(&lines).map(|(at, _)| at);
+                    // Its place, where it is plainly below its root; else the entry is
+                    // listed as it stands in the trash.
+                    if let Some(path) = at.and_then(|at| records.place_below(at)) {
+                        left.set_aside.push(path);
+                        continue;
+                    }
+                }
+                let removed = lines
+                    .iter()
+                    .any(|line| line.step.kind() == StepKind::Removed);
+                if removed
+                    && last != Some(StepKind::Deleted)
+                    && super::child::refuses(data, id).is_none()
+                {
+                    continue;
+                }
+            }
+            let path = trash.path().join(&name);
+            let read = trash.stat(&name);
+            if let Some(found) = leftover_of(path, read, || bytes_of(&trash, &name, depth)) {
+                left.leftovers.push(found);
+            }
+        }
+    }
+    left.leftovers.sort_by(|a, b| a.path.cmp(&b.path));
+    left.set_aside.sort();
+    Ok(left)
+}
+
+/// **The bytes below the folder at `path`**, walked as a trash entry's are, through held
+/// descriptors, never into another device, no deeper than `depth`: `None` where it cannot be
+/// told.
+pub fn size_of(path: &Path, depth: usize) -> Option<u64> {
+    let (above, name) = (path.parent()?, path.file_name()?.to_str()?);
+    let held = HeldDirectory::open_below(above, Path::new("")).ok()?;
+    bytes_of(&held, name, depth)
+}
+
 /// The bytes of the files below the folder `name` in `above`, walked through held descriptors,
 /// links not followed, never into another device, no deeper than `depth`. What waits is a
 /// folder's path below `name`, never an open handle, so a wide folder holds no more than a

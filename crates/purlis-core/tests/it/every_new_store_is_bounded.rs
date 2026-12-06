@@ -20,7 +20,11 @@ use purlis_core::sweep::Folder;
 
 /// Every store the effort adds that grows, by its path under its home.
 #[cfg(unix)]
-const STORES: [&str; 2] = ["folder-sizes/", "folder-readings/"];
+const STORES: [&str; 3] = [
+    "folder-sizes/",
+    "folder-readings/",
+    "removing/<mark>.restore.jsonl",
+];
 
 /// Each store's case: builds it, runs its retention rule, and asserts what stays and what goes.
 /// A row's case: it builds its store, bounds it, asserts, and answers the store's name.
@@ -28,9 +32,10 @@ const STORES: [&str; 2] = ["folder-sizes/", "folder-readings/"];
 type Case = fn() -> &'static str;
 
 #[cfg(unix)]
-const ROWS: [(&str, Case); 2] = [
+const ROWS: [(&str, Case); 3] = [
     ("folder-sizes/", folder_sizes),
     ("folder-readings/", folder_readings),
+    ("removing/<mark>.restore.jsonl", restore_records),
 ];
 
 /// The sizes file is kept on Unix only before G1.
@@ -162,4 +167,82 @@ fn folder_readings() -> &'static str {
     );
     assert!(after.answer(&gone).is_none(), "and the other has none");
     "folder-readings/"
+}
+
+#[cfg(unix)]
+/// `removing/<mark>.restore.jsonl` (R-169's later part, A4.2b; design §3.6's retention table):
+/// the restore record and Restore's own lock are kept while their mark is, and go with it, under
+/// [`purlis_core::sweep::intent::mark_expires`]: a mark ended over `keep_for` ago takes them
+/// with its own file; a mark still under way, and one that ended lately, keep theirs.
+fn restore_records() -> &'static str {
+    use purlis_core::sweep::intent::StateRecords;
+    use purlis_core::sweep::{Limits, Mark, Records, Step};
+
+    use crate::sweep::intent::marked;
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().canonicalize().unwrap().join("state");
+    let records = StateRecords::at(&state);
+    let keep_for = Limits::default().keep_for;
+    let day: u64 = 24 * 60 * 60 * 1000;
+    let now_ms: u64 = 1_764_000_000_000;
+    let now = jiff::Timestamp::from_millisecond(i64::try_from(now_ms).unwrap()).unwrap();
+    let mark = |piece: &str, age_days: u64, n: u128| Mark {
+        id: ulid::Ulid::from_parts(now_ms - age_days * day, n),
+        folder: Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: piece.to_owned(),
+        },
+    };
+    let deleted = Step::Deleted {
+        ts: "2026-10-01T00:00:00Z".to_owned(),
+        bytes: 0,
+    };
+    let restoring = serde_json::json!({"v": 1, "step": "restoring"});
+    let (ended, live, lately) = (
+        mark("ended", 31, 1),
+        mark("live", 31, 2),
+        mark("lately", 1, 3),
+    );
+    for (one, ends) in [(&ended, true), (&live, false), (&lately, true)] {
+        records.step(one, marked(one, 1)).unwrap();
+        if ends {
+            records.step(one, deleted.clone()).unwrap();
+        }
+        records.restore_step(one.id, &restoring).unwrap();
+        drop(
+            records
+                .lock_restore(one.id)
+                .unwrap()
+                .expect("Restore's lock"),
+        );
+    }
+
+    let going = records.expired_files(now, keep_for).unwrap();
+    let of = |mark: &Mark| -> BTreeSet<String> {
+        going
+            .iter()
+            .filter(|name| name.starts_with(&mark.id.to_string()))
+            .cloned()
+            .collect()
+    };
+    let id = ended.id;
+    assert!(
+        of(&ended).is_superset(&BTreeSet::from([
+            format!("{id}.jsonl"),
+            format!("{id}.restore.jsonl"),
+            format!("{id}.restore.lock"),
+        ])),
+        "an expired mark takes its restore record and Restore's lock with it: {going:?}"
+    );
+    assert!(
+        of(&live).is_empty(),
+        "a mark under way keeps its record: {going:?}"
+    );
+    assert!(
+        of(&lately).is_empty(),
+        "a mark ended lately keeps it: {going:?}"
+    );
+    "removing/<mark>.restore.jsonl"
 }

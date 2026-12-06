@@ -1417,14 +1417,16 @@ impl Requests for GitHub {
         Ok(())
     }
 
-    /// The pull request's `merged`, `closed`, `headRefOid` and `mergeQueueEntry`, in one GraphQL
-    /// read: merged or queued only while its head is still `head_sha`, closed at any head.
+    /// The pull request's `merged`, `closed`, `headRefOid`, `baseRefName` and `mergeQueueEntry`,
+    /// in one GraphQL read: merged or queued only while its head is still `head_sha` and its base
+    /// is still `base`, closed at any head and into any base.
     fn landing_at(
         &self,
         caller: &Caller,
         path: &str,
         pr: &Pr,
         head_sha: &str,
+        base: &str,
     ) -> Result<Landing, ForgeError> {
         let (owner, name) = owner_name(path);
         let number = pr.number.to_string();
@@ -1446,20 +1448,21 @@ impl Requests for GitHub {
             &doing,
         )?;
         let found = &answer["data"]["repository"]["pullRequest"];
-        let (Some(merged), Some(closed), Some(head)) = (
+        let (Some(merged), Some(closed), Some(head), Some(into)) = (
             found["merged"].as_bool(),
             found["closed"].as_bool(),
             found["headRefOid"].as_str(),
+            found["baseRefName"].as_str(),
         ) else {
             return Err(ForgeError::new(format!(
-                "{doing}: GitHub named no merged or closed state or head for #{}",
+                "{doing}: GitHub named no merged or closed state, head or base for #{}",
                 pr.number
             )));
         };
         // GitHub says a merged request is closed too: merged is read first, at its head.
         Ok(if closed && !merged {
             Landing::Closed
-        } else if head != head_sha {
+        } else if head != head_sha || into != base {
             Landing::Open
         } else if merged {
             Landing::Merged
