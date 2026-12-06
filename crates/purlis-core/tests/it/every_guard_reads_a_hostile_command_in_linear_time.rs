@@ -961,7 +961,9 @@ impl Ground {
                     Taken {
                         wall: began.elapsed(),
                         cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
-                        split: Split::now().zip(began_split).map(|(now, then)| now.since(then)),
+                        split: Split::now()
+                            .zip(began_split)
+                            .map(|(now, then)| now.since(then)),
                     }
                 })
                 .join()
