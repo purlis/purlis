@@ -1490,8 +1490,56 @@ impl Left {
 const MAX_FED_BODIES: usize = 64;
 
 /// One command line, or a string a shell runs `depth` levels in, read from `start` — the walk
-/// [`plane_root_git`] documents. Answers what the line leaves its shell ([`Left`]).
+/// [`plane_root_git`] documents — and then read again with each program its shell builds written
+/// as git, where it may be one (`$(echo gi)t checkout b`, [`crate::heredoc::programs_built_as`]).
+/// Answers what the line leaves its shell ([`Left`]) as the line itself reads. Each reading
+/// after the first is another way the line may run, not a command that ran before the next
+/// segment: what it finds is the line's, and what it wrote is not.
 fn walk_line(
+    cmd: &str,
+    start: Whereabouts,
+    outer: &Outer<'_>,
+    depth: usize,
+    shared: &Shared<'_>,
+    walk: &mut Walk,
+) -> Left {
+    let state = |walk: &Walk| {
+        (
+            walk.wrote,
+            walk.changed,
+            walk.git_wrote,
+            walk.configures_git,
+        )
+    };
+    let before = state(walk);
+    let left = walk_line_as_written(cmd, start.clone(), outer, depth, shared, walk);
+    if depth > guardcaps::MAX_NESTING || !crate::heredoc::may_run_git(cmd) {
+        return left;
+    }
+    let built =
+        crate::heredoc::programs_built_as(&crate::heredoc::commands_a_shell_runs(cmd), "git");
+    walk.unlexed |= built.unread;
+    let after = state(walk);
+    for text in &built.texts {
+        (
+            walk.wrote,
+            walk.changed,
+            walk.git_wrote,
+            walk.configures_git,
+        ) = before;
+        walk_line(text, start.clone(), outer, depth, shared, walk);
+    }
+    (
+        walk.wrote,
+        walk.changed,
+        walk.git_wrote,
+        walk.configures_git,
+    ) = after;
+    left
+}
+
+/// [`walk_line`], the line as it is written.
+fn walk_line_as_written(
     cmd: &str,
     start: Whereabouts,
     outer: &Outer<'_>,
@@ -1526,6 +1574,15 @@ fn walk_line(
             let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
             let Some(segments) = shellseg::joined_argv(&unhedged) else {
                 walk.unlexed |= shellwrap::may_name(&runs, "git") || unhedged.contains('$');
+                // Each script a heredoc hands a shell is still read as the lines that shell
+                // runs, from where the line starts.
+                let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
+                if scripts.len() > MAX_FED_BODIES {
+                    walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
+                }
+                for script in scripts.iter().take(MAX_FED_BODIES) {
+                    walk_line(script, start.clone(), outer, depth + 1, shared, walk);
+                }
                 return Left::at(start);
             };
             let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
@@ -3689,7 +3746,7 @@ fn py_int(text: &str) -> Option<i128> {
 /// commits without the word. The filter folds and reads through quoting
 /// ([`shellwrap::may_name`]), because the walk behind it does: `GIT` and `g''it` are git.
 pub fn plane_root_reset_reason(cmd: &str, cwd: &str, root: &str) -> Option<String> {
-    if !shellwrap::may_name(cmd, "git") {
+    if !crate::heredoc::may_run_git(cmd) {
         return None;
     }
     remembering(|| reset_reason(cmd, cwd, root))
