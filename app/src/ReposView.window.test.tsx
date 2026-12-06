@@ -6,7 +6,8 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { REPOS_MODEL_CHANGED, type ReposModel, type ReposModelChanged } from "./bindings";
-import { FIRST_RETRY_MS, ReposView } from "./ReposView";
+import { ReposView } from "./ReposView";
+import { FIRST_RETRY_MS } from "./reposViewFollow";
 import {
   FINISHED,
   NOT_READ,

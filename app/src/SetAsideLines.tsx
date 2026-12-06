@@ -2,28 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
-import {
-  commands,
-  REPOS_MODEL_CHANGED,
-  type PlaneId,
-  type ReposModel,
-  type ReposModelChanged,
-  type SetAsideNotice,
-} from "./bindings";
+import { commands, type PlaneId, type SetAsideNotice } from "./bindings";
 import { REVEAL_SAID } from "./actions";
 import { Notice } from "./Notice";
-import { listen, untilStopped } from "./here";
-import {
-  ASKING,
-  FIRST_RETRY_MS,
-  LAST_RETRY_MS,
-  answered,
-  failed,
-  heard,
-  retried,
-  type Following,
-  type Step,
-} from "./reposViewFollow";
+import { followModel } from "./reposViewFollow";
 
 /**
  * **A folder purlis set aside, on the Explorer's notice line** (A4.3, #8160; R-641, D24.6,
@@ -127,41 +109,28 @@ type Held = {
 
 const NOTHING: Held = { notices: [], viewIsMounted: false };
 
-/** Whether `answer` is a model with its list. A real core never answers otherwise; a stand-in
- *  core in a test may answer `null` or `[]`, which says nothing is set aside. */
-function isAModel(answer: unknown): answer is ReposModel {
-  return (
-    typeof answer === "object" &&
-    answer !== null &&
-    Array.isArray((answer as Partial<ReposModel>).set_aside_notices)
-  );
-}
-
 /**
  * **One project's follow of the model**, shared by every Explorer of it in this window and
- * kept while one is drawn: asked once the window listens for the model's event, then kept by
- * each event in `generation` order (`reposViewFollow.ts`). The window then holds the Repos
- * view's model open (R-305), so it is sent the event. It lets go once the last Explorer of the
- * project is gone, after its last ask settled. Before X1 nothing else in the window holds it.
+ * kept while one is drawn: `followModel` (`reposViewFollow.ts`), which asks once the window
+ * listens for the model's event and keeps it by each event in order. The window then holds the
+ * Repos view's model open (R-305), so it is sent the event. It lets go once the last Explorer
+ * of the project is gone, after its last ask settled. Before X1 nothing else in the window holds
+ * it.
  */
 class Follow {
   held: Held = NOTHING;
-  private following: Following = ASKING;
   private readonly told = new Set<() => void>();
-  private gone = false;
-  private last: Promise<unknown> = Promise.resolve();
-  private retry: ReturnType<typeof setTimeout> | undefined;
-  private failures = 0;
   private readonly stop: () => void;
 
-  constructor(private readonly plane: PlaneId) {
-    const listening = listen<ReposModelChanged>(REPOS_MODEL_CHANGED, ({ payload }) => {
-      if (this.gone || payload.plane !== plane) return;
-      this.step(heard(this.following, payload));
+  constructor(plane: PlaneId) {
+    this.stop = followModel(plane, ({ model }) => {
+      if (model === undefined) return;
+      const next: Held = { notices: model.set_aside_notices, viewIsMounted: model.view_is_mounted };
+      if (next.notices === this.held.notices && next.viewIsMounted === this.held.viewIsMounted)
+        return;
+      this.held = next;
+      for (const tell of this.told) tell();
     });
-    this.stop = untilStopped(listening);
-    const ask = () => !this.gone && this.ask();
-    listening.then(ask, ask);
   }
 
   subscribe(tell: () => void): () => void {
@@ -173,51 +142,8 @@ class Follow {
     return this.told.size > 0;
   }
 
-  private step({ following, ask }: Step) {
-    this.following = following;
-    const model = following.model;
-    const next: Held =
-      model === undefined
-        ? this.held
-        : { notices: model.set_aside_notices, viewIsMounted: model.view_is_mounted };
-    if (next.notices !== this.held.notices || next.viewIsMounted !== this.held.viewIsMounted) {
-      this.held = next;
-      for (const tell of this.told) tell();
-    }
-    if (ask) this.ask();
-  }
-
-  private fails = () => {
-    if (this.gone) return;
-    this.following = failed(this.following);
-    const wait = Math.min(FIRST_RETRY_MS * 2 ** this.failures, LAST_RETRY_MS);
-    this.failures += 1;
-    this.retry = setTimeout(() => {
-      this.retry = undefined;
-      if (!this.gone) this.step(retried(this.following));
-    }, wait);
-  };
-
-  private ask() {
-    clearTimeout(this.retry);
-    this.retry = undefined;
-    this.last = commands.reposModel(this.plane).then((answer) => {
-      if (this.gone) return;
-      if (answer.status !== "ok") return this.fails();
-      this.failures = 0;
-      // An answer that is no model (a stand-in core's) says nothing is set aside, and nothing
-      // more is asked of it.
-      if (!isAModel(answer.data)) return;
-      this.step(answered(this.following, answer.data));
-    }, this.fails);
-  }
-
   end() {
-    this.gone = true;
-    clearTimeout(this.retry);
     this.stop();
-    const plane = this.plane;
-    void this.last.finally(() => commands.reposViewClosed(plane).catch(() => {}));
   }
 }
 

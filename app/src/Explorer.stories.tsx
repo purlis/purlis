@@ -27,6 +27,7 @@ import { Panel, PanelTitle } from "./ui/panel/Panel";
 import { HeadActions } from "./viewHead";
 import { aModel, aWorkspace } from "./ReposView.fixtures";
 import type { SetAsideNotice } from "./bindings";
+import { forgetDismissed } from "./SetAsideLines";
 
 const PLANE = "/plane" as unknown as PlaneId;
 
@@ -478,7 +479,12 @@ export const ExplorerSetAside: Story = {
   args: { repos: ["purlis"], part: "repos" },
   beforeEach: () => {
     core(false, SET_ASIDE);
-    return () => clearMocks();
+    return () => {
+      clearMocks();
+      // The Dismiss in the play is held in module state: a replay in the same page would find
+      // one line without this.
+      forgetDismissed(PLANE);
+    };
   },
   play: async ({ canvas, userEvent }) => {
     const lines = await canvas.findAllByTestId("set-aside-line");

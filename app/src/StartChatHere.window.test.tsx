@@ -69,6 +69,7 @@ function core({ refuse }: { refuse?: string } = {}) {
           piece: "one",
           path: `${ALPHA}/.worktrees/svc/one`,
           branch: "one",
+          name: "one",
           wired: true,
           stale: false,
         },
