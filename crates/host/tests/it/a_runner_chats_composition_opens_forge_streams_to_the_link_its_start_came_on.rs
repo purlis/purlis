@@ -50,6 +50,7 @@ struct ComposesWithItsDoors {
     held_ended: Arc<AtomicBool>,
     opener: OpenerSeen,
     calls_back: CallsBack,
+    ends_slowly: Arc<AtomicBool>,
 }
 
 /// The host a composition's doors call back into as they end, where a test names one.
@@ -57,13 +58,25 @@ type CallsBack = Arc<OnceLock<Hosting>>;
 
 /// What a composition holds for its chat, its opener with it: told when it ends. Where a test
 /// named a host, it calls back into it first, as a confinement's proxy tells the host what it
-/// reached as it ends.
-struct Doors(Arc<AtomicBool>, #[allow(dead_code)] Opens, CallsBack);
+/// reached as it ends; where a test asked, it takes a while to end, as a proxy waits on its
+/// listeners.
+struct Doors(
+    Arc<AtomicBool>,
+    #[allow(dead_code)] Opens,
+    CallsBack,
+    Arc<AtomicBool>,
+);
+
+/// How long doors asked to end slowly take.
+const ENDING_SLOWLY: Duration = Duration::from_millis(300);
 
 impl Drop for Doors {
     fn drop(&mut self) {
         if let Some(host) = self.2.get() {
             host.a_window_linked_from(std::process::id());
+        }
+        if self.3.load(Ordering::SeqCst) {
+            std::thread::sleep(ENDING_SLOWLY);
         }
         self.0.store(true, Ordering::SeqCst);
     }
@@ -84,6 +97,7 @@ impl Compose for ComposesWithItsDoors {
             Arc::clone(&self.held_ended),
             Arc::clone(&opens),
             Arc::clone(&self.calls_back),
+            Arc::clone(&self.ends_slowly),
         )));
         let mut stream = opens(Door::Plain).map_err(|why| why.to_string())?;
         stream.write_all(b"ping").map_err(|why| why.to_string())?;
@@ -138,6 +152,7 @@ struct Linked {
     held_ended: Arc<AtomicBool>,
     opener: OpenerSeen,
     calls_back: CallsBack,
+    ends_slowly: Arc<AtomicBool>,
     _project: tempfile::TempDir,
 }
 
@@ -146,12 +161,14 @@ async fn linked() -> Linked {
     let held_ended = Arc::new(AtomicBool::new(false));
     let opener = OpenerSeen::default();
     let calls_back = CallsBack::default();
+    let ends_slowly = Arc::new(AtomicBool::new(false));
     let (runs, confines) = (StandIns::default(), StandInConfines::default());
     let hosting = Hosting::with(
         ComposesWithItsDoors {
             held_ended: Arc::clone(&held_ended),
             opener: Arc::clone(&opener),
             calls_back: Arc::clone(&calls_back),
+            ends_slowly: Arc::clone(&ends_slowly),
         },
         runs.clone(),
         Hears,
@@ -184,6 +201,7 @@ async fn linked() -> Linked {
         held_ended,
         opener,
         calls_back,
+        ends_slowly,
         _project: project,
     }
 }
@@ -326,7 +344,8 @@ async fn its_end_told(events: &mut Events, program: &str) -> Exit {
 /// **#8288: a Probe's route ends when its program does, before the window is told it ended**,
 /// with no close: by the time its end is told, its confinement has ended, what its composition
 /// held for it is gone, and with it the only opener of its forge streams, so no forge stream can
-/// be opened for it after its end. A chat's stays until it is closed.
+/// be opened for it after its end. Its doors take a while to end, so an end told before they
+/// went would be seen. A chat's stays until it is closed.
 #[tokio::test]
 async fn no_route_outlives_a_probe_whose_program_ended() {
     let Linked {
@@ -337,9 +356,11 @@ async fn no_route_outlives_a_probe_whose_program_ended() {
         confines,
         held_ended,
         opener,
+        ends_slowly,
         _project,
         ..
     } = linked().await;
+    ends_slowly.store(true, Ordering::SeqCst);
     client.subscribe(Default::default()).await.unwrap();
     let window = answers_one_forge_stream(streams);
 
@@ -351,7 +372,8 @@ async fn no_route_outlives_a_probe_whose_program_ended() {
         "held while its probe runs"
     );
 
-    runs.last().ends(Exit::Code(0));
+    let probe = runs.last();
+    std::thread::spawn(move || probe.ends(Exit::Code(0)));
     assert_eq!(its_end_told(&mut events, &program).await, Exit::Code(0));
 
     assert!(
