@@ -139,22 +139,31 @@ fn a_pull_request_from_the_default_branch_is_refused_in_every_spelling_by_graphq
 }
 
 #[test]
-fn a_pull_request_from_a_release_branch_or_another_branch_is_opened_as_any_other() {
+fn a_pull_request_from_the_chats_branch_is_opened_and_from_a_release_or_another_branch_is_not() {
     purlis_core::unsteered!();
     let s = scene();
-    // Writing to the head is where ownership is asked (update-branch), not when it is opened.
-    for head in [
-        "fix",
-        "acme:fix",
-        "refs/heads/fix",
-        "release/1.2",
-        "develop",
-    ] {
+    // Ownership is asked when a pull request is opened too (#7848), not only where it is written
+    // to (update-branch): a merge that deleted the head would end its owner's record.
+    for head in ["fix", "acme:fix", "refs/heads/fix"] {
         for base in ["main", "fix"] {
             let out = create(&s, head, base);
             assert!(forwarded(&out), "graphql {head}->{base}: {out:?}");
             let out = rest_create(&s, head, base);
             assert!(forwarded(&out), "rest {head}->{base}: {out:?}");
+        }
+    }
+    for head in ["release/1.2", "develop"] {
+        for base in ["main", "fix"] {
+            let out = create(&s, head, base);
+            assert!(
+                is_refused(&out, Refusal::UnownedPullHead),
+                "graphql {head}->{base}: {out:?}"
+            );
+            let out = rest_create(&s, head, base);
+            assert!(
+                is_refused(&out, Refusal::UnownedPullHead),
+                "rest {head}->{base}: {out:?}"
+            );
         }
     }
 }
@@ -206,7 +215,10 @@ fn a_pull_request_from_a_non_main_default_branch_is_refused_and_one_from_main_is
             "{head}: {out:?}"
         );
     }
-    assert!(forwarded(&on_ghes("feature")));
+    // Any other head is not the default: it is refused only as a branch the chat does not own
+    // (#7848).
+    let out = on_ghes("feature");
+    assert!(is_refused(&out, Refusal::UnownedPullHead), "{out:?}");
 }
 
 #[test]
@@ -402,7 +414,9 @@ fn a_gitlab_merge_request_from_the_default_branch_is_refused_when_opened() {
         );
     }
     assert!(forwarded(&open("work")));
-    assert!(forwarded(&open("release/1.2")));
+    // A release branch is protected, so never the chat's own (#7848).
+    let out = open("release/1.2");
+    assert!(is_refused(&out, Refusal::UnownedPullHead), "{out:?}");
 }
 
 #[test]
@@ -458,9 +472,14 @@ fn a_gitlab_graphql_merge_request_from_the_default_branch_is_refused_inline_and_
             );
         }
     }
-    for source in ["work", "release/1.2"] {
-        assert!(forwarded(&inline(source)), "inline {source}");
-        assert!(forwarded(&by_variable(source)), "variable {source}");
+    assert!(forwarded(&inline("work")), "inline work");
+    assert!(forwarded(&by_variable("work")), "variable work");
+    // A release branch is protected, so never the chat's own (#7848).
+    for (how, out) in [
+        ("inline", inline("release/1.2")),
+        ("variable", by_variable("release/1.2")),
+    ] {
+        assert!(is_refused(&out, Refusal::UnownedPullHead), "{how}: {out:?}");
     }
 }
 

@@ -774,12 +774,23 @@ pub(crate) fn clone_dir(plane: &Path, ws: &str, repo: &str) -> Result<PathBuf, R
     if !crate::contain::repo_name_ok(repo) {
         return Err(Refusal::BadRepo(repo.to_string()));
     }
-    let clone = within_workspace(plane, ws, &clone_folder(plane, ws, repo)?)?;
+    let clone = clone_within(plane, ws, repo)?;
     let seen = git::run(&clone, &["rev-parse", "--git-dir"], git::READ)?;
     if !seen.ok() {
         return Err(not_read(repo, &seen.err));
     }
     Ok(clone)
+}
+
+/// **The folder of `repo`'s clone in workspace `ws`, held to the workspace**: [`clone_folder`],
+/// reached without a link or a `..` out of it ([`within_workspace`]), as the listing reads it.
+/// Whether it is a repo is not asked.
+pub fn clone_within(plane: &Path, ws: &str, repo: &str) -> Result<PathBuf, Refusal> {
+    Ok(within_workspace(
+        plane,
+        ws,
+        &clone_folder(plane, ws, repo)?,
+    )?)
 }
 
 /// **The folder of `repo`'s clone in workspace `ws`**, in either layout ([`crate::repofolder::folder`]),
