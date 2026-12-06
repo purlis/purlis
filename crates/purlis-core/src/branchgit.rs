@@ -580,15 +580,63 @@ fn found<T: Clone>(
     if !shellwrap::prefilter_text(cmd).contains("git") {
         return (Vec::new(), None);
     }
+    found_at(cmd, cwd, root, unplaced, cdpath, &wanted, 0)
+}
+
+/// How many scripts a line hands a shell are read as lines of their own, at each level; past
+/// it the line is named [`SOME_SUBCOMMAND`], unread, where it may name git.
+const MOST_SCRIPTS_READ: usize = 64;
+
+/// [`found`] of `cmd`, a command line or a script a shell is handed `depth` levels in.
+fn found_at<T: Clone>(
+    cmd: &str,
+    cwd: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+    depth: usize,
+) -> (Vec<InAFolder<T>>, Option<String>) {
+    let unread = || SOME_SUBCOMMAND.to_owned();
+    if depth > crate::guardcaps::MAX_NESTING {
+        let lost = (shellwrap::may_name(cmd, "git") || cmd.contains('$')).then(unread);
+        return (Vec::new(), lost);
+    }
+    let (mut seen, mut lost) = found_on_its_lines(cmd, cwd, root, unplaced, cdpath, wanted);
+    // Each script a heredoc hands a shell is read as the lines that shell runs: where it
+    // stands inside a quote or a substitution, the line around it reads it as one word.
+    let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
+    if scripts.len() > MOST_SCRIPTS_READ {
+        lost = lost.or_else(|| shellwrap::may_name(cmd, "git").then(unread));
+        return (seen, lost);
+    }
+    for script in &scripts {
+        let (more, more_lost) = found_at(script, cwd, root, unplaced, cdpath, wanted, depth + 1);
+        seen.extend(more);
+        lost = lost.or(more_lost);
+    }
+    (seen, lost)
+}
+
+/// [`found_at`] of the lines of `cmd` itself, its scripts left to the caller.
+fn found_on_its_lines<T: Clone>(
+    cmd: &str,
+    cwd: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+) -> (Vec<InAFolder<T>>, Option<String>) {
     // A heredoc body no program that runs text is handed is data, and only the substitutions
     // of one the shell expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs(cmd);
     if let Some(segments) = shellseg::joined_argv(&runs) {
         // A body line a shell may run in place whose program the shell fills in may run git:
         // it is read as git, as the floor reads it as each program it could be.
-        let (mut seen, mut lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
+        let (mut seen, mut lost) =
+            found_in_as_git_may(&segments, cwd, root, unplaced, cdpath, wanted);
         for segments in crate::heredoc::in_place_programs_filled_in_read_as(cmd, "git") {
-            let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
+            let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, wanted);
             seen.extend(more);
             lost = lost.or(more_lost);
         }
@@ -601,7 +649,7 @@ fn found<T: Clone>(
     // A line that does not tokenize cannot be followed, and a git in it may write: what the
     // reading as words names is kept beside whatever the reading without the hedge finds.
     let as_words = || match unplaced {
-        Unplaced::Name => unreadable_may_write(&runs, &wanted),
+        Unplaced::Name => unreadable_may_write(&runs, wanted),
         Unplaced::Stop => None,
     };
     let Some(segments) = shellseg::joined_argv(&unhedged) else {
@@ -612,11 +660,12 @@ fn found<T: Clone>(
         };
         return (Vec::new(), lost);
     };
-    let (mut seen, mut lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
+    let (mut seen, mut lost) = found_in_as_git_may(&segments, cwd, root, unplaced, cdpath, wanted);
     let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
     for text in &hedged.texts {
         if let Some(segments) = shellseg::joined_argv(text) {
-            let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, &wanted);
+            let (more, more_lost) =
+                found_in_as_git_may(&segments, cwd, root, unplaced, cdpath, wanted);
             seen.extend(more);
             lost = lost.or(more_lost);
         }
@@ -625,6 +674,25 @@ fn found<T: Clone>(
         lost = lost.or_else(|| Some(SOME_SUBCOMMAND.to_owned()));
     }
     (seen, lost.or_else(as_words))
+}
+
+/// [`found_in`], and again with each program the shell fills in read as git, as it may be
+/// ([`crate::heredoc::programs_filled_in_read_as`]).
+fn found_in_as_git_may<T: Clone>(
+    segments: &[shellseg::JoinedSegment],
+    cwd: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+) -> (Vec<InAFolder<T>>, Option<String>) {
+    let (mut seen, mut lost) = found_in(segments, cwd, root, unplaced, cdpath, wanted);
+    for segments in crate::heredoc::programs_filled_in_read_as(segments, "git") {
+        let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, wanted);
+        seen.extend(more);
+        lost = lost.or(more_lost);
+    }
+    (seen, lost)
 }
 
 /// [`found`], over the line's `segments`, which lexed.

@@ -1526,6 +1526,15 @@ fn walk_line(
             let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
             let Some(segments) = shellseg::joined_argv(&unhedged) else {
                 walk.unlexed |= shellwrap::may_name(&runs, "git") || unhedged.contains('$');
+                // Each script a heredoc hands a shell is still read as the lines that shell
+                // runs, from where the line starts.
+                let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
+                if scripts.len() > MAX_FED_BODIES {
+                    walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
+                }
+                for script in scripts.iter().take(MAX_FED_BODIES) {
+                    walk_line(script, start.clone(), outer, depth + 1, shared, walk);
+                }
                 return Left::at(start);
             };
             let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
