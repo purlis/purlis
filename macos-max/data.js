@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796534149864,
+  "lastUpdate": 1796535935662,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -13264,6 +13264,126 @@ window.BENCHMARK_DATA = {
             "value": 135,
             "unit": "ms",
             "extra": "median of 10 switches: 128, 122, 143, 135, 142, 135, 149, 162, 130, 132 ms; worst 162 ms; commit c65729f80133043b472e5ba50d5662fada2cd23c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "43ff7d8818a7f10a71b7bcac2f8f938c247ebaef",
+          "message": "Repos view A4.3: set-aside notices on the Explorer's line, folder_reveal by held walk (#8160) (#9131)\n\n* Repos view A4.3 (#8160): folder_reveal opens a set-aside place by its held walk (R-124, #9115)\n\nThe core entry StateRecords::reveal_set_aside takes a ULID mark of the\nworkspace standing set aside, opens its place with Place::open_held and\nhands the file manager the path that walk reached; a link part-way down,\na climbing or absolute place, another workspace's mark or one not set\naside is refused. view_mark's SetAsideNote names only a place plainly\nbelow its root. The app's folder_reveal is a person-only command served\non no link. Adds #9115's place_below test for trash::left.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n* Repos view A4.3 (#8160): the Explorer draws set-aside notices on its notice line (R-641)\n\nUntil X1 mounts Repos, each standing set-aside mark of the workspace is a\nNotice beside the read refusal's: its sentence with its path, the next\nstep word for word, Reveal in {Finder} (folder_reveal by mark) and\nDismiss, which hides it until the project is next opened. Nothing is\ndrawn while view_is_mounted. One follow of the Repos model per project\nin the window, shared by its Explorers. Window test, and a story at 200%\ntext.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n* Repos view A4.3 (#8160): the set-aside follow takes an answer that is no model as nothing set aside\n\nA stand-in core answers repos_model with null or []; the follow read its\nlist and threw in every window test and story that mounts an Explorer.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n* A4.3 review fixes: Reveal hands the opener the held folder's canonical path, stories, tests, changelog (#8160)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n* A4.3: story baselines for the set-aside lines, pulled from run 47603141390 (#8160)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94DXPJ3GDKKGB3Y2NCTMBQA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T04:39:04Z",
+          "tree_id": "e862fcc5e41885e1a46f2500d24f11c8663819f6",
+          "url": "https://github.com/purlis/purlis/commit/43ff7d8818a7f10a71b7bcac2f8f938c247ebaef"
+        },
+        "date": 1796535926710,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 43, 41, 41, 42, 38, 41, 41, 43, 40 ms; worst 49 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 44, 42, 46, 45, 44, 45, 43, 43, 40 ms; worst 57 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 75, 51, 48, 52, 68, 51, 46, 51, 51, 50 ms; worst 75 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 55, 50, 51, 49, 58, 47, 46, 49, 44 ms; worst 58 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 44, 39, 42, 37, 42, 48, 40, 46 ms; worst 48 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 311, 309, 306, 319, 312, 315, 306, 311, 326 ms; worst 326 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 50, 42, 43, 47, 36, 43, 56, 48, 38 ms; worst 56 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 125, 130, 143, 126, 127, 129, 139, 124, 139 ms; worst 143 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 41, 39, 44, 40, 44, 40, 42, 43 ms; worst 48 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 41, 39, 41, 38, 37, 38, 38, 40 ms; worst 41 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 43, 41, 40, 43, 45, 44, 42, 44 ms; worst 45 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 32, 43, 38, 44, 43, 41, 44, 44, 42 ms; worst 44 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 51, 41, 43, 53, 38, 49, 44, 42 ms; worst 53 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 265,
+            "unit": "ms",
+            "extra": "median of 10 switches: 266, 284, 265, 258, 253, 281, 260, 265, 261, 269 ms; worst 284 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 70, 47, 38, 39, 41, 41, 47, 52, 43, 45 ms; worst 70 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 134.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 140, 135, 128, 134, 128, 144, 127, 136, 128, 151 ms; worst 151 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
