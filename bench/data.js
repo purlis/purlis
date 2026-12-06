@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796583878365,
+  "lastUpdate": 1796592167052,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71064,6 +71064,48 @@ window.BENCHMARK_DATA = {
             "value": 101.27003049999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.598, 100.795, 101.270, 101.569, 101.713 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8845fdc3868ff8c65da79e7e49e892bc2f8bbafd",
+          "message": "A7b: per-run scene, so the mutating live forge cases go live (Part of #8839) (round 2) (#9144)\n\n* A7b: per-run scene, so the mutating live cases go live on GitHub (Part of #8839)\n\nScene::per_run pushes live/<run>/<case>/base and head and opens the case's own\nrequest; a merge lands in live/** only, and enqueue_at goes through queue's merge\nqueue. A finally closes the request, deletes the branches and sweeps old\nlive/ refs and the fixture's own live/ requests older than a day, chosen by a\npure function; a stranger's fork request or issue survives. NOT_LIVE is now\n[(case, Kind, why)] plus UNVERIFIED_TIER, and GitHub's drops to six.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9620T36ZDS6XN4JE182Y0KX\nPurlis-Persona: steward\n\n* A7b round 2: live merge_when_ready is ours and polled, request_auto_merge pinned, the sweep keeps a live run's base, keep_images runs for real (Part of #8839)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9693KKK0TXXX77JPDVE7276\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T20:31:58Z",
+          "tree_id": "40b9be1d2d78f0250ccebfb19dd20daa97df4856",
+          "url": "https://github.com/purlis/purlis/commit/8845fdc3868ff8c65da79e7e49e892bc2f8bbafd"
+        },
+        "date": 1796592159272,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.376361,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.358, 0.371, 0.376, 0.378, 0.393 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.361383,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.263, 16.340, 16.361, 16.380, 16.695 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1060005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.297, 100.593, 101.106, 101.277, 102.278 ms"
           }
         ]
       }
