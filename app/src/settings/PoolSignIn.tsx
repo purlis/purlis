@@ -18,6 +18,7 @@ import { Badge } from "../ui/badge/Badge";
 import { Button } from "../ui/button/Button";
 import { Card } from "../ui/card/Card";
 import { TextField } from "../ui/field/Field";
+import { updateWaiting, useUpdatesHere } from "../Updates";
 import { SettingActions } from "./components";
 import { ReplaceRunner } from "./PoolLimits";
 import { SignInTerminal, type Printer } from "./SignInTerminal";
@@ -37,9 +38,12 @@ export type StripStep =
  * (#8650): asked of the core once a start is refused for it; Replace the runner where the window
  * can move the pool to this version's image, the same act, asked first, as everywhere a runner is
  * replaced (`ReplaceRunner`), or why not, in words a sentence is made of. `at` is where the
- * replacing is: offered, asked in its dialog, or under way.
+ * replacing is: offered, asked in its dialog, or under way. `newer` where the runner runs a newer
+ * purlis than this desktop (#8711): replacing it would take it back, so nothing of the runner is
+ * offered, and the strip offers to update purlis where an update is waiting.
  */
 export type RunnerOffer =
+  | { state: "newer" }
   | { state: "asking" }
   | { state: "offered"; at: "ready" | "asked" | "replacing"; refused?: string }
   | { state: "not_offered"; why: string };
@@ -290,6 +294,11 @@ export function PoolSignIn({
           // Out of the pool's wait for the runner's answer, what to raise it to came with the
           // refusal, as a chat's start offers it (#8494).
           setLimitOffer(started.error.limit ?? undefined);
+          // A runner newer than this desktop: this desktop is what moves (#8711).
+          if ("runner_ahead" in started.error && started.error.runner_ahead != null) {
+            setRunner({ state: "newer" });
+            return;
+          }
           // A runner of another version: whether it can be moved to this one is asked (#8650).
           const behind =
             "runner_behind" in started.error ? started.error.runner_behind?.pool : null;
@@ -426,6 +435,14 @@ export function PoolSignIn({
     );
   };
 
+  // Where the runner is newer, the update waiting is the next step, in the title bar's dialog,
+  // which says what installing costs first (#8711).
+  const updates = useUpdatesHere();
+  const updatePurlis =
+    false && runner?.state === "newer" && updates !== undefined && updateWaiting(updates.state)
+      ? updates.show
+      : undefined;
+
   return (
     <SignInStrip
       pool={pool}
@@ -446,6 +463,7 @@ export function PoolSignIn({
       onRaiseLimit={raiseAndTryAgain}
       runner={runner}
       runnerActs={runnerActs}
+      onUpdatePurlis={updatePurlis}
       onEnd={onEnd}
       onTerminal={onTerminal}
       terminal={inTerminal ? { printer, onType: type, attempt } : undefined}
@@ -502,6 +520,8 @@ export type SignInStripProps = {
   /** What the strip offers where the runner runs another version (#8650). */
   runner?: RunnerOffer;
   runnerActs?: RunnerActs;
+  /** Opens the update dialog, where the runner is newer and an update is waiting (#8711). */
+  onUpdatePurlis?: () => void;
   onEnd: (signedIn: boolean) => void;
   onTerminal?: () => void;
   /** The strip's terminal, while a login runs in it or just ended there. */
@@ -553,7 +573,12 @@ export function SignInStrip(props: SignInStripProps) {
           </Button>
         ) : over ? (
           <>
-            {props.runner?.state === "offered" && props.runnerActs !== undefined ? (
+            {props.onUpdatePurlis !== undefined ? (
+              // Trying again on a runner newer than this desktop would be refused again.
+              <Button size="sm" variant="primary" onPress={props.onUpdatePurlis}>
+                Update purlis…
+              </Button>
+            ) : props.runner?.state === "offered" && props.runnerActs !== undefined ? (
               // Trying again on the same runner would be refused again: this replaces it first.
               <Button
                 size="sm"

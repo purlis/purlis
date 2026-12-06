@@ -12697,6 +12697,13 @@ export type LimitRefused = {
 	 *  never read from words. Absent for every other refusal.
 	 */
 	runner_behind?: RunnerBehind | null,
+	/**
+	 *  **The pool a sign-in was to run on, where its runner runs a newer purlis than this
+	 *  desktop** (#8711): nothing started, and replacing the runner would take it back, so the
+	 *  window offers to update purlis where an update is waiting. Only where this machine found
+	 *  it so ([`runner_ahead`]), never read from words. Absent for every other refusal.
+	 */
+	runner_ahead?: RunnerBehind | null,
 };
 
 /**  A range of lines, as the window names one: both ends counted from 1 and included. */
@@ -18583,7 +18590,10 @@ export type RunnerAway = {
 	ended: RunEndedOnARunner[],
 };
 
-/**  **A sign-in's pool whose runner runs an older purlis than this desktop** (#8650). */
+/**
+ *  **A sign-in's pool whose runner runs another purlis than this desktop**: an older one
+ *  (#8650) or a newer one (#8711).
+ */
 export type RunnerBehind = {
 	pool: string,
 };
