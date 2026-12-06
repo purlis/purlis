@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796540640042,
+  "lastUpdate": 1796551250087,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70938,6 +70938,48 @@ window.BENCHMARK_DATA = {
             "value": 101.523403,
             "unit": "ms",
             "extra": "median of 5 runs: 101.202, 101.410, 101.523, 101.746, 101.790 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9426cb817a72911d2f96d90c15f26a20bc1d61da",
+          "message": "Repos view follow-ups: the head's name, no nameOf fallback, one follow loop (#9089) (#9137)\n\n* Repos view follow-ups: head names the repo before its listing, rows draw core's name alone, one follow loop (#9089, part of #9134)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M95492TV97M5XV7B0NBJ57FF\nPurlis-Persona: steward\n\n* Repos view #9089/#9134: add the followModel loop test and the head-name fragment\n\nBoth were left untracked in f8e6059a8f; the #9137 review caught it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T09:11:46Z",
+          "tree_id": "75738f204c4ab0b833ccec15f66de5352e43bbb4",
+          "url": "https://github.com/purlis/purlis/commit/9426cb817a72911d2f96d90c15f26a20bc1d61da"
+        },
+        "date": 1796551237696,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.427141,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.412, 0.425, 0.427, 0.433, 0.435 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.627957000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.244, 16.411, 16.628, 16.670, 16.678 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.724483,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.313, 101.447, 101.724, 101.955, 101.967 ms"
           }
         ]
       }
