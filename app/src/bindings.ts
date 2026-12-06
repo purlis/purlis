@@ -1069,7 +1069,8 @@ export const commands = {
 	 *  **Read chat `session`'s held merge again**, of request `number` of `repo` at `head`, before
 	 *  Merge asks once more (Q248): the forge is read with the app's own login, and the ask shows
 	 *  what it says now, with the time of the read. A head that moved retires the ask for one at the
-	 *  new head. An ask that waits no more is not raised again.
+	 *  new head, unless the chat pinned the ask to its head: then the ask is retired, none is raised,
+	 *  and the re-read is refused (#9070). An ask that waits no more is not raised again.
 	 */
 	rereadHeldMerge: (plane: PlaneId, session: number, repo: string, number: number, head: string) => typedError<MergeReread, string>(__TAURI_INVOKE("reread_held_merge", { plane, session, repo, number, head })),
 	/**
@@ -13247,8 +13248,9 @@ export type MergeFocus =
  */
 export type MergeReread = {
 	/**
-	 *  The head the request is at now: another than the ask's, and that ask is retired for one
-	 *  at this head (Q242).
+	 *  The head the request is at now. Where it is another than the ask's, that ask is retired
+	 *  for one at this head (Q242); a pinned ask is retired with none raised, and the re-read is
+	 *  refused instead (#9070).
 	 */
 	head: string,
 	facts: MergeShown,
