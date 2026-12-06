@@ -62,6 +62,32 @@ pub struct Scene {
     pub created: Option<(u64, String)>,
     /// Whether `main` lands through a merge queue or train.
     pub queue: bool,
+    /// The branch the scene's request lands in: `main`, or on a live forge a case's own
+    /// per-run base ([`Scene::per_run`]).
+    pub base: String,
+    /// The repo of the owner the mutating cases ask about: `api`, or `queue` for the case that
+    /// puts a request through a merge queue.
+    pub repo: String,
+    /// The failed check the `annotations` case reads, as its forge's id and its name: on a
+    /// live forge the one run of `charter/red`'s head, where the fixture holds one.
+    pub red: Option<(u64, String)>,
+}
+
+/// What `live.rs` made for one case's own request: its branches and, unless the case opens the
+/// request itself, the request into the per-run base (spec §7, "Per-run requests").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerRun {
+    pub repo: String,
+    /// `live/<run>/<case>/base`, at the repo's `main`, or `main` itself where the request goes
+    /// through the merge queue.
+    pub base: String,
+    /// `live/<run>/<case>/head`, one commit more than `main`.
+    pub head_branch: String,
+    pub head: String,
+    /// The request's number, when `live.rs` opened it.
+    pub number: Option<u64>,
+    /// Whether the base lands through a merge queue.
+    pub queue: bool,
 }
 
 impl Scene {
@@ -100,7 +126,37 @@ impl Scene {
                 .into(),
             )),
             queue: true,
+            base: "main".into(),
+            repo: "api".into(),
+            red: Some((4, "lint".into())),
         }
+    }
+
+    /// This scene, asked about the per-run request `run` describes, so a case that mutates
+    /// mutates only what its own run made: the request, its head and its base, never the
+    /// fixture's open request or `main`.
+    pub fn per_run(&self, run: &PerRun) -> Scene {
+        let mut scene = self.clone();
+        scene.repo = run.repo.clone();
+        scene.base = run.base.clone();
+        scene.opened_from = run.head_branch.clone();
+        scene.head = run.head.clone();
+        scene.head_at = HeadAt {
+            sha: run.head.clone(),
+            base: run.base.clone(),
+            ..self.head_at.clone()
+        };
+        scene.queue = run.queue;
+        if let Some(number) = run.number {
+            scene.open = number;
+            scene.opened = Some(number);
+        }
+        scene
+    }
+
+    /// `owner/repo` of the repo the mutating cases ask about.
+    pub fn target(&self) -> String {
+        self.path(&self.repo)
     }
 
     /// `owner/name`.
@@ -144,11 +200,11 @@ impl Scene {
     /// The page of request `number` of `api`.
     pub fn request_url(&self, number: u64) -> String {
         match self.kind {
-            Kind::GitHub => format!("https://{}/{}/pull/{number}", self.host, self.path("api")),
+            Kind::GitHub => format!("https://{}/{}/pull/{number}", self.host, self.target()),
             Kind::GitLab => format!(
                 "https://{}/{}/-/merge_requests/{number}",
                 self.host,
-                self.path("api")
+                self.target()
             ),
         }
     }
