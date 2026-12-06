@@ -8,8 +8,10 @@
 //!   `<repo>`, so a fake that answers on another host is a difference.
 //! - **Ids, node ids, gids and commit shas** are named `<id:n>`, `<node:n>` and `<sha:n>` in
 //!   order of first appearance, across every step the one [`Normaliser`] reads (a scenario
-//!   run's), so "the commit step 2 pushed" is the same name in step 4. A document is read in the
-//!   order its keys come, after the sets the scenario declares are sorted.
+//!   run's), so "the commit step 2 pushed" is the same name in step 4. A document is read with
+//!   each object's keys in sorted order, and each list in the order it came, after the sets the
+//!   scenario declares are sorted. A number and a string of digits are two kinds (`<id:n>` and
+//!   `<id-string:n>`): the number `41` and the string `"41"` differ.
 //! - **Only the sets the scenario declares are sorted** ([`Set`]), by a natural key the step
 //!   names, and **never by a value that is about to be renamed**: a key that is an id, a node id
 //!   or a sha is refused ([`SetError::KeyIsRenamed`]), because sorting by it would order the two
@@ -19,7 +21,8 @@
 //!   order of an undeclared list is a difference.
 //! - **Every timestamp is `<time>`**.
 //! - **Headers** are kept from the allowlist ([`crate::scrub::HEADERS`]) only; `Link` is read as
-//!   its relations, in the order of their `rel`, with each URL normalised.
+//!   its relations, in the order of their `rel`, with each URL normalised. A value with anything
+//!   the relations' shape (`<url>; rel="x"`) does not read is kept whole, never read in part.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -134,6 +137,7 @@ pub struct Normaliser {
     repo: String,
     run: Option<String>,
     ids: Names,
+    id_strings: Names,
     nodes: Names,
     shas: Names,
 }
@@ -147,6 +151,7 @@ impl Normaliser {
             repo: repo.to_owned(),
             run: None,
             ids: Names::default(),
+            id_strings: Names::default(),
             nodes: Names::default(),
             shas: Names::default(),
         }
@@ -197,7 +202,11 @@ impl Normaliser {
             .captures_iter(value)
             .map(|c| (c[2].to_owned(), c[1].to_owned()))
             .collect();
-        if relations.is_empty() {
+        // Anything the pattern does not read (another parameter, a relation without its `rel`) is
+        // kept raw: a relation dropped here would be a difference no transcript could show.
+        let rest = re(&R, r#"<([^>]*)>\s*;\s*rel="([^"]*)""#).replace_all(value, "");
+        let unread = rest.chars().any(|c| !c.is_whitespace() && c != ',');
+        if relations.is_empty() || unread {
             return self.text(value);
         }
         relations.sort();
@@ -211,9 +220,13 @@ impl Normaliser {
     fn walk(&mut self, value: &Value, key: Option<&str>) -> Value {
         match value {
             Value::Object(map) => {
+                // By key, whatever order the document came in: the order a forge writes an object's
+                // keys is not part of its answer, and it must not decide which id is `<id:1>`.
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
                 let mut out = Map::new();
-                for (k, v) in map {
-                    out.insert(k.clone(), self.walk(v, Some(k)));
+                for k in keys {
+                    out.insert(k.clone(), self.walk(&map[k], Some(k)));
                 }
                 Value::Object(out)
             }
@@ -230,9 +243,11 @@ impl Normaliser {
         let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
         match key {
             Some(k) if node_key(k) => self.nodes.name("node", text),
-            Some("id") if digits => self.ids.name("id", text),
+            // A number and a string of digits are two kinds: the forge that moves an id from the
+            // one to the other has changed its answer.
+            Some("id") if digits => self.id_strings.name("id-string", text),
             Some("id") => self.nodes.name("node", text),
-            Some(k) if id_key(k) && digits => self.ids.name("id", text),
+            Some(k) if id_key(k) && digits => self.id_strings.name("id-string", text),
             _ if node_shape(text) => self.nodes.name("node", text),
             _ => self.text(text),
         }

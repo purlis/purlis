@@ -148,7 +148,7 @@ impl Scenario {
     /// # Errors
     ///
     /// A file that is not a scenario, or a step that is missing what it does, names a variable
-    /// that does not exist, or spells out a repo.
+    /// that does not exist, spells out a repo or pushes anywhere but `{{run_branch}}`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let scenario: Self = toml::from_str(text).map_err(|e| format!("not a scenario: {e}"))?;
         scenario.check()?;
@@ -245,13 +245,18 @@ impl Scenario {
                         need("equals", step.equals.is_some())?;
                         need("tries", step.tries.is_some_and(|t| t > 0))?;
                     }
-                    if let Some(path) = &step.path
-                        && path.starts_with("repos/")
-                        && !path.starts_with("repos/{{owner}}/{{repo}}")
-                    {
-                        return Err(at(
-                            "a repo is named `{{owner}}/{{repo}}`, never spelled out",
-                        ));
+                    if let Some(path) = &step.path {
+                        // `gh api` takes a leading `/` and any case of `repos`: both name the
+                        // same repo, so both are read as `repos/…`.
+                        let path = path.trim_start_matches('/');
+                        let own = "repos/{{owner}}/{{repo}}";
+                        if path.to_ascii_lowercase().starts_with("repos/")
+                            && !(path == own || path.starts_with(&format!("{own}/")))
+                        {
+                            return Err(at(
+                                "a repo is named `{{owner}}/{{repo}}`, never spelled out",
+                            ));
+                        }
                     }
                 }
                 Do::Graphql => {
@@ -265,13 +270,9 @@ impl Scenario {
                 Do::GitPush => {
                     need("to", step.to.is_some())?;
                     need("commit", step.commit.is_some())?;
-                    if step
-                        .to
-                        .as_deref()
-                        .is_some_and(|to| !to.contains("{{run_branch}}"))
-                    {
+                    if step.to.as_deref().map(str::trim) != Some("{{run_branch}}") {
                         return Err(at(
-                            "a push goes to `{{run_branch}}`, the one branch a run may write",
+                            "a push goes to `{{run_branch}}` and nothing else, the one branch a run may write",
                         ));
                     }
                 }

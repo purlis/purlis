@@ -57,7 +57,7 @@ use scene::{MERGE, SAVE, SHA, Scene};
 const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
 
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-const CASES: [&str; 43] = [
+pub(crate) const CASES: [&str; 43] = [
     "owned",
     "about",
     "reachable",

@@ -26,6 +26,26 @@ fn a_step_that_spells_a_repo_out_is_refused() {
 }
 
 #[test]
+fn a_repo_spelled_out_behind_a_leading_slash_or_in_another_case_is_refused() {
+    for path in [
+        "/repos/acme/app/pulls",
+        "//repos/acme/app/pulls",
+        "Repos/acme/app/pulls",
+        "repos/{{owner}}/{{repo}}x/pulls",
+        "repos/{{owner}}/other/pulls",
+    ] {
+        let err = Scenario::parse(&one(&format!(
+            "do = \"rest\"\nmethod = \"GET\"\npath = \"{path}\"\nwhole = true"
+        )))
+        .unwrap_err();
+        assert!(err.contains("never spelled out"), "{path}: {err}");
+    }
+    let own =
+        "do = \"rest\"\nmethod = \"GET\"\npath = \"/repos/{{owner}}/{{repo}}/pulls\"\nwhole = true";
+    assert!(Scenario::parse(&one(own)).is_ok());
+}
+
+#[test]
 fn a_variable_that_does_not_exist_is_refused_and_named() {
     let err = Scenario::parse(&one(
         "do = \"rest\"\nmethod = \"GET\"\npath = \"repos/{{owner}}/{{repo}}/pulls/{{pr}}\"\nwhole = true",
@@ -53,6 +73,21 @@ fn a_push_goes_only_to_the_run_branch() {
     let err =
         Scenario::parse(&one("do = \"git-push\"\nto = \"main\"\ncommit = \"x\"")).unwrap_err();
     assert!(err.contains("run_branch"), "{err}");
+}
+
+#[test]
+fn a_push_goes_to_the_run_branch_exactly_not_to_a_name_that_holds_it() {
+    for to in [
+        "{{run_branch}}-x",
+        "other/{{run_branch}}",
+        "{{run_branch}}/x",
+    ] {
+        let err = Scenario::parse(&one(&format!(
+            "do = \"git-push\"\nto = \"{to}\"\ncommit = \"x\""
+        )))
+        .unwrap_err();
+        assert!(err.contains("run_branch"), "{to}: {err}");
+    }
 }
 
 #[test]

@@ -304,3 +304,45 @@ fn the_runs_own_id_is_read_as_the_run_so_two_nights_read_the_same() {
     // A number that only contains the run's digits is another number.
     assert_eq!(night("99")["other"], "live/9999/j4");
 }
+
+#[test]
+fn the_number_41_and_the_string_41_are_different_after_naming() {
+    let number = real().body(&json!({"id": 41}), &[]).unwrap();
+    let string = real().body(&json!({"id": "41"}), &[]).unwrap();
+    assert_ne!(number, string, "{number} and {string}");
+    assert_eq!(number, json!({"id": "<id:1>"}));
+    assert_eq!(string, json!({"id": "<id-string:1>"}));
+    let other = real().body(&json!({"repo_id": "41"}), &[]).unwrap();
+    assert_eq!(other, json!({"repo_id": "<id-string:1>"}));
+}
+
+#[test]
+fn ids_are_numbered_by_sorted_key_whatever_order_the_document_came_in() {
+    // `from_str` keeps the order written when serde_json's `preserve_order` is on anywhere in the
+    // build: the two documents hold the same object with its keys the other way round.
+    let one: serde_json::Value =
+        serde_json::from_str(r#"{"b": {"id": 2}, "a": {"id": 1}}"#).unwrap();
+    let two: serde_json::Value =
+        serde_json::from_str(r#"{"a": {"id": 9}, "b": {"id": 8}}"#).unwrap();
+    assert_eq!(
+        real().body(&one, &[]).unwrap(),
+        real().body(&two, &[]).unwrap()
+    );
+    assert_eq!(
+        real().body(&one, &[]).unwrap(),
+        json!({"a": {"id": "<id:1>"}, "b": {"id": "<id:2>"}})
+    );
+}
+
+#[test]
+fn a_link_relation_the_pattern_does_not_read_keeps_the_whole_value() {
+    let with_title = "<https://api.github.com/repositories/777/commits?page=2>; title=\"x\"; rel=\"next\", \
+                      <https://api.github.com/repositories/777/commits?page=9>; rel=\"last\"";
+    let kept = real().headers(&pairs(&[("Link", with_title)]));
+    assert!(kept["Link"].contains("title=\"x\""), "{kept:?}");
+    assert!(kept["Link"].contains("rel=\"next\""), "{kept:?}");
+    let other =
+        "<https://api.github.com/repositories/777/commits?page=2>; rel=\"next\", <https://x>";
+    let kept = real().headers(&pairs(&[("Link", other)]));
+    assert!(kept["Link"].contains("<https://x>"), "{kept:?}");
+}
