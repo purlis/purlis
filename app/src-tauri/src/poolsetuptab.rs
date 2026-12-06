@@ -2123,6 +2123,10 @@ pub struct PoolSetupTried {
     /// **The link's round trip** (#6272, ADR 0123 §6), measured once a chat started on a pool on
     /// another machine: `about` is `link`. None for a pool on this machine.
     pub link: Option<PoolSetupCheck>,
+    /// **The forge lines** (#8288, ADR 0128): `gh` and `git push`, each as a Probe on the pool's
+    /// runner proved it by its exit, or `skip` with the reason it was not checked. Empty where
+    /// Try it stopped before its chat started.
+    pub forge: Vec<PoolSetupCheck>,
     /// The workspace its chat started in, where it got that far: where Open a chat opens.
     pub workspace: Option<String>,
 }
@@ -2307,6 +2311,7 @@ fn failed(why: String, step: Option<purlis_core::poolsetup::StepId>) -> PoolSetu
         }),
         cancelled: false,
         link: None,
+        forge: Vec::new(),
         workspace: None,
     }
 }
@@ -2371,6 +2376,7 @@ const CANCELLED: PoolSetupTried = PoolSetupTried {
     failed: None,
     cancelled: true,
     link: None,
+    forge: Vec::new(),
     workspace: None,
 };
 
@@ -2540,7 +2546,7 @@ fn try_on(
         profile: Some(profile.clone()),
         persona: None,
         name: name.clone(),
-        cwd: Some(cwd),
+        cwd: Some(cwd.clone()),
         resume: None,
         show_footer: false,
         resuming: None,
@@ -2565,7 +2571,7 @@ fn try_on(
         name,
         resume: ready.session.clone(),
         active: false,
-        profile: Some(profile),
+        profile: Some(profile.clone()),
         persona: None,
         show_footer: false,
         pinned: false,
@@ -2640,12 +2646,160 @@ fn try_on(
     poolsetup::tried(config, pool, at).map_err(|why| {
         format!("A chat started on {pool}, and purlis couldn't keep that it did: {why}")
     })?;
+    // With its chat closed, a Probe on the same runner proves gh and git push by their exits
+    // (#8288). What it finds is said beside the chat's proof: it never undoes it.
+    let Some(forge) = forge_proved(
+        held,
+        config,
+        &ForgeTry {
+            pool,
+            workspace: &workspace,
+            workspace_dir: &cwd,
+            profile: &profile,
+        },
+        trying_now,
+    ) else {
+        return Ok(CANCELLED);
+    };
     Ok(PoolSetupTried {
         failed: None,
         cancelled: false,
         link: link_measured(config, docker, pool),
+        forge,
         workspace: Some(workspace),
     })
+}
+
+/// What Try it's forge lines are proved on.
+#[cfg(unix)]
+struct ForgeTry<'a> {
+    pool: &'a str,
+    workspace: &'a str,
+    workspace_dir: &'a std::path::Path,
+    profile: &'a str,
+}
+
+/// One forge line: `gh` or `git push`, with `verdict` `ok`, `missing` or `skip`.
+#[cfg(unix)]
+fn forge_line(verdict: &str, title: &str, more: Option<&str>) -> PoolSetupCheck {
+    PoolSetupCheck {
+        about: "identity".to_owned(),
+        verdict: verdict.to_owned(),
+        title: title.to_owned(),
+        more: more.map(str::to_owned),
+        took_ms: None,
+        waiting_on: None,
+    }
+}
+
+/// **Both forge lines unchecked, for `why`** (#8288): what the person reads where a Probe was not
+/// run or did not say. A line that was not checked is never an `ok`.
+#[cfg(unix)]
+fn forge_lines_unchecked(why: &str) -> Vec<PoolSetupCheck> {
+    vec![
+        forge_line("skip", "gh wasn't checked", Some(why)),
+        forge_line("skip", "git push wasn't checked", Some(why)),
+    ]
+}
+
+/// **Try it's forge lines, read from a Probe's exit** (#8288, ADR 0128): `gh` and the dry-run
+/// `git push`, each `ok`, `missing` or `skip`. Nothing the Probe printed is read (ADR 0076).
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolSetupCheck>> {
+    use crate::forgeroute::probe::{NotChecked, Probed};
+    use purlis_session_protocol::probe::{Line, Reading};
+    Some(match probed {
+        Probed::Cancelled => return None,
+        Probed::Read { reading, repo } => {
+            let line = |name: &str, line: Line, ok: String, missing: String, more: &str| match line {
+                Line::Passed => forge_line("ok", &ok, None),
+                Line::Failed => forge_line("missing", &missing, Some(more)),
+                Line::NotChecked => forge_line(
+                    "skip",
+                    &format!("{name} wasn't checked"),
+                    Some("The check before it failed."),
+                ),
+            };
+            vec![
+                line(
+                    "gh",
+                    reading.gh(),
+                    "gh works as your sign-in".to_owned(),
+                    "gh failed on the pool's runner".to_owned(),
+                    "Your forge sign-in wasn't accepted there. Check the Forge sign-in step, then \
+                     try again.",
+                ),
+                line(
+                    "git push",
+                    reading.push(),
+                    format!("git push to {repo} works (a dry run, nothing pushed)"),
+                    format!("git push to {repo} failed on the pool's runner"),
+                    "The forge refused a push to this repository. Check that your sign-in may \
+                     push to it, then try again.",
+                ),
+            ]
+        }
+        Probed::NotChecked(NotChecked::NoClone) => forge_lines_unchecked(
+            "No clone in this workspace is on a forge purlis serves, so there was nothing to push to.",
+        ),
+        Probed::NotChecked(NotChecked::TokenConnection) => {
+            forge_lines_unchecked(POOL_ON_A_TOKEN_CONNECTION)
+        }
+        Probed::NotChecked(NotChecked::HostBefore) => forge_lines_unchecked(RUNNER_BEFORE_PROBES),
+        Probed::NotChecked(NotChecked::Refused(why)) => forge_lines_unchecked(why),
+        Probed::NotChecked(NotChecked::Reading(Reading::NotSetUp)) => forge_lines_unchecked(
+            "The runner couldn't set the check up, so it proved nothing. Try again.",
+        ),
+        Probed::NotChecked(NotChecked::Reading(_)) => forge_lines_unchecked(
+            "The check didn't finish on the runner, so it proved nothing. Try again.",
+        ),
+    })
+}
+
+/// What Try it says where the pool's runner is not paired with this desktop (#8288, N5).
+#[cfg(unix)]
+const POOL_ON_A_TOKEN_CONNECTION: &str =
+    "This pool's runner uses its own token connection, so gh and git push there don't use your \
+     sign-in. Pair this desktop with the runner to check them.";
+
+/// What Try it says where the runner's purlis is before the one that runs a Probe (#8288, N5).
+#[cfg(unix)]
+const RUNNER_BEFORE_PROBES: &str =
+    "The runner's purlis is older than the one that checks gh and git push. Update the runner, \
+     then try again.";
+
+/// **Runs the Probe and says its two lines** (#8288): none where the person cancelled it.
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn forge_proved(
+    held: &std::sync::Arc<crate::planes::Held>,
+    config: &std::path::Path,
+    of: &ForgeTry<'_>,
+    trying_now: &Trying,
+) -> Option<Vec<PoolSetupCheck>> {
+    let ask = crate::forgeroute::probe::ProbeAsk {
+        project: held.root(),
+        pool: of.pool,
+        workspace: of.workspace,
+        workspace_dir: of.workspace_dir,
+        profile: of.profile,
+    };
+    let probed = crate::forgeroute::probe::probe_a_pool_runner(config, &ask, |probe| {
+        held.chats()
+            .sessions()
+            .run_probe(probe, &|| trying_now.cancelled())
+    });
+    forge_lines_of(&probed)
+}
+
+/// Without the forge routes, gh and git push there are the runner's own (#8288, N5).
+#[cfg(all(unix, not(feature = "forge-wiring")))]
+fn forge_proved(
+    _held: &std::sync::Arc<crate::planes::Held>,
+    _config: &std::path::Path,
+    _of: &ForgeTry<'_>,
+    _trying_now: &Trying,
+) -> Option<Vec<PoolSetupCheck>> {
+    Some(forge_lines_unchecked(POOL_ON_A_TOKEN_CONNECTION))
 }
 
 /// **Try it's line for the link** (#6272, ADR 0123 §6): the round trip to the machine of pool
@@ -2766,6 +2920,62 @@ mod tests {
     use crate::dockerpools::RunnerImageOffered;
     use crate::skillrun::Watched;
     use purlis_core::poolsetup::StepId;
+
+    /// **Try it's forge lines are read from a Probe's exit and nothing else** (#8288, ADR 0076):
+    /// a pass is two `ok` lines, a failed gh leaves push unchecked, and a Probe that did not say
+    /// is never an `ok`.
+    #[cfg(feature = "forge-wiring")]
+    #[test]
+    fn try_its_forge_lines_say_only_what_the_probes_exit_proved() {
+        use crate::forgeroute::probe::{NotChecked, Probed};
+        use purlis_session_protocol::probe::Reading;
+        let read = |reading| Probed::Read {
+            reading,
+            repo: "acme/app".to_owned(),
+        };
+        let verdicts = |probed: &Probed| -> Vec<String> {
+            super::forge_lines_of(probed)
+                .expect("lines")
+                .into_iter()
+                .map(|line| line.verdict)
+                .collect()
+        };
+
+        assert_eq!(verdicts(&read(Reading::Passed)), ["ok", "ok"]);
+        assert_eq!(verdicts(&read(Reading::GhFailed)), ["missing", "skip"]);
+        assert_eq!(verdicts(&read(Reading::PushFailed)), ["ok", "missing"]);
+        for not in [
+            NotChecked::NoClone,
+            NotChecked::TokenConnection,
+            NotChecked::HostBefore,
+            NotChecked::Refused("no".to_owned()),
+            NotChecked::Reading(Reading::NotSetUp),
+            NotChecked::Reading(Reading::DidNotFinish),
+        ] {
+            assert_eq!(
+                verdicts(&Probed::NotChecked(not.clone())),
+                ["skip", "skip"],
+                "{not:?}"
+            );
+        }
+        assert!(super::forge_lines_of(&Probed::Cancelled).is_none());
+    }
+
+    /// **A pool on a token connection, or a runner before 1.108, says so** (#8288, N5).
+    #[cfg(feature = "forge-wiring")]
+    #[test]
+    fn a_pool_on_a_token_connection_or_an_older_runner_says_why_nothing_was_checked() {
+        use crate::forgeroute::probe::{NotChecked, Probed};
+        let why = |not| {
+            super::forge_lines_of(&Probed::NotChecked(not)).expect("lines")[0]
+                .more
+                .clone()
+                .unwrap_or_default()
+        };
+
+        assert!(why(NotChecked::TokenConnection).contains("token connection"));
+        assert!(why(NotChecked::HostBefore).contains("Update the runner"));
+    }
 
     /// #8650: Replace the runner is offered where the pool is of purlis's own image and this
     /// version's runner image is known; otherwise the step says why in a sentence.

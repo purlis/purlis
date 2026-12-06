@@ -85,7 +85,7 @@ afterEach(() => {
 describe("TryStep", () => {
   it("starts a real chat only on its own button", async () => {
     const calls = core({
-      pool_setup_try: () => ({ failed: null, cancelled: false, workspace: "web" }),
+      pool_setup_try: () => ({ failed: null, cancelled: false, forge: [], workspace: "web" }),
     });
     const { changed } = draw(READY);
     expect(calls.some((call) => call.cmd === "pool_setup_try")).toBe(false);
@@ -100,7 +100,7 @@ describe("TryStep", () => {
 
   it("starts its chat in the workspace the tab is filed in", async () => {
     const calls = core({
-      pool_setup_try: () => ({ failed: null, cancelled: false, workspace: "web" }),
+      pool_setup_try: () => ({ failed: null, cancelled: false, forge: [], workspace: "web" }),
     });
     const { changed } = draw(READY, "web");
     await userEvent.click(screen.getByRole("button", { name: "Start a test chat" }));
@@ -175,6 +175,7 @@ describe("TryStep", () => {
       pool_setup_try: () => ({
         failed: null,
         cancelled: false,
+        forge: [],
         workspace: "web",
         link: {
           about: "link",
@@ -206,9 +207,37 @@ describe("TryStep", () => {
     expect(onOpenChat).toHaveBeenCalled();
   });
 
+  it("says gh and git push beside the chat, and never reads them as passed where they weren't", async () => {
+    core({
+      pool_setup_try: () => ({
+        failed: null,
+        cancelled: false,
+        workspace: "web",
+        forge: [
+          { about: "identity", verdict: "ok", title: "gh works as your sign-in", more: null },
+          {
+            about: "identity",
+            verdict: "missing",
+            title: "git push to acme/app failed on the pool's runner",
+            more: "The forge refused a push to this repository.",
+          },
+        ],
+      }),
+    });
+    const props = { changed: vi.fn(), onGo: vi.fn(), onOpenChat: vi.fn() };
+    const { rerender } = render(<TryStep step={READY} pool="dev-box" plane="p" {...props} />);
+    await userEvent.click(screen.getByRole("button", { name: "Start a test chat" }));
+    await waitFor(() => expect(props.changed).toHaveBeenCalled());
+    rerender(<TryStep step={PASSED} pool="dev-box" plane="p" {...props} />);
+
+    expect(screen.getByText("gh works as your sign-in")).toBeTruthy();
+    expect(screen.getByText("git push to acme/app failed on the pool's runner")).toBeTruthy();
+    expect(screen.queryByText("Everything passed")).toBeNull();
+  });
+
   it("opens a chat in the workspace its test chat started in", async () => {
     let step = READY;
-    core({ pool_setup_try: () => ({ failed: null, cancelled: false, workspace: "web" }) });
+    core({ pool_setup_try: () => ({ failed: null, cancelled: false, forge: [], workspace: "web" }) });
     const props = { changed: vi.fn(), onGo: vi.fn(), onOpenChat: vi.fn() };
     const { rerender } = render(<TryStep step={step} pool="dev-box" plane="p" {...props} />);
     await userEvent.click(screen.getByRole("button", { name: "Start a test chat" }));
@@ -236,6 +265,7 @@ describe("TryStep", () => {
       pool_setup_try: () => ({
         failed: { why: "work isn't signed in on this pool.", step: "signins" },
         cancelled: false,
+        forge: [],
       }),
     });
     const { onGo, changed } = draw(READY);
@@ -255,8 +285,9 @@ describe("TryStep", () => {
           ? {
               failed: { why: "work isn't signed in on this pool.", step: "signins" },
               cancelled: false,
+              forge: [],
             }
-          : { failed: null, cancelled: false, workspace: "web" };
+          : { failed: null, cancelled: false, forge: [], workspace: "web" };
       },
     });
     const { changed } = draw(READY);
@@ -277,7 +308,7 @@ describe("TryStep", () => {
       pool_setup_try: () => {
         tries += 1;
         if (tries === 1) throw "the runner didn't answer";
-        return { failed: null, cancelled: false, workspace: "web" };
+        return { failed: null, cancelled: false, forge: [], workspace: "web" };
       },
     });
     const { changed } = draw(READY);

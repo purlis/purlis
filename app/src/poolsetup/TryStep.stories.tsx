@@ -219,6 +219,7 @@ export const LinkRoundTrip: Story = {
     failed: null,
     cancelled: false,
     workspace: "web",
+    forge: [],
     link: {
       about: "link",
       verdict: "ok",

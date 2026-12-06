@@ -80,6 +80,7 @@ use purlis_core::secrets::keyring::Secret;
 pub mod forwarded;
 pub mod objects;
 pub mod pairings;
+pub mod probe;
 pub mod prod;
 
 #[cfg(test)]
