@@ -3297,6 +3297,7 @@ impl Hosting {
             .iter()
             .filter(|(_, hosted)| {
                 hosted.at == at
+                    && !is_a_probe(hosted.kind)
                     && (knows_browsers || hosted.kind != ProgramKind::Browser)
                     && answers_it(hosted)
             })

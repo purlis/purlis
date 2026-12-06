@@ -68,10 +68,10 @@ fn a_probe_whose_push_failed_passed_gh() {
 }
 
 #[test]
-fn a_probe_that_could_not_be_set_up_checked_neither_line() {
+fn a_probe_that_could_not_be_set_up_passed_gh_before_and_never_tried_the_push() {
     assert_eq!(
         lines(Exit::Code(30)),
-        (Reading::NotSetUp, Line::NotChecked, Line::NotChecked)
+        (Reading::NotSetUp, Line::Passed, Line::NotChecked)
     );
 }
 

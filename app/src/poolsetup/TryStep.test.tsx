@@ -214,7 +214,12 @@ describe("TryStep", () => {
         cancelled: false,
         workspace: "web",
         forge: [
-          { about: "identity", verdict: "ok", title: "gh works as your sign-in", more: null },
+          {
+            about: "identity",
+            verdict: "ok",
+            title: "gh works as your sign-in",
+            more: null,
+          },
           {
             about: "identity",
             verdict: "missing",

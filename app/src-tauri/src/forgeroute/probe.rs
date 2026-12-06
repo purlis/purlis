@@ -41,6 +41,9 @@ pub enum NotChecked {
     /// The pool's runner is on the token connection it had before: it is not paired with this
     /// desktop, or has no route for the repository.
     TokenConnection,
+    /// The runner is paired, and no route could be made for the repository: the forge did not
+    /// answer for it, or it is not one this desktop serves now.
+    NoRoute,
     /// The runner's purlis is before the one that runs a Probe.
     HostBefore,
     /// The runner refused it, or could not be reached, in its own words.
@@ -87,12 +90,12 @@ impl ForgeRoutes {
                 Ok(Some(route)) => route,
                 // The runner keeps the token connections it had for this repository: a Probe would
                 // prove them, not the desktop's sign-in.
-                Ok(None) => return Probed::NotChecked(NotChecked::TokenConnection),
+                Ok(None) => return Probed::NotChecked(NotChecked::NoRoute),
                 Err(why) => return Probed::NotChecked(NotChecked::Refused(why)),
             };
         let (route, forge) = forwarded::read_into_its_start(route);
         let (Some(route), Some(forge)) = (route, forge) else {
-            return Probed::NotChecked(NotChecked::TokenConnection);
+            return Probed::NotChecked(NotChecked::NoRoute);
         };
         let probe = ProbeRun {
             pool: ask.pool.to_owned(),

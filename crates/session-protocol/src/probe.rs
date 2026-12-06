@@ -63,12 +63,13 @@ pub fn read(exit: &Exit) -> Reading {
 }
 
 impl Reading {
-    /// The `gh` line: passed where the push was tried, since the script runs `gh` first.
+    /// The `gh` line: passed wherever the script went on past it, since it runs `gh` first, so
+    /// where the push was tried or the script could not be set up.
     pub fn gh(self) -> Line {
         match self {
-            Reading::Passed | Reading::PushFailed => Line::Passed,
+            Reading::Passed | Reading::PushFailed | Reading::NotSetUp => Line::Passed,
             Reading::GhFailed => Line::Failed,
-            Reading::NotSetUp | Reading::DidNotFinish => Line::NotChecked,
+            Reading::DidNotFinish => Line::NotChecked,
         }
     }
 

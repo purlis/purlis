@@ -4195,7 +4195,7 @@ fn a_pool_still_on_a_token_connection_is_never_probed() {
         });
 
     assert_eq!(unpaired, Probed::NotChecked(NotChecked::TokenConnection));
-    assert_eq!(routeless, Probed::NotChecked(NotChecked::TokenConnection));
+    assert_eq!(routeless, Probed::NotChecked(NotChecked::NoRoute));
     assert!(
         !ran,
         "a Probe on the token connection would prove the token"

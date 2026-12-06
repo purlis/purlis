@@ -979,17 +979,18 @@ pub const PROBE_REMOTE_ENV: &str = "PURLIS_PROBE_REMOTE";
 /// so the clone's hooks and remote settings play no part in it. **It ignores every git config but
 /// its own**: the user's and the system's are never read, and the repository's template is empty,
 /// so no address is rewritten and nothing is copied into it. A repository it cannot make is no
-/// failed push: it exits [`purlis_session_protocol::probe::NOT_SET_UP`].
+/// failed push: it exits [`purlis_session_protocol::probe::NOT_SET_UP`], and so does a clone it
+/// cannot read (no folder, no objects, no commit), where the forge was never asked.
 fn probe_script() -> String {
     use purlis_session_protocol::probe::{GH_FAILED, NOT_SET_UP, PASSED, PUSH_FAILED};
     format!(
         "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; \
          gh api user >/dev/null 2>&1 || exit {GH_FAILED}; \
-         cd \"${PROBE_CLONE_ENV}\" 2>/dev/null || exit {PUSH_FAILED}; \
+         cd \"${PROBE_CLONE_ENV}\" 2>/dev/null || exit {NOT_SET_UP}; \
          common=$(git -c core.fsmonitor=false rev-parse --git-common-dir 2>/dev/null) \
-         || exit {PUSH_FAILED}; \
-         objects=$(cd \"$common/objects\" 2>/dev/null && pwd) || exit {PUSH_FAILED}; \
-         head=$(git -c core.fsmonitor=false rev-parse --verify --quiet HEAD) || exit {PUSH_FAILED}; \
+         || exit {NOT_SET_UP}; \
+         objects=$(cd \"$common/objects\" 2>/dev/null && pwd) || exit {NOT_SET_UP}; \
+         head=$(git -c core.fsmonitor=false rev-parse --verify --quiet HEAD) || exit {NOT_SET_UP}; \
          bare=$(mktemp -d \"${{TMPDIR:-/tmp}}/purlis-probe.XXXXXX\") \
          || exit {NOT_SET_UP}; \
          trap 'rm -rf \"$bare\"' EXIT; \

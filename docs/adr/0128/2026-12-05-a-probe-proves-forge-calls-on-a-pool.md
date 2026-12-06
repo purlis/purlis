@@ -23,8 +23,9 @@ probe can reach the desktop's route only through that link.
    route's own repository and ignores the clone's hooks and remote settings: it pushes from a
    bare repository of its own that borrows the clone's objects, and ignores every git config but
    its own, the global and the system ones included. It exits `0` where both pass, `10` where `gh`
-   fails, `20` where the push fails and `30` where it could not be set up (a temporary folder, a
-   bare repository or the borrowed objects), which proves nothing of the forge. Any other exit, and
+   fails, `20` where the push fails and `30` where it could not be set up (the clone cannot be read
+   or has no commit, a temporary folder, a bare repository or the borrowed objects), which proves
+   nothing of the forge. Any other exit, and
    any signal, is read as "did not finish": never a pass, and never a failure of the forge
    (`purlis_session_protocol::probe`, shared by the runner and the desktop). Nothing it prints is
    kept or read. Its outcome is its program's end (`Pushed::Ended`), which already reaches the

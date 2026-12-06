@@ -371,6 +371,23 @@ async fn a_running_probe_is_no_chat_in_what_the_host_lists() {
         listed[0].number,
         "the one it says is open is the chat"
     );
+    // What a window takes back after a relaunch: a Probe, running or ended, is none of it.
+    let session::Answer::Programs(taken_back) = linked
+        .client
+        .call(session::Command::ProgramsOf {
+            project: PROJECT.into(),
+        })
+        .await
+        .expect("programs asked")
+    else {
+        panic!("not a list of programs");
+    };
+    assert!(
+        taken_back
+            .iter()
+            .all(|program| program.kind != ProgramKind::Probe),
+        "a probe is taken back: {taken_back:?}"
+    );
 }
 
 /// **#8288 (PR 2): a running Probe does not keep a profile from being forgotten**: it ends in

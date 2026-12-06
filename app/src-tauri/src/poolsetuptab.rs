@@ -2640,14 +2640,9 @@ fn try_on(
         Some(NotStarted::Failed(why)) => return Ok(failed(why, None)),
         None => {}
     }
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    poolsetup::tried(config, pool, at).map_err(|why| {
-        format!("A chat started on {pool}, and purlis couldn't keep that it did: {why}")
-    })?;
     // With its chat closed, a Probe on the same runner proves gh and git push by their exits
-    // (#8288). What it finds is said beside the chat's proof: it never undoes it.
+    // (#8288). What it finds is said beside the chat's proof: it never undoes it. A cancel during
+    // it keeps nothing, as a cancel anywhere in Try it does, so the proof is recorded after it.
     let Some(forge) = forge_proved(
         held,
         config,
@@ -2661,6 +2656,12 @@ fn try_on(
     ) else {
         return Ok(CANCELLED);
     };
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    poolsetup::tried(config, pool, at).map_err(|why| {
+        format!("A chat started on {pool}, and purlis couldn't keep that it did: {why}")
+    })?;
     Ok(PoolSetupTried {
         failed: None,
         cancelled: false,
@@ -2672,6 +2673,7 @@ fn try_on(
 
 /// What Try it's forge lines are proved on.
 #[cfg(unix)]
+#[cfg_attr(not(feature = "forge-wiring"), allow(dead_code))]
 struct ForgeTry<'a> {
     pool: &'a str,
     workspace: &'a str,
@@ -2748,9 +2750,20 @@ fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolS
         }
         Probed::NotChecked(NotChecked::HostBefore) => forge_lines_unchecked(RUNNER_BEFORE_PROBES),
         Probed::NotChecked(NotChecked::Refused(why)) => forge_lines_unchecked(why),
-        Probed::NotChecked(NotChecked::Reading(Reading::NotSetUp)) => forge_lines_unchecked(
-            "The runner couldn't set the check up, so it proved nothing. Try again.",
+        Probed::NotChecked(NotChecked::NoRoute) => forge_lines_unchecked(
+            "purlis couldn't make a route for this repository just now, so nothing was checked. \
+             Check that your forge answers and the repository is one you signed in for, then try \
+             again.",
         ),
+        // `gh` ran and passed before the check could not go on, and the push was never tried.
+        Probed::NotChecked(NotChecked::Reading(Reading::NotSetUp)) => vec![
+            forge_line("ok", "gh works as your sign-in", None),
+            forge_line(
+                "skip",
+                "git push wasn't checked",
+                Some("The runner couldn't set the push up, so it proved nothing. Try again."),
+            ),
+        ],
         Probed::NotChecked(NotChecked::Reading(_)) => forge_lines_unchecked(
             "The check didn't finish on the runner, so it proved nothing. Try again.",
         ),
@@ -2763,7 +2776,7 @@ const POOL_ON_A_TOKEN_CONNECTION: &str = "This pool's runner uses its own token 
      sign-in. Pair this desktop with the runner to check them.";
 
 /// What Try it says where the runner's purlis is before the one that runs a Probe (#8288, N5).
-#[cfg(unix)]
+#[cfg(all(unix, feature = "forge-wiring"))]
 const RUNNER_BEFORE_PROBES: &str = "The runner's purlis is older than the one that checks gh and git push. Update the runner, \
      then try again.";
 
@@ -2946,9 +2959,9 @@ mod tests {
         for not in [
             NotChecked::NoClone,
             NotChecked::TokenConnection,
+            NotChecked::NoRoute,
             NotChecked::HostBefore,
             NotChecked::Refused("no".to_owned()),
-            NotChecked::Reading(Reading::NotSetUp),
             NotChecked::Reading(Reading::DidNotFinish),
         ] {
             assert_eq!(
@@ -2957,6 +2970,11 @@ mod tests {
                 "{not:?}"
             );
         }
+        // The check could not go on after gh passed: gh is said, the push is not.
+        assert_eq!(
+            verdicts(&Probed::NotChecked(NotChecked::Reading(Reading::NotSetUp))),
+            ["ok", "skip"]
+        );
         assert!(super::forge_lines_of(&Probed::Cancelled).is_none());
     }
 
@@ -2974,6 +2992,8 @@ mod tests {
 
         assert!(why(NotChecked::TokenConnection).contains("token connection"));
         assert!(why(NotChecked::HostBefore).contains("Update the runner"));
+        assert!(!why(NotChecked::NoRoute).contains("token connection"));
+        assert!(why(NotChecked::NoRoute).contains("couldn't make a route"));
     }
 
     /// #8650: Replace the runner is offered where the pool is of purlis's own image and this
