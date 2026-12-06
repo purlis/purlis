@@ -574,6 +574,44 @@ impl StateRecords {
         ))
     }
 
+    /// **Reveal in {Finder} of set-aside mark `mark` of `ws`** (R-124, design §7.3, #9115's
+    /// Reveal rule): `mark` must be a ULID, and a standing set-aside mark of `ws` (its last step
+    /// `set_aside`, or `delete_asked` after one); every path comes from the mark, none from the
+    /// caller. The place is opened by the held walk [`Self::gone`] uses ([`Place::open_held`]),
+    /// so a `..`, an absolute path, or a link anywhere on the way is refused, never followed,
+    /// and `reveal` is handed the path that walk reached while the folder is held open. The
+    /// shown path (a notice's, a note's) is never what is acted on. Refused in a sentence.
+    #[cfg(unix)]
+    pub fn reveal_set_aside<T>(
+        &self,
+        ws: &str,
+        mark: &str,
+        reveal: impl FnOnce(&Path) -> T,
+    ) -> Result<T, String> {
+        let not_one = || format!("purlis has no folder set aside as {mark} in {ws}.");
+        let id: ulid::Ulid = mark.parse().map_err(|_| not_one())?;
+        let Ok(Some(MarkFile::Lines(lines))) = self.read(id) else {
+            return Err(not_one());
+        };
+        let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+            return Err(not_one());
+        };
+        let standing = last_step(&lines).is_some_and(|last| {
+            matches!(last.step.kind(), StepKind::SetAside | StepKind::DeleteAsked)
+        });
+        if marked.ws != ws || !standing {
+            return Err(not_one());
+        }
+        let (at, _) = last_set_aside(&lines).ok_or_else(not_one)?;
+        let root = self.root_of(at).ok_or_else(not_one)?;
+        let held = at
+            .open_held(root)
+            .map_err(|why| format!("purlis could not open the folder it set aside: {why}"))?;
+        let shown = reveal(held.path());
+        drop(held);
+        Ok(shown)
+    }
+
     /// One mark's notice, where it stands set aside ([`Self::set_aside_notices_of`]): its
     /// last step `set_aside` (or `delete_asked` after it), its entry not gone, and its place
     /// plainly below its root ([`Self::place_below`]).
@@ -636,14 +674,17 @@ impl StateRecords {
         ) {
             return None;
         }
-        // The last time purlis set it aside, where it did.
+        // The last time purlis set it aside, where it did. Its note names the place only where
+        // it is plainly below its root (#9115's Reveal rule): a shown path is never one outside
+        // purlis's places, and nothing acts on it.
         let aside = last_set_aside(lines);
         let (set_aside, path_gone) = match aside {
             Some((at, why)) => (
-                Some(crate::reposmodel::SetAsideNote {
-                    why: why.clone(),
-                    path: self.place_path(at).display().to_string(),
-                }),
+                self.place_below(at)
+                    .map(|path| crate::reposmodel::SetAsideNote {
+                        why: why.clone(),
+                        path: path.display().to_string(),
+                    }),
                 self.gone(at),
             ),
             None => (None, false),
@@ -664,14 +705,6 @@ impl StateRecords {
             PlaceRoot::State => Some(self.state.as_path()),
             PlaceRoot::Project => self.project.as_deref(),
             PlaceRoot::Plane => self.plane.as_deref(),
-        }
-    }
-
-    /// Where `place` is: below its root where the root is known, else as written.
-    pub(crate) fn place_path(&self, place: &Place) -> PathBuf {
-        match self.root_of(place) {
-            Some(root) => root.join(&place.path),
-            None => PathBuf::from(&place.path),
         }
     }
 

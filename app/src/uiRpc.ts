@@ -224,6 +224,7 @@ export const commands = {
 	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
 	 */
 	reposViewClosed: (plane: PlaneId) => __TAURI_INVOKE<void>("repos_view_closed", { plane }),
+	folderReveal: __WINDOW_ONLY_RESULT,
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
 	/**

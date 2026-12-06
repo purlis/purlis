@@ -278,6 +278,7 @@ mod secretfills;
 #[cfg(unix)]
 mod sessionhost;
 mod sessions;
+mod setaside;
 mod settings;
 mod silence;
 mod slowstart;

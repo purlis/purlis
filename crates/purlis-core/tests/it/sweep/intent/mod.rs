@@ -37,9 +37,11 @@ mod an_unwritable_state_refuses_a_removal;
 mod every_intent_line_round_trips;
 mod recover_decides_from_the_mark_as_it_stands_under_its_lock;
 mod removed_files_survive_torn_and_foreign_lines;
+mod reveal_opens_a_set_aside_place_by_its_held_walk;
 mod the_intent_record_is_private_and_follows_no_link;
 mod the_open_marker_exists_only_for_an_open_removal_mark;
 mod the_records_list_every_standing_set_aside_mark;
+mod the_trash_s_left_lists_a_set_aside_place_only_below_its_root;
 mod with_no_data_home_the_sweep_proposes_and_remove_keeps_the_branch;
 
 /// The workspace every test here marks folders of.

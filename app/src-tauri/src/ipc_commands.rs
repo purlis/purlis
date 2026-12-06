@@ -92,6 +92,7 @@ macro_rules! app_commands {
                 reposmodel::folder_why_kept,
                 mergewatch::merge_watch_focus,
                 reposmodel::repos_view_closed,
+                setaside::folder_reveal,
                 harnessdecls::project_harness_declarations,
                 harnessdecls::open_harness_declaration,
                 windows::move_projects,
