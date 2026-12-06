@@ -23,7 +23,9 @@ use purlis_core::enforcement::Mode;
 use purlis_core::forge::pin::{NoPin, Pin};
 use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
 use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
-use purlis_core::forge::proxy::{EndpointKind, Kind, ObjectRepo, Unanswered, Verdict};
+use purlis_core::forge::proxy::{
+    EndpointKind, Kind, ObjectRepo, PullHead, PullRef, Unanswered, Verdict,
+};
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 
@@ -180,12 +182,56 @@ impl ObjectRepo for AsksTheForge {
             .filter(|n| *n > 0);
         Ok(number.map(|number| (repo, number)))
     }
+
+    /// A pull request's head, and whether the forge deletes it once merged, asked as the app's
+    /// lookup asks (`HEAD_BY_NODE`, `head_by_number`) and read as its `head_in` reads the answer
+    /// (#7848). Without it no merged head is read, and every carried merge or enqueue is held.
+    fn pull_head(&self, kind: Kind, _host: &str, pull: PullRef<'_>) -> Option<PullHead> {
+        const HEAD: &str = "headRefName headRefOid headRepository { nameWithOwner } \
+            repository { deleteBranchOnMerge }";
+        if kind != Kind::GitHub {
+            return None;
+        }
+        let answer = match pull {
+            PullRef::Node(id) => self.ask(
+                &format!(
+                    "query($id: ID!) {{ node(id: $id) {{ ... on PullRequest {{ {HEAD} }} }} }}"
+                ),
+                id,
+            )?["data"]["node"]
+                .take(),
+            PullRef::Number { repo, number } => {
+                let (owner, name) = repo.split_once('/')?;
+                self.send(
+                    &format!(
+                        "query($owner: String!, $name: String!) {{ repository(owner: $owner, \
+                         name: $name) {{ pullRequest(number: {number}) {{ {HEAD} }} }} }}"
+                    ),
+                    serde_json::json!({ "owner": owner, "name": name }),
+                )?["data"]["repository"]["pullRequest"]
+                    .take()
+            }
+        };
+        Some(PullHead {
+            repo: answer["headRepository"]["nameWithOwner"]
+                .as_str()?
+                .to_ascii_lowercase(),
+            branch: answer["headRefName"].as_str()?.to_owned(),
+            oid: answer["headRefOid"].as_str()?.to_owned(),
+            deletes_on_merge: answer["repository"]["deleteBranchOnMerge"].as_bool(),
+        })
+    }
 }
 
 impl AsksTheForge {
     /// The fake forge's answer to `query` about `node_id`, sent with the person's credential.
     fn ask(&self, query: &str, node_id: &str) -> Option<serde_json::Value> {
-        let body = serde_json::json!({ "query": query, "variables": { "id": node_id } });
+        self.send(query, serde_json::json!({ "id": node_id }))
+    }
+
+    /// The fake forge's answer to `query` with `variables`, sent with the person's credential.
+    fn send(&self, query: &str, variables: serde_json::Value) -> Option<serde_json::Value> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
         let answer = self
             .0
             .get()?
@@ -1065,18 +1111,40 @@ fn glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row() {
 
 /// **The real `glab mr create` and `glab mr update` on the chat's own project** (#8450): a chat
 /// opens a merge request from its branch, then edits its title and description, through the
-/// route, with nothing refused and no unknown row. One from the default branch, and one on another
-/// project, are refused and never reach the forge. `crates/fake-forge/src/gitlab/glab_tests.rs`
-/// replays the same sequence without a listener.
+/// route, with nothing refused and no unknown row. One from the default branch, one from a branch
+/// the chat never pushed (#7848), and one on another project, are refused and never reach the
+/// forge. `crates/fake-forge/src/gitlab/glab_tests.rs` replays the same sequence without a
+/// listener.
 #[test]
 fn glab_creates_and_updates_a_merge_request_on_its_own_project() {
     purlis_core::unsteered!();
+    use crate::support::forge_listener::PROJECT_ID;
+    use purlis_core::forge::createdbranches::{self, CreatedBranch, Via};
     use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
     if !tool("glab") {
         return;
     }
-    let s = setup();
+    let config = tempfile::tempdir().unwrap();
+    let s = setup_in(None, World::recording_to(config.path().to_owned()));
     git_ok(s.forge.bare(), &["branch", "fix", "main"]);
+    // `fix` is the chat's own: the line the route records when the forge confirms the chat's push
+    // of it (#7848). The fake serves git for `acme/app` alone, so the push itself is not sent.
+    createdbranches::record_via(
+        config.path(),
+        PROJECT_ID,
+        "chat-listener",
+        &[CreatedBranch {
+            host: "gitlab.com".to_owned(),
+            repo: "group/proj".to_owned(),
+            // `group/proj`'s forge id in `World::new`'s repos.
+            repo_id: Some(42),
+            branch: "fix".to_owned(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        }],
+        Some(Via::Route),
+    )
+    .unwrap();
     // The chat's checkout of the project: `glab mr create` takes the head project from its remote.
     let project = s.dir.path().join("proj");
     std::fs::create_dir_all(&project).unwrap();
@@ -1166,6 +1234,25 @@ fn glab_creates_and_updates_a_merge_request_on_its_own_project() {
                 "group/proj",
             ],
             "\"source_branch\":\"main\"",
+        ),
+        (
+            "a merge request from a branch the chat never pushed",
+            vec![
+                "mr",
+                "create",
+                "-s",
+                "theirs",
+                "-b",
+                "main",
+                "-t",
+                "Not mine",
+                "-d",
+                "x",
+                "--yes",
+                "-R",
+                "group/proj",
+            ],
+            "\"source_branch\":\"theirs\"",
         ),
         (
             "a merge request on another project",
@@ -1453,7 +1540,10 @@ fn setup_holding(mode: Mode) -> (Setup, Arc<Asked>) {
 /// is set by the merge queue"), and auto-merge is refused in every mode and never held (#8766): it
 /// pins the head only as it is turned on. So the refusal names the route that does reach the
 /// person: an `enqueuePullRequest` pinned to the head, which `enforce` holds as an Ask to enqueue
-/// and `log` carries. Followed as said, that route does what it says.
+/// and `log` carries. Followed as said, that route does what it says. `log` carries it because the
+/// forge says it keeps the head once merged (`deleteBranchOnMerge` false, read through
+/// [`AsksTheForge::pull_head`]): the head is not the chat's own push, so one it would delete is
+/// held whatever the mode (#7848).
 #[test]
 fn gh_pr_merge_where_the_base_has_a_merge_queue_is_refused_naming_the_enqueue_that_reaches_the_person()
  {

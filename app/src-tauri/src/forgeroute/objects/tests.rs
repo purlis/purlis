@@ -39,6 +39,27 @@ impl NodeRepos for Answers {
     fn pull_number_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<u64>, String> {
         Ok(None)
     }
+
+    /// A pull request this test places is from `topic`, at [`HEAD`], in a repo that keeps its
+    /// heads once merged; `PR_deleting`'s repo deletes them (#7848).
+    fn pull_head(
+        &self,
+        _: &CredentialRequest,
+        pull: PullRef<'_>,
+    ) -> Result<Option<PullHead>, String> {
+        let PullRef::Node(id) = pull else {
+            return Ok(None);
+        };
+        Ok(match self.by_id.get(id) {
+            Some(Ok(Some(repo))) => Some(PullHead {
+                repo: (*repo).to_owned(),
+                branch: "topic".to_owned(),
+                oid: HEAD.to_owned(),
+                deletes_on_merge: Some(id == "PR_deleting"),
+            }),
+            _ => None,
+        })
+    }
 }
 
 fn run(lookup: Arc<dyn NodeRepos>) -> RunObjects {
@@ -239,6 +260,7 @@ fn sent(mode: Mode, mutation: &str) -> (Outcome, usize) {
 fn sent_with(mode: Mode, mutation: &str, variables: serde_json::Value) -> (Outcome, usize) {
     let lookup = Answers::of(&[
         ("PR_mine", Ok(Some("acme/widgets"))),
+        ("PR_deleting", Ok(Some("acme/widgets"))),
         ("PR_theirs", Ok(Some("someone/else"))),
         ("U_user", Ok(None)),
         ("PR_down", Err("timed out")),
@@ -328,6 +350,21 @@ fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
     }
 }
 
+/// A merge whose head the forge deletes once merged, on a branch this chat does not own, is not
+/// carried under `log` or `off`: it falls back to the hold, which asks the person (#7848).
+#[test]
+fn a_merge_that_deletes_a_head_the_chat_does_not_own_is_not_carried_under_log_and_off() {
+    for mode in [Mode::Log, Mode::Off] {
+        for name in ["mergePullRequest", "enqueuePullRequest"] {
+            let (out, _) = sent_pinned(mode, name, "PR_deleting");
+            assert!(
+                !matches!(out, Outcome::Forward(_)),
+                "{name} {mode:?}: {out:?}"
+            );
+        }
+    }
+}
+
 /// Auto-merge would merge later, whatever the checks and the head are by then, so it is held in
 /// every merge mode (#8766), on the chat's own pull request too.
 #[test]
@@ -408,7 +445,8 @@ fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
         Ok(Some(PullHead {
             repo: "acme/widgets".to_owned(),
             branch: "fix".to_owned(),
-            oid: "ab12".to_owned()
+            oid: "ab12".to_owned(),
+            deletes_on_merge: None,
         }))
     );
     let mr = serde_json::json!({
@@ -419,13 +457,65 @@ fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
         Ok(Some(PullHead {
             repo: "group/proj".to_owned(),
             branch: "work".to_owned(),
-            oid: "cd34".to_owned()
+            oid: "cd34".to_owned(),
+            deletes_on_merge: None,
         }))
     );
     // A head with no tip is no head: nothing to compare the record with.
     let no_tip = serde_json::json!({
         "headRefName": "fix", "headRepository": {"nameWithOwner": "acme/widgets"}});
     assert_eq!(head_in(&no_tip), Ok(None));
+}
+
+/// #7848: the same answer says whether the forge deletes the head once merged, which a carried
+/// merge reads. Where it does not say, the head reads `None`, which a merge takes as a delete.
+#[test]
+fn a_pull_requests_head_says_whether_the_forge_deletes_it_once_merged() {
+    let pull = |repository: serde_json::Value| {
+        head_in(&serde_json::json!({
+            "headRefName": "fix", "headRefOid": "ab12",
+            "headRepository": {"nameWithOwner": "acme/widgets"}, "repository": repository}))
+        .unwrap()
+        .unwrap()
+        .deletes_on_merge
+    };
+    assert_eq!(
+        pull(serde_json::json!({"deleteBranchOnMerge": true})),
+        Some(true)
+    );
+    assert_eq!(
+        pull(serde_json::json!({"deleteBranchOnMerge": false})),
+        Some(false)
+    );
+    assert_eq!(pull(serde_json::json!({})), None);
+    assert_eq!(pull(serde_json::Value::Null), None);
+
+    let mr = |flags: serde_json::Value| {
+        let mut mr = serde_json::json!({
+            "sourceBranch": "work", "diffHeadSha": "cd34",
+            "sourceProject": {"fullPath": "group/proj"}});
+        if let (Some(mr), Some(flags)) = (mr.as_object_mut(), flags.as_object()) {
+            mr.extend(flags.clone());
+        }
+        merge_request_head_in(&mr)
+            .unwrap()
+            .unwrap()
+            .deletes_on_merge
+    };
+    let both = |force: serde_json::Value, should: serde_json::Value| {
+        mr(
+            serde_json::json!({"forceRemoveSourceBranch": force, "shouldRemoveSourceBranch": should}),
+        )
+    };
+    assert_eq!(both(true.into(), false.into()), Some(true));
+    assert_eq!(both(false.into(), true.into()), Some(true));
+    assert_eq!(both(false.into(), false.into()), Some(false));
+    assert_eq!(both(false.into(), serde_json::Value::Null), Some(false));
+    assert_eq!(
+        mr(serde_json::json!({"forceRemoveSourceBranch": false})),
+        None
+    );
+    assert_eq!(mr(serde_json::json!({})), None);
 }
 
 #[test]
@@ -467,6 +557,7 @@ fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_re
                 repo: "acme/widgets".to_owned(),
                 branch: "fix".to_owned(),
                 oid: "1".repeat(40),
+                deletes_on_merge: None,
             }))
         }
     }
@@ -559,6 +650,7 @@ mod through_the_policy {
                     repo: "acme/widgets".to_owned(),
                     branch: (*branch).to_owned(),
                     oid: (*oid).to_owned(),
+                    deletes_on_merge: None,
                 }))
         }
     }

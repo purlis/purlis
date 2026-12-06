@@ -754,7 +754,12 @@ fn a_gitlab_quick_action_in_any_text_is_refused_on_rest_and_graphql() {
 #[test]
 fn a_github_pull_request_head_is_the_recorded_repos_on_rest_and_graphql() {
     purlis_core::unsteered!();
-    let s = Scene::single();
+    // `topic` is a branch the chat pushed (#7848).
+    let s = Scene::tuned_owning(
+        crate::support::forge_proxy::Objects::default(),
+        &[("topic", &"1".repeat(40))],
+        |proxy| proxy,
+    );
     let pulls = "/repos/acme/app/pulls";
     for body in [
         r#"{"title":"t","head":"evil:topic","base":"main"}"#,

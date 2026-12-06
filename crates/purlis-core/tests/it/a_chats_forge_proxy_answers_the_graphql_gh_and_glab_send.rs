@@ -7,7 +7,7 @@
 //! work for the types the tables name and ids the proxy can tie to the chat's repos, and a field
 //! the tables do not name is refused wherever it is, a fragment or a connection included.
 
-use purlis_core::forge::proxy::{Outcome, Refusal, TokenKind};
+use purlis_core::forge::proxy::{Outcome, Refusal};
 
 use crate::support::forge_proxy::{
     Objects, Scene, graphql, is_refused, is_refused_for_its_document,
@@ -28,7 +28,8 @@ fn scene() -> Scene {
     objects
         .0
         .insert("PR_kwDO_other".into(), "acme/other".into());
-    Scene::with(TokenKind::Oauth, objects)
+    // `gh pr create` opens from `fix`, a branch the chat pushed (#7848).
+    Scene::tuned_owning(objects, &[("fix", &"1".repeat(40))], |proxy| proxy)
 }
 
 fn gh(s: &Scene, query: &str) -> Outcome {

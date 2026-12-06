@@ -2022,6 +2022,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::PushOption => "the push carried push options",
         Refusal::BodyUnreadable => "the body was missing, too big or could not be read",
         Refusal::GraphqlParse => "the GraphQL document could not be read as one request",
+        Refusal::UnownedPullHead => {
+            "the pull request's head is a branch this chat does not own (the person can let it push the branch, or open it)"
+        }
         Refusal::ProtectedPullHead => {
             "the pull request's head is the default or a protected branch, or not a branch of the chat's repo that purlis can see"
         }
