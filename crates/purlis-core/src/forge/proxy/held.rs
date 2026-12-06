@@ -62,6 +62,7 @@ pub(super) fn is_a_held_route(refusal: Refusal) -> bool {
             | Refusal::NotOnList
             // A tag made through `POST git/refs` (#9035).
             | Refusal::RefWrite
+            | Refusal::RefTag
     )
 }
 

@@ -92,8 +92,9 @@ enum Act {
     Floor(&'static str, &'static str),
     /// A known act the policy doesn't allow, read from its own route.
     Known(ActRoute),
-    /// No action: a ref written through the API, which is carried only as a push (#9035).
-    RefWrite,
+    /// No action: a ref or a commit written through the API, which is carried only as a push
+    /// (#9035). Each case says what to do instead (#9043).
+    RefWrite(Refusal),
 }
 
 impl Act {
@@ -119,14 +120,16 @@ impl Act {
             Refusal::Approval => {
                 Self::Floor("an approval or a review", enforcement::RULE_FORGE_APPROVAL)
             }
-            Refusal::RefWrite => Self::RefWrite,
+            Refusal::RefWrite | Refusal::RefDelete | Refusal::RefTag | Refusal::CommitWrite => {
+                Self::RefWrite(refusal)
+            }
             _ => return None,
         })
     }
 
     fn rule(self) -> &'static str {
         match self {
-            Self::Unknown | Self::RefWrite => enforcement::RULE_FORGE_NO_ACTION,
+            Self::Unknown | Self::RefWrite(_) => enforcement::RULE_FORGE_NO_ACTION,
             Self::Floor(_, rule) => rule,
             Self::Known(ActRoute::Merge { .. }) => enforcement::RULE_FORGE_MERGE,
             Self::Known(ActRoute::ReleaseOrTag { .. }) => enforcement::RULE_FORGE_RELEASE_OR_TAG,
@@ -157,6 +160,9 @@ pub(super) fn is_said(refusal: Refusal) -> bool {
             | Refusal::Ruleset
             | Refusal::Approval
             | Refusal::RefWrite
+            | Refusal::RefDelete
+            | Refusal::RefTag
+            | Refusal::CommitWrite
     )
 }
 
@@ -203,11 +209,13 @@ pub(super) fn said(refusal: Refusal, place: &Place, merge: MergeHeld) -> Option<
              can allow it: only purlis's maintainers can, by changing purlis.",
             request(place)
         ),
-        Act::RefWrite => format!(
-            "purlis doesn't carry this request (`{}` on `{on}`), so it was refused. A ref moves \
-             by a push, not through the API: push the branch with `purlis worktree push`, or \
-             with `git push` through this chat's forge route. No setting can allow it.",
-            request(place)
+        Act::RefWrite(case) => format!(
+            "purlis doesn't carry this request (`{}` on `{on}`), so it was refused. {} No setting \
+             can allow it.",
+            request(place),
+            // The advice is a sentence's tail: the first letter is capitalised, and it ends in
+            // a full stop.
+            sentence(case.advice().unwrap_or_default())
         ),
         Act::Floor(what, _) => format!(
             "purlis doesn't carry this request (`{}` on `{on}`), so it was refused. It's {what}, \
@@ -249,6 +257,13 @@ pub(super) fn said(refusal: Refusal, place: &Place, merge: MergeHeld) -> Option<
             ),
         ),
     })
+}
+
+/// `advice` as a sentence: a capital first, a full stop last.
+fn sentence(advice: &str) -> String {
+    let mut chars = advice.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
 }
 
 /// The request as a refusal shows it: `METHOD /route/pattern`, capped at [`MOST_SHOWN`].
