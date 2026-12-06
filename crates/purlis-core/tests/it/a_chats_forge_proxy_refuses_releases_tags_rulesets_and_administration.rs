@@ -188,16 +188,21 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
         );
     }
     // A ref write is refused too, as one of its own, which points at the push (#9035).
-    for (method, target) in [
-        ("POST", "/repos/acme/app/git/refs"),
-        ("PATCH", "/repos/acme/app/git/refs/heads/main"),
-        ("DELETE", "/repos/acme/app/git/refs/heads/main"),
+    for (method, target, refusal) in [
+        ("POST", "/repos/acme/app/git/refs", Refusal::RefWrite),
+        (
+            "PATCH",
+            "/repos/acme/app/git/refs/heads/main",
+            Refusal::RefWrite,
+        ),
+        (
+            "DELETE",
+            "/repos/acme/app/git/refs/heads/main",
+            Refusal::RefDelete,
+        ),
     ] {
         let out = s.send(method, "api.github.com", target, b"{}");
-        assert!(
-            is_refused(&out, Refusal::RefWrite),
-            "{method} {target}: {out:?}"
-        );
+        assert!(is_refused(&out, refusal), "{method} {target}: {out:?}");
     }
 }
 
