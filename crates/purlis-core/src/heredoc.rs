@@ -861,7 +861,7 @@ pub fn line_pipelines(line: &Line) -> Option<Vec<Pipeline>> {
                         || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
                 };
                 // A program named by a pattern (`/bin/ba?h`) is whatever the shell expands it to.
-                let globbed = |it: &shellwrap::Invocation| it.prog.contains(['*', '?', '[', '{']);
+                let globbed = |it: &shellwrap::Invocation| a_pattern_may_name_a_shell(&it.prog);
                 let executor = cmds.iter().zip(split.iter()).any(|(c, it)| {
                     !c.is_empty()
                         && (is_executor(&c[0])
@@ -2889,6 +2889,57 @@ fn pipes_into_a_shell(text: &str) -> bool {
     false
 }
 
+/// Whether `word` is a pattern (`/bin/ba?h`, `/bin/[bz]sh`, `/bin/{ba,z}sh`) that may name a
+/// shell once the shell expands it: its last path part matches the name of one.
+fn a_pattern_may_name_a_shell(word: &str) -> bool {
+    if word.contains('$') || !word.contains(['*', '?', '[', '{']) {
+        return false;
+    }
+    let last = word.rsplit('/').next().unwrap_or(word);
+    if last.contains('{') && last.contains(',') {
+        return true;
+    }
+    EXECUTORS
+        .iter()
+        .filter(|name| !is_foreign_interpreter(name))
+        .any(|name| glob_matches(last.as_bytes(), name.as_bytes()))
+}
+
+/// Whether the glob `pattern` (`*`, `?` and `[…]`) matches all of `name`.
+fn glob_matches(pattern: &[u8], name: &[u8]) -> bool {
+    match pattern.split_first() {
+        None => name.is_empty(),
+        Some((b'*', rest)) => (0..=name.len()).any(|k| glob_matches(rest, &name[k..])),
+        Some((b'?', rest)) => !name.is_empty() && glob_matches(rest, &name[1..]),
+        Some((b'[', rest)) => {
+            let Some(close) = rest.iter().skip(1).position(|&c| c == b']').map(|k| k + 1) else {
+                return !name.is_empty() && name[0] == b'[' && glob_matches(rest, &name[1..]);
+            };
+            let set = &rest[..close];
+            let (negated, set) = match set.first() {
+                Some(b'!' | b'^') => (true, &set[1..]),
+                _ => (false, set),
+            };
+            let Some((&c, tail)) = name.split_first() else {
+                return false;
+            };
+            let mut hit = false;
+            let mut i = 0;
+            while i < set.len() {
+                if set.get(i + 1) == Some(&b'-') && i + 2 < set.len() {
+                    hit |= set[i] <= c && c <= set[i + 2];
+                    i += 3;
+                } else {
+                    hit |= set[i] == c;
+                    i += 1;
+                }
+            }
+            hit != negated && glob_matches(&rest[close + 1..], tail)
+        }
+        Some((&p, rest)) => name.first() == Some(&p) && glob_matches(rest, &name[1..]),
+    }
+}
+
 /// Whether `text` hands a substitution to a program that may run it as a script: a command whose
 /// words before a `$( … )` or a backtick name a shell, `eval`, `source` or `.` (`bash -c "$(…)"`,
 /// `eval "$(…)"`), past its wrappers. Read off the characters, quotes and all, by the commands
@@ -3583,10 +3634,13 @@ pub fn may_run_git(cmd: &str) -> bool {
 }
 
 fn builds_a_program_that_may_be(cmd: &str, name: &str) -> bool {
-    cmd.contains(BUILDS)
-        && shellseg::segment_readings(cmd).iter().any(|reading| {
+    // The lines a shell runs: a heredoc body nothing runs is data (#6293).
+    cmd.contains(BUILDS) && {
+        let runs = commands_a_shell_runs(cmd);
+        shellseg::segment_readings(&runs).iter().any(|reading| {
             built_program(reading, name).is_some_and(|b| b.may_be && !b.one_variable)
         })
+    }
 }
 
 /// How many programs a text may have built before [`programs_built_as`] leaves it unread.
