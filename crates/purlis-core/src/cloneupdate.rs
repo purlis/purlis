@@ -1191,6 +1191,18 @@ pub fn said_unread(sub: &str, why: &str) -> String {
     )
 }
 
+/// What the chat is told when the source of a `git clone` is a repository purlis could not
+/// read to check what it tracks. `why` is one of purlis's own sentences, never git's words.
+pub fn said_clone_unread(why: &str) -> String {
+    format!(
+        "`git clone` would check out a repository purlis could not read to check it: {why}. \
+         Where the repository tracks a file this chat's sandbox does not let it write (an \
+         editor's tasks, a hook, an agent's settings), the sandbox stops the checkout partway \
+         and leaves the clone half-made. Nothing was run. Ask the person to run this command \
+         in their own terminal."
+    )
+}
+
 /// What the chat is told of a word git may take for an alias the guard could not read
 /// ([`AliasEnd::Unread`], [`AliasEnd::TooDeep`]), in a repository that tracks files the sandbox
 /// denies: it may be a move.
@@ -1592,7 +1604,10 @@ pub fn judged_clone(
     let from = from.to_string_lossy().into_owned();
     let top = match asks.top(&from) {
         Top::At(top) => top,
-        Top::NoRepository | Top::Unread(_) => from,
+        Top::NoRepository => from,
+        // A repository purlis could not read is not one that tracks nothing: git is not asked
+        // to judge for it, so the clone does not start.
+        Top::Unread(why) => return Some(said_clone_unread(why)),
     };
     let commit = commit.as_deref().unwrap_or("HEAD");
     // Where the clone lands, so a manifest it would put in a folder the chat's sandbox holds

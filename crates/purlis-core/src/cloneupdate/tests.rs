@@ -1944,6 +1944,30 @@ fn a_forced_checkout_of_a_branch_answers_for_a_denied_file_changed_in_the_folder
     }
 }
 
+/// A clone source purlis could not read is not one that tracks nothing: git's own answer is not
+/// the judge when purlis could not find the repository, so the clone does not start (#9032).
+#[test]
+fn a_clone_of_a_source_purlis_could_not_read_does_not_start() {
+    let unread = Fake {
+        there: vec!["/src/upstream"],
+        unread: true,
+        // Were git asked, it would say the source tracks nothing denied.
+        tracked: vec![("HEAD", vec!["README.md"])],
+        ..Fake::default()
+    };
+    let post = vec!["/src/upstream".to_string(), "repo".to_string()];
+    let said = judged_clone(&post, "/ws", &place(true), &unread).expect("refused");
+    assert!(said.contains("could not read"), "{said}");
+    assert!(said.contains(crate::worktree::link::ELSEWHERE), "{said}");
+    assert!(said.contains("Nothing was run."), "{said}");
+    // A source with no repository in it is still left to git.
+    let none = Fake {
+        none: true,
+        ..unread
+    };
+    assert_eq!(judged_clone(&post, "/ws", &place(true), &none), None);
+}
+
 /// A clone's words: the branch however it is attached, an option that takes a value, a
 /// `file:` source.
 #[test]
