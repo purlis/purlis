@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796534588035,
+  "lastUpdate": 1796539614308,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70854,6 +70854,48 @@ window.BENCHMARK_DATA = {
             "value": 101.63657599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.585, 101.609, 101.637, 101.870, 102.129 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8c86c43cf014cfef6e2c5a3507fba6f5938c1c84",
+          "message": "Leak guard round 6: holders close over assignments, and builtins that set a name hold the value (replaces #9132) (#9135)\n\n* Leak guard: an operator value carried on leaves the place unknown only where it may steer one (#9061 class 6)\n\nThe carry rule from #9072 made a line lost wherever a value made from\nHOME, PWD or OLDPWD through an operator was assigned and read, or stood\nloose beside any expanding word. That refused harmless lines, by class:\nan echo of such a value, a search path exported from one, a move by one\ninside a subshell that reads nothing before it closes, and a copy from\none to a name nothing on the line reads.\n\nThe value now makes the place unknown only where a word may take it to\na place: a read, a walk, a redirection or a wrapper's folder; a move,\nunless it stays in a subshell whose later commands read nothing and run\nno text; or a copy or link whose landed names a word elsewhere on the\nline may reach (any non-plain word, a walk, a bare folder, a shared\nname compared without case, or any word where the copy may leave any\nname). xargs and parallel keep the old behaviour.\n\nThe names a line reads are now gathered once, so a run of assignments\nis read in linear time (2.5 s at 127 KB on main, 33 ms here); the\nlinear-time test gains that shape and two new carrier shapes.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92V238J2NAVRP8SSQHWS0EX\nPurlis-Persona: steward\n\n* Leak guard: a carried operator value steers through a program the text does not spell, text run, and git (#9061 class 6, round 2)\n\nReview of the first round found three classes it let through that main\nrefuses, each reading a secret in real bash and zsh: a move through a\nprogram word that is an expansion, text written from the carried value\nand then run, and git reading through a link made from it.\n\nWhere the value is carried, a segment whose program is an expansion\n(other than the value alone, as a heredoc line read as a command is) or\nruns text (eval, source, a shell, xargs and the like) now steers, as\ndoes one that writes the operator in its own words. git's words (its -C\nfolder and the files --no-index reads) name places. Each class is a\nsteered row of the class-6 test, red on the first round's head.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92V238J2NAVRP8SSQHWS0EX\nPurlis-Persona: steward\n\n* Leak guard: a carried operator value steers through a brace-built program, a shell variable it moves or runs by, and any program's operands; a text runner that cannot reach it does not (#9061 class 6, round 3)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M940XSFRQJR5GFH95JZS1AG1\nPurlis-Persona: steward\n\n* Leak guard: time the round-3 carry paths, text runners and other programs' operands (#9061 class 6)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M940XSFRQJR5GFH95JZS1AG1\nPurlis-Persona: steward\n\n* Leak guard round 4: an array set, an in-expansion assignment and an exported carried value steer a place (#9118)\n\nA steering variable assigned by a builtin that takes its name (zsh's set -A,\nread -A, printf -v) or inside an expansion (${NAME:=…}, zsh's ${NAME::=…})\ncounts as assigned. A program that runs code (python3, node, perl, a shell)\nsteers once a segment at or before it exported the carried value, wrote it\nto a file or piped it on, and no longer counts as inert after a move in a\nsubshell. A name read only in its own assignment (PATH=…:$PATH) carries\nnothing to it.\n\nPart of #9061.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M948BE73629VY2191R3FZZVE\nPurlis-Persona: steward\n\n* Leak guard round 4: a linear-time shape and the changelog sentence (#9118)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M948BE73629VY2191R3FZZVE\nPurlis-Persona: steward\n\n* Leak guard round 5: inline scripts, zsh flag groups and a names-only find (#9126)\n\nAn exported holder now counts as handed to a program given an inline\nscript (awk and its variants, sed), and a steering variable assigned\ninside an expansion behind a zsh flag group or sign is read, in the\ntext as written as well, since bash's reading splits the group off. A\nflag group is read within a bounded window, so a hostile word stays\nlinear. A find from an operator value that only lists names to the\nterminal (no action that runs, deletes or writes, no expansion or glob\nthat may become one, output neither piped nor redirected) no longer\nleaves the place unknown, as on main.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94CW6NPGG874CTTHN15AEK1\nPurlis-Persona: steward\n\n* Leak guard round 6: holders close over assignments; printf -v, read and a computed export name hold the value (#9132)\n\nThe names that hold an operator's value are now a closure, to a bounded\nfixed point: a name set from a holder holds it however many steps away.\nprintf -v, read, mapfile and readarray set a name from what they are\ngiven (a word, a here-string, a heredoc or the piped segment), and an\nexport or declare -x whose name the shell computes counts as handing\nover a holder when its value reads one. One form stays open, accepted\nas residue under #9061, with a row that keeps it in view.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94RMZZK5GD36J13PXCG3FPW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T05:57:51Z",
+          "tree_id": "84f8f9828d80c1b780eb05068bd07322db7e3746",
+          "url": "https://github.com/purlis/purlis/commit/8c86c43cf014cfef6e2c5a3507fba6f5938c1c84"
+        },
+        "date": 1796539604198,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6821410000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.665, 0.679, 0.682, 0.687, 0.713 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.581688999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.494, 16.572, 16.582, 16.605, 16.847 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.4325355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.714, 101.956, 102.433, 102.515, 103.247 ms"
           }
         ]
       }
