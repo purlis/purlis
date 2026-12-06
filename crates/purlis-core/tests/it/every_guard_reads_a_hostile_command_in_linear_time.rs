@@ -955,11 +955,15 @@ impl Ground {
                             permission_mode: Some(mode),
                         },
                     };
+                    let (f0, c0) = debug_9121_usage();
                     let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
                     let _ = toolgate::verdict(&call, Some(&plane));
+                    let (f1, c1) = debug_9121_usage();
                     Taken {
                         wall: began.elapsed(),
                         cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
+                        dbg_flt: f1 - f0,
+                        dbg_csw: c1 - c0,
                     }
                 })
                 .join()
@@ -978,6 +982,8 @@ struct Taken {
     /// thread (none starts a thread or a process on its way), so none of the work is missed;
     /// were one ever to hand work to another thread, this would read low.
     cpu: Duration,
+    dbg_flt: i64,
+    dbg_csw: i64,
 }
 
 /// The time this thread has spent on the CPU.
@@ -1477,3 +1483,56 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         );
     }
 }
+
+// [DEBUG-9121] measurement probe, removed before commit.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn debug_9121_usage() -> (i64, i64) {
+    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut u) };
+    (u.ru_minflt, u.ru_nivcsw)
+}
+#[cfg(not(target_os = "linux"))]
+fn debug_9121_usage() -> (i64, i64) { (0, 0) }
+
+fn debug_9121_measure(label: &str) {
+    let ground = Ground::new();
+    let runs = 5;
+    let mut out = vec![format!("[DEBUG-9121] {label}")];
+    for (shape, line) in shapes(MAX_NESTING) {
+        if !(shape.contains("glued into one word") || shape.contains("heredocs that never close")) { continue; }
+        for mode in MODES {
+            let sizes = [16 * 1024, 64 * 1024, 124 * 1024];
+            let cmds: Vec<String> = sizes.iter().map(|&b| line(b)).collect();
+            let mut cpu = vec![Vec::new(); sizes.len()];
+            let mut flt = vec![Vec::new(); sizes.len()];
+            let mut csw = vec![Vec::new(); sizes.len()];
+            for _ in 0..runs {
+                for (k, cmd) in cmds.iter().enumerate() {
+                    let taken = ground.verdict_time(cmd, mode);
+                    cpu[k].push(taken.cpu);
+                    flt[k].push(taken.dbg_flt);
+                    csw[k].push(taken.dbg_csw);
+                }
+            }
+            let mut row = format!("{shape} {mode}:");
+            for k in 0..sizes.len() {
+                cpu[k].sort();
+                row += &format!(" {}KB cpu min {:?} med {:?} max {:?} |", sizes[k] / 1024, cpu[k][0], cpu[k][runs / 2], cpu[k][runs - 1]);
+                flt[k].sort(); csw[k].sort();
+                row += &format!(" flt min {} max {} csw min {} max {} |", flt[k][0], flt[k][runs - 1], csw[k][0], csw[k][runs - 1]);
+            }
+            row += &format!(" ratio64/16 min {:.2} | ratio124/16 min {:.2}",
+                cpu[1][0].as_secs_f64() / cpu[0][0].as_secs_f64(),
+                cpu[2][0].as_secs_f64() / cpu[0][0].as_secs_f64());
+            out.push(row);
+        }
+    }
+    panic!("{}", out.join("\n"));
+}
+
+#[test]
+fn debug_9121_probe_beside() { debug_9121_measure("beside other tests"); }
+
+#[test]
+fn debug_9121_probe_alone() { debug_9121_measure("alone on the runner"); }
