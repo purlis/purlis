@@ -377,7 +377,8 @@ fn needs_of(
 /// through the folder's own `.git`, and read again at each pass, so a listing kept from earlier
 /// never stands for it: the recorded CI stands for an open request's checks only where it is
 /// about that commit (#8855), and a row shows its listed commit only where it is this one
-/// (#8995, [`row`]).
+/// (#8995, [`row`]). A clone reached through a link out of its workspace gives none, as the
+/// listing reads none from it (#9071).
 ///
 /// **The layers** are what the plane wires into a checkout (`guest::layers`): each generated
 /// document, and each mirrored root as one, never a fact per file, named without reading any
@@ -394,8 +395,9 @@ pub(crate) fn needs_read(
     let cache = cistate::read_at(plane, now).ok();
     let layers = purlis_core::guest::layers(plane);
     let plane_layers: Vec<String> = layers.keys().cloned().collect();
-    // Each repo's clone, found once: the folder git listed came from it, and its branches are
-    // the clone's. Files alone, as the rest of this reading.
+    // Each repo's clone, found once and held to its workspace as the listing holds it: the
+    // folder git listed came from it, and its branches are the clone's. Files alone, as the
+    // rest of this reading.
     let mut clones: BTreeMap<(String, String), Option<std::path::PathBuf>> = BTreeMap::new();
     folders
         .iter()
@@ -435,7 +437,7 @@ pub(crate) fn needs_read(
                     let clone = clones
                         .entry((listed.folder.ws.clone(), listed.folder.repo.clone()))
                         .or_insert_with(|| {
-                            purlis_core::worktree::clone_folder(
+                            purlis_core::worktree::clone_within(
                                 plane,
                                 &listed.folder.ws,
                                 &listed.folder.repo,

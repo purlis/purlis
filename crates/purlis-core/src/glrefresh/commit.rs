@@ -58,7 +58,7 @@ pub fn last_commit_of(clone: &Path, branch: &str, most: u64) -> Option<Commit> {
 /// each loose object looked for, the store's opening, once, and each packed object read from
 /// it, whose first read loads the indexes it needs.
 pub struct Commits {
-    clone: PathBuf,
+    refs: super::Refs,
     objects: PathBuf,
     most: u64,
     store: OnceCell<Option<gix::odb::Handle>>,
@@ -68,7 +68,7 @@ impl Commits {
     /// The commits of the clone at `clone`, each read to at most `most` bytes.
     pub fn of(clone: &Path, most: u64) -> Self {
         Commits {
-            clone: clone.to_owned(),
+            refs: super::Refs::of(clone),
             objects: clone.join(".git").join("objects"),
             most,
             store: OnceCell::new(),
@@ -77,7 +77,7 @@ impl Commits {
 
     /// The commit `branch` is at, as [`last_commit_of`] says.
     pub fn last_commit(&self, branch: &str) -> Option<Commit> {
-        let sha = super::tip_of(&self.clone, branch)?;
+        let sha = self.refs.tip(branch)?;
         let id = gix::ObjectId::from_hex(sha.as_bytes()).ok()?;
         // As `tip_of` holds `.git` to a plain folder, so `objects`: never one a link names.
         if !plain_folder(&self.objects) {

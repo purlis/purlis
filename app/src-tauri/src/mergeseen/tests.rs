@@ -5,6 +5,7 @@
 //! read as the watch tells it, over merge watches on T1's `VirtualClock` that read nothing
 //! themselves, a fake `by_head` and a fake fetch. Nothing here reaches a forge or a remote.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -38,6 +39,9 @@ type Said = Result<Vec<purlis_core::forge::pr::Merging>, String>;
 pub(crate) struct Merging {
     pub(crate) answer: Arc<Mutex<Said>>,
     pub(crate) sent: Arc<Mutex<Vec<(String, Priority)>>>,
+    /// The commit each branch is at in each workspace's clone, as the fake reads it: none where
+    /// not set.
+    pub(crate) tips: Arc<Mutex<BTreeMap<(String, String), String>>>,
 }
 
 impl Default for Merging {
@@ -45,6 +49,7 @@ impl Default for Merging {
         Merging {
             answer: Arc::new(Mutex::new(Ok(Vec::new()))),
             sent: Arc::default(),
+            tips: Arc::default(),
         }
     }
 }
@@ -63,6 +68,48 @@ impl Merging {
                     .collect()
             })
             .map_err(str::to_owned);
+    }
+
+    /// The read answers `answer` from now on: each request's word and the commit its head is at.
+    pub(crate) fn says_at(&self, answer: &[(u64, Mergeable, &str)]) {
+        *self.answer.lock().unwrap() = Ok(answer
+            .iter()
+            .map(
+                |(number, mergeable, head)| purlis_core::forge::pr::Merging {
+                    number: *number,
+                    mergeable: *mergeable,
+                    head: Some((*head).to_owned()),
+                },
+            )
+            .collect());
+    }
+
+    /// `branch` is at `tip` in workspace `alpha`'s clone from now on.
+    pub(crate) fn tip(&self, branch: &str, tip: &str) {
+        self.tip_in("alpha", branch, tip);
+    }
+
+    /// `branch` is at `tip` in workspace `ws`'s clone from now on.
+    pub(crate) fn tip_in(&self, ws: &str, branch: &str, tip: &str) {
+        self.tips
+            .lock()
+            .unwrap()
+            .insert((ws.to_owned(), branch.to_owned()), tip.to_owned());
+    }
+
+    /// The tips the fake reads: each branch asked of clone `at` that is set for its workspace.
+    pub(crate) fn reading(&self) -> crate::mergeseen::Tips {
+        let tips = Arc::clone(&self.tips);
+        Arc::new(move |at: &CloneAt, branches: &[&str]| {
+            let tips = tips.lock().unwrap();
+            branches
+                .iter()
+                .filter_map(|branch| {
+                    let tip = tips.get(&(at.ws.clone(), (*branch).to_owned()))?;
+                    Some(((*branch).to_owned(), tip.clone()))
+                })
+                .collect()
+        })
     }
 
     /// The reads sent so far.
@@ -207,9 +254,10 @@ impl Bench {
         let ok = Arc::new(Mutex::new(fetch_ok));
         let asked = Asked::default();
         let merging = Merging::default();
-        let seen = MergesSeen::new(
+        let seen = MergesSeen::reading(
             Arc::new(NoRequest(Arc::clone(&asked), merging.clone())),
             fetching(&fetched, &ok),
+            merging.reading(),
             Arc::clone(&clock) as Arc<dyn purlis_core::forge::budget::Time>,
             Limits::default(),
         );
@@ -915,4 +963,113 @@ fn a_round_that_may_read_nothing_counts_nothing() {
         1,
         "an open request it may read for"
     );
+}
+
+/// **A Clean request whose head is not its branch's tip is read again on the backoff** (#9071,
+/// the #8988 review): once the branch moves in its clone (a push the closed list does not
+/// show), the Clean the last read gave is about another commit, so an unchanged round reads
+/// again, and keeps reading on `Limits::mergeability_retry`'s backoff while the read names a
+/// head that is not the tip. A read that names the tip settles it.
+#[test]
+fn a_clean_request_whose_head_is_not_its_branch_s_tip_is_read_again_on_the_backoff() {
+    const PUSHED: &str = "2222222222222222222222222222222222222222";
+    let bench = Bench::over(&["lane"], true);
+    bench.keep_open(&[("lane", 7)]);
+    bench.merging.tip("lane", TIP);
+    bench.merging.says_at(&[(7, Mergeable::Clean, TIP)]);
+    bench.hear(Vec::new());
+    assert_eq!(bench.reads().len(), 1);
+    for _ in 0..30 {
+        a_round_later(&bench, 1);
+    }
+    assert_eq!(bench.reads().len(), 1, "Clean at the tip is not read again");
+
+    // The branch moves on: the next round reads, and the forge has not seen it yet.
+    bench.merging.tip("lane", PUSHED);
+    a_round_later(&bench, 1);
+    assert_eq!(
+        bench.reads().len(),
+        2,
+        "Clean at a head that is not the tip"
+    );
+    a_round_later(&bench, 1);
+    assert_eq!(
+        bench.reads().len(),
+        3,
+        "read again once the first wait is out"
+    );
+    a_round_later(&bench, 1);
+    assert_eq!(bench.reads().len(), 3, "and the wait doubles");
+
+    // The forge names the tip: settled, and not read again.
+    bench.merging.says_at(&[(7, Mergeable::Clean, PUSHED)]);
+    a_round_later(&bench, 1);
+    assert_eq!(bench.reads().len(), 4);
+    for _ in 0..30 {
+        a_round_later(&bench, 1);
+    }
+    assert_eq!(bench.reads().len(), 4, "Clean at the tip again");
+}
+
+/// **Two clones of one repo on different tips keep the backoff** (#9071, the #9109 review):
+/// one GitHub repo cloned in two workspaces, its branch at the forge's head in one and ahead of
+/// it in the other. The forge's Clean at that head is about another commit for the clone ahead,
+/// so the repo is read again, but on `Limits::mergeability_retry`'s backoff, never every round,
+/// whichever clone is ahead: the clones reach the round in their order, so both are tried.
+#[test]
+fn two_clones_of_one_repo_on_different_tips_keep_the_backoff() {
+    for ahead in ["alpha", "beta"] {
+        assert_eq!(
+            reads_with_one_clone_ahead(ahead),
+            on_the_backoff(30),
+            "the {ahead} clone ahead: read again on the backoff, not every round"
+        );
+    }
+}
+
+/// The minutes, over `minutes` unchanged rounds a minute apart, at which a repo whose last
+/// read left one unsettled is read again: the ends of its backoff.
+fn on_the_backoff(minutes: u64) -> Vec<u64> {
+    let limits = Limits::default();
+    let mut expected = Vec::new();
+    let (mut wait, mut at) = (limits.mergeability_retry, 0);
+    loop {
+        at += wait.as_secs() / 60;
+        if at > minutes {
+            return expected;
+        }
+        expected.push(at);
+        wait = (wait * 2).min(limits.mergeability_retry_cap);
+    }
+}
+
+/// Repo `api` cloned in `alpha` and `beta`, branch `lane` at the forge's head in one and ahead
+/// in `ahead`, read once Clean at that head: the minutes of 30 unchanged rounds that read it.
+fn reads_with_one_clone_ahead(ahead: &str) -> Vec<u64> {
+    const AHEAD: &str = "2222222222222222222222222222222222222222";
+    let bench = Bench::over(&["lane"], true);
+    let mut beta = listing(&["lane"]);
+    for listed in &mut beta.folders {
+        listed.folder.ws = "beta".into();
+        listed.path = PathBuf::from(format!("{PLANE}/beta/api/lane"));
+    }
+    bench.watches.listed(Path::new(PLANE), "beta", &beta);
+    bench.keep_open(&[("lane", 7)]);
+    for ws in ["alpha", "beta"] {
+        bench
+            .merging
+            .tip_in(ws, "lane", if ws == ahead { AHEAD } else { TIP });
+    }
+    bench.merging.says_at(&[(7, Mergeable::Clean, TIP)]);
+    bench.hear(Vec::new());
+    assert_eq!(bench.reads().len(), 1);
+    let mut read_at = Vec::new();
+    for minute in 1..=30 {
+        let before = bench.reads().len();
+        a_round_later(&bench, 1);
+        if bench.reads().len() > before {
+            read_at.push(minute);
+        }
+    }
+    read_at
 }
