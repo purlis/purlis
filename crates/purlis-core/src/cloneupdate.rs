@@ -1796,7 +1796,7 @@ pub fn refusal_with(
     chat_dir: Option<&Path>,
     asks: &dyn Asks,
 ) -> Option<(String, String)> {
-    if !shellwrap::may_name(cmd, "git") {
+    if !crate::heredoc::may_run_git(cmd) {
         return None;
     }
     let root = planeroot::plane_root(root);
