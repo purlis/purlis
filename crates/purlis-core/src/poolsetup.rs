@@ -1982,9 +1982,11 @@ pub const NO_IDENTITY_IN_THE_PICKER: &str =
     "Setup not finished: chats start there, and you aren't signed in to your forge yet.";
 
 /// **What gh and git push use in a chat on a pool today** (#8244, ADR 0128 D9): the runner's token
-/// connection, until a runner's chat is paired with the desktop's proxy. Try it doesn't run them.
-pub const POOL_CHATS_TODAY: &str = "Try it doesn't check gh or git push. In a chat on a pool \
-     they use the runner's token connection until pools can use your sign-in.";
+/// connection, until a runner's chat is paired with the desktop's proxy. Try it checks them
+/// itself, by a Probe on the pool's runner, where this desktop is paired with it (#8288).
+pub const POOL_CHATS_TODAY: &str = "Try it checks gh and git push below, where this desktop is \
+     paired with the pool's runner. Until then a chat on a pool uses the runner's token \
+     connection.";
 
 /// What the picker says of a pool where a chat can't start.
 pub const CANNOT_START_IN_THE_PICKER: &str =

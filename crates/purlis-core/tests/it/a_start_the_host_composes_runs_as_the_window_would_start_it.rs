@@ -1676,19 +1676,42 @@ fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
     .unwrap();
+    // The runner user's own git config, as a push on a runner would read it: it sends the address
+    // the route names to the repository on the runner. The probe ignores every git config but
+    // its own, so that cannot make it pass.
+    let home = elsewhere.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    // A template that git copies into every repository it makes, a `config` included.
+    let template = elsewhere.path().join("template");
+    std::fs::create_dir(&template).unwrap();
+    std::fs::write(
+        template.join("config"),
+        format!("[url \"{local_url}\"]\n\tinsteadOf = {unreachable}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[url \"{local_url}\"]\n\tinsteadOf = {unreachable}\n\tpushInsteadOf = {unreachable}\n\
+             [init]\n\ttemplateDir = {}\n",
+            template.display()
+        ),
+    )
+    .unwrap();
     let launch = a_probe_composed(&project, &a_probe_of(Some("purlis")), &host).expect("composed");
     let script = words(&launch).last().cloned().expect("its script");
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let run = |remote: &str| {
+    let tmp = elsewhere.path().join("tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    let run = |remote: &str, tmpdir: &std::path::Path| {
         purlis_core::forklock::status(
             std::process::Command::new("/bin/sh")
                 .args(["-c", &script])
                 .env_clear()
                 .env("PATH", &path)
-                .env("HOME", elsewhere.path())
-                .env("TMPDIR", elsewhere.path())
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                // Its own git config is the only isolation: nothing here sets one.
+                .env("HOME", &home)
+                .env("TMPDIR", tmpdir)
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .env(
                     "PURLIS_PROBE_CLONE",
@@ -1701,16 +1724,28 @@ fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
     };
 
     assert_eq!(
-        run(unreachable),
+        run(unreachable, &tmp),
         Some(purlis_session_protocol::probe::PUSH_FAILED),
-        "its clone's remote and rewrites do not take the push"
+        "its clone's remote and rewrites, and the runner user's own, do not take the push"
     );
     assert_eq!(
-        run(local_url),
+        run(local_url, &tmp),
         Some(purlis_session_protocol::probe::PASSED),
         "the repository it is given does"
     );
     assert!(!hook_ran.exists(), "its clone's hook never ran");
+    assert_eq!(
+        std::fs::read_dir(&tmp).unwrap().count(),
+        0,
+        "its temporary repository is gone after a pass and after a failure"
+    );
+    // A run that cannot make that repository says so, in a code of its own, and is no failure of
+    // the forge.
+    assert_eq!(
+        run(local_url, &elsewhere.path().join("no-such-folder")),
+        Some(purlis_session_protocol::probe::NOT_SET_UP),
+        "a check that could not be set up is not a failed push"
+    );
 }
 
 /// **#8288: a start that is not a Probe and names a Probe's clone is refused**, composed or by

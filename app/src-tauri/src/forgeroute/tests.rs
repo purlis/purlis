@@ -94,6 +94,9 @@ type Recorded3 = (Kind, &'static str, &'static str);
 /// A fake sign-in: its kind and token.
 type Held = (TokenKind, &'static str);
 
+/// A clone a forge serves: its host, its repository path and its folder.
+type ServedClone = (String, String, PathBuf);
+
 /// Recorded repos and bindings, by project. **Strict about the host**: it answers for exactly
 /// the host it is given, so a host that was not made by `forge_host` finds no account.
 #[derive(Default)]
@@ -108,9 +111,19 @@ struct FakeRecorded {
     /// Reads of repos under way now, and the most there were at once.
     reading: AtomicUsize,
     most_reading: AtomicUsize,
+    /// The clone each served repo of a project is confirmed for: host, path and clone.
+    clones: Mutex<HashMap<PathBuf, Vec<ServedClone>>>,
 }
 
 impl FakeRecorded {
+    /// `project`'s repo `host`/`path` is confirmed for the clone `clone`.
+    fn clone_at(&self, project: &str, host: &str, path: &str, clone: &str) {
+        lock(&self.clones)
+            .entry(PathBuf::from(project))
+            .or_default()
+            .push((host.to_owned(), path.to_owned(), PathBuf::from(clone)));
+    }
+
     /// The branches whose last recorded line is `chat`'s.
     fn own_of(&self, chat: &str) -> Vec<String> {
         let lines = lock(&self.cut);
@@ -235,6 +248,9 @@ impl Recorded for FakeRecorded {
             .flatten()
             .map(|(_, host, path)| ((*host).to_owned(), (*path).to_owned()))
             .collect()
+    }
+    fn serving_clones(&self, project: &Path) -> Vec<ServedClone> {
+        lock(&self.clones).get(project).cloned().unwrap_or_default()
     }
     fn account(&self, project: &Path, host: &str) -> Option<String> {
         lock(&self.accounts)
@@ -3902,4 +3918,302 @@ fn a_runner_chat_put_back_and_owed_a_restart_has_a_route_carried_on_its_restarts
 
     assert!(!carried.sentinel.is_empty());
     assert!(!restart.leaves_its_program_without_a_route());
+}
+
+// ---- a Probe's route (#8288, PR 2) ----
+
+/// The one repository a Probe's route is made for.
+fn acme_app() -> (String, String) {
+    ("github.com".to_owned(), "acme/app".to_owned())
+}
+
+#[test]
+fn a_probes_route_serves_the_one_repository_it_names_and_no_other() {
+    let scene = Scene::new();
+
+    let guard = scene
+        .routes
+        .guard_probe_pool_runner(
+            &runner(),
+            "chat-9",
+            "probe-1",
+            Path::new("/p/one"),
+            &acme_app(),
+        )
+        .expect("not refused")
+        .expect("a route for the one repository");
+
+    assert_eq!(
+        carried_repos(guard.params().unwrap()),
+        ["github.com/acme/app"],
+        "the project records two, and the Probe's route holds one"
+    );
+}
+
+#[test]
+fn a_probe_naming_a_repository_the_project_does_not_record_gets_no_route() {
+    let scene = Scene::new();
+
+    let guard = scene
+        .routes
+        .guard_probe_pool_runner(
+            &runner(),
+            "chat-9",
+            "probe-1",
+            Path::new("/p/one"),
+            &("github.com".to_owned(), "acme/other".to_owned()),
+        )
+        .expect("not refused");
+
+    assert!(guard.is_none(), "it would have proved another repository");
+    assert!(!scene.routes.is_live("probe-1"));
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_with_its_guard_and_holds_no_place_of_its_runner() {
+    let scene = Scene::new();
+    let probe = |run: &str| {
+        scene
+            .routes
+            .guard_probe_pool_runner(&runner(), "chat-9", run, Path::new("/p/one"), &acme_app())
+            .unwrap()
+            .expect("a route")
+    };
+
+    let guard = probe("probe-1");
+    assert!(scene.routes.is_live("probe-1"), "live while it is held");
+    drop(guard);
+    assert!(!scene.routes.is_live("probe-1"), "ended with its guard");
+
+    // As many probes as a runner may hold routes, one after another: none is still counted.
+    for at in 0..=forwarded::MOST_ROUTES_PER_RUNNER {
+        let _ = probe(&format!("probe-{at}"));
+    }
+    assert!(probe("probe-last").params().is_some());
+}
+
+#[test]
+fn a_probe_pushes_from_the_first_clone_of_its_workspace_that_a_forge_serves() {
+    let scene = Scene::new();
+    let workspace = Path::new("/p/one/workspaces/work");
+    for (host, path, clone) in [
+        ("gitlab.com", "group/proj", "/p/one/workspaces/work/zeta"),
+        ("github.com", "acme/app", "/p/one/workspaces/work/alpha"),
+        // Another workspace's clone, and the workspace itself, are no clone of this one.
+        ("github.com", "acme/app", "/p/one/workspaces/other/aaa"),
+        ("github.com", "acme/app", "/p/one/workspaces/work"),
+    ] {
+        scene.recorded.clone_at("/p/one", host, path, clone);
+    }
+
+    let target = scene
+        .routes
+        .probe_target(Path::new("/p/one"), workspace)
+        .expect("a clone");
+
+    assert_eq!(target.clone, "alpha");
+    assert_eq!(target.repo, acme_app());
+}
+
+#[test]
+fn a_workspace_with_no_clone_a_forge_serves_has_no_probe_target() {
+    let scene = Scene::new();
+    scene.recorded.clone_at(
+        "/p/one",
+        "github.com",
+        "acme/app",
+        "/p/one/workspaces/other/aaa",
+    );
+
+    assert_eq!(
+        scene
+            .routes
+            .probe_target(Path::new("/p/one"), Path::new("/p/one/workspaces/work")),
+        None
+    );
+}
+
+// ---- Try it's Probe: its route is the guard of its run (#8288, PR 2) ----
+
+use super::probe::{NotChecked, ProbeAsk, Probed};
+use crate::host::{ProbeOutcome, ProbeRun};
+use purlis_session_protocol::probe::Reading;
+
+/// A scene whose workspace `/p/one/workspaces/work` has a clone `alpha` for `acme/app`.
+fn a_scene_with_a_clone() -> Scene {
+    let scene = Scene::new();
+    scene.recorded.clone_at(
+        "/p/one",
+        "github.com",
+        "acme/app",
+        "/p/one/workspaces/work/alpha",
+    );
+    scene
+}
+
+fn ask() -> ProbeAsk<'static> {
+    ProbeAsk {
+        project: Path::new("/p/one"),
+        pool: "dev-box",
+        workspace: "work",
+        workspace_dir: Path::new("/p/one/workspaces/work"),
+        profile: "claude",
+    }
+}
+
+/// Runs a Probe that ends as `ends` says, and what the scene held for it while it ran.
+fn probed(scene: &Scene, ends: Result<ProbeOutcome, String>) -> (Probed, Option<ProbeRun>, bool) {
+    let mut seen = None;
+    let mut live_while_it_ran = false;
+    let read = scene
+        .routes
+        .probe_a_pool_runner(Some(runner()), &ask(), |probe| {
+            live_while_it_ran = scene.routes.is_live(&probe.run);
+            seen = Some(probe.clone());
+            ends
+        });
+    (read, seen, live_while_it_ran)
+}
+
+#[test]
+fn a_probe_is_handed_a_route_for_the_one_repository_and_the_clone_below_its_workspace() {
+    let scene = a_scene_with_a_clone();
+
+    let (read, seen, live) = probed(&scene, Ok(ProbeOutcome::Ended(Reading::Passed)));
+
+    let probe = seen.expect("it ran");
+    assert_eq!(probe.clone, "alpha");
+    assert_eq!(
+        (probe.pool.as_str(), probe.workspace.as_str()),
+        ("dev-box", "work")
+    );
+    assert_eq!(probe.profile, "claude");
+    let repos: Vec<_> = probe
+        .forge
+        .repos
+        .iter()
+        .map(|repo| format!("{}/{}/{}", repo.host, repo.owner, repo.name))
+        .collect();
+    assert_eq!(repos, ["github.com/acme/app"], "the project records two");
+    assert!(live, "its route is live while it runs");
+    assert_eq!(
+        read,
+        Probed::Read {
+            reading: Reading::Passed,
+            repo: "acme/app".to_owned()
+        }
+    );
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_when_it_ends_whatever_it_reads() {
+    for reading in [Reading::Passed, Reading::GhFailed, Reading::PushFailed] {
+        let scene = a_scene_with_a_clone();
+        let (_, seen, _) = probed(&scene, Ok(ProbeOutcome::Ended(reading)));
+        assert!(
+            !scene.routes.is_live(&seen.unwrap().run),
+            "{reading:?}: its route outlived it"
+        );
+    }
+    for reading in [Reading::NotSetUp, Reading::DidNotFinish] {
+        let scene = a_scene_with_a_clone();
+        let (read, seen, _) = probed(&scene, Ok(ProbeOutcome::Ended(reading)));
+        assert_eq!(read, Probed::NotChecked(NotChecked::Reading(reading)));
+        assert!(!scene.routes.is_live(&seen.unwrap().run), "{reading:?}");
+    }
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_when_its_start_is_refused() {
+    let scene = a_scene_with_a_clone();
+
+    let (read, seen, live) = probed(&scene, Err("the runner says no".to_owned()));
+
+    assert!(live, "its route was made before the runner was asked");
+    assert_eq!(
+        read,
+        Probed::NotChecked(NotChecked::Refused("the runner says no".to_owned()))
+    );
+    assert!(!scene.routes.is_live(&seen.unwrap().run));
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_when_it_is_cancelled() {
+    let scene = a_scene_with_a_clone();
+
+    let (read, seen, _) = probed(&scene, Ok(ProbeOutcome::Cancelled));
+
+    assert_eq!(read, Probed::Cancelled);
+    assert!(!scene.routes.is_live(&seen.unwrap().run));
+}
+
+#[test]
+fn a_probe_that_panics_still_lets_go_of_its_route() {
+    let scene = a_scene_with_a_clone();
+    let mut run = String::new();
+
+    let fell = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        scene
+            .routes
+            .probe_a_pool_runner(Some(runner()), &ask(), |probe| {
+                run = probe.run.clone();
+                panic!("the link fell over");
+            })
+    }));
+
+    assert!(fell.is_err());
+    assert!(!scene.routes.is_live(&run));
+}
+
+#[test]
+fn a_host_before_the_one_that_runs_a_probe_says_so() {
+    let scene = a_scene_with_a_clone();
+
+    let (read, seen, _) = probed(&scene, Ok(ProbeOutcome::HostBefore));
+
+    assert_eq!(read, Probed::NotChecked(NotChecked::HostBefore));
+    assert!(!scene.routes.is_live(&seen.unwrap().run));
+}
+
+#[test]
+fn a_pool_still_on_a_token_connection_is_never_probed() {
+    let scene = a_scene_with_a_clone();
+    let mut ran = false;
+
+    // Not paired with this desktop: its runner has no route to this one.
+    let unpaired = scene.routes.probe_a_pool_runner(None, &ask(), |_| {
+        ran = true;
+        Ok(ProbeOutcome::Ended(Reading::Passed))
+    });
+    // Paired, with a repository the project does not record a route for.
+    scene.recorded.record("/p/one", Vec::new());
+    let routeless = scene
+        .routes
+        .probe_a_pool_runner(Some(runner()), &ask(), |_| {
+            ran = true;
+            Ok(ProbeOutcome::Ended(Reading::Passed))
+        });
+
+    assert_eq!(unpaired, Probed::NotChecked(NotChecked::TokenConnection));
+    assert_eq!(routeless, Probed::NotChecked(NotChecked::TokenConnection));
+    assert!(
+        !ran,
+        "a Probe on the token connection would prove the token"
+    );
+}
+
+#[test]
+fn a_workspace_with_no_clone_a_forge_serves_is_never_probed() {
+    let scene = Scene::new();
+    let mut ran = false;
+
+    let read = scene
+        .routes
+        .probe_a_pool_runner(Some(runner()), &ask(), |_| {
+            ran = true;
+            Ok(ProbeOutcome::Ended(Reading::Passed))
+        });
+
+    assert_eq!(read, Probed::NotChecked(NotChecked::NoClone));
+    assert!(!ran);
 }

@@ -259,6 +259,37 @@ pub struct Composed {
     pub forge_ignored: bool,
 }
 
+/// **A Probe to run on a pool's runner** (#8288, PR 2; ADR 0128 as amended 2026-12-05): a forge
+/// check, started by its names, wired to the desktop's route for the one repository it pushes to.
+#[derive(Debug, Clone)]
+pub struct ProbeRun {
+    /// The pool whose runner runs it.
+    pub pool: String,
+    /// The workspace it runs in, and the clone it pushes from, below it ([`Self::clone`]).
+    pub workspace: String,
+    /// The clone's folder, relative to the workspace.
+    pub clone: String,
+    /// The profile whose sandbox and sign-in it runs on.
+    pub profile: String,
+    /// The ids its route is made under: the host names its program by the first.
+    pub chat: String,
+    pub run: String,
+    /// The desktop's route for that one repository, as the start carries it.
+    pub forge: purlis_session_protocol::forge::Forwarded,
+}
+
+/// How a Probe came out where it was started and waited for ([`SessionHost::run_probe`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    /// It ended, and its exit reads as this ([`purlis_session_protocol::probe::read`]).
+    Ended(purlis_session_protocol::probe::Reading),
+    /// The runner's host is before [`purlis_session_protocol::probe::PROBES_FORGE`]: nothing was
+    /// sent.
+    HostBefore,
+    /// The person cancelled it, and its program was stopped.
+    Cancelled,
+}
+
 /// **A chat that moves between this machine and a runner** (#2048): where it works, the profile
 /// it runs on, and the conversation it is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -398,6 +429,20 @@ pub trait SessionHost: Send + Sync {
         _hearing: purlis_core::sandbox::plan::Hearing,
         _announce: &dyn Fn(u32),
     ) -> Result<Composed, String> {
+        Err(NOT_COMPOSED_HERE.to_owned())
+    }
+
+    /// **Starts a Probe on pool `probe.pool`'s runner and waits for it to end** (#8288, PR 2): its
+    /// program is no chat, so it is on no board, in no listing and under no number of the
+    /// window's. Its exit is read ([`purlis_session_protocol::probe::read`]), and nothing it
+    /// prints. A start the runner refuses is an `Err` in the runner's words. `cancelled` is asked
+    /// as it waits, and a cancel stops its program. Only a host that reaches a pool's runner runs
+    /// one.
+    fn run_probe(
+        &self,
+        _probe: &ProbeRun,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Result<ProbeOutcome, String> {
         Err(NOT_COMPOSED_HERE.to_owned())
     }
 
