@@ -386,6 +386,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "file_report_draft",
             "finished_tasks",
             "finished_turns",
+            "folder_reveal",
             "follow_project_chats_run_on",
             "forget_docker_pool",
             "forget_project",

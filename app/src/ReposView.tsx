@@ -22,6 +22,8 @@ import {
   retried,
   type Following,
   type Step,
+  FIRST_RETRY_MS,
+  LAST_RETRY_MS,
 } from "./reposViewFollow";
 import { askSettingsLink } from "./settings/links";
 import { Button } from "./ui/button/Button";
@@ -228,9 +230,4 @@ function useReposModel(plane: PlaneId): ReposModel | undefined {
   return following.model;
 }
 
-/** **How long the view waits to ask again after a failed ask** (the project still opening, when
- *  no event will come), doubling each time up to {@link LAST_RETRY_MS}. */
-export const FIRST_RETRY_MS = 1_000;
-
-/** The longest wait between two asks that failed. */
-export const LAST_RETRY_MS = 30_000;
+export { FIRST_RETRY_MS, LAST_RETRY_MS };

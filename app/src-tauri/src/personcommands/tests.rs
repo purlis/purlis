@@ -65,6 +65,12 @@ const MAY_CALL: &[(&str, &str, &str)] = &[
         "folder_restore",
         "folder_restore",
     ),
+    // `folder_reveal`'s core entry's definition (A4.3, R-124).
+    (
+        "crates/purlis-core/src/sweep/intent.rs",
+        "reveal_set_aside",
+        "reveal_set_aside",
+    ),
     // The reader's definition, `Records::kept_manifest` (the trait, its stand-ins, and the
     // records that keep them).
     (
