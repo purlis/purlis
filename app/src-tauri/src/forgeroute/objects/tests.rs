@@ -21,16 +21,24 @@ impl Answers {
     }
 }
 
+/// The type a test's node id stands for, as GitHub's ids say it: `I_` (and the issue's first
+/// form, `05:Issue…` in base64) an issue, `MI_` a milestone, and the rest pull requests.
+fn typename_of(id: &str) -> &'static str {
+    if id.starts_with("I_") || id.starts_with("MDU6SXNzdWU") {
+        "Issue"
+    } else if id.starts_with("MI_") {
+        "Milestone"
+    } else {
+        "PullRequest"
+    }
+}
+
 impl NodeRepos for Answers {
-    fn repo_of_node(
-        &self,
-        request: &CredentialRequest,
-        id: &str,
-    ) -> Result<Option<String>, String> {
+    fn repo_of_node(&self, request: &CredentialRequest, id: &str) -> Result<Option<Node>, String> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.terms.lock().unwrap().push(request.clone());
         match self.by_id.get(id) {
-            Some(Ok(repo)) => Ok(repo.map(str::to_owned)),
+            Some(Ok(repo)) => Ok(repo.map(|repo| Node::new(repo, typename_of(id)))),
             Some(Err(why)) => Err((*why).to_owned()),
             None => Err("unknown to the test".to_owned()),
         }
@@ -38,6 +46,27 @@ impl NodeRepos for Answers {
 
     fn pull_number_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<u64>, String> {
         Ok(None)
+    }
+
+    /// A pull request this test places is from `topic`, at [`HEAD`], in a repo that keeps its
+    /// heads once merged; `PR_deleting`'s repo deletes them (#7848).
+    fn pull_head(
+        &self,
+        _: &CredentialRequest,
+        pull: PullRef<'_>,
+    ) -> Result<Option<PullHead>, String> {
+        let PullRef::Node(id) = pull else {
+            return Ok(None);
+        };
+        Ok(match self.by_id.get(id) {
+            Some(Ok(Some(repo))) => Some(PullHead {
+                repo: (*repo).to_owned(),
+                branch: "topic".to_owned(),
+                oid: HEAD.to_owned(),
+                deletes_on_merge: Some(id == "PR_deleting"),
+            }),
+            _ => None,
+        })
     }
 }
 
@@ -83,6 +112,7 @@ fn an_id_in_a_repo_names_that_repo_in_the_terms_of_the_runs_own_recorded_repo() 
     assert_eq!(
         objects
             .repo_of(Kind::GitHub, "github.com", "PR_kwDOA")
+            .map(|node| node.repo)
             .as_deref(),
         Some("acme/widgets")
     );
@@ -99,6 +129,7 @@ fn the_answer_is_what_the_forge_said_so_another_repos_id_names_another_repo() {
     assert_eq!(
         run(lookup)
             .repo_of(Kind::GitHub, "github.com", "PR_other")
+            .map(|node| node.repo)
             .as_deref(),
         Some("someone/else")
     );
@@ -154,9 +185,9 @@ fn a_repeated_id_is_asked_once_and_a_forge_that_failed_is_asked_again() {
 fn the_cache_is_bounded_and_forgets_the_oldest_first() {
     struct Everywhere(AtomicUsize);
     impl NodeRepos for Everywhere {
-        fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+        fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<Node>, String> {
             self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(Some("acme/widgets".to_owned()))
+            Ok(Some(Node::new("acme/widgets", "PullRequest")))
         }
         fn pull_number_of_node(
             &self,
@@ -194,20 +225,26 @@ fn the_cache_is_bounded_and_forgets_the_oldest_first() {
 }
 
 #[test]
-fn the_forges_answer_is_read_as_the_repo_it_names_and_nothing_else_names_one() {
+fn the_forges_answer_is_read_as_the_node_it_names_and_nothing_else_names_one() {
     let pr = r#"{"data":{"node":{"__typename":"PullRequest","repository":{"nameWithOwner":"Acme/Widgets"}}}}"#;
-    assert_eq!(repo_in(pr), Ok(Some("acme/widgets".to_owned())));
+    assert_eq!(
+        node_in(pr),
+        Ok(Some(Node::new("acme/widgets", "PullRequest")))
+    );
     let issue = r#"{"data":{"node":{"__typename":"Issue","repository":{"nameWithOwner":"a/b"}}}}"#;
-    assert_eq!(repo_in(issue), Ok(Some("a/b".to_owned())));
+    assert_eq!(node_in(issue), Ok(Some(Node::new("a/b", "Issue"))));
+    // #9100: a node in a repo whose type the forge does not say is not one the core can check.
+    let untyped = r#"{"data":{"node":{"repository":{"nameWithOwner":"a/b"}}}}"#;
+    assert!(node_in(untyped).is_err());
     // A node of another type has `__typename` and no repository.
     let user = r#"{"data":{"node":{"__typename":"User"}}}"#;
-    assert_eq!(repo_in(user), Ok(None));
-    assert_eq!(repo_in(r#"{"data":{"node":null}}"#), Ok(None));
-    assert!(repo_in("not json").is_err());
-    let odd = r#"{"data":{"node":{"repository":{"nameWithOwner":"a/b/c"}}}}"#;
-    assert!(repo_in(odd).is_err());
-    let odd = r#"{"data":{"node":{"repository":{"nameWithOwner":"../b"}}}}"#;
-    assert!(repo_in(odd).is_err());
+    assert_eq!(node_in(user), Ok(None));
+    assert_eq!(node_in(r#"{"data":{"node":null}}"#), Ok(None));
+    assert!(node_in("not json").is_err());
+    let odd = r#"{"data":{"node":{"__typename":"Issue","repository":{"nameWithOwner":"a/b/c"}}}}"#;
+    assert!(node_in(odd).is_err());
+    let odd = r#"{"data":{"node":{"__typename":"Issue","repository":{"nameWithOwner":"../b"}}}}"#;
+    assert!(node_in(odd).is_err());
 }
 
 // ---- through the proxy: what `gh pr merge` sends, with this resolver where the forge is ----
@@ -239,6 +276,8 @@ fn sent(mode: Mode, mutation: &str) -> (Outcome, usize) {
 fn sent_with(mode: Mode, mutation: &str, variables: serde_json::Value) -> (Outcome, usize) {
     let lookup = Answers::of(&[
         ("PR_mine", Ok(Some("acme/widgets"))),
+        ("I_mine", Ok(Some("acme/widgets"))),
+        ("PR_deleting", Ok(Some("acme/widgets"))),
         ("PR_theirs", Ok(Some("someone/else"))),
         ("U_user", Ok(None)),
         ("PR_down", Err("timed out")),
@@ -328,6 +367,21 @@ fn a_merge_by_node_id_on_the_recorded_repo_is_forwarded_under_log_and_off() {
     }
 }
 
+/// A merge whose head the forge deletes once merged, on a branch this chat does not own, is not
+/// carried under `log` or `off`: it falls back to the hold, which asks the person (#7848).
+#[test]
+fn a_merge_that_deletes_a_head_the_chat_does_not_own_is_not_carried_under_log_and_off() {
+    for mode in [Mode::Log, Mode::Off] {
+        for name in ["mergePullRequest", "enqueuePullRequest"] {
+            let (out, _) = sent_pinned(mode, name, "PR_deleting");
+            assert!(
+                !matches!(out, Outcome::Forward(_)),
+                "{name} {mode:?}: {out:?}"
+            );
+        }
+    }
+}
+
 /// Auto-merge would merge later, whatever the checks and the head are by then, so it is held in
 /// every merge mode (#8766), on the chat's own pull request too.
 #[test]
@@ -398,6 +452,27 @@ fn a_node_id_of_another_repo_an_unplaced_id_and_a_forge_that_failed_are_refused_
     }
 }
 
+/// #9100: an issue of the chat's own repo, given where a pull request is taken, is refused in
+/// every mode, by the one read that placed it.
+#[test]
+fn an_issue_of_the_recorded_repo_given_as_a_pull_request_is_refused_in_every_mode() {
+    for mode in [Mode::Log, Mode::Off, Mode::Enforce] {
+        for name in BY_ID {
+            let (out, asked) = sent_pinned(mode, name, "I_mine");
+            assert!(
+                !matches!(out, Outcome::Forward(_)),
+                "{name} {mode:?}: {out:?}"
+            );
+            assert!(asked <= 1, "{name} {mode:?}: asked {asked} times");
+        }
+    }
+    let (out, _) = sent(Mode::Enforce, &by_id("closePullRequest", "I_mine"));
+    assert!(
+        matches!(out, Outcome::Refused(Refusal::GraphqlOtherRepo)),
+        "{out:?}"
+    );
+}
+
 #[test]
 fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
     let answer = serde_json::json!({
@@ -408,7 +483,8 @@ fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
         Ok(Some(PullHead {
             repo: "acme/widgets".to_owned(),
             branch: "fix".to_owned(),
-            oid: "ab12".to_owned()
+            oid: "ab12".to_owned(),
+            deletes_on_merge: None,
         }))
     );
     let mr = serde_json::json!({
@@ -419,13 +495,65 @@ fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
         Ok(Some(PullHead {
             repo: "group/proj".to_owned(),
             branch: "work".to_owned(),
-            oid: "cd34".to_owned()
+            oid: "cd34".to_owned(),
+            deletes_on_merge: None,
         }))
     );
     // A head with no tip is no head: nothing to compare the record with.
     let no_tip = serde_json::json!({
         "headRefName": "fix", "headRepository": {"nameWithOwner": "acme/widgets"}});
     assert_eq!(head_in(&no_tip), Ok(None));
+}
+
+/// #7848: the same answer says whether the forge deletes the head once merged, which a carried
+/// merge reads. Where it does not say, the head reads `None`, which a merge takes as a delete.
+#[test]
+fn a_pull_requests_head_says_whether_the_forge_deletes_it_once_merged() {
+    let pull = |repository: serde_json::Value| {
+        head_in(&serde_json::json!({
+            "headRefName": "fix", "headRefOid": "ab12",
+            "headRepository": {"nameWithOwner": "acme/widgets"}, "repository": repository}))
+        .unwrap()
+        .unwrap()
+        .deletes_on_merge
+    };
+    assert_eq!(
+        pull(serde_json::json!({"deleteBranchOnMerge": true})),
+        Some(true)
+    );
+    assert_eq!(
+        pull(serde_json::json!({"deleteBranchOnMerge": false})),
+        Some(false)
+    );
+    assert_eq!(pull(serde_json::json!({})), None);
+    assert_eq!(pull(serde_json::Value::Null), None);
+
+    let mr = |flags: serde_json::Value| {
+        let mut mr = serde_json::json!({
+            "sourceBranch": "work", "diffHeadSha": "cd34",
+            "sourceProject": {"fullPath": "group/proj"}});
+        if let (Some(mr), Some(flags)) = (mr.as_object_mut(), flags.as_object()) {
+            mr.extend(flags.clone());
+        }
+        merge_request_head_in(&mr)
+            .unwrap()
+            .unwrap()
+            .deletes_on_merge
+    };
+    let both = |force: serde_json::Value, should: serde_json::Value| {
+        mr(
+            serde_json::json!({"forceRemoveSourceBranch": force, "shouldRemoveSourceBranch": should}),
+        )
+    };
+    assert_eq!(both(true.into(), false.into()), Some(true));
+    assert_eq!(both(false.into(), true.into()), Some(true));
+    assert_eq!(both(false.into(), false.into()), Some(false));
+    assert_eq!(both(false.into(), serde_json::Value::Null), Some(false));
+    assert_eq!(
+        mr(serde_json::json!({"forceRemoveSourceBranch": false})),
+        None
+    );
+    assert_eq!(mr(serde_json::json!({})), None);
 }
 
 #[test]
@@ -447,7 +575,7 @@ fn a_pull_request_head_the_forge_does_not_name_is_none_and_one_of_another_shape_
 fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_repo() {
     struct Heads(AtomicUsize);
     impl NodeRepos for Heads {
-        fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+        fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<Node>, String> {
             Ok(None)
         }
         fn pull_number_of_node(
@@ -467,6 +595,7 @@ fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_re
                 repo: "acme/widgets".to_owned(),
                 branch: "fix".to_owned(),
                 oid: "1".repeat(40),
+                deletes_on_merge: None,
             }))
         }
     }
@@ -533,7 +662,7 @@ mod through_the_policy {
     struct Heads(Vec<(u64, &'static str, &'static str)>);
 
     impl NodeRepos for Heads {
-        fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+        fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<Node>, String> {
             Ok(None)
         }
         fn pull_number_of_node(
@@ -559,6 +688,7 @@ mod through_the_policy {
                     repo: "acme/widgets".to_owned(),
                     branch: (*branch).to_owned(),
                     oid: (*oid).to_owned(),
+                    deletes_on_merge: None,
                 }))
         }
     }
@@ -661,12 +791,14 @@ fn an_issue_named_by_its_numeric_id_is_asked_about_in_the_form_the_route_sends()
     assert_eq!(
         objects
             .repo_of(Kind::GitHub, "github.com", "MDU6SXNzdWU2NjYxODE5MDcy")
+            .map(|node| node.repo)
             .as_deref(),
         Some("acme/widgets")
     );
     assert_eq!(
         objects
             .repo_of(Kind::GitHub, "github.com", "MDU6SXNzdWUxMg==")
+            .map(|node| node.repo)
             .as_deref(),
         Some("someone/else")
     );
@@ -683,7 +815,10 @@ fn a_milestone_is_asked_for_and_placed_in_the_repo_the_forge_names() {
         "{QUERY}"
     );
     let milestone = r#"{"data":{"node":{"__typename":"Milestone","repository":{"nameWithOwner":"Acme/Widgets"}}}}"#;
-    assert_eq!(repo_in(milestone), Ok(Some("acme/widgets".to_owned())));
+    assert_eq!(
+        node_in(milestone),
+        Ok(Some(Node::new("acme/widgets", "Milestone")))
+    );
 }
 
 #[test]
@@ -761,13 +896,14 @@ fn a_pull_requests_number_is_read_from_its_node_and_nothing_else_is_one() {
 /// The forge's answers by node id: its repo, and its number as a pull request.
 struct Pulls {
     repo: Result<Option<&'static str>, &'static str>,
+    typename: &'static str,
     number: Result<Option<u64>, &'static str>,
 }
 
 impl NodeRepos for Pulls {
-    fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<String>, String> {
+    fn repo_of_node(&self, _: &CredentialRequest, _: &str) -> Result<Option<Node>, String> {
         self.repo
-            .map(|r| r.map(str::to_owned))
+            .map(|r| r.map(|repo| Node::new(repo, self.typename)))
             .map_err(str::to_owned)
     }
 
@@ -780,7 +916,27 @@ fn pull_of(
     repo: Result<Option<&'static str>, &'static str>,
     number: Result<Option<u64>, &'static str>,
 ) -> Result<Option<(String, u64)>, Unanswered> {
-    run(Arc::new(Pulls { repo, number })).pull_of(Kind::GitHub, "github.com", "PR_kwDOA")
+    run(Arc::new(Pulls {
+        repo,
+        typename: "PullRequest",
+        number,
+    }))
+    .pull_of(Kind::GitHub, "github.com", "PR_kwDOA")
+}
+
+#[test]
+fn a_node_of_another_type_is_no_pull_request_and_its_number_is_not_asked() {
+    // #9100: the forge says what the node is in the answer that places it, so an issue of the
+    // chat's own repo is not read as a pull request, and costs no second read.
+    let objects = run(Arc::new(Pulls {
+        repo: Ok(Some("acme/widgets")),
+        typename: "Issue",
+        number: Err("not asked"),
+    }));
+    assert_eq!(
+        objects.pull_of(Kind::GitHub, "github.com", "I_kwDOA"),
+        Ok(None)
+    );
 }
 
 #[test]

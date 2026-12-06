@@ -167,8 +167,14 @@ describe("a held merge the forge settled says why it was put away (#9038)", () =
     );
   });
 
+  it("says a push moved it past the head the chat pinned (#9070)", () => {
+    expect(askSaid(settled("head_moved"))).toBe(
+      "Asked you about an action purlis held · Put away: a push moved it past the head the chat pinned",
+    );
+  });
+
   it("never says a person answered it", () => {
-    for (const answer of ["already_queued", "already_merged", "already_closed"]) {
+    for (const answer of ["already_queued", "already_merged", "already_closed", "head_moved"]) {
       expect(askSaid(settled(answer))).not.toMatch(/by you/);
     }
   });

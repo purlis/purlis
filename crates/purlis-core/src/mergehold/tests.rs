@@ -44,6 +44,7 @@ fn a_merges_request_is_read_past_its_flags() {
             repo: Some(Repo::try_from("o/r").unwrap()),
             number: 12,
             act: LandAs::Merge,
+            pin: None,
         }))
     );
     assert_eq!(read("gh pr merge -R 'o/r; id' 12"), Some(Held::Unreadable));
@@ -59,6 +60,7 @@ fn a_held_merge_is_a_hold_only_where_the_app_confirmed_its_ask() {
         repo: None,
         number: 12,
         act: LandAs::Merge,
+        pin: None,
     });
     let held = AppSaid::Held("The person is asked in Asks to merge request 12.");
     assert_eq!(reason(&request, &held), REASON);
@@ -355,6 +357,7 @@ fn a_slow_checks_read_is_unknown_and_the_ask_is_still_raised() {
         repo: None,
         number: 12,
         act: LandAs::Merge,
+        pin: None,
     };
     let (_, raised) = asked(&holds, 4, &request, &resolve, 40).expect("asked");
     assert_eq!(raised, Raised::New);
@@ -454,6 +457,7 @@ fn gh_pr_merge_help_on_a_branch_named_help_is_still_held() {
             repo: None,
             number: 12,
             act: LandAs::Merge,
+            pin: None,
         }))
     );
 }
@@ -481,6 +485,7 @@ fn the_unreadable_merge_refusal_names_a_form_that_is_asked() {
                 repo: None,
                 number: 12,
                 act: LandAs::Merge,
+                pin: None,
             })),
             "{cmd}, named in: {said}"
         );
@@ -498,6 +503,7 @@ fn every_refusal_names_only_the_commands_of_its_ways_out() {
         repo: None,
         number: 12,
         act: LandAs::Merge,
+        pin: None,
     });
     for held_ in [request, Held::Unreadable, Held::Land] {
         for app in [
@@ -540,6 +546,7 @@ fn a_refusal_ends_the_apps_words_with_a_full_stop_and_names_a_restart() {
         repo: None,
         number: 12,
         act: LandAs::Merge,
+        pin: None,
     });
     for why in [
         "the app could not read this line: it is from a purlis this app does not know",
@@ -578,6 +585,7 @@ fn a_glab_merge_is_read_to_its_request_under_each_of_its_flags() {
             repo: repo.map(|repo| Repo::try_from(repo).unwrap()),
             number,
             act: LandAs::Merge,
+            pin: None,
         }))
     };
     for (cmd, repo) in [
@@ -750,4 +758,115 @@ fn a_write_or_a_merge_inside_a_substitution_is_held() {
     ] {
         assert!(held(cmd).is_some(), "{cmd}");
     }
+}
+
+/// **A pinned request is asked only at the head the chat pinned** (#9070): where the forge says
+/// the request is at another head, a push landed after the chat named its pin, so nobody is asked
+/// and the chat is told both heads. At the pinned head the ask is raised, keyed on that head,
+/// which the person's press merges.
+#[test]
+fn a_pinned_request_is_asked_only_at_the_head_the_chat_pinned() {
+    const PINNED: &str = "0123456789abcdef0123456789abcdef01234567";
+    const PUSHED: &str = "89abcdef0123456789abcdef0123456789abcdef";
+    let facts = Facts {
+        title: "t".to_owned(),
+        author: "a".to_owned(),
+        checks: crate::forge::checks::Checks::unknown("not read"),
+        ruleset: Ruleset::None,
+        approved_by: None,
+        squash: false,
+        read_at: 40,
+    };
+    let at = |head: &str| MergeKey {
+        repo: Repo::try_from("o/r").unwrap(),
+        number: 12,
+        head: HeadSha::try_from(head).unwrap(),
+        base: Base::try_from("main").unwrap(),
+    };
+    let request = Request {
+        repo: Some(Repo::try_from("o/r").unwrap()),
+        number: 12,
+        act: LandAs::Enqueue,
+        pin: Some(HeadSha::try_from(PINNED).unwrap()),
+    };
+
+    let holds = Holds::default();
+    let moved = |_: &Request| Ok((at(PUSHED), facts.clone()));
+    let why = asked(&holds, 4, &request, &moved, 40).expect_err("the head moved");
+    assert!(why.contains(PINNED) && why.contains(PUSHED), "{why}");
+    assert!(holds.every().is_empty(), "nobody is asked");
+
+    let still = |_: &Request| Ok((at(PINNED), facts.clone()));
+    let (key, raised) = asked(&holds, 4, &request, &still, 40).expect("asked");
+    assert_eq!(raised, Raised::New);
+    assert_eq!(key.head.as_str(), PINNED);
+    assert_eq!(holds.every()[0].key.head.as_str(), PINNED);
+}
+
+/// **A pinned ask whose head moves is retired, never raised again at the new head** (#9070): the
+/// chat reviewed the head it pinned, so a push after the ask was raised leaves nothing for the
+/// person to press. A re-read and the watch each put it away and say so; an unpinned ask (a
+/// hook's merge command) is still asked again where the head moved (Q242).
+#[test]
+fn a_pinned_ask_whose_head_moves_is_retired_and_not_raised_at_the_new_head() {
+    const PINNED: &str = "0123456789abcdef0123456789abcdef01234567";
+    const PUSHED: &str = "89abcdef0123456789abcdef0123456789abcdef";
+    let facts = Facts {
+        title: "t".to_owned(),
+        author: "a".to_owned(),
+        checks: crate::forge::checks::Checks::unknown("not read"),
+        ruleset: Ruleset::None,
+        approved_by: None,
+        squash: false,
+        read_at: 40,
+    };
+    let at = |head: &str| MergeKey {
+        repo: Repo::try_from("o/r").unwrap(),
+        number: 12,
+        head: HeadSha::try_from(head).unwrap(),
+        base: Base::try_from("main").unwrap(),
+    };
+    let request = |pin: Option<&str>| Request {
+        repo: Some(Repo::try_from("o/r").unwrap()),
+        number: 12,
+        act: LandAs::Enqueue,
+        pin: pin.map(|pin| HeadSha::try_from(pin).unwrap()),
+    };
+    let still = |_: &Request| Ok((at(PINNED), facts.clone()));
+
+    // A re-read, as a press or Merge once makes.
+    let holds = Holds::default();
+    asked(&holds, 4, &request(Some(PINNED)), &still, 40).expect("asked");
+    assert_eq!(
+        holds.every()[0].pin,
+        Some(HeadSha::try_from(PINNED).unwrap())
+    );
+    assert_eq!(
+        holds.refresh(4, &at(PINNED), at(PUSHED), facts.clone(), Reread::Presses),
+        Ok(Refreshed::Retired)
+    );
+    assert!(holds.every().is_empty(), "nobody is asked at the new head");
+
+    // The watch.
+    let holds = Holds::default();
+    asked(&holds, 4, &request(Some(PINNED)), &still, 40).expect("asked");
+    let watched = holds.watch(&|_| None, &|_| Some((at(PUSHED), facts.clone())));
+    assert_eq!(
+        watched,
+        [Watched::Retired(HeadMoved {
+            session: 4,
+            was: at(PINNED),
+            now: at(PUSHED),
+        })]
+    );
+    assert!(holds.every().is_empty(), "nobody is asked at the new head");
+
+    // An unpinned ask is asked again where the head moved, as before.
+    let holds = Holds::default();
+    asked(&holds, 4, &request(None), &still, 40).expect("asked");
+    assert_eq!(
+        holds.refresh(4, &at(PINNED), at(PUSHED), facts.clone(), Reread::Watches),
+        Ok(Refreshed::Moved)
+    );
+    assert_eq!(holds.every()[0].key.head.as_str(), PUSHED);
 }

@@ -20,7 +20,9 @@ use std::sync::{Arc, Mutex};
 
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::mergestance::PolicyMergeStance;
-use purlis_core::forge::proxy::{ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal, Unanswered};
+use purlis_core::forge::proxy::{
+    ChatId, HeldSink, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, Refusal, Unanswered,
+};
 use purlis_core::heldact::Requested;
 
 use crate::support::forge_proxy::{Scene, graphql};
@@ -31,10 +33,10 @@ const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
 struct Pulls;
 
 impl ObjectRepo for Pulls {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
         match id {
-            "PR_kwDO_7" => Some("acme/app".to_owned()),
-            "PR_other" => Some("acme/other".to_owned()),
+            "PR_kwDO_7" => Some(Node::new("acme/app", "PullRequest")),
+            "PR_other" => Some(Node::new("acme/other", "PullRequest")),
             _ => None,
         }
     }
@@ -45,7 +47,22 @@ impl ObjectRepo for Pulls {
         host: &str,
         id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
-        Ok(self.repo_of(kind, host, id).map(|path| (path, 7)))
+        Ok(self.repo_of(kind, host, id).map(|node| (node.repo, 7)))
+    }
+
+    /// Pull request 7 of `acme/app` is from a branch no chat here pushed, which the forge keeps
+    /// once merged, so a carried merge deletes nothing (#7848).
+    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+        let ours = match pull {
+            PullRef::Node(id) => id == "PR_kwDO_7",
+            PullRef::Number { repo, number } => repo == "acme/app" && number == 7,
+        };
+        ours.then(|| PullHead {
+            repo: "acme/app".to_owned(),
+            branch: "topic".to_owned(),
+            oid: HEAD.to_owned(),
+            deletes_on_merge: Some(false),
+        })
     }
 }
 
@@ -217,6 +234,72 @@ fn a_merge_that_does_not_pin_its_head_is_never_carried_in_any_mode() {
         }
         assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
     }
+}
+
+/// **A GraphQL merge or enqueue that does not pin its head is told how to, in every mode, and
+/// nobody is asked** (#9070): the hold asks the person only for the head the chat named, as a
+/// held REST merge must name its `sha`. Under `log` and `off` the unpinned document falls back to
+/// the hold, so the chat hears the same advice there (#9023).
+#[test]
+fn a_graphql_merge_or_enqueue_that_does_not_pin_its_head_is_told_how_in_every_mode() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Off, Mode::Log, Mode::Enforce] {
+        let (s, lines, asked) = scene(mode, true);
+        for (what, out) in [
+            ("merge", gh_pr_merge(&s, "PR_kwDO_7", "MERGE", None)),
+            (
+                "merge HEAD",
+                gh_pr_merge(&s, "PR_kwDO_7", "SQUASH", Some("HEAD")),
+            ),
+            (
+                "merge prefix",
+                gh_pr_merge(&s, "PR_kwDO_7", "MERGE", Some(&HEAD[..12])),
+            ),
+            ("enqueue", enqueue(&s, None)),
+            ("enqueue empty", enqueue(&s, Some(""))),
+        ] {
+            let Outcome::Held(held) = &out else {
+                panic!("{mode:?}, {what}: not told why: {out:?}");
+            };
+            assert_eq!(held.refusal, Refusal::Merge, "{mode:?}, {what}");
+            assert!(
+                held.said.contains("expectedHeadOid") && held.said.contains("Nobody was asked"),
+                "{mode:?}, {what}: {}",
+                held.said
+            );
+        }
+        assert!(
+            asked.0.lock().unwrap().is_empty(),
+            "{mode:?}: nobody was asked"
+        );
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+    }
+}
+
+/// **A pinned GraphQL merge or enqueue held under `enforce` hands its pin to the ask** (#9070),
+/// which the app raises only while the request is at that head.
+#[test]
+fn under_enforce_a_pinned_merge_or_enqueue_raises_its_ask_at_the_head_it_pinned() {
+    purlis_core::unsteered!();
+    let (s, _, asked) = scene(Mode::Enforce, true);
+    assert!(asked_for(&gh_pr_merge(
+        &s,
+        "PR_kwDO_7",
+        "MERGE",
+        Some(HEAD)
+    )));
+    assert!(asked_for(&enqueue(&s, Some(HEAD))));
+    let pins: Vec<_> = asked
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|requested| match requested {
+            Requested::Merge(request) => request.pin.as_ref().map(|pin| pin.as_str().to_owned()),
+            other => panic!("not a merge: {other:?}"),
+        })
+        .collect();
+    assert_eq!(pins, [Some(HEAD.to_owned()), Some(HEAD.to_owned())]);
 }
 
 #[test]

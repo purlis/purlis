@@ -424,7 +424,7 @@ DELETE	/repos/{owner}/{repo}/private-vulnerability-reporting	refuse	NotOnList
 GET	/repos/{owner}/{repo}/properties/values	refuse	NotOnList
 PATCH	/repos/{owner}/{repo}/properties/values	refuse	NotOnList
 GET	/repos/{owner}/{repo}/pulls	allow	ApiRead
-POST	/repos/{owner}/{repo}/pulls	allow	PullRequestWrite
+POST	/repos/{owner}/{repo}/pulls	refuse	UnownedPullHead
 GET	/repos/{owner}/{repo}/pulls/comments	allow	ApiRead
 GET	/repos/{owner}/{repo}/pulls/comments/{comment_id}	allow	ApiRead
 PATCH	/repos/{owner}/{repo}/pulls/comments/{comment_id}	allow	CommentWrite

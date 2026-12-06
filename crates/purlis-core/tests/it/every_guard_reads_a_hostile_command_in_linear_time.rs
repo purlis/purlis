@@ -956,10 +956,14 @@ impl Ground {
                         },
                     };
                     let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
+                    let began_split = Split::now();
                     let _ = toolgate::verdict(&call, Some(&plane));
                     Taken {
                         wall: began.elapsed(),
                         cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
+                        split: Split::now()
+                            .zip(began_split)
+                            .map(|(now, then)| now.since(then)),
                     }
                 })
                 .join()
@@ -978,6 +982,80 @@ struct Taken {
     /// thread (none starts a thread or a process on its way), so none of the work is missed;
     /// were one ever to hand work to another thread, this would read low.
     cpu: Duration,
+    /// The same thread's time in user and in system mode, where it is read ([`Split::now`]):
+    /// printed beside a miss and never judged.
+    split: Option<Split>,
+}
+
+impl Taken {
+    /// The CPU time as a miss prints it, with its split where there is one: `414ms (user
+    /// 380ms / sys 34ms, 812 minor faults)`.
+    fn told(&self) -> String {
+        match self.split {
+            Some(s) => format!(
+                "{:?} (user {:?} / sys {:?}, {} minor faults)",
+                self.cpu, s.user, s.sys, s.minor_faults
+            ),
+            None => format!("{:?} (no user/sys split for a thread here)", self.cpu),
+        }
+    }
+
+    /// The run with the less CPU time of `self` and `again`, with the longer wall time of the
+    /// two: what a miss timed again keeps.
+    fn least(self, again: Self) -> Self {
+        let wall = self.wall.max(again.wall);
+        let least = if again.cpu < self.cpu { again } else { self };
+        Self { wall, ..least }
+    }
+}
+
+/// A thread's CPU time split into user and system mode, and the minor page faults it took:
+/// diagnostics only (#9104). CI's ubuntu runners have missed the bound at 6 to 7 times the
+/// time for 4 times the command, on a different shape each time, and the allocations of 128 KB
+/// and more (glibc's mmap threshold) are the one thing that grows faster than the command. If
+/// the extra time is system time and page faults, it is the allocator's, not a guard's.
+#[derive(Clone, Copy)]
+struct Split {
+    user: Duration,
+    sys: Duration,
+    minor_faults: std::ffi::c_long,
+}
+
+impl Split {
+    /// This thread's split so far: `getrusage(RUSAGE_THREAD)`, Linux only. macOS has no
+    /// per-thread `getrusage`, and its per-thread times need a Mach call no safe crate here
+    /// makes, so there it is `None` and a miss prints the thread's CPU time alone.
+    #[cfg(unix)]
+    fn now() -> Option<Self> {
+        use nix::sys::resource::{UsageWho, getrusage};
+        #[cfg(target_os = "linux")]
+        let who = Some(UsageWho::RUSAGE_THREAD);
+        #[cfg(not(target_os = "linux"))]
+        let who: Option<UsageWho> = None;
+        let usage = getrusage(who?).ok()?;
+        let duration = |t: nix::sys::time::TimeVal| {
+            Duration::from_secs(u64::try_from(t.tv_sec()).unwrap_or_default())
+                + Duration::from_micros(u64::try_from(t.tv_usec()).unwrap_or_default())
+        };
+        Some(Self {
+            user: duration(usage.user_time()),
+            sys: duration(usage.system_time()),
+            minor_faults: usage.minor_page_faults(),
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn now() -> Option<Self> {
+        None
+    }
+
+    fn since(self, then: Self) -> Self {
+        Self {
+            user: self.user.saturating_sub(then.user),
+            sys: self.sys.saturating_sub(then.sys),
+            minor_faults: self.minor_faults - then.minor_faults,
+        }
+    }
 }
 
 /// The time this thread has spent on the CPU.
@@ -1113,9 +1191,8 @@ fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
                     ground.verdict_time(small, mode),
                     ground.verdict_time(large, mode),
                 );
-                small_took.cpu = small_took.cpu.min(small_again.cpu);
-                large_took.cpu = large_took.cpu.min(large_again.cpu);
-                large_took.wall = large_took.wall.max(large_again.wall);
+                small_took = small_took.least(small_again);
+                large_took = large_took.least(large_again);
             }
             let at = format!("the whole verdict on {shape}, {deep} deep, {mode}");
             if large_took.wall >= FAR_TOO_SLOW {
@@ -1123,11 +1200,11 @@ fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
             }
             if !within(small_took.cpu, large_took.cpu) {
                 wrong.push(format!(
-                    "{at}: {} KB took {:?} on the CPU, {} KB took {:?}",
+                    "{at}: {} KB took {} on the CPU, {} KB took {}",
                     small.len() / 1024,
-                    small_took.cpu,
+                    small_took.told(),
                     large.len() / 1024,
-                    large_took.cpu
+                    large_took.told()
                 ));
             }
         }

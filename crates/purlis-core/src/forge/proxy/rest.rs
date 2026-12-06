@@ -301,12 +301,158 @@ fn merge_class(kind: Kind, method: &str, rel: &[String]) -> Option<Class> {
 /// **Whether `method` on `rel` merges now**: GitHub's pull request merge and GitLab's merge
 /// request merge, the merge routes of [`merge_class`] that must name the head they merge
 /// ([`pins_its_head`]). GitLab's cancel of merge-when-pipeline-succeeds merges nothing.
-fn merges_now(kind: Kind, method: &str, rel: &[String]) -> bool {
+pub(super) fn merges_now(kind: Kind, method: &str, rel: &[String]) -> bool {
     method == "PUT"
         && match kind {
             Kind::GitHub => matches(rel, &["pulls", "#", "merge"]),
             Kind::GitLab => matches(rel, &["merge_requests", "#", "merge"]),
         }
+}
+
+/// The keys by which a GitLab body asks the forge to delete a merge request's source branch once
+/// merged (#7848): on a merge request opened or edited, and on its merge.
+const DELETE_KEYS: &[&str] = &[
+    "remove_source_branch",
+    "should_remove_source_branch",
+    "force_remove_source_branch",
+];
+
+/// **Whether a body asks the forge to delete the head once merged** (#7848): any of
+/// [`DELETE_KEYS`], in any case, with any value but `false`. A key in another case is the forge's
+/// to read, so it counts as asking.
+fn asks_delete(body: &Body) -> bool {
+    body_keys(body).any(|k| {
+        DELETE_KEYS.iter().any(|key| k.eq_ignore_ascii_case(key))
+            && (!DELETE_KEYS.contains(&k) || body_values(body, k).iter().any(|v| v != "false"))
+    })
+}
+
+/// [`asks_delete`] for a merge's body as it was sent: one that does not read asks.
+pub(super) fn asks_to_delete_head(body: &[u8], content_type: Option<&str>) -> bool {
+    match commands::parse(body, content_type) {
+        Ok(Some(body)) => asks_delete(&body),
+        Ok(None) => false,
+        Err(_) => true,
+    }
+}
+
+/// **The head a REST merge pins** (#7848): its body's one `sha`, as [`pins_its_head`] reads it,
+/// or `None` where it pins none.
+pub(super) fn merge_pin(kind: Kind, body: &[u8], content_type: Option<&str>) -> Option<String> {
+    let Ok(Some(body)) = commands::parse(body, content_type) else {
+        return None;
+    };
+    if !pins_its_head(kind, Some(&body)) {
+        return None;
+    }
+    match body_values(&body, "sha").as_slice() {
+        [sha] => Some(sha.clone()),
+        _ => None,
+    }
+}
+
+/// The branch a pull request's head names, as written (`branch`, `owner:branch`,
+/// `refs/heads/branch`); `None` for an empty one.
+pub(super) fn branch_of_side(side: &str) -> Option<&str> {
+    let branch = side.rsplit_once(':').map_or(side, |(_, branch)| branch);
+    let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    (!branch.is_empty()).then_some(branch)
+}
+
+/// **Whether a pull request may be opened from `branch` of `repo`** (#7848), in the form `write`
+/// ([`HeadWrite::Open`] or [`HeadWrite::OpenToDelete`]): the record names this chat its owner, or,
+/// for an opening that deletes nothing, the chat holds it in a branch folder of its own at the
+/// tip the forge says (#8356). A tip the forge cannot say is no such hold.
+pub(super) fn opens_from(
+    kind: Kind,
+    repo: &AllowedRepo,
+    branch: &str,
+    write: HeadWrite,
+    objects: &dyn ObjectRepo,
+    owns: OwnsHead<'_>,
+) -> bool {
+    let path = repo.path.to_ascii_lowercase();
+    let head = |oid: String| PullHead {
+        repo: path.clone(),
+        branch: branch.to_owned(),
+        oid,
+        deletes_on_merge: None,
+    };
+    owns(repo, &head(String::new()), write)
+        || (write == HeadWrite::Open
+            && objects
+                .branch_tip(kind, &repo.host, &path, branch)
+                .is_some_and(|oid| owns(repo, &head(oid), write)))
+}
+
+/// **A pull request or merge request is opened only from a branch this chat owns** (#7848; ADR
+/// 0125, amended 2026-11-27, §5): GitHub's `POST pulls` (its `head`) and GitLab's `POST
+/// merge_requests` (its `source_branch`), each head by [`opens_from`]. A body that names no head,
+/// or names it in another case, is refused: the forge would read a head the proxy did not. A
+/// GitLab merge request opened or edited to delete its source branch once merged ([`asks_delete`])
+/// takes only a branch the chat pushed itself ([`HeadWrite::OpenToDelete`]); an edit reads the
+/// merge request's head from the forge, and one it cannot read is refused.
+fn check_opened_head(
+    kind: Kind,
+    method: &str,
+    rel: &[String],
+    body: Option<&Body>,
+    repo: &AllowedRepo,
+    objects: &dyn ObjectRepo,
+    owns: OwnsHead<'_>,
+) -> Result<(), Refusal> {
+    let refused = Err(Refusal::UnownedPullHead);
+    let deleting = body.is_some_and(asks_delete);
+    let write = if deleting {
+        HeadWrite::OpenToDelete
+    } else {
+        HeadWrite::Open
+    };
+    let opening = method == "POST"
+        && match kind {
+            Kind::GitHub => matches(rel, &["pulls"]),
+            Kind::GitLab => matches(rel, &["merge_requests"]),
+        };
+    if opening {
+        let key = match kind {
+            Kind::GitHub => "head",
+            Kind::GitLab => "source_branch",
+        };
+        let Some(body) = body else {
+            return refused;
+        };
+        let heads = body_values(body, key);
+        if heads.is_empty() || body_keys(body).any(|k| k != key && k.eq_ignore_ascii_case(key)) {
+            return refused;
+        }
+        for side in &heads {
+            match branch_of_side(side) {
+                Some(branch) if opens_from(kind, repo, branch, write, objects, owns) => {}
+                _ => return refused,
+            }
+        }
+        return Ok(());
+    }
+    let editing = kind == Kind::GitLab && method == "PUT" && matches(rel, &["merge_requests", "#"]);
+    if editing && deleting {
+        let path = repo.path.to_ascii_lowercase();
+        let owned = rel[1].parse::<u64>().ok().is_some_and(|number| {
+            objects
+                .pull_head(
+                    kind,
+                    &repo.host,
+                    PullRef::Number {
+                        repo: &path,
+                        number,
+                    },
+                )
+                .is_some_and(|head| owns(repo, &head, write))
+        });
+        if !owned {
+            return refused;
+        }
+    }
+    Ok(())
 }
 
 /// **Whether a merge asks the forge to merge later** (#8766): `merge_when_pipeline_succeeds` or
@@ -1167,7 +1313,9 @@ fn check_relation(
     let own = |id: &u64| {
         objects
             .repo_of(Kind::GitHub, &repo.host, &issue_node_id(*id))
-            .is_some_and(|path| path.eq_ignore_ascii_case(&repo.path))
+            .is_some_and(|node| {
+                node.typename == "Issue" && node.repo.eq_ignore_ascii_case(&repo.path)
+            })
     };
     if ids.iter().all(own) {
         Ok(())
@@ -1281,6 +1429,7 @@ fn check_dispatch(
                 repo: path.clone(),
                 branch: branch.to_owned(),
                 oid,
+                deletes_on_merge: None,
             };
             owns(repo, &head, HeadWrite::Merge)
         });
@@ -1369,6 +1518,7 @@ pub(crate) fn decide(
             Refusal::NotOnList
         })?;
     check_body(kind, method, rel, target, body, repo, merging)?;
+    check_opened_head(kind, method, rel, body, repo, objects, owns)?;
     // A merge the merge routes carry names the head it merges (#8712): one without it would merge
     // whatever the head is when the forge reads it. It falls back to the hold.
     if merging && merges_now(kind, method, rel) && !pins_its_head(kind, body) {

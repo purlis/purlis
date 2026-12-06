@@ -28,7 +28,8 @@ fn scene() -> Scene {
     objects
         .0
         .insert("PR_kwDO_other".into(), "acme/other".into());
-    Scene::with(TokenKind::Oauth, objects)
+    // `gh pr create` opens from `fix`, a branch the chat pushed (#7848).
+    Scene::tuned_owning(objects, &[("fix", &"1".repeat(40))], |proxy| proxy)
 }
 
 fn gh(s: &Scene, query: &str) -> Outcome {
@@ -365,6 +366,150 @@ fn a_gitlab_document_is_read_against_gitlabs_tables() {
     }
 }
 
+/// #9100: an id the forge places in the chat's own repo is carried only where its argument takes
+/// a node of its type. An issue, a milestone or the repo itself given as a `pullRequestId`, and a
+/// pull request given as an `issueId`, are refused as the ids of a repo they cannot be tied to.
+#[test]
+fn an_id_of_the_chats_own_repo_given_where_another_type_is_taken_is_refused() {
+    purlis_core::unsteered!();
+    let mut objects = Objects::default();
+    objects.0.insert("PR_kwDO_1".into(), "acme/app".into());
+    objects.0.insert("I_kwDO_2".into(), "acme/app".into());
+    objects.0.insert("MI_kwDO_3".into(), "acme/app".into());
+    objects.0.insert("R_acme_app".into(), "acme/app".into());
+    let s = Scene::with(TokenKind::Oauth, objects);
+    let carried = [
+        "mutation{ closePullRequest(input:{pullRequestId:\"PR_kwDO_1\"}){ clientMutationId } }",
+        "mutation{ closeIssue(input:{issueId:\"I_kwDO_2\"}){ clientMutationId } }",
+        "mutation{ addComment(input:{subjectId:\"I_kwDO_2\", body:\"x\"}){ clientMutationId } }",
+        "mutation{ addComment(input:{subjectId:\"PR_kwDO_1\", body:\"x\"}){ clientMutationId } }",
+        "mutation{ updateIssue(input:{id:\"I_kwDO_2\", title:\"t\"}){ clientMutationId } }",
+        "mutation{ updatePullRequest(input:{pullRequestId:\"PR_kwDO_1\", milestoneId:\"MI_kwDO_3\"}){ clientMutationId } }",
+    ];
+    for q in carried {
+        assert!(matches!(gh(&s, q), Outcome::Forward(_)), "{q}");
+    }
+    let refused = [
+        "mutation{ closePullRequest(input:{pullRequestId:\"I_kwDO_2\"}){ clientMutationId } }",
+        "mutation{ closePullRequest(input:{pullRequestId:\"MI_kwDO_3\"}){ clientMutationId } }",
+        "mutation{ closePullRequest(input:{pullRequestId:\"R_acme_app\"}){ clientMutationId } }",
+        "mutation{ markPullRequestReadyForReview(input:{pullRequestId:\"I_kwDO_2\"}){ clientMutationId } }",
+        "mutation{ closeIssue(input:{issueId:\"PR_kwDO_1\"}){ clientMutationId } }",
+        "mutation{ updateIssue(input:{id:\"PR_kwDO_1\", title:\"t\"}){ clientMutationId } }",
+        "mutation{ addComment(input:{subjectId:\"MI_kwDO_3\", body:\"x\"}){ clientMutationId } }",
+    ];
+    for q in refused {
+        let out = gh(&s, q);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+    }
+    // A milestone is carried only as a milestone: a pull request in its place is not one.
+    let q = "mutation{ updatePullRequest(input:{pullRequestId:\"PR_kwDO_1\", milestoneId:\"PR_kwDO_1\"}){ clientMutationId } }";
+    let out = gh(&s, q);
+    assert!(
+        is_refused(&out, Refusal::MilestoneNotCarried),
+        "{q}: {out:?}"
+    );
+}
+
+/// #9100: an issue's duplicate and its parent are issues. One of the chat's own is carried, as
+/// before the types were read; a pull request in its place is not.
+#[test]
+fn a_duplicate_or_parent_issue_is_carried_only_as_an_issue() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        "mutation{ closeIssue(input:{issueId:\"I_kwDO_2\", duplicateIssueId:\"I_kwDO_2\"}){ clientMutationId } }",
+        "mutation{ createIssue(input:{repositoryId:\"R_acme_app\", title:\"t\", parentIssueId:\"I_kwDO_2\"}){ clientMutationId } }",
+    ] {
+        let out = gh(&s, q);
+        assert!(matches!(out, Outcome::Forward(_)), "{q}: {out:?}");
+    }
+    for q in [
+        "mutation{ closeIssue(input:{issueId:\"I_kwDO_2\", duplicateIssueId:\"PR_kwDO_1\"}){ clientMutationId } }",
+        "mutation{ createIssue(input:{repositoryId:\"R_acme_app\", title:\"t\", parentIssueId:\"PR_kwDO_1\"}){ clientMutationId } }",
+    ] {
+        let out = gh(&s, q);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+    }
+}
+
+/// #9100: the type is read wherever the id is given: as a variable, in a list and in an object
+/// the input holds, each the chat's own issue where a pull request (or nothing) is taken.
+#[test]
+fn a_wrong_type_id_is_refused_as_a_variable_in_a_list_and_in_a_nested_object() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let send = |q: &str, variables: serde_json::Value| {
+        s.send("POST", "api.github.com", "/graphql", &graphql(q, variables))
+    };
+    let cases = [
+        (
+            "mutation($id:ID!){ closePullRequest(input:{pullRequestId:$id}){ clientMutationId } }",
+            serde_json::json!({"id": "I_kwDO_2"}),
+        ),
+        (
+            "mutation($input:ClosePullRequestInput!){ closePullRequest(input:$input){ clientMutationId } }",
+            serde_json::json!({"input": {"pullRequestId": "I_kwDO_2"}}),
+        ),
+        // Every id of a list is read, the second as much as the first.
+        (
+            "mutation{ closePullRequest(input:{pullRequestId:[\"PR_kwDO_1\", \"I_kwDO_2\"]}){ clientMutationId } }",
+            serde_json::json!({}),
+        ),
+        (
+            "mutation($ids:[ID!]){ closePullRequest(input:{pullRequestId:$ids}){ clientMutationId } }",
+            serde_json::json!({"ids": ["PR_kwDO_1", "I_kwDO_2"]}),
+        ),
+        (
+            "mutation{ closeIssue(input:{issueId:\"I_kwDO_2\", stateReason:{pullRequestId:\"I_kwDO_2\"}}){ clientMutationId } }",
+            serde_json::json!({}),
+        ),
+    ];
+    for (q, variables) in cases {
+        let out = send(q, variables.clone());
+        assert!(
+            is_refused(&out, Refusal::GraphqlOtherRepo),
+            "{q} {variables}: {out:?}"
+        );
+    }
+    // The same shapes with the type each argument takes are carried.
+    let out = send(
+        "mutation($input:ClosePullRequestInput!){ closePullRequest(input:$input){ clientMutationId } }",
+        serde_json::json!({"input": {"pullRequestId": "PR_kwDO_1"}}),
+    );
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+}
+
+/// #9100 on GitLab: a note's noteable is an issue or a merge request of the chat's own project,
+/// never another kind of object there.
+#[test]
+fn a_gitlab_noteable_is_carried_only_as_an_issue_or_a_merge_request() {
+    purlis_core::unsteered!();
+    let mut objects = Objects::default();
+    objects
+        .0
+        .insert("gid://gitlab/MergeRequest/1".into(), "group/proj".into());
+    objects
+        .0
+        .insert("gid://gitlab/Note/2".into(), "group/proj".into());
+    let s = Scene::with(TokenKind::Oauth, objects);
+    let send = |id: &str| {
+        let q = format!(
+            "mutation{{ createNote(input:{{noteableId:\"{id}\", body:\"x\"}}){{ clientMutationId }} }}"
+        );
+        s.send(
+            "POST",
+            "gitlab.com",
+            "/api/graphql",
+            &graphql(&q, serde_json::json!({})),
+        )
+    };
+    let out = send("gid://gitlab/MergeRequest/1");
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    let out = send("gid://gitlab/Note/2");
+    assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
+}
+
 #[test]
 fn what_a_mutation_asks_back_is_read_against_the_tables_too() {
     purlis_core::unsteered!();
@@ -589,5 +734,86 @@ fn the_schemas_own_description_is_read_only_metadata_and_is_answered() {
     ] {
         let out = gh(&s, q);
         assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
+    }
+}
+
+/// What gh 2.69 reads first for `gh pr ready 1` (#8023), as `GH_DEBUG=api` printed it.
+const GH_PR_READY_READ: &str =
+    "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr_number) {id,number,state,isDraft}
+    }
+  }";
+
+/// What gh 2.69 reads first for `gh pr edit 1 --title/--body/--milestone/--add-label` (#8023),
+/// as `GH_DEBUG=api` printed it: the same document for each flag.
+const GH_PR_EDIT_READ: &str = "query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr_number) {id,url,title,body,baseRefName,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login},...on Team{organization{login}name,slug}}}},assignees(first:100){nodes{id,login,name},totalCount},labels(first:100){nodes{id,name,description,color},totalCount},projectCards(first:100){nodes{project{name}column{name}},totalCount},milestone{number,title,description,dueOn},number}
+    }
+  }";
+
+/// What gh 2.106 reads first for the same `gh pr edit` flags (#8023), as CI's listener job
+/// captured it (job 145747627655): the pull request's `author` and `assignedActors` (its
+/// assignees, users and bots) where 2.69 read `assignees` and `projectCards`.
+const GH_2_106_PR_EDIT_READ: &str = "\n\tquery PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) {\n\t\trepository(owner: $owner, name: $repo) {\n\t\t\tpullRequest(number: $pr_number) {id,author{login,...on User{id,name}},url,title,body,baseRefName,reviewRequests(first: 100) {nodes {requestedReviewer {__typename,...on User{login,name},...on Bot{login},...on Team{organization{login}name,slug}}}},labels(first:100){nodes{id,name,description,color},totalCount},milestone{number,title,description,dueOn},assignedActors(first: 10) {nodes {...on User {id,login,name,__typename}...on Bot {id,login,__typename}},totalCount},number}\n\t\t}\n\t}";
+
+/// gh's `api.PullRequestReady` and `pr/shared`'s `updatePullRequest`, as `githubv4` writes them.
+const GH_PR_READY: &str = "mutation PullRequestReadyForReview($input:MarkPullRequestReadyForReviewInput!){markPullRequestReadyForReview(input: $input){clientMutationId}}";
+const GH_PR_UPDATE: &str = "mutation PullRequestUpdate($input:UpdatePullRequestInput!){updatePullRequest(input: $input){pullRequest{id}}}";
+
+/// **`gh pr ready` and `gh pr edit` on the chat's own pull request** (#8023): the reads gh sends
+/// first and the mutations it then sends are answered on the chat's repo, and the same documents
+/// on another repo, or naming another repo's pull request, are refused.
+#[test]
+fn gh_pr_ready_and_edit_are_answered_on_the_chats_own_pull_request_and_no_other() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let send = |query: &str, variables: serde_json::Value| {
+        s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(query, variables),
+        )
+    };
+    for read in [GH_PR_READY_READ, GH_PR_EDIT_READ, GH_2_106_PR_EDIT_READ] {
+        let own = send(
+            read,
+            serde_json::json!({"owner":"acme","repo":"app","pr_number":1}),
+        );
+        assert!(matches!(own, Outcome::Forward(_)), "{read}: {own:?}");
+        let other = send(
+            read,
+            serde_json::json!({"owner":"acme","repo":"other","pr_number":1}),
+        );
+        assert!(
+            is_refused(&other, Refusal::GraphqlOtherRepo),
+            "{read}: {other:?}"
+        );
+    }
+    for (mutation, input) in [
+        (
+            GH_PR_READY,
+            serde_json::json!({"pullRequestId": "PR_kwDO_1"}),
+        ),
+        (
+            GH_PR_UPDATE,
+            serde_json::json!({"pullRequestId": "PR_kwDO_1", "title": "T"}),
+        ),
+        (
+            GH_PR_UPDATE,
+            serde_json::json!({"pullRequestId": "PR_kwDO_1", "body": "B"}),
+        ),
+    ] {
+        let own = send(mutation, serde_json::json!({ "input": input }));
+        assert!(matches!(own, Outcome::Forward(_)), "{input}: {own:?}");
+        let mut other = input.clone();
+        other["pullRequestId"] = "PR_kwDO_other".into();
+        let refused = send(mutation, serde_json::json!({ "input": other }));
+        assert!(
+            is_refused(&refused, Refusal::GraphqlOtherRepo),
+            "{other}: {refused:?}"
+        );
     }
 }
