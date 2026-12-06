@@ -2019,6 +2019,13 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::RefWrite => {
             "a ref is moved only by a push, never through the API: push with `purlis worktree push`"
         }
+        Refusal::RefDelete => {
+            "a branch or a tag is not deleted through the API: ask the person to delete it"
+        }
+        Refusal::RefTag => "a tag is the person's to make, not made through the API",
+        Refusal::CommitWrite => {
+            "a commit reaches a branch only by a push, never through the API: push with `purlis worktree push`"
+        }
         Refusal::PushOption => "the push carried push options",
         Refusal::BodyUnreadable => "the body was missing, too big or could not be read",
         Refusal::GraphqlParse => "the GraphQL document could not be read as one request",
