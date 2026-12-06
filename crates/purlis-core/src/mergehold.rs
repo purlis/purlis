@@ -200,6 +200,12 @@ pub struct Request {
     /// [`LandAs::Merge`], and the line it sends then has no such field, as before.
     #[serde(default, skip_serializing_if = "LandAs::is_merge")]
     pub act: LandAs,
+    /// **The head the chat pinned** (#9070): a held GraphQL merge's `expectedHeadOid` (GitLab:
+    /// `sha`), which it must name. The ask is raised only while the forge says the request is at
+    /// it ([`asked`]), so the head the person is shown, and the press merges, is the one the chat
+    /// named. A hook's merge command names none, and its line has no such field, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<HeadSha>,
 }
 
 /// **The act a held request asks for**, which the person's press performs and nothing else
@@ -541,6 +547,7 @@ fn merge_of(toks: &[String]) -> Option<Merge> {
                 repo,
                 number,
                 act: LandAs::Merge,
+                pin: None,
             }),
         _ => None,
     };
@@ -773,8 +780,14 @@ pub fn handed_said(request: &Request) -> String {
             "do not merge it or queue it another way",
         ),
     };
+    let pinned = if request.pin.is_some() {
+        " If a push moves its head before the person answers, the ask is put away: review the \
+         new head, then ask again pinned to it."
+    } else {
+        ""
+    };
     format!(
-        "The person is asked in Asks to {does} {}{}. Carry on with other work; {not}.",
+        "The person is asked in Asks to {does} {}{}. Carry on with other work; {not}.{pinned}",
         request.number_said(),
         request.repo_said()
     )
@@ -787,7 +800,8 @@ pub type Resolve<'a> = dyn Fn(&Request) -> Result<(MergeKey, Facts), String> + '
 /// **The app's half of a held merge**: `resolve` finds the request in the project and reads it
 /// from the forge, as the app's adapter does ([`MergeKey`], [`read`]), and chat `session`'s ask
 /// for it is held at `now`, with the facts the forge gave. Answers what became of it, or why
-/// nobody was asked.
+/// nobody was asked. A request the chat pinned ([`Request::pin`]) is asked only while the forge
+/// says it is at that head (#9070).
 pub fn asked(
     holds: &Holds,
     session: u32,
@@ -796,7 +810,25 @@ pub fn asked(
     now: u64,
 ) -> Result<(MergeKey, Raised), String> {
     let (key, facts) = resolve(request)?;
-    let raised = holds.raise_as(session, key.clone(), facts, request.act, now);
+    if let Some(pin) = &request.pin
+        && *pin != key.head
+    {
+        return Err(format!(
+            "the chat pinned head {}, but the forge says the request is at {} now, so a push \
+             landed after it was named and nobody was asked. Review the new head, then ask again \
+             pinned to it.",
+            pin.as_str(),
+            key.head.as_str()
+        ));
+    }
+    let raised = holds.raise_pinned(
+        session,
+        key.clone(),
+        facts,
+        request.act,
+        request.pin.clone(),
+        now,
+    );
     Ok((key, raised))
 }
 
@@ -1160,6 +1192,11 @@ pub struct Waits {
     /// **What the person is asked to have done** (#7543), which a press performs at `key.head`
     /// and nothing else. A moved head keeps it for the ask at the new head.
     pub act: LandAs,
+    /// **The head the chat pinned** (#9070), which is `key.head` when the ask is raised. A
+    /// pinned ask whose head moves is retired, never raised again at the new head
+    /// ([`Refreshed::Retired`]): the chat reviewed the pinned head, not the new one. `None` for
+    /// a hook's merge command, which names no head and is asked again where the head moved.
+    pub pin: Option<HeadSha>,
     pub since: u64,
     /// **Asked once more** (Q269): the window read the request again and asked the person once
     /// more, of these facts. Only [`Reread::AsksOnceMore`] sets it, a raise whose facts show
@@ -1252,6 +1289,10 @@ pub enum Refreshed {
     /// The request moved to another head or base: the ask, which its head can no longer merge,
     /// is retired for one at where it is now (Q242).
     Moved,
+    /// The request moved to another head than the one the chat pinned (#9070): the ask is
+    /// retired and none is raised in its place, since the chat reviewed the pinned head and not
+    /// the new one. The chat asks again pinned to the new head.
+    Retired,
 }
 
 /// What became of a raise ([`Holds::raise`]).
@@ -1353,6 +1394,21 @@ impl Holds {
         act: LandAs,
         now: u64,
     ) -> Raised {
+        self.raise_pinned(session, key, facts, act, None, now)
+    }
+
+    /// [`Self::raise_as`] of a request the chat pinned to `pin` (#9070), which is `key.head`:
+    /// the ask keeps the pin, so a head that moves later retires it ([`Self::refresh`]). A try
+    /// again at the same head that names no pin keeps the pin the ask has.
+    pub fn raise_pinned(
+        &self,
+        session: u32,
+        key: MergeKey,
+        facts: Facts,
+        act: LandAs,
+        pin: Option<HeadSha>,
+        now: u64,
+    ) -> Raised {
         let mut held = self.lock();
         if let Some(at) = held
             .iter()
@@ -1362,6 +1418,9 @@ impl Holds {
                 if held[at].act != act {
                     held[at].act = act;
                     held[at].asked = false;
+                }
+                if pin.is_some() {
+                    held[at].pin = pin;
                 }
                 held[at].replace(facts);
                 return Raised::Already;
@@ -1376,6 +1435,7 @@ impl Holds {
             key,
             facts,
             act,
+            pin,
             since: now,
             asked: false,
             look: Look::NotViewed { since: None },
@@ -1391,6 +1451,9 @@ impl Holds {
     /// that waits no more is never raised again by a re-read. An older read never replaces a
     /// newer (Q269). Read `why` [`Reread::AsksOnceMore`], the ask is marked asked where it shows
     /// what this read gave.
+    /// **A pinned ask whose head moved is retired, and nothing is raised** (#9070): the chat
+    /// reviewed the head it pinned, so no ask at another head is the person's to press
+    /// ([`Refreshed::Retired`]).
     pub fn refresh(
         &self,
         session: u32,
@@ -1422,6 +1485,11 @@ impl Holds {
         }
         let since = facts.read_at;
         let act = held[at].act;
+        let pin = held[at].pin.clone();
+        if pin.as_ref().is_some_and(|pin| *pin != now.head) {
+            held.remove(at);
+            return Ok(Refreshed::Retired);
+        }
         held.remove(at);
         held.retain(|one| !(one.session == session && one.key.same_request(&now)));
         // The ask at the new head is on the forge the old one was raised on.
@@ -1436,6 +1504,7 @@ impl Holds {
             key: now,
             facts,
             act,
+            pin,
             since,
             asked: false,
             look: Look::NotViewed { since: None },
@@ -1595,13 +1664,18 @@ impl Holds {
                 continue;
             };
             let same = now == one.key;
-            if self
-                .refresh(one.session, &one.key, now.clone(), facts, Reread::Watches)
-                .is_err()
-            {
+            let Ok(refreshed) =
+                self.refresh(one.session, &one.key, now.clone(), facts, Reread::Watches)
+            else {
                 continue;
-            }
-            if !same {
+            };
+            if refreshed == Refreshed::Retired {
+                watched.push(Watched::Retired(HeadMoved {
+                    session: one.session,
+                    was: one.key,
+                    now,
+                }));
+            } else if !same {
                 watched.push(Watched::Moved(HeadMoved {
                     session: one.session,
                     was: one.key,

@@ -3476,6 +3476,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
                 repo: None,
                 number: 12,
                 act: Default::default(),
+                pin: None,
             },
             cwd: "/nowhere".to_owned(),
         }),
