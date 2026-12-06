@@ -232,8 +232,8 @@ GET	/repos/{owner}/{repo}/community/profile	refuse	NotOnList
 GET	/repos/{owner}/{repo}/compare/{basehead}	allow	ApiRead
 GET	/repos/{owner}/{repo}/compare/{base}...{head}	allow	ApiRead
 GET	/repos/{owner}/{repo}/contents/{path}	allow	ApiRead
-PUT	/repos/{owner}/{repo}/contents/{path}	refuse	NotOnList
-DELETE	/repos/{owner}/{repo}/contents/{path}	refuse	NotOnList
+PUT	/repos/{owner}/{repo}/contents/{path}	refuse	CommitWrite
+DELETE	/repos/{owner}/{repo}/contents/{path}	refuse	CommitWrite
 GET	/repos/{owner}/{repo}/contributors	allow	ApiRead
 GET	/repos/{owner}/{repo}/copilot/cloud-agent/configuration	refuse	NotOnList
 GET	/repos/{owner}/{repo}/dependabot/alerts	allow	ApiRead
@@ -286,7 +286,7 @@ GET	/repos/{owner}/{repo}/forks	refuse	NotOnList
 POST	/repos/{owner}/{repo}/forks	refuse	NotOnList
 POST	/repos/{owner}/{repo}/git/blobs	refuse	NotOnList
 GET	/repos/{owner}/{repo}/git/blobs/{file_sha}	allow	ApiRead
-POST	/repos/{owner}/{repo}/git/commits	refuse	NotOnList
+POST	/repos/{owner}/{repo}/git/commits	refuse	CommitWrite
 GET	/repos/{owner}/{repo}/git/commits/{commit_sha}	allow	ApiRead
 GET	/repos/{owner}/{repo}/git/matching-refs/{ref}	allow	ApiRead
 GET	/repos/{owner}/{repo}/git/ref/{ref}	allow	ApiRead

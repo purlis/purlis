@@ -158,11 +158,6 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
     purlis_core::unsteered!();
     let s = Scene::new();
     for (method, host, target) in [
-        (
-            "PUT",
-            "api.github.com",
-            "/repos/acme/app/contents/README.md",
-        ),
         ("POST", "api.github.com", "/repos/acme/app/forks"),
         ("POST", "api.github.com", "/repos/acme/app/statuses/abc"),
         (
@@ -172,11 +167,6 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
         ),
         // GitLab's pipeline triggers are refused as a separate question from GitHub's workflow
         // dispatch (#8381): `a_chats_forge_proxy_dispatches_a_workflow_only_on_a_branch_it_owns`.
-        (
-            "POST",
-            "gitlab.com",
-            "/api/v4/projects/42/repository/commits",
-        ),
         ("GET", "api.github.com", "/user/repos"),
         ("GET", "gitlab.com", "/api/v4/users"),
         ("TRACE", "api.github.com", "/repos/acme/app/pulls"),
@@ -187,22 +177,93 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
             "{method} {host}{target}: {out:?}"
         );
     }
-    // A ref write is refused too, as one of its own, which points at the push (#9035).
-    for (method, target, refusal) in [
-        ("POST", "/repos/acme/app/git/refs", Refusal::RefWrite),
+    // A ref write is refused too, as one of its own, which points at the push (#9035), and so is
+    // a commit made through the API (#9043, #9142).
+    for (method, host, target, refusal) in [
+        (
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/git/refs",
+            Refusal::RefWrite,
+        ),
         (
             "PATCH",
+            "api.github.com",
             "/repos/acme/app/git/refs/heads/main",
             Refusal::RefWrite,
         ),
         (
             "DELETE",
+            "api.github.com",
             "/repos/acme/app/git/refs/heads/main",
             Refusal::RefDelete,
         ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/branches",
+            Refusal::RefWrite,
+        ),
+        (
+            "DELETE",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/branches/x",
+            Refusal::RefDelete,
+        ),
+        (
+            "DELETE",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/merged_branches",
+            Refusal::RefDelete,
+        ),
+        (
+            "PUT",
+            "api.github.com",
+            "/repos/acme/app/contents/README.md",
+            Refusal::CommitWrite,
+        ),
+        (
+            "DELETE",
+            "api.github.com",
+            "/repos/acme/app/contents/README.md",
+            Refusal::CommitWrite,
+        ),
+        (
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/git/commits",
+            Refusal::CommitWrite,
+        ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/commits",
+            Refusal::CommitWrite,
+        ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/files/README.md",
+            Refusal::CommitWrite,
+        ),
+        (
+            "PUT",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/files/README.md",
+            Refusal::CommitWrite,
+        ),
+        (
+            "DELETE",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/files/README.md",
+            Refusal::CommitWrite,
+        ),
     ] {
-        let out = s.send(method, "api.github.com", target, b"{}");
-        assert!(is_refused(&out, refusal), "{method} {target}: {out:?}");
+        let out = s.send(method, host, target, b"{}");
+        assert!(
+            is_refused(&out, refusal),
+            "{method} {host}{target}: {out:?}"
+        );
     }
 }
 

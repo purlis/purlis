@@ -746,7 +746,9 @@ fn ref_mutation_refusal(
             .any(|(_, v)| vars.resolve(v).is_ok_and(|val| names_a_tag(&val)))
     };
     match n.as_str() {
-        "deleteref" => Some(Refusal::RefDelete),
+        "deleteref" | "branchdelete" => Some(Refusal::RefDelete),
+        // GitLab's branch create is a ref write, as GitHub's `createRef` of a branch is (#9142).
+        "branchcreate" => Some(Refusal::RefWrite),
         _ if moves && tag() => Some(Refusal::RefTag),
         _ if moves => Some(Refusal::RefWrite),
         "createcommitonbranch" | "commitcreate" => Some(Refusal::CommitWrite),

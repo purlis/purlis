@@ -4,9 +4,11 @@
 //! One login, slice A: GraphQL is parsed, and what is not known to be the chat's is refused (ADR
 //! 0128 D2; Open item 6: the list someone keeps, which fails closed).
 
-use purlis_core::forge::proxy::{Outcome, Refusal};
+use purlis_core::forge::proxy::{Outcome, Refusal, TokenKind};
 
-use crate::support::forge_proxy::{Scene, graphql, is_refused, is_refused_for_its_document};
+use crate::support::forge_proxy::{
+    Objects, Scene, graphql, is_refused, is_refused_for_its_document,
+};
 
 fn gh(s: &Scene, query: &str, vars: serde_json::Value) -> Outcome {
     s.send("POST", "api.github.com", "/graphql", &graphql(query, vars))
@@ -63,6 +65,93 @@ fn a_mutation_that_is_not_on_the_list_is_refused() {
         let out = gh(&s, q, serde_json::json!({}));
         assert!(is_refused(&out, refusal), "{q}: {out:?}");
     }
+}
+
+#[test]
+fn a_tag_in_the_variables_or_among_branch_updates_is_the_persons_to_make() {
+    purlis_core::unsteered!();
+    let s = Scene::single();
+    // The tag's name is given in the variables, as `gh api graphql -F` sends it (#9142).
+    let out = gh(
+        &s,
+        "mutation($n:String!){ createRef(input:{repositoryId:\"R_acme_app\", name:$n, oid:\"abc\"}){ clientMutationId } }",
+        serde_json::json!({"n": "refs/tags/v1"}),
+    );
+    assert!(is_refused(&out, Refusal::RefTag), "{out:?}");
+    let out = gh(
+        &s,
+        "mutation($i:CreateRefInput!){ createRef(input:$i){ clientMutationId } }",
+        serde_json::json!({"i": {"repositoryId": "R_acme_app", "name": "refs/tags/v1", "oid": "abc"}}),
+    );
+    assert!(is_refused(&out, Refusal::RefTag), "{out:?}");
+    // The same name on a branch is a push's business.
+    let out = gh(
+        &s,
+        "mutation($n:String!){ createRef(input:{repositoryId:\"R_acme_app\", name:$n, oid:\"abc\"}){ clientMutationId } }",
+        serde_json::json!({"n": "refs/heads/v1"}),
+    );
+    assert!(is_refused(&out, Refusal::RefWrite), "{out:?}");
+    // One tag among several branch updates makes the whole update the person's.
+    let out = gh(
+        &s,
+        "mutation{ updateRefs(input:{repositoryId:\"R_acme_app\", refUpdates:[{name:\"refs/heads/a\", afterOid:\"abc\"}, {name:\"refs/tags/v1\", afterOid:\"abc\"}, {name:\"refs/heads/b\", afterOid:\"abc\"}]}){ clientMutationId } }",
+        serde_json::json!({}),
+    );
+    assert!(is_refused(&out, Refusal::RefTag), "{out:?}");
+    let out = gh(
+        &s,
+        "mutation{ updateRefs(input:{repositoryId:\"R_acme_app\", refUpdates:[{name:\"refs/heads/a\", afterOid:\"abc\"}, {name:\"refs/heads/b\", afterOid:\"abc\"}]}){ clientMutationId } }",
+        serde_json::json!({}),
+    );
+    assert!(is_refused(&out, Refusal::RefWrite), "{out:?}");
+}
+
+#[test]
+fn a_gitlab_branch_or_commit_written_through_graphql_is_refused_as_what_it_is() {
+    purlis_core::unsteered!();
+    let s = Scene::single();
+    for (q, refusal) in [
+        (
+            "mutation{ branchCreate(input:{projectPath:\"acme/app\", name:\"x\", ref:\"main\"}){ clientMutationId } }",
+            Refusal::RefWrite,
+        ),
+        (
+            "mutation{ branchDelete(input:{projectPath:\"acme/app\", name:\"x\"}){ clientMutationId } }",
+            Refusal::RefDelete,
+        ),
+        (
+            "mutation{ commitCreate(input:{projectPath:\"acme/app\", branch:\"x\", message:\"m\", actions:[]}){ clientMutationId } }",
+            Refusal::CommitWrite,
+        ),
+    ] {
+        let out = s.send(
+            "POST",
+            "gitlab.com",
+            "/api/graphql",
+            &graphql(q, serde_json::json!({})),
+        );
+        assert!(is_refused(&out, refusal), "{q}: {out:?}");
+    }
+}
+
+#[test]
+fn a_ref_write_after_a_tied_mutation_is_still_refused_as_a_ref_write() {
+    purlis_core::unsteered!();
+    // The scene ties the pull request's id to the chat's repo, so the first field is allowed and
+    // only the second is refused (#9142).
+    let mut objects = Objects::default();
+    objects.0.insert("PR_kwDO_1".into(), "acme/app".into());
+    let s = Scene::with(TokenKind::Oauth, objects);
+    let q = "mutation{ updatePullRequest(input:{pullRequestId:\"PR_kwDO_1\", title:\"t\"}){ clientMutationId } createRef(input:{repositoryId:\"R_acme_app\", name:\"refs/heads/x\", oid:\"abc\"}){ clientMutationId } }";
+    let out = gh(&s, q, serde_json::json!({}));
+    assert!(is_refused(&out, Refusal::RefWrite), "{out:?}");
+    // Without the second field the same first one is carried.
+    let out = gh(
+        &s,
+        "mutation{ updatePullRequest(input:{pullRequestId:\"PR_kwDO_1\", title:\"t\"}){ clientMutationId } }",
+        serde_json::json!({}),
+    );
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
 }
 
 #[test]
