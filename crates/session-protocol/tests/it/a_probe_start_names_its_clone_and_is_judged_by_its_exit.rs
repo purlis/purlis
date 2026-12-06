@@ -87,11 +87,7 @@ fn a_probe_that_did_not_finish_is_never_a_pass() {
     ] {
         assert_eq!(
             lines(exit.clone()),
-            (
-                Reading::DidNotFinish,
-                Line::NotChecked,
-                Line::NotChecked
-            ),
+            (Reading::DidNotFinish, Line::NotChecked, Line::NotChecked),
             "{exit:?}"
         );
     }

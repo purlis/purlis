@@ -4080,7 +4080,10 @@ fn a_probe_is_handed_a_route_for_the_one_repository_and_the_clone_below_its_work
 
     let probe = seen.expect("it ran");
     assert_eq!(probe.clone, "alpha");
-    assert_eq!((probe.pool.as_str(), probe.workspace.as_str()), ("dev-box", "work"));
+    assert_eq!(
+        (probe.pool.as_str(), probe.workspace.as_str()),
+        ("dev-box", "work")
+    );
     assert_eq!(probe.profile, "claude");
     let repos: Vec<_> = probe
         .forge
@@ -4190,7 +4193,10 @@ fn a_pool_still_on_a_token_connection_is_never_probed() {
 
     assert_eq!(unpaired, Probed::NotChecked(NotChecked::TokenConnection));
     assert_eq!(routeless, Probed::NotChecked(NotChecked::TokenConnection));
-    assert!(!ran, "a Probe on the token connection would prove the token");
+    assert!(
+        !ran,
+        "a Probe on the token connection would prove the token"
+    );
 }
 
 #[test]

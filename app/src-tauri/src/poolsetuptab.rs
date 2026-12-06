@@ -2711,7 +2711,8 @@ fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolS
     Some(match probed {
         Probed::Cancelled => return None,
         Probed::Read { reading, repo } => {
-            let line = |name: &str, line: Line, ok: String, missing: String, more: &str| match line {
+            let line = |name: &str, line: Line, ok: String, missing: String, more: &str| match line
+            {
                 Line::Passed => forge_line("ok", &ok, None),
                 Line::Failed => forge_line("missing", &missing, Some(more)),
                 Line::NotChecked => forge_line(
@@ -2758,14 +2759,12 @@ fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolS
 
 /// What Try it says where the pool's runner is not paired with this desktop (#8288, N5).
 #[cfg(unix)]
-const POOL_ON_A_TOKEN_CONNECTION: &str =
-    "This pool's runner uses its own token connection, so gh and git push there don't use your \
+const POOL_ON_A_TOKEN_CONNECTION: &str = "This pool's runner uses its own token connection, so gh and git push there don't use your \
      sign-in. Pair this desktop with the runner to check them.";
 
 /// What Try it says where the runner's purlis is before the one that runs a Probe (#8288, N5).
 #[cfg(unix)]
-const RUNNER_BEFORE_PROBES: &str =
-    "The runner's purlis is older than the one that checks gh and git push. Update the runner, \
+const RUNNER_BEFORE_PROBES: &str = "The runner's purlis is older than the one that checks gh and git push. Update the runner, \
      then try again.";
 
 /// **Runs the Probe and says its two lines** (#8288): none where the person cancelled it.

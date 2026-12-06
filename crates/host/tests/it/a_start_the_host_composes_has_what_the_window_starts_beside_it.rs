@@ -358,15 +358,14 @@ async fn a_running_probe_is_no_chat_in_what_the_host_lists() {
     let open = linked.client.open_chats_of(PROJECT).await.expect("open");
 
     assert_eq!(
-        listed.iter().map(|one| one.chat.as_str()).collect::<Vec<_>>(),
+        listed
+            .iter()
+            .map(|one| one.chat.as_str())
+            .collect::<Vec<_>>(),
         [chat.as_str()],
         "the chats the host lists"
     );
-    assert_eq!(
-        open.len(),
-        1,
-        "the chats the host says are open: {open:?}"
-    );
+    assert_eq!(open.len(), 1, "the chats the host says are open: {open:?}");
     assert_eq!(
         Some(open[0].number),
         listed[0].number,

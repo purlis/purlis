@@ -5555,10 +5555,7 @@ impl purlis_host::Compose for RecordsStarts {
         self.starts.lock().unwrap().push(starting.start.clone());
         match &self.refuses {
             Some(why) => Err(why.clone()),
-            None => Ok(purlis_core::session::Spec::new(
-                "/bin/true",
-                starting.size,
-            )),
+            None => Ok(purlis_core::session::Spec::new("/bin/true", starting.size)),
         }
     }
 }
@@ -5669,7 +5666,9 @@ fn a_probe_is_started_by_its_names_and_read_by_its_exit() {
 /// **A start the runner refuses is said in its words, and nothing runs** (#8288, PR 2).
 #[test]
 fn a_probe_the_runner_refuses_says_why_and_nothing_runs() {
-    let world = a_probe_world(Some("a forge check proves the forge sign-in of the desktop"));
+    let world = a_probe_world(Some(
+        "a forge check proves the forge sign-in of the desktop",
+    ));
 
     let outcome = world.sessions.run_probe(&a_probe_to_run(), &|| false);
 

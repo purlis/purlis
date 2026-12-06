@@ -81,18 +81,15 @@ impl ForgeRoutes {
         let Some(peer) = peer else {
             return Probed::NotChecked(NotChecked::TokenConnection);
         };
-        let (chat, run_id) = (
-            purlis_core::reopen::mint(),
-            purlis_core::reopen::mint(),
-        );
-        let route = match self.guard_probe_pool_runner(&peer, &chat, &run_id, ask.project, &target.repo)
-        {
-            Ok(Some(route)) => route,
-            // The runner keeps the token connections it had for this repository: a Probe would
-            // prove them, not the desktop's sign-in.
-            Ok(None) => return Probed::NotChecked(NotChecked::TokenConnection),
-            Err(why) => return Probed::NotChecked(NotChecked::Refused(why)),
-        };
+        let (chat, run_id) = (purlis_core::reopen::mint(), purlis_core::reopen::mint());
+        let route =
+            match self.guard_probe_pool_runner(&peer, &chat, &run_id, ask.project, &target.repo) {
+                Ok(Some(route)) => route,
+                // The runner keeps the token connections it had for this repository: a Probe would
+                // prove them, not the desktop's sign-in.
+                Ok(None) => return Probed::NotChecked(NotChecked::TokenConnection),
+                Err(why) => return Probed::NotChecked(NotChecked::Refused(why)),
+            };
         let (route, forge) = forwarded::read_into_its_start(route);
         let (Some(route), Some(forge)) = (route, forge) else {
             return Probed::NotChecked(NotChecked::TokenConnection);

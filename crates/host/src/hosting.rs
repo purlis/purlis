@@ -3238,7 +3238,7 @@ impl Hosting {
             .filter(|(_, hosted)| {
                 hosted.at == at
                     && hosted.kind != ProgramKind::Browser
-                            && !is_a_probe(hosted.kind)
+                    && !is_a_probe(hosted.kind)
                     && (asked_for == OpenedBy::ThisHost || hosted.opened_by == asked_for)
             })
             .map(|(id, hosted)| {
