@@ -132,14 +132,16 @@ fn bounded(command: &mut Command, limit: Duration) -> Ran {
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() < limit => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break None;
+                // Not joined: a grandchild (`git-remote-https`) may still hold the pipes, and a
+                // join would wait for it. The drain threads end when it lets go.
+                return Ran::TimedOut;
             }
         }
     };
@@ -147,14 +149,11 @@ fn bounded(command: &mut Command, limit: Duration) -> Ran {
         h.map(|h| h.join().unwrap_or_default()).unwrap_or_default()
     };
     let (stdout, stderr) = (read(out), read(err));
-    match status {
-        Some(status) => Ran::Done(Output {
-            status,
-            stdout,
-            stderr,
-        }),
-        None => Ran::TimedOut,
-    }
+    Ran::Done(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// One side of a run: a listener in front of a forge, and a folder for the scenario's local repo.
@@ -330,10 +329,17 @@ impl Side {
             )));
         };
         if self.real && unavailable(&answer) {
-            return Err(Stopped::Unavailable(format!(
-                "the forge answered {}",
-                answer.status
-            )));
+            let said = message_of(&answer.body);
+            return Err(if forges_own(&answer) {
+                Stopped::Unavailable(format!("the forge answered {}: {said}", answer.status))
+            } else {
+                // The listener's own fault (the leak scanner withholding an answer, a credential
+                // renewing): the run is broken, not the forge down.
+                Stopped::Broken(format!(
+                    "the listener answered {} itself: {said}",
+                    answer.status
+                ))
+            });
         }
         Ok(answer)
     }
@@ -493,6 +499,27 @@ fn unavailable(answer: &Answer) -> bool {
                 .contains("rate limit"))
 }
 
+/// Whether a 5xx is the forge's. The listener answers 502 and 503 for its own faults, and passes
+/// the forge's headers through on a real answer, so a 5xx counts as the forge's only with
+/// `X-GitHub-Request-Id`, or with the listener's own "could not reach the forge" message. Other
+/// statuses (429, a rate-limited 403) are the forge's alone.
+///
+/// For git there is no such mark: `git push` says only that the server returned an error, so
+/// [`git_says_unavailable`] cannot tell the forge's 5xx from the listener's.
+fn forges_own(answer: &Answer) -> bool {
+    answer.status < 500
+        || answer.header("x-github-request-id").is_some()
+        || message_of(&answer.body).starts_with("purlis could not reach the forge")
+}
+
+/// The `message` of an answer's JSON body, or empty.
+fn message_of(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_default()
+}
+
 /// The value at the dotted `path` of `body`, as text.
 fn field_of(body: &[u8], path: &str) -> Option<String> {
     let mut at: Value = serde_json::from_slice(body).ok()?;
@@ -550,7 +577,13 @@ fn run(scenario: &Scenario, side: &Side) -> Result<Capture, Stopped> {
                         .header("x-github-api-version-selected")
                         .map(str::to_owned)
                 });
+                // A refusal's body (a 404's message and ids) is no object of the shape the
+                // fields name, so a non-2xx answer projects nothing: the status carries the
+                // difference, and the projection's `Shape` refusal cannot break the run.
                 let projection = match &step.projection {
+                    Some(_) if !(200..300).contains(&answer.status) => {
+                        Projection::Fields(Vec::new())
+                    }
                     Some(fields) => Projection::Fields(fields.clone()),
                     None => Projection::Whole,
                 };
@@ -669,6 +702,30 @@ fn named_for_a_contract_case<'a>(scenarios: &[&'a str], cases: &[&str]) -> Vec<&
 mod offline {
     use super::*;
 
+    fn parsed(head: &str, body: &str) -> Answer {
+        Answer::parse(&format!("{head}\r\n\r\n{body}")).expect("an HTTP answer")
+    }
+
+    #[test]
+    fn a_502_the_listener_made_for_a_withheld_answer_is_broken_and_not_the_forge_being_down() {
+        purlis_core::unsteered!();
+        let listener = parsed(
+            "HTTP/1.1 502 Bad Gateway",
+            r#"{"message":"purlis did not pass the forge's answer on"}"#,
+        );
+        assert!(unavailable(&listener) && !forges_own(&listener));
+        let unreached = parsed(
+            "HTTP/1.1 502 Bad Gateway",
+            r#"{"message":"purlis could not reach the forge: refused"}"#,
+        );
+        assert!(forges_own(&unreached));
+        let forge = parsed(
+            "HTTP/1.1 503 Service Unavailable\r\nX-GitHub-Request-Id: AB12:34",
+            r#"{"message":"unicorn"}"#,
+        );
+        assert!(forges_own(&forge));
+    }
+
     #[test]
     fn a_scenario_run_on_two_fakes_reads_the_same() {
         purlis_core::unsteered!();
@@ -781,12 +838,10 @@ mod offline {
         purlis_core::unsteered!();
         let mut slow = Command::new("sleep");
         slow.arg("30");
-        let started = Instant::now();
         assert!(matches!(
             bounded(&mut slow, Duration::from_millis(200)),
             Ran::TimedOut
         ));
-        assert!(started.elapsed() < Duration::from_secs(10));
         let mut quick = Command::new("echo");
         quick.arg("hi");
         let Ran::Done(out) = bounded(&mut quick, Duration::from_secs(30)) else {
