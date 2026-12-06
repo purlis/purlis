@@ -108,9 +108,19 @@ struct FakeRecorded {
     /// Reads of repos under way now, and the most there were at once.
     reading: AtomicUsize,
     most_reading: AtomicUsize,
+    /// The clone each served repo of a project is confirmed for: host, path and clone.
+    clones: Mutex<HashMap<PathBuf, Vec<(String, String, PathBuf)>>>,
 }
 
 impl FakeRecorded {
+    /// `project`'s repo `host`/`path` is confirmed for the clone `clone`.
+    fn clone_at(&self, project: &str, host: &str, path: &str, clone: &str) {
+        lock(&self.clones)
+            .entry(PathBuf::from(project))
+            .or_default()
+            .push((host.to_owned(), path.to_owned(), PathBuf::from(clone)));
+    }
+
     /// The branches whose last recorded line is `chat`'s.
     fn own_of(&self, chat: &str) -> Vec<String> {
         let lines = lock(&self.cut);
@@ -235,6 +245,9 @@ impl Recorded for FakeRecorded {
             .flatten()
             .map(|(_, host, path)| ((*host).to_owned(), (*path).to_owned()))
             .collect()
+    }
+    fn serving_clones(&self, project: &Path) -> Vec<(String, String, PathBuf)> {
+        lock(&self.clones).get(project).cloned().unwrap_or_default()
     }
     fn account(&self, project: &Path, host: &str) -> Option<String> {
         lock(&self.accounts)
@@ -3902,4 +3915,117 @@ fn a_runner_chat_put_back_and_owed_a_restart_has_a_route_carried_on_its_restarts
 
     assert!(!carried.sentinel.is_empty());
     assert!(!restart.leaves_its_program_without_a_route());
+}
+
+// ---- a Probe's route (#8288, PR 2) ----
+
+/// The one repository a Probe's route is made for.
+fn acme_app() -> (String, String) {
+    ("github.com".to_owned(), "acme/app".to_owned())
+}
+
+#[test]
+fn a_probes_route_serves_the_one_repository_it_names_and_no_other() {
+    let scene = Scene::new();
+
+    let guard = scene
+        .routes
+        .guard_probe_pool_runner(
+            &runner(),
+            "chat-9",
+            "probe-1",
+            Path::new("/p/one"),
+            &acme_app(),
+        )
+        .expect("not refused")
+        .expect("a route for the one repository");
+
+    assert_eq!(
+        carried_repos(guard.params().unwrap()),
+        ["github.com/acme/app"],
+        "the project records two, and the Probe's route holds one"
+    );
+}
+
+#[test]
+fn a_probe_naming_a_repository_the_project_does_not_record_gets_no_route() {
+    let scene = Scene::new();
+
+    let guard = scene
+        .routes
+        .guard_probe_pool_runner(
+            &runner(),
+            "chat-9",
+            "probe-1",
+            Path::new("/p/one"),
+            &("github.com".to_owned(), "acme/other".to_owned()),
+        )
+        .expect("not refused");
+
+    assert!(guard.is_none(), "it would have proved another repository");
+    assert!(!scene.routes.is_live("probe-1"));
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_with_its_guard_and_holds_no_place_of_its_runner() {
+    let scene = Scene::new();
+    let probe = |run: &str| {
+        scene
+            .routes
+            .guard_probe_pool_runner(&runner(), "chat-9", run, Path::new("/p/one"), &acme_app())
+            .unwrap()
+            .expect("a route")
+    };
+
+    let guard = probe("probe-1");
+    assert!(scene.routes.is_live("probe-1"), "live while it is held");
+    drop(guard);
+    assert!(!scene.routes.is_live("probe-1"), "ended with its guard");
+
+    // As many probes as a runner may hold routes, one after another: none is still counted.
+    for at in 0..=forwarded::MOST_ROUTES_PER_RUNNER {
+        let _ = probe(&format!("probe-{at}"));
+    }
+    assert!(probe("probe-last").params().is_some());
+}
+
+#[test]
+fn a_probe_pushes_from_the_first_clone_of_its_workspace_that_a_forge_serves() {
+    let scene = Scene::new();
+    let workspace = Path::new("/p/one/workspaces/work");
+    for (host, path, clone) in [
+        ("gitlab.com", "group/proj", "/p/one/workspaces/work/zeta"),
+        ("github.com", "acme/app", "/p/one/workspaces/work/alpha"),
+        // Another workspace's clone, and the workspace itself, are no clone of this one.
+        ("github.com", "acme/app", "/p/one/workspaces/other/aaa"),
+        ("github.com", "acme/app", "/p/one/workspaces/work"),
+    ] {
+        scene.recorded.clone_at("/p/one", host, path, clone);
+    }
+
+    let target = scene
+        .routes
+        .probe_target(Path::new("/p/one"), workspace)
+        .expect("a clone");
+
+    assert_eq!(target.clone, "alpha");
+    assert_eq!(target.repo, acme_app());
+}
+
+#[test]
+fn a_workspace_with_no_clone_a_forge_serves_has_no_probe_target() {
+    let scene = Scene::new();
+    scene.recorded.clone_at(
+        "/p/one",
+        "github.com",
+        "acme/app",
+        "/p/one/workspaces/other/aaa",
+    );
+
+    assert_eq!(
+        scene
+            .routes
+            .probe_target(Path::new("/p/one"), Path::new("/p/one/workspaces/work")),
+        None
+    );
 }

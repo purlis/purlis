@@ -200,6 +200,11 @@ pub trait Recorded: Send + Sync {
     fn serving(&self, _project: &Path) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// `(host, path, clone)` of each repo [`Self::serving`] names, with the clone of `project` it
+    /// is confirmed for: where a Probe pushes from (#8288). None by default.
+    fn serving_clones(&self, _project: &Path) -> Vec<(String, String, PathBuf)> {
+        Vec::new()
+    }
     /// `host` is [`forge_host`]'s.
     fn account(&self, project: &Path, host: &str) -> Option<String>;
     /// The tip the chat `chat` itself last put on `branch` of the repo with forge id `repo_id`
@@ -794,6 +799,15 @@ pub struct ForgeRoutes {
     told: Arc<Mutex<Told>>,
 }
 
+/// **Where a Probe pushes from, and to** ([`ForgeRoutes::probe_target`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeTarget {
+    /// The clone, a folder below the workspace, relative to it.
+    pub clone: String,
+    /// The repository its route is made for, `(host, path)`.
+    pub repo: (String, String),
+}
+
 /// How a start ended: it made a route (or had nothing to proxy), or the run was another owner's.
 enum Started {
     Route(Option<RouteParams>),
@@ -858,6 +872,20 @@ impl ForgeRoutes {
         peer: Option<RunnerPeer>,
         chain: Option<&str>,
     ) -> io::Result<Started> {
+        self.start_scoped(chat, run, project, peer, chain, None)
+    }
+
+    /// [`Self::start_for`], with the route made for `only`, one repository as `(host, path)`,
+    /// where a Probe names one (#8288).
+    fn start_scoped(
+        &self,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        peer: Option<RunnerPeer>,
+        chain: Option<&str>,
+        only: Option<&(String, String)>,
+    ) -> io::Result<Started> {
         let pin = (self.seams.pin)(project);
         // **What its merge stance reads of the chat** (#7729): a runner's chat carries no record
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
@@ -871,7 +899,14 @@ impl ForgeRoutes {
         // start lock: it asks the forge about every repo (seconds each), and chats put back after
         // a relaunch must not wait for one another's reads (#8406). It reads only the record and
         // the forge, never `live`, so a start that waits for the lock below loses nothing by it.
-        let repos = self.unpinned(project, pin.as_ref());
+        let mut repos = self.unpinned(project, pin.as_ref());
+        // **A Probe's route serves the one repository it proves** (#8288): no other the project
+        // records is reached through it.
+        if let Some((host, path)) = only {
+            repos.retain(|repo| {
+                repo.host().eq_ignore_ascii_case(host) && repo.path().eq_ignore_ascii_case(path)
+            });
+        }
         // One check-to-insert at a time: the check below and the insert at the end are atomic
         // against another start, so two peers asking for one run cannot both pass the check.
         // Two starts of one run each read first, so the one that takes the lock last wins with
@@ -1470,13 +1505,14 @@ impl ForgeRoutes {
             Err(NotServed::Refused) => return RunnerForward::Refused,
             Err(NotServed::Pinned) => return RunnerForward::Pinned,
         };
-        match self.start_for(
+        match self.start_scoped(
             chat,
             run,
             &project,
             Some(peer.clone()),
             // A runner's chat carries no record of its chain here, so its merges are held.
             Some(&purlis_core::enforcement::Resolved::strict().spelled()),
+            of.only(),
         ) {
             Ok(Started::Route(Some(params))) => RunnerForward::Desktop(params),
             Ok(Started::Taken) => RunnerForward::Refused,
@@ -1506,7 +1542,7 @@ impl ForgeRoutes {
                 .runner_link
                 .project_of(peer, chat, run)
                 .ok_or(NotServed::Refused)?,
-            ProjectOf::TheStart(project) => project.to_path_buf(),
+            ProjectOf::TheStart(project) | ProjectOf::TheProbe(project, _) => project.to_path_buf(),
         };
         let pin = (self.seams.pin)(&project);
         if !self.seams.recorded.repos(&project).is_empty()
@@ -1549,6 +1585,45 @@ impl ForgeRoutes {
         sandbox: RunnerSandbox,
     ) -> Result<Option<RouteGuard<'_>>, String> {
         self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::TheStart(project))
+    }
+
+    /// **A Probe on a pool's own runner** (#8288, PR 2): the route of the project this desktop
+    /// started it for, made for the one repository `repo` (`host`, `path`) it pushes to, and held
+    /// as a chat's is: dropped, it ends the route, so a Probe's route goes when the Probe ends,
+    /// when its start is refused and when it is cancelled. `None` where the project records no
+    /// such repository, or the runner takes the token connections: it would prove nothing of the
+    /// desktop's sign-in. The probe is always run in the sandbox.
+    pub fn guard_probe_pool_runner(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        repo: &(String, String),
+    ) -> Result<Option<RouteGuard<'_>>, String> {
+        self.guard_runner_of(
+            peer,
+            chat,
+            run,
+            RunnerSandbox::On,
+            ProjectOf::TheProbe(project, repo),
+        )
+    }
+
+    /// **The clone a Probe pushes from, and the repository it proves** (#8288, PR 2): the first,
+    /// by path, of the project's served repos' clones that stands strictly inside `workspace`.
+    /// Its path is relative to `workspace`, as a Probe's start names it.
+    pub fn probe_target(&self, project: &Path, workspace: &Path) -> Option<ProbeTarget> {
+        let mut clones = self.seams.recorded.serving_clones(project);
+        clones.sort_by(|a, b| a.2.cmp(&b.2));
+        clones.into_iter().find_map(|(host, path, clone)| {
+            let relative = clone.strip_prefix(workspace).ok()?;
+            let named = relative.to_str().filter(|named| !named.is_empty())?;
+            Some(ProbeTarget {
+                clone: named.to_owned(),
+                repo: (host, path),
+            })
+        })
     }
 
     fn guard_runner_of(
@@ -2450,6 +2525,25 @@ pub fn guard_pool_runner(
     })
 }
 
+/// A Probe on a pool's own runner (`forgeprobe.rs`, #8288): its route, made for the one repository
+/// it pushes to ([`ForgeRoutes::guard_probe_pool_runner`]).
+pub fn guard_probe_pool_runner(
+    peer: &RunnerPeer,
+    chat: &str,
+    run: &str,
+    project: &Path,
+    repo: &(String, String),
+) -> Result<Option<RouteGuard<'static>>, String> {
+    routes().map_or(Ok(None), |routes| {
+        routes.guard_probe_pool_runner(peer, chat, run, project, repo)
+    })
+}
+
+/// The clone a Probe pushes from, and the repository it proves ([`ForgeRoutes::probe_target`]).
+pub fn probe_target(project: &Path, workspace: &Path) -> Option<ProbeTarget> {
+    routes()?.probe_target(project, workspace)
+}
+
 /// A chat on its pool's own runner put back from the session host (`chats.rs`, #8734, C)
 /// ([`ForgeRoutes::guard_pool_runner_reattached`]).
 pub fn guard_pool_runner_reattached(
@@ -2469,6 +2563,19 @@ pub fn guard_pool_runner_reattached(
 enum ProjectOf<'a> {
     ThePairing,
     TheStart(&'a Path),
+    /// A Probe's (#8288): the project this desktop started it for, and the one repository its
+    /// route serves, as `(host, path)`.
+    TheProbe(&'a Path, &'a (String, String)),
+}
+
+impl ProjectOf<'_> {
+    /// The one repository a route is made for, where it is made for one.
+    fn only(&self) -> Option<&(String, String)> {
+        match self {
+            ProjectOf::TheProbe(_, repo) => Some(repo),
+            ProjectOf::ThePairing | ProjectOf::TheStart(_) => None,
+        }
+    }
 }
 
 /// Why a runner's run is given no project ([`ForgeRoutes::runner_project`]).
