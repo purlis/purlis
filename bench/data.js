@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796522326681,
+  "lastUpdate": 1796523811680,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70686,6 +70686,48 @@ window.BENCHMARK_DATA = {
             "value": 101.73643150000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.277, 101.378, 101.736, 102.019, 102.576 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6d9e11cee6869410cc57491ef7a8ad7de2aefda7",
+          "message": "Linear-time test: a miss prints the thread's user/sys split (#9104) (#9129)\n\n* Linear-time test: a miss prints the thread's user/sys split and minor faults (#9104)\n\nDiagnostics only: on Linux, getrusage(RUSAGE_THREAD) before and after each\nwhole verdict, printed beside a miss. The bound, the clock it judges, the\nshapes and the CI env are unchanged. macOS has no per-thread getrusage, so\nthere a miss prints the thread's CPU time alone.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94BK5BYC6156RY4CEWJJXFS\nPurlis-Persona: steward\n\n* Format the split line in the linear-time test\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T01:29:17Z",
+          "tree_id": "2f6d3d42b5e673b63f211cab514eb2f41e149c33",
+          "url": "https://github.com/purlis/purlis/commit/6d9e11cee6869410cc57491ef7a8ad7de2aefda7"
+        },
+        "date": 1796523801749,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6941455000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.660, 0.682, 0.694, 0.725, 0.744 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6737495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.493, 16.515, 16.674, 16.705, 16.718 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.559207,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.031, 101.336, 101.559, 101.676, 102.154 ms"
           }
         ]
       }
