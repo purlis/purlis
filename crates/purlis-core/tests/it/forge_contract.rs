@@ -738,13 +738,44 @@ mod cases {
             over.backend
                 .keep_images(&over.caller, &scene.target(), &open(scene), &proof_images());
         if let How::Live = how {
-            // The proof branch is `purlis/browser-proof/pr-<n>`, outside `live/**`, where the
-            // fixture's `only-live` ruleset lets the token write nothing (spec §7): the forge
-            // must refuse, and the refusal must reach the caller, not be taken for a keep.
-            assert!(
-                kept.is_err(),
-                "only-live should have refused a proof branch outside live/**: {kept:?}"
-            );
+            // The proof branch is `purlis/browser-proof/pr-<n>`, outside `live/**`: the fixture's
+            // `only-live` ruleset leaves it to the token (the operator's ruling of 2026-12-06,
+            // spec §7), and the run deletes it with the request. The harness reads the ref, its
+            // commit and its tree itself, so a keep that wrote nothing is not taken for one.
+            let kept = kept.expect("the proof branch is the token's to write");
+            let repo = scene.target();
+            let branch = format!("purlis/browser-proof/pr-{}", scene.open);
+            let read = |path: String| (over.peek)(&path).expect("the harness reads the proof");
+            let reference = read(format!("repos/{repo}/git/ref/heads/{branch}"));
+            let commit = reference["object"]["sha"]
+                .as_str()
+                .expect("the kept ref names a commit");
+            let tree = read(format!("repos/{repo}/git/commits/{commit}"))["tree"]["sha"]
+                .as_str()
+                .expect("the kept commit names a tree")
+                .to_string();
+            let listing = read(format!("repos/{repo}/git/trees/{tree}"));
+            let held: Vec<(String, u64)> = listing["tree"]
+                .as_array()
+                .expect("the kept tree lists its files")
+                .iter()
+                .map(|e| {
+                    (
+                        e["path"].as_str().unwrap_or_default().to_string(),
+                        e["size"].as_u64().unwrap_or_default(),
+                    )
+                })
+                .collect();
+            let want: Vec<(String, u64)> = proof_images()
+                .iter()
+                .map(|i| (i.name.clone(), i.png.len() as u64))
+                .collect();
+            assert_eq!(held, want, "the kept ref holds the images");
+            let shown: Vec<String> = proof_images()
+                .iter()
+                .map(|i| format!("https://{}/{repo}/raw/{commit}/{}", over.host, i.name))
+                .collect();
+            assert_eq!(kept, shown);
             return;
         }
         let kept = kept.unwrap();
@@ -853,12 +884,19 @@ mod cases {
             &scene.head,
         );
         if let How::Live = how {
-            // The per-run base has no required check, so the forge may say there is nothing to
-            // wait for, or that the repo allows no auto-merge: either is an answer, an error is
-            // not, and nothing is merged into `main`.
+            // The per-run base has no required check, so a clean request has nothing to wait
+            // for: GitHub refuses it with one of its "nothing to wait for" words, and the
+            // backend answers it as `NotQueued`. The fixture's `api` allows auto-merge (the
+            // wizard sets it), so "Auto merge is not allowed" is no answer here, nor is an
+            // error, and nothing is merged into `main`.
+            let Ok(AutoMerge::NotQueued(why)) = &asked else {
+                panic!("a clean request into an unprotected base is not queued: {asked:?}");
+            };
             assert!(
-                matches!(asked, Ok(AutoMerge::Queued | AutoMerge::NotQueued(_))),
-                "{asked:?}"
+                ["clean status", "unstable status"]
+                    .iter()
+                    .any(|word| why.contains(word)),
+                "{why}"
             );
         } else {
             assert_eq!(asked, Ok(AutoMerge::Queued));
@@ -873,20 +911,37 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend.merge_when_ready(
-                &over.caller,
-                &scene.target(),
-                &open(scene),
-                &Pinned {
-                    sha: &scene.head,
-                    branch: "purlis/save/test",
-                    base: &scene.base,
-                },
-                Gate::Checks { settled: true }
-            ),
-            Ok(Ready::Merged)
+        base_is_live(scene, how);
+        // On a live forge the request is the run's own: its head is `live/<run>/…/head`, which
+        // `merge_when_ready` holds to the save's own branch, and its body carries the save's
+        // marker, so it is ours.
+        let branch = match how {
+            How::Live => scene.opened_from.as_str(),
+            _ => "purlis/save/test",
+        };
+        let pinned = Pinned {
+            sha: &scene.head,
+            branch,
+            base: &scene.base,
+        };
+        // The forge's own words need time: the head is too new for "no check" to mean none, and
+        // `mergeStateStatus` is unknown until it is worked out. Asked again, a bounded number of
+        // times, while the answer is a wait.
+        let merged = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend.merge_when_ready(
+                    &over.caller,
+                    &scene.target(),
+                    &open(scene),
+                    &pinned,
+                    Gate::Checks { settled: true },
+                )
+            },
+            |got| !matches!(got, Ok(Ready::Waiting(_) | Ready::Stalled(_))),
         );
+        assert_eq!(merged, Ok(Ready::Merged));
         landed_in_the_base(&over, how);
         spent(&over);
     }
@@ -901,6 +956,45 @@ mod cases {
         }
     }
 
+    /// How many times a live case asks while the forge's answer is one that time changes, and
+    /// how long it waits between: a count, not a wall-time assert, so a slow night is not red
+    /// for being slow, and a forge that never settles is.
+    const LIVE_ATTEMPTS: usize = 30;
+    const LIVE_PAUSE: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// `ask`, and on a live forge again, up to `attempts` times in all after a pause, until
+    /// `settled` holds of its answer. A recording answers once.
+    fn until<T>(
+        how: How,
+        attempts: usize,
+        mut ask: impl FnMut() -> T,
+        settled: impl Fn(&T) -> bool,
+    ) -> T {
+        let mut got = ask();
+        if let How::Live = how {
+            for _ in 1..attempts {
+                if settled(&got) {
+                    break;
+                }
+                std::thread::sleep(LIVE_PAUSE);
+                got = ask();
+            }
+        }
+        got
+    }
+
+    /// On a live forge, before a merge case asks anything, its base is a per-run one: a merge
+    /// lands in `live/**` only, never in `main`.
+    fn base_is_live(scene: &Scene, how: How) {
+        if let How::Live = how {
+            assert!(
+                scene.base.starts_with("live/"),
+                "a merge case lands in live/** only, not {}",
+                scene.base
+            );
+        }
+    }
+
     /// On a live forge, the harness reads that the case's own request merged into its own
     /// per-run base, and that no request of the run's reached `main`.
     fn landed_in_the_base(over: &Over, how: How) {
@@ -908,11 +1002,6 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert!(
-            scene.base.starts_with("live/"),
-            "a merge case lands in live/** only, not {}",
-            scene.base
-        );
         let read = (over.peek)(&format!("repos/{}/pulls/{}", scene.target(), scene.open))
             .expect("the harness reads the request");
         assert_eq!(read["merged"], Value::Bool(true), "{read}");
@@ -937,16 +1026,23 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend.merge_at(
-                &over.caller,
-                &scene.target(),
-                &open(scene),
-                &scene.head,
-                &merge_as(scene)
-            ),
-            Ok(MergedAt::Now)
+        base_is_live(scene, how);
+        // GitHub answers 405 while it has not yet worked out whether the request merges.
+        let merged = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend.merge_at(
+                    &over.caller,
+                    &scene.target(),
+                    &open(scene),
+                    &scene.head,
+                    &merge_as(scene),
+                )
+            },
+            Result::is_ok,
         );
+        assert_eq!(merged, Ok(MergedAt::Now));
         landed_in_the_base(&over, how);
         spent(&over);
     }
@@ -956,16 +1052,22 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend.enqueue_at(
-                &over.caller,
-                &scene.target(),
-                &open(scene),
-                &scene.head,
-                &merge_as(scene)
-            ),
-            Ok(())
+        // The queue takes a request only once the check it requires has passed at the head.
+        let queued = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend.enqueue_at(
+                    &over.caller,
+                    &scene.target(),
+                    &open(scene),
+                    &scene.head,
+                    &merge_as(scene),
+                )
+            },
+            Result::is_ok,
         );
+        assert_eq!(queued, Ok(()));
         spent(&over);
     }
 
@@ -2457,8 +2559,14 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
             "{case}: the reason names no ticket: {why}"
         );
     }
+    let mut tiered = std::collections::HashSet::new();
     for (case, kind, why) in UNVERIFIED_TIER {
         assert!(CASES.contains(&case), "{case} is no case of the contract");
+        assert!(
+            tiered.insert((case, kind)),
+            "{case} is a paid-tier part twice on {kind:?}"
+        );
+        assert!(!why.trim().is_empty(), "{case}: no paid-tier reason");
         assert!(
             ticket.is_match(why),
             "{case}: the paid-tier reason names no ticket: {why}"
@@ -2613,7 +2721,25 @@ mod the_sweep {
         ListedItem {
             number,
             head: Some((repo.into(), branch.into())),
+            base: Some("main".into()),
+            open: true,
             opened_at,
+        }
+    }
+
+    /// A request from the fixture's own `head`, open, into `base`.
+    fn into(number: u64, head: &str, base: &str, opened_at: i64) -> ListedItem {
+        ListedItem {
+            base: Some(base.into()),
+            ..item(number, FIXTURE, head, opened_at)
+        }
+    }
+
+    /// The same request, closed or merged.
+    fn closed(item: ListedItem) -> ListedItem {
+        ListedItem {
+            open: false,
+            ..item
         }
     }
 
@@ -2652,11 +2778,15 @@ mod the_sweep {
             ListedItem {
                 number: 11,
                 head: None,
+                base: None,
+                open: true,
                 opened_at: old(),
             },
             ListedItem {
                 number: 12,
                 head: None,
+                base: None,
+                open: true,
                 opened_at: old(),
             },
         ];
@@ -2712,6 +2842,107 @@ mod the_sweep {
     }
 
     #[test]
+    fn an_old_base_beside_a_young_head_of_its_own_run_stays() {
+        purlis_core::unsteered!();
+        // A base's tip is main's, old the day it is made; its head is made a moment later.
+        let refs = [
+            listed("refs/heads/live/9/a/base", old()),
+            listed("refs/heads/live/9/a/head", young()),
+        ];
+        assert_eq!(sweeping(FIXTURE, &refs, &[], NOW), Sweeping::default());
+        // The same base of another run, with no young ref of its own, goes.
+        let others = [
+            listed("refs/heads/live/9/a/base", old()),
+            listed("refs/heads/live/10/a/head", young()),
+        ];
+        assert_eq!(
+            sweeping(FIXTURE, &others, &[], NOW).delete,
+            ["refs/heads/live/9/a/base"]
+        );
+    }
+
+    #[test]
+    fn an_old_base_that_a_request_which_stays_names_stays() {
+        purlis_core::unsteered!();
+        let refs = [listed("refs/heads/live/11/a/base", old())];
+        // A young request of the run into it, even from a stranger's fork.
+        let from_us = [into(20, "live/11/a/head", "live/11/a/base", young())];
+        assert_eq!(sweeping(FIXTURE, &refs, &from_us, NOW), Sweeping::default());
+        let stranger = [ListedItem {
+            head: Some(("stranger/api".into(), "work".into())),
+            ..into(21, "x", "live/11/a/base", old())
+        }];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &stranger, NOW),
+            Sweeping::default()
+        );
+        // A request that is closed names nothing, and one the sweep closes now neither.
+        let gone = [closed(into(22, "live/11/a/head", "live/11/a/base", old()))];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &gone, NOW).delete,
+            ["refs/heads/live/11/a/base"]
+        );
+        let closing = [into(23, "live/11/a/head", "live/11/a/base", old())];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &closing, NOW),
+            Sweeping {
+                close: vec![23],
+                delete: vec!["refs/heads/live/11/a/base".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn a_proof_ref_goes_only_with_a_request_of_the_run_s_own_kind() {
+        purlis_core::unsteered!();
+        let refs = [
+            listed("refs/heads/purlis/browser-proof/pr-30", old()),
+            listed("refs/heads/purlis/browser-proof/pr-31", old()),
+            listed("refs/heads/purlis/browser-proof/pr-32", old()),
+            listed("refs/heads/purlis/browser-proof/pr-33", old()),
+            listed("refs/heads/purlis/browser-proof/pr-34", young()),
+            listed("refs/heads/purlis/browser-proof/pr-77", old()),
+            listed("refs/heads/purlis/browser-proof/pr-3x", old()),
+            listed("refs/heads/purlis/browser-proof/pr-+30", old()),
+            listed("refs/heads/purlis/browser-proof/pr-30/extra", old()),
+            listed("refs/heads/purlis/browser-proof/pr-", old()),
+            listed("refs/heads/purlis/other/pr-30", old()),
+        ];
+        let items = [
+            // A merged request of an earlier live run: its proof goes.
+            closed(into(
+                30,
+                "live/1/keep_images/head",
+                "live/1/keep_images/base",
+                old(),
+            )),
+            // One of this run, still open and young: its proof stays while it does.
+            into(
+                34,
+                "live/2/keep_images/head",
+                "live/2/keep_images/base",
+                young(),
+            ),
+            // A stranger's request, and one of the fixture's from a branch outside `live/`.
+            closed(ListedItem {
+                head: Some(("stranger/api".into(), "live/1/x/head".into())),
+                ..item(31, "x", "x", old())
+            }),
+            closed(item(32, "fixture/api", "charter/save", old())),
+            // An issue, or a request whose head repo is gone.
+            ListedItem {
+                head: None,
+                ..closed(item(33, "x", "x", old()))
+            },
+        ];
+        // `pr-77` names a request the list does not hold: a stranger's, so it stays.
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &items, NOW).delete,
+            ["refs/heads/purlis/browser-proof/pr-30"]
+        );
+    }
+
+    #[test]
     fn the_fixture_is_matched_without_regard_to_case() {
         purlis_core::unsteered!();
         let items = [item(18, "Fixture/API", "live/8/a/head", old())];
@@ -2734,6 +2965,8 @@ mod the_sweep {
             ListedItem {
                 number: 4,
                 head: None,
+                base: None,
+                open: true,
                 opened_at: old(),
             },
         ];

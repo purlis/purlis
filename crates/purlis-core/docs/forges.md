@@ -702,7 +702,9 @@ Each forge's owner holds these repos, and no other:
 
 - **`web`**: public, no description, topic `frontend`, default branch `main`.
 - **`api`**: no description, no topics, default branch `main`, issues on, a label `alpha`,
-  merge commits allowed. Its `main` holds at the top level exactly `Cargo.toml` and `src/` (a
+  merge commits allowed, and **auto-merge allowed** (`allow_auto_merge`; the live
+  `request_auto_merge` case expects GitHub's "nothing to wait for" answer, not "Auto merge is not
+  allowed"). Its `main` holds at the top level exactly `Cargo.toml` and `src/` (a
   `src/lib.rs`). **Private on GitLab; public on GitHub**, where a Free org enforces rulesets on
   public repos only (spec-verified-forge §7). The live `about` case expects the visibility the
   forge holds, which the run reads by a field of the forge's own when it starts.
@@ -735,11 +737,15 @@ its own), and the request from the head into the base, which the case merges, co
 leaves open. `enqueue_at` does it on `queue`, with the request into `main` through the merge
 queue, so `queue`'s `main` grows by one merge a night; the request is left to the queue. The
 cases that merge land in `live/**` only, never in `api`'s `main`. A `finally` closes the request
-and deletes the branches, then sweeps what an earlier night left: refs that start exactly
-`refs/heads/live/` and open requests from such a branch of the fixture repo itself, each older
-than a day. A stranger's fork request or issue is never touched. `keep_images` writes its proof
-branch (`purlis/browser-proof/pr-<n>`) outside `live/**`, so its live case expects `only-live` to
-refuse it. The nightly otherwise writes only three things there: it
+and deletes the branches, then sweeps what an earlier night left, each older than a day: refs that
+start exactly `refs/heads/live/` (one stays while a request that stays names it as head or base,
+or while any ref of its own run is younger), open requests from such a branch of the fixture
+repo itself, and `refs/heads/purlis/browser-proof/pr-<n>` where `<n>` is a request of the
+fixture repo itself from a `live/` branch, in any state. A stranger's fork request or issue is
+never touched, nor a proof ref of any other request. `keep_images` writes its proof branch
+(`purlis/browser-proof/pr-<n>`) outside `live/**`, which `only-live` leaves to the token (the
+operator's ruling of 2026-12-06); the case reads the ref and its tree back, and the run deletes
+it. The nightly otherwise writes only three things there: it
 sets the open request's body to the text above, opens or updates the `charter/open` request, and
 opens an issue labelled `alpha` titled `Port the picker`. Before and after that case it closes
 every open issue with that label and title, by the forge's own listing, so an issue a failed run
@@ -768,10 +774,10 @@ org role `member`, never owner) and these rulesets, each **active**, each with a
 |---|---|---|---|
 | `protect-main` | `api` | branch `main` | requires the check `check`; the live `ruleset_protects` case reads it |
 | `merge-queue` | `queue` | branch `main` | requires a merge queue and the check `check` |
-| `only-live` | `api`, `queue` | every branch but `live/**` (on `queue` also not `main`, which the merge queue already closes, nor `gh-readonly-queue/**`, which the queue makes) | restricts creations, updates and deletions |
+| `only-live` | `api`, `queue` | every branch but `live/**` and `purlis/browser-proof/**` (on `queue` also not `main`, which the merge queue already closes, nor `gh-readonly-queue/**`, which the queue makes) | restricts creations, updates and deletions |
 | `tags-locked` | `api`, `queue` | every tag | restricts creations, updates and deletions |
 
-So the token can make, move and delete only `live/**` branches, never a tag, never `api`'s
+So the token can make, move and delete only `live/**` and `purlis/browser-proof/**` branches, never a tag, never `api`'s
 `main`, and nothing outside the two repos. Each other permission is bounded by what it is: Merge
 queues read and write can queue a request only through the checks the rulesets still require;
 Commit statuses and Actions are read only; the org's Projects and Members are read only.

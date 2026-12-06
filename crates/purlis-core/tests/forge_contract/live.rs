@@ -397,12 +397,16 @@ pub struct ListedRef {
     pub tip_at: i64,
 }
 
-/// One item of the forge's list of requests and issues. `head` is the repo (`owner/name`) and
-/// branch a request is from, and `None` for an issue, or a request whose head repo is gone.
+/// One item of the forge's list of requests and issues, in any state. `head` is the repo
+/// (`owner/name`) and branch a request is from, and `None` for an issue, a request whose head
+/// repo is gone, or one whose head repo is not the repo it asks to merge into. `base` is the
+/// branch it asks to merge into.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedItem {
     pub number: u64,
     pub head: Option<(String, String)>,
+    pub base: Option<String>,
+    pub open: bool,
     pub opened_at: i64,
 }
 
@@ -415,11 +419,19 @@ pub struct Sweeping {
     pub delete: Vec<String>,
 }
 
+/// The prefix of the proof branch a request's browser proof is kept on.
+const PROOF_REFS: &str = "refs/heads/purlis/browser-proof/pr-";
+
 /// What the `finally` sweep takes of `fixture` (`owner/name`) at `now`, by what the forge
-/// lists: a request whose head repo **is** the fixture and whose head branch starts `live/`, and
-/// a ref that starts exactly `refs/heads/live/`, each older than a day. A stranger's request
-/// (a fork's, whatever its branch is called) and any issue stay, and so does a ref that a
-/// request left open still names.
+/// lists: an open request whose head repo **is** the fixture and whose head branch starts
+/// `live/`, a ref that starts exactly `refs/heads/live/`, and a proof ref
+/// (`refs/heads/purlis/browser-proof/pr-<n>`) of a request that is such a one, each older than a
+/// day. A stranger's request (a fork's, whatever its branch is called) and any issue stay, and
+/// so does a proof ref whose request is not one of the run's.
+///
+/// A `live/` ref also stays while a request that stays names it as its head or its base, or
+/// while any ref of its own run (`live/<run>/…`) is young: a base's tip is `main`'s, which is
+/// old the day the run makes it.
 pub fn sweeping(fixture: &str, refs: &[ListedRef], items: &[ListedItem], now: i64) -> Sweeping {
     let old = |at: i64| now - at > A_DAY;
     // A request of the fixture's own, from a `live/` branch: the only kind the sweep may touch.
@@ -430,22 +442,56 @@ pub fn sweeping(fixture: &str, refs: &[ListedRef], items: &[ListedItem], now: i6
     };
     let close: Vec<u64> = items
         .iter()
-        .filter(|item| ours(item) && old(item.opened_at))
+        .filter(|item| item.open && ours(item) && old(item.opened_at))
         .map(|item| item.number)
         .collect();
+    let stays = |item: &&ListedItem| item.open && !close.contains(&item.number);
     // A branch a request that stays still names is not deleted from under it.
     let held = |name: &str| {
-        items.iter().any(|item| {
-            ours(item)
-                && !close.contains(&item.number)
-                && item.head.as_ref().is_some_and(|(_, branch)| {
-                    name.strip_prefix("refs/heads/") == Some(branch.as_str())
-                })
+        let branch = name.strip_prefix("refs/heads/");
+        items.iter().filter(stays).any(|item| {
+            let head = ours(item)
+                && item
+                    .head
+                    .as_ref()
+                    .is_some_and(|(_, b)| Some(b.as_str()) == branch);
+            let base = branch.is_some_and(|b| item.base.as_deref() == Some(b));
+            head || base
         })
+    };
+    let run_of = |name: &str| {
+        name.strip_prefix("refs/heads/live/")
+            .and_then(|rest| rest.split_once('/'))
+            .map(|(run, _)| run.to_string())
+    };
+    let run_is_young = |name: &str| {
+        run_of(name).is_some_and(|run| {
+            refs.iter()
+                .any(|r| run_of(&r.name).as_ref() == Some(&run) && !old(r.tip_at))
+        })
+    };
+    // The request a proof ref is of, when the ref is exactly `pr-<digits>`.
+    let proof_of = |name: &str| {
+        let digits = name.strip_prefix(PROOF_REFS)?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<u64>().ok()
     };
     let delete = refs
         .iter()
-        .filter(|r| r.name.starts_with("refs/heads/live/") && old(r.tip_at) && !held(&r.name))
+        .filter(|r| {
+            if r.name.starts_with("refs/heads/live/") {
+                return old(r.tip_at) && !held(&r.name) && !run_is_young(&r.name);
+            }
+            // A proof ref goes only with a request of the run's own kind, in any state.
+            old(r.tip_at)
+                && proof_of(&r.name).is_some_and(|n| {
+                    items
+                        .iter()
+                        .any(|item| item.number == n && ours(item) && !stays(&item))
+                })
+        })
         .map(|r| r.name.clone())
         .collect();
     Sweeping { close, delete }
@@ -581,7 +627,8 @@ fn epoch(text: &str) -> Result<i64, String> {
 }
 
 /// Close and delete what earlier runs left in `owner/repo` that is older than a day, by the
-/// forge's own lists, as [`sweeping`] chooses it. Answers what it took.
+/// forge's own lists (the newest five hundred requests, in any state), as [`sweeping`] chooses
+/// it. Answers what it took.
 fn sweep_leftovers(
     http: &Http,
     forge: &Forge,
@@ -589,21 +636,28 @@ fn sweep_leftovers(
     repo: &str,
 ) -> Result<Sweeping, String> {
     let api = repo_path(Kind::GitHub, owner, repo);
-    let refs = get(http, forge, &format!("{api}/git/matching-refs/heads/live/"))?;
     let mut listed = Vec::new();
-    for entry in refs.as_array().into_iter().flatten() {
-        let (Some(name), Some(sha)) = (entry["ref"].as_str(), entry["object"]["sha"].as_str())
-        else {
-            continue;
-        };
-        let commit = get(http, forge, &format!("{api}/git/commits/{sha}"))?;
-        let at = commit["committer"]["date"]
-            .as_str()
-            .ok_or_else(|| format!("{name}: its tip names no date"))?;
-        listed.push(ListedRef {
-            name: name.to_string(),
-            tip_at: epoch(at)?,
-        });
+    // The run's own branches, and the proof branches the `keep_images` case writes.
+    for prefix in ["live/", "purlis/browser-proof/"] {
+        let refs = get(
+            http,
+            forge,
+            &format!("{api}/git/matching-refs/heads/{prefix}"),
+        )?;
+        for entry in refs.as_array().into_iter().flatten() {
+            let (Some(name), Some(sha)) = (entry["ref"].as_str(), entry["object"]["sha"].as_str())
+            else {
+                continue;
+            };
+            let commit = get(http, forge, &format!("{api}/git/commits/{sha}"))?;
+            let at = commit["committer"]["date"]
+                .as_str()
+                .ok_or_else(|| format!("{name}: its tip names no date"))?;
+            listed.push(ListedRef {
+                name: name.to_string(),
+                tip_at: epoch(at)?,
+            });
+        }
     }
     let mut items = Vec::new();
     // At most five pages: the sweep takes what it can reach, and the next night takes the rest.
@@ -611,17 +665,24 @@ fn sweep_leftovers(
         let pulls = get(
             http,
             forge,
-            &format!("{api}/pulls?state=open&per_page=100&page={page}"),
+            &format!("{api}/pulls?state=all&per_page=100&page={page}"),
         )?;
         let list = pulls.as_array().cloned().unwrap_or_default();
         for pull in &list {
+            // From a repo other than the one it asks to merge into, it is a stranger's.
+            let same_repo = pull["head"]["repo"]["id"]
+                .as_u64()
+                .is_some_and(|id| pull["base"]["repo"]["id"].as_u64() == Some(id));
             let head = pull["head"]["repo"]["full_name"]
                 .as_str()
                 .zip(pull["head"]["ref"].as_str())
+                .filter(|_| same_repo)
                 .map(|(repo, branch)| (repo.to_string(), branch.to_string()));
             items.push(ListedItem {
                 number: pull["number"].as_u64().ok_or("a request with no number")?,
                 head,
+                base: pull["base"]["ref"].as_str().map(String::from),
+                open: pull["state"].as_str() == Some("open"),
                 opened_at: epoch(
                     pull["created_at"]
                         .as_str()
@@ -751,7 +812,7 @@ fn make_per_run(
                     Field::text(
                         "body",
                         "A per-run request of the nightly forge-live run: it closes it, or the \
-                         next night's sweep does.",
+                         next night's sweep does.\n\n<!-- purlis-save -->",
                     ),
                 ],
             ),
@@ -760,6 +821,12 @@ fn make_per_run(
             .as_u64()
             .ok_or_else(|| format!("the new request has no number: {opened}"))?;
         finally.number = Some(number);
+        if case == "keep_images" {
+            // The proof branch the case writes, outside `live/**`: the run deletes it too.
+            finally
+                .branches
+                .push(format!("purlis/browser-proof/pr-{number}"));
+        }
         Some(number)
     } else {
         None
