@@ -17,10 +17,13 @@ probe can reach the desktop's route only through that link.
 ## The decision
 
 1. **Try it proves `gh` and `git push` with a Probe program on the pool's runner, judged only by
-   its exit code.** `ProgramKind::Probe` runs a fixed script by `/bin/sh`: `gh api user`, then
-   `git push --dry-run` from the clone its start names to `refs/heads/purlis-try-it` on its
-   `origin`. It exits `0` where both pass, `10` where `gh` fails, and `20` where the push fails
-   (`purlis_session_protocol::probe`, shared by the runner and the desktop). Nothing it prints is
+   its exit code.** `ProgramKind::Probe` runs a fixed script by `/bin/sh`: `gh api user`, then a
+   `git push --dry-run` of the commit the clone its start names is at, to
+   `refs/heads/purlis-try-it` on the one repository its route records. The probe pushes to the
+   route's own repository and ignores the clone's hooks and remote settings: it pushes from a
+   bare repository of its own that borrows the clone's objects. It exits `0` where both pass,
+   `10` where `gh` fails, and `20` where the push fails (`purlis_session_protocol::probe`, shared
+   by the runner and the desktop). Nothing it prints is
    kept or read. Its outcome is its program's end (`Pushed::Ended`), which already reaches the
    desktop over the link. It is armed with nothing of a harness: no hooks, no skills, no first
    message, no settings. A shell on the pool wired to the route was rejected: it would wire the
@@ -33,13 +36,16 @@ probe can reach the desktop's route only through that link.
    which holds Claude Code alone; with no forge route in its start; on a host that opens no forge
    streams; and where its doors do not open. That last differs from a chat, which keeps the token
    connections it had where its doors do not open: a Probe on those would prove the runner's
-   token. It is refused too with no clone, with a clone that is absolute or climbs out of its
-   workspace, and by a launch of the window's own words, as the runner composes every Probe. A
-   start of any other kind that names a clone is refused. The clone reaches the script through
-   `PURLIS_PROBE_CLONE` and is never spliced into it.
+   token. It is refused too with no clone; with a clone that is not there, or that is absolute,
+   climbs out of its workspace or resolves outside it through a link; with a route that records
+   no repository or several; and by a launch of the window's own words, as the runner composes
+   every Probe. The runner's host refuses a start of any other kind that names a clone, a
+   browser's included. The clone and the repository reach the script through `PURLIS_PROBE_CLONE`
+   and `PURLIS_PROBE_REMOTE`, and are never spliced into it.
 3. **The probe's route belongs to its own run, and is released when the probe ends.** The runner's
    host ends a Probe's confinement as its program ends, before anyone is told it ended, and the
-   doors held with it go: no forge stream can be opened for it afterwards. A chat's confinement
+   doors held with it go: no forge stream can be opened for it afterwards. It ends it once its
+   own state is let go of, as a confinement tells the host what it reached as it ends. A chat's confinement
    still stays until the chat is closed. On the desktop (pull request 2), the guard of the
    probe's run is let go of when it ends, when its start is refused and when it is cancelled.
 4. **Session protocol 1.108, and an answer for older hosts.** `ProgramKind::Probe` and

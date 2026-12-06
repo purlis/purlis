@@ -978,12 +978,23 @@ pub const PROBE_REMOTE_ENV: &str = "PURLIS_PROBE_REMOTE";
 /// 0076). The push is made from a bare repository of its own that borrows the clone's objects,
 /// so the clone's hooks and remote settings play no part in it.
 fn probe_script() -> String {
-    // SWITCHED OFF (#8288): the design's first script, which pushes to the clone's `origin`.
     use purlis_session_protocol::probe::{GH_FAILED, PASSED, PUSH_FAILED};
     format!(
         "gh api user >/dev/null 2>&1 || exit {GH_FAILED}; \
-         git -C \"${PROBE_CLONE_ENV}\" push --dry-run origin HEAD:refs/heads/purlis-try-it \
-         >/dev/null 2>&1 || exit {PUSH_FAILED}; exit {PASSED}"
+         cd \"${PROBE_CLONE_ENV}\" 2>/dev/null || exit {PUSH_FAILED}; \
+         common=$(git -c core.fsmonitor=false rev-parse --git-common-dir 2>/dev/null) \
+         || exit {PUSH_FAILED}; \
+         objects=$(cd \"$common/objects\" 2>/dev/null && pwd) || exit {PUSH_FAILED}; \
+         head=$(git -c core.fsmonitor=false rev-parse --verify --quiet HEAD) || exit {PUSH_FAILED}; \
+         bare=$(mktemp -d \"${{TMPDIR:-/tmp}}/purlis-probe.XXXXXX\") \
+         || exit {PUSH_FAILED}; \
+         trap 'rm -rf \"$bare\"' EXIT; \
+         git init --quiet --bare \"$bare\" >/dev/null 2>&1 || exit {PUSH_FAILED}; \
+         echo \"$objects\" >\"$bare/objects/info/alternates\" || exit {PUSH_FAILED}; \
+         git --git-dir=\"$bare\" -c core.hooksPath=/dev/null push --dry-run --no-verify \
+         \"${PROBE_REMOTE_ENV}\" \"$head:refs/heads/purlis-try-it\" >/dev/null 2>&1 \
+         || exit {PUSH_FAILED}; \
+         exit {PASSED}"
     )
 }
 
@@ -1128,9 +1139,12 @@ fn probe_clone_in(workspace: &Path, clone: &Path) -> Result<std::path::PathBuf, 
             .filter(|resolved| resolved.is_dir())
             .ok_or_else(|| PROBE_CLONE_NOT_THERE.to_owned())
     };
-    // SWITCHED OFF (#8288): lexical only.
-    let _ = there;
-    Ok(workspace.join(clone))
+    let (workspace, clone) = (there(workspace)?, there(&workspace.join(clone))?);
+    if clone.starts_with(&workspace) && clone != workspace {
+        Ok(clone)
+    } else {
+        Err(PROBE_CLONE_OUTSIDE.to_owned())
+    }
 }
 
 /// **The repository a Probe pushes to**: the one its route records, so a check names what it
@@ -1139,11 +1153,10 @@ fn probe_clone_in(workspace: &Path, clone: &Path) -> Result<std::path::PathBuf, 
 fn probe_repo(
     forwarded: &purlis_session_protocol::forge::Forwarded,
 ) -> Result<&purlis_session_protocol::forge::Repo, String> {
-    // SWITCHED OFF (#8288): the first, of any.
-    forwarded
-        .repos
-        .first()
-        .ok_or_else(|| PROBE_NOT_ONE_REPO.to_owned())
+    match forwarded.repos.as_slice() {
+        [repo] => Ok(repo),
+        _ => Err(PROBE_NOT_ONE_REPO.to_owned()),
+    }
 }
 
 /// The address of `repo` on its forge, which the route's doors take a Probe's push to.
