@@ -416,6 +416,24 @@ fn in_scope(asked: &Asked<'_>, repo: Option<&String>, folder: &Folder) -> bool {
     named && repo.is_none_or(|repo| *repo == folder.repo)
 }
 
+/// **A listed folder's last commit, and whether it is unread because its clone borrows objects**
+/// (#8995, #9112): the commit its branch is at in the clone, or, for a folder on no branch, the
+/// commit its `HEAD` names as git's listing says it: read from the clone's files by the one
+/// reader, with the same limits. A commit not read, from a clone that borrows objects from
+/// another, is said so (D41).
+fn last_commit_of_piece(
+    commits: &crate::glrefresh::Commits,
+    piece: &worktree::Piece,
+) -> (Option<crate::reposmodel::Commit>, bool) {
+    let read = match (piece.branch.as_deref(), piece.head.as_deref()) {
+        (Some(branch), _) => commits.last_commit(branch),
+        (None, Some(head)) => commits.commit(head),
+        (None, None) => return (None, false),
+    };
+    let borrows = read.is_none() && commits.borrows_objects();
+    (read, borrows)
+}
+
 /// **Reads every folder of `ws`**: what may go, with how its commits stand and its tip, and
 /// what stays. `None` where git would not list the workspace's folders, said.
 fn read_workspace(
@@ -456,22 +474,26 @@ fn read_workspace(
                     .and_then(|clone| worktree::confine::within_workspace(plane, ws, &clone).ok())
                     .map(|clone| {
                         crate::glrefresh::Commits::of(&clone, asked.limits.last_commit_bytes)
+                            .chain_at_most(asked.limits.last_commit_chain)
                     });
-                pieces.iter().map(move |piece| ListedFolder {
-                    folder: Folder {
-                        ws: ws.to_owned(),
-                        repo: repo.clone(),
-                        piece: piece.piece.clone(),
-                    },
-                    branch: piece.branch.clone(),
-                    path: piece.path.clone(),
-                    gone: piece.prunable.is_some(),
+                pieces.iter().map(move |piece| {
                     // A folder gone has no row to show it on.
-                    last_commit: (piece.prunable.is_none())
-                        .then_some(commits.as_ref())
-                        .flatten()
-                        .zip(piece.branch.as_deref())
-                        .and_then(|(commits, branch)| commits.last_commit(branch)),
+                    let (last_commit, borrows_objects) = match (&commits, piece.prunable.as_ref()) {
+                        (Some(commits), None) => last_commit_of_piece(commits, piece),
+                        _ => (None, false),
+                    };
+                    ListedFolder {
+                        folder: Folder {
+                            ws: ws.to_owned(),
+                            repo: repo.clone(),
+                            piece: piece.piece.clone(),
+                        },
+                        branch: piece.branch.clone(),
+                        path: piece.path.clone(),
+                        gone: piece.prunable.is_some(),
+                        last_commit,
+                        borrows_objects,
+                    }
                 })
             })
             .collect(),

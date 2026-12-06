@@ -2009,6 +2009,11 @@ pub struct ListedFolder {
     /// until the open sweep lists it again.
     #[serde(skip)]
     pub last_commit: Option<crate::reposmodel::Commit>,
+    /// Its repo's clone borrows objects from another (`objects/info/alternates`) and its last
+    /// commit was not read for that (#9112, D41): the row says so. `false` wherever a commit is
+    /// read, and for a folder gone. Not kept, as `last_commit` is not.
+    #[serde(skip)]
+    pub borrows_objects: bool,
 }
 
 /// How many times each of [`Records`]' calls was made.
@@ -2269,6 +2274,10 @@ pub struct Limits {
     /// object's file, that object inflated, and a packed commit's size (#8995,
     /// [`crate::glrefresh::last_commit_of`]). Past it the row shows no last commit.
     pub last_commit_bytes: u64,
+    /// How many deltas deep a packed commit may be stored and still be read (#9112): the
+    /// bases it is rebuilt from, each of at most [`Limits::last_commit_bytes`], so one read
+    /// costs at most this many times that. git's own `pack.depth` is 50 by default.
+    pub last_commit_chain: u32,
 }
 
 impl Limits {
@@ -2333,6 +2342,7 @@ impl Default for Limits {
             deleter_said_bytes: 4096,
             deleter_said_wait: Duration::from_secs(1),
             last_commit_bytes: 1 << 20,
+            last_commit_chain: 50,
         }
     }
 }

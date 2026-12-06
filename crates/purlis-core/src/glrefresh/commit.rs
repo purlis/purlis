@@ -14,16 +14,27 @@
 //! `None`, and so no last commit, wherever git's answer is not read for certain: an `objects`
 //! or pack folder that is not a plain folder, a loose object that is declined (a symlink, a
 //! FIFO, a folder, larger than asked, not deflated, or not whole), an object that is not a
-//! commit or is larger than asked, a pack folder holding anything but plain files, a clone that
-//! borrows objects from another (`objects/info/alternates`), and a commit whose committer line
-//! does not parse.
+//! commit or is larger than asked, a pack folder holding anything but plain files, a packed
+//! commit stored deeper than asked ([`Commits::chain_at_most`]), a clone that borrows objects
+//! from another (`objects/info/alternates`), and a commit whose committer line does not parse.
 //!
-//! **What the bound bounds.** `most` bounds a loose object's file and its inflated bytes, and a
-//! packed object's own size. A packed commit stored as a delta is rebuilt from its bases, and
-//! the bases' sizes are not bounded: the read costs what git's own read of that commit costs,
-//! and it ends. `pack-objects` deltas a commit only against another commit, and never against a
-//! base more than 32 times its size, so it takes a lane making very large commits to make it
-//! dear.
+//! **Where the commit comes from.** A branch's: the commit [`super::tip_of`] finds
+//! ([`Commits::last_commit`]). A folder on no branch has none to read, so it is the commit its
+//! `HEAD` names, as git's listing says it ([`Commits::commit`]): only a whole lower-case sha, read
+//! by the same reader with the same limits.
+//!
+//! **Alternates are refused, and the row says so** (#9112, D41). A clone that borrows objects
+//! reads only its own loose objects, which are checked file by file; a commit that is not among
+//! them is not read, and [`Commits::borrows_objects`] tells the listing to say why. Reading a
+//! borrowed store would take every check the clone's own gets, for each store, through each
+//! chained alternates file, and a path the clone's `.git` names is outside what a lane can be
+//! held to; the cost is one row's commit, so the safe answer stands.
+//!
+//! **What the bound bounds.** `most` bounds a loose object's file and its inflated bytes, and
+//! every packed entry the store inflates: the commit's own, and each delta and base it is rebuilt
+//! from (the store's allocation limit, [`open`]). The depth of the chain bounds how many there
+//! are ([`Commits::chain_at_most`], [`crate::sweep::Limits::last_commit_chain`]). So a packed read
+//! costs at most that depth times `most` (#9112).
 //!
 //! **The subject is text a chat wrote** (D28.14): git's `%s`, the message's first paragraph
 //! with its lines joined, said as one plain line by [`crate::finished::held::one_line`], the
@@ -61,6 +72,7 @@ pub struct Commits {
     refs: super::Refs,
     objects: PathBuf,
     most: u64,
+    chain: u32,
     store: OnceCell<Option<gix::odb::Handle>>,
 }
 
@@ -71,13 +83,43 @@ impl Commits {
             refs: super::Refs::of(clone),
             objects: clone.join(".git").join("objects"),
             most,
+            chain: crate::sweep::Limits::default().last_commit_chain,
             store: OnceCell::new(),
         }
+    }
+
+    /// **At most `chain` deltas deep** for a packed commit (#9112): a commit stored as a longer
+    /// chain than that is not rebuilt, and has no last commit. The default is
+    /// [`crate::sweep::Limits::last_commit_chain`].
+    pub fn chain_at_most(mut self, chain: u32) -> Self {
+        self.chain = chain;
+        self
+    }
+
+    /// **The commit a detached `HEAD` names**, `sha` (#9112), read as a branch's commit is: the
+    /// same reader, the same store and the same limits. Only a whole lower-case SHA-1 is a sha;
+    /// anything else, a ref name or a short or upper-case id, is `None`.
+    pub fn commit(&self, sha: &str) -> Option<Commit> {
+        let whole = sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        whole.then(|| self.read(sha.to_owned())).flatten()
+    }
+
+    /// **Whether the clone borrows objects from another** (`objects/info/alternates`, #9112,
+    /// D41): where it does, a commit that is not among its own loose objects is not read, and
+    /// the row says why. Asked only of a clone whose commit was not read.
+    pub fn borrows_objects(&self) -> bool {
+        crate::forklock::counting::note_a_git_file_read();
+        std::fs::symlink_metadata(self.objects.join("info").join("alternates")).is_ok()
     }
 
     /// The commit `branch` is at, as [`last_commit_of`] says.
     pub fn last_commit(&self, branch: &str) -> Option<Commit> {
         let sha = self.refs.tip(branch)?;
+        self.read(sha)
+    }
+
+    /// The commit `sha` names, as [`last_commit_of`] reads it.
+    fn read(&self, sha: String) -> Option<Commit> {
         let id = gix::ObjectId::from_hex(sha.as_bytes()).ok()?;
         // As `tip_of` holds `.git` to a plain folder, so `objects`: never one a link names.
         if !plain_folder(&self.objects) {
@@ -101,10 +143,20 @@ impl Commits {
     /// **The packed commit `id`'s data**, from the clone's store, opened once, and only where
     /// it can be ([`open`]), and kept where it is a commit of at most `most` bytes.
     fn packed(&self, id: &gix::oid) -> Option<Vec<u8>> {
-        let store = self.store.get_or_init(|| open(&self.objects)).as_ref()?;
+        let store = self
+            .store
+            .get_or_init(|| open(&self.objects, self.most))
+            .as_ref()?;
         crate::forklock::counting::note_a_git_file_read();
         let header = store.try_header(id).ok()??;
         if header.kind() != gix::objs::Kind::Commit || header.size() > self.most {
+            return None;
+        }
+        // A commit stored as a delta is rebuilt from its bases: how many of them is bounded
+        // here, and how large each is by the store's allocation limit ([`open`]).
+        if let gix::odb::find::Header::Packed(packed) = &header
+            && packed.num_deltas > self.chain
+        {
             return None;
         }
         let mut data = Vec::new();
@@ -122,7 +174,7 @@ fn plain_folder(path: &Path) -> bool {
 /// plain one (none can hold the open, none is a link out of the clone), the pack folder is a
 /// folder itself, and the clone borrows no objects. It never refreshes: a pack or an alternates
 /// file that appears after these checks is not read until the next pass opens a new store.
-fn open(objects: &Path) -> Option<gix::odb::Handle> {
+fn open(objects: &Path, most: u64) -> Option<gix::odb::Handle> {
     if std::fs::symlink_metadata(objects.join("info").join("alternates")).is_ok() {
         return None;
     }
@@ -137,7 +189,13 @@ fn open(objects: &Path) -> Option<gix::odb::Handle> {
         }
     }
     crate::forklock::counting::note_a_git_file_read();
-    let mut store = gix::odb::at(objects, gix::hash::Kind::Sha1).ok()?;
+    // No packed entry, a delta or a base among them, is inflated past `most`: so a chain costs
+    // at most its depth times `most`.
+    let options = gix::odb::store::init::Options {
+        alloc_limit_bytes: Some(usize::try_from(most).ok()?),
+        ..Default::default()
+    };
+    let mut store = gix::odb::at_opts(objects, gix::hash::Kind::Sha1, None, options).ok()?;
     // What it holds is what was checked: a miss never rescans the pack folder or follows an
     // alternates file that came after the checks above, in this pass.
     store.refresh_never();
