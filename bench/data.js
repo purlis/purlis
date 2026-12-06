@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796551250087,
+  "lastUpdate": 1796580589041,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70980,6 +70980,48 @@ window.BENCHMARK_DATA = {
             "value": 101.724483,
             "unit": "ms",
             "extra": "median of 5 runs: 101.313, 101.447, 101.724, 101.955, 101.967 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4059a780d85fc60679b4b76c9b84fb0c62d5094e",
+          "message": "The guards read these lines as a shell does (supersedes #9127) (#9136)\n\n* Read the lines a guard of git is handed as a shell does\n\nThe guards of git read a line's programs, the scripts handed to a shell, and\nthe lines a shell is handed as substitutions the way that shell reads them.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94RJKCY9WKF7E5P0MEA3PEA\nPurlis-Persona: steward\n\n* Test a variable program beside an assignment that names git\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94RJKCY9WKF7E5P0MEA3PEA\nPurlis-Persona: steward\n\n* Read a pattern as a shell only where it may name one, and read the lines a shell runs for a built program\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94RJKCY9WKF7E5P0MEA3PEA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T17:20:51Z",
+          "tree_id": "1a5d34f822e6726d9d6484e490f1ee6b43f987b5",
+          "url": "https://github.com/purlis/purlis/commit/4059a780d85fc60679b4b76c9b84fb0c62d5094e"
+        },
+        "date": 1796580579161,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5735060000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.565, 0.574, 0.575, 0.586 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.253445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.186, 16.225, 16.253, 16.255, 16.521 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.968616,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.243, 100.892, 101.969, 102.198, 103.694 ms"
           }
         ]
       }
