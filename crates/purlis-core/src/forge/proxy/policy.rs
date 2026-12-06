@@ -82,16 +82,19 @@ pub enum Refusal {
     /// press ([`super::held::is_a_held_route`]).
     RefWrite,
     /// **A branch or a tag deleted through the API** (#9043): `DELETE git/refs/…` (GitHub),
-    /// `DELETE repository/branches/…` (GitLab) or GraphQL's `deleteRef`. A push can't stand in for
+    /// `DELETE repository/branches/…` or `DELETE repository/merged_branches` (GitLab), or GraphQL's
+    /// `deleteRef` or GitLab's `branchDelete`. A push can't stand in for
     /// it, so the chat is told what to do instead.
     RefDelete,
     /// **A tag written through the API** (#9043): `POST git/refs` of `refs/tags/…` that the hold
-    /// did not take, a `PATCH` of a tag, or GraphQL's `createRef` of a tag. A tag is the person's
+    /// did not take, or GraphQL's `createRef` or `updateRefs` of a tag (a REST tag `PATCH` or
+    /// `DELETE` is [`Self::ReleaseOrTag`] by name). A tag is the person's
     /// to make. Held for the person's press like [`Self::RefWrite`]'s REST tag
     /// ([`super::held::is_a_held_route`]); GraphQL's is refused.
     RefTag,
-    /// **A commit made on a branch through the API** (#9043): GitHub's GraphQL
-    /// `createCommitOnBranch` or GitLab's GraphQL `commitCreate`. It moves a branch without a
+    /// **A commit made on a branch through the API** (#9043, #9142): GitHub's GraphQL
+    /// `createCommitOnBranch`, `PUT` or `DELETE contents/{path}` and `POST git/commits`, GitLab's
+    /// GraphQL `commitCreate`, `POST repository/commits` and writes to `repository/files`. It moves a branch without a
     /// push, so it is refused, and the chat is told to commit in its branch folder and push.
     CommitWrite,
     /// An update to a branch that is not protected and that this chat has no record of owning:
