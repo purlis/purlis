@@ -122,6 +122,7 @@ impl Fake {
                 repo: None,
                 number,
                 act: Default::default(),
+                pin: None,
             },
             cwd: self.clone.display().to_string(),
         }
@@ -362,6 +363,7 @@ fn a_project_closed_before_the_merge_is_asked_about_answers_no() {
             repo: None,
             number: 12,
             act: Default::default(),
+            pin: None,
         },
         cwd: "/".to_owned(),
     };
@@ -1081,4 +1083,101 @@ fn the_watch_keeps_an_ask_whose_request_is_neither_queued_nor_merged() {
             .iter()
             .any(|(_, stop)| matches!(stop, Stop::AskAnswered(_)))
     );
+}
+
+/// Chat 4's ask for request 12, pinned to [`HEAD`], waiting, and a push since that moved the
+/// request to [`MOVED`].
+fn pinned_and_pushed_past() -> Fake {
+    let project = Fake::new();
+    let mut ask = project.ask(12);
+    ask.request.pin = Some(HeadSha::try_from(HEAD).expect("a head"));
+    assert!(matches!(answer(&project, &ask), Answer::MergeHeld { .. }));
+    assert_eq!(project.holds.every().len(), 1);
+    *project.read.lock().unwrap() = Ok(at(MOVED));
+    project
+}
+
+/// How often chat 4's Chat log says its ask went because a push moved its pinned head.
+fn retired_by_a_push(project: &Fake) -> usize {
+    project
+        .recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(chat, stop)| {
+            *chat == 4
+                && *stop
+                    == Stop::AskAnswered(
+                        purlis_core::eventlog::stops::AskAnswered::retired_by_a_push(),
+                    )
+        })
+        .count()
+}
+
+/// What every path that retires a pinned ask leaves (#9070): no ask, and its Chat log saying
+/// once that a push retired it, which the watch's next reading does not say again.
+fn retired_once(project: &Fake, said: Result<(), String>) {
+    assert_eq!(said, Err(super::RETIRED.to_owned()));
+    assert!(project.holds.every().is_empty(), "the ask went");
+    assert_eq!(retired_by_a_push(project), 1, "its Chat log says so once");
+    super::watched_once(project);
+    assert_eq!(
+        retired_by_a_push(project),
+        1,
+        "and the watch does not say it again"
+    );
+}
+
+/// #9070: a press on a pinned ask whose head a push moved merges nothing, puts the ask away,
+/// and its Chat log answers the ask raised, as a push's. Kills: a retirement recorded only on
+/// the watch's path, which leaves the press's `ask_raised` with no `ask_answered`.
+#[test]
+fn a_press_on_a_pinned_ask_a_push_moved_retires_it_and_its_chat_log_says_so() {
+    purlis_core::unsteered!();
+    let project = pinned_and_pushed_past();
+    let backend_of = |on: &OnForge| on.forge.backend_over(recorded(Vec::new()));
+    let said = super::pressed_in(
+        &project,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &facts().digest(purlis_core::mergehold::LandAs::Merge),
+        &backend_of,
+    );
+    retired_once(&project, said);
+}
+
+/// #9070: the window's re-read of a pinned ask whose head a push moved says it was retired, and
+/// its Chat log says so once.
+#[test]
+fn a_reread_of_a_pinned_ask_a_push_moved_retires_it_and_its_chat_log_says_so() {
+    purlis_core::unsteered!();
+    let project = pinned_and_pushed_past();
+    let said = super::reread_shown(&project, 4, "o/r", 12, HEAD).map(|_| ());
+    retired_once(&project, said);
+}
+
+/// #9070: View changes on a pinned ask whose head a push moved says it was retired, never that
+/// it is asked again where the request is now, and its Chat log says so once.
+#[test]
+fn view_changes_on_a_pinned_ask_a_push_moved_says_it_was_retired_and_its_chat_log_says_so() {
+    purlis_core::unsteered!();
+    let project = pinned_and_pushed_past();
+    let said = super::viewed(&project, 4, "o/r", 12, HEAD).map(|_| ());
+    retired_once(&project, said);
+}
+
+/// #9070: the watch's reading of a pinned ask whose head a push moved records the retirement
+/// once, and a reading after it records nothing more.
+#[test]
+fn the_watch_retires_a_pinned_ask_a_push_moved_and_says_so_once() {
+    purlis_core::unsteered!();
+    let project = pinned_and_pushed_past();
+    assert!(super::watched_once(&project));
+    assert!(project.holds.every().is_empty(), "the ask went");
+    assert_eq!(retired_by_a_push(&project), 1);
+    super::watched_once(&project);
+    assert_eq!(retired_by_a_push(&project), 1);
 }

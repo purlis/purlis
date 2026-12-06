@@ -1214,6 +1214,20 @@ fn repo_labels_are_githubs_defaults_and_a_new_one_is_made_once() {
 }
 
 #[test]
+fn making_one_of_githubs_default_labels_again_is_already_exists_whatever_its_case() {
+    let fx = Fx::new();
+    for name in ["bug", "Bug"] {
+        let again = validation(&fx.call("POST", "labels", &json!({"name": name})));
+        assert_eq!(
+            again,
+            json!({"resource": "Label", "code": "already_exists", "field": "name"}),
+            "{name}"
+        );
+    }
+    fx.no_unknown();
+}
+
+#[test]
 fn milestones_are_made_listed_read_and_set_on_an_issue() {
     let fx = Fx::new();
     let made = fx.call(

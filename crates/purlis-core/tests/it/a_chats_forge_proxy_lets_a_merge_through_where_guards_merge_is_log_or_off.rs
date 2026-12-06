@@ -23,7 +23,7 @@ use purlis_core::heldact::Requested;
 use purlis_core::sandbox::policy::Locks;
 
 use crate::support::forge_proxy::{
-    Auth, CountingObjects, GITLAB_SELF, Objects, Scene, graphql, is_refused,
+    Auth, CountingObjects, GITLAB_SELF, Objects, Scene, graphql, is_refused, kept_pulls,
 };
 
 struct Asks;
@@ -46,10 +46,16 @@ fn scene(mode: impl Fn() -> Mode + Send + Sync + 'static) -> (Scene, Lines) {
             .unwrap()
             .push((chat.to_owned(), said.to_owned()));
     });
-    let mut objects = Objects::default();
-    objects.0.insert("PR_kwDO_1".into(), "acme/app".into());
-    objects.0.insert("PR_other".into(), "acme/other".into());
-    objects.0.insert("I_kwDO_2".into(), "acme/app".into());
+    // Each pull request merged is one whose head the forge keeps once merged (#7848).
+    let mut objects = kept_pulls();
+    objects
+        .objects
+        .0
+        .insert("PR_other".into(), "acme/other".into());
+    objects
+        .objects
+        .0
+        .insert("I_kwDO_2".into(), "acme/app".into());
     let s = Scene::tuned(objects, |proxy| {
         proxy
             .with_held(Box::new(Asks))
@@ -625,9 +631,7 @@ fn an_administrators_pin_still_wins_over_a_merge_let_through() {
         Path::new("/etc/purlis/policy.json"),
     );
     let pin = PolicyPin::reading(move || pinned.clone());
-    let mut objects = Objects::default();
-    objects.0.insert("PR_kwDO_1".into(), "acme/app".into());
-    let s = Scene::tuned(objects, |proxy| {
+    let s = Scene::tuned(kept_pulls(), |proxy| {
         proxy
             .with_pin(Arc::new(pin))
             .with_merge_stance(Arc::new(PolicyMergeStance::reading(
@@ -805,10 +809,8 @@ fn a_merge_on_a_ported_host_is_the_recorded_repos_alone() {
 fn a_caller_that_has_not_proved_itself_costs_no_lookup_and_learns_nothing_of_an_id() {
     purlis_core::unsteered!();
     let asked = Arc::new(AtomicUsize::new(0));
-    let mut known = Objects::default();
-    known.0.insert("PR_kwDO_1".into(), "acme/app".into());
     let counting = CountingObjects {
-        known,
+        known: kept_pulls(),
         asked: asked.clone(),
     };
     let s = Scene::tuned(counting, |proxy| {

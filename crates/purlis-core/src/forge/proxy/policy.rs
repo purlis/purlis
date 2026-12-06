@@ -98,6 +98,14 @@ pub enum Refusal {
     /// head, so anything else would land the chat's code in a branch it does not own (#7494,
     /// #7526).
     ProtectedPullHead,
+    /// A pull request or merge request opened from a branch this chat does not own (#7848): one
+    /// the record names no owner for, or another chat, and that the chat does not hold in a branch
+    /// folder of its own at the forge's tip. Or one that asks the forge to delete its source
+    /// branch once merged (GitLab's `remove_source_branch`) on a branch the chat did not push
+    /// itself. A merge that deleted such a branch would drop its owner's record, so the chat
+    /// could take the name over (ADR 0125, amended 2026-11-27, §5: ownership moves only by
+    /// hand-over or the person's press).
+    UnownedPullHead,
     /// A GraphQL mutation that is not on the list.
     GraphqlUnknownMutation,
     /// A GraphQL document that reaches a repo, or an object, that is not the chat's.
@@ -200,6 +208,9 @@ impl Refusal {
             ),
             Self::ProtectedPullHead => Some(
                 "open the pull request from your feature branch into the default branch, never the other way round, and run update-branch or a rebase only on a pull request whose head is one of this chat's own branches in this repo, at the tip this chat pushed (push it first; an update-branch or rebase moves the head, so push again from the new tip). A branch the person pushed for this chat, from a branch folder this chat cut and holds at that very commit, takes only the merge form: `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch`, never a rebase",
+            ),
+            Self::UnownedPullHead => Some(
+                "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. Ask the person to open a pull request from another chat's branch. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
             ),
             Self::RefWrite => Some(REF_WRITE_ADVICE),
             Self::WorkflowDispatch(why) => Some(why.advice()),
@@ -432,6 +443,11 @@ pub struct PullHead {
     /// The head's tip as the forge says it now (`headRefOid`, GitLab's `diff_head_sha`): what the
     /// ownership record must equal for the update to be let through (#7526).
     pub oid: String,
+    /// Whether the forge deletes the head once the pull request is merged, as it says now:
+    /// GitHub's repository setting `deleteBranchOnMerge`, GitLab's merge request's own
+    /// `forceRemoveSourceBranch` or `shouldRemoveSourceBranch` (#7848). `None` where the forge
+    /// did not say, which a merge reads as a delete.
+    pub deletes_on_merge: Option<bool>,
 }
 
 /// How a pull request is named when its head is asked for.
@@ -450,11 +466,39 @@ pub enum PullRef<'a> {
 pub(super) enum HeadWrite {
     Merge,
     Rebase,
+    /// A pull request opened from the head (#7848): the record names this chat its owner, by its
+    /// own push or the person's Allow, at any tip, or the chat holds it in a branch folder of
+    /// its own at the forge's tip (#8356).
+    Open,
+    /// A pull request opened, or a merge request edited, so that its merge deletes the head
+    /// (#7848): the record names this chat its owner by its own push, never by the person's
+    /// Allow, whose fast-forward-only marker a delete would drop.
+    OpenToDelete,
+    /// A merge that may delete the head (#7848): as [`Self::Rebase`], the record holds this
+    /// chat's own tip, by its own push, equal to the forge's head now.
+    MergeDeleting,
 }
 
 /// Whether the chat may write to a pull request's head in the form given: the question
 /// update-branch and a rebase are asked ([`ChatPolicy::owns_head`]).
 pub(super) type OwnsHead<'a> = &'a dyn Fn(&AllowedRepo, &PullHead, HeadWrite) -> bool;
+
+/// **What a carried merge merges**, read for whether it may delete a head (#7848).
+pub(super) enum MergedHead<'a> {
+    /// It merges and enqueues nothing: auto-merge or the queue undone, a cancel.
+    Nothing,
+    /// It merges, and which pull request, or its head, could not be read: read as a delete.
+    Unread,
+    /// It merges the pull request whose head the forge says is `head`, in `repo`, and
+    /// `asks_delete` where the merge itself asks the forge to delete the head. `pin` is the head
+    /// the merge names, where it names one.
+    Head {
+        repo: &'a AllowedRepo,
+        head: PullHead,
+        asks_delete: bool,
+        pin: Option<String>,
+    },
+}
 
 /// Whether a chat may dispatch the workflow file named in a repo, asked at the dispatch (#8381).
 pub(super) type Dispatches<'a> = &'a dyn Fn(&AllowedRepo, &str) -> bool;
@@ -939,7 +983,125 @@ impl ChatPolicy {
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> Decision {
-        refuse_unpinned(self.decide_as(head, body, objects, true))
+        let decided = refuse_unpinned(self.decide_as(head, body, objects, true));
+        match &decided {
+            Decision::Allow(allowed)
+                if !self.deletes_no_head_of_another(head, body, allowed, objects) =>
+            {
+                Decision::Refuse(Refusal::Merge)
+            }
+            _ => decided,
+        }
+    }
+
+    /// **Whether a merge the merge routes would carry deletes no head this chat does not own**
+    /// (#7848). A forge deletes a pull request's head once merged where it is told to (GitHub's
+    /// repository setting, GitLab's merge request flags or the merge's own
+    /// `should_remove_source_branch`), and a deleted branch ends its owner's record, so the
+    /// merging chat could take the name over. So the head is read from the forge, and the merge
+    /// is carried only where the chat owns it by its own push at the forge's tip
+    /// ([`HeadWrite::MergeDeleting`]) and the merge is pinned to that very tip, or the forge says
+    /// it keeps the head and the merge does not ask it to delete it. The pin must be the tip just
+    /// read: a pin to another commit would let the forge merge, and delete, a head pushed after
+    /// the read, which the record never saw. **Fail closed**: a merge whose pull request or head cannot be read
+    /// deletes, and a merge that is refused here falls back to the hold, which asks the person.
+    fn deletes_no_head_of_another(
+        &self,
+        head: &RequestHead,
+        body: &[u8],
+        allowed: &Allowed,
+        objects: &dyn ObjectRepo,
+    ) -> bool {
+        let merged = match &allowed.class {
+            Class::GraphqlMutation(_) => {
+                let (Ok(host), Some(canonical)) = (request::host(head), &allowed.canonical_body)
+                else {
+                    return false;
+                };
+                let repos: Vec<&AllowedRepo> = self
+                    .repos
+                    .iter()
+                    .filter(|r| r.kind == allowed.kind && r.serves(&host, head.port))
+                    .collect();
+                graphql::merged_head(allowed.kind, &repos, canonical, objects)
+            }
+            Class::MergeWrite => self.rest_merged_head(head, body, objects),
+            _ => return true,
+        };
+        match merged {
+            MergedHead::Nothing => true,
+            MergedHead::Unread => false,
+            MergedHead::Head {
+                repo,
+                head,
+                asks_delete,
+                pin,
+            } => {
+                let pinned_to_the_read_head =
+                    pin.is_some_and(|pin| pin.eq_ignore_ascii_case(&head.oid));
+                (pinned_to_the_read_head && self.owns_head(repo, &head, HeadWrite::MergeDeleting))
+                    || (!asks_delete && head.deletes_on_merge == Some(false))
+            }
+        }
+    }
+
+    /// The pull request a REST merge merges now, as [`Self::deletes_no_head_of_another`] reads it.
+    fn rest_merged_head(
+        &self,
+        head: &RequestHead,
+        body: &[u8],
+        objects: &dyn ObjectRepo,
+    ) -> MergedHead<'_> {
+        let (Some(method), Ok(host), Ok(target)) = (
+            request::method(head),
+            request::host(head),
+            request::parse_target(&head.target),
+        ) else {
+            return MergedHead::Unread;
+        };
+        let candidates: Vec<&AllowedRepo> = self
+            .repos
+            .iter()
+            .filter(|r| r.serves(&host, head.port))
+            .collect();
+        let Some(first) = candidates.first() else {
+            return MergedHead::Unread;
+        };
+        let kind = first.kind;
+        let on_api_host = host == first.api_host() && host != first.host;
+        let Ok(Some((named, rel))) = rest_path(kind, on_api_host, &host, &target.segments) else {
+            return MergedHead::Unread;
+        };
+        let Some(repo) = candidates
+            .into_iter()
+            .filter(|r| r.kind == kind)
+            .find(|r| repo_matches(r, &named))
+        else {
+            return MergedHead::Unread;
+        };
+        if !rest::merges_now(kind, method, &rel) {
+            return MergedHead::Nothing;
+        }
+        let Some(number) = rel.get(1).and_then(|n| n.parse::<u64>().ok()) else {
+            return MergedHead::Unread;
+        };
+        let path = repo.path.to_ascii_lowercase();
+        match objects.pull_head(
+            kind,
+            &repo.host,
+            PullRef::Number {
+                repo: &path,
+                number,
+            },
+        ) {
+            Some(pull) => MergedHead::Head {
+                repo,
+                head: pull,
+                asks_delete: rest::asks_to_delete_head(body, head.content_type.as_deref()),
+                pin: rest::merge_pin(kind, body, head.content_type.as_deref()),
+            },
+            None => MergedHead::Unread,
+        }
     }
 
     /// **The merge a GraphQL merge mutation asks for, to be held for the person** (#7543): what
@@ -955,6 +1117,11 @@ impl ChatPolicy {
     /// The merge and merge-queue mutations are each held as the act they name, which the
     /// person's press performs and no other. Auto-merge, and a GitLab accept that sets a merge
     /// strategy, are refused with a reason; undoing one is never held.
+    ///
+    /// **Each is held only pinned to its head** (#9070), as a held REST merge must name its
+    /// `sha`: one with no `expectedHeadOid` (GitLab: `sha`) that is a whole commit id
+    /// ([`graphql::merge_pin`]) is refused with how to pin it ([`graphql::unpinned_said`]). The
+    /// pin goes to the ask, which is raised only while the request is at that head.
     pub(super) fn held_graphql_merge(
         &self,
         head: &RequestHead,
@@ -962,7 +1129,7 @@ impl ChatPolicy {
         objects: &dyn ObjectRepo,
     ) -> Option<Result<crate::heldact::Requested, &'static str>> {
         // The merge routes as they open, before the pin [`Self::decide_merging`] asks of a merge
-        // it carries: the person's press merges the head it showed them, pinned or not.
+        // it carries: an unpinned one is refused below with how to pin it.
         let Decision::Allow(allowed) = self.decide_as(head, body, objects, true) else {
             return None;
         };
@@ -979,10 +1146,15 @@ impl ChatPolicy {
         if let Some(said) = graphql::unheld_merge_said(kind, name) {
             return Some(Err(said));
         }
-        graphql::merge_act(kind, name)?;
+        let act = graphql::merge_act(kind, name)?;
         if let Some(said) = graphql::strategy_said(kind, body) {
             return Some(Err(said));
         }
+        let Some(pin) = graphql::merge_pin(kind, body)
+            .and_then(|pin| crate::mergehold::HeadSha::try_from(pin).ok())
+        else {
+            return Some(Err(graphql::unpinned_said(kind, act)));
+        };
         let Ok(target) = graphql::merge_target(kind, &repos, body, objects) else {
             return Some(Err(
                 "the forge did not answer when purlis asked which pull request the document merges; send the same request again in a moment",
@@ -991,7 +1163,7 @@ impl ChatPolicy {
         let named = target
             .and_then(|(path, number, act)| {
                 let repo = crate::mergehold::Repo::try_from(path).ok()?;
-                Some(crate::heldact::Requested::land_of(repo, number, act))
+                Some(crate::heldact::Requested::land_of(repo, number, act, pin))
             })
             .ok_or("purlis could not read which pull request of this repo the document merges (it reads one mutation with one field); ask the person to merge it");
         Some(named)
@@ -1579,7 +1751,10 @@ impl ChatPolicy {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
             return false;
         }
-        if head.oid.is_empty() {
+        // Opening a pull request reads only who owns the branch (#7848); every other write is to
+        // the forge's tip, which must be known.
+        let opening = matches!(write, HeadWrite::Open | HeadWrite::OpenToDelete);
+        if head.oid.is_empty() && !opening {
             return false;
         }
         let recorded = {
@@ -1590,7 +1765,15 @@ impl ChatPolicy {
             self.tip_in(&own, repo, &head.branch)
         };
         match recorded {
-            Some(tip) => !tip.fast_forward_only && tip.tip.eq_ignore_ascii_case(&head.oid),
+            Some(tip) => match write {
+                // The record names this chat the owner, by its own push or the person's Allow.
+                HeadWrite::Open => true,
+                // A delete would drop an Allow's fast-forward-only marker: its own push only.
+                HeadWrite::OpenToDelete => !tip.fast_forward_only,
+                HeadWrite::Merge | HeadWrite::Rebase | HeadWrite::MergeDeleting => {
+                    !tip.fast_forward_only && tip.tip.eq_ignore_ascii_case(&head.oid)
+                }
+            },
             // No tip of the chat's on it: a branch the person pushed for the chat, held in a
             // branch folder of the chat's own at the forge's very tip (#8356). Never a head the
             // chat holds by the person's Allow, which the arm above keeps. The operator's ruling
@@ -1599,7 +1782,10 @@ impl ChatPolicy {
             // protected, default or forked head. The claim is in the workspace's piece log, which
             // an unsandboxed chat could write; that residue was ruled acceptable with them. Only
             // the merge form: a rebase would rewrite the commits the person pushed.
-            None if write != HeadWrite::Merge => false,
+            // The same rule opens a pull request from such a head (#7848), at the forge's tip.
+            None if !matches!(write, HeadWrite::Merge | HeadWrite::Open) || head.oid.is_empty() => {
+                false
+            }
             None => match (&self.held, repo.project_id) {
                 (Some(held), Some(repo_id)) => held(&repo.host, repo_id, &head.branch, &head.oid),
                 _ => false,

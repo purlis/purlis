@@ -18,7 +18,8 @@ use purlis_core::forge::proxy::listener::{
 };
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, ForgeRepoId, Kind, NoObjects, ObjectRepo, Sentinel, TokenKind,
+    ForgeProxy, ForgeRepoId, Kind, NoObjects, Node, ObjectRepo, PullHead, PullRef, Sentinel,
+    TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
 
@@ -108,6 +109,28 @@ impl Upstream for Fake {
     }
 }
 
+/// The forge's answer for pull request 1 of `acme/app` and merge request 1 of `group/proj`: from
+/// `topic`, a branch the forge keeps once merged (#7848). Nothing else is placed.
+pub struct KeptHeads;
+
+impl ObjectRepo for KeptHeads {
+    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<Node> {
+        None
+    }
+
+    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+        let PullRef::Number { repo, number: 1 } = pull else {
+            return None;
+        };
+        matches!(repo, "acme/app" | "group/proj").then(|| PullHead {
+            repo: repo.to_owned(),
+            branch: "topic".to_owned(),
+            oid: "1".repeat(40),
+            deletes_on_merge: Some(false),
+        })
+    }
+}
+
 pub struct NoDial;
 
 impl Dial for NoDial {
@@ -165,10 +188,13 @@ impl World {
     }
 
     /// [`Self::new`]'s repos, the proxy asking `stance` how `guards.merge` runs on each merge.
+    /// Pull request 1 of each repo is from a branch the forge keeps once merged ([`KeptHeads`]),
+    /// so a merge the route carries deletes nothing (#7848).
     pub fn with_merge_stance(
         stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
     ) -> Self {
-        Self::build(
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), Box::new(KeptHeads)),
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             Some(stance),
@@ -220,6 +246,28 @@ impl World {
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             None,
+            Some(config),
+            Some(project),
+            None,
+        )
+    }
+
+    /// [`Self::recording_with_dispatches`] under `guards.merge` = `log`, the proxy asking `objects`
+    /// for a pull request's head and whether the forge deletes it once merged (#7848).
+    pub fn merging_with_dispatches(
+        config: std::path::PathBuf,
+        project: std::path::PathBuf,
+        objects: Box<dyn ObjectRepo>,
+    ) -> Self {
+        let stance = purlis_core::forge::mergestance::PolicyMergeStance::reading(
+            || purlis_core::enforcement::Mode::Log,
+            |_, _| {},
+        );
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), objects),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            Some(Arc::new(stance)),
             Some(config),
             Some(project),
             None,

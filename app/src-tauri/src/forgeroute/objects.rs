@@ -34,7 +34,10 @@
 //! and a GitLab rebase, which write to the head (#7494, #7526): `headRefName`, `headRefOid` and
 //! `headRepository { nameWithOwner }` by node id or by repo and number; GitLab's `sourceBranch`,
 //! `diffHeadSha` and `sourceProject { fullPath }` by project path and iid. The core compares the
-//! tip with the record the push rule uses. Not cached, and fail closed: a pull request the forge does not know, a
+//! tip with the record the push rule uses. The same answer says whether the forge deletes the head
+//! once merged (#7848): GitHub's `repository { deleteBranchOnMerge }`, GitLab's
+//! `forceRemoveSourceBranch` and `shouldRemoveSourceBranch`; one it does not give is `None`, which
+//! a carried merge reads as a delete. Not cached, and fail closed: a pull request the forge does not know, a
 //! head repo that is gone (a deleted fork), an answer of another shape and a forge that could not
 //! be reached all answer `None`, and the core refuses the update.
 //!
@@ -78,10 +81,12 @@ const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
 const NUMBER_QUERY: &str = "query($id: ID!) { node(id: $id) { ... on PullRequest { number } } }";
 
 const HEAD_BY_NODE: &str = "query($id: ID!) { node(id: $id) { \
-    ... on PullRequest { headRefName headRefOid headRepository { nameWithOwner } } } }";
+    ... on PullRequest { headRefName headRefOid headRepository { nameWithOwner } \
+    repository { deleteBranchOnMerge } } } }";
 
 const HEAD_OF_MERGE_REQUEST: &str = "query($path: ID!, $iid: String!) { project(fullPath: $path) { \
-    mergeRequest(iid: $iid) { sourceBranch diffHeadSha sourceProject { fullPath } } } }";
+    mergeRequest(iid: $iid) { sourceBranch diffHeadSha sourceProject { fullPath } \
+    forceRemoveSourceBranch shouldRemoveSourceBranch } } }";
 
 const BRANCH_TIP: &str = "query($owner: String!, $name: String!, $ref: String!) { \
     repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) { target { oid } } } }";
@@ -91,7 +96,8 @@ const BRANCH_TIP: &str = "query($owner: String!, $name: String!, $ref: String!) 
 fn head_by_number(number: u64) -> String {
     format!(
         "query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ \
-         pullRequest(number: {number}) {{ headRefName headRefOid headRepository {{ nameWithOwner }} }} }} }}"
+         pullRequest(number: {number}) {{ headRefName headRefOid headRepository {{ nameWithOwner }} \
+         repository {{ deleteBranchOnMerge }} }} }} }}"
     )
 }
 
@@ -317,7 +323,24 @@ fn head_in(pull: &serde_json::Value) -> Result<Option<PullHead>, String> {
         repo,
         branch: branch.to_owned(),
         oid: oid.to_owned(),
+        deletes_on_merge: pull["repository"]["deleteBranchOnMerge"].as_bool(),
     }))
+}
+
+/// Whether a GitLab merge request deletes its source branch once merged, as its answer says
+/// (#7848): either flag `true` deletes; both read, and neither `true`, keeps it. A flag the answer
+/// does not hold at all (a GitLab that has no such field) says nothing, and `null` is GitLab's
+/// unset, which keeps it.
+fn merge_request_deletes(mr: &serde_json::Value) -> Option<bool> {
+    let flag = |key: &str| mr.get(key).map(|v| v.as_bool().unwrap_or(false));
+    match (
+        flag("forceRemoveSourceBranch"),
+        flag("shouldRemoveSourceBranch"),
+    ) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
+    }
 }
 
 /// A GitLab merge request's source: its branch, tip and the lower-case project path it is in.
@@ -336,6 +359,7 @@ fn merge_request_head_in(mr: &serde_json::Value) -> Result<Option<PullHead>, Str
         repo,
         branch: branch.to_owned(),
         oid: oid.to_owned(),
+        deletes_on_merge: merge_request_deletes(mr),
     }))
 }
 
