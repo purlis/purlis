@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796519098999,
+  "lastUpdate": 1796520587415,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -12664,6 +12664,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 140, 137, 124, 127, 127, 119, 127, 122, 125, 133 ms; worst 140 ms; commit b4467e1aa1fb462b3d662576ad604871fbca664a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "215c15c8ab6933d03734857cad170071e81076c3",
+          "message": "Forge route: a held GraphQL merge or enqueue pins its head, and a push retires a pinned Ask (#9070) (#9124)\n\n* Forge route: a held GraphQL merge or enqueue pins its head (#9070)\n\nThe person's ruling on #9070: a held mergePullRequest, enqueuePullRequest\nor GitLab mergeRequestAccept must name expectedHeadOid (GitLab: sha), a\nwhole commit id, as a held REST merge names its sha. One without it is\nrefused, nobody is asked, and the chat is told how to pin it (in every\nguards.merge mode, so #9023's log-mode enqueue now hears it too).\n\nThe pin goes to the Ask (mergehold::Request::pin): the app raises it only\nwhile the forge says the request is at that head, so the person's press\nlands the commit the chat named, never a push that came after it. A\nhook's merge command names no pin and is unchanged.\n\nADR 0128 amended 2026-12-05; docs/policy.md and a changelog fragment say so.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93FVT5C65KW0XW7F19M5BFN\nPurlis-Persona: steward\n\n* Held GraphQL merge: the Ask keeps its pin, a push retires it, and the advice is per act (#9070)\n\nA pinned Ask whose head moves is now retired, not raised again at the new\nhead (Refreshed::Retired, Watched::Retired); the Chat log says head_moved,\nanswered by the forge, and the chat is told up front that a push puts the\nAsk away. The unpinned refusal tells a merge to use gh pr merge\n--match-head-commit and an enqueue to send enqueuePullRequest through gh api\ngraphql, since gh pr merge sends auto-merge on a merge-queue repo. #9079's\ntests now send a pin; rows for a null pin, a pin named twice and two inputs.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93V1VPH95JD7Q4XGXHG88ET\nPurlis-Persona: steward\n\n* Held GraphQL merge: main's merge-queue test asks for the enqueue pinned to its head (#9070)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93V1VPH95JD7Q4XGXHG88ET\nPurlis-Persona: steward\n\n* Held merge: a pinned ask a push retired is answered head_moved on every path, and View changes says it was retired (#9070)\n\nreread() now records AskAnswered::retired_by_a_push() whenever the core\nretires the ask, so a press, a re-read and View changes each close the\nask_raised in the Chat log, as the watch already did. The core removes the\nask under its lock, so only one path ever sees it retired: exactly one\nask_answered head_moved. View changes on a pinned ask returns RETIRED, not\nVIEW_MOVED. Doc comments on MergeReread.head and reread_held_merge no\nlonger say a moved head always re-raises the ask (bindings regenerated).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M945PCA23NC2CRP9Y9MS9ZJ4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T00:27:37Z",
+          "tree_id": "56950e833b28bd4324dbb774792b0d20b588cffc",
+          "url": "https://github.com/purlis/purlis/commit/215c15c8ab6933d03734857cad170071e81076c3"
+        },
+        "date": 1796520579719,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 38, 41, 46, 41, 39, 41, 41, 43 ms; worst 46 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 44, 44, 43, 42, 43, 43, 43, 43 ms; worst 53 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 50, 50, 51, 50, 59, 50, 51, 51, 48 ms; worst 59 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 49, 49, 46, 52, 64, 49, 44, 51, 50 ms; worst 64 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 45, 43, 49, 37, 39, 50, 40, 49 ms; worst 50 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 308.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 308, 309, 304, 318, 306, 308, 311, 315, 305, 340 ms; worst 340 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 50, 45, 44, 46, 42, 49, 43, 49, 45 ms; worst 50 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 132,
+            "unit": "ms",
+            "extra": "median of 10 switches: 145, 137, 149, 128, 119, 121, 130, 137, 134, 129 ms; worst 149 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 41, 40, 37, 38, 42, 39, 37, 45 ms; worst 46 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 39, 38, 39, 40, 39, 38, 40, 39 ms; worst 40 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 38, 38, 43, 37, 43, 41, 43, 45, 41 ms; worst 45 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 48, 39, 41, 43, 42, 40, 45, 43, 39 ms; worst 48 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 44, 50, 45, 42, 53, 42, 42, 41, 53 ms; worst 53 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 273, 261, 264, 257, 262, 257, 269, 264, 255, 281 ms; worst 281 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 52, 45, 44, 52, 52, 40, 49, 52, 47 ms; worst 52 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 131, 122, 125, 122, 106, 131, 124, 122, 128 ms; worst 132 ms; commit 215c15c8ab6933d03734857cad170071e81076c3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
