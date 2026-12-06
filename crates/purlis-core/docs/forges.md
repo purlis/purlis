@@ -728,7 +728,18 @@ And `api` holds these branches and requests, made in this order:
 4. **`charter/red`**, GitHub only: one commit off `main` whose workflow, run on push, fails with
    exactly one `::error file=src/lib.rs,line=1::` annotation, for the `annotations` case.
 
-After that, nothing is pushed to the fixture. The nightly writes only three things there: it
+After that, nothing is pushed to the fixture by hand. Besides what follows, each mutating live
+case makes its own **per-run** scene (A7b, #8839) and clears it when it ends: the branches
+`live/<run>/<case>/base` (at `main`) and `live/<run>/<case>/head` (one commit more, a file of
+its own), and the request from the head into the base, which the case merges, comments on or
+leaves open. `enqueue_at` does it on `queue`, with the request into `main` through the merge
+queue, so `queue`'s `main` grows by one merge a night; the request is left to the queue. The
+cases that merge land in `live/**` only, never in `api`'s `main`. A `finally` closes the request
+and deletes the branches, then sweeps what an earlier night left: refs that start exactly
+`refs/heads/live/` and open requests from such a branch of the fixture repo itself, each older
+than a day. A stranger's fork request or issue is never touched. `keep_images` writes its proof
+branch (`purlis/browser-proof/pr-<n>`) outside `live/**`, so its live case expects `only-live` to
+refuse it. The nightly otherwise writes only three things there: it
 sets the open request's body to the text above, opens or updates the `charter/open` request, and
 opens an issue labelled `alpha` titled `Port the picker`. Before and after that case it closes
 every open issue with that label and title, by the forge's own listing, so an issue a failed run
