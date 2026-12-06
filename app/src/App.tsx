@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { forgetDismissed } from "./SetAsideLines";
 import { OPEN_POOL_SETUP_ASK } from "./poolSetupAsked";
 import { saidOfLate, useLateAnswers } from "./answerWatch";
 import {
@@ -729,6 +730,8 @@ function App() {
         return undefined;
       }
       const plane = answer.data.plane;
+      // The project is opened (again): a set-aside line dismissed before comes back (R-641).
+      forgetDismissed(plane);
       if (!planesNow.current.includes(plane)) {
         const holder = await commands.showWindowHolding(plane).catch(() => null);
         if (holder !== null && holder !== own) return undefined;
