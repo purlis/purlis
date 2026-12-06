@@ -18,7 +18,8 @@ use purlis_core::forge::proxy::listener::{
 };
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, ForgeRepoId, Kind, NoObjects, ObjectRepo, PullHead, PullRef, Sentinel, TokenKind,
+    ForgeProxy, ForgeRepoId, Kind, NoObjects, Node, ObjectRepo, PullHead, PullRef, Sentinel,
+    TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
 
@@ -113,7 +114,7 @@ impl Upstream for Fake {
 pub struct KeptHeads;
 
 impl ObjectRepo for KeptHeads {
-    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<String> {
+    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<Node> {
         None
     }
 

@@ -9,8 +9,9 @@
 //! - **a subscription** is refused;
 //! - **a mutation** must be on [`mutation_allowed`], and **every id in its input must be tied to
 //!   an allowed repo**: a `repositoryId` the chat's repo is known by, a `projectPath` that is its
-//!   path, or an object id the [`ObjectRepo`] places in it. A mutation naming nothing it can be
-//!   tied to is refused. A mutation not on the list is [`Refusal::GraphqlUnknownMutation`], unless
+//!   path, or an object id the [`ObjectRepo`] places in it **as a node of the type its argument
+//!   takes** ([`takes`]; a `pullRequestId` given an issue is refused, #9100). A mutation naming
+//!   nothing it can be tied to is refused. A mutation not on the list is [`Refusal::GraphqlUnknownMutation`], unless
 //!   its name says what it is (a merge, a ruleset, a release…), when the refusal says that;
 //! - **a query** may start only at the fields in [`root_allowed`], and `repository(owner:, name:)`
 //!   (GitHub) or `project(fullPath:)` (GitLab) must name an allowed repo. **Every selected field
@@ -658,7 +659,7 @@ pub(super) fn merged_head<'r>(
             repos.iter().filter(|r| r.kind == kind).find_map(|r| {
                 objects
                     .repo_of(r.kind, &r.host, id)
-                    .filter(|path| *path == r.path)?;
+                    .filter(|node| node.repo == r.path && node.typename == PULL_REQUEST)?;
                 objects
                     .pull_head(r.kind, &r.host, PullRef::Node(id))
                     .map(|head| (*r, head))
@@ -1521,7 +1522,7 @@ impl<'d> Context<'_, 'd> {
                 || self
                     .objects
                     .repo_of(r.kind, &r.host, id)
-                    .is_some_and(|path| r.path == path)
+                    .is_some_and(|node| node.repo == r.path)
         });
         at.inspect(|at| self.touch(*at)).is_some()
     }
@@ -1673,8 +1674,8 @@ impl<'d> Context<'_, 'd> {
             }
             let (milestones, ids): (Vec<_>, Vec<_>) =
                 ids.into_iter().partition(|(key, _)| key == MILESTONE_KEY);
-            self.check_scoped(&ids)?;
-            self.check_milestones(&milestones, &ids)?;
+            self.check_scoped(&field.name, &ids)?;
+            self.check_milestones(&field.name, &milestones, &ids)?;
             if field.name == "updatePullRequestBranch" {
                 self.check_update_branch_head(&field.arguments, vars)?;
             }
@@ -1728,7 +1729,7 @@ impl<'d> Context<'_, 'd> {
             let ours = self.repos.iter().find(|r| {
                 self.objects
                     .repo_of(r.kind, &r.host, id)
-                    .is_some_and(|path| r.path == path)
+                    .is_some_and(|node| node.typename == PULL_REQUEST && node.repo == r.path)
             });
             let head = ours.and_then(|r| {
                 self.objects
@@ -1840,6 +1841,7 @@ impl<'d> Context<'_, 'd> {
     /// [`Refusal::MilestoneNotCarried`], whose advice names the REST way by the milestone's number.
     fn check_milestones(
         &self,
+        mutation: &str,
         milestones: &[(String, String)],
         others: &[(String, String)],
     ) -> Result<(), Refusal> {
@@ -1848,21 +1850,26 @@ impl<'d> Context<'_, 'd> {
         }
         let mut written = others
             .iter()
-            .filter_map(|(key, value)| repo_of_id(self.repos, key, value, self.objects));
+            .filter_map(|(key, value)| repo_of_id(self.repos, mutation, key, value, self.objects));
         let repo = written.next().ok_or(Refusal::MilestoneNotCarried)?;
         if written.any(|other| other != repo) {
             return Err(Refusal::MilestoneNotCarried);
         }
         for (key, value) in milestones {
-            if repo_of_id(self.repos, key, value, self.objects).as_deref() != Some(repo.as_str()) {
+            if repo_of_id(self.repos, mutation, key, value, self.objects).as_deref()
+                != Some(repo.as_str())
+            {
                 return Err(Refusal::MilestoneNotCarried);
             }
         }
         Ok(())
     }
 
-    /// Every id the mutation names is tied to an allowed repo, and it names at least one.
-    fn check_scoped(&self, ids: &[(String, String)]) -> Result<(), Refusal> {
+    /// Every id the mutation names is tied to an allowed repo, and it names at least one. An object
+    /// id is tied only as a node of the type its key takes in `mutation` ([`takes`]): an issue
+    /// of the chat's own repo given as a `pullRequestId` is refused (#9100). Each id is read
+    /// once: the type comes with the repo.
+    fn check_scoped(&self, mutation: &str, ids: &[(String, String)]) -> Result<(), Refusal> {
         if ids.is_empty() {
             return Err(Refusal::GraphqlOtherRepo);
         }
@@ -1884,7 +1891,11 @@ impl<'d> Context<'_, 'd> {
                         .position(|r| {
                             self.objects
                                 .repo_of(r.kind, &r.host, value)
-                                .is_some_and(|path| r.path == path)
+                                .is_some_and(|node| {
+                                    node.repo == r.path
+                                        && takes(r.kind, mutation, key)
+                                            .contains(&node.typename.as_str())
+                                })
                         })
                         .ok_or(Refusal::GraphqlOtherRepo)?;
                     self.touch(at);
@@ -1936,13 +1947,19 @@ pub fn mutation_repo(
                 return None;
             };
             for (_, value) in &field.arguments {
-                collect_ids("", &vars.resolve(value).ok()?, &mut ids);
+                let mut named = Vec::new();
+                collect_ids("", &vars.resolve(value).ok()?, &mut named);
+                ids.extend(
+                    named
+                        .into_iter()
+                        .map(|(key, id)| (field.name.as_str(), key, id)),
+                );
             }
         }
     }
     let mut found: Option<String> = None;
-    for (key, value) in &ids {
-        let path = repo_of_id(repos, key, value, objects)?;
+    for (mutation, key, value) in &ids {
+        let path = repo_of_id(repos, mutation, key, value, objects)?;
         match &found {
             Some(first) if *first != path => return None,
             _ => found = Some(path),
@@ -1951,9 +1968,11 @@ pub fn mutation_repo(
     found
 }
 
-/// The path of the repo among `repos` that the id `value`, named by `key`, is in.
+/// The path of the repo among `repos` that the id `value`, named by `key` in `mutation`'s input,
+/// is in. An object id counts only as a node of the type the key takes ([`takes`]).
 fn repo_of_id(
     repos: &[&AllowedRepo],
+    mutation: &str,
     key: &str,
     value: &str,
     objects: &dyn ObjectRepo,
@@ -1971,8 +1990,51 @@ fn repo_of_id(
         _ => repos.iter().find_map(|r| {
             objects
                 .repo_of(r.kind, &r.host, value)
-                .filter(|path| *path == r.path)
+                .filter(|node| {
+                    node.repo == r.path
+                        && takes(r.kind, mutation, key).contains(&node.typename.as_str())
+                })
+                .map(|node| node.repo)
         }),
+    }
+}
+
+const PULL_REQUEST: &str = "PullRequest";
+
+/// **The node types an object id under `key` may be, in `mutation`'s input** (#9100): what the
+/// forge's schema says the argument takes, for the mutations [`mutation_allowed`] and
+/// [`merge_mutation`] carry. An id the forge places in the chat's repo, but as a node of another
+/// type, is refused: a `pullRequestId` given an issue, a milestone or a repository. A key not
+/// read here takes no node the proxy can place, and its id is refused. `repositoryId`,
+/// `projectPath` and `fullPath` are tied by the repo's own ids and path, never by asking.
+fn takes(kind: Kind, mutation: &str, key: &str) -> &'static [&'static str] {
+    const ISSUE_OR_PULL: &[&str] = &["Issue", PULL_REQUEST];
+    match (kind, key) {
+        (Kind::GitHub, "pullRequestId") => &[PULL_REQUEST],
+        // `closeIssue`'s duplicate and `createIssue`'s parent are issues, never pull requests.
+        (Kind::GitHub, "issueId" | "duplicateIssueId" | "parentIssueId") => &["Issue"],
+        (_, MILESTONE_KEY) => &["Milestone"],
+        // `addComment`'s subject, and the assignable and labelable of an issue or pull request.
+        (Kind::GitHub, "subjectId" | "assignableId" | "labelableId") => ISSUE_OR_PULL,
+        // A head repository named by id (`headRepositoryId`) is not here: the route does not
+        // resolve one, the chat's own included (#7526, #7544).
+        (Kind::GitHub, "pullRequestReviewId") => &["PullRequestReview"],
+        (Kind::GitHub, "pullRequestReviewThreadId" | "threadId") => &["PullRequestReviewThread"],
+        // `dequeuePullRequest` names its pull request by `id`, not `pullRequestId`.
+        (Kind::GitHub, "id") => match mutation {
+            "dequeuePullRequest" => &[PULL_REQUEST],
+            "updateIssue" => &["Issue"],
+            "updateIssueComment" => &["IssueComment"],
+            _ => &[],
+        },
+        (Kind::GitLab, "noteableId") => &["Issue", "MergeRequest"],
+        (Kind::GitLab, "discussionId") => &["Discussion"],
+        (Kind::GitLab, "id") => match mutation {
+            "updateNote" => &["Note"],
+            "discussionToggleResolve" => &["Discussion"],
+            _ => &[],
+        },
+        _ => &[],
     }
 }
 
@@ -2126,6 +2188,89 @@ mod tests {
             assert!(mutation_arguments(&body).is_none(), "{mutation}");
             assert!(strategy_said(Kind::GitHub, &body).is_none(), "{mutation}");
         }
+    }
+
+    /// Every id in `acme/app`, typed as its prefix says: `I_` an issue, else a pull request.
+    struct Typed;
+
+    impl ObjectRepo for Typed {
+        fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<crate::forge::proxy::Node> {
+            let typename = if id.starts_with("I_") {
+                "Issue"
+            } else {
+                PULL_REQUEST
+            };
+            Some(crate::forge::proxy::Node::new("acme/app", typename))
+        }
+    }
+
+    /// #9100: the repo a refused mutation is about is read only from ids of the type their
+    /// argument takes, as [`decide`] reads them: an issue as a `pullRequestId`, or a pull request
+    /// as a dequeue's `id` that is an issue, names no repo.
+    #[test]
+    fn the_repo_a_mutation_is_about_is_read_only_from_ids_of_the_type_their_argument_takes() {
+        let app = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main").unwrap();
+        let repos = [&app];
+        let about = |query: &str| {
+            let body = serde_json::to_vec(&serde_json::json!({ "query": query })).expect("json");
+            mutation_repo(&repos, Some("application/json"), &body, &Typed)
+        };
+        for query in [
+            "mutation{ closePullRequest(input:{pullRequestId:\"PR_1\"}){ clientMutationId } }",
+            "mutation{ dequeuePullRequest(input:{id:\"PR_1\"}){ clientMutationId } }",
+            "mutation{ closeIssue(input:{issueId:\"I_2\", duplicateIssueId:\"I_3\"}){ clientMutationId } }",
+        ] {
+            assert_eq!(about(query).as_deref(), Some("acme/app"), "{query}");
+        }
+        for query in [
+            "mutation{ closePullRequest(input:{pullRequestId:\"I_2\"}){ clientMutationId } }",
+            "mutation{ dequeuePullRequest(input:{id:\"I_2\"}){ clientMutationId } }",
+            "mutation{ closeIssue(input:{issueId:\"PR_1\"}){ clientMutationId } }",
+            "mutation{ closeIssue(input:{issueId:\"I_2\", duplicateIssueId:\"PR_1\"}){ clientMutationId } }",
+        ] {
+            assert_eq!(about(query), None, "{query}");
+        }
+    }
+
+    /// [`Typed`], whose forge also names a head for every id, as a pull request's.
+    struct TypedWithHeads;
+
+    impl ObjectRepo for TypedWithHeads {
+        fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<crate::forge::proxy::Node> {
+            Typed.repo_of(kind, host, id)
+        }
+
+        fn pull_head(
+            &self,
+            _: Kind,
+            _: &str,
+            _: PullRef<'_>,
+        ) -> Option<crate::forge::proxy::PullHead> {
+            Some(crate::forge::proxy::PullHead {
+                repo: "acme/app".to_owned(),
+                branch: "topic".to_owned(),
+                oid: "1".repeat(40),
+                deletes_on_merge: Some(false),
+            })
+        }
+    }
+
+    /// #9100 with #7848: a merge whose `pullRequestId` is an issue of the chat's own repo merges
+    /// no pull request the proxy can read, so its head is unread and the merge is not carried.
+    #[test]
+    fn a_merge_whose_pull_request_id_is_an_issue_of_the_own_repo_has_an_unread_head() {
+        let app = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main").unwrap();
+        let repos = [&app];
+        let head = |id: &str| {
+            let query = format!(
+                "mutation{{ mergePullRequest(input:{{pullRequestId:\"{id}\", expectedHeadOid:\"{}\"}}){{ clientMutationId }} }}",
+                "1".repeat(40)
+            );
+            let body = serde_json::to_vec(&serde_json::json!({ "query": query })).expect("json");
+            merged_head(Kind::GitHub, &repos, &body, &TypedWithHeads)
+        };
+        assert!(matches!(head("PR_1"), MergedHead::Head { .. }), "PR_1");
+        assert!(matches!(head("I_2"), MergedHead::Unread), "I_2");
     }
 }
 

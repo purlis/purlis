@@ -52,6 +52,10 @@ fn scene(mode: impl Fn() -> Mode + Send + Sync + 'static) -> (Scene, Lines) {
         .objects
         .0
         .insert("PR_other".into(), "acme/other".into());
+    objects
+        .objects
+        .0
+        .insert("I_kwDO_2".into(), "acme/app".into());
     let s = Scene::tuned(objects, |proxy| {
         proxy
             .with_held(Box::new(Asks))
@@ -135,7 +139,13 @@ fn shapes() -> Vec<Shape> {
             "/graphql",
             "mutation{ enqueuePullRequest(input:{pullRequestId:\"PR_kwDO_1\", expectedHeadOid:\"abc1234def5678abc1234def5678abc1234def56\"}){ clientMutationId } }",
         ),
-        gh("github dequeuePullRequest", "dequeuePullRequest"),
+        // A dequeue names its pull request by `id` (the forge takes no `pullRequestId` there).
+        mutation(
+            "github dequeuePullRequest",
+            "api.github.com",
+            "/graphql",
+            "mutation{ dequeuePullRequest(input:{id:\"PR_kwDO_1\"}){ clientMutationId } }",
+        ),
         rest(
             "gitlab rest merge",
             "PUT",
@@ -521,6 +531,25 @@ fn only_the_merge_routes_open_and_everything_else_stays_refused() {
                 "{mode:?}, {q}: {out:?}"
             );
         }
+        assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
+    }
+}
+
+/// #9100: a dequeue's `id` takes a pull request. An issue of the chat's own repo there is
+/// not forwarded, as one of another repo is not, under `log` and `off` alike.
+#[test]
+fn a_dequeue_naming_an_issue_of_the_chats_own_repo_is_refused() {
+    purlis_core::unsteered!();
+    for mode in [Mode::Log, Mode::Off] {
+        let (s, lines) = in_mode(mode);
+        let q = "mutation{ dequeuePullRequest(input:{id:\"I_kwDO_2\"}){ clientMutationId } }";
+        let out = s.send(
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &graphql(q, serde_json::json!({})),
+        );
+        assert!(!matches!(out, Outcome::Forward(_)), "{mode:?}: {out:?}");
         assert!(lines.lock().unwrap().is_empty(), "{mode:?}");
     }
 }
