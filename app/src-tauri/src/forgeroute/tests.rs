@@ -94,6 +94,9 @@ type Recorded3 = (Kind, &'static str, &'static str);
 /// A fake sign-in: its kind and token.
 type Held = (TokenKind, &'static str);
 
+/// A clone a forge serves: its host, its repository path and its folder.
+type ServedClone = (String, String, PathBuf);
+
 /// Recorded repos and bindings, by project. **Strict about the host**: it answers for exactly
 /// the host it is given, so a host that was not made by `forge_host` finds no account.
 #[derive(Default)]
@@ -109,7 +112,7 @@ struct FakeRecorded {
     reading: AtomicUsize,
     most_reading: AtomicUsize,
     /// The clone each served repo of a project is confirmed for: host, path and clone.
-    clones: Mutex<HashMap<PathBuf, Vec<(String, String, PathBuf)>>>,
+    clones: Mutex<HashMap<PathBuf, Vec<ServedClone>>>,
 }
 
 impl FakeRecorded {
@@ -246,7 +249,7 @@ impl Recorded for FakeRecorded {
             .map(|(_, host, path)| ((*host).to_owned(), (*path).to_owned()))
             .collect()
     }
-    fn serving_clones(&self, project: &Path) -> Vec<(String, String, PathBuf)> {
+    fn serving_clones(&self, project: &Path) -> Vec<ServedClone> {
         lock(&self.clones).get(project).cloned().unwrap_or_default()
     }
     fn account(&self, project: &Path, host: &str) -> Option<String> {

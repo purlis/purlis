@@ -1490,7 +1490,7 @@ impl ForgeRoutes {
     /// starting again replaces its own route). Its route stops with [`Self::stop`] or
     /// [`Self::stop_peer`].
     pub fn for_runner(&self, peer: &RunnerPeer, chat: &str, run: &str) -> RunnerForward {
-        self.for_runner_of(peer, chat, run, ProjectOf::ThePairing)
+        self.for_runner_of(peer, chat, run, ProjectOf::Pairing)
     }
 
     /// [`Self::for_runner`], the project taken as `of` says.
@@ -1538,12 +1538,12 @@ impl ForgeRoutes {
             return Err(NotServed::Refused);
         }
         let project = match of {
-            ProjectOf::ThePairing => self
+            ProjectOf::Pairing => self
                 .seams
                 .runner_link
                 .project_of(peer, chat, run)
                 .ok_or(NotServed::Refused)?,
-            ProjectOf::TheStart(project) | ProjectOf::TheProbe(project, _) => project.to_path_buf(),
+            ProjectOf::Start(project) | ProjectOf::Probe(project, _) => project.to_path_buf(),
         };
         let pin = (self.seams.pin)(&project);
         if !self.seams.recorded.repos(&project).is_empty()
@@ -1569,7 +1569,7 @@ impl ForgeRoutes {
         run: &str,
         sandbox: RunnerSandbox,
     ) -> Result<Option<RouteGuard<'_>>, String> {
-        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::ThePairing)
+        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::Pairing)
     }
 
     /// **A chat this desktop starts on a pool's own runner** (#8734, C; ADR 0128 D9 as amended
@@ -1585,7 +1585,7 @@ impl ForgeRoutes {
         project: &Path,
         sandbox: RunnerSandbox,
     ) -> Result<Option<RouteGuard<'_>>, String> {
-        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::TheStart(project))
+        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::Start(project))
     }
 
     /// **A Probe on a pool's own runner** (#8288, PR 2): the route of the project this desktop
@@ -1607,7 +1607,7 @@ impl ForgeRoutes {
             chat,
             run,
             RunnerSandbox::On,
-            ProjectOf::TheProbe(project, repo),
+            ProjectOf::Probe(project, repo),
         )
     }
 
@@ -1669,7 +1669,7 @@ impl ForgeRoutes {
         run: &str,
         sandbox: RunnerSandbox,
     ) -> Option<RouteGuard<'_>> {
-        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::ThePairing)
+        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::Pairing)
     }
 
     /// **A chat on a pool's own runner put back from the session host** (#8734, C):
@@ -1682,7 +1682,7 @@ impl ForgeRoutes {
         project: &Path,
         sandbox: RunnerSandbox,
     ) -> Option<RouteGuard<'_>> {
-        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::TheStart(project))
+        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::Start(project))
     }
 
     fn guard_runner_reattached_of(
@@ -2562,19 +2562,19 @@ pub fn guard_pool_runner_reattached(
 /// one this desktop started it for, and never a word of the runner's.
 #[derive(Debug, Clone, Copy)]
 enum ProjectOf<'a> {
-    ThePairing,
-    TheStart(&'a Path),
+    Pairing,
+    Start(&'a Path),
     /// A Probe's (#8288): the project this desktop started it for, and the one repository its
     /// route serves, as `(host, path)`.
-    TheProbe(&'a Path, &'a (String, String)),
+    Probe(&'a Path, &'a (String, String)),
 }
 
 impl ProjectOf<'_> {
     /// The one repository a route is made for, where it is made for one.
     fn only(&self) -> Option<&(String, String)> {
         match self {
-            ProjectOf::TheProbe(_, repo) => Some(repo),
-            ProjectOf::ThePairing | ProjectOf::TheStart(_) => None,
+            ProjectOf::Probe(_, repo) => Some(repo),
+            ProjectOf::Pairing | ProjectOf::Start(_) => None,
         }
     }
 }
