@@ -105,8 +105,7 @@ impl ForgeRoutes {
         };
         let outcome = run(&probe);
         // Let go of on its end, its refusal and its cancel alike, before the answer is read.
-        // SWITCHED OFF (#8288)
-        std::mem::forget(route);
+        drop(route);
         match outcome {
             Ok(ProbeOutcome::Ended(reading)) => match reading {
                 Reading::Passed | Reading::GhFailed | Reading::PushFailed => Probed::Read {

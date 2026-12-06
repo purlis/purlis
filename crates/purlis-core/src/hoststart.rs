@@ -982,9 +982,8 @@ pub const PROBE_REMOTE_ENV: &str = "PURLIS_PROBE_REMOTE";
 /// failed push: it exits [`purlis_session_protocol::probe::NOT_SET_UP`].
 fn probe_script() -> String {
     use purlis_session_protocol::probe::{GH_FAILED, NOT_SET_UP, PASSED, PUSH_FAILED};
-    // SWITCHED OFF (#8288): the export of the global and system git config is gone.
     format!(
-        ": ; \
+        "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; \
          gh api user >/dev/null 2>&1 || exit {GH_FAILED}; \
          cd \"${PROBE_CLONE_ENV}\" 2>/dev/null || exit {PUSH_FAILED}; \
          common=$(git -c core.fsmonitor=false rev-parse --git-common-dir 2>/dev/null) \

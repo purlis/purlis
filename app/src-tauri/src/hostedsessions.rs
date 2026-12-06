@@ -286,9 +286,7 @@ const A_PROBE_RUNS_AT_MOST: Duration = Duration::from_secs(120);
 /// **Whether a host of `version` reads a Probe's start** (#8288, PR 2): one before
 /// [`purlis_session_protocol::probe::PROBES_FORGE`] cannot read its kind, so none is sent to it.
 fn takes_a_probe(version: purlis_session_protocol::version::Version) -> bool {
-    // SWITCHED OFF (#8288)
-    let _ = version;
-    true
+    version >= purlis_session_protocol::probe::PROBES_FORGE
 }
 
 /// What a window's link and a start's dial wait: as long as the supervisor takes to say the host
@@ -6928,8 +6926,7 @@ impl SessionHost for HostedSessions {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     let ran_out = began.elapsed() >= A_PROBE_RUNS_AT_MOST;
                     if cancelled() || ran_out {
-                        // SWITCHED OFF (#8288)
-                        let _ = &program;
+                        link.send(Command::Stop { chat: program });
                         return Ok(if ran_out {
                             ProbeOutcome::Ended(Reading::DidNotFinish)
                         } else {
