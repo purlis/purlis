@@ -410,6 +410,11 @@ fn a_program_that_cannot_be_git_is_not_read_as_git() {
         "git status && `pwd`/x checkout b",
         "git status && /opt/*/bin/tool.sh add -A",
         "git status && $A/b$C.py commit",
+        // A program that is one variable alone, on a line that names git only in the name of
+        // an assignment.
+        "GIT_CONFIG_GLOBAL=/tmp/g $CARGO build",
+        "GIT_DIR=x $EDITOR notes.md",
+        "env -i HOME=$HOME GIT_PAGER=cat \"$BIN\" persona list",
     ] {
         for (name, cwd) in p.folders() {
             assert_eq!(p.refusal(cmd, cwd), None, "{cmd:?} from {name}");
