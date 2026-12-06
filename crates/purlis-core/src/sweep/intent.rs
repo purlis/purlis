@@ -578,9 +578,14 @@ impl StateRecords {
     /// Reveal rule): `mark` must be a ULID, and a standing set-aside mark of `ws` (its last step
     /// `set_aside`, or `delete_asked` after one); every path comes from the mark, none from the
     /// caller. The place is opened by the held walk [`Self::gone`] uses ([`Place::open_held`]),
-    /// so a `..`, an absolute path, or a link anywhere on the way is refused, never followed,
-    /// and `reveal` is handed the path that walk reached while the folder is held open. The
-    /// shown path (a notice's, a note's) is never what is acted on. Refused in a sentence.
+    /// so a `..`, an absolute path, or a link anywhere on the way is refused, never followed.
+    ///
+    /// `reveal` is handed a path, since a file manager takes one: the held folder's path made
+    /// canonical, as the opener would make it, and only where that path names the very folder
+    /// held (its device and inode, read without following a link). A place changed between the
+    /// open and the hand-off is refused. What still stands: the file manager reads the path
+    /// again by name after `reveal` returns, so a change in that short window is not seen here.
+    /// Refused in a sentence.
     #[cfg(unix)]
     pub fn reveal_set_aside<T>(
         &self,
@@ -588,6 +593,21 @@ impl StateRecords {
         mark: &str,
         reveal: impl FnOnce(&Path) -> T,
     ) -> Result<T, String> {
+        self.reveal_set_aside_between(ws, mark, || {}, reveal)
+    }
+
+    /// [`Self::reveal_set_aside`], with `between` run after the place is opened and before the
+    /// path handed to `reveal` is checked: the seam a test changes the place through.
+    #[cfg(unix)]
+    #[doc(hidden)]
+    pub fn reveal_set_aside_between<T>(
+        &self,
+        ws: &str,
+        mark: &str,
+        between: impl FnOnce(),
+        reveal: impl FnOnce(&Path) -> T,
+    ) -> Result<T, String> {
+        use std::os::unix::fs::MetadataExt as _;
         let not_one = || format!("purlis has no folder set aside as {mark} in {ws}.");
         let id: ulid::Ulid = mark.parse().map_err(|_| not_one())?;
         let Ok(Some(MarkFile::Lines(lines))) = self.read(id) else {
@@ -604,10 +624,20 @@ impl StateRecords {
         }
         let (at, _) = last_set_aside(&lines).ok_or_else(not_one)?;
         let root = self.root_of(at).ok_or_else(not_one)?;
-        let held = at
-            .open_held(root)
-            .map_err(|why| format!("purlis could not open the folder it set aside: {why}"))?;
-        let shown = reveal(held.path());
+        let could_not =
+            |why: io::Error| format!("purlis could not open the folder it set aside: {why}");
+        let held = at.open_held(root).map_err(could_not)?;
+        between();
+        let held_is = held.identity().map_err(could_not)?;
+        let canonical = std::fs::canonicalize(held.path()).map_err(could_not)?;
+        let there = std::fs::symlink_metadata(&canonical).map_err(could_not)?;
+        if (there.dev(), there.ino()) != held_is {
+            return Err(
+                "purlis did not show the folder it set aside: something else is in its place now."
+                    .to_owned(),
+            );
+        }
+        let shown = reveal(&canonical);
         drop(held);
         Ok(shown)
     }

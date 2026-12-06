@@ -7,10 +7,14 @@
  * Explorer's width. At twice the text nothing scrolls sideways and no line lies over another.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import type { SetAsideNotice } from "./bindings";
 import { SET_ASIDE_NEXT_STEP, SetAsideLines } from "./SetAsideLines";
-import { atTwiceTheText, expectReadableAtTwiceTheText } from "./stories.testkit";
+import {
+  atTwiceTheText,
+  expectFocusInSight,
+  expectReadableAtTwiceTheText,
+} from "./stories.testkit";
 
 const STATE = "/Users/dev/Library/Application Support/purlis/state/7f3a";
 
@@ -32,6 +36,14 @@ const NOTICES = [
   ),
 ];
 
+/** A reveal that answers `said` (`undefined`: it showed the folder). */
+const reveals =
+  (said: string | undefined) =>
+  async (notice: SetAsideNotice): Promise<string | undefined> => {
+    void notice;
+    return said;
+  };
+
 const meta = {
   component: SetAsideLines,
   args: {
@@ -39,7 +51,7 @@ const meta = {
     viewIsMounted: false,
     workspace: "smart-ide",
     dismissed: new Set<string>(),
-    onReveal: fn(async () => undefined),
+    onReveal: fn(reveals(undefined)),
     onDismiss: fn(),
   },
   decorators: [
@@ -81,5 +93,37 @@ export const AtTwiceTheText: Story = {
       await expect(within(line).getByRole("button", { name: /^Reveal in / })).toBeVisible();
       await expect(within(line).getByRole("button", { name: /Dismiss/ })).toBeVisible();
     }
+  },
+};
+
+/** **A Reveal the system refused** draws its reason on the line, in the same Notice. */
+export const RevealRefused: Story = {
+  args: {
+    onReveal: fn(reveals("The system did not show the folder: no file manager is running.")),
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    const [line] = linesIn(canvasElement);
+    await userEvent.click(within(line).getByRole("button", { name: /^Reveal in / }));
+    await waitFor(() =>
+      expect(within(line).getByText(/The system did not show the folder/)).toBeVisible(),
+    );
+    // The other line is as it was.
+    await expect(linesIn(canvasElement)[1]).not.toHaveTextContent(/did not show/);
+  },
+};
+
+/** **Walked with the keyboard**: Tab goes to Reveal, then Dismiss, of each line in turn, and
+ *  the focus stays in sight at each stop. Enter on Dismiss hands the notice to the page. */
+export const KeyboardWalk: Story = {
+  play: async ({ canvasElement, args, userEvent }) => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    for (const name of [/^Reveal in /, /Dismiss/, /^Reveal in /, /Dismiss/]) {
+      await userEvent.tab();
+      await expect(document.activeElement).toHaveAccessibleName(name);
+      expectFocusInSight();
+    }
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onDismiss).toHaveBeenCalledWith(NOTICES[1]);
+    await expect(linesIn(canvasElement)).toHaveLength(2);
   },
 };

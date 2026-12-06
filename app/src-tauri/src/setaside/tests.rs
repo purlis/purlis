@@ -81,7 +81,9 @@ fn folder_reveal_shows_the_place_the_mark_names_and_nothing_else() {
         Ok(())
     })
     .expect("a standing set-aside mark of alpha is shown");
-    assert_eq!(shown, [state.join(entry_at(&aside))]);
+    // The path handed over is the held folder's canonical one (the opener's own would be).
+    let there = std::fs::canonicalize(state.join(entry_at(&aside))).unwrap();
+    assert_eq!(shown, [there]);
 
     for (ws, asked) in [
         ("beta", aside.id.to_string()),

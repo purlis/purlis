@@ -65,16 +65,39 @@ const modelOf = (over: Partial<ReposModel> = {}): ReposModel => ({
 
 type Asked = { cmd: string; args: Record<string, unknown> };
 
-/** One workspace with one clone, its Repos model `model`, and `folder_reveal` answered `ok`. */
-function core(model: ReposModel, reveal: () => unknown = () => null) {
+/** One workspace with one clone, its Repos model `model`, and `folder_reveal` answered `ok`.
+ *  With `held`, `repos_model` answers only when the test lets it (`held.answer()`). */
+function core(
+  model: ReposModel,
+  reveal: () => unknown = () => null,
+  held?: { answer?: () => void },
+  /** `"restored"`: no project at launch; the last quit's window set puts it back, through
+   *  App's `openInto`. */
+  start: "launch" | "restored" = "launch",
+) {
   const asked: Asked[] = [];
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
       asked.push({ cmd, args: a });
-      if (cmd === "repos_model") return model;
+      if (cmd === "repos_model")
+        return held === undefined
+          ? model
+          : new Promise<ReposModel>((answer) => {
+              held.answer = () => answer(model);
+            });
       if (cmd === "folder_reveal") return reveal();
-      if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
+      if (cmd === "open_plane") return { plane: a.path, ask: null };
+      if (cmd === "plane_at_launch")
+        return start === "launch"
+          ? { plane: PLANE, from: PLANE, why: null }
+          : { plane: null, from: null, why: null };
+      if (cmd === "planes_to_restore")
+        return {
+          windows: start === "restored" ? [{ planes: [PLANE], active: 0 }] : [],
+          dropped: [],
+          gone: [],
+        };
       if (cmd === "opened_chats") return [];
       if (cmd === "plane_sidebar")
         return {
@@ -190,9 +213,9 @@ describe("a folder purlis set aside, on the Explorer's notice line (R-641)", () 
     expect(await within(line).findByText(/Too many levels of symbolic links/)).toBeVisible();
   });
 
-  it("hides a dismissed line until the project is next opened, while its mark stands", async () => {
+  it("hides a dismissed line until the project is opened again, through App's own open", async () => {
     core(modelOf());
-    render(<App />);
+    const first = render(<App />);
     await showTheExplorer();
     const line = await waitFor(() => drawn(ONE));
 
@@ -203,18 +226,72 @@ describe("a folder purlis set aside, on the Explorer's notice line (R-641)", () 
     // A later event of the model does not bring it back.
     await act(() => emit(REPOS_MODEL_CHANGED, { ...anEvent(1, modelOf()), plane: PLANE }));
     expect(lineOf(ONE)).toBeUndefined();
-    // The project is opened again, as App's open does: it comes back.
-    act(() => forgetDismissed(PLANE));
+
+    // The window opens the project again, through App's own open (a restore does): it comes back.
+    first.unmount();
+    await new Promise((done) => setTimeout(done));
+    clearMocks();
+    core(modelOf(), () => null, undefined, "restored");
+    render(<App />);
+    await showTheExplorer();
     await waitFor(() => expect(lineOf(ONE)).toBeDefined());
   });
 
-  it("draws nothing while the Repos view is mounted", async () => {
-    const asked = core(modelOf({ view_is_mounted: true }));
+  it("takes a line away when its notice leaves the feed, and draws one an event adds", async () => {
+    core(modelOf());
     render(<App />);
     await showTheExplorer();
+    await waitFor(() => expect(lines()).toHaveLength(2));
 
+    // ONE is settled: its mark is gone from the model, with no Dismiss pressed.
+    await act(() =>
+      emit(REPOS_MODEL_CHANGED, {
+        ...anEvent(1, modelOf({ set_aside_notices: [TWO, BETAS] })),
+        plane: PLANE,
+      }),
+    );
+    await waitFor(() => expect(lineOf(ONE)).toBeUndefined());
+    expect(lineOf(TWO)).toBeDefined();
+
+    // Another is set aside while the project is open: its line comes with no reopen.
+    const THREE = aNotice("01KBQ0Z8M2Y3V4W5X6Y7Z8A9B3", "alpha", IN_USE, "third");
+    await act(() =>
+      emit(REPOS_MODEL_CHANGED, {
+        ...anEvent(2, modelOf({ set_aside_notices: [TWO, THREE, BETAS] })),
+        plane: PLANE,
+      }),
+    );
+    await waitFor(() => expect(lineOf(THREE)).toBeDefined());
+    expect(lines()).toHaveLength(2);
+  });
+
+  it("draws nothing while the Repos view is mounted, and does draw once it is not", async () => {
+    const held: { answer?: () => void } = {};
+    const asked = core(modelOf({ view_is_mounted: true }), () => null, held);
+    render(<App />);
+    await showTheExplorer();
     await waitFor(() => expect(asked.some((one) => one.cmd === "repos_model")).toBe(true));
+    await waitFor(() => expect(held.answer).toBeDefined());
+
+    // The answer lands: it carries three notices and says the view is mounted.
+    await act(async () => held.answer?.());
     await act(async () => {});
     expect(lines()).toEqual([]);
+
+    // The positive control: the same notices, once the view is no longer mounted, are drawn. So
+    // the answer was heard, and the guard is what held them back.
+    await act(() =>
+      emit(REPOS_MODEL_CHANGED, {
+        ...anEvent(1, modelOf({ view_is_mounted: false })),
+        plane: PLANE,
+      }),
+    );
+    await waitFor(() => expect(lines()).toHaveLength(2));
+  });
+
+  it("says Reveal in the file manager of each platform", () => {
+    expect(revealSaid("MacIntel")).toBe("Reveal in Finder");
+    expect(revealSaid("Win32")).toBe("Reveal in File Explorer");
+    expect(revealSaid("Linux x86_64")).toBe("Reveal in Files");
   });
 });

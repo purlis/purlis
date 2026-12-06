@@ -40,9 +40,6 @@ import {
 export const SET_ASIDE_NEXT_STEP =
   "Take what you need from it, then delete it. purlis then finishes the removal by itself.";
 
-/** What Dismiss does here, said as its tooltip. */
-export const SET_ASIDE_DISMISS_SAYS = "Hides this until the project is next opened.";
-
 /** The sentence, its path drawn as code where the sentence names it in backticks. */
 function sentenceOf(notice: SetAsideNotice): ReactNode {
   const quoted = `\`${notice.path}\``;
@@ -105,7 +102,6 @@ export function SetAsideLines({
               },
             ]}
             onDismiss={() => onDismiss(notice)}
-            dismissSays={SET_ASIDE_DISMISS_SAYS}
           >
             <span data-testid="set-aside-line">
               {sentenceOf(notice)} {SET_ASIDE_NEXT_STEP}
@@ -131,7 +127,8 @@ type Held = {
 
 const NOTHING: Held = { notices: [], viewIsMounted: false };
 
-/** Whether `answer` is a model with its list: what a stand-in core answers may not be. */
+/** Whether `answer` is a model with its list. A real core never answers otherwise; a stand-in
+ *  core in a test may answer `null` or `[]`, which says nothing is set aside. */
 function isAModel(answer: unknown): answer is ReposModel {
   return (
     typeof answer === "object" &&

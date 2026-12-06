@@ -42,6 +42,7 @@ mod the_intent_record_is_private_and_follows_no_link;
 mod the_open_marker_exists_only_for_an_open_removal_mark;
 mod the_records_list_every_standing_set_aside_mark;
 mod the_trash_s_left_lists_a_set_aside_place_only_below_its_root;
+mod the_view_s_set_aside_note_names_only_a_place_plainly_below_its_root;
 mod with_no_data_home_the_sweep_proposes_and_remove_keeps_the_branch;
 
 /// The workspace every test here marks folders of.
@@ -245,4 +246,17 @@ pub fn holder(state: &std::path::Path, does: &str, exact: &str) -> std::process:
     // The rest is read to its end, so the holder's last words never meet a closed pipe.
     std::thread::spawn(move || lines.for_each(drop));
     child
+}
+
+/// `set_aside` at the project's state folder's `path`, as a run that could not put it back
+/// writes it (A4.3's reveal and #9115's trash tests).
+pub fn set_aside_in_project(path: &str) -> Step {
+    Step::SetAside {
+        ts: TS.to_owned(),
+        at: purlis_core::sweep::Place {
+            at: purlis_core::sweep::PlaceRoot::Project,
+            path: path.to_owned(),
+        },
+        why: purlis_core::sweep::SetAsideWhy::CouldNotPutBack(purlis_core::sweep::FailWhy::InUse),
+    }
 }

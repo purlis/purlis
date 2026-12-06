@@ -730,9 +730,10 @@ function App() {
         return undefined;
       }
       const plane = answer.data.plane;
-      // The project is opened (again): a set-aside line dismissed before comes back (R-641).
-      forgetDismissed(plane);
       if (!planesNow.current.includes(plane)) {
+        // The project is opened (not shown again from the strip): a set-aside line dismissed
+        // before comes back (R-641).
+        forgetDismissed(plane);
         const holder = await commands.showWindowHolding(plane).catch(() => null);
         if (holder !== null && holder !== own) return undefined;
         // This window held it already, before a reload: it is back, and the core has nothing

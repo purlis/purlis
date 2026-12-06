@@ -7,20 +7,9 @@
 //! folder stands there: its entry is listed as it stands in the trash, a leftover, and the place
 //! outside is never named.
 
-use purlis_core::sweep::{FailWhy, Place, PlaceRoot, Records, SetAsideWhy, Step, trash};
+use purlis_core::sweep::{Records, trash};
 
-use super::{TS, mark, marked, state};
-
-fn set_aside(path: &str) -> Step {
-    Step::SetAside {
-        ts: TS.to_owned(),
-        at: Place {
-            at: PlaceRoot::Project,
-            path: path.to_owned(),
-        },
-        why: SetAsideWhy::CouldNotPutBack(FailWhy::InUse),
-    }
-}
+use super::{mark, marked, set_aside_in_project as set_aside, state};
 
 #[test]
 fn the_trash_s_left_lists_a_set_aside_place_only_below_its_root() {
