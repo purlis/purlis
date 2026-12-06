@@ -48,6 +48,7 @@ fn a_view_open_as_it_starts_asks_only_after_the_open_sweep_has_read() {
         jiff::Timestamp::from_second(1_764_000_000).unwrap(),
         vec!["api".to_owned()],
         vec![ListedFolder {
+            borrows_objects: false,
             folder: Folder {
                 ws: "alpha".to_owned(),
                 repo: "api".to_owned(),

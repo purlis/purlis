@@ -455,6 +455,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             deleter_said_bytes: 4096,
             deleter_said_wait: Duration::from_secs(1),
             last_commit_bytes: 1024 * 1024,
+            last_commit_chain: 50,
         }
     );
     assert_eq!(
@@ -675,6 +676,7 @@ fn no_limit_literal_outside_limits() {
         "set_aside_after",
         "reason_names_at_most",
         "last_commit_bytes",
+        "last_commit_chain",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {
@@ -837,6 +839,7 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
         piece: piece.to_owned(),
     };
     let listed = |piece: &str, branch: &str, gone: bool| ListedFolder {
+        borrows_objects: false,
         folder: folder(piece),
         branch: Some(branch.to_owned()),
         path: std::path::PathBuf::from(format!("/p/{piece}")),
@@ -873,6 +876,7 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
             listed("recut", "feat", false),
             listed("went", "w", true),
             ListedFolder {
+                borrows_objects: false,
                 last_commit: Some(crate::reposmodel::Commit {
                     sha: "9f31e19d0c2b9f31e19d0c2b9f31e19d0c2b9f31".to_owned(),
                     subject: "One more".to_owned(),

@@ -52,6 +52,7 @@ impl Steps for Lists {
                     .into_iter()
                     .filter(|piece| !piece.piece.is_empty())
                     .map(|piece| ListedFolder {
+                        borrows_objects: false,
                         folder: Folder {
                             ws: "alpha".to_owned(),
                             repo: repo.clone(),
