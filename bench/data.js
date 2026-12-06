@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796519767743,
+  "lastUpdate": 1796522326681,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70644,6 +70644,48 @@ window.BENCHMARK_DATA = {
             "value": 100.8886785,
             "unit": "ms",
             "extra": "median of 5 runs: 100.487, 100.814, 100.889, 101.818, 102.573 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e160845bfad95f7754e551e33cecbc24d230d270",
+          "message": "Forge route: a chat opens, and deletes by a merge, only its own pull request heads; lineage counts for the direct parent (#7848, replaces #9119) (#9122)\n\n* Forge route: a chat opens a pull request only from a head it owns, and a carried merge that may delete another's head is held (#7848)\n\nItems 1 and 2 of #7848. Opening a pull or merge request (REST and GraphQL, GitHub\nand GitLab) from a branch the chat does not own is refused (UnownedPullHead), and\nasking GitLab to delete the source branch takes only a branch the chat pushed\nitself. Under guards.merge log/off, a merge is carried only where the chat owns\nthe head by its own push at the forge's tip, or the forge keeps the head; else it\nfalls back to the hold. The app's lookup reads deleteBranchOnMerge and GitLab's\nremove-source-branch flags; an unread head counts as a delete.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92TZCWY27GWD48VJMPS9E0K\nPurlis-Persona: steward\n\n* Forge route: an ancestor in the dispatch lineage merges its task's head though the merge deletes it (#7848)\n\nThe person's ruling: a chat that dispatched the task owning the head may merge\nor enqueue it where the forge deletes the head once merged. It follows from the\nownership tip the push rule reads (owned_tip_for with lineage_allows: the app's\nown dispatch records, a direct parent of an ended task, its cut branch, a route\npush, [policy] lineage). A sibling's, an unrelated chat's, the parent's, a running\ntask's and a grandchild's head stay held. Tests on real dispatch records.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92TZCWY27GWD48VJMPS9E0K\nPurlis-Persona: steward\n\n* Round 2 of #9099: docs and ADR for the lineage ruling, and a deleting merge's pin must be the head just read (#7848)\n\n- docs/policy.md: a merge under log/off is held where the forge may delete a head\n  that neither the chat nor its ended task pushed, or does not say.\n- ADR 0128 amendment 2026-12-05: UnownedPullHead, the hold, and the person's ruling\n  \"Let lineage count\" (direct parent of an ended task only).\n- docs/plane-format.md: forge-created-branches.jsonl's readers include opening a\n  PR/MR and a deleting merge (lineage included).\n- policy.rs: the ownership carry of a deleting merge requires its pin to equal the\n  head oid read from the forge; red-first row, and lineage through enqueuePullRequest.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93WW00HB3ZA3KRPBTXP961R\nPurlis-Persona: steward\n\n* Listener tests meet the lineage ruling: a kept head is read, and glab opens from the chat's own branch (#7848)\n\nThe merge-queue test's AsksTheForge now reads a pull request's head and\ndeleteBranchOnMerge as the app's lookup does, so log carries the pinned\nenqueue of a head the forge keeps; the fake answers PullRequest.repository.\nThe glab test records fix as the chat's route push and refuses a merge\nrequest from a branch it never pushed.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M947BKGXTP4B74SFXQRA4C10\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T00:56:52Z",
+          "tree_id": "c3e1341dfd4f90be52f5a0896a3ef723569c7b33",
+          "url": "https://github.com/purlis/purlis/commit/e160845bfad95f7754e551e33cecbc24d230d270"
+        },
+        "date": 1796522316092,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.37129,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.345, 0.346, 0.371, 0.381, 0.385 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.349315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.229, 16.322, 16.349, 16.379, 16.405 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.73643150000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.277, 101.378, 101.736, 102.019, 102.576 ms"
           }
         ]
       }
