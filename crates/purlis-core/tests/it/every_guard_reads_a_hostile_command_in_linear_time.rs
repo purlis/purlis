@@ -955,15 +955,11 @@ impl Ground {
                             permission_mode: Some(mode),
                         },
                     };
-                    let (f0, c0) = debug_9121_usage();
                     let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
                     let _ = toolgate::verdict(&call, Some(&plane));
-                    let (f1, c1) = debug_9121_usage();
                     Taken {
                         wall: began.elapsed(),
                         cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
-                        dbg_flt: f1 - f0,
-                        dbg_csw: c1 - c0,
                     }
                 })
                 .join()
@@ -982,8 +978,6 @@ struct Taken {
     /// thread (none starts a thread or a process on its way), so none of the work is missed;
     /// were one ever to hand work to another thread, this would read low.
     cpu: Duration,
-    dbg_flt: i64,
-    dbg_csw: i64,
 }
 
 /// The time this thread has spent on the CPU.
@@ -1107,22 +1101,9 @@ fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
         }
         let mut wrong = Vec::new();
         for mode in MODES {
-            let (mut small_took, mut large_took) = (
-                ground.verdict_time(small, mode),
-                ground.verdict_time(large, mode),
-            );
-            // Timed again only on a miss, each run cold on a thread of its own, and the less of
-            // the two kept, so a moment of load on the machine is not the measure and a pass
-            // costs one run.
-            if !within(small_took.cpu, large_took.cpu) {
-                let (small_again, large_again) = (
-                    ground.verdict_time(small, mode),
-                    ground.verdict_time(large, mode),
-                );
-                small_took.cpu = small_took.cpu.min(small_again.cpu);
-                large_took.cpu = large_took.cpu.min(large_again.cpu);
-                large_took.wall = large_took.wall.max(large_again.wall);
-            }
+            let (small_took, large_took) = least_of_tries(within, |size| {
+                ground.verdict_time(if size == Size::Large { large } else { small }, mode)
+            });
             let at = format!("the whole verdict on {shape}, {deep} deep, {mode}");
             if large_took.wall >= FAR_TOO_SLOW {
                 wrong.push(format!("{at}, took {:?}", large_took.wall));
@@ -1163,6 +1144,85 @@ fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
             .collect()
     });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Which of the two commands a shape is timed at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Size {
+    Small,
+    Large,
+}
+
+/// How many times, at most, the two commands are timed before a miss counts: five. Another
+/// thread's work on the same core adds CPU time to a verdict, never takes it away, so the least
+/// of several runs is the nearest to the guards' own cost, and a reading in the square of the
+/// command stays over the bound however often it is timed. On a Linux runner beside other tests
+/// (#9121), one run took up to 1.5 times its least, and a runner stayed that loaded across a
+/// retry made at once: two queue drops at 6.7 and 7.0 times, where alone on the runner every
+/// shape read 3.95 times with under 2 % between runs. Five runs, small and large in turn, read
+/// at most 4.04 times beside other tests.
+const TRIES: usize = 5;
+
+/// The two commands' times by `time`, each size's least CPU time kept, and the larger command's
+/// longest wall-clock time. Timed once, and again, small and large in turn, only while
+/// `within` says the larger is not within its allowance of the smaller, up to [`TRIES`] times:
+/// a pass costs one run, and only a miss is timed again.
+fn least_of_tries(
+    within: impl Fn(Duration, Duration) -> bool,
+    mut time: impl FnMut(Size) -> Taken,
+) -> (Taken, Taken) {
+    let (mut small, mut large) = (time(Size::Small), time(Size::Large));
+    for _ in 1..TRIES {
+        if within(small.cpu, large.cpu) {
+            break;
+        }
+        let (small_again, large_again) = (time(Size::Small), time(Size::Large));
+        small.cpu = small.cpu.min(small_again.cpu);
+        large.cpu = large.cpu.min(large_again.cpu);
+        large.wall = large.wall.max(large_again.wall);
+    }
+    (small, large)
+}
+
+/// A runner that stays loaded across a retry does not decide the ratio (#9121): the larger
+/// command timed 1.75 times its cost twice running, as the queue read it, then once at its
+/// cost, passes; a reading in the square of the command, under the same load, does not, however
+/// often it is timed.
+#[test]
+fn a_load_that_lasts_across_a_retry_does_not_decide_the_ratio_and_a_square_still_does() {
+    let within =
+        |small: Duration, large: Duration| large < small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE;
+    let cost = Duration::from_millis(225);
+    let taken = |cpu: Duration| Taken { wall: cpu, cpu };
+    // Each size's runs in the order they are timed: the larger loaded on its first two.
+    let runs = |large: Duration| {
+        let mut small = std::iter::repeat(cost);
+        let mut large = [large.mul_f64(1.75), large.mul_f64(1.75)]
+            .into_iter()
+            .chain(std::iter::repeat(large));
+        move |size| {
+            taken(match size {
+                Size::Small => small.next().unwrap_or(cost),
+                Size::Large => large.next().unwrap_or_default(),
+            })
+        }
+    };
+
+    let (small, large) = least_of_tries(within, runs(cost * 4));
+    assert!(
+        within(small.cpu, large.cpu),
+        "a linear reading under a lasting load: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+
+    let (small, large) = least_of_tries(within, runs(cost * 16));
+    assert!(
+        !within(small.cpu, large.cpu),
+        "a square under a lasting load: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
 }
 
 /// The most the whole verdict on one command may take in an optimised build. The Bash hook's
@@ -1483,56 +1543,3 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         );
     }
 }
-
-// [DEBUG-9121] measurement probe, removed before commit.
-#[cfg(target_os = "linux")]
-#[allow(unsafe_code)]
-fn debug_9121_usage() -> (i64, i64) {
-    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
-    unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut u) };
-    (u.ru_minflt, u.ru_nivcsw)
-}
-#[cfg(not(target_os = "linux"))]
-fn debug_9121_usage() -> (i64, i64) { (0, 0) }
-
-fn debug_9121_measure(label: &str) {
-    let ground = Ground::new();
-    let runs = 5;
-    let mut out = vec![format!("[DEBUG-9121] {label}")];
-    for (shape, line) in shapes(MAX_NESTING) {
-        if !(shape.contains("glued into one word") || shape.contains("heredocs that never close")) { continue; }
-        for mode in MODES {
-            let sizes = [16 * 1024, 64 * 1024, 124 * 1024];
-            let cmds: Vec<String> = sizes.iter().map(|&b| line(b)).collect();
-            let mut cpu = vec![Vec::new(); sizes.len()];
-            let mut flt = vec![Vec::new(); sizes.len()];
-            let mut csw = vec![Vec::new(); sizes.len()];
-            for _ in 0..runs {
-                for (k, cmd) in cmds.iter().enumerate() {
-                    let taken = ground.verdict_time(cmd, mode);
-                    cpu[k].push(taken.cpu);
-                    flt[k].push(taken.dbg_flt);
-                    csw[k].push(taken.dbg_csw);
-                }
-            }
-            let mut row = format!("{shape} {mode}:");
-            for k in 0..sizes.len() {
-                cpu[k].sort();
-                row += &format!(" {}KB cpu min {:?} med {:?} max {:?} |", sizes[k] / 1024, cpu[k][0], cpu[k][runs / 2], cpu[k][runs - 1]);
-                flt[k].sort(); csw[k].sort();
-                row += &format!(" flt min {} max {} csw min {} max {} |", flt[k][0], flt[k][runs - 1], csw[k][0], csw[k][runs - 1]);
-            }
-            row += &format!(" ratio64/16 min {:.2} | ratio124/16 min {:.2}",
-                cpu[1][0].as_secs_f64() / cpu[0][0].as_secs_f64(),
-                cpu[2][0].as_secs_f64() / cpu[0][0].as_secs_f64());
-            out.push(row);
-        }
-    }
-    panic!("{}", out.join("\n"));
-}
-
-#[test]
-fn debug_9121_probe_beside() { debug_9121_measure("beside other tests"); }
-
-#[test]
-fn debug_9121_probe_alone() { debug_9121_measure("alone on the runner"); }
