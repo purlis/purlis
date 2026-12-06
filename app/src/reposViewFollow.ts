@@ -35,6 +35,13 @@ export type Following = {
 /** What the view does next: what it now holds, and whether to ask the whole model again. */
 export type Step = { following: Following; ask: boolean };
 
+/** **How long a follower waits to ask again after a failed ask** (the project still opening,
+ *  when no event will come), doubling each time up to {@link LAST_RETRY_MS}. */
+export const FIRST_RETRY_MS = 1_000;
+
+/** The longest wait between two asks that failed. */
+export const LAST_RETRY_MS = 30_000;
+
 /** **At mount**: nothing held, and the first ask out. */
 export const ASKING: Following = { model: undefined, asking: true, out: true, held: [] };
 

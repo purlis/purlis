@@ -1560,6 +1560,43 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "a stack of the state folder's letters",
             "pushd dev.purlis.app; ",
         ),
+        // Values made through an operator, each name looked for once (#9061 class 6).
+        ("operator values assigned and never read", "a=${PWD%/}; "),
+        (
+            "an operator value carried into a subshell that closes",
+            "x=${PWD%/}; (cd \"$x/a\" && cargo test); cat b; ",
+        ),
+        (
+            "an operator value copied to a name read",
+            "cp ${HOME%/}/a b; cat c; ",
+        ),
+        // Text runners and other programs' operands, each segment read once (#9093 round 3).
+        (
+            "a loose operator value beside text runners it cannot reach",
+            "echo \"${HOME%/}\"; . ./a; ",
+        ),
+        (
+            "other programs' operands after an operator value copied",
+            "cp ${HOME%/}/a b; sort c d; ",
+        ),
+        // A search path exported and an interpreter after it, each word read once (#9118
+        // round 4).
+        (
+            "a search path exported before an interpreter",
+            "export PATH=${HOME%/}/b:$PATH; python3 a; ",
+        ),
+        // Inline scripts and names-only walks after an operator value, each segment read once
+        // (#9126 round 5).
+        (
+            "inline scripts and walks after an operator value",
+            "a=${PWD%/}; awk 1 d; find \"${PWD%/}\" -name e; ",
+        ),
+        // A chain of names set from one another, and `printf -v` and `read` setting them, each
+        // read once into the closure of holders (#9132 round 6).
+        (
+            "a chain of holders set by assignment, printf -v and read",
+            "a=${PWD%/}; b=$a; printf -v c %s $b; read d <<< $c; export d; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));

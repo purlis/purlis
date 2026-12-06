@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{
-    AllowedRepo, ChatId, HeldSink, Kind, ObjectRepo, Outcome, Refusal, Unanswered,
+    AllowedRepo, ChatId, HeldSink, Kind, Node, ObjectRepo, Outcome, Refusal, Unanswered,
 };
 use purlis_core::heldact::Requested;
 use purlis_core::mergehold::{HeadSha, LandAs, Repo};
@@ -50,10 +50,12 @@ impl HeldSink for Sink {
 struct Pulls;
 
 impl ObjectRepo for Pulls {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
         match id {
-            "PR_kwDO_1" | "PR_nonumber" | "PR_unanswered" => Some("acme/app".to_owned()),
-            "PR_other" => Some("acme/other".to_owned()),
+            "PR_kwDO_1" | "PR_nonumber" | "PR_unanswered" => {
+                Some(Node::new("acme/app", "PullRequest"))
+            }
+            "PR_other" => Some(Node::new("acme/other", "PullRequest")),
             _ => None,
         }
     }
@@ -67,7 +69,7 @@ impl ObjectRepo for Pulls {
         if id == "PR_unanswered" {
             return Err(Unanswered);
         }
-        let path = self.repo_of(kind, host, id);
+        let path = self.repo_of(kind, host, id).map(|node| node.repo);
         Ok(path.filter(|_| id == "PR_kwDO_1").map(|path| (path, 7)))
     }
 }
@@ -85,8 +87,13 @@ const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
 
 /// `field` of pull request `id`, with no pin.
 fn mutate(s: &Scene, field: &str, id: &str) -> Outcome {
-    let q =
-        format!("mutation{{ {field}(input:{{pullRequestId:\"{id}\"}}){{ clientMutationId }} }}");
+    // A dequeue names its pull request by `id`; every other merge mutation by `pullRequestId`.
+    let key = if field == "dequeuePullRequest" {
+        "id"
+    } else {
+        "pullRequestId"
+    };
+    let q = format!("mutation{{ {field}(input:{{{key}:\"{id}\"}}){{ clientMutationId }} }}");
     s.send(
         "POST",
         "api.github.com",
@@ -749,7 +756,7 @@ fn gh_pr_merge_on_a_merge_queue_is_refused_naming_the_pinned_enqueue_and_nobody_
 struct CountedPulls(Arc<std::sync::atomic::AtomicUsize>);
 
 impl ObjectRepo for CountedPulls {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
         Pulls.repo_of(kind, host, id)
     }
 

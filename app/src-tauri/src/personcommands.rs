@@ -104,7 +104,11 @@ pub(crate) const REGISTRY: &[Entry] = &[
     act("sweep_setting_set"),
     act("folder_put_back"),
     act("set_aside_delete"),
-    act("folder_reveal"),
+    // A4.3's (R-124): the core opens the mark's place by its held walk (#9115).
+    Entry {
+        core: Some("reveal_set_aside"),
+        ..act("folder_reveal")
+    },
     // M2b's (#8168): the Repos view's carriers. Push, pull, wire and merge when checks pass
     // change the project or ask the forge to merge, so each is the person's. A chat reaches
     // the same work through its own way in, which holds it (`purlis worktree push`, the merge

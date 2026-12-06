@@ -572,6 +572,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "repo_check_page",
     "repo_branch_merge_when_checks_pass",
     "repo_branch_change",
+    // Reveal in {Finder} of a folder purlis set aside (A4.3, R-124): the person's, from their window.
+    "folder_reveal",
     // The answer to a chat's sandbox block (#1538), and one to several tasks' (#1508).
     "allow_sandbox_block",
     "allow_sandbox_block_for_tasks",

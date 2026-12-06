@@ -1313,7 +1313,9 @@ fn check_relation(
     let own = |id: &u64| {
         objects
             .repo_of(Kind::GitHub, &repo.host, &issue_node_id(*id))
-            .is_some_and(|path| path.eq_ignore_ascii_case(&repo.path))
+            .is_some_and(|node| {
+                node.typename == "Issue" && node.repo.eq_ignore_ascii_case(&repo.path)
+            })
     };
     if ids.iter().all(own) {
         Ok(())

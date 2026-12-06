@@ -24,7 +24,7 @@ use purlis_core::forge::pin::{NoPin, Pin};
 use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
 use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
 use purlis_core::forge::proxy::{
-    EndpointKind, Kind, ObjectRepo, PullHead, PullRef, Unanswered, Verdict,
+    EndpointKind, Kind, Node, ObjectRepo, PullHead, PullRef, Unanswered, Verdict,
 };
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
@@ -150,7 +150,7 @@ fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
 struct AsksTheForge(Arc<OnceLock<Arc<FakeForge>>>);
 
 impl ObjectRepo for AsksTheForge {
-    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<Node> {
         const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
             ... on PullRequest { repository { nameWithOwner } } \
             ... on Issue { repository { nameWithOwner } } \
@@ -158,9 +158,11 @@ impl ObjectRepo for AsksTheForge {
         if kind != Kind::GitHub {
             return None;
         }
-        self.ask(QUERY, node_id)?["data"]["node"]["repository"]["nameWithOwner"]
-            .as_str()
-            .map(str::to_ascii_lowercase)
+        let answer = self.ask(QUERY, node_id)?;
+        let node = &answer["data"]["node"];
+        let repo = node["repository"]["nameWithOwner"].as_str()?;
+        let typename = node["__typename"].as_str()?;
+        Some(Node::new(repo.to_ascii_lowercase(), typename))
     }
 
     /// The pull request a node id is, asked as the app's lookup asks (`NUMBER_QUERY`), so a held
@@ -173,7 +175,10 @@ impl ObjectRepo for AsksTheForge {
     ) -> Result<Option<(String, u64)>, Unanswered> {
         const NUMBER_QUERY: &str =
             "query($id: ID!) { node(id: $id) { ... on PullRequest { number } } }";
-        let Some(repo) = self.repo_of(kind, host, node_id) else {
+        let Some(Node { repo, .. }) = self
+            .repo_of(kind, host, node_id)
+            .filter(|node| node.typename == "PullRequest")
+        else {
             return Ok(None);
         };
         let number = self

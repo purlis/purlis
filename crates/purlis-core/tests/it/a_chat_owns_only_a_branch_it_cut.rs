@@ -1438,8 +1438,13 @@ fn lineage_never_reaches_a_delete() {
 struct DeletingHead(&'static str);
 
 impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
-    fn repo_of(&self, _: purlis_core::forge::proxy::Kind, _: &str, id: &str) -> Option<String> {
-        (id == "PR_1").then(|| "acme/app".to_owned())
+    fn repo_of(
+        &self,
+        _: purlis_core::forge::proxy::Kind,
+        _: &str,
+        id: &str,
+    ) -> Option<purlis_core::forge::proxy::Node> {
+        (id == "PR_1").then(|| purlis_core::forge::proxy::Node::new("acme/app", "PullRequest"))
     }
 
     fn pull_head(

@@ -2504,7 +2504,12 @@ impl Hosting {
         // The id it runs under, as its composition names it.
         start.program = Some(program.clone());
         let started_by = peer.scope();
-        let reporting = match channel.as_ref().map(|channel| channel.report_to(number)) {
+        // A Probe reports nothing (#8288): nothing it says is read, so it is issued no token.
+        let reporting = match channel
+            .as_ref()
+            .filter(|_| start.kind != ProgramKind::Probe)
+            .map(|channel| channel.report_to(number))
+        {
             Some(Ok(reporting)) => Some(reporting),
             Some(Err(why)) => {
                 self.end_confinements_of(&program);
@@ -2756,6 +2761,7 @@ impl Hosting {
         let hosting = self.clone();
         let ended = program.clone();
         let run = start.run.clone();
+        let a_probe = start.kind == ProgramKind::Probe;
         running.when_it_ends(Box::new(move |exit| {
             {
                 let mut state = hosting.state();
@@ -2792,6 +2798,16 @@ impl Hosting {
                 host_record.ended(&ended);
             }
             end_kept.store(true, Ordering::Release);
+            // **No route outlives a Probe** (#8288): its confinement, and the doors to the
+            // desktop held with it, end with its program, before anyone is told it ended. This
+            // thread is not the runtime's, so they end here, once the host's state is let go of:
+            // a confinement's proxy tells the host what it reached as it ends.
+            if a_probe {
+                let ending = take_confinements(&mut hosting.state(), |owner| {
+                    *owner == Owner::Program(ended.clone())
+                });
+                drop(ending);
+            }
             hosting.tell(&Pushed::Ended {
                 program: ended,
                 run,
@@ -4563,11 +4579,20 @@ impl session::Host for Hosting {
                 self.undo_turn(&project, turn, peer).await
             }
             Command::StartProgram(start) => {
+                // Only a Probe names a clone to push from (#8288), whatever starts it.
+                if start.kind != ProgramKind::Probe && start.probe_clone.is_some() {
+                    return Err(Refusal {
+                        code: session::MALFORMED.into(),
+                        why: purlis_session_protocol::probe::NOT_A_PROBE_WITH_A_CLONE.into(),
+                    });
+                }
                 if let Some(projects) = self.projects_kept_in() {
                     self.code().program_starting(&projects)?;
                 }
                 match start.kind {
-                    ProgramKind::Harness | ProgramKind::Shell => self.start(*start, peer).await,
+                    ProgramKind::Harness | ProgramKind::Shell | ProgramKind::Probe => {
+                        self.start(*start, peer).await
+                    }
                     ProgramKind::Browser => self.start_browser(*start, peer).await,
                 }
             }
