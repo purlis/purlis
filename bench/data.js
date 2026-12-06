@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796539614308,
+  "lastUpdate": 1796540640042,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70896,6 +70896,48 @@ window.BENCHMARK_DATA = {
             "value": 102.4325355,
             "unit": "ms",
             "extra": "median of 5 runs: 100.714, 101.956, 102.433, 102.515, 103.247 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d657054c5a4d75957021576fa7be258c731f1769",
+          "message": "Linear-time test: the ratio takes the least of up to five runs, so a loaded runner no longer drops the queue (#9121) (#9130)\n\n* probe(9121): measure the two shapes on Linux runners [DEBUG-9121, removed before merge]\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94FEZYD6Y4H6Y7CCB53RDSJ\nPurlis-Persona: steward\n\n* Guard timing: the ratio takes the least of up to five runs, small and large in turn (#9121)\n\nNeither shape grows faster than its command: alone on a Linux runner every\nshape read 3.95x for 4x with under 2% between runs, and on macOS 7.7x for\n7.7x from 16 to 124 KB. Beside other tests on the runner one run took up to\n1.5x its least, and a runner stayed loaded across the one retry made at once,\nso two queue drops read 6.7x and 7.0x. Load adds CPU time and never takes it\naway, so the least of more runs is nearer the guards' own cost, and a square\nstays over the bound however often it is timed.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94FEZYD6Y4H6Y7CCB53RDSJ\nPurlis-Persona: steward\n\n* Linear-time test: the new unit test sheds the shell's steering like every test here (#9121)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94FEZYD6Y4H6Y7CCB53RDSJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T06:03:53Z",
+          "tree_id": "a30f1fd8520c550a98167735806871a7e7ab4734",
+          "url": "https://github.com/purlis/purlis/commit/d657054c5a4d75957021576fa7be258c731f1769"
+        },
+        "date": 1796540628332,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.719426,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.708, 0.710, 0.719, 0.728, 0.731 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.56795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.284, 16.558, 16.568, 16.677, 16.764 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.523403,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.202, 101.410, 101.523, 101.746, 101.790 ms"
           }
         ]
       }
