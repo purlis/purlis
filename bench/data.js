@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796523811680,
+  "lastUpdate": 1796530345787,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70728,6 +70728,48 @@ window.BENCHMARK_DATA = {
             "value": 101.559207,
             "unit": "ms",
             "extra": "median of 5 runs: 101.031, 101.336, 101.559, 101.676, 102.154 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0ee9592da9e975a733c655b249903d6893ab8684",
+          "message": "Forge proxy: carry a GraphQL id only as the node type its argument takes (#9100, replaces #9125) (#9133)\n\n* Forge proxy: carry a GraphQL id only as the node type its argument takes (#9100)\n\nObjectRepo::repo_of now returns the node's type with its repo, read in the\nsame forge answer (__typename), so each node is still asked once. check_scoped,\nthe milestone check, update-branch's head and the held-merge repo check the\ntype against the type each input key takes: an issue, a milestone or the repo\nof the chat's own repo given as a pullRequestId is refused as GraphqlOtherRepo.\nA seam row shows it, red on main first. pull_of no longer asks a number of a\nnode that is not a pull request.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M941B6S9KVK2MFES4184ZRR5\nPurlis-Persona: steward\n\n* Changelog fragment for #9100\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M941B6S9KVK2MFES4184ZRR5\nPurlis-Persona: steward\n\n* Forge route: the takes table carries a dequeue's id, an issue's duplicate and parent; no head repository by id; ADR 0128 note (#9100)\n\ndequeuePullRequest names its pull request by id, so takes(GitHub, dequeuePullRequest, id)\nis PullRequest; closeIssue.duplicateIssueId and createIssue.parentIssueId take an Issue, as\nmain carried. The headRepositoryId row is dropped: a head repository named by id is not\none the route resolves (#7526, #7544). Rows red on revert for each, for REST relations\nanswered as a pull request, mutation_repo, a wrong-type id as a variable, in a list and in\na nested object, and a GitLab noteable.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M945XMGXN24M85QJCPQ0147H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T03:15:37Z",
+          "tree_id": "d7a46e2f0778ed9d7f28ddd70623c01d85df7675",
+          "url": "https://github.com/purlis/purlis/commit/0ee9592da9e975a733c655b249903d6893ab8684"
+        },
+        "date": 1796530334838,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6783735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.644, 0.662, 0.678, 0.711, 0.739 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.647478,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.325, 16.548, 16.647, 16.655, 16.795 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.773101,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.343, 101.753, 101.773, 101.779, 101.876 ms"
           }
         ]
       }
