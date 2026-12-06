@@ -372,8 +372,8 @@ fn a_clones_pack_store_is_opened_once_for_all_its_branches() {
     assert!(read.iter().all(Option::is_some), "{read:?}");
     assert_eq!(tally.started, 0, "no process");
     // Each branch: its loose ref, its loose object looked for, its packed object; and the
-    // store's one opening.
-    assert_eq!(tally.git_file_reads, 3 * 3 + 1);
+    // store's one opening, and the clone's `config`, read once for its object format (#9071).
+    assert_eq!(tally.git_file_reads, 3 * 3 + 1 + 1);
 }
 
 /// **A last commit is never read through a linked `objects` folder** (#8995): as `tip_of`
