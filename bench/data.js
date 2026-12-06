@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796580589041,
+  "lastUpdate": 1796583878365,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71022,6 +71022,48 @@ window.BENCHMARK_DATA = {
             "value": 101.968616,
             "unit": "ms",
             "extra": "median of 5 runs: 100.243, 100.892, 101.969, 102.198, 103.694 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c8be7dbd4bfaba38ceef5addda5ad3a60556d800",
+          "message": "A refused ref or commit write says what to do instead, case by case (#9043) (#9141)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M961HAVCYT2C89CDXS23EYY8\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T18:15:43Z",
+          "tree_id": "79898fe9dfe1a4eb19b88aba0e9b260f5f2137e2",
+          "url": "https://github.com/purlis/purlis/commit/c8be7dbd4bfaba38ceef5addda5ad3a60556d800"
+        },
+        "date": 1796583869111,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.566913,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.562, 0.567, 0.569, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2717155,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.187, 16.228, 16.272, 16.296, 16.349 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.27003049999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.598, 100.795, 101.270, 101.569, 101.713 ms"
           }
         ]
       }
