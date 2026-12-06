@@ -90,6 +90,7 @@ function core() {
               piece: "one",
               path: `${at("alpha")}/.worktrees/svc/one`,
               branch: "one",
+              name: "one",
               wired: true,
               stale: false,
             },
