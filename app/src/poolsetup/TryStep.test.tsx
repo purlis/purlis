@@ -242,7 +242,9 @@ describe("TryStep", () => {
 
   it("opens a chat in the workspace its test chat started in", async () => {
     let step = READY;
-    core({ pool_setup_try: () => ({ failed: null, cancelled: false, forge: [], workspace: "web" }) });
+    core({
+      pool_setup_try: () => ({ failed: null, cancelled: false, forge: [], workspace: "web" }),
+    });
     const props = { changed: vi.fn(), onGo: vi.fn(), onOpenChat: vi.fn() };
     const { rerender } = render(<TryStep step={step} pool="dev-box" plane="p" {...props} />);
     await userEvent.click(screen.getByRole("button", { name: "Start a test chat" }));
