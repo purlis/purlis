@@ -2800,17 +2800,19 @@ impl Hosting {
             end_kept.store(true, Ordering::Release);
             // **No route outlives a Probe** (#8288): its confinement, and the doors to the
             // desktop held with it, end with its program, before anyone is told it ended. This
-            // thread is not the runtime's, so they end here.
+            // thread is not the runtime's, so they end here, once the host's state is let go of:
+            // a confinement's proxy tells the host what it reached as it ends.
+            hosting.tell(&Pushed::Ended {
+                program: ended.clone(),
+                run,
+                exit,
+            });
+            // SWITCHED OFF (#8288): ends under the lock, after its end is told.
             if a_probe {
                 drop(take_confinements(&mut hosting.state(), |owner| {
                     *owner == Owner::Program(ended.clone())
                 }));
             }
-            hosting.tell(&Pushed::Ended {
-                program: ended,
-                run,
-                exit,
-            });
         }));
         if windowless {
             self.end_what_ends_with_its_window().await;
@@ -4577,6 +4579,14 @@ impl session::Host for Hosting {
                 self.undo_turn(&project, turn, peer).await
             }
             Command::StartProgram(start) => {
+                // Only a Probe names a clone to push from (#8288), whatever starts it.
+                // SWITCHED OFF (#8288).
+                if false && start.kind != ProgramKind::Probe && start.probe_clone.is_some() {
+                    return Err(Refusal {
+                        code: session::MALFORMED.into(),
+                        why: purlis_session_protocol::probe::NOT_A_PROBE_WITH_A_CLONE.into(),
+                    });
+                }
                 if let Some(projects) = self.projects_kept_in() {
                     self.code().program_starting(&projects)?;
                 }

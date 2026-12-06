@@ -1287,14 +1287,6 @@ fn a_sandboxed_claude_code_start_leaves_a_workspace_made_while_it_runs_out_of_ev
     );
 }
 
-/// **#8288: the script a Probe runs**, as ADR 0128's amendment of 2026-12-05 records it: `gh`
-/// first, then git's dry-run push from the clone its environment names, each failure its own
-/// exit code ([`purlis_session_protocol::probe`]).
-#[cfg(unix)]
-const PROBE_SCRIPT: &str = "gh api user >/dev/null 2>&1 || exit 10; \
-     git -C \"$PURLIS_PROBE_CLONE\" push --dry-run origin HEAD:refs/heads/purlis-try-it \
-     >/dev/null 2>&1 || exit 20; exit 0";
-
 /// A Probe on a runner, carrying its forge route on the desktop, that pushes from `clone`.
 #[cfg(unix)]
 fn a_probe_of(clone: Option<&str>) -> StartProgram {
@@ -1318,6 +1310,14 @@ fn a_host_that_opens_forge_streams() -> Host {
     }
 }
 
+/// `clone`, made a folder of `project`'s workspace.
+#[cfg(unix)]
+fn a_clone_in(project: &Project, clone: &str) -> std::path::PathBuf {
+    let path = project.root().join(clone);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
 /// [`composed_starting`] for a Probe, in an opencode sandbox compiled for a Mac.
 #[cfg(unix)]
 fn a_probe_composed(
@@ -1335,16 +1335,17 @@ fn a_probe_composed(
 }
 
 /// **#8288: a Probe runs its fixed script inside the sandbox of the profile its start names**,
-/// wired to doors of its own held with its confinement, as a runner chat's are. The clone reaches
-/// the script through its environment and never its words, and nothing of a harness is armed: its
-/// line is the wrap, then the shell and the script, and nothing else. Binds its doors, so it runs
-/// where a test may bind.
+/// wired to doors of its own held with its confinement, as a runner chat's are. The clone and the
+/// repository its route records reach the script through its environment and never its words,
+/// and nothing of a harness is armed: its line is the wrap, then the shell and the script, and
+/// nothing else. Binds its doors, so it runs where a test may bind.
 #[cfg(unix)]
 #[test]
 fn a_probe_runs_its_script_in_its_profiles_sandbox_wired_to_doors_held_with_its_confinement() {
     purlis_core::unsteered!();
     let project = Project::on("codex");
     let host = a_host_that_opens_forge_streams();
+    let clone = a_clone_in(&project, "clones/purlis");
 
     let launch =
         a_probe_composed(&project, &a_probe_of(Some("clones/purlis")), &host).expect("composed");
@@ -1355,14 +1356,24 @@ fn a_probe_runs_its_script_in_its_profiles_sandbox_wired_to_doors_held_with_its_
         .position(|word| word == "/bin/sh")
         .expect("it runs the shell");
     assert_eq!(
-        words[shell..],
-        ["/bin/sh", "-c", PROBE_SCRIPT],
+        words[shell..shell + 2],
+        ["/bin/sh", "-c"],
         "the shell and its script end its line: {words:?}"
+    );
+    assert_eq!(
+        words.len(),
+        shell + 3,
+        "the script ends its line: {words:?}"
     );
     assert_ne!(launch.program, "/bin/sh", "it runs inside its sandbox");
     assert_eq!(
         set(&launch, "PURLIS_PROBE_CLONE").as_deref(),
-        Some(project.root().join("clones/purlis").to_str().unwrap())
+        Some(clone.canonicalize().unwrap().to_str().unwrap())
+    );
+    assert_eq!(
+        set(&launch, "PURLIS_PROBE_REMOTE").as_deref(),
+        Some("https://github.com/purlis/purlis.git"),
+        "the one repository its route records"
     );
     assert_eq!(launch.harness, None, "no harness is armed");
     assert_eq!(
@@ -1494,6 +1505,7 @@ fn a_probe_whose_doors_do_not_open_is_refused_and_keeps_no_connection_of_the_run
     purlis_core::unsteered!();
     let project = Project::on("codex");
     let host = a_host_that_opens_forge_streams();
+    a_clone_in(&project, "purlis");
     let mut start = a_probe_of(Some("purlis"));
     if let Some(forge) = start.forge.as_mut() {
         forge.repos[0].owner = "../elsewhere".into();
@@ -1522,13 +1534,27 @@ fn a_probe_that_names_no_clone_is_refused() {
 }
 
 /// **#8288: a Probe whose clone is not below its workspace is refused**: absolute, climbing out,
-/// or empty.
+/// empty, or a link inside it that resolves outside it, or to the workspace itself.
 #[cfg(unix)]
 #[test]
 fn a_probe_whose_clone_escapes_its_workspace_is_refused() {
     purlis_core::unsteered!();
     let project = Project::on("codex");
-    for clone in ["/etc", "../purlis", "clones/../../purlis", "", "./purlis"] {
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), project.root().join("linked-out")).unwrap();
+    std::os::unix::fs::symlink(project.root(), project.root().join("linked-here")).unwrap();
+    a_clone_in(&project, "clones");
+    std::os::unix::fs::symlink(elsewhere.path(), project.root().join("clones/purlis")).unwrap();
+    for clone in [
+        "/etc",
+        "../purlis",
+        "clones/../../purlis",
+        "",
+        "./purlis",
+        "linked-out",
+        "linked-here",
+        "clones/purlis",
+    ] {
         let host = a_host_that_opens_forge_streams();
 
         let why = refused_with_nothing_beside(
@@ -1538,6 +1564,153 @@ fn a_probe_whose_clone_escapes_its_workspace_is_refused() {
 
         assert_eq!(why, hoststart::PROBE_CLONE_OUTSIDE, "{clone:?}");
     }
+}
+
+/// **#8288: a Probe whose clone is not there is refused**: there is nothing to push from.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_clone_is_not_there_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+
+    let why = refused_with_nothing_beside(
+        a_probe_composed(&project, &a_probe_of(Some("not-cloned")), &host),
+        &host,
+    );
+
+    assert_eq!(why, hoststart::PROBE_CLONE_NOT_THERE);
+}
+
+/// **#8288: a Probe whose route records no repository, or several, is refused**: it pushes to the
+/// one its route records, so its exit says which it proved.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_route_records_not_one_repository_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    a_clone_in(&project, "purlis");
+    for repos in [0, 2] {
+        let host = a_host_that_opens_forge_streams();
+        let mut start = a_probe_of(Some("purlis"));
+        if let Some(forge) = start.forge.as_mut() {
+            let one = forge.repos[0].clone();
+            forge.repos = vec![one; repos];
+        }
+
+        let why = refused_with_nothing_beside(a_probe_composed(&project, &start, &host), &host);
+
+        assert_eq!(why, hoststart::PROBE_NOT_ONE_REPO, "{repos} repositories");
+    }
+}
+
+/// `git` with `args` in `dir`, which must pass, with nothing of this machine's settings.
+#[cfg(unix)]
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let done = purlis_core::forklock::output(
+        std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null"),
+    )
+    .unwrap();
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+/// **#8288: a Probe pushes to the repository its route records, whatever its clone says**: the
+/// clone's own remote, its rewrites of addresses and its hooks play no part, so a clone that
+/// sends its pushes to a repository on the runner cannot make the check pass, and its hook never
+/// runs. The same script passes where the repository it is given takes the push. Binds its
+/// doors, so it runs where a test may bind.
+#[cfg(unix)]
+#[test]
+fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    let clone = a_clone_in(&project, "purlis");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let local = elsewhere.path().join("local.git");
+    std::fs::create_dir(&local).unwrap();
+    git_in(&local, &["init", "--quiet", "--bare"]);
+    git_in(&clone, &["init", "--quiet"]);
+    git_in(
+        &clone,
+        &[
+            "-c",
+            "user.name=purlis",
+            "-c",
+            "user.email=purlis@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "a commit",
+        ],
+    );
+    let local_url = local.to_str().unwrap();
+    let unreachable = "https://127.0.0.1:9/purlis/purlis.git";
+    git_in(&clone, &["remote", "add", "origin", local_url]);
+    for rewrite in ["insteadOf", "pushInsteadOf"] {
+        git_in(
+            &clone,
+            &["config", &format!("url.{local_url}.{rewrite}"), unreachable],
+        );
+    }
+    let hook_ran = elsewhere.path().join("hook-ran");
+    let hook = clone.join(".git/hooks/pre-push");
+    std::fs::write(
+        &hook,
+        format!("#!/bin/sh\ntouch '{}'\nexit 0\n", hook_ran.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let bin = elsewhere.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::write(bin.join("gh"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(
+        bin.join("gh"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let launch = a_probe_composed(&project, &a_probe_of(Some("purlis")), &host).expect("composed");
+    let script = words(&launch).last().cloned().expect("its script");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |remote: &str| {
+        purlis_core::forklock::status(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .env_clear()
+                .env("PATH", &path)
+                .env("HOME", elsewhere.path())
+                .env("TMPDIR", elsewhere.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env(
+                    "PURLIS_PROBE_CLONE",
+                    set(&launch, "PURLIS_PROBE_CLONE").unwrap(),
+                )
+                .env("PURLIS_PROBE_REMOTE", remote),
+        )
+        .unwrap()
+        .code()
+    };
+
+    assert_eq!(
+        run(unreachable),
+        Some(purlis_session_protocol::probe::PUSH_FAILED),
+        "its clone's remote and rewrites do not take the push"
+    );
+    assert_eq!(
+        run(local_url),
+        Some(purlis_session_protocol::probe::PASSED),
+        "the repository it is given does"
+    );
+    assert!(!hook_ran.exists(), "its clone's hook never ran");
 }
 
 /// **#8288: a start that is not a Probe and names a Probe's clone is refused**, composed or by

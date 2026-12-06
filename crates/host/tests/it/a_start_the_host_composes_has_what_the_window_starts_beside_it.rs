@@ -329,6 +329,32 @@ async fn a_probe_is_issued_no_hook_token() {
     assert_eq!(env_of(&spec, "TOKEN").as_deref(), Some(""));
 }
 
+/// **#8288: a start of any kind but a Probe that names a Probe's clone is refused**, a browser's
+/// among them, before anything of it starts.
+#[tokio::test]
+async fn a_start_that_is_not_a_probe_naming_a_clone_is_refused_whatever_its_kind() {
+    let linked = linked().await;
+    for kind in [
+        ProgramKind::Harness,
+        ProgramKind::Shell,
+        ProgramKind::Browser,
+    ] {
+        let mut start = composed(None);
+        start.kind = kind;
+        start.probe_clone = Some("purlis".into());
+
+        let refused = linked.client.start_program(start).await.unwrap_err();
+
+        let refusal = refused.refusal().expect("a refusal");
+        assert_eq!(
+            refusal.why,
+            purlis_session_protocol::probe::NOT_A_PROBE_WITH_A_CLONE,
+            "{kind:?}"
+        );
+    }
+    assert!(linked.runs.ran().is_empty(), "nothing started");
+}
+
 /// **A profile is held to forget only with nothing on it** (#4142): a chat on it keeps it, and
 /// where forgetting it deletes a harness's own folders, so does a chat on no profile there, or
 /// one that named no harness. While it is held, no start on what goes begins.

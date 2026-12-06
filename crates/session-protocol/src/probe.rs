@@ -14,7 +14,8 @@ pub const PASSED: i32 = 0;
 /// `gh api user` failed: the forge did not take the person's sign-in through the route.
 pub const GH_FAILED: i32 = 10;
 
-/// `gh` went through, but git's dry-run push to the clone's `origin` did not.
+/// `gh` went through, but git's dry-run push to the one repository the Probe's route records did
+/// not.
 pub const PUSH_FAILED: i32 = 20;
 
 /// **The version whose host composes a Probe** ([`crate::session::ProgramKind::Probe`],
@@ -25,3 +26,9 @@ pub const PROBES_FORGE: Version = Version {
     major: 1,
     minor: 108,
 };
+
+/// **Why a start that is not a Probe is refused where it names a Probe's clone**
+/// ([`crate::session::StartProgram::probe_clone`]), whatever its kind: only a Probe pushes from
+/// one.
+pub const NOT_A_PROBE_WITH_A_CLONE: &str = "only a forge check names a clone to push from, and \
+     this start is not one, so nothing was started.";

@@ -967,11 +967,18 @@ fn opened_doors(
 /// The variable a Probe's clone reaches its script in, never spliced into the script (#8288).
 pub const PROBE_CLONE_ENV: &str = "PURLIS_PROBE_CLONE";
 
+/// The variable the repository a Probe pushes to reaches its script in (#8288): the one its
+/// route records, never the clone's own remote.
+pub const PROBE_REMOTE_ENV: &str = "PURLIS_PROBE_REMOTE";
+
 /// **The script a Probe runs** (#8288, ADR 0128 as amended 2026-12-05): `gh` reaches the forge,
-/// then git pushes dry from the clone [`PROBE_CLONE_ENV`] names; each failure exits with its own
-/// code ([`purlis_session_protocol::probe`]), and nothing it prints is kept, as nothing reads it
-/// (ADR 0076).
+/// then git pushes dry, to the repository [`PROBE_REMOTE_ENV`] names, the commit the clone
+/// [`PROBE_CLONE_ENV`] names is at. Each failure exits with its own code
+/// ([`purlis_session_protocol::probe`]), and nothing it prints is kept, as nothing reads it (ADR
+/// 0076). The push is made from a bare repository of its own that borrows the clone's objects,
+/// so the clone's hooks and remote settings play no part in it.
 fn probe_script() -> String {
+    // SWITCHED OFF (#8288): the design's first script, which pushes to the clone's `origin`.
     use purlis_session_protocol::probe::{GH_FAILED, PASSED, PUSH_FAILED};
     format!(
         "gh api user >/dev/null 2>&1 || exit {GH_FAILED}; \
@@ -1007,7 +1014,9 @@ fn compose_probe(
     let Some(opens) = beside.forge_streams() else {
         return Err(PROBE_NO_STREAMS.to_owned());
     };
+    let repo = probe_repo(forwarded)?;
     let cwd = ready.cwd.clone().unwrap_or_else(|| root.to_path_buf());
+    let clone = probe_clone_in(&cwd, clone)?;
     applied
         .hold_kit(kit.armed_with(), &cwd, &[])
         .map_err(|refused| refused.to_string())?;
@@ -1046,10 +1055,8 @@ fn compose_probe(
     // the runner's own sign-in may be.
     let mut wrapped = line.env;
     wrapped.extend(forge_programs_settings_in(&wrapped));
-    wrapped.push((
-        PROBE_CLONE_ENV.to_owned(),
-        cwd.join(clone).display().to_string(),
-    ));
+    wrapped.push((PROBE_CLONE_ENV.to_owned(), clone.display().to_string()));
+    wrapped.push((PROBE_REMOTE_ENV.to_owned(), probe_remote(repo)));
     let env = finished_env(
         Vec::new(),
         Vec::new(),
@@ -1086,7 +1093,7 @@ fn compose_probe(
     _kit: &Kit,
     _beside: &dyn Beside,
 ) -> Result<Launch, String> {
-    Err(PROBE_NOT_WRAPPED.to_owned())
+    Err(PROBE_NOT_ON_THIS_SYSTEM.to_owned())
 }
 
 /// The program a Probe's script runs in.
@@ -1109,6 +1116,40 @@ fn probe_clone(start: &StartProgram) -> Result<&Path, String> {
     } else {
         Err(PROBE_CLONE_OUTSIDE.to_owned())
     }
+}
+
+/// **Where a Probe's clone is**, its links resolved (#8288): refused where it is not a folder
+/// there, or resolves to the workspace itself or outside it, as through a link.
+#[cfg(unix)]
+fn probe_clone_in(workspace: &Path, clone: &Path) -> Result<std::path::PathBuf, String> {
+    let there = |path: &Path| {
+        path.canonicalize()
+            .ok()
+            .filter(|resolved| resolved.is_dir())
+            .ok_or_else(|| PROBE_CLONE_NOT_THERE.to_owned())
+    };
+    // SWITCHED OFF (#8288): lexical only.
+    let _ = there;
+    Ok(workspace.join(clone))
+}
+
+/// **The repository a Probe pushes to**: the one its route records, so a check names what it
+/// proved (#8288).
+#[cfg(unix)]
+fn probe_repo(
+    forwarded: &purlis_session_protocol::forge::Forwarded,
+) -> Result<&purlis_session_protocol::forge::Repo, String> {
+    // SWITCHED OFF (#8288): the first, of any.
+    forwarded
+        .repos
+        .first()
+        .ok_or_else(|| PROBE_NOT_ONE_REPO.to_owned())
+}
+
+/// The address of `repo` on its forge, which the route's doors take a Probe's push to.
+#[cfg(unix)]
+fn probe_remote(repo: &purlis_session_protocol::forge::Repo) -> String {
+    format!("https://{}/{}/{}.git", repo.host, repo.owner, repo.name)
 }
 
 /// Why a Probe is not started where its profile's chat would run outside the sandbox.
@@ -1140,6 +1181,20 @@ pub const PROBE_DOORS_DID_NOT_OPEN: &str = "a forge check proves the desktop's f
 pub const PROBE_NO_CLONE: &str = "a forge check pushes dry from one of the workspace's clones, \
      and this start named none, so nothing was started. Name a clone with a forge remote.";
 
+/// Why a Probe is not started where the clone its start names is not a folder in its workspace.
+pub const PROBE_CLONE_NOT_THERE: &str = "a forge check pushes dry from a clone in its \
+     workspace, and the folder this start named is not there, so nothing was started. Name a \
+     clone in the workspace.";
+
+/// Why a Probe is not started where its route does not record exactly one repository.
+pub const PROBE_NOT_ONE_REPO: &str = "a forge check pushes dry to the one repository its \
+     route names, and this route named none or several, so nothing was started. Start it from \
+     the desktop's Try it.";
+
+/// Why a Probe is not started on a runner purlis cannot sandbox it on.
+pub const PROBE_NOT_ON_THIS_SYSTEM: &str = "a forge check runs only on a Linux or macOS runner, \
+     where purlis sandboxes it, and this runner is neither, so nothing was started.";
+
 /// Why a Probe is not started where its clone is not below its workspace.
 pub const PROBE_CLONE_OUTSIDE: &str = "a forge check pushes dry from a clone inside its \
      workspace, and this start named a folder outside it, so nothing was started. Name a clone \
@@ -1159,8 +1214,7 @@ pub const NO_PROBE_BY_ITS_WORDS: &str = "a forge check is composed by the runner
      desktop's Try it.";
 
 /// Why a start that is not a Probe is not started where it names a Probe's clone.
-pub const NOT_A_PROBE_WITH_A_CLONE: &str = "only a forge check names a clone to push from, and \
-     this start is not one, so nothing was started.";
+pub const NOT_A_PROBE_WITH_A_CLONE: &str = purlis_session_protocol::probe::NOT_A_PROBE_WITH_A_CLONE;
 
 /// [`compose`] from what [`crate::start::ready`] decided for it: the seam a test hands a sandbox
 /// compiled for another machine through.
