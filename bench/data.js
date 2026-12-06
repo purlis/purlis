@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796514420397,
+  "lastUpdate": 1796518391531,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -70560,6 +70560,48 @@ window.BENCHMARK_DATA = {
             "value": 101.19619700000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.186, 101.057, 101.196, 102.506, 103.151 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b4467e1aa1fb462b3d662576ad604871fbca664a",
+          "message": "Forge route: gh pr ready and gh pr edit on the chat's own pull request, through the real gh 2.106 (#8023) (#9120)\n\n* Forge route: gh pr ready and gh pr edit on the chat's own pull request, through the real gh and at the seam (#8023)\n\nThe real gh marks its own draft ready and edits its title, body and\nmilestone through the listener against the fake forge; a label by id\nstays refused (LabelById) and another repo's pull request is refused.\nThe seam test replays what gh 2.69 sent first for each command\n(GH_DEBUG=api) and the two mutations, on the chat's repo and another.\n\nOn main these are carried: the 2026-11-27 refusals predate the node\nlookup placing a milestone (#8360) and GraphqlFieldNotCarried (#8569),\nwhen an uncarried field was also reported as GraphqlOtherRepo.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92VBHAWBR7G7D7H8M6KVM24\nPurlis-Persona: steward\n\n* Listener test: rely on GitHub's default label bug instead of making it again (#8023)\n\nThe fake forge holds GitHub's default labels from the start, so the\ntest's POST labels {\"name\":\"bug\"} got GitHub's 422 already_exists.\nA fake-forge unit test pins that answer for a default label in any case.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GKESF6FM9C0ZQM85FEGT8\nPurlis-Persona: steward\n\n* Forge route: gh 2.106's gh pr edit reads a pull request's assignedActors (#8023)\n\ngh 2.106 reads the pull request first for gh pr edit --title/--body/\n--milestone with assignedActors where 2.69 read assignees, and the proxy's\nPullRequest table had no assignedActors, so every edit was refused as\nGraphqlFieldNotCarried. It is carried as a connection of actors, the same\nwho-they-are fields assignees already shows (newer than the vendored\nschema, so listed in NOT_IN_SCHEMA). fake-forge answers it as an empty\nconnection, as it does assignees. The captured document is a seam row\nin both crates.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93JPXG0DN63W9QKEJARXD9B\nPurlis-Persona: steward\n\n* Fake forge: Repository.labels takes orderBy (NAME, CREATED_AT), as gh 2.106's pr edit --add-label reads it; rustfmt the assignedActors row (#8023)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93XQ666XK8NZHM3R9GCR6S0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-05T23:50:31Z",
+          "tree_id": "886a78b91f1aa2a8b09d9a4a4e4d5f7eefd0b3fb",
+          "url": "https://github.com/purlis/purlis/commit/b4467e1aa1fb462b3d662576ad604871fbca664a"
+        },
+        "date": 1796518380633,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.328223,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.324, 0.328, 0.328, 0.336, 0.337 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.529708499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.093, 16.194, 16.530, 16.701, 16.766 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2274415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.786, 101.645, 102.227, 102.245, 102.916 ms"
           }
         ]
       }
