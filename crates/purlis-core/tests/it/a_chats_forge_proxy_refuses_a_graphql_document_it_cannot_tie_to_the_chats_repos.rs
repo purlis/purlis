@@ -35,12 +35,33 @@ fn a_mutation_that_is_not_on_the_list_is_refused() {
     );
     assert!(is_refused(&out, Refusal::GraphqlUnknownMutation), "{out:?}");
     // A ref write is refused as one of its own, which points at the push (#9035).
-    for q in [
-        "mutation{ createRef(input:{repositoryId:\"R_acme_app\", name:\"refs/heads/x\", oid:\"abc\"}){ clientMutationId } }",
-        "mutation{ deleteRef(input:{refId:\"x\"}){ clientMutationId } }",
+    for (q, refusal) in [
+        (
+            "mutation{ createRef(input:{repositoryId:\"R_acme_app\", name:\"refs/heads/x\", oid:\"abc\"}){ clientMutationId } }",
+            Refusal::RefWrite,
+        ),
+        (
+            "mutation{ deleteRef(input:{refId:\"x\"}){ clientMutationId } }",
+            Refusal::RefDelete,
+        ),
+        // A tag made through GraphQL is refused, never held for the person's press (#9043).
+        (
+            "mutation{ createRef(input:{repositoryId:\"R_acme_app\", name:\"refs/tags/v1\", oid:\"abc\"}){ clientMutationId } }",
+            Refusal::RefTag,
+        ),
+        // A commit made on a branch moves it without a push (#9043).
+        (
+            "mutation{ createCommitOnBranch(input:{branch:{repositoryNameWithOwner:\"acme/app\", branchName:\"x\"}, message:{headline:\"m\"}, expectedHeadOid:\"abc\"}){ clientMutationId } }",
+            Refusal::CommitWrite,
+        ),
+        // A document that holds a ref write beside allowed work is refused whole (#9043).
+        (
+            "mutation{ createRef(input:{repositoryId:\"R_acme_app\", name:\"refs/heads/x\", oid:\"abc\"}){ clientMutationId } updatePullRequest(input:{pullRequestId:\"PR_1\", title:\"t\"}){ clientMutationId } }",
+            Refusal::RefWrite,
+        ),
     ] {
         let out = gh(&s, q, serde_json::json!({}));
-        assert!(is_refused(&out, Refusal::RefWrite), "{q}: {out:?}");
+        assert!(is_refused(&out, refusal), "{q}: {out:?}");
     }
 }
 

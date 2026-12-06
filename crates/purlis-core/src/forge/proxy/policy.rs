@@ -81,6 +81,19 @@ pub enum Refusal {
     /// `git push` through the chat's route. A tag made this way is still held for the person's
     /// press ([`super::held::is_a_held_route`]).
     RefWrite,
+    /// **A branch or a tag deleted through the API** (#9043): `DELETE git/refs/…` (GitHub),
+    /// `DELETE repository/branches/…` (GitLab) or GraphQL's `deleteRef`. A push can't stand in for
+    /// it, so the chat is told what to do instead.
+    RefDelete,
+    /// **A tag written through the API** (#9043): `POST git/refs` of `refs/tags/…` that the hold
+    /// did not take, a `PATCH` of a tag, or GraphQL's `createRef` of a tag. A tag is the person's
+    /// to make. Held for the person's press like [`Self::RefWrite`]'s REST tag
+    /// ([`super::held::is_a_held_route`]); GraphQL's is refused.
+    RefTag,
+    /// **A commit made on a branch through the API** (#9043): GitHub's GraphQL
+    /// `createCommitOnBranch` or GitLab's GraphQL `commitCreate`. It moves a branch without a
+    /// push, so it is refused, and the chat is told to commit in its branch folder and push.
+    CommitWrite,
     /// An update to a branch that is not protected and that this chat has no record of owning:
     /// no one's, or another chat's. **The one push refusal the person may answer**: an ask in the
     /// window lets this chat push it ([`crate::windowonly::Control::LetChatPush`]); nothing else
@@ -179,6 +192,12 @@ pub enum DispatchRef {
 
 /// What a chat refused [`Refusal::RefWrite`] is told to do instead (#9035).
 const REF_WRITE_ADVICE: &str = "a ref moves by a push, not through the API: push the branch with `purlis worktree push`, or with `git push` through this chat's forge route, which checks it as the push it is. A tag or a release is the person's to make";
+/// What a chat refused [`Refusal::RefDelete`] is told to do instead (#9043).
+pub(super) const REF_DELETE_ADVICE: &str = "a chat does not delete a branch or a tag: leave it, and ask the person to delete it on the forge (a branch of a merged pull request can go with it when the person merges it with its branch deleted)";
+/// What a chat refused [`Refusal::RefTag`] is told to do instead (#9043).
+pub(super) const REF_TAG_ADVICE: &str = "a tag or a release is the person's to make on the forge: ask the person to make it, naming the commit it is for";
+/// What a chat refused [`Refusal::CommitWrite`] is told to do instead (#9043).
+pub(super) const COMMIT_WRITE_ADVICE: &str = "a commit reaches a branch by a push, not through the API: commit in this chat's branch folder with `purlis worktree commit`, then push it with `purlis worktree push`, or with `git push` through this chat's forge route";
 
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.
@@ -213,6 +232,9 @@ impl Refusal {
                 "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. Ask the person to open a pull request from another chat's branch. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
             ),
             Self::RefWrite => Some(REF_WRITE_ADVICE),
+            Self::RefDelete => Some(REF_DELETE_ADVICE),
+            Self::RefTag => Some(REF_TAG_ADVICE),
+            Self::CommitWrite => Some(COMMIT_WRITE_ADVICE),
             Self::WorkflowDispatch(why) => Some(why.advice()),
             _ => None,
         }

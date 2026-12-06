@@ -627,16 +627,48 @@ fn named_refusal(
     None
 }
 
-/// **A write to a ref through GitHub's API** (#9035): `POST git/refs`, or a `PATCH` or `DELETE`
-/// of a ref under it. None is carried; it is refused as [`Refusal::RefWrite`], which points the
-/// chat at the push.
-fn writes_a_ref(kind: Kind, method: &str, rel: &[String]) -> bool {
-    kind == Kind::GitHub
-        && match method {
-            "POST" => matches(rel, &["git", "refs"]),
-            "PATCH" | "DELETE" => rel.len() > 2 && matches(&rel[..2], &["git", "refs"]),
-            _ => false,
+/// **A write to a ref through the API** (#9035, #9043): GitHub's `POST git/refs`, or a `PATCH` or
+/// `DELETE` of a ref under it, and GitLab's `POST` or `DELETE` of `repository/branches`. None is
+/// carried; each is refused as the case it is, which says what to do instead: a branch is pushed
+/// ([`Refusal::RefWrite`]), a delete is the person's ([`Refusal::RefDelete`]) and so is a tag
+/// ([`Refusal::RefTag`]).
+fn writes_a_ref(kind: Kind, method: &str, rel: &[String], body: Option<&Body>) -> Option<Refusal> {
+    let is = |seg: &String, word: &str| seg.eq_ignore_ascii_case(word);
+    match kind {
+        Kind::GitHub => {
+            let under_tags = rel.get(2).is_some_and(|seg| is(seg, "tags"));
+            match method {
+                "POST" if matches(rel, &["git", "refs"]) => {
+                    let tag = super::held::body_of(body)
+                        .get("ref")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|name| name.starts_with("refs/tags/"));
+                    Some(if tag {
+                        Refusal::RefTag
+                    } else {
+                        Refusal::RefWrite
+                    })
+                }
+                "PATCH" | "DELETE" if rel.len() > 2 && matches(&rel[..2], &["git", "refs"]) => {
+                    Some(match (method, under_tags) {
+                        (_, true) => Refusal::RefTag,
+                        ("DELETE", false) => Refusal::RefDelete,
+                        _ => Refusal::RefWrite,
+                    })
+                }
+                _ => None,
+            }
         }
+        Kind::GitLab => {
+            let on_branches =
+                rel.len() >= 2 && is(&rel[0], "repository") && is(&rel[1], "branches");
+            match method {
+                "POST" if on_branches && rel.len() == 2 => Some(Refusal::RefWrite),
+                "DELETE" if on_branches => Some(Refusal::RefDelete),
+                _ => None,
+            }
+        }
+    }
 }
 
 /// The writes a chat may make on its repo.
@@ -1512,11 +1544,7 @@ pub(crate) fn decide(
     }
     let class = write_class(kind, method, rel)
         .or_else(|| merging.then(|| merge_class(kind, method, rel)).flatten())
-        .ok_or(if writes_a_ref(kind, method, rel) {
-            Refusal::RefWrite
-        } else {
-            Refusal::NotOnList
-        })?;
+        .ok_or_else(|| writes_a_ref(kind, method, rel, body).unwrap_or(Refusal::NotOnList))?;
     check_body(kind, method, rel, target, body, repo, merging)?;
     check_opened_head(kind, method, rel, body, repo, objects, owns)?;
     // A merge the merge routes carry names the head it merges (#8712): one without it would merge
