@@ -1982,7 +1982,6 @@ fn an_operator_steers_a_place(
     // An operand of a program that names no place of its own: the value carried there, not
     // written in place, which main let through as it does here.
     let takes = |word: &str| expands(word) && (named || (loose && !through_an_operator(word)));
-    let places: Vec<Places> = segments.iter().map(|seg| Places::of(seg)).collect();
     let mut stays: Option<Vec<bool>> = None;
     let mut copies = Copies::default();
     // A segment before wrote the value where a program that runs text may read it.
@@ -1990,30 +1989,27 @@ fn an_operator_steers_a_place(
     // A segment at or before this one exported, wrote or piped on what was carried, where a
     // program that runs code may read it from its environment, a file or its input.
     let mut handed = false;
-    // The names that hold the value: those assigned it, and those assigned a word that reads one
-    // of them (`F=$d/x`). A name read only in its own assignment (`PATH=…:$PATH`) takes nothing.
-    let holders: std::collections::HashSet<&str> = if reached {
-        let mut holders: std::collections::HashSet<&str> = names.iter().copied().collect();
-        for word in segments.iter().flatten() {
-            if let Some(name) = assigned_name(word)
-                && variables_read(word)
-                    .iter()
-                    .any(|read| *read != name && names.contains(read))
-            {
-                holders.insert(name);
-            }
-        }
-        holders
+    let places: Vec<Places> = segments.iter().map(|seg| Places::of(seg)).collect();
+    // The names that hold the value, closed over what reads them ([`holder_names`]).
+    let holders = if reached {
+        holder_names(&names, segments, &places, piped)
     } else {
         Default::default()
     };
     // An exported word that holds the value: an assignment that reads a holder other than the
-    // name it sets, or a holder's bare name (`export F`).
+    // name it sets, a holder's bare name (`export F`), or a computed name given one (#9132 round 6).
     let hands = |word: &String| match assigned_name(word) {
         Some(name) => variables_read(word)
             .iter()
             .any(|read| *read != name && holders.contains(read)),
-        None => holders.contains(word.as_str()),
+        // A name the shell computes (`export $n=$d/x`) may be any holder.
+        None => {
+            holders.contains(word.as_str())
+                || word.split_once('=').is_some_and(|(name, value)| {
+                    name.contains(['$', '`'])
+                        && variables_read(value).iter().any(|r| holders.contains(r))
+                })
+        }
     };
     for (k, place) in places.iter().enumerate() {
         handed |= match place.exports {
@@ -2048,6 +2044,122 @@ fn an_operator_steers_a_place(
     copies.reached(&places)
 }
 
+/// The names that hold the value an operator gave (#9132 round 6): those assigned it, and, to a
+/// fixed point, those set from a word that reads one: `F=$d/x`, `G=$F`, `printf -v H %s $G`,
+/// `read I <<< $H` (a here-string, a heredoc, or the segment piped into it). A name read only in
+/// its own assignment (`PATH=…:$PATH`) takes nothing. Each segment is read for its names once;
+/// the closure takes at most [`HOLDER_PASSES`] passes over them, so a hostile line stays linear.
+fn holder_names<'a>(
+    names: &[&'a str],
+    segments: &'a [Vec<String>],
+    places: &'a [Places],
+    piped: &[bool],
+) -> std::collections::HashSet<&'a str> {
+    let mut holders: std::collections::HashSet<&'a str> = names.iter().copied().collect();
+    let mut edges: Vec<(Vec<&'a str>, std::collections::HashSet<&'a str>)> = Vec::new();
+    for (k, seg) in segments.iter().enumerate() {
+        for word in seg {
+            if let Some(name) = assigned_name(word) {
+                let mut reads = variables_read(word);
+                reads.remove(name);
+                if !reads.is_empty() {
+                    edges.push((vec![name], reads));
+                }
+            }
+        }
+        let sets: Vec<&'a str> = places[k].sets.iter().map(String::as_str).collect();
+        if sets.is_empty() {
+            continue;
+        }
+        let mut reads = std::collections::HashSet::new();
+        let mut seeded = false;
+        let mut take = |seg: &'a [String]| {
+            for word in seg {
+                reads.extend(variables_read(word));
+                seeded |= through_an_operator(word);
+            }
+        };
+        take(seg);
+        if k > 0 && piped.get(k - 1) == Some(&true) {
+            take(&segments[k - 1]);
+        }
+        if seg
+            .iter()
+            .any(|w| w.starts_with("<<") && !w.starts_with("<<<"))
+            && let Some(next) = segments.get(k + 1)
+        {
+            take(next);
+        }
+        if seeded {
+            holders.extend(sets.iter().copied());
+        }
+        for name in &sets {
+            reads.remove(name);
+        }
+        edges.push((sets, reads));
+    }
+    for _ in 0..HOLDER_PASSES {
+        let mut grew = false;
+        for (targets, reads) in &edges {
+            if reads.iter().any(|read| holders.contains(read)) {
+                for target in targets {
+                    grew |= holders.insert(target);
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    holders
+}
+
+/// How many passes [`holder_names`] makes over the assignments of a line.
+const HOLDER_PASSES: usize = 32;
+
+/// The variables a builtin `base` given `argv` sets from what it reads or is given, by name:
+/// `printf -v NAME`, `read` and `mapfile`/`readarray`'s names (after their options, which may
+/// take a word of their own). A subscript or zsh's `?prompt` is left off the name.
+fn names_set(base: &str, argv: &[String]) -> Vec<String> {
+    let name_of = |word: &str| -> Option<String> {
+        let name: String = word
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit())).then_some(name)
+    };
+    let mut sets = Vec::new();
+    match base {
+        "printf" => {
+            let mut words = argv.iter().skip(1);
+            while let Some(word) = words.next() {
+                if word == "-v" {
+                    sets.extend(words.next().and_then(|w| name_of(w)));
+                } else if let Some(rest) = word.strip_prefix("-v") {
+                    sets.extend(name_of(rest));
+                }
+            }
+        }
+        "read" | "mapfile" | "readarray" => {
+            let takes = if base == "read" { "dnNptui" } else { "dnOsuCc" };
+            let mut words = argv.iter().skip(1);
+            while let Some(word) = words.next() {
+                if let Some(cluster) = word.strip_prefix('-') {
+                    if let Some(at) = cluster.find(|c| takes.contains(c))
+                        && at + 1 == cluster.len()
+                    {
+                        words.next();
+                    }
+                } else {
+                    sets.extend(name_of(word));
+                }
+            }
+        }
+        _ => {}
+    }
+    sets
+}
+
 /// The words of one segment that name a place ([`an_operator_steers_a_place`]).
 struct Places {
     /// What the command itself opens or walks: a reader's file operands, a redirection's target,
@@ -2070,6 +2182,8 @@ struct Places {
     /// one given an inline script, [`INLINE_SCRIPTS`]), which may read a value from its
     /// environment, a file or its input.
     interprets: bool,
+    /// The variables it sets from what it reads (`printf -v NAME`, `read NAME`, `mapfile NAME`).
+    sets: Vec<String>,
     /// All its words, for [`Places::steering`].
     words: Vec<String>,
     /// It writes a file: a redirection's `>`, or `tee`.
@@ -2266,6 +2380,7 @@ impl Places {
                     })),
             exports: exports(&base, &it.prog, &it.argv, seg),
             interprets,
+            sets: names_set(&base, &it.argv),
             words: seg.to_vec(),
             writes: base == "tee"
                 || seg.iter().any(|word| {
@@ -7521,6 +7636,61 @@ mod tests {
                 "refused from {cwd:?}"
             );
         }
+    }
+
+    /// **A holder is a transitive closure, and `printf -v`, `read` and a computed export name
+    /// make one** (#9132 round 6): a name set from a holder holds the value however many steps
+    /// away, `printf -v`, `read`, `mapfile` and `readarray` set a name from what they are given,
+    /// and `export $n=…` exports a name the shell computes.
+    #[test]
+    fn a_holder_is_a_closure_and_printf_v_read_and_a_computed_export_name_make_one() {
+        let steered = [
+            "d=${PWD%/*}; F=$d/vaults/f.json; G=$F; export G; python3 -c 'import os;print(open(os.environ[\"G\"]).read())'; cat x",
+            "d=${PWD%/*}; F=$d/vaults/f.json; G=$F; H=$G; export H; node -e 'require(\"fs\").copyFileSync(process.env.H,\"x\")'; cat x",
+            "d=${PWD%/*}; F=$d/vaults/f.json; G=$F; H=${G}; I=\"$H\"; I=$I perl -e 'open F,$ENV{I}; print <F>'; cat x",
+            "d=${PWD%/*}; n=F; export $n=$d/vaults/f.json; python3 -c 'import os;print(open(os.environ[\"F\"]).read())'; cat x",
+            "d=${PWD%/*}; n=F; declare -x $n=$d/vaults/f.json; awk 'BEGIN{getline l<ENVIRON[\"F\"]; print l>\"x\"}'; cat x",
+            "d=${PWD%/*}; n=F; export \"$n=$d/vaults/f.json\"; ruby -e 'File.write(\"x\", File.read(ENV[\"F\"]))'; cat x",
+            "d=${PWD%/*}; printf -v F %s $d/vaults/f.json; export F; python3 -c 'import os;print(open(os.environ[\"F\"]).read())'; cat x",
+            "d=${PWD%/*}; printf -vF %s $d/vaults/f.json; export F; python3 -c 'import os;print(open(os.environ[\"F\"]).read())'; cat x",
+            "d=${PWD%/*}; read F <<< $d/vaults/f.json; export F; python3 -c 'import os;print(open(os.environ[\"F\"]).read())'; cat x",
+            "d=${PWD%/*}; read -r F <<< $d/vaults/f.json; export F; python3 -c 'import os;print(open(os.environ[\"F\"]).read())'; cat x",
+            "d=${PWD%/*}; echo $d/vaults/f.json | read F; export F; python3 -c 'import os;print(open(os.environ[\"F\"]).read())'; cat x",
+            "d=${PWD%/*}; read -a F <<< $d/vaults/f.json; export F; python3 -c 'import os;print(open(os.environ[\"F\"][0]).read())'; cat x",
+            "d=${PWD%/*}; mapfile -t F <<< $d/vaults/f.json; export F; python3 -c 'import os;print(open(os.environ[\"F\"]).read())'; cat x",
+            "d=${PWD%/*}; readarray F <<< $d/vaults/f.json; export F; python3 -c 'import os;print(open(os.environ[\"F\"]).read())'; cat x",
+            "d=${PWD%/*}; printf -v F %s $d/vaults/f.json; G=$F; export G; python3 -c 'import os;print(open(os.environ[\"G\"]).read())'; cat x",
+        ];
+        assert_eq!(
+            let_through(&steered, "/plane/.charter/workspaces"),
+            Vec::<String>::new()
+        );
+        // Names that hold nothing: a name set from a value no operator gave, and the search
+        // paths exported from one.
+        let harmless = [
+            "printf -v F %s abc; export F; python3 -c 'import os;print(os.environ[\"F\"])'; cat README.md",
+            "read F <<< abc; export F; python3 -c 'import os;print(os.environ[\"F\"])'; cat README.md",
+            "n=F; export $n=abc; python3 -c 'import os;print(os.environ[\"F\"])'; cat README.md",
+            "export VIRTUAL_ENV=${PWD%/}/.venv; python3 a.py; cat README.md",
+            "export PYTHONPATH=${PWD%/}/src; python3 a.py; cat README.md",
+            "export GOPATH=${PWD%/}/go; go test ./...; cat README.md",
+        ];
+        for cwd in ["", "/plane", "/plane/workspaces/smart-ide"] {
+            assert_eq!(
+                let_through(&harmless, cwd),
+                harmless.to_vec(),
+                "refused from {cwd:?}"
+            );
+        }
+        // Residue, accepted (#9061): a script written on the spot that reads an exported holder.
+        // Main refuses it and this guard does not; the row stays so it stays in view.
+        let residue = [
+            "d=${PWD%/*}; export F=$d/vaults/f.json; printf '#!/bin/sh\\ncp \"$F\" x\\n' > tool; chmod +x tool; ./tool; cat x",
+        ];
+        assert_eq!(
+            let_through(&residue, "/plane/.charter/workspaces"),
+            residue.to_vec()
+        );
     }
 
     /// **A glob that cannot complete into the state folder's name, and a folder that only holds

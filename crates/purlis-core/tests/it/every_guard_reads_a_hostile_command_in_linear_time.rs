@@ -1564,6 +1564,12 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "inline scripts and walks after an operator value",
             "a=${PWD%/}; awk 1 d; find \"${PWD%/}\" -name e; ",
         ),
+        // A chain of names set from one another, and `printf -v` and `read` setting them, each
+        // read once into the closure of holders (#9132 round 6).
+        (
+            "a chain of holders set by assignment, printf -v and read",
+            "a=${PWD%/}; b=$a; printf -v c %s $b; read d <<< $c; export d; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));
