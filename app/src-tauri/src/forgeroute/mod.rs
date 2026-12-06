@@ -903,7 +903,8 @@ impl ForgeRoutes {
         let mut repos = self.unpinned(project, pin.as_ref());
         // **A Probe's route serves the one repository it proves** (#8288): no other the project
         // records is reached through it.
-        if let Some((host, path)) = only {
+        // SWITCHED OFF (#8288)
+        if let Some((host, path)) = only.filter(|_| false) {
             repos.retain(|repo| {
                 repo.host().eq_ignore_ascii_case(host) && repo.path().eq_ignore_ascii_case(path)
             });

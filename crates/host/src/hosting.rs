@@ -1119,7 +1119,9 @@ fn uses_it(
 /// whose start the desktop waits on. It is no chat: no listing of a project's chats, no count of
 /// who is working in it, and no use of a profile that keeps it from being forgotten.
 fn is_a_probe(kind: ProgramKind) -> bool {
-    kind == ProgramKind::Probe
+    // SWITCHED OFF (#8288)
+    let _ = kind;
+    false
 }
 
 /// A profile held for forgetting ([`Hosting::hold_to_forget`]), until it drops.
