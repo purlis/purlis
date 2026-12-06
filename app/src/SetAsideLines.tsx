@@ -6,6 +6,7 @@ import {
   commands,
   REPOS_MODEL_CHANGED,
   type PlaneId,
+  type ReposModel,
   type ReposModelChanged,
   type SetAsideNotice,
 } from "./bindings";
@@ -130,6 +131,15 @@ type Held = {
 
 const NOTHING: Held = { notices: [], viewIsMounted: false };
 
+/** Whether `answer` is a model with its list: what a stand-in core answers may not be. */
+function isAModel(answer: unknown): answer is ReposModel {
+  return (
+    typeof answer === "object" &&
+    answer !== null &&
+    Array.isArray((answer as Partial<ReposModel>).set_aside_notices)
+  );
+}
+
 /**
  * **One project's follow of the model**, shared by every Explorer of it in this window and
  * kept while one is drawn: asked once the window listens for the model's event, then kept by
@@ -172,11 +182,7 @@ class Follow {
     const next: Held =
       model === undefined
         ? this.held
-        : {
-            // An answer that carries no list (a stand-in core's) says nothing is set aside.
-            notices: Array.isArray(model.set_aside_notices) ? model.set_aside_notices : [],
-            viewIsMounted: model.view_is_mounted === true,
-          };
+        : { notices: model.set_aside_notices, viewIsMounted: model.view_is_mounted };
     if (next.notices !== this.held.notices || next.viewIsMounted !== this.held.viewIsMounted) {
       this.held = next;
       for (const tell of this.told) tell();
@@ -202,6 +208,9 @@ class Follow {
       if (this.gone) return;
       if (answer.status !== "ok") return this.fails();
       this.failures = 0;
+      // An answer that is no model (a stand-in core's) says nothing is set aside, and nothing
+      // more is asked of it.
+      if (!isAModel(answer.data)) return;
       this.step(answered(this.following, answer.data));
     }, this.fails);
   }
