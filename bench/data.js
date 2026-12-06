@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796592167052,
+  "lastUpdate": 1796595320313,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71106,6 +71106,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1060005,
             "unit": "ms",
             "extra": "median of 5 runs: 100.297, 100.593, 101.106, 101.277, 102.278 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eb40af782a0d8525b7a75dcff096d1436bf2cab9",
+          "message": "A7a: the scenario runner, the normaliser and one scenario (round 3) (#9147)\n\n* A7a: the scenario runner, the normaliser and one scenario (J4's push and re-push)\n\nPart of #8838.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96C1C8A17DF046W67X1HX0D\nPurlis-Persona: steward\n\n* A7a round 2: the scenario reads through routes the proxy carries, and a proxy refusal breaks the run\n\nThe scenario's reads (commits/<branch with slashes>) were refused by purlis's own proxy, so both\nsides read the same 403 and the night said tested with nothing compared. It now reads\ngit/ref/heads/<branch> and commits?sha=<branch>&per_page=2, which the proxy and the fake both\ncarry (the fake gains git/ref/heads/<branch>), and the runner audits the proxy after each step:\nany refusal but git's NoSentinel challenge stops the run as broken.\n\nAlso: the transcript test reads the steps only; the git and tool probes run with a clean\nenvironment; a gh with no HTTP answer is broken, and gh and git run bounded (a timeout on the\nreal side is forge-unavailable); the normaliser names a digit string apart from a number, numbers\nids by sorted key and keeps a Link it cannot read whole; a push goes exactly to run_branch, a\nleading slash or another case cannot spell a repo out, and a scenario cannot be named for a\ncontract case; a refused transcript prints only its refusal, and the summary is checked before it\nis written.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96EBNHZNQTHNB6RM8NQJHZC\nPurlis-Persona: steward\n\n* A7a round 3: a non-2xx answer projects nothing, the listener's own 5xx is broken not forge-unavailable, and a stalled push is not joined\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96G20KCPEXSEX5HFP6BKC21\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T21:28:38Z",
+          "tree_id": "1fdc8fac4110da65d33eeea4f158b4c1786c8991",
+          "url": "https://github.com/purlis/purlis/commit/eb40af782a0d8525b7a75dcff096d1436bf2cab9"
+        },
+        "date": 1796595309092,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.704691,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.662, 0.700, 0.705, 0.712, 0.715 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4171745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.221, 16.333, 16.417, 16.641, 16.686 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.296165,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.668, 101.059, 101.296, 101.465, 101.557 ms"
           }
         ]
       }
