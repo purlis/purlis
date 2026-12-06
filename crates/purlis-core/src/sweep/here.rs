@@ -139,7 +139,11 @@ impl Deleting {
     /// **The app's queue for the plane whose data home is `data`**, its floor read from the disk
     /// holding `state`. `None` where the data home is not the one the deleting child finds
     /// itself (moved by `$PURLIS_DATA_HOME` or `$XDG_DATA_HOME`): such a run deletes in-process.
-    pub fn start(data: &Path, state: &Path) -> Option<Self> {
+    ///
+    /// `reaped` is told after each pass in which a child ended (R-628): its own lines (a
+    /// `set_aside` where the entry changed after `removed`, a `deleted`) tell no one, so the app
+    /// reads the marks again.
+    pub fn start(data: &Path, state: &Path, reaped: Reaped) -> Option<Self> {
         if super::child::os_data_home().as_deref() != Some(data) {
             return None;
         }
@@ -147,7 +151,7 @@ impl Deleting {
         let (data, state): (PathBuf, PathBuf) = (data.to_owned(), state.to_owned());
         let started = std::thread::Builder::new()
             .name("purlis-deleting".to_owned())
-            .spawn(move || deleting(&data, &state, &from));
+            .spawn(move || deleting(&data, &state, &from, &*reaped));
         if let Err(why) = started {
             tracing::warn!(
                 "purlis: the deleting queue did not start, so it deletes in-process: {why}"
@@ -170,26 +174,38 @@ impl Later for Deleting {
 /// The queue's thread: a pass for each hand-over, and again after a lock's wait while marks
 /// wait. Every wait is on the real clock: this is production's.
 #[cfg(unix)]
-fn deleting(data: &Path, state: &Path, from: &mpsc::Receiver<ulid::Ulid>) {
+fn deleting(
+    data: &Path,
+    state: &Path,
+    from: &mpsc::Receiver<ulid::Ulid>,
+    reaped: &(dyn Fn() + Send + Sync),
+) {
     let clock = SystemClock::new();
     let limits = Limits::default();
     let room = DiskOf(state.to_owned());
     let queue = match Queue::here(data, &room, &clock, &limits) {
-        Ok(Some(queue)) => queue,
+        Ok(Some(queue)) => queue.recording_in(state),
         Ok(None) => return,
         Err(why) => {
             tracing::warn!("purlis: the deleting queue did not start: {why}");
             return;
         }
     };
-    drain(&queue, from);
+    drain(&queue, from, reaped);
 }
+
+/// What the app's queue tells after a pass in which a child ended (`Deleting::start`, on unix).
+pub type Reaped = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// **The app's queue thread's loop** over `queue`: a pass for each hand-over, and again after a
 /// lock's wait, on the queue's own clock, while marks wait; it ends when the last handle goes
 /// and nothing waits.
 #[cfg(unix)]
-pub fn drain(queue: &Queue<'_>, from: &mpsc::Receiver<ulid::Ulid>) {
+pub fn drain(
+    queue: &Queue<'_>,
+    from: &mpsc::Receiver<ulid::Ulid>,
+    reaped: &(dyn Fn() + Send + Sync),
+) {
     let clock = queue.clock();
     let retry = u64::try_from(queue.limits().deleter_lock_retry.as_millis()).unwrap_or(u64::MAX);
     loop {
@@ -215,7 +231,10 @@ pub fn drain(queue: &Queue<'_>, from: &mpsc::Receiver<ulid::Ulid>) {
             }
         }
         // What each child said is logged by the pass.
-        let _ = queue.pass();
+        let passed = queue.pass();
+        if !passed.done.is_empty() || !passed.refused.is_empty() || passed.overran > 0 {
+            reaped();
+        }
     }
 }
 
@@ -227,6 +246,9 @@ pub fn drain(queue: &Queue<'_>, from: &mpsc::Receiver<ulid::Ulid>) {
 pub struct Foreground<'a> {
     #[cfg(unix)]
     queue: Option<Queue<'a>>,
+    /// The marks its passes deleted, and those whose child refused them, in order.
+    #[cfg(unix)]
+    ended: std::sync::Mutex<Ended>,
     #[cfg(not(unix))]
     _none: std::marker::PhantomData<&'a ()>,
 }
@@ -236,7 +258,26 @@ impl<'a> Foreground<'a> {
     /// started, or a test's over a scripted child and T1's clock.
     #[cfg(unix)]
     pub fn over(queue: Queue<'a>) -> Self {
-        Self { queue: Some(queue) }
+        Self {
+            queue: Some(queue),
+            ended: std::sync::Mutex::default(),
+        }
+    }
+
+    /// **The marks its passes ended** (R-628, #9065's item 3): those whose child ended done,
+    /// one of which may have been set aside, and those whose child refused them.
+    pub fn ended(&self) -> Ended {
+        #[cfg(unix)]
+        {
+            self.ended
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        }
+        #[cfg(not(unix))]
+        {
+            Ended::default()
+        }
     }
 
     /// Where the run hands its removed entries: none deletes them in the run's process.
@@ -266,11 +307,27 @@ impl<'a> Foreground<'a> {
     pub fn finish(&self, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize {
         #[cfg(unix)]
         if let Some(queue) = &self.queue {
-            return finish(queue, say);
+            return finish(queue, say, &mut |passed| {
+                let mut ended = self
+                    .ended
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                ended.done.extend(passed.done);
+                ended.refused.extend(passed.refused);
+            });
         }
         let _ = say;
         0
     }
+}
+
+/// **What a [`Foreground`]'s passes ended** (R-628, #9065's item 3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ended {
+    /// The marks whose child ended done, in order.
+    pub done: Vec<ulid::Ulid>,
+    /// The marks whose child refused them: no app's child deletes them either.
+    pub refused: Vec<ulid::Ulid>,
 }
 
 /// **The terminal's progress line before each pass** (R-157): how many removed folders are
@@ -287,7 +344,11 @@ pub fn deleting_said(n: usize) -> String {
 /// lock's doubled wait among them; a mark not due before `deleter_lock_retry_most` has gone by
 /// is left for the app.
 #[cfg(unix)]
-fn finish(queue: &Queue<'_>, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize {
+fn finish(
+    queue: &Queue<'_>,
+    say: &mut dyn FnMut(crate::repocmd::Say),
+    ended: &mut dyn FnMut(super::queue::Passed),
+) -> usize {
     let limits = queue.limits();
     let clock = queue.clock();
     let most = u64::try_from(limits.deleter_lock_retry_most.as_millis()).unwrap_or(u64::MAX);
@@ -306,7 +367,7 @@ fn finish(queue: &Queue<'_>, say: &mut dyn FnMut(crate::repocmd::Say)) -> usize 
         say(crate::repocmd::Say::Info(
             deleting_said(queue.waiting().len()).into(),
         ));
-        let _ = queue.pass();
+        ended(queue.pass());
     }
 }
 
@@ -330,7 +391,10 @@ pub fn with_foreground<T>(
             .then(|| crate::appstate::made(plane).ok())
             .flatten();
         let (Some(data), Some(state)) = (data, state) else {
-            return then(&Foreground { queue: None });
+            return then(&Foreground {
+                queue: None,
+                ended: std::sync::Mutex::default(),
+            });
         };
         let clock = SystemClock::new();
         let limits = Limits::default();
@@ -342,7 +406,10 @@ pub fn with_foreground<T>(
                 None
             }
         };
-        then(&Foreground { queue })
+        then(&Foreground {
+            queue,
+            ended: std::sync::Mutex::default(),
+        })
     }
     #[cfg(not(unix))]
     {

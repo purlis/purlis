@@ -61,9 +61,31 @@ pub struct ReposModel {
     /// [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
     /// keeps no constant of its own (R-625, D24.4).
     pub view_is_mounted: bool,
+    /// **Every standing set-aside mark of the project's workspaces** (R-628, D24.6, D25.5),
+    /// in the order of their ids: until X1 mounts Repos, the window's one feed of a set-aside
+    /// folder, which A4.3 draws on the Explorer's notice line. Read from the marks, at project
+    /// open, when an intent record changes and when the app reaps a deleting child.
+    pub set_aside_notices: Vec<SetAsideNotice>,
     /// The Repos badge: every workspace's needs-you rows and failed clones, as
     /// `reposmodel::badge_of` counts them (R-293).
     pub badge: u32,
+}
+
+/// **A folder purlis set aside, before the Repos view is mounted** (R-628, D24.6, D25.5): one
+/// per standing set-aside mark, read from the marks themselves, never from what one recovery
+/// did, so the deleting child's set-asides and an earlier session's are listed too. A4.3 draws
+/// it on the Explorer's notice line, with Reveal and Dismiss; X1 retires it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SetAsideNotice {
+    /// The mark's id, a ULID: what Dismiss and Reveal name it by.
+    pub mark: String,
+    /// The workspace whose folder it was.
+    pub ws: String,
+    /// The set-aside sentence for its why, with where it is (design §7.1, `said::set_aside`).
+    pub sentence: String,
+    /// Where the entry is.
+    pub path: String,
 }
 
 /// **One filesystem that holds folders** (design §5.4).

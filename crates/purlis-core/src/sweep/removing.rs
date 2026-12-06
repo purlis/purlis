@@ -1381,6 +1381,37 @@ fn purlis_s_own(who: &Who) -> Who {
 /// lock this run can take; a lock naming an open mark, one whose mark cannot be read, and one
 /// anyone else wrote, each stay. Best-effort: what cannot be read is left, and said in the log.
 pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
+    unlock_where(
+        plane,
+        ws,
+        records,
+        &|steps| matches!(steps, Some(steps) if has_ended(steps)),
+    );
+}
+
+/// **Takes off the registration locks in `ws` whose mark these records do not hold** (A4.2b,
+/// R-152, design §3.5 *Moved and copied projects*): a copied project's clones carry the locks
+/// of the original's marks, and its own records start with none. A lock is taken off only
+/// where its reason names a mark of purlis's, that mark's lock can be taken (no removal of it is
+/// under way here), and no record of it is here; one whose mark is here is that mark's
+/// ([`unlock_ended`] and recovery's rows). Recovery's alone, once the project's arrival has
+/// been followed, so a move's marks are read where they now are.
+///
+/// It runs at every recovery, not only a copy's first: it also takes off the lock of a mark
+/// whose record has gone (R1.2's expiry, once it deletes) or that a move's carry left behind.
+/// Each is a registration whose folder purlis no longer removes, so only the lock goes.
+pub(crate) fn unlock_not_held(plane: &Path, ws: &str, records: &dyn Records) {
+    unlock_where(plane, ws, records, &|steps| steps.is_none());
+}
+
+/// The locks of purlis's in `ws` whose mark's lock can be taken and whose steps, as these
+/// records hold them (`None`: no record of the mark), `unlocks` answers true of, taken off.
+fn unlock_where(
+    plane: &Path,
+    ws: &str,
+    records: &dyn Records,
+    unlocks: &dyn Fn(Option<&[Step]>) -> bool,
+) {
     let repos = match crate::repos::clones(plane, ws) {
         Ok(clones) => clones.repos.into_iter().map(|repo| repo.name),
         Err(why) => {
@@ -1407,10 +1438,10 @@ pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
             let Ok(Some(_held)) = records.lock_mark(&mark) else {
                 continue;
             };
-            let Ok(Some(steps)) = records.steps_of(id) else {
+            let Ok(steps) = records.steps_of(id) else {
                 continue;
             };
-            if !has_ended(&steps) {
+            if !unlocks(steps.as_deref()) {
                 continue;
             }
             match worktree::unlock_registration(plane, ws, &repo, &piece.piece, id) {

@@ -165,7 +165,7 @@ fn the_app_s_queue_retries_a_held_lock_on_the_clock_and_ends_with_its_handles() 
     // The last handle goes while the mark still waits: the thread finishes it first.
     drop(to);
     let queue = &q;
-    let ((), moved) = on_the_clock(&clock, &spy, move || here::drain(queue, &from));
+    let ((), moved) = on_the_clock(&clock, &spy, move || here::drain(queue, &from, &|| {}));
     let started = spy.commands.lock().unwrap().len();
     assert_eq!(started, 2, "held, then tried again and done");
     assert!(moved >= retry, "tried again only after its wait: {moved}");
@@ -255,7 +255,7 @@ fn the_app_s_queue_waits_between_passes_that_finish_nothing() {
         to.send(super::fresh()).unwrap();
         drop(to);
         let queue = &q;
-        let ((), moved) = on_the_clock(&clock, &spy, move || here::drain(queue, &from));
+        let ((), moved) = on_the_clock(&clock, &spy, move || here::drain(queue, &from, &|| {}));
         assert_eq!(
             spy.tried.load(std::sync::atomic::Ordering::SeqCst),
             if refused { 5 } else { 3 },
@@ -267,4 +267,41 @@ fn the_app_s_queue_waits_between_passes_that_finish_nothing() {
         );
         assert!(q.waiting().is_empty());
     }
+}
+
+/// **R-628: the app's queue tells the app once a child ended** (A4.2b, #8160): the child's own
+/// lines (a `set_aside` where its entry changed after `removed`, a `deleted`) tell no one, so the
+/// app reads its marks again on this. A pass whose child only found the lock held tells nothing.
+#[test]
+fn the_app_s_queue_tells_the_app_once_a_child_ended() {
+    purlis_core::unsteered!();
+    let exe = std::env::current_exe().unwrap();
+    let limits = limits();
+    let spy = Spy::scripted(&[(0, Some(i32::from(LOCK_HELD))), (0, Some(i32::from(DONE)))]);
+    let room = FullVolume::new();
+    let clock = VirtualClock::new(1_764_000_000_000, 0);
+    let q = Queue::new(
+        &exe,
+        Platform::Linux,
+        &|_| None,
+        &spy,
+        &room,
+        &clock,
+        &limits,
+    );
+    let (to, from) = mpsc::channel();
+    to.send(super::fresh()).unwrap();
+    drop(to);
+    let told = std::sync::atomic::AtomicUsize::new(0);
+    let (queue, counted) = (&q, &told);
+    let reaped = move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    };
+    on_the_clock(&clock, &spy, move || here::drain(queue, &from, &reaped));
+    assert_eq!(spy.commands.lock().unwrap().len(), 2, "held, then done");
+    assert_eq!(
+        told.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "told once, after the child that ended, not after the held lock"
+    );
 }

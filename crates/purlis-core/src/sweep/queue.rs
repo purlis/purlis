@@ -225,6 +225,10 @@ pub struct Passed {
     pub overran: usize,
     /// What each ended child said on its standard error, bounded.
     pub said: Vec<(ulid::Ulid, String)>,
+    /// The marks whose child refused them, or could not read their record
+    /// ([`child::REFUSED`], [`child::UNREADABLE`]): the next app's child would refuse them the
+    /// same way, so they are left to `purlis doctor` (#9065's item 3).
+    pub refused: Vec<ulid::Ulid>,
 }
 
 /// **The queue** (see the module).
@@ -239,6 +243,8 @@ pub struct Queue<'a> {
     limits: &'a Limits,
     waiting: Mutex<Vec<Waiting>>,
     plain: Mutex<Option<String>>,
+    /// The project's app state its priority fact is recorded in, for `purlis doctor`.
+    recording: Option<PathBuf>,
 }
 
 impl<'a> Queue<'a> {
@@ -266,6 +272,7 @@ impl<'a> Queue<'a> {
             limits,
             waiting: Mutex::new(Vec::new()),
             plain: Mutex::new(None),
+            recording: None,
         }
     }
 
@@ -315,6 +322,31 @@ impl<'a> Queue<'a> {
         command
     }
 
+    /// **This queue, recording in the project's app state `state`** (R-501, R-146): why its
+    /// children run plain, where the background class was refused, in
+    /// [`super::small::Small::DeletingPriority`], which `purlis doctor` reads; cleared once a
+    /// child runs in that class again. Best effort: a record not written is logged.
+    #[must_use]
+    pub fn recording_in(mut self, state: &Path) -> Self {
+        self.recording = Some(state.to_owned());
+        self
+    }
+
+    /// Records `plain` as the priority fact, where this queue records and it changed.
+    fn record_priority(&self, plain: Option<String>) {
+        use super::small::{self, Priority, Small};
+        let Some(state) = &self.recording else {
+            return;
+        };
+        let was: Priority = small::read(state, Small::DeletingPriority);
+        if was.plain == plain {
+            return;
+        }
+        if let Err(why) = small::write(state, Small::DeletingPriority, &Priority { plain }) {
+            tracing::warn!("purlis: the deleters' priority was not recorded: {why}");
+        }
+    }
+
     /// **The clock every wait of this queue is on**, and of whoever waits on its passes
     /// ([`super::here::Foreground::finish`], the app's [`super::here::Deleting`]).
     pub fn clock(&self) -> &'a dyn Time {
@@ -347,6 +379,7 @@ impl<'a> Queue<'a> {
 
     fn plain_because(&self, why: String) {
         tracing::warn!("purlis: removed folders are deleted at normal priority: {why}");
+        self.record_priority(Some(why.clone()));
         *self
             .plain
             .lock()
@@ -524,7 +557,21 @@ impl<'a> Queue<'a> {
                             }
                         }
                     }
-                    Some(code) if code == i32::from(child::DONE) => passed.done.push(child.mark),
+                    Some(code) if code == i32::from(child::DONE) => {
+                        if child.lowered {
+                            // It ran in the background class: the system no longer refuses it.
+                            self.record_priority(None);
+                        }
+                        passed.done.push(child.mark);
+                    }
+                    Some(code)
+                        if code == i32::from(child::REFUSED)
+                            || code == i32::from(child::UNREADABLE) =>
+                    {
+                        // The next app's child would refuse it the same way: left to doctor.
+                        tracing::warn!(mark = %child.mark, code, "purlis: a deleter refused its mark");
+                        passed.refused.push(child.mark);
+                    }
                     Some(code) if code == i32::from(child::LOCK_HELD) => {
                         back.push(self.after(child.mark, held));
                     }

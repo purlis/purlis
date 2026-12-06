@@ -78,6 +78,8 @@ fn recover_ws(
             return;
         }
     };
+    // A copy's registrations locked for a mark it does not hold (R-152, D28.38 as amended).
+    super::unlock_not_held(plane, ws, records);
     let mut rolled: Vec<(Mark, usize)> = Vec::new();
     for mark in marks {
         // The restore record's rows: R2.1's own reader, under Restore's own lock (J-11).

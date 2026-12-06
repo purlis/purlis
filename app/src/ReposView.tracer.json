@@ -405,6 +405,7 @@
     },
     "generation": 1,
     "view_is_mounted": false,
+    "set_aside_notices": [],
     "badge": 0
   },
   "events": [
@@ -841,6 +842,7 @@
         },
         "generation": 1,
         "view_is_mounted": false,
+        "set_aside_notices": [],
         "badge": 0
       },
       "acts": []

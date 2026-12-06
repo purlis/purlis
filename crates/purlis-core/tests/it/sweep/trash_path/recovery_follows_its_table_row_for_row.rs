@@ -38,7 +38,7 @@ fn at(bench: &Bench) -> jiff::Timestamp {
 
 /// **One recovery** of `f`'s workspace through the bench's trash path, the restore record's
 /// rows told to `restored`.
-fn recover_with(
+pub fn recover_with(
     f: &Fixture,
     records: &dyn Records,
     bench: &Bench,
