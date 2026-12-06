@@ -1267,6 +1267,7 @@ fn least_of_tries(
 /// often it is timed.
 #[test]
 fn a_load_that_lasts_across_a_retry_does_not_decide_the_ratio_and_a_square_still_does() {
+    purlis_core::unsteered!();
     let within =
         |small: Duration, large: Duration| large < small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE;
     let cost = Duration::from_millis(225);
