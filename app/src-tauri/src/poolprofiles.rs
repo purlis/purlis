@@ -2673,7 +2673,7 @@ fn another_version(pool: &str, why: &str, theirs: Option<&str>, ours: &str) -> S
                  terminal, or once the runner runs this desktop's version."
             ),
         ),
-        Some(theirs) if false && behind(ours, theirs) => runner_ahead(
+        Some(theirs) if behind(ours, theirs) && theirs.is_empty() => runner_ahead(
             pool,
             format!(
                 "{why}, a newer purlis than this desktop's, so purlis signs nothing in or out \

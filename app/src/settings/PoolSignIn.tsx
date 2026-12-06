@@ -439,7 +439,10 @@ export function PoolSignIn({
   // which says what installing costs first (#8711).
   const updates = useUpdatesHere();
   const updatePurlis =
-    false && runner?.state === "newer" && updates !== undefined && updateWaiting(updates.state)
+    runner?.state === "newer" &&
+    updates !== undefined &&
+    updateWaiting(updates.state) &&
+    updates.shown < 0
       ? updates.show
       : undefined;
 
