@@ -1115,6 +1115,13 @@ fn uses_it(
     }
 }
 
+/// **Whether a program of `kind` is a Probe** (#8288, PR 2): a forge check that lives for seconds,
+/// whose start the desktop waits on. It is no chat: no listing of a project's chats, no count of
+/// who is working in it, and no use of a profile that keeps it from being forgotten.
+fn is_a_probe(kind: ProgramKind) -> bool {
+    kind == ProgramKind::Probe
+}
+
 /// A profile held for forgetting ([`Hosting::hold_to_forget`]), until it drops.
 pub struct HeldToForget {
     hosting: Hosting,
@@ -1162,6 +1169,7 @@ impl Hosting {
             .programs
             .values()
             .filter(|hosted| !hosted.ended && hosted.kind != ProgramKind::Browser)
+            .filter(|hosted| !is_a_probe(hosted.kind))
             .map(|hosted| (hosted.profile.as_deref(), hosted.harness.as_deref()));
         let starting = state
             .starting
@@ -2155,6 +2163,7 @@ impl Hosting {
             .programs
             .iter()
             .filter(|(_, hosted)| knows_browsers || hosted.kind != ProgramKind::Browser)
+            .filter(|(_, hosted)| !is_a_probe(hosted.kind))
             .map(|(id, hosted)| Chat {
                 chat: id.clone(),
                 project: hosted.at.project.clone(),
@@ -3229,6 +3238,7 @@ impl Hosting {
             .filter(|(_, hosted)| {
                 hosted.at == at
                     && hosted.kind != ProgramKind::Browser
+                            && !is_a_probe(hosted.kind)
                     && (asked_for == OpenedBy::ThisHost || hosted.opened_by == asked_for)
             })
             .map(|(id, hosted)| {
@@ -4433,6 +4443,7 @@ impl Hosting {
             .filter(|hosted| {
                 hosted.at == *at && !hosted.ended && hosted.kind != ProgramKind::Browser
             })
+            .filter(|hosted| !is_a_probe(hosted.kind))
             .map(|hosted| Working {
                 number: hosted.number,
                 cwd: hosted.cwd.clone(),
