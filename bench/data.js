@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796595320313,
+  "lastUpdate": 1796599707056,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71148,6 +71148,48 @@ window.BENCHMARK_DATA = {
             "value": 101.296165,
             "unit": "ms",
             "extra": "median of 5 runs: 100.668, 101.059, 101.296, 101.465, 101.557 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9aff200a1e14c08000e4ce2d87a1654857e1a96c",
+          "message": "Ref-write refusal follow-ups: GitLab rows, mixed document, dead arm, pointers for commit writes (Closes #9142) (#9148)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96KTFAJ31VXVTDDJ1YR71SJ\nPurlis-Persona: steward",
+          "timestamp": "2026-12-06T22:45:57Z",
+          "tree_id": "5e5fce642ab88cc88f9dcaf606a163263a944b5f",
+          "url": "https://github.com/purlis/purlis/commit/9aff200a1e14c08000e4ce2d87a1654857e1a96c"
+        },
+        "date": 1796599698858,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4748025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.449, 0.470, 0.475, 0.475, 0.482 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.362372,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.206, 16.344, 16.362, 16.482, 16.731 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.66426150000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.326, 100.492, 101.664, 102.238, 102.244 ms"
           }
         ]
       }
