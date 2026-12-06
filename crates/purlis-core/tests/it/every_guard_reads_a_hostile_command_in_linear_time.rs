@@ -1481,6 +1481,12 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             "a search path exported before an interpreter",
             "export PATH=${HOME%/}/b:$PATH; python3 a; ",
         ),
+        // Inline scripts and names-only walks after an operator value, each segment read once
+        // (#9126 round 5).
+        (
+            "inline scripts and walks after an operator value",
+            "a=${PWD%/}; awk 1 d; find \"${PWD%/}\" -name e; ",
+        ),
     ] {
         let time = |bytes: usize| {
             let cmd = format!("cd workspaces/x/repo; {} true", fill(unit, bytes));

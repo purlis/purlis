@@ -1925,7 +1925,9 @@ fn option_words<'w>(base: &str, argv: &'w [String]) -> impl Iterator<Item = &'w 
 /// by a builtin that takes its name (`set -A dirstack $d`, `read -A`), and any program that runs
 /// code (`python3`, `node`, `perl`, a shell) steers once a segment at or before it exported the
 /// value (`export F=$d/x`, `F=$d cmd`, `set -a`), wrote it to a file or piped it on: the child
-/// reads it from its environment, a file or its input (#9118 round 4).
+/// reads it from its environment, a file or its input (#9118 round 4). So does `awk` or `sed`
+/// with its inline script, a variable assigned behind a zsh flag group (`${(A)dirstack::=…}`),
+/// but not a `find` that only lists names to the terminal (#9126 round 5).
 fn an_operator_steers_a_place(
     raw: &str,
     segments: &[Vec<String>],
@@ -1945,6 +1947,11 @@ fn an_operator_steers_a_place(
     }
     if names.is_empty() && !loose {
         return false;
+    }
+    // A steering variable assigned inside an expansion, read in the text as written: bash's
+    // reading splits zsh's flag group (`(A)`) off into words of its own (#9126 round 5).
+    if expansion_assigns(raw).any(|name| STEERING_VARIABLES.contains(&name)) {
+        return true;
     }
     // Every name read, gathered once, so a run of assignments is read in linear time.
     let named = !names.is_empty() && {
@@ -2016,10 +2023,12 @@ fn an_operator_steers_a_place(
         };
         // A program the text does not spell (`$c $d`, with `c=cd`) may be a move, and one that
         // runs text (`. f`, `eval`, a shell) may run a move or a read written from the value.
-        if place.here.iter().any(|word| steers(word))
+        // A `find` that only lists names to the terminal reads no file where the value took it.
+        let only_shown = place.lists_names && !place.writes && piped.get(k) == Some(&false);
+        if (!only_shown && place.here.iter().any(|word| steers(word)))
             || place.operands.iter().any(|word| takes(word))
             || (place.steering && place.words.iter().any(|word| steers(word)))
-            || (place.runs && (reached || written || place.operator))
+            || (place.runs && !only_shown && (reached || written || place.operator))
             || (place.interprets && handed)
         {
             return true;
@@ -2057,8 +2066,9 @@ struct Places {
     /// What it hands to the environment of what it runs, or of every later program
     /// ([`exports`]).
     exports: Exports,
-    /// Its program runs code ([`heredoc::is_executor`]: a shell, `python3`, `node`, `perl`…),
-    /// which may read a value from its environment, a file or its input.
+    /// Its program runs code ([`heredoc::is_executor`]: a shell, `python3`, `node`, `perl`…, or
+    /// one given an inline script, [`INLINE_SCRIPTS`]), which may read a value from its
+    /// environment, a file or its input.
     interprets: bool,
     /// All its words, for [`Places::steering`].
     words: Vec<String>,
@@ -2068,6 +2078,8 @@ struct Places {
     base: String,
     /// It walks a tree, which may hold any name.
     walks: bool,
+    /// It is a `find` that only lists names ([`lists_names_only`]).
+    lists_names: bool,
     /// Its program is an expansion (`$c`), which may be any program, or runs text or words
     /// given to it ([`RUNS_TEXT`]).
     runs: bool,
@@ -2086,6 +2098,36 @@ const RUNS_TEXT: [&str; 21] = [
     "eval", "source", ".", "exec", "sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh",
     "tcsh", "xargs", "parallel", "trap", "command", "builtin", "find", "env", "autoload",
 ];
+
+/// Programs given an inline script that may read a value from their environment or run a
+/// command with it, beside those [`heredoc::is_executor`] knows: `awk`'s `ENVIRON`, `system`
+/// and `getline`, GNU `sed`'s `e` (#9126 round 5).
+const INLINE_SCRIPTS: [&str; 6] = ["awk", "gawk", "mawk", "nawk", "sed", "gsed"];
+
+/// Whether a `find` given `argv` only lists names: no action that runs a program, deletes or
+/// writes a file, or reads its start points from one (`-exec`, `-execdir`, `-ok`, `-okdir`,
+/// `-delete`, `-fprint`, `-fprint0`, `-fprintf`, `-fls`, `-files0-from`), and no word that may
+/// become one: an expansion, a substitution, a brace or a glob (a file named `-exec` matches
+/// one). The one expansion taken is a suffix trimmed off `$PWD`, `$HOME` or `$OLDPWD`
+/// (`${PWD%/*}`): it keeps their leading `/`, so it is a start point and never an action. A word
+/// is read with any quote or escape left in it taken out, so `-e\xec` is `-exec` (#9126 round 5).
+fn lists_names_only(argv: &[String]) -> bool {
+    const ACTS: [&str; 6] = ["-exec", "-ok", "-delete", "-fprint", "-fls", "-files0"];
+    static TRIM: OnceLock<Regex> = OnceLock::new();
+    let trim = TRIM.get_or_init(|| {
+        Regex::new(r#"^"?\$\{(?:PWD|HOME|OLDPWD)%%?[^}$`'"\\(){]*\}[^$`'"\\(){}*?\[]*"?$"#)
+            .expect("the pattern compiles")
+    });
+    argv.iter().skip(1).all(|word| {
+        let bare: String = word
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+            .collect();
+        trim.is_match(word)
+            || (!word.contains(['$', '`', '{', '}', '*', '?', '['])
+                && !ACTS.iter().any(|act| bare.starts_with(act)))
+    })
+}
 
 /// Programs whose operands name no place: they print them, test them, or set variables or the
 /// shell's options from them ([`Places::operands`]).
@@ -2143,6 +2185,7 @@ impl Places {
         // program to run with no word to move to; a variable (`$c`, `c="cd $d"`) or a brace
         // (`{cd,}`) may be a move.
         let lone_value = it.argv.len() <= 1 && through_an_operator(&it.prog);
+        let lists_names = base == "find" && lists_names_only(&it.argv);
         let runs = ((expands(&it.prog) || it.prog.contains('{')) && !lone_value)
             || RUNS_TEXT.contains(&base.as_str());
         let operands = if reader
@@ -2185,7 +2228,7 @@ impl Places {
                 here.extend(after);
             }
         }
-        let interprets = heredoc::is_executor(&it.prog);
+        let interprets = heredoc::is_executor(&it.prog) || INLINE_SCRIPTS.contains(&base.as_str());
         let inert = here.is_empty()
             && moves.is_empty()
             && copies.is_empty()
@@ -2232,6 +2275,7 @@ impl Places {
                 }),
             base,
             walks,
+            lists_names,
             runs,
             operator: seg.iter().any(|word| through_an_operator(word)),
             inert,
@@ -2440,19 +2484,50 @@ fn assigned_name(word: &str) -> Option<&str> {
 }
 
 /// The names an expansion in `word` assigns (`${NAME=…}`, `${NAME:=…}`, zsh's `${NAME::=…}`):
-/// `: ${HOME::=$d}` moves `~` as `HOME=$d` does (#9118 round 4).
+/// `: ${HOME::=$d}` moves `~` as `HOME=$d` does (#9118 round 4). zsh reads a flag group
+/// (`${(A)dirstack::=…}`) and the signs `=`, `~`, `^` and `+` before the name. A flag's argument
+/// may hold a `)`, so the name is read after each `)` before the next `}` (#9126 round 5). A
+/// group whose end is not within [`FLAG_GROUP_READ`] bytes, or that holds more than eight `)`,
+/// is taken to assign `HOME`, so a hostile word is still read in linear time.
 fn expansion_assigns(word: &str) -> impl Iterator<Item = &str> {
-    word.match_indices("${").filter_map(|(at, _)| {
-        let rest = &word[at + 2..];
-        let name = rest
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-            .count();
-        let after = &rest[name..];
-        (name > 0 && ["=", ":=", "::="].iter().any(|op| after.starts_with(op)))
-            .then(|| &rest[..name])
+    fn unsigned(text: &str) -> &str {
+        text.trim_start_matches(['=', '~', '^', '+'])
+    }
+    word.match_indices("${").flat_map(move |(at, _)| {
+        let rest = unsigned(&word[at + 2..]);
+        let mut doubt = false;
+        let starts: Vec<usize> = if rest.starts_with('(') {
+            let window = rest.floor_char_boundary(FLAG_GROUP_READ);
+            let end = rest[..window].find('}');
+            doubt = end.is_none() && window < rest.len();
+            let closes: Vec<usize> = rest[..end.unwrap_or(window)]
+                .match_indices(')')
+                .map(|(close, _)| close + 1)
+                .take(9)
+                .collect();
+            doubt |= closes.len() > 8;
+            closes
+        } else {
+            vec![0]
+        };
+        let doubt = doubt.then_some("HOME");
+        doubt
+            .into_iter()
+            .chain(starts.into_iter().filter_map(move |start| {
+                let rest = unsigned(&rest[start..]);
+                let name = rest
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                    .count();
+                let after = &rest[name..];
+                (name > 0 && ["=", ":=", "::="].iter().any(|op| after.starts_with(op)))
+                    .then(|| &rest[..name])
+            }))
     })
 }
+
+/// How far [`expansion_assigns`] reads for the end of a zsh flag group.
+const FLAG_GROUP_READ: usize = 256;
 
 /// Whether a builtin `base` given `argv` assigns a variable its words name: one of
 /// [`VARIABLE_NAMERS`] (`read -A dirstack`, `printf -v HOME`), or `set` with `-A` or `+A`
@@ -7234,6 +7309,9 @@ mod tests {
             // round 4).
             "name=${PWD##*/}; echo $name; python3 build.py; cat README.md",
             "export PATH=${HOME%/}/bin:$PATH; python3 build.py; cat README.md",
+            "export VIRTUAL_ENV=${PWD%/}/.venv; python3 build.py; cat README.md",
+            "export PYTHONPATH=${PWD%/}/src; python3 build.py; cat README.md",
+            "export GOPATH=${HOME%/}/go; go build ./...; cat README.md",
         ];
         for cwd in ["", "/plane", "/plane/workspaces/smart-ide"] {
             assert_eq!(
@@ -7340,6 +7418,109 @@ mod tests {
             .is_some(),
             "{line}"
         );
+    }
+
+    /// **A value handed to a program given an inline script, or assigned to a steering variable
+    /// behind a zsh flag group, steers a place** (#9126 round 5): `awk` reads its environment
+    /// (`ENVIRON`) and runs commands (`system`, `getline`), GNU `sed` runs them (`e`), and
+    /// `${(A)dirstack::=…}` sets the stack as `dirstack=(…)` does. A `find` that only lists
+    /// names to the terminal reads no file, so main's verdict on it stands.
+    #[test]
+    fn a_value_handed_to_an_inline_script_or_assigned_behind_a_flag_group_steers_a_place() {
+        assert_eq!(
+            expansion_assigns(": ${(A)dirstack::=$d} ${(s.).A)HOME::=$d} ${=~CDPATH:=x} ${(U)y}")
+                .collect::<Vec<_>>(),
+            ["dirstack", "HOME", "CDPATH"]
+        );
+        // A group whose end is out of reach, or that holds too many `)`, is taken to assign
+        // `HOME`; a hostile word is read in linear time.
+        let open = format!("${{({}", "a".repeat(FLAG_GROUP_READ));
+        assert_eq!(expansion_assigns(&open).collect::<Vec<_>>(), ["HOME"]);
+        assert_eq!(
+            expansion_assigns("${(a))))))))))b}").collect::<Vec<_>>(),
+            ["HOME"]
+        );
+        for unit in ["${(", "${(a))))))))))b}", "${(s.).A)x::=y}", "${(${(${("] {
+            let time = |bytes: usize| {
+                let word = unit.repeat(bytes / unit.len());
+                (0..3)
+                    .map(|_| {
+                        let began = std::time::Instant::now();
+                        let _ = expansion_assigns(&word).count();
+                        began.elapsed()
+                    })
+                    .min()
+                    .unwrap_or_default()
+            };
+            let (small, large) = (time(16 * 1024), time(64 * 1024));
+            assert!(
+                large < small * 10 + std::time::Duration::from_millis(100),
+                "{unit}: 16 KB took {small:?}, 64 KB took {large:?}"
+            );
+        }
+        let steered = [
+            // The value handed to a program given an inline script that reads its environment
+            // or runs a command (`awk`'s `ENVIRON`, `sed`'s `e`), the directory stack assigned
+            // inside an expansion behind a zsh flag group, and a `find` that runs, deletes or
+            // writes, or whose list a later program reads (#9126 round 5).
+            "d=${PWD%/*}; export F=$d/vaults/f.json; awk 'BEGIN{while((getline l<ENVIRON[\"F\"])>0)print l>\"x\"}'; cat x",
+            "d=${PWD%/*}; export F=$d/vaults/f.json; gawk 'BEGIN{system(\"cp \" ENVIRON[\"F\"] \" x\")}'; cat x",
+            "d=${PWD%/*}; export F=$d/vaults/f.json; sed -n '1e cp \"$F\" x' README.md; cat x",
+            ": ${(A)dirstack::=${PWD%/*}}; popd; cat v*/f.json",
+            ": ${(A)dirstack::=${PWD%/*}}; cat ~1/v*/f.json",
+            "d=${PWD%/*}; : ${(A)=dirstack::=$d}; popd; cat v*/f.json",
+            "d=${PWD%/*}; : ${=HOME::=$d}; cat ~/v*/f.json",
+            ": ${(s.).A)dirstack::=${PWD%/*}}; popd; cat v*/f.json",
+        ];
+        assert_eq!(
+            let_through(&steered, "/plane/.charter/workspaces"),
+            Vec::<String>::new()
+        );
+        // A `find` that may run, write or hand on what it walks still leaves a later read's
+        // place unknown.
+        let walked = [
+            "find \"${PWD%/*}\" -name f.json -exec cat {} +",
+            "find \"${PWD%/*}\" -name f.json -e\\xec cat {} +",
+            "find \"${PWD%/*}\" -name f.json '-exec' cat {} +",
+            "o=-exec; find \"${PWD%/*}\" -name f.json $o cat {} +",
+            "find \"${PWD%/*}\" -name f.json -ok cat {} \\;",
+            "find \"${PWD%/*}\" -name f.json > l; tar -T l -cf - | strings",
+            "find \"${PWD%/*}\" -name f.json | xargs cat",
+            "find \"${PWD%/*}\" -name f.json -fprint l; tar -T l -cf - | strings",
+            "find \"${PWD%/*}\" ${HOME:+-exec} cat {} +",
+            "find \"${PWD%/*}\" -name x -e* cat {} +",
+            "find ${HOME:+-exec} cat {} +",
+        ];
+        let then_read: Vec<String> = walked
+            .iter()
+            .map(|line| format!("{line}; cat README.md"))
+            .collect();
+        let then_read: Vec<&str> = then_read.iter().map(String::as_str).collect();
+        for cwd in ["", "/plane"] {
+            assert_eq!(
+                let_through(&then_read, cwd),
+                Vec::<String>::new(),
+                "{cwd:?}"
+            );
+        }
+        let harmless = [
+            // `awk` and `sed` with no value handed to them, and a `find` that only lists names
+            // to the terminal (#9126 round 5).
+            "name=${PWD##*/}; echo $name; awk '{print $1}' README.md; cat README.md",
+            "export PATH=${HOME%/}/bin:$PATH; awk 'BEGIN{print ENVIRON[\"PATH\"]}'; cat README.md",
+            "name=${PWD##*/}; sed -n 1p README.md; cat README.md",
+            "name=${PWD##*/}; echo ${(U)name}; cat README.md",
+            "name=${PWD##*/}; : ${(j:,:)name:=x}; cat README.md",
+            "find \"${PWD%/*}\" -name x; cat README.md",
+            "find \"${PWD%/*}\" -maxdepth 2 -name README.md -print; cat README.md",
+        ];
+        for cwd in ["", "/plane", "/plane/workspaces/smart-ide"] {
+            assert_eq!(
+                let_through(&harmless, cwd),
+                harmless.to_vec(),
+                "refused from {cwd:?}"
+            );
+        }
     }
 
     /// **A glob that cannot complete into the state folder's name, and a folder that only holds
