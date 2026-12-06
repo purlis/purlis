@@ -1559,6 +1559,10 @@ pub struct Reading {
     /// blank between: the `2` of `2>f` is a descriptor, and the `2` of `2 >f` is a word. False
     /// for every word where the line did not lex.
     pub own_glued: Vec<bool>,
+    /// Where each of [`Reading::own`]'s words stands in the text the walk lexed (the command with
+    /// its backticks written as `$( … )`, [`unbacktick`]), as the characters from the first to
+    /// the one past the last; `None` where the line did not lex and nothing measured the word.
+    pub own_span: Vec<Option<(usize, usize)>>,
     /// Whether a `|` or `|&` hands this segment its stdin: the segment before it writes what this
     /// one reads, which may become words of a command it runs (`echo pr merge 5 | xe gh`).
     pub own_piped: bool,
@@ -1639,6 +1643,18 @@ fn read_segments(cmd: &str) -> Vec<Reading> {
             split_in_braces: w.split_in_braces,
             outward: w.joined.argv,
             own_source: w.own.iter().map(source).collect(),
+            own_span: w
+                .own
+                .iter()
+                .map(
+                    |t| match (usize::try_from(t.start), usize::try_from(t.end)) {
+                        (Ok(start), Ok(end)) if measured && start <= end && end <= chars.len() => {
+                            Some((start, end))
+                        }
+                        _ => None,
+                    },
+                )
+                .collect(),
             own_bare: w.own.iter().map(|t| t.bare).collect(),
             own_glued: w
                 .own
