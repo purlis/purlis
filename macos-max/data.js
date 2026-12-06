@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796535935662,
+  "lastUpdate": 1796540288670,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -13384,6 +13384,126 @@ window.BENCHMARK_DATA = {
             "value": 134.5,
             "unit": "ms",
             "extra": "median of 10 switches: 140, 135, 128, 134, 128, 144, 127, 136, 128, 151 ms; worst 151 ms; commit 43ff7d8818a7f10a71b7bcac2f8f938c247ebaef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8c86c43cf014cfef6e2c5a3507fba6f5938c1c84",
+          "message": "Leak guard round 6: holders close over assignments, and builtins that set a name hold the value (replaces #9132) (#9135)\n\n* Leak guard: an operator value carried on leaves the place unknown only where it may steer one (#9061 class 6)\n\nThe carry rule from #9072 made a line lost wherever a value made from\nHOME, PWD or OLDPWD through an operator was assigned and read, or stood\nloose beside any expanding word. That refused harmless lines, by class:\nan echo of such a value, a search path exported from one, a move by one\ninside a subshell that reads nothing before it closes, and a copy from\none to a name nothing on the line reads.\n\nThe value now makes the place unknown only where a word may take it to\na place: a read, a walk, a redirection or a wrapper's folder; a move,\nunless it stays in a subshell whose later commands read nothing and run\nno text; or a copy or link whose landed names a word elsewhere on the\nline may reach (any non-plain word, a walk, a bare folder, a shared\nname compared without case, or any word where the copy may leave any\nname). xargs and parallel keep the old behaviour.\n\nThe names a line reads are now gathered once, so a run of assignments\nis read in linear time (2.5 s at 127 KB on main, 33 ms here); the\nlinear-time test gains that shape and two new carrier shapes.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92V238J2NAVRP8SSQHWS0EX\nPurlis-Persona: steward\n\n* Leak guard: a carried operator value steers through a program the text does not spell, text run, and git (#9061 class 6, round 2)\n\nReview of the first round found three classes it let through that main\nrefuses, each reading a secret in real bash and zsh: a move through a\nprogram word that is an expansion, text written from the carried value\nand then run, and git reading through a link made from it.\n\nWhere the value is carried, a segment whose program is an expansion\n(other than the value alone, as a heredoc line read as a command is) or\nruns text (eval, source, a shell, xargs and the like) now steers, as\ndoes one that writes the operator in its own words. git's words (its -C\nfolder and the files --no-index reads) name places. Each class is a\nsteered row of the class-6 test, red on the first round's head.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M92V238J2NAVRP8SSQHWS0EX\nPurlis-Persona: steward\n\n* Leak guard: a carried operator value steers through a brace-built program, a shell variable it moves or runs by, and any program's operands; a text runner that cannot reach it does not (#9061 class 6, round 3)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M940XSFRQJR5GFH95JZS1AG1\nPurlis-Persona: steward\n\n* Leak guard: time the round-3 carry paths, text runners and other programs' operands (#9061 class 6)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M940XSFRQJR5GFH95JZS1AG1\nPurlis-Persona: steward\n\n* Leak guard round 4: an array set, an in-expansion assignment and an exported carried value steer a place (#9118)\n\nA steering variable assigned by a builtin that takes its name (zsh's set -A,\nread -A, printf -v) or inside an expansion (${NAME:=…}, zsh's ${NAME::=…})\ncounts as assigned. A program that runs code (python3, node, perl, a shell)\nsteers once a segment at or before it exported the carried value, wrote it\nto a file or piped it on, and no longer counts as inert after a move in a\nsubshell. A name read only in its own assignment (PATH=…:$PATH) carries\nnothing to it.\n\nPart of #9061.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M948BE73629VY2191R3FZZVE\nPurlis-Persona: steward\n\n* Leak guard round 4: a linear-time shape and the changelog sentence (#9118)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M948BE73629VY2191R3FZZVE\nPurlis-Persona: steward\n\n* Leak guard round 5: inline scripts, zsh flag groups and a names-only find (#9126)\n\nAn exported holder now counts as handed to a program given an inline\nscript (awk and its variants, sed), and a steering variable assigned\ninside an expansion behind a zsh flag group or sign is read, in the\ntext as written as well, since bash's reading splits the group off. A\nflag group is read within a bounded window, so a hostile word stays\nlinear. A find from an operator value that only lists names to the\nterminal (no action that runs, deletes or writes, no expansion or glob\nthat may become one, output neither piped nor redirected) no longer\nleaves the place unknown, as on main.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94CW6NPGG874CTTHN15AEK1\nPurlis-Persona: steward\n\n* Leak guard round 6: holders close over assignments; printf -v, read and a computed export name hold the value (#9132)\n\nThe names that hold an operator's value are now a closure, to a bounded\nfixed point: a name set from a holder holds it however many steps away.\nprintf -v, read, mapfile and readarray set a name from what they are\ngiven (a word, a here-string, a heredoc or the piped segment), and an\nexport or declare -x whose name the shell computes counts as handing\nover a holder when its value reads one. One form stays open, accepted\nas residue under #9061, with a row that keeps it in view.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M94RMZZK5GD36J13PXCG3FPW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-06T05:57:51Z",
+          "tree_id": "84f8f9828d80c1b780eb05068bd07322db7e3746",
+          "url": "https://github.com/purlis/purlis/commit/8c86c43cf014cfef6e2c5a3507fba6f5938c1c84"
+        },
+        "date": 1796540278266,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 39, 40, 42, 40, 40, 41, 39, 40 ms; worst 46 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 44, 44, 43, 43, 45, 44, 41, 44 ms; worst 56 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 73, 51, 55, 50, 51, 51, 47, 52, 49, 51 ms; worst 73 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 54, 66, 48, 50, 51, 49, 51, 53, 49 ms; worst 66 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 36, 42, 39, 42, 38, 41, 47, 48, 42 ms; worst 48 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 307.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 312, 311, 306, 298, 315, 307, 308, 307, 304, 313 ms; worst 315 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 51, 44, 42, 50, 35, 46, 48, 42, 47 ms; worst 51 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 130, 157, 131, 146, 122, 130, 121, 128, 130 ms; worst 157 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 38, 43, 39, 37, 40, 42, 42, 46 ms; worst 46 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 39, 37, 40, 38, 39, 38, 41, 41 ms; worst 41 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 45, 41, 44, 40, 41, 40, 44, 39, 43 ms; worst 45 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 35, 44, 38, 44, 42, 40, 43, 44, 41 ms; worst 44 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 57, 40, 42, 45, 40, 42, 36, 51, 70 ms; worst 70 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 267.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 263, 267, 268, 279, 257, 263, 268, 259, 278 ms; worst 279 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 46, 39, 45, 38, 42, 40, 44, 42, 51 ms; worst 51 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 116, 137, 128, 121, 129, 110, 132, 123, 140, 121 ms; worst 140 ms; commit 8c86c43cf014cfef6e2c5a3507fba6f5938c1c84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
