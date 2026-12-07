@@ -4991,25 +4991,34 @@ write into this folder cannot make its own text arrive as the person's.
   anchor and the old list of replaced planes (below), after keeping the new key in its spare and
   the new list, deletes the key last
   (macOS asks the person to allow it), keeps a new key and seals this plane's acceptance. Where
-  macOS refuses, nothing is accepted, and the manual step stays: delete every keychain item named
-  `purlis-seal` in Keychain Access, and the next Accept reads the keychain again and makes a new
+  macOS refuses, nothing is accepted, and the manual step stays: delete every keychain item whose
+  name starts with `purlis-seal` (keeping the two lists below) in Keychain Access, and the next
+  Accept reads the keychain again and makes a new
   key, with no restart
   (#7073). An item made to let every program in (`-A`) is not caught yet
   (#7007). **A write of the key cut short** between its delete and its add leaves the key at
   rest in its spare item (`purlis-seal/spare`, account `answers`): with no key item and the
   app's own spare, the app makes the spare the key again, so every seal still holds; a spare
   another program made is treated as that program's key. **The check that the app owns the
-  key's item** makes it again in place with a spare of its own (`purlis-seal/spare-of-the-probe`,
-  account `answers`), never `purlis-seal/spare`, where Make a new key and accept keeps the new
-  key while it runs; a check cut short leaves the key at rest there, and the app makes it the key
-  again the same way. The press's own check of that spare keeps the new key in the spare's probe
-  spare (`purlis-seal/spare/spare-of-the-probe`, account `answers`), which the key's read and the
-  next press take it from the same way, so no new key is stranded there (#7734's round 4). **A
-  probe spare's own probe takes the other spare of a pair**, never one more segment: the probe of
-  `<service>/spare-of-the-probe` keeps its value in `<service>/spare-of-the-probe-again`, and the
-  probe of that one in the first, so the key's read and the press's sweep cover every depth
-  (`purlis-seal/spare-of-the-probe-again` and `purlis-seal/spare/spare-of-the-probe-again` too;
-  #7734's round 5).
+  key's item** deletes it, which the Keychain lets only the item's owner do, and makes it again
+  with the same key. A delete that removes nothing proves nothing, so a key item that went
+  between the read and the check is treated as another program's. **Nothing keeps the value
+  before that delete** (#7830). After it, a spare of the check's own holds the value until the
+  item is there again (`purlis-seal/spare-proven`, account `answers`), never `purlis-seal/spare`,
+  where Make a new key and accept keeps the new key while it runs; a check cut short there, or
+  another item put where the key was, leaves the key at rest in it, and the app makes it the key
+  again once there is no key item. The press's own check of its spare keeps the new key in
+  `purlis-seal/spare/spare-proven`, which the key's read and the next press take it from the same
+  way (#7734's round 4). **A probe spare's own probe takes the other spare of a pair**, never one
+  more segment: `<service>/spare-proven-again`, whose own probe takes the first, so the key's
+  read and the press's sweep cover every depth (#7734's round 5). A kill between the delete and
+  the spare's write loses the key: every sealed answer then counts as none.
+  Make a new key and accept also reads the lists of replaced planes under a key at rest in the
+  check's spare, so one a displaced key sealed is still taken for purlis's own.
+  **An older build's probe spares are never a key** (#7830): `<service>/spare-of-the-probe` and
+  `<service>/spare-of-the-probe-again`, under `purlis-seal` and `purlis-seal/spare`, were written
+  before anything was proven. With no key item and no other spare, one of them makes every
+  sealed answer read as broken, and Make a new key and accept deletes it.
 - **Read by:** the same, in the app alone. No other process seals or verifies, and an answer it
   cannot verify counts as none. On Linux and Windows a keyring lets any of the person's programs
   read an item, so there the seal stops a hand edit and a sandboxed chat only; with no keyring,
