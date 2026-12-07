@@ -5188,7 +5188,7 @@ impl HostedSessions {
             match told.recv_timeout(A_PROBE_LOOKS_EVERY) {
                 Ok(Ending::Exited(exit)) => {
                     // Closed once it ended: it is no chat, so it keeps no record on the runner.
-                    // SWITCHED OFF (#8288): not closed
+                    link.send(Command::Close { program });
                     return Ok(ProbeOutcome::Ended(probe::read(&exit)));
                 }
                 // Its host ended with it: it did not finish.
@@ -5196,9 +5196,7 @@ impl HostedSessions {
                     return Ok(ProbeOutcome::Ended(Reading::DidNotFinish));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    // SWITCHED OFF (#8288): no limit
-                    let _ = (began, runs_at_most);
-                    let ran_out = false;
+                    let ran_out = began.elapsed() >= runs_at_most;
                     if cancelled() || ran_out {
                         link.send(Command::Stop {
                             chat: program.clone(),
@@ -6967,8 +6965,9 @@ impl SessionHost for HostedSessions {
     ) -> Result<crate::host::ProbeOutcome, String> {
         // Under the person's Cancel as a chat's start is, so it ends the wait for a runner that
         // does not answer, and not only a Probe that runs (#8288).
-        // SWITCHED OFF (#8288): not under the person's Cancel
-        self.a_probe_run(probe, cancel, A_PROBE_RUNS_AT_MOST)
+        cancelled_by(Arc::clone(cancel), || {
+            self.a_probe_run(probe, cancel, A_PROBE_RUNS_AT_MOST)
+        })
     }
 
     fn input(&self, id: u32, bytes: &[u8]) -> Result<(), String> {
