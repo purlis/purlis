@@ -239,7 +239,8 @@ impl Program {
         // no name.
         if rest.iter().all(assigns) {
             match self.head {
-                Head::Assigns if tail.last() != Some(&'=') => return Named::default(),
+                // One ending in `=` too: no word follows it to be an array's `(`.
+                Head::Assigns => return Named::default(),
                 // But for a `$` alone, which is a keyword.
                 Head::Other if self.marked && tail != ['$'] => {
                     return Named {
