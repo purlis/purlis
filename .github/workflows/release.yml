@@ -3015,7 +3015,8 @@ jobs:
           # reads its own version's runner image (`Channel::release_endpoint`). Uploaded on its
           # own before `dev.json` (#8711), so a run that dies between the two never leaves the
           # channel naming a build whose own manifest is missing.
-          tools/replace-release-assets.sh dev dist/dev.json dist/dev-weekly.json dist/dev-$VERSION.json
+          tools/replace-release-assets.sh dev dist/dev-$VERSION.json
+          tools/replace-release-assets.sh dev dist/dev.json dist/dev-weekly.json
           gh release edit dev --repo "$GITHUB_REPOSITORY" \
             --notes "The rolling dev channel. Now: purlis $VERSION, built from $SHA. Not a release — see the stable releases for those."
           {

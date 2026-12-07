@@ -60,9 +60,12 @@ fn a_dev_publish_uploads_its_own_manifest_after_its_assets_and_before_the_channe
         Channel::Dev.weekly_manifest(),
     );
     let assets = format!("tools/replace-release-assets.sh {DEV_TAG} \"${{assets[@]}}\"");
-    let own_at = workflow
-        .find(&own)
-        .unwrap_or_else(|| panic!("release.yml has no `{}` on a line of its own", own.trim_end()));
+    let own_at = workflow.find(&own).unwrap_or_else(|| {
+        panic!(
+            "release.yml has no `{}` on a line of its own",
+            own.trim_end()
+        )
+    });
     let channels_at = workflow
         .find(&channels)
         .unwrap_or_else(|| panic!("release.yml has no `{channels}`"));
