@@ -34,12 +34,13 @@ use std::time::Duration;
 use fake_forge::FakeForge;
 use purlis_core::forge::createdbranches::{self, CreatedBranch, Via};
 use purlis_core::forge::proxy::listener::{
-    ForgeListener, Limits, PushGate, PushRead, PushVerdict, Upstream, UpstreamRequest, Wiring,
+    ForgeListener, Limits, Observe, PushGate, PushRead, PushVerdict, Upstream, UpstreamRequest,
+    Wiring,
 };
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
     EndpointKind, ForgeProxy, ForgeRepoId, HeldSink, Kind, Node, ObjectRepo, PullHead, PullRef,
-    Sentinel, TokenKind, Unanswered,
+    RequestHead, Sentinel, TokenKind, Unanswered,
 };
 use purlis_core::heldact::Requested;
 use purlis_core::secrets::keyring::Secret;
@@ -322,6 +323,23 @@ impl ObjectRepo for FakeObjects {
     }
 }
 
+/// **The GraphQL documents the last `gh` run sent**, refused ones too, for a failed step's
+/// message: a refusal names its rule and not the document it was made of. The bodies only, which
+/// hold no credential.
+#[derive(Default)]
+pub struct Sent(Mutex<Vec<String>>);
+
+impl Observe for Sent {
+    fn request(&self, head: &RequestHead, body: &[u8]) {
+        if head.target.ends_with("/graphql") {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(String::from_utf8_lossy(body).into_owned());
+        }
+    }
+}
+
 /// What one `gh` run did.
 #[derive(Debug)]
 pub struct Ran {
@@ -356,6 +374,7 @@ pub struct GhRoute {
     pub chat: ChatId,
     pub sentinel: Sentinel,
     pub asks: Arc<Asks>,
+    pub sent: Arc<Sent>,
     pub config: PathBuf,
     pub dir: tempfile::TempDir,
 }
@@ -413,6 +432,7 @@ impl GhRoute {
             ],
         );
         fake.must_not_see(sentinel.expose());
+        let sent = Arc::new(Sent::default());
         let wiring = Wiring {
             chat: chat.clone(),
             proxy: proxy.clone(),
@@ -423,7 +443,7 @@ impl GhRoute {
                 ..Limits::default()
             },
             storage: Arc::default(),
-            observe: None,
+            observe: Some(sent.clone()),
             handoff: purlis_core::sandbox::egress::handoff::Secret::random().unwrap(),
             push: Arc::new(RefuseEveryPush),
         };
@@ -436,6 +456,7 @@ impl GhRoute {
             chat,
             sentinel,
             asks,
+            sent,
             config,
             dir,
         }
@@ -479,6 +500,11 @@ impl GhRoute {
             format!("http_unix_socket: {}\nprompt: disabled\n", socket.display()),
         )
         .unwrap();
+        self.sent
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         let sentinel = self.sentinel.expose();
         let mut command = Command::new("gh");
         command
@@ -510,13 +536,23 @@ impl GhRoute {
         }
     }
 
+    /// The GraphQL documents the last `gh` run sent, one a line.
+    pub fn graphql_sent(&self) -> String {
+        self.sent
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .join("\n")
+    }
+
     /// `gh`, which must succeed and not be refused: what it ran.
     pub fn gh_ok(&self, step: &str, args: &[&str]) -> Ran {
         let ran = self.gh(args);
         assert!(
             ran.ok && !ran.said().contains("purlis refused"),
-            "{step}: gh {args:?}:\n{}",
-            ran.said()
+            "{step}: gh {args:?}:\n{}\n--- GraphQL sent\n{}",
+            ran.said(),
+            self.graphql_sent()
         );
         ran
     }

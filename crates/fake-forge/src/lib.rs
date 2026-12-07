@@ -803,6 +803,33 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_branch_is_listed_as_protected_by_a_rule_that_restricts_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let forge = FakeForge::new(dir.path());
+        forge.refuse("main", "protected branch hook declined");
+        let repo = "https://api.github.com/repos/acme/app";
+
+        let (status, listed) = get(
+            &forge,
+            &format!("{repo}/branches?protected=true&per_page=100"),
+        );
+        assert_eq!(status, 200, "{listed}");
+        assert!(listed.contains(r#""name":"main""#), "{listed}");
+        assert_eq!(
+            get(&forge, &format!("{repo}/branches?protected=false")).1,
+            "[]"
+        );
+        let rules = get(&forge, &format!("{repo}/rules/branches/main?per_page=100")).1;
+        assert_eq!(rules, r#"[{"type":"update"}]"#);
+        assert_eq!(
+            get(&forge, &format!("{repo}/branches/main/protection")).0,
+            404
+        );
+
+        assert!(forge.unknown().is_empty(), "{:?}", forge.unknown());
+    }
+
+    #[test]
     fn the_bare_repo_is_advertised_over_smart_http_for_a_fetch_and_a_push() {
         let dir = tempfile::tempdir().unwrap();
         let forge = FakeForge::new(dir.path());

@@ -63,21 +63,33 @@ impl Smoke {
         verdict: Verdict,
         check: impl FnOnce(&GhRoute, &Ran),
     ) {
-        let before = self.r.refusals();
-        let ran = self.r.gh(args);
-        let said = ran.said();
-        let refused = self.r.refusals() > before;
-        match verdict {
-            Verdict::Pass => assert!(
-                !refused && !said.contains("purlis refused") && !said.contains("purlis holds"),
-                "row {n} ({intent}): gh {args:?} was not carried:\n{said}"
-            ),
-            Verdict::Refused => assert!(
-                refused && !ran.ok && said.contains("purlis") && !said.contains("purlis holds"),
-                "row {n} ({intent}): gh {args:?} was not refused:\n{said}"
-            ),
+        // DIAGNOSTIC, one round only: report every row that fails.
+        let one = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let before = self.r.refusals();
+            let ran = self.r.gh(args);
+            let said = ran.said();
+            let refused = self.r.refusals() > before;
+            match verdict {
+                Verdict::Pass => assert!(
+                    !refused && !said.contains("purlis refused") && !said.contains("purlis holds"),
+                    "row {n} ({intent}): gh {args:?} was not carried:\n{said}\n--- GraphQL sent\n{}",
+                    self.r.graphql_sent()
+                ),
+                Verdict::Refused => assert!(
+                    refused && !ran.ok && said.contains("purlis") && !said.contains("purlis holds"),
+                    "row {n} ({intent}): gh {args:?} was not refused:\n{said}"
+                ),
+            }
+            check(&self.r, &ran);
+        }));
+        if one.is_err() {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                format!("DIAGNOSTIC row {n} failed\n").as_bytes(),
+            );
+            // Not counted, so the run stays red at the end.
+            return;
         }
-        check(&self.r, &ran);
         self.rows.push(format!("| {n} | {intent} | {verdict:?} |"));
     }
 }
