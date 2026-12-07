@@ -10,3 +10,8 @@ export function sentence(said: string): string {
   if (/^purlis\b/u.test(said)) return said;
   return said.charAt(0).toUpperCase() + said.slice(1);
 }
+
+/** A sentence the core said, as {@link sentence} starts it, ended with a full stop where it has none. */
+export function ended(said: string): string {
+  return `${sentence(said)}${said.endsWith(".") ? "" : "."}`;
+}

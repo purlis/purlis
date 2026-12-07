@@ -79,6 +79,7 @@ import {
   type ViewTab,
   type WindowDraft,
   type ArtifactFound,
+  type LandQuestion,
 } from "./bindings";
 import { READS, askRead } from "./reads";
 import {
@@ -569,6 +570,8 @@ import {
   type OpenAskPersona,
 } from "./AskPersona";
 import { FromTheProject } from "./FromTheProject";
+import { askLand, LandAsk } from "./ChangeActions";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   CHAT_NOTES,
   chatNote,
@@ -710,6 +713,7 @@ import {
   useNarrowings,
   useNarrowingsSaid,
 } from "./narrowing";
+import { focusStands } from "./Cockpit";
 import {
   landing,
   linkToGroup,
@@ -1261,6 +1265,12 @@ export const PlaneView = memo(function PlaneView({
   const [liveAsk, setLiveAsk] = useState<string>();
   /** The repo the "Remove from workspace" question is about, while it is open (#1228). */
   const [membershipAsk, setMembershipAsk] = useState<{ workspace: string; repo: string }>();
+  /** Land the change… pressed on a Repos row (M2, R-611): the change's own landing question. */
+  const [reposLanding, setReposLanding] = useState<{
+    workspace: string;
+    change: string;
+    question: LandQuestion;
+  }>();
   /**
    * The workspace the operator last PICKED, which is not always the one drawn.
    *
@@ -3483,6 +3493,8 @@ export const PlaneView = memo(function PlaneView({
    * folder is gone is forgotten here (`useNarrowed`).
    */
   const { place: cockpit, spot } = useNarrowed(held, ofWorkspace, workspaceState);
+  /** Whether the Explorer draws its narrowed head, which holds the sidebar's title (N2.1). */
+  const narrowedHere = cockpit !== undefined && focusStands(workspaceState, cockpit) !== undefined;
   useNarrowingsSaid(plane, ofWorkspace, narrowings, viewsHeard);
 
   // Where a chat starts: **the spot the explorer picked**, and the focused workspace's own
@@ -6910,6 +6922,81 @@ export const PlaneView = memo(function PlaneView({
   );
 
   /**
+   * **The Repos view's new acts** (M2, R-300), each its own command, each the core's answer said.
+   * Push never commits. A merge of a change's branch is refused by the core (R-611).
+   */
+  const reposActs = useMemo(() => {
+    const ran = async <T,>(
+      call: () => Promise<{ status: "ok"; data: T } | { status: "error"; error: string }>,
+    ): Promise<{ ok: true; data: T } | { ok: false; refused: string }> => {
+      const answer = await call().catch((err: unknown) => ({
+        status: "error" as const,
+        error: String(err),
+      }));
+      return answer.status === "error"
+        ? { ok: false, refused: answer.error }
+        : { ok: true, data: answer.data };
+    };
+    /** What a verb said, and the workspace read again, since the clone or folder moved. */
+    const said = (lines: string[] | string): Ran => {
+      setRereadWorkspace((asked) => asked + 1);
+      const words = typeof lines === "string" ? lines : lines.join(" ");
+      return words === "" ? { ok: true } : { ok: true, said: words };
+    };
+    return {
+      pushCommits: async (cut: Cut): Promise<Ran> => {
+        const answer = await ran(() =>
+          commands.repoFolderPush(plane, cut.workspace, cut.repo, cut.piece),
+        );
+        return answer.ok ? said(answer.data) : answer;
+      },
+      pullCommits: async (workspace: string, repo: string): Promise<Ran> => {
+        const answer = await ran(() => commands.repoClonePull(plane, workspace, repo));
+        return answer.ok ? said(answer.data) : answer;
+      },
+      wireAgain: async (cut: Cut): Promise<Ran> => {
+        const answer = await ran(() =>
+          commands.repoFolderWireAgain(plane, cut.workspace, cut.repo, cut.piece),
+        );
+        return answer.ok ? said(answer.data) : answer;
+      },
+      openCheck: async (workspace: string, repo: string, request: number): Promise<Ran> => {
+        const answer = await ran(() => commands.repoCheckPage(plane, workspace, repo, request));
+        if (!answer.ok) return answer;
+        return openUrl(answer.data).then(
+          (): Ran => ({ ok: true }),
+          (): Ran => ({ ok: false, refused: "The browser did not open. Try again." }),
+        );
+      },
+      mergeWhenChecksPass: async (
+        workspace: string,
+        repo: string,
+        branch: string,
+        seen: string,
+      ) => {
+        const answer = await ran(() =>
+          commands.repoBranchMergeWhenChecksPass(plane, workspace, repo, branch, seen),
+        );
+        return answer.ok ? said(answer.data) : answer;
+      },
+      landChange: async (workspace: string, repo: string, branch: string): Promise<Ran> => {
+        const found = await ran(() => commands.repoBranchChange(plane, workspace, repo, branch));
+        if (!found.ok) return found;
+        if (found.data === null)
+          return {
+            ok: false,
+            refused: `${branch} is part of no change, so there is none to land. Use Merge instead.`,
+          };
+        const change = found.data;
+        const asked = await askLand(plane, workspace, change, repo);
+        if ("refused" in asked) return { ok: false, refused: asked.refused };
+        setReposLanding({ workspace, change, question: asked.ok });
+        return { ok: true };
+      },
+    };
+  }, [plane]);
+
+  /**
    * Hands a key the palette claimed to the chat in front.
    *
    * **It writes the bytes the pane's own terminal would have written.** The palette takes
@@ -9130,6 +9217,7 @@ export const PlaneView = memo(function PlaneView({
       removeWorktree,
       mergeWorktree,
       declareWorktreeDone,
+      ...reposActs,
       // A clone picked from its menu is the explorer's own pick one level up: the same state,
       // so the explorer marks it and `New tab` starts there (charter-app#174).
       pickClone: (repo, path) => pickSpot({ repo, path }),
@@ -9233,6 +9321,7 @@ export const PlaneView = memo(function PlaneView({
       focusWorkspace,
       ignoreNeedsYou,
       mergeWorktree,
+      reposActs,
       newBranch,
       cloneMissing,
       declareWorktreeDone,
@@ -12495,6 +12584,11 @@ export const PlaneView = memo(function PlaneView({
                           onSearchKey={keepExplorerSearchKey}
                           // Files dropped from the file manager on the workspace's own (#5378).
                           onDropFiles={workspaceWrites.drop}
+                          // A chat chosen from the narrowed head's count comes forward (N2.1).
+                          onOpenChat={showChat}
+                          // New chat here: the window's New chat, which starts at the narrowed
+                          // spot already; N3 gives it the slot and the tab chip (R-385).
+                          onNewChatHere={newChat}
                         />
                       )}
                     />
@@ -12764,8 +12858,12 @@ export const PlaneView = memo(function PlaneView({
                 }}
                 keys={SIDE_KEYS_SAID}
                 onPick={pickSideView}
-                // The side panel's header (R123): Chats draws its own; Explorer names the workspace.
-                heads={{ chats: null, explorer: ofWorkspace ?? OUTSIDE_TITLE }}
+                // The side panel's header (R123): Chats draws its own; Explorer names the workspace,
+                // and while it is narrowed its head draws the title row, "Only <name>" (N2.1).
+                heads={{
+                  chats: null,
+                  explorer: narrowedHere ? null : (ofWorkspace ?? OUTSIDE_TITLE),
+                }}
                 // Right-click on a view's icon (#1740): its move, the catalogue's fourth reader.
                 menu={(view, to, tab) => (
                   <Menued on={{ on: "view", view, to }} offers={found} onPress={press}>
@@ -13245,6 +13343,19 @@ export const PlaneView = memo(function PlaneView({
                       });
                       // Read the plane again: the marks come from what is on disk, not from this press.
                       setReplan((asked) => asked + 1);
+                    }}
+                  />
+                )}
+
+                {reposLanding !== undefined && (
+                  <LandAsk
+                    plane={plane}
+                    workspace={reposLanding.workspace}
+                    change={reposLanding.change}
+                    question={reposLanding.question}
+                    onClose={(ran) => {
+                      setReposLanding(undefined);
+                      if (ran) rereadPanels();
                     }}
                   />
                 )}

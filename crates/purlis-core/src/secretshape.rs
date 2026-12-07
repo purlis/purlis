@@ -2397,7 +2397,7 @@ fn prefixed_token() -> &'static Regex {
 /// An address that names nobody: a documentation or private-use domain (RFC 2606, RFC 6761,
 /// `.internal`, `.local`, `localhost.localdomain`), a no-reply sender, `git@<host>`, which is an
 /// SSH remote and not a mailbox, or an image's scale suffix (`logo@2x.png`).
-fn names_nobody(address: &str) -> bool {
+pub fn names_nobody(address: &str) -> bool {
     let (local, domain) = address.rsplit_once('@').unwrap_or(("", address));
     let (local, domain) = (local.to_ascii_lowercase(), domain.to_ascii_lowercase());
     let reserved = [

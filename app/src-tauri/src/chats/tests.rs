@@ -14083,3 +14083,59 @@ fn a_chat_reattached_from_a_host_that_recorded_no_start_reads_the_policy_in_forc
     chats.started_afresh(CHAT_ID);
     assert_eq!(chats.start_recorded(3), None);
 }
+
+/// A lift of the sandbox by `by`, as a start reads one.
+fn lifted_by(by: purlis_core::sandbox::By) -> purlis_core::sandbox::Lifted {
+    purlis_core::sandbox::Lifted { by, reason: None }
+}
+
+/// **A chat put back is held to whether its run started without the sandbox** (#8734): a relaunch
+/// decides afresh with no opt-out, so a run the person started without it read as sandboxed, was
+/// made a route and owed a restart that came back sandboxed against their choice.
+#[test]
+fn a_chat_put_back_runs_on_its_runner_without_the_sandbox_as_its_run_started() {
+    assert!(
+        super::runner_runs_it_without_sandbox(true, true, None),
+        "the person's one-run opt-out holds past a relaunch"
+    );
+}
+
+/// **And the other way** (#8734): a level turned off since a run started does not take the
+/// sandbox from the run it was.
+#[test]
+fn a_chat_put_back_that_started_in_the_sandbox_stays_in_it_whatever_the_level_is_now() {
+    use purlis_core::sandbox::{By, Via};
+    assert!(!super::runner_runs_it_without_sandbox(
+        true,
+        false,
+        Some(&lifted_by(By::YourLevel(Via::Relaunch)))
+    ));
+}
+
+/// **Only the person lifts the sandbox of a chat its runner runs** (#2446): this machine having
+/// no sandbox is no lift of the runner's, at a start or a put-back.
+#[test]
+fn a_runner_chat_is_without_the_sandbox_only_by_the_persons_lift() {
+    use purlis_core::sandbox::{By, Os, Via};
+    assert!(super::runner_runs_it_without_sandbox(
+        false,
+        false,
+        Some(&lifted_by(By::Person))
+    ));
+    assert!(super::runner_runs_it_without_sandbox(
+        false,
+        false,
+        Some(&lifted_by(By::YourLevel(Via::Window)))
+    ));
+    assert!(!super::runner_runs_it_without_sandbox(false, false, None));
+    let none_here = lifted_by(By::NoBackend(Os::Windows));
+    assert!(!super::runner_runs_it_without_sandbox(
+        false,
+        true,
+        Some(&none_here)
+    ));
+    assert!(
+        !super::runner_runs_it_without_sandbox(true, true, Some(&none_here)),
+        "a run recorded without it for this machine's want of one alone"
+    );
+}

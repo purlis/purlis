@@ -181,7 +181,7 @@ fn a_reread_refreshes_a_waiting_ask_and_never_raises_one_that_is_gone() {
     assert_eq!(waiting.len(), 1, "the ask at the old head is retired");
     assert_eq!(waiting[0].key, key(MOVED));
 
-    assert!(holds.dont_merge(4, &key(MOVED), the_window()));
+    assert_eq!(holds.dont_merge(4, &key(MOVED), the_window()), Ok(()));
     assert_eq!(
         holds.refresh(
             4,

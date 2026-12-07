@@ -879,9 +879,13 @@ fn step_six_reads_the_holder_last_so_a_claim_made_while_it_reads_keeps_the_folde
         piece: "done".to_owned(),
     };
     let kept = super::confirm_in_place(&plane, &asked, &folder, &at, Some(&done), &broker);
-    assert!(
-        matches!(kept, Some(crate::sweep::PruneKept::HeldOpen(_))),
-        "{kept:?}"
+    assert_eq!(
+        kept,
+        Some(crate::sweep::PruneKept::HeldBy {
+            by: "chat 9".to_owned(),
+            // Found after the folder was judged: design §3.6's words (R-157), the chat named.
+            why: "a chat started in it meanwhile".to_owned(),
+        })
     );
 }
 

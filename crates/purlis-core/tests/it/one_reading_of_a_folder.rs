@@ -215,6 +215,7 @@ fn a_folder_with_its_own_git_state_is_kept_by_tidy_remove_and_prune() {
                 repo: None,
                 dry_run: false,
                 keep_branches: false,
+                no_wait: false,
                 forge: Forge::none(),
                 open: &purlis_core::prune::by_a_terminal,
                 records: &purlis_core::sweep::Memory::new().unwrap(),

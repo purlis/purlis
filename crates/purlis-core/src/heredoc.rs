@@ -860,12 +860,15 @@ pub fn line_pipelines(line: &Line) -> Option<Vec<Pipeline>> {
                         && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
                         || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
                 };
+                // A program named by a pattern (`/bin/ba?h`) is whatever the shell expands it to.
+                let globbed = |it: &shellwrap::Invocation| a_pattern_may_name_a_shell(&it.prog);
                 let executor = cmds.iter().zip(split.iter()).any(|(c, it)| {
                     !c.is_empty()
                         && (is_executor(&c[0])
                             || is_executor(&it.prog)
                             || through_busybox(it)
-                            || sources_stdin(it))
+                            || sources_stdin(it)
+                            || globbed(it))
                 });
                 let shell_runs = |name: &str| is_executor(name) && !is_foreign_interpreter(name);
                 let shell = cmds.iter().zip(split.iter()).any(|(c, it)| {
@@ -873,7 +876,8 @@ pub fn line_pipelines(line: &Line) -> Option<Vec<Pipeline>> {
                         && (shell_runs(&c[0])
                             || shell_runs(&it.prog)
                             || through_busybox(it)
-                            || sources_stdin(it))
+                            || sources_stdin(it)
+                            || globbed(it))
                 });
                 Pipeline {
                     argvs: split.into_iter().map(|it| it.argv).collect(),
@@ -934,94 +938,266 @@ pub struct Enclosing {
 
 /// [`heredoc_opener_words`]'s walk, keeping the enclosing substitutions' commands as well.
 fn opener_walk(line: &Line, start: usize) -> (Vec<String>, Vec<Enclosing>) {
-    let chars = &line.chars;
-    // Command starts saved across open groups, each with where the group opened when it is a
-    // substitution whose output its command receives, and `None` for a subshell or a group.
-    let mut stack: Vec<(usize, Option<usize>)> = Vec::new();
-    let mut btick = false; // inside a backtick substitution?
-    let mut cmd = 0usize;
-    let mut i = 0usize;
-    let n = start.min(chars.len());
-    while i < n {
-        if chars[i] == '\\' {
-            i += 2; // an escaped character is never a delimiter
-            continue;
+    let mut walk = OpenerWalker::new(line);
+    walk.advance(start);
+    (walk.words(start), walk.enclosing())
+}
+
+/// The walk of [`opener_walk`], which can go on from where it stopped: the openers of one line
+/// come in order, and a walk begun again at the front for each read the line's start as many
+/// times as it holds openers (#8861).
+///
+/// The steps depend on the line alone and `start` only says where to stop, so a walk that went
+/// on to a later `start` is the walk that began there.
+struct OpenerWalker<'a> {
+    line: &'a Line,
+    /// Command starts saved across open groups, each with where the group opened when it is a
+    /// substitution whose output its command receives, and `None` for a subshell or a group.
+    stack: Vec<(usize, Option<usize>)>,
+    /// Inside a backtick substitution?
+    btick: bool,
+    cmd: usize,
+    i: usize,
+    /// The fewest frames the stack has held since a caller last set it to the stack's length:
+    /// the frames below it are the ones a caller's notes on them still stand for.
+    low: usize,
+}
+
+impl<'a> OpenerWalker<'a> {
+    fn new(line: &'a Line) -> Self {
+        Self {
+            line,
+            stack: Vec::new(),
+            btick: false,
+            cmd: 0,
+            i: 0,
+            low: 0,
         }
-        // A `$(` inside `"…"` opens a command too (#488). The quote map marks its `$` and `(`
-        // as quoted, since they stand in the string, and what follows them as NOT quoted, since
-        // that is the substitution's command. So the `$(` is asked about before the
-        // quoted-skip, and only where the map shows it opened a command context: inside `'…'`
-        // or `$'…'` it is literal, and the text after it stays quoted.
-        let opens_command = line.starts_with(i, "$(") && !line.quoted(i + 2);
-        // A backtick is asked about BEFORE the quoted-skip, because the quote map marks the
-        // OPENING backtick of a pair inside `"…"` as quoted and its closing partner as not —
-        // correct for that map, and half a pair here. Seeing one half toggled `btick` the wrong
-        // way and left `cmd` past the closing backtick.
-        if chars[i] != '`' && !opens_command && line.quoted(i) {
-            i += 1;
-            continue;
-        }
-        // `${…}` needs no case of its own: `{` saves the command start and `}` restores it, so a
-        // parameter expansion leaves it exactly where it was.
-        if opens_command {
-            stack.push((cmd, Some(i)));
-            cmd = i + 2;
-            i += 2;
-            continue;
-        }
-        let c = chars[i];
-        if c == '`' {
-            // A backtick substitution is a group like `$( … )`, and needs saying separately
-            // because one character both opens and closes it. Without this, a separator INSIDE
-            // the backticks moved the command start past the real program.
-            if btick {
-                cmd = stack.pop().map_or(0, |(saved, _)| saved);
-            } else {
-                stack.push((cmd, Some(i)));
-                cmd = i + 1;
-            }
-            btick = !btick;
-        } else if c == '(' || c == '{' {
-            // `<(` and `>(` are process substitutions: their output is handed on as a path.
-            let handed_on = c == '(' && i > 0 && (chars[i - 1] == '<' || chars[i - 1] == '>');
-            stack.push((cmd, handed_on.then_some(i - usize::from(handed_on))));
-            cmd = i + 1;
-        } else if (c == ')' || c == '}') && !stack.is_empty() {
-            cmd = stack.pop().expect("just checked").0; // the group was an argument
-        } else {
-            match COMMAND_STARTS
-                .iter()
-                .find(|op| line.starts_with(i, op))
-                .copied()
-            {
-                Some(op) => {
-                    cmd = i + op.chars().count();
-                    i += op.chars().count();
-                }
-                None => i += 1,
-            }
-            continue;
-        }
-        i += 1;
     }
-    let enclosing = stack
-        .iter()
-        .filter_map(|&(saved, opened)| {
-            opened.map(|at| {
-                // A `"` right in front belongs to the substitution's word: `"$( … )"` is one.
-                let word_start = if at > saved && chars[at - 1] == '"' {
-                    at - 1
+
+    fn pop(&mut self) -> Option<(usize, Option<usize>)> {
+        let frame = self.stack.pop();
+        self.low = self.low.min(self.stack.len());
+        frame
+    }
+
+    /// Read on up to the `<<` at `start`, which is no earlier than the last one asked for.
+    fn advance(&mut self, start: usize) {
+        let line = self.line;
+        let chars = &line.chars;
+        let n = start.min(chars.len());
+        while self.i < n {
+            let i = self.i;
+            if chars[i] == '\\' {
+                self.i += 2; // an escaped character is never a delimiter
+                continue;
+            }
+            // A `$(` inside `"…"` opens a command too (#488). The quote map marks its `$` and `(`
+            // as quoted, since they stand in the string, and what follows them as NOT quoted, since
+            // that is the substitution's command. So the `$(` is asked about before the
+            // quoted-skip, and only where the map shows it opened a command context: inside `'…'`
+            // or `$'…'` it is literal, and the text after it stays quoted.
+            let opens_command = line.starts_with(i, "$(") && !line.quoted(i + 2);
+            // A backtick is asked about BEFORE the quoted-skip, because the quote map marks the
+            // OPENING backtick of a pair inside `"…"` as quoted and its closing partner as not —
+            // correct for that map, and half a pair here. Seeing one half toggled `btick` the wrong
+            // way and left `cmd` past the closing backtick.
+            if chars[i] != '`' && !opens_command && line.quoted(i) {
+                self.i += 1;
+                continue;
+            }
+            // `${…}` needs no case of its own: `{` saves the command start and `}` restores it, so a
+            // parameter expansion leaves it exactly where it was.
+            if opens_command {
+                self.stack.push((self.cmd, Some(i)));
+                self.cmd = i + 2;
+                self.i += 2;
+                continue;
+            }
+            let c = chars[i];
+            if c == '`' {
+                // A backtick substitution is a group like `$( … )`, and needs saying separately
+                // because one character both opens and closes it. Without this, a separator INSIDE
+                // the backticks moved the command start past the real program.
+                if self.btick {
+                    self.cmd = self.pop().map_or(0, |(saved, _)| saved);
                 } else {
-                    at
-                };
-                Enclosing {
-                    words: shellseg::py_split(&line.slice(saved, at)),
-                    own_word: word_start == saved || is_python_space(chars[word_start - 1]),
+                    self.stack.push((self.cmd, Some(i)));
+                    self.cmd = i + 1;
                 }
-            })
-        })
-        .collect();
-    (shellseg::py_split(&line.slice(cmd, n)), enclosing)
+                self.btick = !self.btick;
+            } else if c == '(' || c == '{' {
+                // `<(` and `>(` are process substitutions: their output is handed on as a path.
+                let handed_on = c == '(' && i > 0 && (chars[i - 1] == '<' || chars[i - 1] == '>');
+                self.stack
+                    .push((self.cmd, handed_on.then_some(i - usize::from(handed_on))));
+                self.cmd = i + 1;
+            } else if (c == ')' || c == '}') && !self.stack.is_empty() {
+                self.cmd = self.pop().expect("just checked").0; // the group was an argument
+            } else {
+                match COMMAND_STARTS
+                    .iter()
+                    .find(|op| line.starts_with(i, op))
+                    .copied()
+                {
+                    Some(op) => {
+                        self.cmd = i + op.chars().count();
+                        self.i += op.chars().count();
+                    }
+                    None => self.i += 1,
+                }
+                continue;
+            }
+            self.i += 1;
+        }
+    }
+
+    /// The words of the command the `<<` at `start` (where the walk stopped) opens in.
+    fn words(&self, start: usize) -> Vec<String> {
+        let n = start.min(self.line.chars.len());
+        shellseg::py_split(&self.line.slice(self.cmd, n))
+    }
+
+    /// The command the substitution that opened at `at` stands in, which began at `saved`.
+    fn enclosing_at(&self, saved: usize, at: usize) -> Enclosing {
+        let chars = &self.line.chars;
+        // A `"` right in front belongs to the substitution's word: `"$( … )"` is one.
+        let word_start = if at > saved && chars[at - 1] == '"' {
+            at - 1
+        } else {
+            at
+        };
+        Enclosing {
+            words: shellseg::py_split(&self.line.slice(saved, at)),
+            own_word: word_start == saved || is_python_space(chars[word_start - 1]),
+        }
+    }
+
+    fn enclosing(&self) -> Vec<Enclosing> {
+        self.stack
+            .iter()
+            .filter_map(|&(saved, opened)| opened.map(|at| self.enclosing_at(saved, at)))
+            .collect()
+    }
+}
+
+/// [`heredoc_could_run`] for the openers of one line in turn, which keeps what one opener's
+/// answer has in common with the next's: the walk to the opener, the answer for each
+/// substitution it stands in, and the answer for each pipeline. Each is read once for the line
+/// where [`heredoc_could_run`] read them once per opener, a square of the line's length for a
+/// line of unclosed openers (#8861).
+struct CouldRun<'a> {
+    line: &'a Line,
+    walk: OpenerWalker<'a>,
+    last: usize,
+    /// For each frame of the walk's stack, whether it or one below it is a substitution whose
+    /// command runs what it is handed ([`runs_what_it_is_handed`]).
+    runs: Vec<bool>,
+    /// Where each unquoted pipeline break of the line stands, and how long it is.
+    breaks: OnceCell<Vec<(usize, usize)>>,
+    /// [`line_runs_text`] of each pipeline slice asked about, by its bounds.
+    slices: HashMap<(usize, usize), bool>,
+}
+
+impl<'a> CouldRun<'a> {
+    fn new(line: &'a Line) -> Self {
+        Self {
+            line,
+            walk: OpenerWalker::new(line),
+            last: 0,
+            runs: Vec::new(),
+            breaks: OnceCell::new(),
+            slices: HashMap::new(),
+        }
+    }
+
+    /// Whether any substitution open at the walk's `<<` stands in a command that runs its output.
+    fn enclosing_run(&mut self) -> bool {
+        self.runs.truncate(self.walk.low);
+        self.walk.low = self.walk.stack.len();
+        for k in self.runs.len()..self.walk.stack.len() {
+            let below = k > 0 && self.runs[k - 1];
+            let (saved, opened) = self.walk.stack[k];
+            let here =
+                opened.is_some_and(|at| runs_what_it_is_handed(&self.walk.enclosing_at(saved, at)));
+            self.runs.push(below || here);
+        }
+        self.runs.last().copied().unwrap_or(false)
+    }
+
+    /// [`line_runs_text`] of [`pipeline_slice`] at `start`.
+    fn pipeline_runs_text(&mut self, start: usize) -> bool {
+        let line = self.line;
+        let breaks = self.breaks.get_or_init(|| {
+            let n = line.len();
+            let mut found = Vec::new();
+            let mut i = 0usize;
+            while i < n {
+                if line.quoted(i) {
+                    i += 1;
+                    continue;
+                }
+                if let Some(br) = PIPELINE_BREAKS
+                    .iter()
+                    .find(|br| line.starts_with(i, br))
+                    .copied()
+                {
+                    let len = br.chars().count();
+                    found.push((i, len));
+                    i += len;
+                    continue;
+                }
+                i += 1;
+            }
+            found
+        });
+        let k = breaks.partition_point(|&(at, _)| at < start);
+        let lo = k.checked_sub(1).map_or(0, |j| breaks[j].0 + breaks[j].1);
+        let hi = breaks.get(k).map_or(line.len(), |b| b.0);
+        *self
+            .slices
+            .entry((lo, hi))
+            .or_insert_with(|| line_runs_text(&line.slice(lo, hi)))
+    }
+
+    /// [`heredoc_could_run`] at `start`.
+    fn at(&mut self, start: usize) -> bool {
+        if start < self.last {
+            // Not in order: walk again from the front.
+            self.walk = OpenerWalker::new(self.line);
+            self.runs.clear();
+        }
+        self.last = start;
+        self.walk.advance(start);
+        let line = self.line;
+        let words = Some(self.walk.words(start)).filter(|w| !w.is_empty());
+        let Some(prog) = opener_program(words.as_deref()) else {
+            return true;
+        };
+        if is_executor(&prog) || REMOTE_SHELLS.contains(&prog.as_str()) {
+            return true;
+        }
+        // `source /dev/stdin <<'EOF'` runs its body in the current shell (#7131).
+        // A program the shell builds (`$SHELL <<'EOF'`) is read as bash (round 7).
+        if let Some(words) = words.as_deref()
+            && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
+        {
+            let it = shellwrap::split_env_chdir(words);
+            if (SOURCING.contains(&prog.as_str())
+                && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
+                || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
+            {
+                return true;
+            }
+        }
+        if self.enclosing_run() || self.pipeline_runs_text(start) {
+            return true;
+        }
+        match heredoc_header(line, start) {
+            None => true,
+            Some(h) => h.expands, // unquoted: a `$( … )` in the body RUNS
+        }
+    }
 }
 
 /// Whether busybox stands among the wrappers in front of `it`'s program: it runs whatever applet
@@ -1170,18 +1346,28 @@ pub fn crowded_substitutions(line: &Line) -> HashSet<usize> {
         }
         i += 1;
     }
+    debug_assert!(openers.windows(2).all(|w| w[0].start < w[1].start));
+    // The spans are outermost and ascending, and so are the openers: each span's openers are the
+    // next ones past the last span's, and one walk goes on from opener to opener over the whole
+    // line, so neither a span nor an opener reads the line from its front again (#8861).
+    let mut walk = OpenerWalker::new(line);
+    let mut next = 0usize;
     for (lo, hi) in spans {
-        let inside: Vec<usize> = openers
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| lo < m.start && m.start < hi)
-            .map(|(k, _)| k)
-            .collect();
+        while next < openers.len() && openers[next].start <= lo {
+            next += 1;
+        }
+        let first = next;
+        while next < openers.len() && openers[next].start < hi {
+            next += 1;
+        }
+        let inside = first..next;
         if inside.len() < 2 {
             continue;
         }
-        if inside.iter().any(|&k| {
-            let words = heredoc_opener_words(line, openers[k].start);
+        if inside.clone().any(|k| {
+            let at = openers[k].start;
+            walk.advance(at);
+            let words = Some(walk.words(at)).filter(|w| !w.is_empty());
             let prog = opener_program(words.as_deref()).unwrap_or_default();
             is_executor(&prog)
         }) {
@@ -1218,39 +1404,7 @@ pub fn crowded_substitutions(line: &Line) -> HashSet<usize> {
 /// as `bash <<'EOF'` does. An UNQUOTED body is searched whatever opened it: it expands before the
 /// program sees it, so a `$( … )` in it runs.
 pub fn heredoc_could_run(line: &Line, start: usize) -> bool {
-    let words = heredoc_opener_words(line, start);
-    let Some(prog) = opener_program(words.as_deref()) else {
-        return true;
-    };
-    if is_executor(&prog) || REMOTE_SHELLS.contains(&prog.as_str()) {
-        return true;
-    }
-    // `source /dev/stdin <<'EOF'` runs its body in the current shell (#7131).
-    // A program the shell builds (`$SHELL <<'EOF'`) is read as bash (round 7).
-    if let Some(words) = words.as_deref()
-        && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
-    {
-        let it = shellwrap::split_env_chdir(words);
-        if (SOURCING.contains(&prog.as_str())
-            && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
-            || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
-        {
-            return true;
-        }
-    }
-    if enclosing_commands(line, start)
-        .iter()
-        .any(runs_what_it_is_handed)
-    {
-        return true;
-    }
-    if line_runs_text(&pipeline_slice(line, start)) {
-        return true;
-    }
-    match heredoc_header(line, start) {
-        None => true,
-        Some(h) => h.expands, // unquoted: a `$( … )` in the body RUNS
-    }
+    CouldRun::new(line).at(start)
 }
 
 /// Whether a command that a substitution stands in — its words before the substitution, from
@@ -1645,6 +1799,60 @@ pub fn ends_in_line_continuation(line: &str) -> bool {
     line.ends_with('\\') && !run.is_multiple_of(2)
 }
 
+/// `script` as a shell that reads it joins its lines: each backslash-newline it reads as one
+/// taken out, and a backslash that ends the script dropped, as the newline after it ends
+/// nothing. A backslash in a comment or inside `'…'` is text, and the newline after it ends the
+/// line as written.
+pub fn as_a_shell_joins(script: &str) -> String {
+    let chars: Vec<char> = script.chars().collect();
+    let mut out = String::with_capacity(script.len());
+    let mut open: Option<char> = None;
+    let mut comment = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if comment {
+            comment = c != '\n';
+        } else if open == Some('\'') {
+            if c == '\'' {
+                open = None;
+            }
+        } else if c == '\\' {
+            match chars.get(i + 1) {
+                Some('\n') => {
+                    i += 2;
+                    continue;
+                }
+                None => break,
+                Some(&next) => {
+                    out.push(c);
+                    out.push(next);
+                    i += 2;
+                    continue;
+                }
+            }
+        } else if open == Some('"') {
+            if c == '"' {
+                open = None;
+            }
+        } else if c == '\'' || c == '"' {
+            open = Some(c);
+        } else if c == '#' && (i == 0 || BEFORE_COMMENT.contains(chars[i - 1])) {
+            comment = true;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// Whether `line`, a line of command text read from outside any quote, goes on onto the next:
+/// it ends in a backslash the shell reads as one ([`ends_in_line_continuation`]), not inside a
+/// comment.
+fn continues_onto_the_next(line: &str) -> bool {
+    ends_in_line_continuation(line) && !as_a_shell_joins(&format!("{line}\nx")).ends_with("\nx")
+}
+
 /// The offset of the `#` that begins an unquoted comment on `line`, or `-1` — `_comment_index`.
 ///
 /// Read off the quote map so a `#` inside quotes (`grep '#'`) or in a substitution is not one, and
@@ -1769,17 +1977,22 @@ struct SubstitutionContext {
     /// Whether a `#` that begins a word begins a comment, whose brackets open and close
     /// nothing. The layout keeps one context each way.
     comments: bool,
+    /// Whether a `'…'` still open at the end of a line is held open into the next
+    /// ([`Frame::SingleQuoted`]), as a reading of the lines after a heredoc's body holds it.
+    carry_quotes: bool,
     /// Each open frame, innermost last, with the id a substitution frame is known by.
     stack: Vec<(Frame, usize)>,
     next_id: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Frame {
     Sub,
     Tick,
     Paren,
     DoubleQuoted,
+    /// A `'…'` still open where its line ends, closed on a later line.
+    SingleQuoted,
 }
 
 impl SubstitutionContext {
@@ -1787,6 +2000,16 @@ impl SubstitutionContext {
     /// what is open at its end, and answer where each offset in `at` (ascending) stands. One
     /// pass over the line, whatever the number of offsets.
     fn read(&mut self, line: &Line, at: &[usize]) -> Vec<Enclosed> {
+        self.read_closing(line, at).0
+    }
+
+    /// [`Self::read`], and where on the line each frame it closed closes, by its id: a
+    /// substitution, a bracket, or a quote opened on an earlier line.
+    fn read_closing(
+        &mut self,
+        line: &Line,
+        at: &[usize],
+    ) -> (Vec<Enclosed>, HashMap<usize, usize>) {
         let chars = &line.chars;
         let n = chars.len();
         // The substitutions open at each asked offset, and where each one closed. An offset the
@@ -1817,6 +2040,18 @@ impl SubstitutionContext {
         let mut i = 0usize;
         while i < n {
             note(i, &self.stack, &mut open_at, &mut quoted_alone);
+            if let Some(&(Frame::SingleQuoted, id)) = self.stack.last() {
+                // Literal to the next `'`, which may be on a later line still.
+                match (i..n).find(|&k| chars[k] == '\'') {
+                    Some(k) => {
+                        self.stack.pop();
+                        closed_at.insert(id, k);
+                        i = k + 1;
+                    }
+                    None => i = n,
+                }
+                continue;
+            }
             let c = chars[i];
             let in_dq = self
                 .stack
@@ -1849,14 +2084,19 @@ impl SubstitutionContext {
                     self.push(Frame::Tick);
                 }
             } else if in_dq {
-                if c == '"' {
-                    self.stack.pop();
+                if c == '"'
+                    && let Some((_, id)) = self.stack.pop()
+                {
+                    closed_at.insert(id, i);
                 }
             } else if c == '\'' {
-                // Literal to the next `'`.
+                // Literal to the next `'`, held open past the line's end where it has none.
                 let mut k = i + 1;
                 while k < n && chars[k] != '\'' {
                     k += 1;
+                }
+                if k >= n && self.carry_quotes {
+                    self.push(Frame::SingleQuoted);
                 }
                 i = k;
             } else if self.comments && c == '#' && (i == 0 || BEFORE_COMMENT.contains(chars[i - 1]))
@@ -1873,17 +2113,29 @@ impl SubstitutionContext {
                 self.push(Frame::Paren);
             } else if c == ')' {
                 match self.stack.pop() {
-                    Some((Frame::Sub, id)) => {
+                    Some((Frame::Sub | Frame::Paren, id)) => {
                         closed_at.insert(id, i);
                     }
-                    Some((Frame::Paren, _)) | None => {}
+                    None => {}
                     Some(other) => self.stack.push(other), // a `)` inside a backtick is a word
                 }
             }
             i += 1;
         }
         note(usize::MAX, &self.stack, &mut open_at, &mut quoted_alone);
-        at.iter()
+        // The first newline at or after each offset, found in one pass from the right, so asking
+        // whether a close is on an offset's own line costs a comparison, not a scan of the line
+        // from every opener to the close (#8861).
+        let mut newline_from = vec![n; n + 1];
+        for k in (0..n).rev() {
+            newline_from[k] = if chars[k] == '\n' {
+                k
+            } else {
+                newline_from[k + 1]
+            };
+        }
+        let enclosed = at
+            .iter()
             .zip(open_at)
             .zip(quoted_alone)
             .map(|((&a, around), alone)| {
@@ -1892,7 +2144,7 @@ impl SubstitutionContext {
                 let closes_here = around.iter().any(|(_, id)| {
                     closed_at
                         .get(id)
-                        .is_some_and(|&hi| !chars[a..hi].contains(&'\n'))
+                        .is_some_and(|&hi| newline_from[a.min(n)] >= hi)
                 });
                 let inside = |frame: Frame| around.iter().any(|&(f, _)| f == frame);
                 match (closes_here, inside(Frame::Sub), inside(Frame::Tick)) {
@@ -1903,7 +2155,30 @@ impl SubstitutionContext {
                     (false, true, true) => Enclosed::SpansLines(&[')', '`'], false),
                 }
             })
-            .collect()
+            .collect();
+        (enclosed, closed_at)
+    }
+
+    /// Read `body`, a later heredoc's lines, as GNU bash 3.2.57 reads a body inside a
+    /// substitution, for its brackets, and answer whether that leaves open what was open
+    /// before it, the same frames with the same ids. Then this context stands where one that
+    /// stepped past the body stands, ids to come included; otherwise the readings have parted.
+    ///
+    /// A frame pushed in the body takes an id no frame open before it has, so a stack of the
+    /// same depth with the same innermost frame is the same stack.
+    fn reads_past(&mut self, body: &[&str]) -> bool {
+        let (depth, innermost, next_id) =
+            (self.stack.len(), self.stack.last().copied(), self.next_id);
+        let carry_quotes = std::mem::replace(&mut self.carry_quotes, false);
+        for line in body {
+            self.read(&Line::of(line), &[]);
+        }
+        self.carry_quotes = carry_quotes;
+        let past = self.stack.len() == depth && self.stack.last().copied() == innermost;
+        if past {
+            self.next_id = next_id;
+        }
+        past
     }
 
     /// A context that reads a comment as a comment (`true`) or as text.
@@ -1918,14 +2193,6 @@ impl SubstitutionContext {
         self.stack.push((frame, self.next_id));
         self.next_id += 1;
     }
-
-    /// How many `$( … )`, backtick and process substitutions are open at this point.
-    fn open_substitutions(&self) -> usize {
-        self.stack
-            .iter()
-            .filter(|(f, _)| matches!(f, Frame::Sub | Frame::Tick))
-            .count()
-    }
 }
 
 /// Whether the pipeline a substitution goes on into after it closes runs what the heredoc
@@ -1936,60 +2203,338 @@ impl SubstitutionContext {
 /// `header` is the header's line, folded; `start` and `nth` are where the opener stands on it
 /// and which of its openers it is; `after` is every line after the bodies the header opened;
 /// `contexts` are the substitutions open at the end of the header's line, read both ways a
-/// comment may be read. The substitution closes on the first line where fewer are open; that
-/// line and the lines its pipeline continues onto are joined to the header as the shell joins
-/// them, and the opener's pipeline is then read as it is for a header whose substitution closes
-/// on its own line ([`heredoc_strip_plan`], [`pipeline_slice`]).
+/// comment may be read. Each line where one of those closes is read, whatever that line opens
+/// after the close, up to the line where the last of them closes (#8941): the lines from the
+/// first close to it, and the lines its pipeline continues onto, are joined to the header as the
+/// shell joins them, and the opener's pipeline, and the pipeline at each close, are then read as
+/// they are for a header whose substitution closes on its own line ([`heredoc_strip_plan`],
+/// [`pipeline_slice`]).
+///
+/// `bodies` says which of the command's lines are heredoc bodies or their terminators, which
+/// the reading steps past as the layout does, so a reading from one point is the same whichever
+/// header began it, and `readings` keeps it for the next (#8970). Where GNU bash 3.2.57, reading
+/// a later body for its brackets, parts from the other shells, the lines from there are read as
+/// it reads them, spending [`Readings::budget`].
+///
+/// Each context is read twice: with a quote a line leaves open ended at that line's end, and
+/// held open into the next, and the close's line is read again from where what the lines
+/// between opened has closed ([`closed_between`]).
 fn runs_after_its_close(
     header: &str,
     start: usize,
     nth: usize,
-    after: &[&str],
+    (base, after): (usize, &[&str]),
+    bodies: &[bool],
     contexts: &[SubstitutionContext],
+    readings: &mut Readings,
 ) -> bool {
-    contexts.iter().any(|ctx| {
-        let open = ctx.open_substitutions();
-        if open == 0 {
-            return false;
-        }
-        let mut ctx = ctx.clone();
-        let Some(close) = after.iter().position(|line| {
-            ctx.read(&Line::of(line), &[]);
-            ctx.open_substitutions() < open
-        }) else {
-            return false;
+    // No line follows the bodies: nothing closes the substitution after the header's line, so no
+    // pipeline goes on from a close and nothing is read or kept. Answered here, before a copy of
+    // the substitutions open at the header's end is made for each opener, which for a line of
+    // unclosed openers is the square of its length (#8861).
+    if after.is_empty() {
+        return false;
+    }
+    let Readings { memos, budget } = readings;
+    // The close leaves a quote or a bracket of the header's open in this line alone, so
+    // whether its pipeline goes on is read off its end as written.
+    let goes_on = |text: &str| {
+        let text = text.trim_end();
+        pipeline_continues(text)
+            || text.ends_with("|&")
+            || (text.ends_with('|') && !text.ends_with("||"))
+    };
+    // Whether the pipeline that a close on `after[k]`, at each of `closes`, goes on into runs
+    // the body. The line is read from `cut` on, an empty word in place of what came before:
+    // what the lines between the body and the close left open (a quote, a bracket) has closed
+    // there, and joined to the header as written it would open again.
+    let runs = |k: usize, closes: &[usize], cut: usize| {
+        let mut tail = if cut == 0 {
+            after[k].to_string()
+        } else {
+            format!("''{}", after[k].chars().skip(cut).collect::<String>())
         };
-        let mut tail = after[close].to_string();
-        let mut k = close;
-        // The close leaves a quote or a bracket of the header's open in this line alone, so
-        // whether its pipeline goes on is read off its end as written.
-        let goes_on = |text: &str| {
-            let text = text.trim_end();
-            pipeline_continues(text)
-                || text.ends_with("|&")
-                || (text.ends_with('|') && !text.ends_with("||"))
-        };
-        while k + 1 < after.len()
+        let closes: Vec<usize> = closes
+            .iter()
+            .map(|&at| if cut == 0 { at } else { at + 2 - cut })
+            .collect();
+        let mut j = k;
+        while j + 1 < after.len()
             && (goes_on(&tail)
                 || (ends_in_line_continuation(&tail) && comment_index(&Line::of(&tail)) < 0))
         {
-            k += 1;
+            j += 1;
             if ends_in_line_continuation(&tail) {
                 tail.pop();
             } else {
                 tail.push(' ');
             }
-            tail.push_str(after[k]);
+            tail.push_str(after[j]);
         }
         // Command lines between the body and the close print into the same substitution, and
         // change nothing about where its output goes, so they are left out.
+        let offset = header.chars().count() + 1;
         let line = Line::of(&format!("{header} {tail}"));
         // Only what the joined line adds is asked: the opener itself, what it stands in and
         // whether its body expands are the header's alone, and read there already.
         heredoc_strip_plan(&line).is_some_and(|plan| plan.get(nth).is_some_and(|e| e.executor))
             || line_runs_text(&pipeline_slice(&line, start))
+            || closes
+                .iter()
+                .any(|&at| line_runs_text(&pipeline_slice(&line, offset + at)))
+    };
+    // Where the readings part, the lines from `k` on are read as GNU bash 3.2.57 reads them,
+    // bodies and all, line by line from `ctx`, each close of the header's substitutions read
+    // where it falls, until the last of them closes: the reading every line had before #8970.
+    // It is kept by no one, so each such reading spends the layout's `budget`, and one that
+    // would spend past it is refused as a command too big to check.
+    let parted = |mut ctx: SubstitutionContext,
+                  open: &[usize],
+                  header_frames: &HashSet<usize>,
+                  mut k: usize,
+                  budget: &mut usize| {
+        while k < after.len() {
+            let Some(left) = budget.checked_sub(after[k].len() + 1) else {
+                shellseg::met_a_string_too_deep();
+                return true;
+            };
+            *budget = left;
+            let fresh = ctx.next_id;
+            let (_, closed) = ctx.read_closing(&Line::of(after[k]), &[]);
+            let here: Vec<usize> = open
+                .iter()
+                .filter_map(|id| closed.get(id).copied())
+                .collect();
+            if !here.is_empty() {
+                let cut = closed_between(&closed, header_frames, fresh);
+                if runs(k, &here, 0) || (cut > 0 && runs(k, &here, cut)) {
+                    return true;
+                }
+                if open
+                    .iter()
+                    .all(|id| !ctx.stack.iter().any(|&(_, held)| held == *id))
+                {
+                    return false;
+                }
+            }
+            k += 1;
+        }
+        false
+    };
+    // Each context is read two ways, the second adding to the first: a quote left open at the
+    // end of a line ended there, and held open into the next (as a line between the body and
+    // the close may hold one), each way with its own memo.
+    let mut ways = contexts.iter().flat_map(|ctx| {
+        [false, true].map(|carry_quotes| SubstitutionContext {
+            carry_quotes,
+            ..ctx.clone()
+        })
+    });
+    ways.any(|mut ctx| {
+        let memo = &mut memos[usize::from(ctx.carry_quotes)];
+        // The substitutions open at the end of the header's line, by the id each is known by: a
+        // line that closes one and opens another leaves as many open, but not the same ones.
+        let open: Vec<usize> = ctx
+            .stack
+            .iter()
+            .filter(|(f, _)| matches!(f, Frame::Sub | Frame::Tick))
+            .map(|&(_, id)| id)
+            .collect();
+        if open.is_empty() {
+            return false;
+        }
+        // Every frame open at the end of the header's line: one opened after it is the lines
+        // between's own.
+        let header_frames: HashSet<usize> = ctx.stack.iter().map(|&(_, id)| id).collect();
+        // How many of them are still open: they close innermost first, so the open ones are the
+        // first this many.
+        let mut still_open = open.len();
+        // The points this reading stood at whose answer is not yet known, each waiting on the
+        // innermost of the header's substitutions still open there.
+        let mut waiting: Vec<CloseKey> = Vec::new();
+        let settle = |waiting: &mut Vec<CloseKey>, memo: &mut CloseMemo, next: &NextClose| {
+            for key in waiting.drain(..) {
+                memo.insert(key, next.clone());
+            }
+        };
+        let mut k = 0usize;
+        while k < after.len() {
+            if bodies[base + k] {
+                // Later heredocs' bodies, which the layout steps past and so does this reading:
+                // every shell but GNU bash 3.2.57 reads them as text. It reads them for their
+                // brackets, as reading them as command text does. Where that leaves open what
+                // was open, the two readings go on alike; where it does not, they part, and
+                // each is read: bash 3.2's from here, and the other shells' past the body.
+                let end = (k..after.len())
+                    .find(|&j| !bodies[base + j])
+                    .unwrap_or(after.len());
+                let before = ctx.clone();
+                if !ctx.reads_past(&after[k..end]) {
+                    let next = NextClose::Parts {
+                        line: base + k,
+                        at: before.clone(),
+                    };
+                    settle(&mut waiting, memo, &next);
+                    if parted(before.clone(), &open, &header_frames, k, budget) {
+                        return true;
+                    }
+                    ctx = before;
+                }
+                k = end;
+                continue;
+            }
+            let target = open[still_open - 1];
+            let key: CloseKey = (base + k, ctx.comments, ctx.stack.clone(), target);
+            let (closed, fresh) = match memo.get(&key) {
+                // Read before, from this same point: nothing of the header's closes before that
+                // line.
+                Some(NextClose::Closes {
+                    line,
+                    closed,
+                    fresh,
+                    after,
+                }) => {
+                    k = line - base;
+                    let next_id = ctx.next_id.max(after.next_id);
+                    ctx = after.clone();
+                    ctx.next_id = next_id;
+                    (closed.clone(), *fresh)
+                }
+                Some(next @ NextClose::Never) => {
+                    let next = next.clone();
+                    settle(&mut waiting, memo, &next);
+                    return false;
+                }
+                Some(next @ NextClose::Parts { line, at }) => {
+                    let (from, at) = (line - base, at.clone());
+                    let next = next.clone();
+                    settle(&mut waiting, memo, &next);
+                    if parted(at.clone(), &open, &header_frames, from, budget) {
+                        return true;
+                    }
+                    // The other shells step past that body, and the reading goes on from there.
+                    let next_id = ctx.next_id.max(at.next_id);
+                    ctx = at;
+                    ctx.next_id = next_id;
+                    k = (from..after.len())
+                        .find(|&j| !bodies[base + j])
+                        .unwrap_or(after.len());
+                    continue;
+                }
+                None => {
+                    waiting.push(key);
+                    let fresh = ctx.next_id;
+                    (ctx.read_closing(&Line::of(after[k]), &[]).1, fresh)
+                }
+            };
+            if closed.contains_key(&target) {
+                let next = NextClose::Closes {
+                    line: base + k,
+                    closed: closed.clone(),
+                    fresh,
+                    after: ctx.clone(),
+                };
+                settle(&mut waiting, memo, &next);
+            }
+            // Each close of the header's substitutions is read, up to the outermost: what an
+            // inner one goes on into is not all while one around it is still open.
+            let here: Vec<usize> = open
+                .iter()
+                .filter_map(|id| closed.get(id).copied())
+                .collect();
+            if !here.is_empty() {
+                let cut = closed_between(&closed, &header_frames, fresh);
+                if runs(k, &here, 0) || (cut > 0 && runs(k, &here, cut)) {
+                    return true;
+                }
+                still_open = open
+                    .iter()
+                    .take_while(|id| ctx.stack.iter().any(|&(_, held)| held == **id))
+                    .count();
+                if still_open == 0 {
+                    return false;
+                }
+            }
+            k += 1;
+        }
+        settle(&mut waiting, memo, &NextClose::Never);
+        false
     })
 }
+
+/// Where on a close's line what the lines between the body and the close left open has closed
+/// (a quote, a bracket), just past it, or 0 where nothing they opened closes there: of the
+/// frames `closed` names, those opened before the line (`fresh` is the first id the line deals
+/// out) and not open at the end of the header's line. Joined to the header as written, what
+/// stood before would open it again, so the close's line is read from here too.
+fn closed_between(
+    closed: &HashMap<usize, usize>,
+    header_frames: &HashSet<usize>,
+    fresh: usize,
+) -> usize {
+    closed
+        .iter()
+        .filter(|&(id, _)| *id < fresh && !header_frames.contains(id))
+        .map(|(_, &at)| at + 1)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Where a reading of the lines after a header stands: the line it is about to read, whether
+/// it reads a comment as one, what it holds open, and the substitution it waits on, the
+/// innermost of the header's still open.
+type CloseKey = (usize, bool, Vec<(Frame, usize)>, usize);
+
+/// What a reading from a [`CloseKey`] meets first.
+#[derive(Clone, Debug)]
+enum NextClose {
+    /// The line on which the substitution it waits on closes: what closed there, by id and
+    /// where on the line, and what is open after it.
+    Closes {
+        line: usize,
+        closed: HashMap<usize, usize>,
+        /// The first id that line dealt out: a frame with a lower one was open before it.
+        fresh: usize,
+        after: SubstitutionContext,
+    },
+    /// The end of the text, the substitution still open.
+    Never,
+    /// A later heredoc's body, on `line`, that GNU bash 3.2.57 reads otherwise than the other
+    /// shells ([`SubstitutionContext::reads_past`]), and what is open where it begins: bash
+    /// 3.2's reading is taken from there, and the other shells' goes on past the body.
+    Parts {
+        line: usize,
+        at: SubstitutionContext,
+    },
+}
+
+/// Every header's reading of the lines after it in one layout, kept by where it stood. A header
+/// opened inside a substitution that spans many others would otherwise read on to that close
+/// once for each of them, the square of the command's length (#8941). A reading from the same
+/// point is the same, whichever header began it, so it steps past later heredocs' bodies as the
+/// layout does (#8970).
+type CloseMemo = HashMap<CloseKey, NextClose>;
+
+/// What every header's reading of the lines after it shares in one layout
+/// ([`runs_after_its_close`]).
+struct Readings {
+    /// Each reading, kept by where it stood: one memo for the reading that ends a quote at the
+    /// end of its line, one for the reading that holds it open. A lookup costs the length of
+    /// what is held open, which one reading may let grow where the other does not, and an empty
+    /// map is asked nothing.
+    memos: [CloseMemo; 2],
+    /// What the readings may still spend, in characters, past a later body that GNU bash 3.2.57
+    /// reads otherwise than the other shells: a few times the command, so that a layout stays
+    /// in time proportional to its length.
+    budget: usize,
+}
+
+/// How many times the command's length the readings past a later body that the shells read
+/// differently may spend in one layout, over [`PARTED_FLOOR`] characters (#8970).
+const PARTED_READINGS: usize = 4;
+
+/// What those readings may spend whatever the command's length.
+const PARTED_FLOOR: usize = 64 * 1024;
 
 /// One line of [`heredoc_layout`]'s answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2019,6 +2564,12 @@ pub struct LayoutLine {
     /// reason (a shift, a delimiter the shells read differently, a substitution closed on its
     /// line) nor on one after a body that was: those lines are commands in some shell outright.
     pub hedge: bool,
+    /// A program that runs shell text is known to be handed this body as its script (`bash
+    /// <<'EOF'`, a reader whose output a shell reads), or the pipeline its substitution's close
+    /// goes on into runs it. Not set on a body only a program of another language runs, nor on
+    /// one a substitution captures where nothing says a shell reads it (`x=$(cat <<EOF … )`),
+    /// which may be `fed` all the same.
+    pub shell: bool,
 }
 
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
@@ -2097,27 +2648,135 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
     layout
 }
 
+/// One command line as the layout reads it: the physical lines folded into it, the folded text,
+/// each heredoc it opens with where that body lies, and the line after the last of them.
+struct CommandLine {
+    lines: std::ops::Range<usize>,
+    folded: String,
+    heredocs: Vec<HeredocAt>,
+    end: usize,
+}
+
+/// A heredoc a [`CommandLine`] opens: its opener, its body's lines, whether its terminator
+/// came, and the terminator's line.
+struct HeredocAt {
+    opener: Opener,
+    body: std::ops::Range<usize>,
+    found: bool,
+    terminator: Option<usize>,
+}
+
+/// Every command line of `lines` and the heredoc bodies between them, in order: where each body
+/// lies is settled before anything is read about what runs it, so every reading of the text
+/// steps past the same bodies ([`runs_after_its_close`], #8970). A pipeline that goes on past
+/// the last line ends in an empty command line, as the shell reads one there.
+fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
+    let n = lines.len();
+    let mut out = Vec::new();
+    // The brackets open at the end of the command text read so far: a bracket opened on one
+    // command line is still open on the next, and heredoc bodies between them are not read.
+    let mut ctx = ShiftContext::default();
+    let mut i = 0usize;
+    while i < n {
+        // A command line, with any backslash-newline splices folded in first — bash does this
+        // before it looks for heredoc bodies, so the bodies follow the folded whole.
+        let first = i;
+        let mut folded = String::new();
+        while i < n {
+            let line = lines[i];
+            i += 1;
+            // A comment is not spliced — bash ends the line at it — so a trailing backslash
+            // inside one continues nothing. `cat <<'EOF' # note\` opens its heredoc on THIS
+            // line; folding the next line in moved the body a line late and a real read after
+            // the terminator was stripped as body.
+            if ends_in_line_continuation(line) && comment_index(&Line::of(line)) < 0 {
+                // Python's `line[:-1]`: the splicing backslash itself comes out.
+                folded.push_str(line.strip_suffix('\\').unwrap_or(line));
+                continue;
+            }
+            folded.push_str(line);
+            // A quote bash has not closed swallows the newline: the next physical line is part
+            // of the same quoted word, not a new command, and a `<<` inside it opens no
+            // heredoc. `heredoc_openers` filters a `<<` quoted WITHIN a line; carrying the
+            // open quote across the newline is what lets it filter a `<<` quoted by a string
+            // that began on an earlier line. The newline is literal text inside the quote, so
+            // it is kept in `folded`.
+            if Line::of(&folded).quote_open_at_end() && i < n {
+                folded.push('\n');
+                continue;
+            }
+            break;
+        }
+        let lines_of_it = first..i;
+        let mut heredocs = Vec::new();
+        for opener in openers_after(&Line::of(&folded), &mut ctx) {
+            // Where bash ends the body, from the one header reading and the one body walk.
+            let h = &opener.header;
+            let (len, found) = body_extent(&lines[i..], &h.delim, h.expands, h.dash);
+            let body = i..i + len;
+            i += len;
+            let terminator = (i < n).then(|| {
+                i += 1;
+                i - 1
+            });
+            heredocs.push(HeredocAt {
+                opener,
+                body,
+                found,
+                terminator,
+            });
+        }
+        let goes_on = pipeline_continues(&folded);
+        out.push(CommandLine {
+            lines: lines_of_it,
+            folded,
+            heredocs,
+            end: i,
+        });
+        if goes_on && i == n {
+            out.push(CommandLine {
+                lines: n..n,
+                folded: String::new(),
+                heredocs: Vec::new(),
+                end: n,
+            });
+        }
+    }
+    out
+}
+
 fn layout_of(cmd: &str) -> Vec<LayoutLine> {
     let lines: Vec<&str> = cmd.split('\n').collect();
     let n = lines.len();
     let mut layout: Vec<LayoutLine> = Vec::new();
-    // The brackets open at the end of the command text read so far: a bracket opened on one
-    // command line is still open on the next, and heredoc bodies between them are not read.
-    let mut ctx = ShiftContext::default();
-    // The substitutions open at the end of the command text read so far, carried the same way.
-    // One reads a comment as a comment and one as text, as the shells differ there.
+    let structure = command_lines(&lines);
+    // Which lines are heredoc bodies or their terminators: the lines no reading of command
+    // text steps.
+    let mut bodies = vec![false; n];
+    for heredoc in structure.iter().flat_map(|c| &c.heredocs) {
+        for k in heredoc.body.clone().chain(heredoc.terminator) {
+            bodies[k] = true;
+        }
+    }
+    // The substitutions open at the end of the command text read so far, carried from one
+    // command line to the next. One reads a comment as a comment and one as text, as the
+    // shells differ there.
     let mut subs = [
         SubstitutionContext::new(true),
         SubstitutionContext::new(false),
     ];
+    let mut readings = Readings {
+        memos: [CloseMemo::new(), CloseMemo::new()],
+        budget: PARTED_READINGS * cmd.len() + PARTED_FLOOR,
+    };
     // Once a body the shells read differently has been met, the lines after it have two
     // structures — one where they are commands with heredocs of their own, one where they are
     // its body — and the two part company for the rest of the text. So from there on no body is
     // dropped and every body is read as lines a shell runs: what either reading runs is then
     // read.
     let mut diverged = false;
-    let mut i = 0usize;
-    while i < n {
+    let mut next = 0usize;
+    while next < structure.len() {
         // One LOGICAL command: command-text lines folded for the plan, heredoc bodies buffered as
         // chunks so their fate is decided once the whole pipeline is assembled. A command line
         // carries `None`, which is never a key of `drop`.
@@ -2135,49 +2794,24 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
         let mut plan_text = String::new();
         let mut join = ""; // separator carried from the previous stage
         loop {
-            // A command line, with any backslash-newline splices folded in first — bash does this
-            // before it looks for heredoc bodies, so the bodies follow the folded whole. No bound
-            // of its own: out of lines, the fold below yields "", which opens no heredoc and
-            // continues no pipeline, so this breaks on the next test.
-            let mut folded = String::new();
-            while i < n {
-                let line = lines[i];
-                chunks.push((None, line.to_string()));
-                i += 1;
-                // A comment is not spliced — bash ends the line at it — so a trailing backslash
-                // inside one continues nothing. `cat <<'EOF' # note\` opens its heredoc on THIS
-                // line; folding the next line in moved the body a line late and a real read after
-                // the terminator was stripped as body.
-                if ends_in_line_continuation(line) && comment_index(&Line::of(line)) < 0 {
-                    // Python's `line[:-1]`: the splicing backslash itself comes out.
-                    folded.push_str(line.strip_suffix('\\').unwrap_or(line));
-                    continue;
-                }
-                folded.push_str(line);
-                // A quote bash has not closed swallows the newline: the next physical line is part
-                // of the same quoted word, not a new command, and a `<<` inside it opens no
-                // heredoc. `heredoc_openers` filters a `<<` quoted WITHIN a line; carrying the
-                // open quote across the newline is what lets it filter a `<<` quoted by a string
-                // that began on an earlier line. The newline is literal text inside the quote, so
-                // it is kept in `folded`.
-                if Line::of(&folded).quote_open_at_end() && i < n {
-                    folded.push('\n');
-                    continue;
-                }
-                break;
+            let command = &structure[next];
+            next += 1;
+            for k in command.lines.clone() {
+                chunks.push((None, lines[k].to_string()));
             }
+            let folded = &command.folded;
             plan_text = format!("{plan_text}{join}{folded}"); // `join` is "" until a stage continues
-            let folded_line = Line::of(&folded);
+            let folded_line = Line::of(folded);
             // When this line is one the whole-line pass cannot attribute, each heredoc is judged
             // on its own rather than all of them sharing one default.
             let unknown = heredoc_strip_plan(&folded_line).is_none();
+            let mut could_run = CouldRun::new(&folded_line);
             let crowded = if unknown {
                 crowded_substitutions(&folded_line)
             } else {
                 HashSet::new()
             };
-            let openers = openers_after(&folded_line, &mut ctx);
-            let starts: Vec<usize> = openers.iter().map(|m| m.start).collect();
+            let starts: Vec<usize> = command.heredocs.iter().map(|h| h.opener.start).collect();
             // The line is also read on its own. What is carried from earlier lines can be wrong
             // where a shell closed a bracket this walk did not see open, and then a substitution
             // that opens and closes on this line would go unseen; read alone, it is seen.
@@ -2198,24 +2832,21 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
             }
             // The openers in a substitution still open when the header's line ends.
             let mut spanning: Vec<(usize, usize, usize)> = Vec::new();
-            for (h, (m, within)) in openers.into_iter().zip(enclosed).enumerate() {
+            for (h, (heredoc, within)) in command.heredocs.iter().zip(enclosed).enumerate() {
+                let m = &heredoc.opener;
                 let idx = body_count;
                 body_count += 1;
                 if matches!(within, Enclosed::SpansLines(..)) {
                     spanning.push((idx, m.start, h));
                 }
                 if unknown {
-                    fallback.insert(
-                        idx,
-                        crowded.contains(&h) || heredoc_could_run(&folded_line, m.start),
-                    );
+                    fallback.insert(idx, crowded.contains(&h) || could_run.at(m.start));
                 }
-                // Where bash ends the body, from the one header reading and the one body walk.
                 let h = &m.header;
-                let (len, found) = body_extent(&lines[i..], &h.delim, h.expands, h.dash);
+                let body = heredoc.body.clone();
                 // The body with its terminator: where a shell may end the substitution around it.
                 let body_ends_it = |closers: &[char]| {
-                    lines[i..(i + len + 1).min(n)]
+                    lines[body.start..(body.end + 1).min(n)]
                         .iter()
                         .any(|l| l.contains(closers))
                 };
@@ -2224,7 +2855,7 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
                     Enclosed::ClosedOnItsLine => true,
                     Enclosed::SpansLines(closers, quoted) => {
                         body_ends_it(closers)
-                            && !(quoted && Enclosed::quoted_alone(&lines[i..(i + len).min(n)]))
+                            && !(quoted && Enclosed::quoted_alone(&lines[body.clone()]))
                     }
                 };
                 // Read as commands for the `"$( … )"` hedge and nothing else.
@@ -2240,26 +2871,32 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
                     }
                     diverged = true;
                 }
-                for body_line in &lines[i..i + len] {
+                for body_line in &lines[body] {
                     chunks.push((Some(idx), (*body_line).to_string()));
                 }
-                i += len;
-                ended.insert(idx, found);
+                ended.insert(idx, heredoc.found);
                 if h.expands {
                     expanding.insert(idx);
                 }
-                if i < n {
-                    // the terminator line itself
-                    chunks.push((Some(idx), lines[i].to_string()));
-                    i += 1;
+                if let Some(terminator) = heredoc.terminator {
+                    chunks.push((Some(idx), lines[terminator].to_string()));
                 }
             }
+            let i = command.end;
             for (idx, start, nth) in spanning {
-                if runs_after_its_close(&folded, start, nth, &lines[i..], &subs) {
+                if runs_after_its_close(
+                    folded,
+                    start,
+                    nth,
+                    (i, &lines[i..]),
+                    &bodies,
+                    &subs,
+                    &mut readings,
+                ) {
                     run_after_the_close.insert(idx);
                 }
             }
-            if !pipeline_continues(&folded) {
+            if !pipeline_continues(folded) || next == structure.len() {
                 break;
             }
             join = " "; // the next stage joins onto the same pipe
@@ -2319,10 +2956,191 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
                         && !run_after(k)
                         && !executed.get(&k).copied().unwrap_or(false)
                 }),
+                // Where the plan is unknown, no program is known to be a shell: such a body is
+                // read where it stands, as a line may run it in place.
+                shell: idx.is_some_and(|k| {
+                    run_after(k)
+                        || (executed.get(&k).copied().unwrap_or(false)
+                            && by_a_shell.get(&k) == Some(&true))
+                }),
             });
         }
     }
     layout
+}
+
+/// The wrappers that run the words after them, past the values of their own options.
+const SHELL_WRAPPERS: [&str; 18] = [
+    "sudo",
+    "env",
+    "command",
+    "exec",
+    "nice",
+    "time",
+    "nohup",
+    "builtin",
+    "doas",
+    "timeout",
+    "setsid",
+    "stdbuf",
+    "ionice",
+    "chrt",
+    "taskset",
+    "caffeinate",
+    "arch",
+    "busybox",
+];
+
+/// Whether `text` holds a pipe into a command that may run what it is handed as a script: a
+/// `|` or `|&`, then, past blanks and newlines, the command it pipes into. A command is read as
+/// one that may where its program is a shell or another executor ([`is_executor`], not one of
+/// [`FOREIGN_INTERPRETERS`]), `source` or `.`, a subshell or a group, or a word the shell builds
+/// (`$SHELL`, `b\ash`, `/bin/ba?h`, a substitution): nothing says what such a word is. A wrapper
+/// that runs the words after it (`sudo`, `env`, `nice`) is read through, past the values of its
+/// options, to every word it may run. Read off the characters, quotes and all: a pipe in quotes
+/// is read as one, which only reads more as fed. Each character is read by one pipe at most.
+fn pipes_into_a_shell(text: &str) -> bool {
+    // What the shell builds or removes from a word before it runs it.
+    const BUILT: [char; 11] = ['$', '`', '\\', '\'', '"', '*', '?', '[', '{', '(', '~'];
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '|' || chars.get(i + 1) == Some(&'|') {
+            i += usize::from(chars[i] == '|') + 1;
+            continue;
+        }
+        i += 1;
+        // Past `&`, blanks, newlines and backslash-newlines to the command it pipes into.
+        while i < chars.len() && (chars[i].is_whitespace() || matches!(chars[i], '&' | '\\')) {
+            i += 1;
+        }
+        // A subshell, a group, or a word a substitution builds: any of them may run it.
+        if matches!(chars.get(i), Some('(' | '{' | '$' | '`')) {
+            return true;
+        }
+        // The command's words, to the operator or the newline that ends it.
+        let end = chars[i..]
+            .iter()
+            .position(|c| matches!(c, ';' | '&' | '|' | '\n' | ')' | '<'))
+            .map_or(chars.len(), |at| i + at);
+        let segment: String = chars[i..end].iter().collect();
+        // A process substitution hands its command what the pipe carries, as a file.
+        if segment.contains(">(") {
+            return true;
+        }
+        let mut wrapped = false;
+        for raw in segment.split_whitespace() {
+            let read = raw.trim_matches(|c| c == '"' || c == '\'');
+            if read.is_empty() || read.starts_with('-') || is_assignment_word(read) {
+                continue;
+            }
+            if raw.contains(BUILT) {
+                return true;
+            }
+            let name = base_lower(read);
+            if SHELL_WRAPPERS.contains(&name.as_str()) {
+                wrapped = true;
+                continue;
+            }
+            if (is_executor(read) && !is_foreign_interpreter(read))
+                || SOURCING.contains(&name.as_str())
+            {
+                return true;
+            }
+            if !wrapped {
+                break;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `word` is a pattern (`/bin/ba?h`, `/bin/[bz]sh`, `/bin/{ba,z}sh`) that may name a
+/// shell once the shell expands it: its last path part matches the name of one.
+fn a_pattern_may_name_a_shell(word: &str) -> bool {
+    if word.contains('$') || !word.contains(['*', '?', '[', '{']) {
+        return false;
+    }
+    let last = word.rsplit('/').next().unwrap_or(word);
+    if last.contains('{') && last.contains(',') {
+        return true;
+    }
+    EXECUTORS
+        .iter()
+        .filter(|name| !is_foreign_interpreter(name))
+        .any(|name| glob_matches(last.as_bytes(), name.as_bytes()))
+}
+
+/// Whether the glob `pattern` (`*`, `?` and `[…]`) matches all of `name`.
+fn glob_matches(pattern: &[u8], name: &[u8]) -> bool {
+    match pattern.split_first() {
+        None => name.is_empty(),
+        Some((b'*', rest)) => (0..=name.len()).any(|k| glob_matches(rest, &name[k..])),
+        Some((b'?', rest)) => !name.is_empty() && glob_matches(rest, &name[1..]),
+        Some((b'[', rest)) => {
+            let Some(close) = rest.iter().skip(1).position(|&c| c == b']').map(|k| k + 1) else {
+                return !name.is_empty() && name[0] == b'[' && glob_matches(rest, &name[1..]);
+            };
+            let set = &rest[..close];
+            let (negated, set) = match set.first() {
+                Some(b'!' | b'^') => (true, &set[1..]),
+                _ => (false, set),
+            };
+            let Some((&c, tail)) = name.split_first() else {
+                return false;
+            };
+            let mut hit = false;
+            let mut i = 0;
+            while i < set.len() {
+                if set.get(i + 1) == Some(&b'-') && i + 2 < set.len() {
+                    hit |= set[i] <= c && c <= set[i + 2];
+                    i += 3;
+                } else {
+                    hit |= set[i] == c;
+                    i += 1;
+                }
+            }
+            hit != negated && glob_matches(&rest[close + 1..], tail)
+        }
+        Some((&p, rest)) => name.first() == Some(&p) && glob_matches(rest, &name[1..]),
+    }
+}
+
+/// Whether `text` hands a substitution to a program that may run it as a script: a command whose
+/// words before a `$( … )` or a backtick name a shell, `eval`, `source` or `.` (`bash -c "$(…)"`,
+/// `eval "$(…)"`), past its wrappers. Read off the characters, quotes and all, by the commands
+/// the line's operators and newlines divide it into, which only reads more as fed.
+fn hands_a_substitution_to_a_shell(text: &str) -> bool {
+    text.split([';', '&', '|', '\n']).any(|segment| {
+        let Some(at) = segment
+            .find("$(")
+            .into_iter()
+            .chain(segment.find('`'))
+            .min()
+        else {
+            return false;
+        };
+        segment[..at].split_whitespace().any(|raw| {
+            let read = raw.trim_matches(|c| c == '"' || c == '\'');
+            if read.is_empty() || read.starts_with('-') || is_assignment_word(read) {
+                return false;
+            }
+            let name = base_lower(read);
+            !SHELL_WRAPPERS.contains(&name.as_str())
+                && ((is_executor(read) && !is_foreign_interpreter(read))
+                    || SOURCING.contains(&name.as_str()))
+        })
+    })
+}
+
+/// Whether `word` is `NAME=value`, which a shell takes as an assignment where a command may stand.
+fn is_assignment_word(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 /// Remove heredoc BODIES that are stdin DATA — never the ones a command runs.
@@ -2353,13 +3171,40 @@ pub fn strip_reader_heredocs(cmd: &str) -> String {
 /// For a guard that reads a line by its segments ([`shellseg::joined_argv`]), whose lexer knows
 /// no heredoc and would read every line of a body as a command.
 pub fn commands_a_shell_runs(cmd: &str) -> String {
-    shell_runs(cmd, true, true)
+    shell_runs(cmd, true, LeaveOut::Nothing)
 }
 
 /// [`commands_a_shell_runs`] without the body lines read as commands only as a hedge
-/// ([`hedged_body_lines`]), which the floor reads on their own.
+/// ([`hedged_body_lines`]).
 pub fn commands_a_shell_runs_without_the_hedge(cmd: &str) -> String {
-    shell_runs(cmd, true, false)
+    shell_runs(cmd, true, LeaveOut::Hedge)
+}
+
+/// [`commands_a_shell_runs`] without the body lines a shell may run in place
+/// ([`in_place_reading`]), which a guard reads on their own; the substitutions of such a line
+/// whose body the shell expands stand in its place.
+pub fn commands_a_shell_runs_without_lines_in_place(cmd: &str) -> String {
+    shell_runs(cmd, true, LeaveOut::InPlace)
+}
+
+/// Which body lines [`shell_runs`] leaves out, but for the last of a run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeaveOut {
+    Nothing,
+    /// Those read as commands only as bash 3.2's hedge ([`LayoutLine::hedge`]).
+    Hedge,
+    /// Those a shell may run in place ([`runs_in_place`]), and those only a program of another
+    /// language runs ([`LayoutLine::foreign`]), which no shell does.
+    InPlace,
+}
+
+/// Whether a body line is one a shell may run in place, as a line of the command it stands
+/// in, and no shell is handed as its script: one the shells read differently
+/// ([`LayoutLine::executed`] but not [`LayoutLine::shell`]), the hedge among them, or one a
+/// substitution captures where nothing says a shell reads it. Not one only a program of another
+/// language runs ([`LayoutLine::foreign`]).
+fn runs_in_place(line: &LayoutLine) -> bool {
+    line.body && line.executed && !line.shell && !line.foreign
 }
 
 /// [`commands_a_shell_runs`] without the substitutions of a body nothing runs, and without a
@@ -2367,14 +3212,105 @@ pub fn commands_a_shell_runs_without_the_hedge(cmd: &str) -> String {
 /// <<'EOF'`): the lines a shell runs as commands of their own, where a word's place on the line
 /// still says what it is (#7131). A substitution in a body is read by its own body's text.
 pub fn lines_a_shell_runs(cmd: &str) -> String {
-    shell_runs(cmd, false, true)
+    shell_runs(cmd, false, LeaveOut::Nothing)
 }
 
 /// [`lines_a_shell_runs`] without the body lines that are read as commands only as a hedge
 /// (`Enclosed`: bash 3.2 may end a substitution at a `)` in the body): the lines a shell runs
 /// on every reading of the text.
 pub fn lines_a_shell_runs_without_the_hedge(cmd: &str) -> String {
-    shell_runs(cmd, false, false)
+    shell_runs(cmd, false, LeaveOut::Hedge)
+}
+
+/// Each run of body lines a heredoc whose delimiter is quoted hands a shell as its script
+/// ([`LayoutLine::shell`], [`LayoutLine::expands`]), as one text: the scripts the shells on the
+/// line are handed, each as it is written.
+pub fn scripts_fed_to_a_shell(cmd: &str) -> Vec<String> {
+    shell_scripts(cmd)
+        .into_iter()
+        .filter(|(_, expands)| !expands)
+        .map(|(text, _)| text)
+        .collect()
+}
+
+/// Each run of body lines a heredoc hands a shell as its script ([`LayoutLine::shell`]), as one
+/// text, its line continuations taken out; a body the shell that opens it expands is given as
+/// written and as expanded ([`as_a_heredoc_expands`]), which is what the shell it feeds receives.
+/// For a guard that reads those scripts as lines of their own.
+pub fn scripts_a_shell_reads(cmd: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (text, expands) in shell_scripts(cmd)
+        .into_iter()
+        .chain(bodies_line_by_line(cmd))
+    {
+        let as_expanded = (expands && text.contains('\\')).then(|| as_a_heredoc_expands(&text));
+        push_joined(&mut out, &text);
+        if let Some(expanded) = as_expanded {
+            push_joined(&mut out, &expanded);
+        }
+    }
+    out
+}
+
+/// In a command that pipes into a shell ([`pipes_into_a_shell`]) or hands one a substitution
+/// ([`hands_a_substitution_to_a_shell`]), each heredoc opened inside a
+/// substitution, its body read from the line after its header's as that line stands, as
+/// written, with whether its delimiter is unquoted.
+///
+/// Where a substitution around a heredoc ends, the shells read differently, and the layout
+/// takes one reading of the lines around it. Each header is read here on its own line, outside
+/// any quote an earlier line left open, and its body from the next line to its delimiter. A line
+/// in such a body is not read again as a header.
+fn bodies_line_by_line(cmd: &str) -> Vec<(String, bool)> {
+    if !cmd.contains("<<") || !(pipes_into_a_shell(cmd) || hands_a_substitution_to_a_shell(cmd)) {
+        return Vec::new();
+    }
+    let lines: Vec<&str> = cmd.split('\n').collect();
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < lines.len() {
+        let line = Line::of(lines[k]);
+        let mut next = k + 1;
+        for opener in heredoc_openers(&line) {
+            let before = line.slice(0, opener.start);
+            if !(before.contains("$(") || before.contains('`') || before.contains("<(")) {
+                continue;
+            }
+            let h = &opener.header;
+            let (len, _) =
+                body_extent(&lines[next.min(lines.len())..], &h.delim, h.expands, h.dash);
+            out.push((lines[next..next + len].join("\n"), h.expands));
+            next = (next + len + 1).min(lines.len());
+        }
+        k = next;
+    }
+    out
+}
+
+/// Each run of body lines [`LayoutLine::shell`] marks, as written, with whether the shell that
+/// opens it expands it.
+fn shell_scripts(cmd: &str) -> Vec<(String, bool)> {
+    if !cmd.contains("<<") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut run: Vec<String> = Vec::new();
+    let mut expands = false;
+    for line in heredoc_layout(cmd) {
+        if line.body && line.shell {
+            expands |= line.expands;
+            run.push(line.text);
+        } else if !run.is_empty() {
+            out.push((
+                std::mem::take(&mut run).join("\n"),
+                std::mem::take(&mut expands),
+            ));
+        }
+    }
+    if !run.is_empty() {
+        out.push((run.join("\n"), expands));
+    }
+    out
 }
 
 /// The body lines read as commands only as a hedge ([`lines_a_shell_runs_without_the_hedge`]),
@@ -2391,7 +3327,586 @@ pub fn hedged_body_lines(cmd: &str) -> Vec<String> {
         .collect()
 }
 
-fn shell_runs(cmd: &str, with_body_substitutions: bool, with_hedged: bool) -> String {
+/// The body lines a shell may run in place ([`runs_in_place`]), as a guard that reads a line by
+/// its segments reads them ([`in_place_reading`]).
+#[derive(Debug, Default)]
+pub struct InPlaceReading {
+    /// Each line as written, with a line that ends in a backslash joined to the next.
+    pub lines: Vec<String>,
+    /// The texts to read as commands, each of which lexes on its own: each line, with a line
+    /// that ends in a backslash joined to the next, read from each place it may begin.
+    pub texts: Vec<String>,
+    /// The lines that do not lex from some place they may begin, even with the quote they leave
+    /// open closed where they end: nothing on them was read.
+    pub unlexed: Vec<String>,
+    /// Whether a text runs a program the shell fills in (`$P`, a backtick): nothing says what
+    /// it runs.
+    pub program_filled_in: bool,
+}
+
+impl InPlaceReading {
+    /// Whether a guard for the program `name` (lower-case) must refuse `cmd` unread for these
+    /// lines: one that did not lex may name `name` or holds a `$`, or a program the shell fills
+    /// in may be `name`, on a line `cmd` that may name it.
+    pub fn unread_where_it_may_name(&self, cmd: &str, name: &str) -> bool {
+        self.unlexed
+            .iter()
+            .any(|line| crate::shellwrap::may_name(line, name) || line.contains('$'))
+            || (self.program_filled_in && crate::shellwrap::may_name(cmd, name))
+    }
+}
+
+/// Which body lines [`in_place_reading`] reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bodies {
+    /// Those a shell may run in place ([`runs_in_place`]).
+    InPlace,
+    /// Every line of the command but the body lines only a program of another language runs
+    /// ([`LayoutLine::foreign`]): each body line, and each other line that may name git or
+    /// holds a `$`, with the lines it continues onto.
+    EveryLine,
+}
+
+/// Where a line a shell reads may begin: outside any quote, or inside a `"…"` or a `'…'` an
+/// earlier line opened.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineStart {
+    Unquoted,
+    DoubleQuoted,
+    SingleQuoted,
+}
+
+/// The quote `text`, read from outside any quote, leaves open where it ends, if any, as the
+/// character that closes it. A `#` that begins a word begins a comment, and a backslash
+/// outside single quotes takes the character after it.
+fn quote_left_open(text: &str) -> Option<char> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut open: Option<char> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match open {
+            Some('\'') => {
+                if c == '\'' {
+                    open = None;
+                }
+            }
+            Some(_) => match c {
+                '\\' => i += 1,
+                '"' => open = None,
+                _ => {}
+            },
+            None => match c {
+                '\\' => i += 1,
+                '\'' | '"' => open = Some(c),
+                '#' if i == 0 || BEFORE_COMMENT.contains(chars[i - 1]) => {
+                    // A comment, to the end of its line.
+                    while i < chars.len() && chars[i] != '\n' {
+                        i += 1;
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    open
+}
+
+/// **How a guard reads the body lines a shell may run in place** ([`runs_in_place`]): those
+/// read as commands only as bash 3.2's hedge ([`hedged_body_lines`]), and the others the shells
+/// read differently ([`Bodies::InPlace`]). The floor reads them so always.
+///
+/// A guard that reads a line by its segments reads so, where the line does not lex, every line of
+/// it but the body lines only a program of another language runs ([`Bodies::EveryLine`]): where
+/// a line does not lex, where its bodies begin and end is not read reliably off it either.
+///
+/// - A line that ends in a backslash is one with the next, as the shell splices them, before
+///   any line is chosen: the joined line is read where any part of it is one this reading reads.
+/// - Each line is read from each place it may begin: bash 3.2 ends the `"$( … )"` at a `)` of
+///   the body, so what follows is inside the double quotes around it until a `"` ends them, and
+///   a quote one line leaves open is open where the next begins. Which of those holds where is
+///   not read off the body: each line is read as written, from inside a `"…"`, and from inside
+///   a `'…'`.
+/// - A reading that leaves a quote open where the line ends is read with that quote closed
+///   there: what the line runs before the quote is read, and the quote runs on into the lines
+///   after it, which are read from inside it.
+/// - A reading that does not lex even so is not read ([`InPlaceReading::unlexed`]), and a program
+///   the shell fills in is named ([`InPlaceReading::program_filled_in`]): a guard refuses either
+///   unread where it may name its program ([`InPlaceReading::unread_where_it_may_name`]).
+///
+/// A line read twice reads the same, and a blank one holds no command: each distinct text is
+/// read once, however long the body that repeats it.
+pub fn in_place_reading(cmd: &str, bodies: Bodies) -> InPlaceReading {
+    let read = |line: &LayoutLine| match bodies {
+        Bodies::InPlace => runs_in_place(line),
+        Bodies::EveryLine => {
+            !(line.body && line.foreign)
+                && (line.body || shellwrap::may_name(&line.text, "git") || line.text.contains('$'))
+        }
+    };
+    // Each line as the shell joins it, whether any part of it is a body line, and whether any
+    // part is one this reading reads. A line that ends in a backslash is one with the next
+    // before either is chosen: the line it continues onto may say nothing on its own (`add -A`
+    // after `git \`). A line the layout takes for the command's own is read in the line around
+    // it, and only the commands it runs alone are read here; that it does not lex alone (a
+    // header, `git commit -m "$(cat <<'EOF'`) says nothing.
+    let layout = if cmd.contains("<<") {
+        heredoc_layout(cmd)
+    } else {
+        Vec::new()
+    };
+    // A backslash that ends a comment joins nothing where the line is read from outside a
+    // quote, and joins as any other from inside one: the line after it is read both on its own
+    // and joined.
+    let mut joined: Vec<(String, bool, bool)> = Vec::new();
+    let mut continued = false;
+    let mut also_alone = false;
+    for line in layout {
+        let chosen = read(&line);
+        let ends_continued = ends_in_line_continuation(&line.text);
+        match joined.last_mut().filter(|_| continued) {
+            Some((last, last_body, last_chosen)) => {
+                last.push('\n');
+                last.push_str(&line.text);
+                *last_body |= line.body;
+                *last_chosen |= chosen;
+                if also_alone {
+                    joined.push((line.text.clone(), line.body, chosen));
+                }
+            }
+            None => joined.push((line.text.clone(), line.body, chosen)),
+        }
+        continued = ends_continued;
+        also_alone = ends_continued && !continues_onto_the_next(&line.text);
+    }
+    let lines: Vec<(String, bool)> = joined
+        .into_iter()
+        .filter(|(_, _, chosen)| *chosen)
+        .map(|(line, body, _)| (line, body))
+        .collect();
+    let mut reading = InPlaceReading::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut distinct: HashSet<&str> = HashSet::new();
+    for (line, body) in lines
+        .iter()
+        .filter(|(line, _)| !line.trim().is_empty() && distinct.insert(line.as_str()))
+    {
+        for start in [
+            LineStart::Unquoted,
+            LineStart::DoubleQuoted,
+            LineStart::SingleQuoted,
+        ] {
+            let mut text = match start {
+                LineStart::Unquoted => line.clone(),
+                LineStart::DoubleQuoted => format!("\"{line}"),
+                LineStart::SingleQuoted => format!("'{line}"),
+            };
+            if let Some(close) = quote_left_open(&text) {
+                text.push(close);
+            } else if ends_in_line_continuation(&text) {
+                // The last line of the body continues onto none of it.
+                text.pop();
+            }
+            if !seen.insert(text.clone()) {
+                continue;
+            }
+            match shellseg::joined_argv(&text) {
+                Some(segments) => {
+                    let filled_in = segments.iter().any(|segment| {
+                        crate::shellwrap::split_env(&segment.argv)
+                            .0
+                            .contains(BUILDS)
+                    });
+                    // A line the layout takes for the command's own is read with a quote
+                    // around it only for what that quote may hide: a program it fills in is
+                    // the quote's, and one the line fills in as written is the line's.
+                    let as_written = *body || start == LineStart::Unquoted;
+                    reading.program_filled_in |= as_written && filled_in;
+                    if !segments.is_empty() && (as_written || !filled_in) {
+                        reading.texts.push(text);
+                    }
+                }
+                None if *body => reading.unlexed.push(text),
+                None => {}
+            }
+        }
+    }
+    reading.lines = lines.into_iter().map(|(line, _)| line).collect();
+    reading
+}
+
+/// A line read with each program its shell builds read as the one asked for
+/// ([`programs_built_as`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuiltAs {
+    /// The line written again for each depth the built programs nest to, outermost first, with
+    /// each program that may be the one asked for written as it, whole, wherever it stands in the
+    /// line: `$(echo gi)t add -A` as `git add -A`. A guard reads each text as it reads the line.
+    pub texts: Vec<String>,
+    /// A program that may be the one asked for could not be placed in the line: a guard refuses
+    /// the line unread.
+    pub unread: bool,
+}
+
+impl BuiltAs {
+    /// Whether the line builds no program that may be the one asked for.
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty() && !self.unread
+    }
+
+    fn extend(&mut self, more: BuiltAs) {
+        self.texts.extend(more.texts);
+        self.unread |= more.unread;
+    }
+}
+
+/// The body lines a shell may run in place ([`Bodies::InPlace`]) whose program the shell builds
+/// (`$G add -A`), each read as `program` ([`programs_built_as`]), for a guard of that one
+/// program: the floor reads such a program as each CLI it could be, and a guard of one program
+/// reads it as that program. Empty where no such line builds its program.
+pub fn in_place_programs_built_as(cmd: &str, program: &str) -> BuiltAs {
+    let reading = in_place_reading(cmd, Bodies::InPlace);
+    let mut out = BuiltAs::default();
+    if !reading.program_filled_in {
+        return out;
+    }
+    for text in &reading.texts {
+        out.extend(programs_built_as(text, program));
+    }
+    out
+}
+
+/// The characters in a word that the shell may build a name from.
+const BUILDS: [char; 6] = ['$', '`', '*', '?', '[', '{'];
+
+/// What a program word spelled `source` is, as far as its spelling says what the shell runs.
+struct SpelledWord {
+    /// A variable, a substitution, a glob or a brace expansion stands in it unquoted.
+    built: bool,
+    /// It is one variable and nothing else (`$EDITOR`, `"${PYTHON}"`).
+    one_variable: bool,
+    /// The literal text after its last built part.
+    tail: String,
+}
+
+impl SpelledWord {
+    /// Whether the program it runs may be named `name` (lower-case): what a built part gives
+    /// may be anything, and may end in a `/`, so the literal text after the last of them is the
+    /// end of the name, where no `/` is in it, and the whole name where one is. A word with no
+    /// built part runs the program it spells, which a guard reads as it is.
+    fn may_be(&self, name: &str) -> bool {
+        if !self.built {
+            return false;
+        }
+        let tail = self.tail.to_lowercase();
+        match tail.rsplit_once('/') {
+            Some((_, base)) => base == name,
+            None => name.ends_with(&tail),
+        }
+    }
+}
+
+/// `source`, a program word as it is written, read for what in it the shell builds.
+fn spell(source: &str) -> SpelledWord {
+    let chars: Vec<char> = source.chars().collect();
+    let mut word = SpelledWord {
+        built: false,
+        one_variable: false,
+        tail: String::new(),
+    };
+    let (mut literals, mut variables, mut others) = (0usize, 0usize, 0usize);
+    let mut quote: Option<char> = None;
+    let mut i = 0;
+    let mut built = |word: &mut SpelledWord, one_variable: bool| {
+        word.built = true;
+        word.tail.clear();
+        if one_variable {
+            variables += 1;
+        } else {
+            others += 1;
+        }
+    };
+    // Past the closer of `open` that `from` is inside, nesting counted; the end where none closes.
+    let past = |from: usize, open: char, close: char| {
+        let mut depth = 1usize;
+        let mut k = from;
+        while k < chars.len() {
+            match chars[k] {
+                '\\' => k += 1,
+                c if c == open => depth += 1,
+                c if c == close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return k + 1;
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        chars.len()
+    };
+    let name_char = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    while i < chars.len() {
+        let c = chars[i];
+        match (quote, c) {
+            (Some('\''), '\'') => quote = None,
+            (Some('\''), _) => {
+                word.tail.push(c);
+                literals += 1;
+            }
+            (None, '\'') => quote = Some('\''),
+            (_, '"') => quote = if quote.is_some() { None } else { Some('"') },
+            (_, '\\') => {
+                // In double quotes a backslash takes only these.
+                match chars.get(i + 1) {
+                    Some(&next) if quote.is_none() || "$`\"\\\n".contains(next) => {
+                        if next != '\n' {
+                            word.tail.push(next);
+                            literals += 1;
+                        }
+                        i += 1;
+                    }
+                    _ => {
+                        word.tail.push('\\');
+                        literals += 1;
+                    }
+                }
+            }
+            (_, '`') => {
+                i = past(i + 1, '\u{0}', '`') - 1;
+                built(&mut word, false);
+            }
+            (_, '$') => match chars.get(i + 1) {
+                Some('(') => {
+                    i = past(i + 2, '(', ')') - 1;
+                    built(&mut word, false);
+                }
+                Some('{') => {
+                    let end = past(i + 2, '{', '}');
+                    let inside = &chars[i + 2..end.saturating_sub(1).max(i + 2)];
+                    // One parameter, with a default or a trim where it has one: nothing in it
+                    // runs a command.
+                    let text: String = inside.iter().collect();
+                    let plain = inside
+                        .first()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_')
+                        && !text.contains("$(")
+                        && !text.contains('`');
+                    i = end - 1;
+                    built(&mut word, plain);
+                }
+                Some('\'') if quote.is_none() => {
+                    let mut k = i + 2;
+                    while k < chars.len() && chars[k] != '\'' {
+                        k += usize::from(chars[k] == '\\') + 1;
+                    }
+                    i = k;
+                    built(&mut word, false);
+                }
+                Some(&next) if next.is_ascii_alphabetic() || next == '_' => {
+                    let mut k = i + 1;
+                    while k < chars.len() && name_char(chars[k]) {
+                        k += 1;
+                    }
+                    i = k - 1;
+                    built(&mut word, true);
+                }
+                Some(&next) if next.is_ascii_digit() || "@*#?-!$".contains(next) => {
+                    i += 1;
+                    built(&mut word, false);
+                }
+                _ => {
+                    word.tail.push('$');
+                    literals += 1;
+                }
+            },
+            (None, '*' | '?') => built(&mut word, false),
+            (None, '[') => {
+                let end = past(i + 1, '\u{0}', ']');
+                if end <= chars.len() && chars.get(end - 1) == Some(&']') {
+                    i = end - 1;
+                    built(&mut word, false);
+                } else {
+                    word.tail.push('[');
+                    literals += 1;
+                }
+            }
+            (None, '{') => {
+                let end = past(i + 1, '{', '}');
+                let inside: String = chars[i + 1..end.saturating_sub(1).max(i + 1)]
+                    .iter()
+                    .collect();
+                if chars.get(end - 1) == Some(&'}')
+                    && (inside.contains(',') || inside.contains(".."))
+                {
+                    i = end - 1;
+                    built(&mut word, false);
+                } else {
+                    word.tail.push('{');
+                    literals += 1;
+                }
+            }
+            (None, '<' | '>') if chars.get(i + 1) == Some(&'(') => {
+                i = past(i + 2, '(', ')') - 1;
+                built(&mut word, false);
+            }
+            _ => {
+                word.tail.push(c);
+                literals += 1;
+            }
+        }
+        i += 1;
+    }
+    word.one_variable = word.built && variables == 1 && others == 0 && literals == 0;
+    word
+}
+
+/// A segment's program, where the shell builds it.
+struct BuiltProgram {
+    /// Where it stands among the segment's own words.
+    at: usize,
+    /// Whether the program it runs may be the one asked for.
+    may_be: bool,
+    /// Whether it is one variable and nothing else.
+    one_variable: bool,
+}
+
+/// `reading`'s program, where the shell builds it, past the assignments and wrappers in front.
+fn built_program(reading: &shellseg::Reading, name: &str) -> Option<BuiltProgram> {
+    let (prog, ..) = shellwrap::split_env(&reading.own);
+    if !prog.contains(BUILDS) {
+        return None;
+    }
+    let at = reading.own.iter().position(|w| *w == prog)?;
+    // Where the line did not lex, nothing measured the word: it is read as the lexer left it.
+    let word = match reading.own_source.get(at).filter(|s| !s.is_empty()) {
+        Some(source) => spell(source),
+        None => spell(&prog),
+    };
+    word.built.then_some(BuiltProgram {
+        at,
+        may_be: word.may_be(name),
+        one_variable: word.one_variable,
+    })
+}
+
+/// Whether `cmd` may run git, as a guard of git asks it before it reads the line: it may name
+/// git, or the shell may build the program of one of its commands into git. A program that is
+/// one variable on a line that names no git is not read: nothing on the line says what it is.
+pub fn may_run_git(cmd: &str) -> bool {
+    shellwrap::may_name(cmd, "git") || builds_a_program_that_may_be(cmd, "git")
+}
+
+fn builds_a_program_that_may_be(cmd: &str, name: &str) -> bool {
+    // The lines a shell runs: a heredoc body nothing runs is data (#6293).
+    cmd.contains(BUILDS) && {
+        let runs = commands_a_shell_runs(cmd);
+        shellseg::segment_readings(&runs).iter().any(|reading| {
+            built_program(reading, name).is_some_and(|b| b.may_be && !b.one_variable)
+        })
+    }
+}
+
+/// How many programs a text may have built before [`programs_built_as`] leaves it unread.
+const MOST_BUILT_PROGRAMS: usize = 256;
+
+/// `text` written again with each program the shell builds (`$G`, `"${G}"`, `$(echo git)`, a
+/// backtick, `g$(echo it)`, `/usr/bin/gi?`), past the assignments and wrappers in front of it
+/// (`env`, `command`, `exec`), written as `program`, for a guard of that one program, wherever
+/// it may be `program`: where nothing literal in the word rules it out, which is the text after
+/// the word's last built part ([`SpelledWord::may_be`]). Nothing says what a built program is, so
+/// a guard of one program reads it as that program.
+///
+/// The program is the word as the source spells it, from its first character to its last, so
+/// what a substitution in it prints, in however many words, and what is glued to it are the
+/// program's, and the words after it are the program's arguments. Where built programs stand
+/// inside one another, each depth is written on its own, outermost first, so what an outer one
+/// holds is read too.
+///
+/// A program the line's words do not place (a line that did not lex, which nothing measured) is
+/// [`BuiltAs::unread`].
+pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
+    let mut out = BuiltAs::default();
+    if !text.contains(BUILDS) {
+        return out;
+    }
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    // A program that is one variable alone is read as `program` only where the line names it
+    // outside the names of its assignments (`GIT_DIR=x $CARGO build` names no git).
+    let names_it = names_outside_assignments(text, program);
+    for reading in shellseg::segment_readings(text) {
+        let Some(built) =
+            built_program(&reading, program).filter(|b| b.may_be && (names_it || !b.one_variable))
+        else {
+            continue;
+        };
+        match reading.own_span.get(built.at).copied().flatten() {
+            Some(span) => spans.push(span),
+            None => out.unread = true,
+        }
+    }
+    if spans.is_empty() {
+        return out;
+    }
+    // Past this many, the guards would read a text of as many programs once each: the line is
+    // refused unread where it may name git instead.
+    if spans.len() > MOST_BUILT_PROGRAMS {
+        out.unread = true;
+        return out;
+    }
+    // Outermost first: a span another holds is one depth in.
+    spans.sort_unstable_by_key(|&(start, end)| (start, std::cmp::Reverse(end)));
+    spans.dedup();
+    let mut depths: Vec<Vec<(usize, usize)>> = Vec::new();
+    for span in spans {
+        let at = depths
+            .iter()
+            .position(|level| level.last().is_none_or(|&(_, end)| end <= span.0));
+        match at {
+            Some(k) => depths[k].push(span),
+            None => depths.push(vec![span]),
+        }
+    }
+    if depths.len() > crate::guardcaps::MAX_NESTING {
+        out.unread = true;
+        depths.truncate(crate::guardcaps::MAX_NESTING);
+    }
+    let chars: Vec<char> = shellseg::unbacktick(text).chars().collect();
+    out.texts = depths
+        .iter()
+        .map(|level| {
+            let mut written = String::new();
+            let mut from = 0;
+            for &(start, end) in level {
+                written.extend(&chars[from..start]);
+                written.push_str(program);
+                from = end;
+            }
+            written.extend(&chars[from..]);
+            written
+        })
+        .collect();
+    out
+}
+
+/// Whether `text` may name `name` in a word other than the name of an assignment
+/// (`NAME=value` names it by its value alone).
+fn names_outside_assignments(text: &str, name: &str) -> bool {
+    shellwrap::may_name(text, name)
+        && text
+            .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')'))
+            .filter(|word| !word.is_empty())
+            .any(|word| match word.split_once('=') {
+                Some((var, value)) if is_assignment_word(word) && !var.is_empty() => {
+                    shellwrap::may_name(value, name)
+                }
+                _ => shellwrap::may_name(word, name),
+            })
+}
+
+fn shell_runs(cmd: &str, with_body_substitutions: bool, leave_out: LeaveOut) -> String {
     if !cmd.contains("<<") {
         return cmd.to_owned();
     }
@@ -2407,13 +3922,17 @@ fn shell_runs(cmd: &str, with_body_substitutions: bool, with_hedged: bool) -> St
     // The character offset the line starts at: the layout keeps every line, in order.
     let mut at = 0usize;
     let layout = heredoc_layout(cmd);
-    // A line read as commands only as a hedge; the last of a run is its terminator, which stays
-    // so the text around the heredoc is read as it stands.
-    let hedged = |l: &LayoutLine| l.hedge;
+    // A line left out; the last of a run is its terminator, which stays so the text around the
+    // heredoc is read as it stands.
+    let left_out = |l: &LayoutLine| match leave_out {
+        LeaveOut::Nothing => false,
+        LeaveOut::Hedge => l.hedge,
+        LeaveOut::InPlace => runs_in_place(l) || (l.body && l.foreign),
+    };
     let leaves_out: Vec<bool> = layout
         .iter()
         .enumerate()
-        .map(|(k, l)| !with_hedged && hedged(l) && layout.get(k + 1).is_some_and(hedged))
+        .map(|(k, l)| left_out(l) && layout.get(k + 1).is_some_and(left_out))
         .collect();
     for (k, line) in layout.into_iter().enumerate() {
         let len = line.text.chars().count();
@@ -2422,10 +3941,13 @@ fn shell_runs(cmd: &str, with_body_substitutions: bool, with_hedged: bool) -> St
         {
             out.push(line.text);
         } else if line.expands && with_body_substitutions {
+            // The substitutions are in order of where they start: this line's are a run.
+            let all = substitutions();
+            let first = all.partition_point(|(from, _)| *from < at);
             out.extend(
-                substitutions()
+                all[first..]
                     .iter()
-                    .filter(|(from, _)| (at..=at + len).contains(from))
+                    .take_while(|(from, _)| *from <= at + len)
                     .map(|(_, text)| format!("$({text})")),
             );
         }
@@ -2550,13 +4072,10 @@ impl Heredocs {
             }
             let text = std::mem::take(run).join("\n");
             if fed && std::mem::take(expanded) && text.contains('\\') {
-                let as_expanded = as_a_heredoc_expands(&text);
-                out.push(text.replace("\\\n", ""));
-                if out.last() != Some(&as_expanded) {
-                    out.push(as_expanded);
-                }
+                push_joined(&mut out, &text);
+                push_joined(&mut out, &as_a_heredoc_expands(&text));
             } else {
-                out.push(text.replace("\\\n", ""));
+                push_joined(&mut out, &text);
             }
         };
         for (((row, in_a_body), row_fed), row_expands) in
@@ -2607,6 +4126,24 @@ impl Heredocs {
     }
 }
 
+/// `text`, a script a shell is handed, pushed onto `out` as the shells join its lines
+/// ([`as_a_shell_joins`]), and with every backslash-newline taken out wherever it stands, as a
+/// line in it that a quote or a comment may not hold is joined. A backslash that ends the
+/// script continues it onto nothing, and is dropped from both. A text the last one pushed
+/// already reads is not pushed again.
+fn push_joined(out: &mut Vec<String>, text: &str) {
+    let mut everywhere = text.replace("\\\n", "");
+    if ends_in_line_continuation(&everywhere) {
+        everywhere.pop();
+    }
+    let as_joined = as_a_shell_joins(text);
+    for joined in [everywhere, as_joined] {
+        if out.last() != Some(&joined) {
+            out.push(joined);
+        }
+    }
+}
+
 /// A heredoc body as the shell that opens the heredoc hands it on when the delimiter is
 /// unquoted: a backslash in front of `$`, a backtick or a backslash dropped, and a
 /// backslash-newline taken out. Every other backslash stays.
@@ -2629,6 +4166,37 @@ fn as_a_heredoc_expands(body: &str) -> String {
         }
     }
     out
+}
+
+/// Lines in which a body line of a `"$(cat <<'E' … )"` is read as a command only as bash 3.2's
+/// hedge, each running `program` with `words` where GNU bash 3.2.57 runs it (each measured
+/// against /bin/bash 3.2.57 with a stand-in for the program). For the guards' tests.
+#[cfg(test)]
+pub(crate) mod hedged_shapes {
+    fn around(body: &str) -> String {
+        format!("echo \"$(cat <<'E'\nx)\n{body}\nE\n)\"")
+    }
+
+    /// The line does not lex on its own.
+    pub(crate) fn unlexed_alone(program: &str, words: &str) -> String {
+        around(&format!("stray \" ; {program} {words} ;"))
+    }
+
+    /// The program and its words are on two lines, joined by a backslash.
+    pub(crate) fn continued(program: &str, words: &str) -> String {
+        around(&format!("\"\n{program} \\\n{words}"))
+    }
+
+    /// The line lexes on its own, as one quoted word, but bash 3.2 reads it from inside the
+    /// quotes around the substitution.
+    pub(crate) fn inside_the_quote(program: &str, words: &str) -> String {
+        around(&format!("\" ; {program} {words} # \""))
+    }
+
+    /// The program is named through a variable the line sets.
+    pub(crate) fn through_a_variable(program: &str, words: &str) -> String {
+        format!("P={program}\n{}", around(&format!("\"\n$P {words}")))
+    }
 }
 
 #[cfg(test)]
@@ -2656,6 +4224,186 @@ mod tests {
         ] {
             assert_eq!(strip_reader_heredocs(cmd), kept, "{cmd:?}");
         }
+    }
+
+    /// A body line that lexes from no place it may begin, even with the quote it leaves open
+    /// closed where it ends, is kept as one nothing read, and a guard of a program it may name
+    /// refuses it unread; one that lexes from every place is read, not kept.
+    #[test]
+    fn a_body_line_that_lexes_from_no_place_it_may_begin_is_kept_unread() {
+        let cmd = "echo \"$(cat <<'E'\nx)\n\"\ngit push origin main \" \\";
+        let reading = in_place_reading(cmd, Bodies::EveryLine);
+        assert!(!reading.unlexed.is_empty(), "{reading:?}");
+        assert!(!reading.program_filled_in, "{reading:?}");
+        assert!(reading.unread_where_it_may_name(cmd, "git"), "{reading:?}");
+        let read = "echo \"$(cat <<'E'\nx)\n\"\ngit push origin main\nE\n)\"";
+        let reading = in_place_reading(read, Bodies::EveryLine);
+        assert!(reading.unlexed.is_empty(), "{reading:?}");
+        assert!(
+            !reading.unread_where_it_may_name(read, "git"),
+            "{reading:?}"
+        );
+    }
+
+    #[test]
+    fn lines_are_joined_as_a_shell_does() {
+        for (script, joined) in [
+            ("git \\\nadd -A", "git add -A"),
+            ("echo \"a\\\nb\"", "echo \"ab\""),
+            ("ls # c \\\ngit add -A", "ls # c \\\ngit add -A"),
+            ("# \\\ngit add -A", "# \\\ngit add -A"),
+            ("ls #\\\ngit add -A", "ls #\\\ngit add -A"),
+            ("echo a#\\\nb", "echo a#b"),
+            ("echo 'a\\\nb'", "echo 'a\\\nb'"),
+            ("git add -A \\", "git add -A "),
+            ("git add -A \\\\", "git add -A \\\\"),
+        ] {
+            assert_eq!(as_a_shell_joins(script), joined, "{script:?}");
+        }
+    }
+
+    #[test]
+    fn scripts_are_read_as_a_shell_does() {
+        let reads = |cmd: &str| scripts_a_shell_reads(cmd);
+        let commented = reads("echo \"$(cat <<'E'\nls # c \\\ngit add -A\nE\n)\" | bash");
+        assert!(
+            commented.iter().any(|s| s == "ls # c \\\ngit add -A"),
+            "{commented:?}"
+        );
+        let ended = reads("echo \"$(cat <<'E'\ngit add -A \\\nE\n)\" | bash");
+        assert!(ended.iter().any(|s| s == "git add -A "), "{ended:?}");
+    }
+
+    #[test]
+    fn bodies_are_read_as_a_shell_does() {
+        for cmd in [
+            "echo \"`cat <<'E'\ngit add -A\nE\n\"\n`\" | bash",
+            "echo \"$(cat <<'E'\ngit add -A\nE\n)\nx\n)\" | sh",
+            "echo \"$(cat <<-'E' # )\ngit add -A\nE\n)\" |\nbash",
+        ] {
+            let scripts = scripts_a_shell_reads(cmd);
+            assert!(
+                scripts.iter().any(|s| s == "git add -A"),
+                "{cmd:?}: {scripts:?}"
+            );
+        }
+        assert!(scripts_a_shell_reads("echo \"$(cat <<'E'\ngit add -A\nE\n)\" | wc -l").is_empty());
+    }
+
+    #[test]
+    fn programs_are_read_as_a_shell_does() {
+        let written = |cmd: &str| programs_built_as(cmd, "git").texts;
+        for (cmd, as_git) in [
+            ("G=git; $G add -A", "G=git; git add -A"),
+            ("G=git; \"$G\" add -A", "G=git; git add -A"),
+            ("G=git; env $G add -A", "G=git; env git add -A"),
+            ("G=git; ( $G add -A )", "G=git; ( git add -A )"),
+            ("$(echo git) add -A", "git add -A"),
+            ("env $(echo a b git) add -A", "env git add -A"),
+            ("$(echo gi)t add -A", "git add -A"),
+            ("g$(echo it) add -A", "git add -A"),
+            ("$(printf gi; printf t) add -A", "git add -A"),
+            ("/usr/bin/gi? add -A", "git add -A"),
+            ("$(cat g.txt) add -A", "git add -A"),
+            ("gi$T add -A", "git add -A"),
+            ("$A$B add -A", "git add -A"),
+            ("`echo gi`t add -A", "git add -A"),
+            ("x=$(date) $(echo git) add -A", "x=$(date) git add -A"),
+        ] {
+            assert_eq!(written(cmd), [as_git], "{cmd:?}");
+        }
+        // Built programs inside one another are written a depth at a time.
+        assert_eq!(
+            written("$($(echo gi)t add; echo git) commit"),
+            ["git commit", "$(git add; echo git) commit"]
+        );
+        assert!(programs_built_as("git add -A", "git").is_empty());
+        assert!(programs_built_as("ls -la", "git").is_empty());
+        // A program whose last built part is followed by text that cannot end in `git`.
+        for cmd in [
+            "$(git rev-parse --show-toplevel)/scripts/check.sh commit",
+            "\"$ROOT\"/scripts/check.sh push",
+            "${ROOT}/bin/just push",
+            "./scripts/$TOOL.sh commit",
+            "/opt/*/bin/tool.sh add -A",
+            "'$G' add -A",
+        ] {
+            assert!(programs_built_as(cmd, "git").is_empty(), "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn a_built_program_is_the_whole_word_however_long_it_is() {
+        let pad = (0..300).map(|k| format!(" a{k}")).collect::<String>();
+        let built = programs_built_as(&format!("env $(echo git; :{pad}) add -A"), "git");
+        assert_eq!(built.texts, ["env git add -A"], "{built:?}");
+        assert!(!built.unread);
+    }
+
+    #[test]
+    fn a_program_that_is_one_variable_alone_does_not_open_a_line_to_a_guard_of_git() {
+        assert!(!may_run_git("$EDITOR notes.md"));
+        assert!(!may_run_git("\"$PYTHON\" -m pytest -q"));
+        assert!(!may_run_git("${CC:-cc} -o a a.c"));
+        assert!(may_run_git("$A$B add -A"));
+        assert!(may_run_git("$(cat g.txt) add -A"));
+        assert!(may_run_git("/usr/bin/gi? add -A"));
+        assert!(may_run_git("g{i,x}t add -A"));
+        // On a line that names git, one variable is read as git too.
+        assert!(may_run_git("git status; $EDITOR notes.md"));
+        assert!(!programs_built_as("git status; $EDITOR notes.md", "git").is_empty());
+    }
+
+    #[test]
+    fn pipes_into_a_shell_read_what_may_run_a_script() {
+        for tail in [
+            "bash",
+            "(bash)",
+            "{ bash; }",
+            "b\\ash",
+            "$SHELL",
+            ". /dev/stdin",
+            "source /dev/stdin",
+            "sudo -u x bash",
+            "nice -n 5 bash",
+            "env -i bash",
+            "tee >(bash)",
+        ] {
+            assert!(pipes_into_a_shell(&format!("echo x | {tail}")), "{tail:?}");
+            assert!(pipes_into_a_shell(&format!("echo x |\n{tail}")), "{tail:?}");
+        }
+        for tail in [
+            "wc -l",
+            "sort",
+            "sudo -u x tee f",
+            "nice -n 5 sort",
+            "python3 -",
+            "head -1",
+        ] {
+            assert!(!pipes_into_a_shell(&format!("echo x | {tail}")), "{tail:?}");
+        }
+    }
+
+    #[test]
+    fn lines_in_place_are_read_as_a_shell_does() {
+        let cmd = "echo \"$(cat <<'E'\nx)\nls # c \\\ngit add -A\nE\n)\"";
+        let reading = in_place_reading(cmd, Bodies::EveryLine);
+        assert!(
+            reading.lines.iter().any(|line| line == "git add -A"),
+            "{reading:?}"
+        );
+    }
+
+    /// Where a line ends in a backslash, the line it continues onto is read with it, whether
+    /// or not that line is a body line or names git on its own.
+    #[test]
+    fn a_continued_line_is_joined_before_the_lines_read_are_chosen() {
+        let cmd = "echo \"$(cat <<-'E' # )\na )\ngit \\\nadd -A\nE\n)\n)\"";
+        let reading = in_place_reading(cmd, Bodies::EveryLine);
+        assert!(
+            reading.lines.iter().any(|line| line == "git \\\nadd -A"),
+            "{reading:?}"
+        );
     }
 
     /// A line is `hedge` only where the `"$( … )"` hedge is the one reason it is read as commands:

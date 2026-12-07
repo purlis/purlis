@@ -1,0 +1,12 @@
+# How each open pull request into a repository merges as it stands, for the Repos view's Conflict and MergeWaiting (#8855): its number, GitHub's mergeable word and the commit its head is at, the `first` most lately updated (`pr::OPEN_MERGEABILITY_LISTED`), in one read.
+query OpenMergeability($owner: String!, $name: String!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: [OPEN], first: $first, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        mergeable
+        headRefOid
+      }
+    }
+  }
+}

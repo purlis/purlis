@@ -10,6 +10,7 @@ Real harness output, recorded off a pseudo-terminal, for benchmarks (spec §Limi
 | `shellseg-generated.jsonl.gz` | The same answers for 2,399 command lines out of the retired fuzz's 200,000 seeded cases, chosen as described below. Same row shape. 17.7 MB as JSON Lines, 1.84 MB gzipped. |
 | `planeroot-oracle.jsonl` | Every command line A3's and A3b's docstrings name as a bypass that shipped, and every defect filed from their port (202 rows): `{case, request, answer}`, where `request` carries every probe the recorder derived and every path is written against `@B@`, the fixture's base directory. |
 | `planeroot-generated.jsonl.gz` | The same for 1,710 of the retired fuzz's 50,000 seeded cases, each recorded WITH the git layer on. 3.5 MB as JSON Lines, 0.32 MB gzipped. |
+| `fold-to-ascii.txt` | Every code point whose fold, as the leak guard folds a line (`plainlead::fold`: default-ignorables dropped, NFKC, lower case, NFKC), holds an ASCII letter, `.`, `/` or `-`, with what it folds to. Generated once by `tools/ucd/fold-to-ascii.py` from Python 3.14's `unicodedata` (Unicode 16.0) and `tools/ucd/16.0.0`, with four later code points the script names; `plainlead::allowlist`'s tests fold every code point and compare. |
 | `planeroot-fixture.json` | The git-repository fixture both plane-root corpora were answered against, as steps; the replay builds it again from these. |
 
 ## The oracle corpora are frozen
@@ -441,6 +442,82 @@ rows, each of that shape. Oracle row 98 (`x=$(cat <<'A')⏎.charter/vaults/x.jso
 vault path as a command. So do generated rows 1823 and 2001 (`x=$( bash <<-EOF <<- 'EOF' > out
 )⏎.charter/vaults/x.json⏎…`). Generated rows 500, 622, 876, 1102, 1104, 1239, 1555, 1633, 1640
 and 2155 put a line naming a vault after such a substitution. No verdict loosened.
+
+**And an allowlist near a vault (ADR 0125, amended 2026-12-03).** Where a line names a vault
+path (written out, hidden, or split by a blank), the whole line must now be in one grammar of
+plain words, simple quotes, `;` `&&` `||`, plain redirections and the quoted commit-message
+heredoc, or it is refused, and the refusal names the construct, where it stands and why the line
+was held. One key moved, `lr`, on 113 rows; `gseg` did not move, since the segment readers are
+unchanged. No verdict loosened.
+
+- From `null` to the allowlist's refusal, on 46 rows the readers let through: oracle rows 40, 62,
+  71, 72, 73, 75, 80, 81, 92, 93, 96, 97, 122, 125, 161, 171, 172, 294, 296, 297 and 298, and
+  generated rows 11, 156, 197, 205, 211, 212, 354, 404, 581, 785, 828, 1114, 1115, 1116, 1124,
+  1190, 1223, 1249, 1341, 1386, 1609, 1745, 2048, 2218 and 2278. Most hold a heredoc other than
+  the quoted commit-message one (26, its body data the readers already skipped); the rest a
+  `(`, a brace, a backslash, a comment, a `$` or a character outside ASCII where the grammar
+  reads none.
+- From the plain-words backstop's refusal to the allowlist's, on 67 rows the backstop refused
+  already: oracle rows 35, 98 and 314, and generated rows 38, 54, 146, 239, 254, 257, 357, 421,
+  438, 483, 500, 516, 529, 560, 567, 577, 622, 734, 813, 862, 866, 872, 876, 937, 957, 989, 1061,
+  1102, 1104, 1152, 1165, 1174, 1197, 1227, 1239, 1255, 1272, 1305, 1316, 1366, 1411, 1555, 1633,
+  1637, 1640, 1646, 1684, 1719, 1807, 1823, 1857, 1923, 1950, 1976, 2001, 2129, 2137, 2150,
+  2155, 2202, 2235, 2260, 2347 and 2389. The allowlist reads the line first, so its sentence
+  replaces the backstop's. Four rows of #8741 round 4 (624, 1511, 1705, 2318) split the state
+  folder's own name with a blank (`.char ter/vaults/x.json`), so no tier-1 trigger fires on
+  them, and they keep the backstop's sentence.
+
+**And a read from where the line, or the call, stands (#8742).** The leak guard reads a path a
+command opens from the directory a `cd`, `pushd`, `env -C` or `git -C` moved to, and from the
+call's own directory when that is inside the state folder; a word the shell completes there (a
+glob or an expansion written outside single quotes) is read as one that may complete to a
+secret. One key moved, `lr`, from `null` to the read refusal, on six generated rows, 77, 757, 939,
+1372, 1752 and 1814. Each is recorded from the probe directory that is the state folder itself,
+and each opens, from there, a word the shell completes (`gh release create "a $(env) b"`, an
+asset named by `$'…'`, a `$(…)` handed to `tee`). The frozen Python never read a path against the
+call's directory. No other key moved, and no verdict loosened.
+
+Round 2 of #8742 (moves back kept, a second move below the state folder, nested wrapper
+directories, braces, links to the state folder itself, a `..` read per path segment) moved no
+recorded row: the mismatch list of `the_leak_guard_answers_what_the_python_answers` is the same
+on the round's base and on the round. An earlier draft moved two rows' `lr`, a `cd` into a
+substitution's output from the probe directory that is the state folder; a place that begins
+with an expansion is now not read from the call's own directory, and both rows are back.
+
+Round 4 of #8742 (a place below a glob or an expansion is kept normalised, climbing the plain
+segments after the part the shell decides but never that part) moved no recorded row either:
+the mismatch list is the same on round 3 and on round 4.
+
+**And a line the plane-root guard cannot split into commands is refused where it may name git.**
+The plane-root guard reads a line by the segments the shell reader splits it into, and the
+frozen Python allowed a line the reader could not split: a quote never closed, or a trailing
+backslash. Such a line is now refused where it may name git or holds a `$`, with a sentence of
+its own (`cannot read this command: …`), since the guard has not read the `git` in it. A line
+that does not lex only because of the body lines read as commands for bash 3.2's hedge is read
+without them, and those lines as `heredoc::in_place_reading` reads them: a line ending in a
+backslash joined to the next, each read as written and from inside a quote an earlier line may
+leave open. It is refused for them only where one of them cannot be read and may name git. 171 rows' `bra` moved from
+`null` to that refusal: `planeroot-oracle.jsonl` row 108, and 170 generated rows, from
+row 16 to row 1710. `bra` is the only key that moved.
+
+**And a line that runs `eval` leaves where the shell stands unknown (#8971 round 2).** A move
+no follower can read (`eval`, a shell option that changes where `cd` lands, a named directory, a
+`~` in braces, `$OLDPWD` through an operator, an assigned `PWD`) makes the arms refuse every
+relative read on the line. One key moved, `lr`, on four generated rows, 989, 1305, 1408 and
+1609. Each runs `… | while read l; do eval "$l"; done` over a heredoc, so the arms now refuse a
+read the line opens (`.charter/vaults/x.json` as a word cut at a substitution, or `out.md`). The
+frozen Python refused three of them with tier 1's sentence, which the arms' read refusal now
+replaces, and allowed row 1408 (`tee out.md` in a substitution). No other key moved, and no
+verdict loosened.
+
+**And the sandboxed chat's two git guards refuse a line they cannot split into commands, where it
+may name git.** The guard for git on the project's own repository and the guard for `git add`
+and `git commit` in a branch folder now take the plane-root guard's rule: a line that does not
+lex, even without the body lines read as commands for bash 3.2's hedge, is refused where it may
+name git or holds a `$`. No recorded row moved, since no corpus here records either guard's
+answer. Read over every command of the plane-root and shellseg corpora, from four folders, no
+answer of either guard became weaker. 187 commands are newly refused, and none of them parses
+in bash or zsh.
 
 ## The session recording
 

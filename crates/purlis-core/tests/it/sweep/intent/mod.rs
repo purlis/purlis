@@ -24,6 +24,8 @@ mod a_line_written_through_the_real_records_is_read_by_the_removed_reader;
 mod a_mark_append_cut_short_by_a_full_disk_is_taken_back;
 mod a_mark_id_is_minted_from_the_injected_clock;
 mod a_mark_is_settled_only_by_whoever_takes_its_lock;
+mod a_mark_s_start_and_end_are_told_to_its_project;
+mod a_prune_leaves_a_marked_mark_whose_folder_may_be_in_the_trash;
 mod a_prune_recovers_a_mark_left_marked_before_it_removes;
 mod a_rebuild_leaves_the_marker_of_a_mark_locked_elsewhere;
 mod a_removed_line_from_marked_alone_equals_step_14_s;
@@ -35,8 +37,12 @@ mod an_unwritable_state_refuses_a_removal;
 mod every_intent_line_round_trips;
 mod recover_decides_from_the_mark_as_it_stands_under_its_lock;
 mod removed_files_survive_torn_and_foreign_lines;
+mod reveal_opens_a_set_aside_place_by_its_held_walk;
 mod the_intent_record_is_private_and_follows_no_link;
 mod the_open_marker_exists_only_for_an_open_removal_mark;
+mod the_records_list_every_standing_set_aside_mark;
+mod the_trash_s_left_lists_a_set_aside_place_only_below_its_root;
+mod the_view_s_set_aside_note_names_only_a_place_plainly_below_its_root;
 mod with_no_data_home_the_sweep_proposes_and_remove_keeps_the_branch;
 
 /// The workspace every test here marks folders of.
@@ -240,4 +246,17 @@ pub fn holder(state: &std::path::Path, does: &str, exact: &str) -> std::process:
     // The rest is read to its end, so the holder's last words never meet a closed pipe.
     std::thread::spawn(move || lines.for_each(drop));
     child
+}
+
+/// `set_aside` at the project's state folder's `path`, as a run that could not put it back
+/// writes it (A4.3's reveal and #9115's trash tests).
+pub fn set_aside_in_project(path: &str) -> Step {
+    Step::SetAside {
+        ts: TS.to_owned(),
+        at: purlis_core::sweep::Place {
+            at: purlis_core::sweep::PlaceRoot::Project,
+            path: path.to_owned(),
+        },
+        why: purlis_core::sweep::SetAsideWhy::CouldNotPutBack(purlis_core::sweep::FailWhy::InUse),
+    }
 }

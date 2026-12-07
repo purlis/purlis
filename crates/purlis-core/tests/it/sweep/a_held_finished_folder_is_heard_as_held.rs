@@ -32,7 +32,7 @@ fn told(heard: &[Heard], folder: &Folder) -> Vec<Result<Removal, purlis_core::sw
         .iter()
         .filter_map(|one| match one {
             Heard::Read { answers, .. } => Some(answers),
-            Heard::Listed { .. } => None,
+            Heard::Listed { .. } | Heard::Marks { .. } => None,
         })
         .flatten()
         .filter(|(of, _)| of == folder)

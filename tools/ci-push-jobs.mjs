@@ -19,6 +19,14 @@
 // `ci-push-jobs.test.mjs` runs this on `ci.yml`, in the tools' tests of `web`'s part 2, which
 // `web (types, lint, format, test)` reads, so a job that has not chosen fails a pull request.
 // `node tools/ci-push-jobs.mjs [workflow]` prints every job's standing.
+//
+// `node tools/ci-push-jobs.mjs queue-verdict [sha]` is the push run's `queue-verdict` job (#9069):
+// it reads, through `gh`, every `ci.yml` merge group run of `sha` (default `GITHUB_SHA`) in
+// `GITHUB_REPOSITORY`, and exits 1 with one `::error` line unless each check `queueChecks` names
+// (those the queue gates on, `QUEUE_GATES`, that the push does not run) passed in one of them. A
+// read GitHub does not answer is tried again for about three minutes. It only reads, so a person
+// can run it by hand with `GITHUB_REPOSITORY=purlis/purlis` to see why a push run on main is red.
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -58,10 +66,90 @@ export const REQUIRED_CHECKS = [
 /** The checks main requires that another workflow posts: they say nothing of `ci.yml`. */
 export const REQUIRED_ELSEWHERE = ["docs (build, links, reachable)"];
 
+/**
+ * **The checks the merge queue gates on: main's ruleset's required status checks (#9069).** The
+ * queue merges a group as soon as these pass, and `stale-group` then cancels whatever of the
+ * group's run is still going, so only these are sure to have ended in that run. They are fewer
+ * than `REQUIRED_CHECKS`, which also holds what `ci.yml`'s own gates read: on 2026-12-05 the
+ * ruleset named these ten, and neither parity check nor `outcome bars (ubuntu-24.04)` (research of
+ * #9069, §3). So a check outside this list may read `cancelled` in a group that merged green, and
+ * `queue-verdict` never asks for one: every required check a push skips must be in here, and the
+ * push runs the rest itself (`ci-push-jobs.test.mjs`). When the ruleset gains or loses a check,
+ * this list moves with it.
+ */
+export const QUEUE_GATES = [
+  "app builds (macos-latest)",
+  "app builds (ubuntu-24.04)",
+  "docs (build, links, reachable)",
+  "recorded behaviour",
+  "rust (fmt, clippy, test)",
+  "rust (licences, advisories)",
+  "scenario tests (macos-latest)",
+  "scenario tests (ubuntu-24.04)",
+  "scenario tests (ubuntu-24.04, Pool setup on Docker)",
+  "web (types, lint, format, test)",
+];
+
 /** Jobs that may stop landing and releases with no required check behind them, and why. */
 export const LISTED = {
   changes:
     "A fault here is a fault in the scope tool: every scope then runs, so nothing goes unchecked, and on a push every scope runs anyway. It stays red on main for a person to fix the tool.",
+  "queue-verdict":
+    "Its red is the point: a push skips the suites the merge queue ran (#9069), so this job carries their verdict into the push's run, which release.yml and land.mjs read. Red means the queue did not pass this commit, or it reached main without the queue.",
+};
+
+/**
+ * **The jobs that run on a push to main, each with why (#9069, ADR 0127 as amended 2026-12-05).**
+ * The push is the commit the merge queue just ran: the queue merges by fast-forward, so its group's
+ * run and the push's run are of one SHA. Every other job carries `github.event_name != 'push' &&`
+ * in its `if:`, and `ci-push-jobs.test.mjs` fails when the jobs that can run on a push and this
+ * list part, so a new job starts out skipped on a push and one taken off a push leaves the list.
+ */
+export const ON_PUSH = {
+  changes: "every job reads its scopes, and on a push every scope is on: the jobs below need it to start",
+  "queue-verdict":
+    "reads the merge group's run of this commit, so this run is green only if the checks it no longer runs passed there",
+  "rust-build":
+    "saves the `rust` Rust cache on main, which every pull request's and merge group's Rust test parts restore",
+  "rust-build-app":
+    "saves the `rust-app` Rust cache on main, which every pull request's and merge group's app test parts restore",
+  "rust-build-app-e2e":
+    "saves the `rust-app-e2e` Rust cache on main, which every pull request's and merge group's e2e test parts restore",
+  lint: "saves fmt and clippy's Rust cache on main, which every pull request's and merge group's `lint` restores",
+  app: "saves each OS's app build cache (and the npm and apt caches) on main, which every app build restores",
+  deny: "saves cargo-deny's tarball on main when its version moves, and reads today's advisories, in about a minute",
+  bench: "saves the bench cache on main and measures the commit that `bench-record` writes down (evidence on a push)",
+  "bench-record": "writes main's latency point for this commit (evidence): only a push to main records one",
+  parity:
+    "saves parity's Rust cache on main, and the queue does not always finish it: `stale-group` cancels a merged group's run",
+  "remote-parity-build":
+    "remote parity's build: the queue's run of remote parity is cancelled with its group once it merges (117 of 285)",
+  "remote-parity-routes": "a part of remote parity, which this push run is the only whole run of (see `remote-parity-build`)",
+  "remote-parity-faults": "a part of remote parity, which this push run is the only whole run of (see `remote-parity-build`)",
+  "remote-parity": "carries remote parity's check, which this push run is the only whole run of (see `remote-parity-build`)",
+  "outcome-bars-linux":
+    "the queue does not gate on its check, so `stale-group` may cancel it once the group merges: the push runs it to the end, and saves its cache on main",
+  "outcome-bars-linux-checks":
+    "carries `outcome bars (ubuntu-24.04)`, required but not gated by the queue (`QUEUE_GATES`), so only this push run is sure to end it",
+};
+
+/**
+ * **Jobs whose steps save a Rust cache on main, but that do not run on the push, and why the
+ * nightly's save is enough.** The nightly run is on `refs/heads/main`, so it saves every cache
+ * main saves, once a day: a pull request or merge group restores a cache at most a day old. A
+ * dependency cache moves only when `Cargo.lock` or the toolchain does, so a day costs those
+ * builds the crates that moved, where saving on every push re-ran the whole suite to save it.
+ */
+export const NIGHTLY_CACHES = {
+  scenario:
+    "macOS's scenario legs run only in the queue, which restores main's cache and sccache: a day-old one costs them the moved crates, where saving it on each push cost about 170 macOS minutes",
+  "scenario-linux":
+    "Linux's scenario parts (and Pool setup and stress.yml, which restore this cache) take a day-old dependency cache, where saving it on each push cost about 60 runner minutes",
+  "pool-setup-scenario":
+    "saves nothing: it shares the scenario steps but restores `scenario-linux`'s cache with `save-if` false for its matrix (#5858)",
+  "app-evidence":
+    "saves nothing: it shares the app steps, whose rust-cache step is skipped for the evidence-only images; it runs nightly alone",
+  windows: "an evidence job of the nightly alone, which saves its own cache there as it always did (V70)",
 };
 
 const WORDS = /'(?:[^']|'')*'|&&|\|\||==|!=|[!(),]|[\w.*\-[\]]+/g;
@@ -145,6 +233,38 @@ export function evaluate(source, facts = PUSH) {
   }
 }
 
+/**
+ * The checks the push leaves to the merge group's run: those the queue gates on (`QUEUE_GATES`)
+ * that `ci.yml` posts and no job in `text` posts on a push. What the push runs itself, it answers
+ * for in its own run; what the queue does not gate on, its group's run cannot vouch for.
+ */
+export function queueChecks(text) {
+  const jobs = jobsOf(text);
+  const pushed = jobs.filter(onPush);
+  return QUEUE_GATES.filter(
+    (check) =>
+      jobs.some((job) => nameMatches(job.name, check)) && !pushed.some((job) => nameMatches(job.name, check)),
+  );
+}
+
+/**
+ * Whether the merge group runs of a commit passed every check in `want`: `runs` holds each run's
+ * jobs (`{ name, conclusion }`), every attempt's. A check passed when any of them passed it, as a
+ * re-run that went green lets the queue merge. No run at all is not green: the commit reached main
+ * without the queue, so nothing ran the suites this push skips.
+ */
+export function queueVerdict(runs, want) {
+  if (runs.length === 0) return { green: false, why: "no merge group ran this commit" };
+  const jobs = runs.flat();
+  const red = want
+    .filter((check) => !jobs.some((job) => job.name === check && job.conclusion === "success"))
+    .map((check) => {
+      const seen = jobs.filter((job) => job.name === check).map((job) => job.conclusion ?? job.status);
+      return `${check} (${seen.length > 0 ? seen.join(", ") : "never ran"})`;
+    });
+  return red.length === 0 ? { green: true, why: "" } : { green: false, why: `not green in the merge queue: ${red.join("; ")}` };
+}
+
 /** What a pull request's run and a merge group's run know (`ci-stages.mjs`, #7335). */
 export const PULL_REQUEST = { "github.event_name": "pull_request" };
 export const MERGE_GROUP = { "github.event_name": "merge_group" };
@@ -216,8 +336,8 @@ export function jobsOf(text) {
   return jobs;
 }
 
-/** A job's name as a pattern: `${{ }}` in it stands for whatever the matrix writes. */
-const nameMatches = (name, check) =>
+/** Whether a job's name posts `check`: `${{ }}` in the name stands for whatever the matrix writes. */
+export const nameMatches = (name, check) =>
   new RegExp(
     `^${name
       .split(/\$\{\{.*?\}\}/)
@@ -284,8 +404,93 @@ export function requiredDrift(live) {
   };
 }
 
+/**
+ * How long `queue-verdict` waits before each new try of a read GitHub did not answer: about three
+ * minutes in all, longer than a secondary rate limit or a short outage usually lasts. Each wait is
+ * longer than the one before it.
+ */
+export const RETRY_SECONDS = [10, 20, 30, 40, 50, 60];
+
+/** `gh` with JSON out, once: its error carries what `gh` said on stderr. */
+function ghOnce(args) {
+  try {
+    return JSON.parse(execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  } catch (error) {
+    const said = String(error.stderr ?? "").trim().split("\n").at(-1);
+    throw new Error(said || error.message);
+  }
+}
+
+const sleepSeconds = (seconds) => execFileSync("sleep", [String(seconds)]);
+
+/** `call()`, tried again after each wait in `RETRY_SECONDS`: an API error is not an answer. */
+function retried(call, sleep) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return call();
+    } catch (error) {
+      if (attempt === RETRY_SECONDS.length) {
+        const waited = RETRY_SECONDS.reduce((a, b) => a + b, 0);
+        throw new Error(`${attempt + 1} tries over ${waited} s: ${error.message}`);
+      }
+      sleep(RETRY_SECONDS[attempt]);
+    }
+  }
+}
+
+const ERROR = "::error title=queue verdict::";
+
+/**
+ * `queue-verdict [sha]`: the push run's job of the same name. It reads every merge group run of
+ * the commit and returns 1, with one `::error` line, unless each check in `want` passed in one of
+ * them. `gh` runs one `gh` command and returns its JSON; `sleep` waits so many seconds.
+ */
+export function queueVerdictMain({ sha, repo, want, gh = ghOnce, sleep = sleepSeconds, log = console.log }) {
+  let runs;
+  try {
+    const read = (args) => retried(() => gh(args), sleep);
+    const { workflow_runs: listed } = read(["api", `repos/${repo}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${sha}&per_page=100`]);
+    runs = listed.map((run) =>
+      read(["api", "--paginate", "--slurp", `repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`]).flatMap((page) => page.jobs),
+    );
+  } catch (error) {
+    log(
+      `${ERROR}Could not read ${sha}'s merge group runs from GitHub's API, after ${error.message}. ` +
+        "Nothing is known to be wrong with the commit: re-run this job once the API answers, and this run goes green if the queue passed it.",
+    );
+    return 1;
+  }
+  if (runs.length === 0) {
+    log(
+      `${ERROR}${sha} reached main without the merge queue (a push past it, or a bypass), so nothing ran the checks this push leaves to it: ${want.join("; ")}. ` +
+        "main stays red, and tools/land.mjs lands nothing, until a commit after it passes. To clear it, land a pull request through the queue labelled fixes-main " +
+        "(the fix, if the commit needs one): its merge group runs every check on main as it then is, and its push run reads that.",
+    );
+    return 1;
+  }
+  const { green, why } = queueVerdict(runs, want);
+  if (green) {
+    log(`The merge queue passed ${sha}'s ${want.length} checks this push does not run: ${want.join("; ")}.`);
+    return 0;
+  }
+  log(`${ERROR}${sha}: ${why}. This push runs only what the queue does not (#9069), so its run is red; the nightly runs everything.`);
+  return 1;
+}
+
 function main(argv) {
-  const path = argv[0] ?? fileURLToPath(new URL("../.github/workflows/ci.yml", import.meta.url));
+  const ci = fileURLToPath(new URL("../.github/workflows/ci.yml", import.meta.url));
+  if (argv[0] === "queue-verdict") {
+    const sha = argv[1] ?? process.env.GITHUB_SHA;
+    const repo = process.env.GITHUB_REPOSITORY;
+    if (!sha || !repo) {
+      console.log(`${ERROR}queue-verdict needs a commit (its argument or GITHUB_SHA) and GITHUB_REPOSITORY.`);
+      process.exitCode = 1;
+      return;
+    }
+    process.exitCode = queueVerdictMain({ sha, repo, want: queueChecks(readFileSync(ci, "utf8")) });
+    return;
+  }
+  const path = argv[0] ?? ci;
   const sorted = sortJobs(readFileSync(path, "utf8"), { required: REQUIRED_CHECKS, listed: LISTED });
   for (const standing of ["required", "reached", "evidence", "listed", "absent"]) {
     for (const job of sorted[standing]) console.log(`${standing}  ${job.id}${job.reason ? `: ${job.reason}` : ""}`);

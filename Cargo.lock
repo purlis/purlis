@@ -2220,6 +2220,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c942e64b20ecd39933d5ff938ca4fdb6ef0d298cc3855b231179a5ef0b24948d"
 
 [[package]]
+name = "fake-forge"
+version = "0.5.2"
+dependencies = [
+ "base64 0.23.1",
+ "graphql-parser",
+ "purlis-core",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.1+spec-1.1.0",
+ "zip",
+]
+
+[[package]]
 name = "fake-harness"
 version = "0.5.2"
 dependencies = [
@@ -6431,6 +6446,7 @@ dependencies = [
  "cairo-rs",
  "changelog",
  "dunce",
+ "fake-forge",
  "getrandom 0.4.3",
  "jiff",
  "notify",
@@ -6550,6 +6566,7 @@ dependencies = [
  "data-encoding",
  "dhat",
  "dirs",
+ "fake-forge",
  "flate2",
  "futures",
  "getrandom 0.4.3",

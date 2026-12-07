@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { $, browser } from "@wdio/globals";
 import type { ChainablePromiseElement } from "webdriverio";
@@ -52,6 +60,29 @@ export function stateOf(project: string): string {
   return existsSync(join(project, ".purlis"))
     ? join(project, ".purlis")
     : join(project, ".charter");
+}
+
+/**
+ * **Profile `profile` of `project` approved by nobody, until the returned call puts the record
+ * back** (#8823): its line taken out of the project's record of approved profiles
+ * (`harness-profiles-launched.json`, `profiletrust.rs`), so a start on it is refused for its
+ * approval whichever spec approved it before. The call writes the record as it was, or removes
+ * it where there was none, which also takes away the approval the spec gave.
+ */
+export function unapproved(project: string, profile: string): () => void {
+  const file = join(stateOf(project), "harness-profiles-launched.json");
+  const was = existsSync(file) ? readFileSync(file, "utf8") : null;
+  if (was !== null) {
+    const record = JSON.parse(was) as Record<string, unknown>;
+    if (profile in record) {
+      const rest = Object.fromEntries(Object.entries(record).filter(([name]) => name !== profile));
+      writeFileSync(file, `${JSON.stringify(rest, null, 2)}\n`, { mode: 0o600 });
+    }
+  }
+  return () => {
+    if (was === null) rmSync(file, { force: true });
+    else writeFileSync(file, was, { mode: 0o600 });
+  };
 }
 
 /**

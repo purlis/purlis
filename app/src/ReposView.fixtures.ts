@@ -39,9 +39,8 @@ export const NOT_READ: FolderState = { kind: "not_read" };
 export const idOf = (repo: string, branch: string): string =>
   `branch ${repo.length}:${repo}/${branch}`;
 
-/** **One branch folder's row**: `title` is its task's or chat's, else none. Its `name` is left
- *  empty, so the view falls back to the title or branch the stories assert on; core's own words
- *  are held to `reposModel.rows.json` and `ReposView.tracer.json`. */
+/** **One branch folder's row**: `title` is its task's or chat's, else none. Its `name` is its title
+ *  or its branch, which the stories assert on; core's own words are held to `reposModel.rows.json` and `ReposView.tracer.json`. */
 export function aFolder(
   repo: string,
   branch: string,
@@ -77,9 +76,16 @@ export function aFolder(
     changed: null,
     settling: null,
     busy: null,
-    // The shape core sends (M1): a tip naming the branch, and Working's sub-group. The name stays
-    // empty, so what the stories draw is the branch, as before M1.
-    words: { name: "", short: null, second: null, clamp: 1, trail: null, act: null, tip: [branch] },
+    // The shape core sends (M1): a name, a tip naming the branch, and Working's sub-group.
+    words: {
+      name: title || branch,
+      short: null,
+      second: null,
+      clamp: 1,
+      trail: null,
+      act: null,
+      tip: [branch],
+    },
     working: WORKING[state.kind] ?? null,
     stale: false,
   };
@@ -158,8 +164,9 @@ export function aWorkspace(
   };
 }
 
-/** **The whole model**, at `generation`. */
-export function aModel(workspaces: WorkspaceRepos[], generation = 0): ReposModel {
+/** **The whole model**, at `generation`. Its `badge` is given, as the app gives it: the window
+ *  never counts it (R-293, `reposmodel::badge`). */
+export function aModel(workspaces: WorkspaceRepos[], generation = 0, badge = 0): ReposModel {
   return {
     workspaces,
     disks: [],
@@ -167,6 +174,8 @@ export function aModel(workspaces: WorkspaceRepos[], generation = 0): ReposModel
     merge_watch: { kind: "not_yet" },
     generation,
     view_is_mounted: false,
+    set_aside_notices: [],
+    badge,
   };
 }
 
