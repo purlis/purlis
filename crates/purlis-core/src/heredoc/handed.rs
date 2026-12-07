@@ -178,7 +178,7 @@ impl Head {
 }
 
 /// What the walk to a program can tell of a word, read a character at a time.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Word {
     head: Head,
     /// How many characters have been read.
@@ -197,6 +197,63 @@ struct Word {
     cut: usize,
     /// Which of those characters have stood since the first mark, a bit each.
     asked: u8,
+    /// The run of pieces every reading takes as they stand that the word ends in, if it ends in
+    /// one ([`Run`]).
+    run: Option<Run>,
+    /// What can be left out of the runs before it, each from where to where.
+    cuts: Vec<(usize, usize)>,
+}
+
+/// A stretch of a word that opens with a mark and holds nothing but pieces that every reading
+/// of the word takes as they stand, as part of the word they are in: a character none of them
+/// asks about ([`plain`]), and the pairs `""`, `''` and a backslash before such a character.
+///
+/// Read as it stands, as an option, or split by `env -S` once or many times (`shlex`, or
+/// Python's `split` where `shlex` finds a quote left open), each piece leaves every reading
+/// where it found it: in a quotation, or in a word outside one. A pair is an empty quotation,
+/// one closed and opened again, or two characters a later split reads as a pair again, and
+/// a backslash takes its plain character with it, or is kept with it inside `"…"` and `'…'`.
+/// None of them opens or ends a word, and `\_` is none of them.
+///
+/// So its middle can be left out. After the mark every reading's word holds a mark, so it
+/// opens as it did, and none of the pieces is a `/`, a `=`, a `]` or a letter an option is
+/// read by (`S`, `watch`'s `x`, `n` and `q`). Its first three plain characters are kept, so
+/// that no word becomes one the walk knows whole (`$`, `(`, `((`), and the last one, so that
+/// what follows stands after a plain character still.
+#[derive(Clone, Copy)]
+struct Run {
+    /// How many plain characters standing alone it has read, up to three.
+    alone: u8,
+    /// Where what can be left out starts: after its third plain character standing alone.
+    from: usize,
+    /// Where its last plain character standing alone is.
+    last: usize,
+    /// A quote or a backslash read last, which is a piece of the run only if the character
+    /// after it makes it a pair.
+    pending: Option<char>,
+}
+
+impl Run {
+    /// What can be left out of it, from where to where.
+    fn cut(&self) -> Option<(usize, usize)> {
+        (self.alone == 3 && self.last > self.from).then_some((self.from, self.last))
+    }
+}
+
+/// Whether no reading of a word asks about `c` once a mark stands before it ([`Run`]).
+fn plain(c: char) -> bool {
+    (c.is_ascii_alphanumeric() && !matches!(c, 'S' | 'x' | 'n' | 'q'))
+        || matches!(c, '_' | '$' | '(' | ')' | '<' | '>' | '&' | '|' | ';' | '`')
+}
+
+/// Whether `c` after `first` makes a pair that is a piece of a run ([`Run`]).
+fn pairs(first: char, c: char) -> bool {
+    match first {
+        '"' | '\'' => c == first,
+        // Not `\_`, which `env -S` reads as a blank.
+        '\\' => plain(c) && c != '_',
+        _ => false,
+    }
 }
 
 impl Word {
@@ -218,6 +275,7 @@ impl Word {
             // the option is cut to one the walk knows whole (`$`, `(`, `((`).
             self.cut = self.len + 3;
         }
+        self.read_run(c);
         self.len += 1;
         self.equals |= c == '=';
         if c == '/' {
@@ -227,6 +285,65 @@ impl Word {
             self.marked = true;
             self.marked_base = true;
         }
+    }
+
+    /// Go on with the run `c` is read in, end it, or open one.
+    fn read_run(&mut self, c: char) {
+        let at = self.len;
+        if let Some(run) = &mut self.run
+            && let Some(first) = run.pending.take()
+        {
+            if pairs(first, c) {
+                return;
+            }
+            self.end_run();
+        }
+        match &mut self.run {
+            Some(run) if plain(c) => {
+                if run.alone < 3 {
+                    run.alone += 1;
+                    run.from = at + 1;
+                }
+                run.last = at;
+            }
+            Some(run) if matches!(c, '"' | '\'' | '\\') => run.pending = Some(c),
+            Some(_) => self.end_run(),
+            None if matches!(c, '$' | '`' | '(') => {
+                self.run = Some(Run {
+                    alone: 1,
+                    from: at + 1,
+                    last: at,
+                    pending: None,
+                });
+            }
+            None => {}
+        }
+    }
+
+    fn end_run(&mut self) {
+        if let Some(cut) = self.run.take().and_then(|run| run.cut()) {
+            self.cuts.push(cut);
+        }
+    }
+
+    /// `word`, which this has read, without the middle of each of its runs ([`Run`]): how many
+    /// of its first characters are kept, and what stands after them.
+    fn without_runs(&self, word: &[char]) -> (usize, String) {
+        let mut cuts = self
+            .cuts
+            .iter()
+            .copied()
+            .chain(self.run.and_then(|run| run.cut()));
+        let Some((front, mut at)) = cuts.next() else {
+            return (0, word.iter().collect());
+        };
+        let mut rest = String::new();
+        for (from, to) in cuts {
+            rest.extend(&word[at..from]);
+            at = to;
+        }
+        rest.extend(&word[at..]);
+        (front, rest)
     }
 
     /// `word`, which this has read, or a short word that [`placed`] reads the same, in two
@@ -246,14 +363,17 @@ impl Word {
     ///
     /// `split` says that an option which splits a string has been read, so that the word may be
     /// split too. `shlex` takes a word with no quote and no backslash as it stands, so such a
-    /// word has the same short spellings. **A word with one of those is kept whole** where it
-    /// is an option or may be split: what it splits into is not what it is spelled as, so that
-    /// reading is still a square of the line's length (#9219).
+    /// word has the same short spellings. A word with one of those, where it is an option or
+    /// may be split, splits into words that are not what it is spelled as: it is kept as it is
+    /// written, but for the middles of its runs, which no reading asks about (#9219).
     fn stand_in(&self, word: &[char], split: bool) -> (usize, String) {
         let option = word.first() == Some(&'-');
         let whole = || (0, word.iter().collect());
-        if !self.marked || word.len() <= 2 || (self.quoted && (split || option)) {
+        if !self.marked || word.len() <= 2 {
             return whole();
+        }
+        if self.quoted && (split || option) {
+            return self.without_runs(word);
         }
         let base: String = match (self.marked_base, word.last()) {
             // A base with no mark lies after the last one, so no two such copies overlap.
@@ -302,7 +422,7 @@ struct Program {
     word: Word,
     /// Whether an option that splits a string into words (`env -S`) has been read. What it
     /// unpacks may take a later word as its value, so from there on a word with a quote or a
-    /// backslash is kept whole.
+    /// backslash is kept as it is written, but for the middles of its runs.
     unpacks: bool,
     /// The answer no later word changes, and whether a `--` among them would.
     settled: Option<(Named, bool)>,
@@ -545,8 +665,134 @@ mod tests {
             || line_runs_text(&said.join(" "))
     }
 
+    /// The first prefix of `text` from `saved` that [`Handed`] answers otherwise than the prefix
+    /// read whole, asked at the places `steps` lead to in turn: whether the command runs what
+    /// it is handed, and the program its words name.
+    fn mismatch(text: &str, saved: usize, own_word: bool, steps: &[usize]) -> Option<String> {
+        let line = Line::of(text);
+        let mut handed = Handed::new(saved);
+        let mut at = saved;
+        let mut steps = steps.iter().cycle();
+        while at <= line.len() {
+            let runs = handed.runs(&line, at, own_word);
+            let upto = handed.lengths[at - saved];
+            let named = handed.program.at(&handed.joined, upto);
+            let said = shellseg::py_split(&line.slice(saved, at));
+            let words = without_leading_redirections(&said);
+            let got = (runs, named.name, named.stands);
+            let whole = (
+                read_whole(&line, saved, at, own_word),
+                opener_program(Some(&words)),
+                !shellwrap::split_env(&words).0.is_empty(),
+            );
+            if got != whole {
+                return Some(format!(
+                    "{text:?} from {saved} to {at}: {got:?}, read whole {whole:?}"
+                ));
+            }
+            at += steps.next().expect("a cycle");
+        }
+        None
+    }
+
+    /// Every prefix of `text`, from its start and from the start of each of its words.
+    fn mismatch_anywhere(text: &str) -> Option<String> {
+        let chars: Vec<char> = text.chars().collect();
+        (0..chars.len())
+            .filter(|&k| k == 0 || chars[k - 1] == ' ')
+            .flat_map(|saved| [(saved, false), (saved, true)])
+            .find_map(|(saved, own_word)| mismatch(text, saved, own_word, &[1]))
+    }
+
+    /// The three shapes #9219 names, which a character-by-character short spelling of a quoted
+    /// word got wrong, and the quoted words it asks to read in linear time.
+    #[test]
+    fn a_word_with_a_quote_or_a_backslash_is_answered_as_it_is_read_whole() {
+        let unit = "$(a<<A)";
+        let three = |shape: &str| shape.repeat(3);
+        let texts = [
+            // 1. An escaped letter after a substitution is still `watch`'s `-x`.
+            r"watch -$(a\x $".to_owned(),
+            // 2. An escaped `]` next to `\_` decides whether a split word assigns to an element.
+            r"env -S x$(a']\]_=".to_owned(),
+            // 3. What stands between two `/`s can still be read once `\_` and quotes split it.
+            r#"env -S (\/"/"_"#.to_owned(),
+            format!("env -S \"x{}\" bash", three(unit)),
+            format!("env -S x{} bash", three(&format!("{unit}\"\""))),
+            format!("env -S 'x{}' bash", three(unit)),
+            format!("env -S $'x{}' bash", three(unit)),
+            format!(r"env -S x{} bash", three(&format!(r"{unit}\a"))),
+            format!("env -S x{} bash", three(&format!("{unit}''"))),
+            format!("env -S \"-S'x{}'\" bash", three(unit)),
+            format!("env -S\"x{}\" bash", three(unit)),
+            format!("env -iS'x{}' bash", three(unit)),
+            format!("env --split-string=\"x{}\" bash", three(unit)),
+            format!("watch -\"{}x\" bash", three(unit)),
+            format!("env -S \"x{}/bash\" y", three(unit)),
+            format!("env -S \"x{}=\" y", three(unit)),
+            format!("env -S \"a[{}]=\" y", three(unit)),
+            format!(r"env -S x{}\_bash", three(&format!("{unit}\"\""))),
+            format!("env -S \"((({}\" bash", three("((")),
+        ];
+        for text in texts {
+            assert_eq!(mismatch_anywhere(&text), None);
+        }
+    }
+
+    /// Endings of every shape up to [`ENDING`] pieces long after each front, each prefix of each
+    /// asked: far quicker to find a short spelling's mistake than [the random
+    /// test](each_prefix_of_a_command_is_answered_as_that_prefix_read_whole) (#9219). About a
+    /// minute in an optimised build: `cargo test --release -p purlis-core --lib
+    /// every_short_ending -- --ignored`.
+    #[test]
+    #[ignore = "exhaustive: run by hand, in an optimised build"]
+    fn every_short_ending_of_quotes_and_backslashes_is_answered_as_read_whole() {
+        const ENDING: usize = 4;
+        const FRONTS: [&str; 14] = [
+            "env -S ",
+            "env -S",
+            "env -S \"x",
+            "env -S 'x",
+            "env -S $'x",
+            "env -S x",
+            "env --split-string=",
+            "env -iS",
+            "env -x",
+            "env -S \"-S'",
+            "env -S -S ",
+            "watch -",
+            "sudo -S ",
+            "env ",
+        ];
+        const PIECES: [&str; 17] = [
+            "'", "\"", "\\", "_", "=", "]", "+", "/", "$(a<<A)", "\"\"", "''", "S", "x", " ", "$",
+            "-", "a",
+        ];
+        let mut found = Vec::new();
+        // Every ending of exactly `ENDING` pieces: its prefixes are the shorter ones.
+        for front in FRONTS {
+            for n in 0..PIECES.len().pow(ENDING as u32) {
+                let mut text = front.to_owned();
+                let mut digits = n;
+                for _ in 0..ENDING {
+                    text.push_str(PIECES[digits % PIECES.len()]);
+                    digits /= PIECES.len();
+                }
+                if let Some(it) = mismatch(&text, 0, false, &[1]) {
+                    found.push(it);
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "{} mismatches, first {:?}",
+            found.len(),
+            found.first()
+        );
+    }
+
     /// Words the walk to a program reads, and the headers the executor scan cuts.
-    const PIECES: [&str; 114] = [
+    const PIECES: [&str; 131] = [
         "env",
         "sudo",
         "timeout",
@@ -664,6 +910,25 @@ mod tests {
         "x=$(x)",
         "x=\"",
         "x=1;",
+        // Quotes and backslashes in a run of substitutions, which a long word's short spelling
+        // leaves out of its middle (#9219).
+        "\"x",
+        "'x",
+        "$'x",
+        r"\$",
+        r"\a",
+        r"\(",
+        r"\_",
+        "$(a<<A)\"\"",
+        "$(a<<A)''",
+        r"$(a<<A)\a",
+        "\"$(a<<A)",
+        "$(a<<A)$(a<<A)",
+        "aa",
+        "((",
+        r"\\",
+        "\"'",
+        "'\"",
     ];
 
     /// Every prefix of `text`, from its start, answered both ways.
@@ -696,7 +961,7 @@ mod tests {
         }
     }
 
-    const FRONTS: [&str; 28] = [
+    const FRONTS: [&str; 33] = [
         "",
         "env ",
         "watch ",
@@ -725,6 +990,11 @@ mod tests {
         "parallel x=1 x=1 ",
         "watch -n 1 a=1 b=2 c=3 ",
         "parallel -j1 a=1 b=2 c=3 ",
+        "env -S \"x",
+        "env -S 'x",
+        "env -S \"-S'x",
+        "env -S x\\",
+        "env -S$'",
     ];
 
     proptest! {
@@ -747,32 +1017,9 @@ mod tests {
                     text.push(' ');
                 }
             }
-            let line = Line::of(&text);
-            let saved = from.map_or(0, |from| from.index(line.len()));
-            let mut handed = Handed::new(saved);
-            let mut at = saved;
-            let mut steps = steps.iter().cycle();
-            while at <= line.len() {
-                prop_assert_eq!(
-                    handed.runs(&line, at, own_word),
-                    read_whole(&line, saved, at, own_word),
-                    "{:?} from {} to {}", text, saved, at
-                );
-                // And the program is named as the words read whole name it.
-                let upto = handed.lengths[at - saved];
-                let named = handed.program.at(&handed.joined, upto);
-                let said = shellseg::py_split(&line.slice(saved, at));
-                let words = without_leading_redirections(&said);
-                prop_assert_eq!(
-                    (named.name, named.stands),
-                    (
-                        opener_program(Some(&words)),
-                        !shellwrap::split_env(&words).0.is_empty()
-                    ),
-                    "{:?} from {} to {}", text, saved, at
-                );
-                at += steps.next().expect("a cycle");
-            }
+            let saved = from.map_or(0, |from| from.index(Line::of(&text).len()));
+            let found = mismatch(&text, saved, own_word, &steps);
+            prop_assert!(found.is_none(), "{}", found.unwrap_or_default());
         }
     }
 }
