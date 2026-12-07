@@ -2560,6 +2560,7 @@ fn tell_the_host_about_the_tool_call(
                 chat,
                 doing,
                 agent: call.agent.clone(),
+                helpers_unnamed: hookwire::helpers_unnamed(&purlis_core::envvar::var),
                 speaker: hookwire::Speaker::read(payload, &purlis_core::envvar::var),
             },
         );
