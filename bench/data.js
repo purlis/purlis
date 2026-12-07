@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796634774774,
+  "lastUpdate": 1796636825976,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71652,6 +71652,48 @@ window.BENCHMARK_DATA = {
             "value": 101.68111400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.884, 101.445, 101.681, 102.030, 102.562 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "381756aa095bd9e368fc1f5d83c3214e6f885838",
+          "message": "Bump debian in /runner-image in the runner-image group (#8876)\n\nBumps the runner-image group in /runner-image with 1 update: debian.\n\n\nUpdates `debian` from `a72b443` to `8aa5a7b`\n\n---\nupdated-dependencies:\n- dependency-name: debian\n  dependency-version: trixie-slim\n  dependency-type: direct:production\n  dependency-group: runner-image\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-07T07:55:09Z",
+          "tree_id": "9902a4d47a7595c4e99bd600e254e7c2d235fe6f",
+          "url": "https://github.com/purlis/purlis/commit/381756aa095bd9e368fc1f5d83c3214e6f885838"
+        },
+        "date": 1796636814217,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5490225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.540, 0.549, 0.549, 0.569, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.22637,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.109, 16.135, 16.226, 16.322, 16.498 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7629795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.262, 101.241, 101.763, 101.921, 102.381 ms"
           }
         ]
       }
