@@ -1063,10 +1063,10 @@ fn a_clone_is_refused_where_its_source_can_be_asked_and_tracks_a_denied_file() {
     assert_eq!(clone("--no-checkout /src/upstream repo"), None);
     assert_eq!(clone("-n /src/upstream"), None);
     assert_eq!(clone("--bare /src/upstream"), None);
-    // A URL cannot be asked before it is fetched, and neither can a path the shell names.
+    // A URL cannot be asked before it is fetched. A path only the shell names is refused.
     assert_eq!(clone("https://example.com/o/r.git repo"), None);
     assert_eq!(clone("git@example.com:o/r.git"), None);
-    assert_eq!(clone("$SRC repo"), None);
+    assert!(clone("$SRC repo").is_some());
     assert_eq!(clone("/src/not-there repo"), None);
 }
 
@@ -3168,4 +3168,128 @@ fn a_source_whose_refs_are_in_its_commondir_is_judged() {
     std::fs::write(format!("{own}/commondir"), "../common.git\n").unwrap();
     assert_eq!(git_clones(&f, &own, &[]), Some(tip_of(&f, &common)));
     refused_for_the_tasks(&f, &own);
+}
+
+/// A repository found at the named path is enough to refuse, whatever it has to check out:
+/// git does not read that one (#9191).
+#[test]
+fn a_host_reading_path_is_refused_though_the_named_repository_has_nothing_to_check_out() {
+    let f = a_repository();
+    let root = std::fs::canonicalize(&f.root).unwrap();
+    let root = root.to_str().unwrap();
+    let sources = format!("{root}/hosts");
+    std::fs::create_dir_all(format!("{sources}/d@[x]")).unwrap();
+    // No commit at all.
+    let empty = format!("{sources}/d@[x]/empty");
+    git(
+        Path::new(&f.root),
+        &["init", "-q", "--bare", "-b", "main", &empty],
+    );
+    let behind = a_bare_copy(&f, &format!("{root}/]"), "empty");
+    assert_eq!(
+        git_clones(&f, &empty, &["--no-local"]),
+        Some(tip_of(&f, &behind)),
+        "git takes ./]/empty"
+    );
+    let said = said_of_a_clone(&f, &format!("--no-local '{empty}'")).expect("refused");
+    assert!(said.contains(HOST_IN_PATH), "{said}");
+    // Commits, and no branch of the name asked for.
+    let lacking = an_empty_bare(&f, &format!("{sources}/d@[x]"), "lacking");
+    a_bare_copy(&f, &format!("{root}/]"), "lacking");
+    assert!(
+        git_clones(&f, &lacking, &["--no-local", "-b", "tasks"]).is_some(),
+        "git takes the branch of ./]/lacking"
+    );
+    let said = said_of_a_clone(&f, &format!("--no-local -b tasks '{lacking}'")).expect("refused");
+    assert!(said.contains(HOST_IN_PATH), "{said}");
+    // Nothing at the named path: git stops itself.
+    let none = format!("{sources}/d@[x]/none");
+    assert_eq!(said_of_a_clone(&f, &format!("'{none}'")), None);
+}
+
+/// A stand-in whose one source, at `at`, tracks an editor's tasks.
+fn tasks_at(at: String) -> Fake {
+    Fake {
+        there: vec![Box::leak(at.into_boxed_str())],
+        tracked: vec![("HEAD", vec!["README.md", "app/.vscode/tasks.json"])],
+        ..Fake::default()
+    }
+}
+
+/// `~/` is the commonest way to name a local source, and is read as the shell reads it
+/// (#9191).
+#[test]
+fn a_source_under_the_home_folder_is_judged() {
+    let f = folders();
+    let home = std::env::var("HOME").unwrap();
+    let under = tasks_at(format!("{home}/upstream"));
+    for line in [
+        "git clone ~/upstream next",
+        "git clone -- ~/upstream",
+        "git -C src clone ~/upstream next",
+        "sh -c 'git clone ~/upstream next'",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &under)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+    // Quoted, it is a folder named `~` where the command runs: the reader has taken the
+    // quoting off, so that reading is judged too.
+    let literal = tasks_at(format!("{}/~/upstream", f.scratch));
+    let (_, said) = f
+        .asked_in("git clone '~/upstream' next", &f.scratch, &literal)
+        .expect("refused");
+    assert!(said.contains("`app/.vscode/tasks.json`"), "{said}");
+    // A `~` inside a word is a character of the name.
+    let inside = tasks_at("/src/upstream~1".to_string());
+    assert!(
+        f.asked_in("git clone /src/upstream~1 next", &f.scratch, &inside)
+            .is_some()
+    );
+    // Nothing at either reading: git says so itself.
+    assert_eq!(
+        f.asked_in("git clone ~/not-there next", &f.scratch, &under),
+        None
+    );
+}
+
+/// A source only the shell can name is not one purlis may take for harmless (#9191).
+#[test]
+fn a_source_only_the_shell_can_name_is_refused() {
+    let f = folders();
+    let none = Fake::default();
+    for line in [
+        "git clone $SRC next",
+        "git clone \"$SRC\" next",
+        "git clone ${SRC}/repo",
+        "git clone `cat where` next",
+        "git clone $(cat where) next",
+        "git clone /src/* next",
+        "git clone /src/upstrea? next",
+        "git clone file://$SRC/repo next",
+        "git clone $SCHEME://example.com/r next",
+        "git clone $HOST:o/r.git",
+        "git clone ~someone/repo next",
+        "git clone ~+/repo next",
+        "export HOME=/elsewhere; git clone ~/upstream next",
+        "HOME=/elsewhere sh -c 'git clone ~/upstream next'",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &none)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(said.contains("Nothing was run."), "{line}: {said}");
+        assert!(said.contains("Spell the source out"), "{line}: {said}");
+    }
+    // A remote written out as far as its host cannot be asked, as any remote cannot.
+    for line in [
+        "git clone https://example.com/o/$REPO.git",
+        "git clone https://$TOKEN@example.com/o/r.git",
+        "git clone git@example.com:o/$REPO.git",
+        // Nothing is checked out.
+        "git clone --no-checkout $SRC next",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &none), None, "{line}");
+    }
 }
