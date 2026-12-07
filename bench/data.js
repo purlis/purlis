@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796638577450,
+  "lastUpdate": 1796642723039,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71778,6 +71778,48 @@ window.BENCHMARK_DATA = {
             "value": 101.42479650000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.200, 101.245, 101.425, 101.442, 102.153 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eca2e03c7f03abb83bac5525a18bdc5152395f05",
+          "message": "Bump serde_json to 1.0.157 for RUSTSEC-2026-0649 (#9189)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97WB479MJEACFFDQ1873CG4\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T10:34:42Z",
+          "tree_id": "b68ce5350c1e766f1804e2810b21e16628bf8fc6",
+          "url": "https://github.com/purlis/purlis/commit/eca2e03c7f03abb83bac5525a18bdc5152395f05"
+        },
+        "date": 1796642708814,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.554168,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.552, 0.554, 0.560, 0.564 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3120785,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.158, 16.214, 16.312, 16.366, 16.538 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.9388105,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.301, 100.747, 100.939, 101.348, 102.163 ms"
           }
         ]
       }
