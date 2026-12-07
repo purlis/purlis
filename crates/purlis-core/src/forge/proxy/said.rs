@@ -5,9 +5,9 @@
 //! it is, the act, the repo and why, in words the chat and the person can both read.
 //!
 //! - **No action**: a request purlis doesn't carry, which no setting can allow: only a change to
-//!   purlis can, and the refusal says so (#8022). A floor act (one of the deny-by-name lists:
-//!   administration, a rule over the repo, an approval) also says what it is, and that it's the
-//!   person's to do on the forge.
+//!   purlis can, and the refusal says so (#8022). A floor act (administration, a rule over the
+//!   repo, an approval), read from a floor route, also says what it is, and that it's the person's
+//!   to do on the forge.
 //! - **A known act the policy doesn't allow**: a merge, a release or tag, a fork, read from the
 //!   act's own route, with the repo and why. A merge held only because this machine has not
 //!   accepted the project's policy says so, and names no family to loosen (ADR 0130 §7), on a
@@ -26,7 +26,7 @@
 
 use super::Kind;
 use super::policy::{DispatchRef, Refusal};
-use super::rest::ActRoute;
+use super::rest::{ActRoute, Floor};
 use crate::enforcement;
 
 /// The most characters the request (`METHOD /path`) takes in a refusal's text.
@@ -75,8 +75,16 @@ impl Place {
         super::rest::act_route(self.kind, method, rel)
     }
 
+    /// Whether the request is `floor`'s by its route. One with no path after a repo is GraphQL's,
+    /// whose refusal was read from the mutation's name.
+    fn is_floor(&self, floor: Floor) -> bool {
+        self.rel
+            .as_deref()
+            .is_none_or(|rel| super::rest::is_floor_route(self.kind, floor, rel))
+    }
+
     /// Whether `guards.merge` = `log` or `off` would let the request through.
-    fn opens_a_merge(&self) -> bool {
+    pub(super) fn opens_a_merge(&self) -> bool {
         self.method
             .zip(self.rel.as_deref())
             .is_some_and(|(method, rel)| super::rest::opens_a_merge(self.kind, method, rel))
@@ -103,23 +111,43 @@ impl Act {
     ///
     /// **A known act is claimed only on the act's own route** ([`super::rest::act_route`]): a
     /// request refused as a merge or a release by a segment's name (a label named `merge`), or by
-    /// a flag in its query, is a request purlis doesn't carry. The refusal itself is unchanged.
+    /// a flag in its query, is a request purlis doesn't carry. So is a floor act: it is claimed
+    /// only on a floor route ([`super::rest::is_floor_route`]), never for a label named `hooks`.
+    /// A GraphQL release or tag mutation has no route, and is the act its name says (#7854). The
+    /// refusal itself is unchanged.
     fn of(refusal: Refusal, place: &Place) -> Option<Self> {
+        let floor = |floor, what, rule| {
+            if place.is_floor(floor) {
+                Self::Floor(what, rule)
+            } else {
+                Self::Unknown
+            }
+        };
         Some(match refusal {
+            Refusal::ReleaseOrTag if place.rel.is_none() => {
+                Self::Known(ActRoute::ReleaseOrTag { holdable: false })
+            }
             Refusal::NotOnList | Refusal::Merge | Refusal::ReleaseOrTag => {
                 place.act_route().map_or(Self::Unknown, Self::Known)
             }
             // A GitLab pipeline trigger is a request purlis doesn't carry; its refusal only says
             // why in its own words (#8381), and it is counted as before.
             Refusal::WorkflowDispatch(DispatchRef::GitLab) => Self::Unknown,
-            Refusal::Admin => Self::Floor(
+            Refusal::Admin => floor(
+                Floor::Administration,
                 "the repo's administration",
                 enforcement::RULE_FORGE_ADMINISTRATION,
             ),
-            Refusal::Ruleset => Self::Floor("a rule over the repo", enforcement::RULE_FORGE_RULE),
-            Refusal::Approval => {
-                Self::Floor("an approval or a review", enforcement::RULE_FORGE_APPROVAL)
-            }
+            Refusal::Ruleset => floor(
+                Floor::Rule,
+                "a rule over the repo",
+                enforcement::RULE_FORGE_RULE,
+            ),
+            Refusal::Approval => floor(
+                Floor::Approval,
+                "an approval or a review",
+                enforcement::RULE_FORGE_APPROVAL,
+            ),
             Refusal::RefWrite | Refusal::RefDelete | Refusal::RefTag | Refusal::CommitWrite => {
                 Self::RefWrite(refusal)
             }

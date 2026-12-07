@@ -205,3 +205,48 @@ fn presented_credentials(headers: &[(String, String)]) -> Vec<String> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod proves_tests {
+    use super::*;
+
+    fn bearer(token: &str) -> Vec<(String, String)> {
+        vec![("Authorization".to_owned(), format!("Bearer {token}"))]
+    }
+
+    #[test]
+    fn proving_counts_no_miss_so_it_never_locks_a_chat_out() {
+        let sentinels = SentinelRegistry::default();
+        let chat = ChatId::new("chat-1");
+        let own = sentinels.issue(&chat);
+        for _ in 0..MAX_MISSES * 3 {
+            assert!(!sentinels.proves(&chat, &bearer("wrong")));
+        }
+        assert_eq!(sentinels.check(&chat, &bearer(own.expose())), Ok(()));
+        // Nor does a right one clear the misses `check` has counted.
+        for _ in 0..MAX_MISSES - 1 {
+            let _ = sentinels.check(&chat, &bearer("wrong"));
+        }
+        assert!(sentinels.proves(&chat, &bearer(own.expose())));
+        let _ = sentinels.check(&chat, &bearer("wrong"));
+        assert_eq!(
+            sentinels.check(&chat, &bearer(own.expose())),
+            Err(Refusal::Locked)
+        );
+    }
+
+    #[test]
+    fn proving_leaves_a_lockout_in_force_and_proves_nothing_under_it() {
+        let sentinels = SentinelRegistry::default();
+        let chat = ChatId::new("chat-1");
+        let own = sentinels.issue(&chat);
+        for _ in 0..MAX_MISSES {
+            let _ = sentinels.check(&chat, &bearer("wrong"));
+        }
+        assert!(!sentinels.proves(&chat, &bearer(own.expose())));
+        assert_eq!(
+            sentinels.check(&chat, &bearer(own.expose())),
+            Err(Refusal::Locked)
+        );
+    }
+}
