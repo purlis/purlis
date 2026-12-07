@@ -2628,17 +2628,23 @@ fn this_desktops_cluster_runner(
     ) {
         Ok(theirs) if theirs == ours => return Ok(()),
         Ok(theirs) => {
-            format!("pool {pool}'s runner runs purlis {theirs}, and this desktop runs {ours}")
+            let why =
+                format!("pool {pool}'s runner runs purlis {theirs}, and this desktop runs {ours}");
+            return Err(another_cluster_version(pool, &why, &theirs, ours));
         }
         Err(why) => format!(
             "pool {pool}'s runner's version could not be read, so it may not run this desktop's \
              {ours}: {why}"
         ),
     };
-    Err(format!(
-        "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, \
-         or once the runner runs this desktop's version."
-    ))
+    Err(another_version(pool, &why, None, ours))
+}
+
+/// **[`another_version`] for a pool on a cluster** (#8711): only a newer runner is marked, since
+/// Replace the runner is a container pool's act (#8650).
+fn another_cluster_version(pool: &str, why: &str, theirs: &str, ours: &str) -> String {
+    let newer = purlis_core::runnerimage::behind(ours, theirs);
+    another_version(pool, why, newer.then_some(theirs), ours)
 }
 
 /// **Pool `pool`'s runner, where it runs this desktop's purlis**: one that runs another holds no
@@ -2676,7 +2682,7 @@ fn another_version(pool: &str, why: &str, theirs: Option<&str>, ours: &str) -> S
         Some(theirs) if behind(ours, theirs) => runner_ahead(
             pool,
             format!(
-                "{why}, a newer purlis than this desktop's, so purlis signs nothing in or out \
+                "{why}. The runner's purlis is the newer one, so purlis signs nothing in or out \
                  there itself. Update purlis, or sign in with Open in terminal."
             ),
         ),

@@ -652,7 +652,7 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
   });
 
   const NEWER =
-    "runner builds-462f87f1 runs purlis 0.5.2-dev.2780, newer than this desktop's 0.5.2-dev.2719, so purlis signs nothing in or out there itself. Update purlis, or sign in with Open in terminal.";
+    "runner builds-462f87f1 runs purlis 0.5.2-dev.2780, and this desktop runs 0.5.2-dev.2719. The runner's purlis is the newer one, so purlis signs nothing in or out there itself. Update purlis, or sign in with Open in terminal.";
 
   /** The window's updates, as `App.tsx` provides them, with `state` and what Show was asked. */
   function withUpdates(state: UpdateState) {

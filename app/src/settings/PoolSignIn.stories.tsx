@@ -307,7 +307,7 @@ export const RunnerNotReplaced: Story = {
 /** Why the core refuses a sign-in on a runner newer than this desktop (#8711). */
 const NEWER: StripStep = {
   at: "not-started",
-  why: "runner builds-462f87f1 runs purlis 0.5.2-dev.2780, and this desktop runs 0.5.2-dev.2719, a newer purlis than this desktop's, so purlis signs nothing in or out there itself. Update purlis, or sign in with Open in terminal.",
+  why: "runner builds-462f87f1 runs purlis 0.5.2-dev.2780, and this desktop runs 0.5.2-dev.2719. The runner's purlis is the newer one, so purlis signs nothing in or out there itself. Update purlis, or sign in with Open in terminal.",
 };
 
 /**
