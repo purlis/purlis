@@ -132,279 +132,162 @@ fn assigns(word: &str) -> bool {
     shellwrap::is_env_assignment(word) && !word.ends_with('=')
 }
 
-/// A word, read a character at a time into a spelling that [`placed`] reads as it reads the
-/// word, and that stays as it is while the word goes on: a run of substitutions with no blank
-/// in it is one word, as long as the command, and the walk is asked about it at each of them
-/// (#8861, #9194, #9204).
-///
-/// The spelling serves every reading at once, because which one a word gets is decided by the
-/// words before it: as it stands, as an option read letter by letter, and as the string `env -S`
-/// splits, where a `\_` parts two words and quotes and backslashes are taken as `shlex` takes
-/// them. So nothing is rewritten, and characters are only left out:
-///
-/// - A part of a word between `/`s is kept as it is up to its first `$`, backtick or `(`: it
-///   may name the program, or be an option's letters.
-/// - From there on the part names nothing and is no word the walk knows, and only the first of
-///   each character in the word is kept: which letter takes an option's value, `watch`'s `-x`,
-///   a `=`, an element's `]=`. A `=` the word ends in is kept too, and so are the three
-///   characters from its first mark that are no quote, so that neither the word nor a value
-///   glued to an option (`-S(`) is cut to one the walk knows whole (`$`, `(`, `((`).
-/// - An empty pair of quotes there is left out, and so are the parts between the word's first
-///   marked part and its last `/`, unless they hold a character a later reading asks for.
-#[derive(Default)]
-struct Word {
-    out: Vec<char>,
-    /// Where the word being spelled starts in `out`: the last `\_` ends the one before.
-    start: usize,
-    /// How many times `out` has changed.
-    changed: usize,
-    /// Where the part after the word's last `/` starts in `out`.
-    part: usize,
-    /// Whether that part holds a `$`, a backtick or a `(`.
-    marked: bool,
-    /// Where in `out` the word's first `$`, backtick or `(` stands.
-    mark: Option<usize>,
-    /// How many characters that are no quote have been kept from there, up to three.
-    marked_text: u8,
-    /// Where in `out` the first `/` after a marked part stands, or a later one that stands
-    /// after something asked for, and the quote open there.
-    anchor: Option<(usize, Option<char>)>,
-    /// Which ASCII characters have been kept of marked parts, a bit each, and whether any other.
-    held: u128,
-    held_other: bool,
-    /// Where in `out` the word's first `]` stands. What follows it, and what follows a `+` after
-    /// it, says whether the word assigns to an element, so nothing is left out right there.
-    bracket: Option<usize>,
-    /// The quote that is open, as `shlex` reads the word.
-    quote: Option<char>,
-    /// Whether it opened in a marked part and nothing has been kept since, so is not in `out`.
-    unwritten: bool,
-    /// How many backslashes are waiting for the character after them: two at most.
-    backslashes: u8,
-    /// Whether the last character read is a `=`.
-    equals: bool,
+/// What a word's first characters say it opens as.
+#[derive(Clone, Copy, Default)]
+enum Head {
+    #[default]
+    Start,
+    /// Digits, or a `&`: a redirection if a `<` or `>` is next.
+    Digits,
+    Ampersand,
+    Redirects,
+    /// A shell name so far, and a `+` after it.
+    Name,
+    Plus,
+    /// `name[`, then `name[…]`, then a `+` after that.
+    Subscript,
+    Closed,
+    ClosedPlus,
+    /// `name=` or `name+=`.
+    Assigns,
+    /// `name[…]=` or `name[…]+=`.
+    Element,
+    Other,
 }
 
-/// What [`Word::spelled`] is made of: equal for one word, it spells the same.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Spelling {
-    changed: usize,
-    unwritten: Option<char>,
-    backslashes: u8,
+impl Head {
+    fn then(self, c: char) -> Self {
+        let name = c.is_ascii_alphabetic() || c == '_';
+        let angle = matches!(c, '<' | '>');
+        match self {
+            Self::Start if name => Self::Name,
+            Self::Start | Self::Digits if c.is_ascii_digit() => Self::Digits,
+            Self::Start if c == '&' => Self::Ampersand,
+            Self::Start | Self::Digits | Self::Ampersand if angle => Self::Redirects,
+            Self::Name if name || c.is_ascii_digit() => Self::Name,
+            Self::Name if c == '+' => Self::Plus,
+            Self::Name | Self::Plus if c == '=' => Self::Assigns,
+            Self::Name if c == '[' => Self::Subscript,
+            Self::Subscript if c == ']' => Self::Closed,
+            Self::Closed if c == '+' => Self::ClosedPlus,
+            Self::Closed | Self::ClosedPlus if c == '=' => Self::Element,
+            Self::Subscript | Self::Redirects | Self::Assigns | Self::Element => self,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// What the walk to a program can tell of a word, read a character at a time.
+#[derive(Clone, Copy, Default)]
+struct Word {
+    head: Head,
+    /// How many characters have been read.
+    len: usize,
+    /// Whether it holds a `=`.
     equals: bool,
+    /// Whether it holds a `$`, a backtick or a `(`.
+    marked: bool,
+    /// Where the part after its last `/` starts, and whether that part holds one of those.
+    base: usize,
+    marked_base: bool,
+    /// Whether it holds a quote or a backslash.
+    quoted: bool,
+    /// How much of a marked option is kept as it is written: up to the last place at which a
+    /// character stands that a reading of the option asks for (see [`Word::stand_in`]).
+    cut: usize,
+    /// Which of those characters have stood since the first mark, a bit each.
+    asked: u8,
 }
 
 impl Word {
     fn then(&mut self, c: char) {
-        match (self.backslashes, c) {
-            (0, '\\') => self.backslashes = 1,
-            (0, _) => self.take(c),
-            // `env` reads `\_` as a blank before it splits, so it parts two words.
-            (_, '_') => self.part_words(),
-            (1, '\\') => self.backslashes = 2,
-            (1, _) => {
-                self.backslashes = 0;
-                if self.quote == Some('\'') {
-                    self.keep_backslashes(1);
-                    self.take(c);
-                } else if !self.leaves_out() {
-                    self.keep_backslashes(1);
-                    // The character the backslash is kept for is kept with it, and an escaped
-                    // quote opens and closes nothing.
-                    self.equals = c == '=';
-                    if c == '/' {
-                        self.slash();
-                    } else {
-                        self.keep(c);
-                    }
-                } else if matches!(c, '/' | '=' | ']') {
-                    self.take(c);
-                } else {
-                    self.equals = false;
-                }
+        self.head = self.head.then(c);
+        self.quoted |= matches!(c, '\'' | '"' | '\\');
+        if self.marked {
+            // `=`, an element's `]=` or `]+=`, `watch`'s `-x` up to its `-n` or `-q`, and the
+            // `S` of an option that splits a string.
+            if let Some(bit) = "=]xnqS".find(c)
+                && self.asked & (1 << bit) == 0
+            {
+                self.asked |= 1 << bit;
+                let end = self.len + if c == ']' { 3 } else { 1 };
+                self.cut = self.cut.max(end);
             }
-            // Two backslashes are one that the word holds, and a third waits as the first did.
-            (_, '\\') => {
-                self.keep_backslashes(2);
-                self.backslashes = 1;
-                self.equals = false;
-            }
-            _ => {
-                self.backslashes = 0;
-                self.keep_backslashes(2);
-                self.take(c);
-            }
+        } else if matches!(c, '$' | '`' | '(') {
+            // Three characters from the mark, so that neither the word nor a value glued to
+            // the option is cut to one the walk knows whole (`$`, `(`, `((`).
+            self.cut = self.len + 3;
         }
-    }
-
-    fn keep_backslashes(&mut self, backslashes: u8) {
-        if !self.leaves_out() {
-            for _ in 0..backslashes {
-                self.push('\\');
-            }
-        }
-    }
-
-    fn part_words(&mut self) {
-        if self.equals && self.backslashes == 1 && self.out.last() != Some(&'=') {
-            self.push('=');
-        }
-        if self.backslashes == 2 {
-            self.push('\\');
-        }
-        self.push('\\');
-        self.push('_');
-        *self = Self {
-            start: self.out.len(),
-            part: self.out.len(),
-            out: std::mem::take(&mut self.out),
-            changed: self.changed,
-            quote: self.quote,
-            ..Self::default()
-        };
-    }
-
-    /// A character no backslash stands in front of.
-    fn take(&mut self, c: char) {
-        self.equals = c == '=';
-        if matches!(c, '\'' | '"') && self.quote.is_none_or(|open| open == c) {
-            if self.quote.is_none() {
-                self.quote = Some(c);
-                if self.leaves_out() {
-                    self.unwritten = true;
-                } else {
-                    self.push(c);
-                }
-            } else {
-                self.quote = None;
-                if !std::mem::take(&mut self.unwritten) {
-                    self.push(c);
-                }
-            }
-            return;
-        }
+        self.len += 1;
+        self.equals |= c == '=';
         if c == '/' {
-            self.slash();
-            return;
-        }
-        if !self.leaves_out() {
-            self.keep(c);
-            return;
-        }
-        let new = if c.is_ascii() {
-            let bit = 1 << u32::from(c);
-            let new = self.held & bit == 0;
-            self.held |= bit;
-            new
-        } else {
-            !std::mem::replace(&mut self.held_other, true)
-        };
-        if new {
-            self.push(c);
-        }
-    }
-
-    fn keep(&mut self, c: char) {
-        self.push(c);
-        if marks(c) {
+            self.base = self.len;
+            self.marked_base = false;
+        } else if matches!(c, '$' | '`' | '(') {
             self.marked = true;
-            self.mark.get_or_insert(self.out.len() - 1);
+            self.marked_base = true;
         }
     }
 
-    /// A `/`, which ends a part. What stands between the anchor and here is left out when it
-    /// holds nothing asked for, but for the quotes that open and close there.
-    fn slash(&mut self) {
-        match self.anchor {
-            Some((at, then)) if !self.asked_for_after(at) => {
-                self.out.truncate(at);
-                self.bracket = self.bracket.filter(|&bracket| bracket < at);
-                self.unwritten = false;
-                if then != self.quote {
-                    self.out.extend(then);
-                    self.out.extend(self.quote);
-                }
-                self.changed += 1;
-            }
-            _ => {
-                if std::mem::take(&mut self.unwritten) {
-                    self.out.extend(self.quote);
-                }
-                if self.marked || self.anchor.is_some() {
-                    self.anchor = Some((self.out.len(), self.quote));
-                }
-            }
+    /// `word`, which this has read, or a short word that [`placed`] reads the same, in two
+    /// pieces: how many of its first characters are kept, and what stands after them. A run of
+    /// substitutions with no blank in it is one word, as long as the command, and the walk is
+    /// asked about it at each of them (#8861, #9194, #9204). The front is not copied here, so
+    /// that asking costs nothing for the length of it.
+    ///
+    /// A word with a mark in it is no word the walk knows by its whole spelling, but for the
+    /// shortest ones (`$`, `(`, `((`). Of any other it asks what it opens as (an assignment,
+    /// an element's, a redirection), whether it holds a `=` or ends in one, and what its base
+    /// names, which is nothing where the base holds a mark.
+    ///
+    /// An option is read letter by letter up to the one that takes its value, which stands no
+    /// later than the first mark, and a value that `env -S` splits is read as a word of its
+    /// own. So an option is kept up to the last character in it that is asked for ([`Word::cut`]).
+    ///
+    /// `split` says that an option which splits a string has been read, so that the word may be
+    /// split too. `shlex` takes a word with no quote and no backslash as it stands, so such a
+    /// word has the same short spellings. **A word with one of those is kept whole** where it
+    /// is an option or may be split: what it splits into is not what it is spelled as, so that
+    /// reading is still a square of the line's length (#9219).
+    fn stand_in(&self, word: &[char], split: bool) -> (usize, String) {
+        let option = word.first() == Some(&'-');
+        let whole = || (0, word.iter().collect());
+        if !self.marked || word.len() <= 2 || (self.quoted && (split || option)) {
+            return whole();
         }
-        self.push('/');
-        self.part = self.out.len();
-        self.marked = false;
-    }
-
-    /// Whether what is spelled from `at` holds a character that a reading asks the whole word
-    /// for and that the word does not hold between its first mark and `at`. One it holds only
-    /// before the mark may be an option's own (`--split-string=`), and not its value's.
-    fn asked_for_after(&self, at: usize) -> bool {
-        let before = &self.out[self.mark.unwrap_or(at)..at];
-        // `watch`'s `-x` and `env`'s `-S` are asked of an option, which a quote may open.
-        let option = matches!(self.out.get(self.start), Some('-' | '\'' | '"'));
-        self.out[at..].iter().any(|c| {
-            (matches!(c, ']' | '=' | '+' | '\\') || (option && matches!(c, 'x' | 'n' | 'q' | 'S')))
-                && !before.contains(c)
-        })
-    }
-
-    /// Whether a character that asks nothing new of the word may be left out of it.
-    fn leaves_out(&self) -> bool {
-        let element = self.bracket.is_some_and(|bracket| {
-            let after = &self.out[bracket + 1..];
-            after.is_empty() || after == ['+']
-        });
-        self.marked && self.marked_text >= 3 && !element
-    }
-
-    fn push(&mut self, c: char) {
-        if std::mem::take(&mut self.unwritten) {
-            self.out.extend(self.quote);
+        let base: String = match (self.marked_base, word.last()) {
+            // A base with no mark lies after the last one, so no two such copies overlap.
+            (false, _) => word[self.base..].iter().collect(),
+            (true, Some('=')) => "$=".to_owned(),
+            (true, _) => "$".to_owned(),
+        };
+        if option {
+            return if word.len() <= self.cut {
+                whole()
+            } else {
+                (self.cut, format!("/{base}"))
+            };
         }
-        if c == ']' {
-            self.bracket.get_or_insert(self.out.len());
-        }
-        self.out.push(c);
-        self.changed += 1;
-        let text = !matches!(c, '\'' | '"' | '\\') && (self.mark.is_some() || marks(c));
-        self.marked_text = (self.marked_text + u8::from(text)).min(3);
-    }
-
-    fn spelling(&self) -> Spelling {
-        Spelling {
-            changed: self.changed,
-            unwritten: self.quote.filter(|_| self.unwritten),
-            backslashes: self.backslashes,
-            equals: self.equals,
-        }
-    }
-
-    /// The word as far as it has been read, as [`placed`] is handed it.
-    fn spelled(&self) -> String {
-        let mut word: String = self.out.iter().collect();
-        word.extend(self.spelling().unwritten);
-        word.extend(std::iter::repeat_n('\\', usize::from(self.backslashes)));
-        if self.equals && self.backslashes == 0 && !word.ends_with('=') {
-            word.push('=');
-        }
-        word
+        let opens = match (self.head, self.equals) {
+            (Head::Assigns, _) => "a=$",
+            (Head::Element, _) => "a[]=$",
+            (Head::Redirects, false) => ">$",
+            (Head::Redirects, true) => ">$=",
+            (_, false) => "$",
+            (_, true) => "$=",
+        };
+        (0, format!("{opens}/{base}"))
     }
 }
 
-/// Whether `c` makes the part of a word it stands in name nothing.
-fn marks(c: char) -> bool {
-    matches!(c, '$' | '`' | '(')
-}
+/// What an answer was asked of: how many whole words, where the word after them starts, and
+/// that word's [`Word::stand_in`].
+type Asked = (usize, usize, (usize, String));
 
 /// [`Named`] for the prefixes of one join, shortest first.
 #[derive(Default)]
 struct Program {
-    /// The whole words read, each as [`Word::spelled`], without a third assignment or
+    /// The whole words read, each as its [`Word::stand_in`], without a third assignment or
     /// later in a run of them: the walk to the program takes each such word and nothing else
     /// from it.
     words: Vec<String>,
@@ -414,15 +297,18 @@ struct Program {
     next: usize,
     /// How far the join has been looked at for the blank that ends that word.
     seen: usize,
-    /// The characters of that word seen so far.
+    /// What the characters of that word seen so far say about it.
     word: Word,
+    /// Whether an option that splits a string into words (`env -S`) has been read. What it
+    /// unpacks may take a later word as its value, so from there on a word with a quote or a
+    /// backslash is kept whole.
+    unpacks: bool,
     /// The answer no later word changes, and whether a `--` among them would.
     settled: Option<(Named, bool)>,
     /// How many `words` there were when they were last placed alone and settled nothing.
     asked: Option<usize>,
-    /// The last answer for `words` and a word after them: how many there were, where that word
-    /// starts and how it was spelled.
-    last: Option<(usize, usize, Spelling, Named)>,
+    /// The last answer for `words` and a word after them.
+    last: Option<(Asked, Named)>,
 }
 
 impl Program {
@@ -431,7 +317,8 @@ impl Program {
         while self.seen < to {
             let c = chars[self.seen];
             if c == ' ' {
-                let word = self.word.spelled();
+                let word = self.kept(&chars[self.next..self.seen]);
+                let word = spelled(&chars[self.next..self.seen], &word);
                 self.next = self.seen + 1;
                 self.push(word);
                 self.word = Word::default();
@@ -470,18 +357,26 @@ impl Program {
                 return named.clone();
             }
         }
-        let key = (self.words.len(), self.next, self.word.spelling());
-        if let Some((words, start, spelling, named)) = &self.last
-            && (*words, *start, *spelling) == key
+        let asked = (self.words.len(), self.next, self.kept(tail));
+        if let Some((last, named)) = &self.last
+            && *last == asked
         {
             return named.clone();
         }
-        let named = placed(rest, Some(self.word.spelled()).filter(|w| !w.is_empty())).0;
-        self.last = Some((key.0, key.1, key.2, named.clone()));
+        let last = spelled(tail, &asked.2);
+        let named = placed(rest, Some(last).filter(|w| !w.is_empty())).0;
+        self.last = Some((asked, named.clone()));
         named
     }
 
+    /// The word being read, as [`placed`] is handed it.
+    fn kept(&self, word: &[char]) -> (usize, String) {
+        self.word.stand_in(word, self.unpacks)
+    }
+
     fn push(&mut self, word: String) {
+        self.unpacks |=
+            word.starts_with("--split-string") || (word.starts_with('-') && word.contains('S'));
         if word == "--" && matches!(self.settled, Some((_, true))) {
             self.settled = None;
         }
@@ -499,6 +394,13 @@ impl Program {
             self.redirected += taken;
         }
     }
+}
+
+/// The word [`placed`] is handed for `word`: its [`Word::stand_in`], the two pieces joined.
+fn spelled(word: &[char], (front, rest): &(usize, String)) -> String {
+    let mut spelled: String = word[..*front].iter().collect();
+    spelled.push_str(rest);
+    spelled
 }
 
 /// [`line_runs_text`] of the prefixes of one join, shortest first: the walk of
@@ -730,7 +632,7 @@ mod tests {
         "su",
         "$(x)",
         "`x`",
-        // What `env -S` splits, and what a word's spelling keeps and leaves out.
+        // What `env -S` splits, and what an option's short spelling keeps and leaves out.
         r"\_",
         r"\\",
         r"\/",
