@@ -2252,3 +2252,197 @@ fn a_checkout_index_after_a_writer_is_still_judged() {
     let line = "git write-tree && git checkout-index -a -f";
     assert!(f.asked(line, &a_clone()).is_some(), "allowed: {line}");
 }
+
+// A fresh clone's source, judged where git finds it (#9153).
+
+/// A clone source that is a readable repository the arm asked, where git did not answer, is
+/// refused: only a source that is no repository, or a branch it lacks, is left to git. The
+/// refusal names the source, so it is not read as the chat's own folder.
+#[test]
+fn a_clone_source_git_did_not_answer_for_does_not_start_and_is_named() {
+    let silent = Fake {
+        there: vec!["/src/upstream"],
+        unasked: true,
+        commits: vec![("main", "m")],
+        tracked: Vec::new(),
+        ..Fake::default()
+    };
+    let clone = |words: &str, fake: &Fake| {
+        let post: Vec<String> = words.split_whitespace().map(str::to_string).collect();
+        judged_clone(&post, "/ws", &place(true), fake)
+    };
+    let said = clone("/src/upstream repo", &silent).expect("refused");
+    assert!(said.contains("`/src/upstream`"), "{said}");
+    assert!(said.contains(NO_ANSWER), "{said}");
+    let said = clone("-b main /src/upstream repo", &silent).expect("refused");
+    assert!(said.contains(NO_ANSWER), "{said}");
+    // A branch the source lacks: git stops the clone itself, before it writes a file.
+    assert_eq!(clone("-b nobranch /src/upstream repo", &silent), None);
+    // A source with no commit yet tracks nothing.
+    let empty = Fake {
+        unasked: false,
+        commits: Vec::new(),
+        ..silent.clone()
+    };
+    assert_eq!(clone("/src/upstream repo", &empty), None);
+    // No repository there: git says so itself.
+    let none = Fake {
+        none: true,
+        ..silent.clone()
+    };
+    assert_eq!(clone("/src/upstream repo", &none), None);
+    // The same, as a chat sends the line.
+    let f = folders();
+    let (sub, said) = f
+        .asked_in("git clone /src/upstream next", &f.scratch, &silent)
+        .expect("refused");
+    assert_eq!(sub, "clone");
+    assert!(said.contains("`/src/upstream`"), "{said}");
+    assert_eq!(
+        f.asked_in(
+            "git clone -b nobranch /src/upstream next",
+            &f.scratch,
+            &silent
+        ),
+        None
+    );
+    // The refusal of an unreadable repository names its source too.
+    let unread = Fake {
+        unread: true,
+        ..silent
+    };
+    let said = clone("/src/upstream repo", &unread).expect("refused");
+    assert!(said.contains("`/src/upstream`"), "{said}");
+}
+
+/// A bare repository made beside a folder's repository: `<name>.git` in `parent`.
+fn a_bare_copy(f: &Folders, parent: &str, name: &str) -> String {
+    std::fs::create_dir_all(parent).unwrap();
+    let bare = format!("{parent}/{name}");
+    // Run from the project's folder: below an unreadable repository git is not run at all.
+    git(
+        Path::new(&f.root),
+        &["clone", "-q", "--bare", &f.scratch, &bare],
+    );
+    bare
+}
+
+/// A bare repository whose one commit tracks nothing.
+fn an_empty_bare(f: &Folders, parent: &str, name: &str) -> String {
+    let bare = format!("{parent}/{name}");
+    let here = Path::new(&f.root);
+    git(here, &["init", "-q", "--bare", "-b", "main", &bare]);
+    let named = format!("--git-dir={bare}");
+    let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let commit = git(here, &[&named, "commit-tree", empty, "-m", "empty"]);
+    git(here, &[&named, "update-ref", "refs/heads/main", &commit]);
+    bare
+}
+
+#[test]
+fn a_clone_source_is_found_as_git_finds_it() {
+    let f = a_repository();
+    let asked = |cmd: &str| refusal(cmd, &f.root, &f.root, Some(Path::new(&f.workspace)));
+    let parent = format!("{}/sources/outer", f.root);
+    let bare = a_bare_copy(&f, &parent, "nested.git");
+    // `<path>.git`, named without its suffix: git clones it, and it tracks the tasks.
+    let named = format!("{parent}/nested");
+    let (sub, said) = asked(&format!("git clone {named} next")).expect("refused");
+    assert_eq!(sub, "clone");
+    assert!(said.contains("tracks `app/.vscode/tasks.json`"), "{said}");
+    // The bare repository itself, the branch asked for, and `file:`.
+    assert!(asked(&format!("git clone {bare} next")).is_some());
+    assert!(asked(&format!("git clone -b tasks {named} next")).is_some());
+    assert!(asked(&format!("git clone -b plain {named} next")).is_some());
+    assert!(asked(&format!("git clone file://{named} next")).is_some());
+    // A folder with no repository in it, and a name nothing has: git stops itself.
+    let plain = format!("{}/sources/plain", f.root);
+    std::fs::create_dir_all(&plain).unwrap();
+    assert_eq!(asked(&format!("git clone {plain} next")), None);
+    assert_eq!(
+        asked(&format!("git clone {}/sources/none next", f.root)),
+        None
+    );
+    // Both `<path>` and `<path>.git`: git takes `<path>`, a plain folder here, and goes on.
+    // A bundle file is a source git reads, and purlis cannot list what it holds.
+    let bundle = format!("{}/sources/one.bundle", f.root);
+    git(
+        Path::new(&f.scratch),
+        &["bundle", "create", &bundle, "main"],
+    );
+    let (_, said) = asked(&format!("git clone {bundle} next")).expect("refused");
+    assert!(said.contains(&bundle), "{said}");
+    assert!(said.contains("bundle"), "{said}");
+}
+
+#[test]
+fn a_bare_clone_source_inside_another_repository_is_judged_by_itself() {
+    let f = a_repository();
+    let asked = |cmd: &str| refusal(cmd, &f.root, &f.root, Some(Path::new(&f.workspace)));
+    // An outer repository that tracks nothing denied, with a bare one in its work tree.
+    let outer = format!("{}/outer", f.root);
+    std::fs::create_dir_all(&outer).unwrap();
+    git(
+        Path::new(&outer),
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            &format!("{}/outer-git", f.root),
+            ".",
+        ],
+    );
+    std::fs::write(format!("{outer}/README.md"), "outer\n").unwrap();
+    git(Path::new(&outer), &["add", "README.md"]);
+    git(Path::new(&outer), &["commit", "-q", "-m", "outer"]);
+    let inner = a_bare_copy(&f, &outer, "inner.git");
+    // The inner one tracks the tasks: the outer one's files are not what is cloned.
+    let said = asked(&format!("git clone {inner} next")).expect("refused");
+    assert!(
+        said.1.contains("tracks `app/.vscode/tasks.json`"),
+        "{}",
+        said.1
+    );
+    // And one that tracks nothing denied is not refused for the outer one's sake.
+    let quiet = an_empty_bare(&f, &outer, "quiet.git");
+    assert_eq!(asked(&format!("git clone {quiet} next")), None);
+}
+
+#[test]
+fn a_bare_clone_source_is_not_refused_for_the_unreadable_repository_around_it() {
+    let f = a_repository();
+    let asked = |cmd: &str| refusal(cmd, &f.root, &f.root, Some(Path::new(&f.workspace)));
+    // A folder whose `.git` link names a git directory that is gone, with a bare repository
+    // inside it: git never reads the link for a source it finds at the bare one's own path.
+    let outer = format!("{}/broken", f.root);
+    std::fs::create_dir_all(&outer).unwrap();
+    std::fs::write(format!("{outer}/.git"), "gitdir: /nonexistent/gone\n").unwrap();
+    let inner = a_bare_copy(&f, &outer, "inner.git");
+    let (_, said) = asked(&format!("git clone {inner} next")).expect("refused");
+    assert!(said.contains("tracks `app/.vscode/tasks.json`"), "{said}");
+    // One that tracks nothing denied runs, whatever the folder around it says.
+    let quiet = an_empty_bare(&f, &outer, "quiet.git");
+    assert_eq!(asked(&format!("git clone {quiet} next")), None);
+}
+
+#[test]
+fn a_clone_source_git_cannot_list_is_refused_and_one_with_no_such_branch_is_not() {
+    let f = a_repository();
+    let asked = |cmd: &str| refusal(cmd, &f.root, &f.root, Some(Path::new(&f.workspace)));
+    let parent = format!("{}/sources", f.root);
+    let bare = a_bare_copy(&f, &parent, "broken.git");
+    // Its objects are gone: the refs are there, and git cannot list the tree.
+    for entry in std::fs::read_dir(format!("{bare}/objects")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+    }
+    let (_, said) = asked(&format!("git clone {bare} next")).expect("refused");
+    assert!(said.contains(&bare), "{said}");
+    assert!(said.contains(NO_ANSWER), "{said}");
+    // A branch it does not have: git stops the clone before it writes anything.
+    assert_eq!(asked(&format!("git clone -b nobranch {bare} next")), None);
+}

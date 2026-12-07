@@ -415,6 +415,25 @@ pub enum Top {
 /// What [`Top::Unread`] says where git was asked and did not answer.
 const NO_ANSWER: &str = "git did not answer for the repository in this folder";
 
+/// What a `git clone` of a source on this machine would check out, as far as purlis could read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cloned {
+    /// Nothing to judge: no repository is there, or it has nothing to check out (no commit yet,
+    /// or no branch of the name asked for). git says so itself, before it writes a file.
+    Nothing,
+    /// Every path the commit checked out tracks.
+    Tracks(Vec<String>),
+    /// A repository is there and purlis could not read what it tracks, for the reason given.
+    Unread(&'static str),
+}
+
+/// Why a bundle file is not judged: its files are not listable until git unpacks it.
+const BUNDLE: &str = "it is a bundle file, and its files cannot be listed before git unpacks it";
+
+/// Why a source file that is not a bundle is not judged.
+const GIT_FILE: &str = "it is a file that links to a git directory, and purlis reads such a link only \
+     in a folder's `.git`";
+
 /// The commit a working tree is at, as far as git said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Head {
@@ -470,6 +489,38 @@ pub trait Asks {
     fn changed(&self, top: &str, paths: &[String]) -> Option<Vec<String>>;
     /// Whether something is at `path`.
     fn is_there(&self, path: &Path) -> bool;
+    /// What `git clone` of the local source `from` checks out at `commit` (`HEAD` where none is
+    /// asked for): the source found as git finds it (`from/.git`, `from`, `from.git/.git`,
+    /// `from.git`, or a bundle file), with no folder above it asked, and the repository asked
+    /// for itself, so one inside another repository's work tree is not judged by the outer.
+    ///
+    /// The default asks the folder with [`Asks::top`] and [`Asks::tracked`], for a stand-in.
+    fn cloned(&self, from: &Path, commit: Option<&str>) -> Cloned {
+        if !self.is_there(from) {
+            return Cloned::Nothing;
+        }
+        let from = from.to_string_lossy().into_owned();
+        let top = match self.top(&from) {
+            Top::At(top) => top,
+            Top::NoRepository => return Cloned::Nothing,
+            Top::Unread(why) => return Cloned::Unread(why),
+        };
+        let name = commit.unwrap_or("HEAD");
+        if let Some(tracked) = self.tracked(&top, name) {
+            return Cloned::Tracks(tracked);
+        }
+        // git listed nothing: a repository with no commit yet, or no such branch, has nothing
+        // to check out, and any other did not answer.
+        let there = match commit {
+            Some(name) => self.commit(&top, name).is_some(),
+            None => !matches!(self.head(&top), Head::Unborn),
+        };
+        if there {
+            Cloned::Unread(NO_ANSWER)
+        } else {
+            Cloned::Nothing
+        }
+    }
     /// Which of `paths` git leaves out of the working tree at `top` because a sparse checkout
     /// is on there and its patterns leave them out: git writes none of them, whatever a move
     /// changes. Empty where no sparse checkout is on, and `None` where git could not say.
@@ -505,6 +556,72 @@ impl Asked {
             .map(str::to_string)
             .collect()
     }
+}
+
+/// Where `git clone` finds a local source, and what it is.
+enum Found {
+    /// Nothing there that git reads as a repository.
+    Absent,
+    /// A bundle file.
+    Bundle,
+    /// A repository, or a link to one, that purlis does not read.
+    Unread(&'static str),
+    /// A git directory.
+    Git(PathBuf),
+}
+
+/// Where git finds the repository a clone of `from` names, in git's own order: `from/.git`,
+/// `from`, `from.git/.git`, `from.git`. Nothing above any of them is looked at.
+fn found_as_git_finds(from: &Path) -> Found {
+    use crate::worktree::link::{self, Check, Link};
+    let mut suffixed = from.as_os_str().to_os_string();
+    suffixed.push(".git");
+    let suffixed = PathBuf::from(suffixed);
+    for (holder, itself) in [
+        (from, false),
+        (from, true),
+        (suffixed.as_path(), false),
+        (suffixed.as_path(), true),
+    ] {
+        if !itself {
+            // A `.git` in the folder, a directory or a link file.
+            if std::fs::symlink_metadata(holder.join(".git")).is_err() {
+                continue;
+            }
+            return match link::of(holder, Check::Whole) {
+                Ok(Link::Clone { top }) => Found::Git(top.join(".git")),
+                Ok(Link::Linked { git_dir, .. }) => Found::Git(git_dir),
+                Ok(Link::None) => continue,
+                Err(why) => Found::Unread(why),
+            };
+        }
+        let Ok(meta) = std::fs::metadata(holder) else {
+            continue;
+        };
+        if meta.is_dir() {
+            let has = |name: &str| holder.join(name);
+            if has("HEAD").is_file()
+                && has("refs").is_dir()
+                && (has("objects").is_dir() || has("commondir").is_file())
+            {
+                return Found::Git(holder.to_path_buf());
+            }
+        } else if meta.is_file() {
+            use std::io::Read;
+            let mut head = Vec::new();
+            if let Ok(file) = std::fs::File::open(holder)
+                && file.take(32).read_to_end(&mut head).is_ok()
+            {
+                if head.starts_with(b"# v2 git bundle") || head.starts_with(b"# v3 git bundle") {
+                    return Found::Bundle;
+                }
+                if head.starts_with(b"gitdir:") {
+                    return Found::Unread(GIT_FILE);
+                }
+            }
+        }
+    }
+    Found::Absent
 }
 
 impl Asks for Asked {
@@ -708,6 +825,52 @@ impl Asks for Asked {
 
     fn is_there(&self, path: &Path) -> bool {
         std::fs::symlink_metadata(path).is_ok()
+    }
+
+    fn cloned(&self, from: &Path, commit: Option<&str>) -> Cloned {
+        let git_dir = match found_as_git_finds(from) {
+            Found::Absent => return Cloned::Nothing,
+            Found::Bundle => return Cloned::Unread(BUNDLE),
+            Found::Unread(why) => return Cloned::Unread(why),
+            Found::Git(dir) => dir,
+        };
+        // The git directory is named, and git is run where no repository is around it: the
+        // runner and git both climb from a folder, and nothing above the source is its own.
+        let named = format!("--git-dir={}", git_dir.to_string_lossy());
+        let ask = |args: &[&str]| {
+            let mut full = vec![named.as_str()];
+            full.extend_from_slice(args);
+            Self::git("/", &full)
+        };
+        let name = commit.unwrap_or("HEAD");
+        if name.is_empty() || name.starts_with('-') {
+            return Cloned::Nothing;
+        }
+        if ask(&["rev-parse", "--git-dir"]).is_none() {
+            return Cloned::Unread(NO_ANSWER);
+        }
+        let listed = ask(&[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "--full-tree",
+            "-z",
+            name,
+            "--",
+        ]);
+        if let Some(listed) = listed {
+            return Cloned::Tracks(Self::paths(&listed));
+        }
+        // Nothing listed: a name the repository has is one git did not answer for. One it has
+        // not is an empty repository (HEAD names a branch with no commit) or a branch it lacks,
+        // which git stops itself before it writes a file.
+        let has = ask(&["rev-parse", "--verify", "--quiet", name]).is_some();
+        let unborn = commit.is_none() && ask(&["symbolic-ref", "--quiet", "HEAD"]).is_some();
+        if has || (commit.is_none() && !unborn) {
+            Cloned::Unread(NO_ANSWER)
+        } else {
+            Cloned::Nothing
+        }
     }
 
     fn left_out(&self, top: &str, paths: &[String]) -> Option<Vec<String>> {
@@ -1192,14 +1355,16 @@ pub fn said_unread(sub: &str, why: &str) -> String {
 }
 
 /// What the chat is told when the source of a `git clone` is a repository purlis could not
-/// read to check what it tracks. `why` is one of purlis's own sentences, never git's words.
-pub fn said_clone_unread(why: &str) -> String {
+/// read to check what it tracks. `source` is the source as the line wrote it, so the sentence
+/// is not read as being about the chat's own folder. `why` is one of purlis's own sentences,
+/// never git's words.
+pub fn said_clone_unread(source: &str, why: &str) -> String {
     format!(
-        "`git clone` would check out a repository purlis could not read to check it: {why}. \
-         Where the repository tracks a file this chat's sandbox does not let it write (an \
-         editor's tasks, a hook, an agent's settings), the sandbox stops the checkout partway \
-         and leaves the clone half-made. Nothing was run. Ask the person to run this command \
-         in their own terminal."
+        "`git clone` would check out `{source}`, a repository purlis could not read to check \
+         it: {why}. Where the repository tracks a file this chat's sandbox does not let it \
+         write (an editor's tasks, a hook, an agent's settings), the sandbox stops the \
+         checkout partway and leaves the clone half-made. Nothing was run. Ask the person to \
+         run this command in their own terminal."
     )
 }
 
@@ -1598,18 +1763,14 @@ pub fn judged_clone(
         return None;
     }
     let from = Path::new(dir).join(path);
-    if !asks.is_there(&from) {
-        return None;
-    }
-    let from = from.to_string_lossy().into_owned();
-    let top = match asks.top(&from) {
-        Top::At(top) => top,
-        Top::NoRepository => from,
+    let commit = commit.as_deref();
+    let tracked = match asks.cloned(&from, commit) {
+        Cloned::Nothing => return None,
         // A repository purlis could not read is not one that tracks nothing: git is not asked
         // to judge for it, so the clone does not start.
-        Top::Unread(why) => return Some(said_clone_unread(why)),
+        Cloned::Unread(why) => return Some(said_clone_unread(source, why)),
+        Cloned::Tracks(tracked) => tracked,
     };
-    let commit = commit.as_deref().unwrap_or("HEAD");
     // Where the clone lands, so a manifest it would put in a folder the chat's sandbox holds
     // is counted. Nothing is there yet, so a folder the sandbox never lets a chat create is
     // one too.
@@ -1625,7 +1786,7 @@ pub fn judged_clone(
     let lands = Path::new(dir).join(name).to_string_lossy().into_owned();
     let denies = Denies::of(&lands, place.root, place.chat_dir);
     let nothing_there = NothingThere(asks);
-    let mut denied = asks.tracked(&top, commit)?;
+    let mut denied = tracked;
     denied.retain(|path| denies.path(path, &nothing_there));
     (!denied.is_empty()).then(|| said_clone(&denied))
 }
@@ -1666,6 +1827,9 @@ impl Asks for NothingThere<'_> {
     }
     fn is_there(&self, _: &Path) -> bool {
         false
+    }
+    fn cloned(&self, from: &Path, commit: Option<&str>) -> Cloned {
+        self.0.cloned(from, commit)
     }
     fn left_out(&self, top: &str, paths: &[String]) -> Option<Vec<String>> {
         self.0.left_out(top, paths)
@@ -1781,6 +1945,9 @@ impl Asks for Once<'_> {
     }
     fn is_there(&self, path: &Path) -> bool {
         self.asks.is_there(path)
+    }
+    fn cloned(&self, from: &Path, commit: Option<&str>) -> Cloned {
+        self.asks.cloned(from, commit)
     }
     fn left_out(&self, top: &str, paths: &[String]) -> Option<Vec<String>> {
         self.asks.left_out(top, paths)
