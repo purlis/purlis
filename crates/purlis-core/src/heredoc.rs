@@ -1356,8 +1356,18 @@ pub fn crowded_substitutions(line: &Line) -> HashSet<usize> {
         if inside.len() < 2 {
             continue;
         }
+        // One walk goes on from opener to opener: a walk begun at the front for each read the
+        // line's start as many times as the substitution holds openers (#8861).
+        let mut walk = OpenerWalker::new(line);
+        let mut last = 0usize;
         if inside.iter().any(|&k| {
-            let words = heredoc_opener_words(line, openers[k].start);
+            let at = openers[k].start;
+            if at < last {
+                walk = OpenerWalker::new(line);
+            }
+            last = at;
+            walk.advance(at);
+            let words = Some(walk.words(at)).filter(|w| !w.is_empty());
             let prog = opener_program(words.as_deref()).unwrap_or_default();
             is_executor(&prog)
         }) {

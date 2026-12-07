@@ -695,6 +695,13 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| fill("git commit -m \"$(cat <<'E' ", b)),
         ),
         (
+            // Many heredoc openers inside ONE closed substitution: `crowded_substitutions` asked
+            // for each opener's program from the front of the line (#8861: 31 ms at 16 KB and
+            // 492 ms at 64 KB, the square of the line).
+            "many heredoc openers in one closed substitution",
+            Box::new(|b| format!("x=$( {} )", fill("cat <<'A' ; ", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(
@@ -828,6 +835,31 @@ fn families(root: &Path) -> Vec<Family<'_>> {
 /// reading in proportion to its length and the sixteen of one in its square.
 const FAMILY_ALLOWANCE: u32 = 10;
 
+/// How many times as long a family may take on sixteen times the command, the two steps of
+/// the family test together: between the sixteen of a reading in proportion to its length and
+/// the 256 of one in its square, and the same eight a step as [`FAMILY_ALLOWANCE`]'s ten
+/// less its slack. The steps alone do not catch a small square: each adds
+/// [`TOO_QUICK_TO_COMPARE`] to what the step before it may take, so across two of them a
+/// reading may grow a hundredfold and pass both (a square that took 10 ms at 16 KB took 160 ms
+/// at 64 KB, inside 10 * 10 ms + 100 ms), which is the hole #8861's issue named.
+const FAMILY_SPAN_ALLOWANCE: u32 = 64;
+
+/// What the largest command may take whatever the smallest took, over [`FAMILY_SPAN_ALLOWANCE`]:
+/// below it the clock, not a guard, decides the ratio. Half of [`TOO_QUICK_TO_COMPARE`], which
+/// is added once here and not once a step.
+const FAMILY_SPAN_SLACK: Duration = Duration::from_millis(50);
+
+/// Whether the step `k` to `k + 1` of the family's three times is within [`FAMILY_ALLOWANCE`].
+fn family_step_within(t: [Duration; 3], k: usize) -> bool {
+    t[k + 1] < t[k] * FAMILY_ALLOWANCE + TOO_QUICK_TO_COMPARE
+}
+
+/// Whether the largest of the family's three times is within [`FAMILY_SPAN_ALLOWANCE`] of the
+/// smallest's.
+fn family_span_within(t: [Duration; 3]) -> bool {
+    t[2] < t[0] * FAMILY_SPAN_ALLOWANCE + FAMILY_SPAN_SLACK
+}
+
 /// How long the family `which` of [`families`] takes on `cmd`, once, cold, on a thread of its
 /// own and on that thread's CPU, as [`Ground::verdict_time`] reads a whole verdict.
 fn family_time(root: &Path, which: usize, cmd: &str) -> Duration {
@@ -879,14 +911,12 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
             {
                 continue;
             }
-            let within = |t: [Duration; 3], k: usize| {
-                t[k + 1] < t[k] * FAMILY_ALLOWANCE + TOO_QUICK_TO_COMPARE
-            };
+            let within = |t: [Duration; 3], k: usize| family_step_within(t, k);
             let mut t = sizes.each_ref().map(|cmd| family_time(root, which, cmd));
             // Each run cold, on a thread of its own: the guards keep what they read on the thread
             // that read it, so a second run on one thread read the first's (#8925). Timed again
             // only on a miss, and the less of the two kept, so a moment of load is not the measure.
-            if !(within(t, 0) && within(t, 1)) {
+            if !(within(t, 0) && within(t, 1) && family_span_within(t)) {
                 let again = sizes.each_ref().map(|cmd| family_time(root, which, cmd));
                 t = [0, 1, 2].map(|k| t[k].min(again[k]));
             }
@@ -900,6 +930,16 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
                         t[k + 1]
                     ));
                 }
+            }
+            if !family_span_within(t) {
+                wrong.push(format!(
+                    "{family} on {shape}: {} KB took {:?} on the CPU, {} KB took {:?}, over the \
+                     two steps together",
+                    sizes[0].len() / 1024,
+                    t[0],
+                    sizes[2].len() / 1024,
+                    t[2]
+                ));
             }
         }
         wrong
@@ -923,6 +963,72 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
             .collect()
     });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A work that grows with the square of its size in bytes, `per_byte` steps for each pair of
+/// bytes: the stand-in for a guard that reads from the front for each of its openers.
+fn square_workload(bytes: usize, per_byte: usize) -> usize {
+    let n = bytes / per_byte;
+    let mut sum = 0usize;
+    for i in 0..n {
+        for j in 0..n {
+            sum = std::hint::black_box(sum.wrapping_add(i ^ j));
+        }
+    }
+    sum
+}
+
+/// The same size's worth of work that grows in proportion to it.
+fn linear_workload(bytes: usize, per_byte: usize) -> usize {
+    let mut sum = 0usize;
+    for i in 0..bytes * per_byte {
+        sum = std::hint::black_box(sum.wrapping_add(i));
+    }
+    sum
+}
+
+/// The three sizes of the family test, timed on this thread's CPU.
+fn timed_at_the_three_sizes(work: impl Fn(usize) -> usize) -> [Duration; 3] {
+    [4, 16, 64].map(|kb| {
+        let began = on_the_cpu();
+        std::hint::black_box(work(kb * 1024));
+        on_the_cpu().saturating_sub(began)
+    })
+}
+
+/// The family test's allowance fails a square at 64 KB and passes a line in proportion to its
+/// length (#8861's second item). The first part is the table of times the allowance used to
+/// let through (a square that took 10 ms at 16 KB) and now does not; the second runs a real
+/// workload through the same check, one that grows with the square of its size and takes about a
+/// fifth of a second at 64 KB in an optimised build, and more in a debug one.
+#[test]
+fn the_family_allowance_fails_a_square_that_is_a_fraction_of_a_second_at_64_kb() {
+    purlis_core::unsteered!();
+    let ms = Duration::from_millis;
+    let passes = |t: [Duration; 3]| {
+        family_step_within(t, 0) && family_step_within(t, 1) && family_span_within(t)
+    };
+    // What the steps alone let through: 10 ms at 16 KB, 160 ms at 64 KB, a square.
+    let square = [ms(1), ms(10), ms(160)];
+    assert!(
+        family_step_within(square, 0) && family_step_within(square, 1),
+        "the steps alone were the hole"
+    );
+    assert!(!passes(square), "a square at 64 KB, over the two steps");
+    // A square from 5 ms at 16 KB (80 ms at 64 KB) is under the slack and left to the clock.
+    // A linear reading, with noise, passes.
+    assert!(passes([ms(1), ms(4), ms(16)]));
+    assert!(passes([ms(1), ms(7), ms(49)]), "the 7 times a step CI has read");
+    assert!(passes([ms(0), ms(1), ms(4)]));
+
+    // The real workloads, timed as the family test times a guard.
+    let square = timed_at_the_three_sizes(|b| square_workload(b, 4));
+    assert!(
+        !passes(square),
+        "a real square passed the allowance: {square:?}"
+    );
+    let line = timed_at_the_three_sizes(|b| linear_workload(b, 4096));
+    assert!(passes(line), "a real linear workload failed it: {line:?}");
 }
 
 /// The project root, the forges and the chat folder every whole verdict below is asked in.
