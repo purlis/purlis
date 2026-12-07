@@ -128,7 +128,7 @@ fn placed(words: &[String], last: Option<String>) -> (Named, shellwrap::MoreWord
 }
 
 /// Whether the walk to the program takes `word` as an assignment and nothing else.
-fn assigns(word: &String) -> bool {
+fn assigns(word: &str) -> bool {
     shellwrap::is_env_assignment(word) && !word.ends_with('=')
 }
 
@@ -237,7 +237,7 @@ impl Program {
         // word are told by their characters: an assignment, which names nothing, and a word that
         // is no assignment and whose base holds a marked character, which is the program and is
         // no name.
-        if rest.iter().all(assigns) {
+        if rest.iter().all(|w| assigns(w)) {
             match self.head {
                 // One ending in `=` too: no word follows it to be an array's `(`.
                 Head::Assigns => return Named::default(),
@@ -496,6 +496,8 @@ mod tests {
             "x= ( ",
             "git ",
             "echo <<' ",
+            "coproc N { ",
+            "env coproc N ",
         ];
         for round in 0..1_500 {
             let mut text = fronts[round % fronts.len()].to_owned();

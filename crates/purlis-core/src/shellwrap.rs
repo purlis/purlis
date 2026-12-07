@@ -1060,13 +1060,15 @@ pub(crate) enum MoreWords {
 ///
 /// The walk reads from the front and stops at the program, so a program once named stays named.
 /// The exceptions are the walks that look past the word they stop at: a descriptor looks for its
-/// redirection, [`string_run`] reads all of a runner's words, an array's `(` looks for its `)`,
+/// redirection, `coproc`'s name for a compound's opening word, [`string_run`] reads all of a runner's words, an array's `(` looks for its `)`,
 /// and `secret exec` is told by the words after the CLI's name and then looks for its `--`.
 pub(crate) fn more_words(it: &Invocation) -> MoreWords {
     if it.argv.is_empty()
         || it.too_deep
         || (it.unplaced && it.prog == "(")
         || is_descriptor(&it.prog)
+        // `coproc NAME` alone: a compound's opening word after it makes the name no program.
+        || (it.argv.len() < 2 && it.taken.last().is_some_and(|w| w == "coproc"))
     {
         return MoreWords::MayChangeIt;
     }

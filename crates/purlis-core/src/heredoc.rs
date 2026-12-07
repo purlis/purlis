@@ -1300,9 +1300,7 @@ pub fn line_runs_text(line: &str) -> bool {
         i = m.header.end;
     }
     blanked.push_str(&line.slice(i, line.len()));
-    blanked
-        .split(parts_words)
-        .any(|word| names_an_executor_word(word))
+    blanked.split(parts_words).any(names_an_executor_word)
 }
 
 /// Whether [`line_runs_text`] ends a word at `c`.
