@@ -248,6 +248,8 @@ const ROUTE_WORDS: &[&str] = &[
     "priority",
     "dependencies",
     "blocked_by",
+    "packages",
+    "registry",
 ];
 
 /// **Whether `segment` is a word of the route vocabulary** (#7779): a word one of the forge's
@@ -542,11 +544,18 @@ pub(super) fn act_route(kind: Kind, method: &str, rel: &[String]) -> Option<ActR
         segments.len() == pattern.len() && under(methods, pattern)
     };
     const EDITS: &[&str] = &["PUT", "PATCH", "DELETE"];
+    // A merge the press can hold names a request: `pulls/0/merge` names none.
+    let merge_of = |at: usize| ActRoute::Merge {
+        holdable: segments
+            .get(at)
+            .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 0)),
+    };
     let act = match kind {
         Kind::GitHub => {
             if is(&["PUT"], &["pulls", "#", "merge"]) {
-                Some(ActRoute::Merge { holdable: true })
-            } else if is(&["POST", "PUT", "PATCH", "DELETE"], &["merges"]) {
+                Some(merge_of(1))
+            // The branch merge, by any method, as the recogniser reads it.
+            } else if is(&[method], &["merges"]) {
                 Some(ActRoute::Merge { holdable: false })
             } else if is(&["POST"], &["releases"]) {
                 Some(ActRoute::ReleaseOrTag { holdable: true })
@@ -561,10 +570,10 @@ pub(super) fn act_route(kind: Kind, method: &str, rel: &[String]) -> Option<ActR
             }
         }
         Kind::GitLab => {
-            if is(&["PUT"], &["merge_requests", "#", "merge"])
-                || is(&["POST", "PUT"], &["merge_trains", "merge_requests", "#"])
-            {
-                Some(ActRoute::Merge { holdable: true })
+            if is(&["PUT"], &["merge_requests", "#", "merge"]) {
+                Some(merge_of(1))
+            } else if is(&["POST", "PUT"], &["merge_trains", "merge_requests", "#"]) {
+                Some(merge_of(2))
             } else if is(
                 &["POST", "PUT"],
                 &["merge_requests", "#", "merge_when_pipeline_succeeds"],
@@ -656,6 +665,9 @@ fn floor_routes(kind: Kind, floor: Floor) -> &'static [&'static [&'static str]] 
             &["push_rule"],
             &["push_rules"],
             &["merge_requests", "#", "approval_rules"],
+            &["packages", "protection", "rules"],
+            &["registry", "protection", "repository", "rules"],
+            &["registry", "protection", "tag", "rules"],
         ],
         (Kind::GitHub, Floor::Approval) => &[
             &["pulls", "#", "reviews"],
@@ -1721,6 +1733,9 @@ mod act_route_tests {
     /// The paths after the repo that the two tables read, and their neighbours.
     const PATHS: &[&str] = &[
         "pulls/7/merge",
+        "pulls/0/merge",
+        "merge_requests/0/merge",
+        "merge_trains/merge_requests/0",
         "Pulls/7/Merge",
         "pulls/7",
         "merges",
@@ -1769,7 +1784,8 @@ mod act_route_tests {
             Recognised::Hold(Requested::Tag { .. }) if kind == Kind::GitHub => None,
             Recognised::Hold(Requested::Tag { .. } | Requested::Release { .. }) => release(true),
             Recognised::Hold(Requested::Fork { .. }) => Some(ActRoute::Fork),
-            Recognised::Refuse(Why::MergesWithoutRequest) => {
+            // A merge route whose number is none (`pulls/0/merge`) is a merge nothing can hold.
+            Recognised::Refuse(Why::MergesWithoutRequest | Why::Unreadable(_)) => {
                 Some(ActRoute::Merge { holdable: false })
             }
             Recognised::Refuse(Why::ReleaseEdit | Why::TagMoved | Why::TagDeleted) => {
@@ -1791,6 +1807,36 @@ mod act_route_tests {
         }
     }
 
+    /// The floor words that stand in no route under a repo, each with why.
+    const NO_REPO_ROUTE: &[(&str, &str)] = &[(
+        "security-and-analysis",
+        "a setting sent in the body of the repo's own `PATCH`, which is administration by its \
+         empty path",
+    )];
+
+    #[test]
+    fn every_floor_word_has_a_floor_route_or_is_listed_as_having_none() {
+        for (floor, words) in [
+            (Floor::Administration, ADMIN),
+            (Floor::Rule, RULESET),
+            (Floor::Approval, APPROVAL),
+        ] {
+            for word in words {
+                let routed = [Kind::GitHub, Kind::GitLab].iter().any(|kind| {
+                    floor_routes(*kind, floor)
+                        .iter()
+                        .any(|route| route.contains(word))
+                });
+                let listed = NO_REPO_ROUTE.iter().any(|(none, _)| none == word);
+                assert!(
+                    routed != listed,
+                    "{floor:?} `{word}`: give it a route in `floor_routes`, or list it in \
+                     `NO_REPO_ROUTE` with why (never both)"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_route_is_claimed_as_an_act_exactly_where_the_recogniser_reads_one() {
         let body = serde_json::json!({
@@ -1807,7 +1853,7 @@ mod act_route_tests {
                 "api/v4/projects/42",
             ),
         ] {
-            for method in ["POST", "PUT", "PATCH", "DELETE"] {
+            for method in ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] {
                 for path in PATHS {
                     let segments: Vec<String> = prefix
                         .split('/')
