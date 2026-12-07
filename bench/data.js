@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796632799587,
+  "lastUpdate": 1796633796166,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71568,6 +71568,48 @@ window.BENCHMARK_DATA = {
             "value": 101.634949,
             "unit": "ms",
             "extra": "median of 5 runs: 100.306, 100.866, 101.635, 102.171, 103.487 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "aa1942be515feb2eb5d0a0cd3a8628707375ab3f",
+          "message": "Bump hyper in /operator in the operator group across 1 directory (#7812)\n\nBumps the operator group with 1 update in the /operator directory: [hyper](https://github.com/hyperium/hyper).\n\n\nUpdates `hyper` from 1.12.0 to 1.13.0\n- [Release notes](https://github.com/hyperium/hyper/releases)\n- [Changelog](https://github.com/hyperium/hyper/blob/master/CHANGELOG.md)\n- [Commits](https://github.com/hyperium/hyper/compare/v1.12.0...v1.13.0)\n\n---\nupdated-dependencies:\n- dependency-name: hyper\n  dependency-version: 1.13.0\n  dependency-type: direct:production\n  update-type: version-update:semver-minor\n  dependency-group: operator\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-07T07:26:36Z",
+          "tree_id": "7c03f83af7b238de25ae2ede0cc45c1fbee3dae8",
+          "url": "https://github.com/purlis/purlis/commit/aa1942be515feb2eb5d0a0cd3a8628707375ab3f"
+        },
+        "date": 1796633785954,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6020055,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.568, 0.594, 0.602, 0.603, 0.613 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.415547,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.322, 16.342, 16.416, 16.428, 16.496 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0877335,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.452, 101.086, 101.088, 101.539, 103.700 ms"
           }
         ]
       }
