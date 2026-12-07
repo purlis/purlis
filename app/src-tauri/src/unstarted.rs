@@ -441,6 +441,7 @@ pub(crate) fn listed_for(
                 .is_some_and(|from| from.by_person),
             branch: None,
             branch_stands: None,
+            notes_waiting: None,
             long: false,
             last_note: None,
             noted_secs: None,

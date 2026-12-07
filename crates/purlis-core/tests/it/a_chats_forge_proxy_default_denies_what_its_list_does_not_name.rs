@@ -4,6 +4,8 @@
 //! One login, slice A (instruction 178, items 1 and 5): a route is allowed only if a list names
 //! it, and what is sent upstream is the proxy's own address for it, never the chat's.
 
+use purlis_core::forge::Kind;
+use purlis_core::forge::closed;
 use purlis_core::forge::proxy::{Forwarded, Inbound, Outcome, Refusal, RequestHead};
 
 use crate::support::forge_proxy::{Auth, Scene, headers, is_refused};
@@ -151,7 +153,10 @@ fn a_gitlab_merge_request_aimed_at_another_project_is_refused() {
         Outcome::Forward(_)
     ));
     assert!(matches!(
-        post(br#"{"target_project_id":42,"title":"t"}"#, ""),
+        post(
+            br#"{"source_branch":"work","target_project_id":42,"title":"t"}"#,
+            ""
+        ),
         Outcome::Forward(_)
     ));
     for (body, q) in [
@@ -332,6 +337,30 @@ fn a_connect_is_terminated_only_for_a_host_and_port_the_chat_has_a_repo_on() {
         assert!(
             matches!(policy.connect(host, port), ConnectVerdict::Refuse(_)),
             "{host}:{port}"
+        );
+    }
+}
+
+/// **The merge watch reads only a route the proxy carries** (C2, #8155): the closed list's call,
+/// as `forge::closed::call` builds it for a watch (no time, so its ETag key holds still), is a
+/// read the proxy forwards on each forge, with every query key it sends; and the same list with a
+/// key the proxy does not know is refused, so the check is not one any GET passes.
+#[test]
+fn the_merge_watchs_closed_list_is_a_read_the_proxy_carries() {
+    purlis_core::unsteered!();
+    let s = Scene::single();
+    for (kind, host, prefix, repo) in [
+        (Kind::GitHub, "api.github.com", "/", "acme/app"),
+        (Kind::GitLab, "gitlab.com", "/api/v4/", "group/proj"),
+    ] {
+        let call = closed::call(kind, repo, None).unwrap();
+        let target = format!("{prefix}{}", call.path());
+        let f = fwd(s.send("GET", host, &target, b""));
+        assert!(f.credentialed, "{target}");
+        let other = format!("{target}&render_html=true&sudo=root");
+        assert!(
+            matches!(s.send("GET", host, &other, b""), Outcome::Refused(_)),
+            "the control: {other} is refused"
         );
     }
 }

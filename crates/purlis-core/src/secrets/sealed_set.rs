@@ -151,7 +151,7 @@ fn entry_holds(store: &str, clone: &str, entry: &Entry) -> bool {
 }
 
 /// The keyring account kind a set of `store` is anchored under.
-fn anchor_kind(store: &str) -> String {
+pub(crate) fn anchor_kind(store: &str) -> String {
     format!("{store}-live")
 }
 
@@ -273,14 +273,15 @@ impl Set {
             });
         }
         let live: Vec<String> = entries.iter().map(|entry| entry.mac.clone()).collect();
-        if !super::seal::keep(
+        if let Err(why) = super::seal::keep(
             &anchor_kind(store),
             clone,
             &Self::live_text(generation, &live),
         ) {
-            return Err(std::io::Error::other(
-                "purlis could not keep the answer's seal in the keyring, so nothing was changed",
-            ));
+            return Err(std::io::Error::other(format!(
+                "purlis could not keep the answer's seal in the keyring, so nothing was changed \
+                 ({why})"
+            )));
         }
         *self = Self {
             generation,

@@ -37,6 +37,7 @@ const step = (id: string, name: string, state: string, more: Partial<PoolSetupSt
     parts: [],
     undo: null,
     prefill: null,
+    forge: null,
     ...more,
   }) as PoolSetupStep;
 
@@ -224,6 +225,25 @@ describe("PoolSetupTab", () => {
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
+  it("draws one bar from the kept link's standing, where Pool setup says no state", async () => {
+    core(() => MADE, {
+      pool_setup_standing: () => ({
+        state: "unreachable",
+        cause: "unreachable",
+        attempt: 2,
+        next_try_in_ms: 4000,
+        last_link: [],
+        rtt_ms: null,
+        last_found: null,
+      }),
+    });
+    render(<PoolSetupTab plane="p" />);
+
+    expect(await screen.findByText("Unreachable: pool dev-box")).toBeTruthy();
+    expect(screen.getByText("Try 2")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Try now" })).toHaveLength(1);
+  });
+
   it("Try now tries the forward again, not only a read", async () => {
     const down = {
       ...MADE,
@@ -288,6 +308,35 @@ describe("PoolSetupTab", () => {
     ).toBeTruthy();
     const added = calls.find((call) => call.cmd === "pool_setup_create");
     expect(added?.args).toMatchObject({ adding: { name: "dev-box", image: "img@sha256:a" } });
+  });
+
+  it("says the runner image is downloading while its make is on that step, with the seconds", async () => {
+    const calls = core(() => CHOSEN, {
+      pool_setup_create: () => new Promise(() => {}),
+      start_chat_step: (args: unknown) => {
+        const asked = (args as { start: string }).start;
+        const named = calls.find((call) => call.cmd === "pool_setup_create")?.args as
+          { start: string } | undefined;
+        return named?.start === asked ? { name: "image_pull", sent: null } : null;
+      },
+    });
+    render(<PoolSetupTab plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "Downloading the runner image to dev-box…",
+      ),
+    );
+    expect(screen.getByText(/^\d+ s$/)).toBeTruthy();
+    const added = calls.find((call) => call.cmd === "pool_setup_create");
+    expect((added?.args as { start: string }).start).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
   });
 
   it("keeps what was typed when the pool is refused, and says why", async () => {
@@ -525,7 +574,8 @@ describe("Options and See what this does (#4481)", () => {
     await screen.findByRole("heading", { name: "Choose the profiles for this pool" });
     const shown = calls.filter((call) => call.cmd === "pool_setup_command").pop();
     const sent = calls.find((call) => call.cmd === "pool_setup_create");
-    expect(sent?.args).toEqual(shown?.args);
+    // The shown command's pool, and this press's Start (#8489).
+    expect(sent?.args).toEqual({ ...(shown?.args as object), start: expect.any(String) });
   });
 
   it("refuses a limit that isn't a number before anything is sent", async () => {

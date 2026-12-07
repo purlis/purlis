@@ -158,9 +158,11 @@ pub async fn apply_runner_write(
     from: crate::proposals::From,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("applying a runner chat's change", move || {
-        applied(&held, id, from)
-    })
+    crate::answer(
+        "apply_runner_write",
+        "applying a runner chat's change",
+        move || applied(&held, id, from),
+    )
     .await
 }
 
@@ -311,14 +313,18 @@ pub async fn runner_write(
     id: u32,
 ) -> Result<RunnerWriteWhole, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("reading a runner chat's change", move || {
-        held.runner_writes()
-            .every()
-            .into_iter()
-            .find(|one| one.id == id)
-            .map(|one| whole_of(&one))
-            .ok_or_else(|| WAITS_NO_MORE.to_owned())
-    })
+    crate::answer(
+        "runner_write",
+        "reading a runner chat's change",
+        move || {
+            held.runner_writes()
+                .every()
+                .into_iter()
+                .find(|one| one.id == id)
+                .map(|one| whole_of(&one))
+                .ok_or_else(|| WAITS_NO_MORE.to_owned())
+        },
+    )
     .await
 }
 
@@ -331,9 +337,11 @@ pub async fn dismiss_runner_write(
     id: u32,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("dismissing a runner chat's change", move || {
-        dismissed(&held, id)
-    })
+    crate::answer(
+        "dismiss_runner_write",
+        "dismissing a runner chat's change",
+        move || dismissed(&held, id),
+    )
     .await
 }
 

@@ -245,30 +245,32 @@ fn shapes() -> Vec<(String, Shells)> {
         ("echo \"$(f(){ cat {V}; }; f)\"", Read),
         ("echo \"$(f(){ cd .purlis; }; f; cat vaults/f.json)\"", Read),
         ("f() cat {V}; f", SomeRead(&[Zsh])),
-        ("f(){ echo {V}; }; f", Mention),
-        // A reader's heredoc body is data, whatever function or `case` it spells.
-        ("cat > s.sh <<EOF\nf(){ cat {V}; }\nf\nEOF", Mention),
+        ("f(){ echo {V}; }; f", OverRead),
+        // A reader's heredoc body is data, whatever function or `case` it spells. Near a vault
+        // path the allowlist refuses it all the same (ADR 0125, amended 2026-12-03): its grammar
+        // holds no heredoc but the quoted commit-message one, and no `$` or backquote outside it.
+        ("cat > s.sh <<EOF\nf(){ cat {V}; }\nf\nEOF", OverRead),
         (
             "cat > s.sh <<EOF\ncase x in (x) cat {V};; esac\nEOF",
-            Mention,
+            OverRead,
         ),
-        // Mentions: nothing runs, so nothing is read. A backslash-newline the shell keeps,
-        // inside single quotes, a comment or a quoted heredoc body, opens nothing.
-        ("echo '$\\\n(cat {V})'", Mention),
-        ("cat <<'EOF'\n$\\\n(cat {V})\nEOF", Mention),
-        ("echo hi # \\\necho \"$(echo {V})\"", Mention),
-        ("cat <<'EOF'\n$(cat {V})\nEOF", Mention),
-        ("echo '$(cat {V})'", Mention),
-        ("echo \"\\$(cat {V})\"", Mention),
-        ("echo \"$(echo {V})\"", Mention),
-        ("echo \"$(cd {ROOT}/.purlis/vaults && ls)\"", Mention),
+        // Nothing runs, so nothing is read. A backslash-newline the shell keeps, inside single
+        // quotes, a comment or a quoted heredoc body, opens nothing. Near a vault path the
+        // allowlist refuses them all the same, but the one that names no vault.
+        ("echo '$\\\n(cat {V})'", OverRead),
+        ("cat <<'EOF'\n$\\\n(cat {V})\nEOF", OverRead),
+        ("echo hi # \\\necho \"$(echo {V})\"", OverRead),
+        ("cat <<'EOF'\n$(cat {V})\nEOF", OverRead),
+        ("echo '$(cat {V})'", OverRead),
+        ("echo \"\\$(cat {V})\"", OverRead),
+        ("echo \"$(echo {V})\"", OverRead),
+        ("echo \"$(cd {ROOT}/.purlis/vaults && ls)\"", OverRead),
         ("echo \"the flag is --reveal\"", Mention),
-        ("echo '\"$(cat {V})\"'", Mention),
-        ("echo \"$(echo hi # $(cat {V})\n)\"", Mention),
+        ("echo '\"$(cat {V})\"'", OverRead),
         (
             "echo \"$(cat <<EOF\nDon't run purlis secret get a --reveal; never cat \
              .purlis/vaults/x.json\nEOF\n)\"",
-            Mention,
+            OverRead,
         ),
         // The same two directories again and again are two directories, not twelve.
         (
@@ -276,6 +278,94 @@ fn shapes() -> Vec<(String, Shells)> {
              cd ..; echo \"$(echo hi)\"",
             Mention,
         ),
+        // Inside a substitution, bash 3.2 (and macOS's /bin/sh) balances a quoted or escaped `(`
+        // in a comment when it looks for the substitution's end, so the `)` after it ends
+        // nothing and the line after the newline runs. A scan counting raw parens let these
+        // through (#8799 round 7).
+        (
+            "echo $(echo hi;# '(' ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $(echo hi;# \\( ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $(echo hi;# \"(\" ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $(echo hi|# '(' ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $(echo hi&# '(' ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        (
+            "echo $( (echo hi)# '(' ) ; \"$@\" cat {V}\n)",
+            SomeRead(&[Bash3]),
+        ),
+        ("echo $(echo hi;# '(' ) ; cat {V}\n)", SomeRead(&[Bash3])),
+        (
+            "echo $(echo hi;# '(' ) ; cat {V}; echo $(\n)",
+            SomeRead(&[Bash3]),
+        ),
+        ("echo $(# '(' ) $(cat {V})\n)", SomeRead(&[Bash3])),
+        (
+            "echo \"$(echo hi;# '(' ) $(cat {V})\n)\"",
+            SomeRead(&[Bash3]),
+        ),
+        ("cat <(echo hi # '(' ) $(cat {V})\n)", SomeRead(&[Bash3])),
+        ("cat <(echo hi # \\( ) $(cat {V})\n)", SomeRead(&[Bash3])),
+        // A move one shell makes and another does not (#8742 round 5): `chdir` is zsh's alone,
+        // and `-n` keeps bash's `pushd` and `popd` from moving while it turns their stack.
+        (
+            "cd .purlis/vaults; chdir /tmp; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        ("chdir .purlis/vaults; cat f.json", SomeRead(&[Zsh])),
+        (
+            "cd .purlis/vaults; cd /tmp; chdir /usr; cd -; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "cd .purlis/vaults; chdir /tmp || cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "pushd -n .purlis/vaults; popd; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "pushd -n .purlis/vaults && popd && cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        ("pushd .purlis; cd vaults; popd -n; cat f.json", Read),
+        (
+            "cd .purlis/vaults; pushd -n /tmp; popd -n; cat f.json",
+            Read,
+        ),
+        (
+            "cd .purlis/vaults; cd /tmp; pushd -n /usr; cd -; cat f.json",
+            Read,
+        ),
+        // Any option but `-L` and `-P` is one some shell refuses, and stays where it stood.
+        (
+            "cd .purlis/vaults; cd -q /tmp; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "cd .purlis/vaults; pushd -q /tmp; cat f.json",
+            SomeRead(&[Bash3, Bash5]),
+        ),
+        (
+            "cd .purlis/vaults; cd -e /tmp; cat f.json",
+            SomeRead(&[Bash3, Zsh]),
+        ),
+        // Accepted false refusals: near a vault, a comment holding a paren inside a substitution
+        // is refused (ruling 2026-12-03, fail closed). No shell reads these.
+        ("echo \"$(echo hi # $(cat {V})\n)\"", OverRead),
     ]
     .into_iter()
     .map(|(s, shells)| (s.to_string(), shells))
@@ -289,7 +379,7 @@ fn shapes() -> Vec<(String, Shells)> {
     for depth in 1..=guardcaps::MAX_NESTING {
         out.push((nested("cat {V}", depth), Read));
         out.push((nested("{R}", depth), Read));
-        out.push((nested("echo {V}", depth), Mention));
+        out.push((nested("echo {V}", depth), OverRead));
     }
     out
 }

@@ -1,7 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { DispatchRow, NotStartedRow, RowWorktree, WorktreeLoss } from "./bindings";
+import type {
+  DispatchRow,
+  KeptBecause,
+  NotStartedRow,
+  RowWorktree,
+  WorktreeLoss,
+} from "./bindings";
 import type { ViewRef } from "./tabs";
 
 /**
@@ -154,6 +160,27 @@ export function askersOf(rows: readonly DispatchRow[]): Asker[] {
 }
 
 /**
+ * **Why purlis's last look kept a task's folder** (#8021, D26.7), in the words purlis already
+ * says each reason in (`finished::NotFinished::why`, a merge's still-open refusal, the Discard
+ * question's), without the paths: the record keeps a kind, never the folder's own names.
+ */
+const KEPT_SAID: Record<KeptBecause, string> = {
+  chat_open: "a chat is still open in its branch's folder",
+  uncommitted: "it holds uncommitted changes",
+  ahead: "its branch holds commits its base does not have",
+  unasked:
+    "its branch holds commits its base does not have, and whether a merged pull request holds them could not be told",
+  closed_not_on_origin:
+    "its pull request closed without merging, and its commits are on no branch of origin",
+  ignored: "it holds files git ignores that are not a build's",
+  linked_into: "another folder links into it",
+  own_git_state: "git keeps something for this folder alone",
+  other_branch: "its folder is on another branch",
+  unread: "purlis could not read how it stands",
+  being_removed: "purlis is removing its folder",
+};
+
+/**
  * **What a row says of the branch its dispatch was given a folder of its own on** (#1453), after
  * where it worked. The window says it of a branch and its folder, never of a worktree
  * (ADR 0072 §4).
@@ -165,7 +192,9 @@ export function askersOf(rows: readonly DispatchRow[]): Asker[] {
 export function worktreeSaid(worktree: RowWorktree): string {
   switch (worktree.standing) {
     case "kept":
-      return "own branch, folder kept";
+      return worktree.kept.length === 0
+        ? "own branch, folder kept"
+        : `own branch, folder kept: ${worktree.kept.map((why) => KEPT_SAID[why]).join(", and ")}`;
     case "merged":
       return "own branch, merged and removed";
     case "merged-branch-kept":

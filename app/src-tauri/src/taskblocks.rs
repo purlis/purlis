@@ -907,12 +907,31 @@ impl Blocks {
         self.noticed().insert(session, turn);
     }
 
+    /// The turn of chat `session`'s board a Notice was last [`Self::raised`] in, if any.
+    #[cfg(test)]
+    pub(crate) fn noticed_in(&self, session: u32) -> Option<u32> {
+        self.noticed().get(&session).copied()
+    }
+
     /// **Whether chat `session` waits on the person over a block's Notice** (#1663): a Notice
-    /// went up in the turn its board counts as `turn` now, and that turn has ended
-    /// (`waiting`). A new turn, a start again (whose count begins anew), an answer and an end
-    /// each move it on.
+    /// went up in the turn its board counts as `turn` now, that turn has ended (`waiting`),
+    /// and an ask the person answers is still open for it (#8904): never a block that raised
+    /// none, one only read back, or one whose ask has gone. A new turn, a start again (whose
+    /// count begins anew), an answer and an end each move it on. A command it runs in the turn
+    /// the Notice went up in does not: a retried command, a read or a helper's call leaves the
+    /// person's ask standing. A turn its own run began that the app heard no prompt for is a
+    /// new turn (`hooks::a_prompt_it_missed`).
     pub fn waits_on_a_notice(&self, session: u32, turn: u32, waiting: bool) -> bool {
-        waiting && self.noticed().get(&session) == Some(&turn)
+        // Let go of `noticed` before the asks are read: never two of these locks at once.
+        let raised = self.noticed().get(&session) == Some(&turn);
+        waiting && raised && self.asks_open(session)
+    }
+
+    /// Whether chat `session` has an ask open in the Inbox: a block held that is not quiet.
+    fn asks_open(&self, session: u32) -> bool {
+        let held = self.held().get(&session).cloned().unwrap_or_default();
+        let quiet = self.quiet().get(&session).cloned().unwrap_or_default();
+        held.iter().any(|one| !quiet.contains(one))
     }
 }
 
@@ -1446,28 +1465,32 @@ pub async fn allow_sandbox_block_for_tasks(
     let network = planes.network().cloned();
     let tell = planes.block_teller();
     // Off the window's thread (#1949): each task's grant is judged, audited and kept on disk.
-    crate::off_the_window("keeping your Allow", move || {
-        let done = allow_for_tasks(
-            &plane,
-            &purlis_core::sandbox::Machine::this(),
-            held.chats(),
-            (session, &seen, level),
-            &held.audit_then_record(network.as_ref()),
-            (crate::sandboxing::now_secs(), &|told| tell(told)),
-        )?;
-        // Each task allowed starts its block count again (R-211, Q253), and is the person's
-        // Allow in its Chat log (R-229).
-        for task in &done.answered {
-            crate::pausing::allowed(&held, *task);
-            crate::chatlog::answered_in_the_window(
-                held.hooks(),
-                *task,
-                purlis_core::eventlog::stops::AskGroup::Sandbox,
-                true,
-            );
-        }
-        Ok(done)
-    })
+    crate::answer(
+        "allow_sandbox_block_for_tasks",
+        "keeping your Allow",
+        move || {
+            let done = allow_for_tasks(
+                &plane,
+                &purlis_core::sandbox::Machine::this(),
+                held.chats(),
+                (session, &seen, level),
+                &held.audit_then_record(network.as_ref()),
+                (crate::sandboxing::now_secs(), &|told| tell(told)),
+            )?;
+            // Each task allowed starts its block count again (R-211, Q253), and is the person's
+            // Allow in its Chat log (R-229).
+            for task in &done.answered {
+                crate::pausing::allowed(&held, *task);
+                crate::chatlog::answered_in_the_window(
+                    held.hooks(),
+                    *task,
+                    purlis_core::eventlog::stops::AskGroup::Sandbox,
+                    true,
+                );
+            }
+            Ok(done)
+        },
+    )
     .await
 }
 

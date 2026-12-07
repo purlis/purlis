@@ -649,9 +649,10 @@ export interface TreeRowProps {
   chosen?: boolean;
   /**
    * **The current one of its kind** (`aria-current`), drawn as a chosen row is: the place the
-   * next chat starts, which is a place and not a choice the arrows move (ADR 0036).
+   * next chat starts, which is a place and not a choice the arrows move (ADR 0036). `"location"`
+   * for the place a narrowed file list shows (R-376, R-378's later part), said as one.
    */
-  current?: boolean;
+  current?: boolean | "location";
   /** Its rows are always drawn: it never folds, and draws no twist (a workspace's own row). */
   alwaysOpen?: boolean;
   /**
@@ -737,7 +738,11 @@ export function TreeRow<T extends object>({
     described,
   );
   const shown = useSaid("data-selected", chosen || current ? "true" : undefined, selected);
-  const now = useSaid("aria-current", current ? "true" : undefined, shown);
+  const now = useSaid(
+    "aria-current",
+    current === "location" ? "location" : current ? "true" : undefined,
+    shown,
+  );
   const told = useSaid("aria-description", description || undefined, now);
   const reading = useSaid("aria-busy", busy ? "true" : undefined, told);
   const element = useSaid("aria-disabled", unavailable ? "true" : undefined, reading);

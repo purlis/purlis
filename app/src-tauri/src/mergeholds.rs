@@ -39,6 +39,8 @@
 //! head moved asks the forge for the commits since the head the person viewed ([`counted`]).
 //! While any merge ask waits, the app watches the forge ([`watch`]): a head that moved retires
 //! its ask for one at the new head, and facts that changed at the same head redraw its row. A
+//! request the forge already has queued or merged at the ask's head settles the ask, which goes
+//! with a line in its Chat log saying why, and the watch merges and queues nothing (#9038). A
 //! merge takes two presses whatever they say (Q268), and **a press is bound to every fact its
 //! row showed**, by their digest: one shown other facts than the fresh read gives merges
 //! nothing.
@@ -50,9 +52,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError, Weak};
 
-use purlis_core::eventlog::stops::{AskGroup, AskRaised, Hold, Stop, Target};
+use purlis_core::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Hold, Stop, Target};
 use purlis_core::forge::backend::{Caller, ForgeBackend};
-use purlis_core::forge::pr::{Changes, Repo as OnForge};
+use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
@@ -166,6 +168,10 @@ pub(crate) trait Project {
     /// How many commits `to` is ahead of `from` in the repo `on` names, as the forge counts
     /// them with the app's own login, where it says (R-123).
     fn commits(&self, on: &OnForge, from: &HeadSha, to: &HeadSha) -> Option<u32>;
+    /// Whether the forge `on` names has `key`'s request already queued or merged at `key`'s
+    /// head, read with the app's own login ([`mergehold::landed`], #9038): nothing where it
+    /// did not say.
+    fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing>;
 }
 
 impl Project for Held {
@@ -222,6 +228,10 @@ impl Project for Held {
         on.backend()
             .commits_between(&Caller::window(), &on.path, from.as_str(), to.as_str())
             .ok()
+    }
+
+    fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
+        mergehold::landed(on.backend().as_ref(), &on.path, key)
     }
 }
 
@@ -369,8 +379,25 @@ fn watched_once(project: &dyn Project) -> bool {
         let now = key_at(key, &read.at).ok()?;
         Some((now, read.facts))
     };
-    let watched = holds.holds.watch(&read);
+    let landed = |key: &MergeKey| {
+        let on = holds.forge_for(key)?;
+        project.landed(&on, key)
+    };
+    let watched = holds.holds.watch(&landed, &read);
     for one in &watched {
+        if let Watched::Settled {
+            session,
+            key,
+            landing,
+        } = one
+        {
+            settled(project, *session, key, *landing);
+            continue;
+        }
+        if let Watched::Retired(one) = one {
+            retired(project, one);
+            continue;
+        }
         let Watched::Moved(one) = one else {
             continue;
         };
@@ -390,6 +417,38 @@ fn watched_once(project: &dyn Project) -> bool {
         project.moved();
     }
     true
+}
+
+/// **Chat `session`'s ask for `key` went because the forge has its request already queued or
+/// merged at its head** (#9038): its Chat log says so, as an answer by the forge, never by the
+/// person, and nothing was merged or queued.
+fn settled(project: &dyn Project, session: u32, key: &MergeKey, landing: Landing) {
+    let Some(answered) = AskAnswered::settled_by_the_forge(landing) else {
+        return;
+    };
+    tracing::info!(
+        "purlis: chat {session}'s held merge of #{} went: the forge has it {landing:?} at {}",
+        key.number,
+        key.head.as_str()
+    );
+    project.record(session, Stop::AskAnswered(answered));
+}
+
+/// **Chat `one.session`'s pinned ask went because a push moved its head** (#9070): its Chat log
+/// says so, as an answer by the forge, and nothing is asked at the new head, which the chat did
+/// not review. The chat asks again pinned to it.
+fn retired(project: &dyn Project, one: &mergehold::HeadMoved) {
+    tracing::info!(
+        "purlis: chat {}'s held merge of #{} went: it was pinned to {}, and a push moved it to {}",
+        one.session,
+        one.was.number,
+        one.was.head.as_str(),
+        one.now.head.as_str()
+    );
+    project.record(
+        one.session,
+        Stop::AskAnswered(AskAnswered::retired_by_a_push()),
+    );
 }
 
 /// **"N commits since you looked"** (R-123, Q277): every waiting ask whose head is not the one
@@ -455,6 +514,7 @@ fn raise(project: &dyn Project, ask: &MergeAsk) -> Result<String, String> {
         repo: Some(repo.clone()),
         number: ask.request.number,
         act: ask.request.act,
+        pin: ask.request.pin.clone(),
     };
     let holds = project.holds();
     let resolve = |request: &Request| -> Result<(MergeKey, mergehold::Facts), String> {
@@ -540,8 +600,9 @@ fn the_window() -> Result<Answerer, String> {
 /// row shows of it, with the time the forge was read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct MergeReread {
-    /// The head the request is at now: another than the ask's, and that ask is retired for one
-    /// at this head (Q242).
+    /// The head the request is at now. Where it is another than the ask's, that ask is retired
+    /// for one at this head (Q242); a pinned ask is retired with none raised, and the re-read is
+    /// refused instead (#9070).
     pub head: String,
     pub facts: MergeShown,
 }
@@ -549,7 +610,8 @@ pub struct MergeReread {
 /// **Read chat `session`'s held merge again**, of request `number` of `repo` at `head`, before
 /// Merge asks once more (Q248): the forge is read with the app's own login, and the ask shows
 /// what it says now, with the time of the read. A head that moved retires the ask for one at the
-/// new head. An ask that waits no more is not raised again.
+/// new head, unless the chat pinned the ask to its head: then the ask is retired, none is raised,
+/// and the re-read is refused (#9070). An ask that waits no more is not raised again.
 #[tauri::command]
 #[specta::specta]
 pub async fn reread_held_merge(
@@ -561,21 +623,27 @@ pub async fn reread_held_merge(
     head: String,
 ) -> Result<MergeReread, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || reread_shown(&held, session, &repo, number, &head))
-        .await
-        .map_err(|why| why.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        reread_shown(&*held, session, &repo, number, &head)
+    })
+    .await
+    .map_err(|why| why.to_string())?
 }
 
-/// [`reread`] of chat `session`'s ask in `held`, as the window is told it.
+/// [`reread`] of chat `session`'s ask in `project`, as the window is told it.
 fn reread_shown(
-    held: &Held,
+    project: &dyn Project,
     session: u32,
     repo: &str,
     number: u32,
     head: &str,
 ) -> Result<MergeReread, String> {
-    let (now, facts, _) = reread(held, session, repo, number, head, Reread::AsksOnceMore)?;
-    let (look, pushed_here, act) = looked(held.merge_holds(), session, &now);
+    let (now, facts, refreshed) =
+        reread(project, session, repo, number, head, Reread::AsksOnceMore)?;
+    if refreshed == Refreshed::Retired {
+        return Err(RETIRED.to_owned());
+    }
+    let (look, pushed_here, act) = looked(project.holds(), session, &now);
     Ok(MergeReread {
         head: now.head.as_str().to_owned(),
         facts: MergeShown::of(&facts, now.base.as_str(), look, pushed_here, act),
@@ -640,7 +708,11 @@ pub(crate) fn viewed(
     if read.at.sha != key.head.as_str() || read.at.base != key.base.as_str() {
         // Its row is redrawn where the request is now (Q242), which nobody has viewed; that
         // re-read counts the commits since the head the person viewed (Q277).
-        let _ = reread(project, session, repo, number, head, Reread::Watches);
+        let reread = reread(project, session, repo, number, head, Reread::Watches);
+        // A pinned ask the push retired is asked nowhere (#9070).
+        if matches!(reread, Ok((_, _, Refreshed::Retired))) {
+            return Err(RETIRED.to_owned());
+        }
         return Err(VIEW_MOVED.to_owned());
     }
     let changes = project
@@ -681,6 +753,18 @@ pub(crate) fn reread(
     if refreshed == Ok(Refreshed::Moved) {
         holds.on_forge(session, &now, on);
     }
+    // A pinned ask a push retired is answered in its Chat log on every path that retires it
+    // (#9070). The core removes it under its lock, so only one path ever sees it retired.
+    if refreshed == Ok(Refreshed::Retired) {
+        retired(
+            project,
+            &mergehold::HeadMoved {
+                session,
+                was,
+                now: now.clone(),
+            },
+        );
+    }
     holds.prune();
     // A press's re-read and View changes are paths that find a move (Q277).
     counted(project);
@@ -705,9 +789,10 @@ fn key_at(was: &MergeKey, at: &purlis_core::forge::pr::HeadAt) -> Result<MergeKe
 /// **Merge**, pressed on chat `session`'s merge ask: the app reads the request from the forge
 /// again, then asks it, with its own login, to merge request `number` of `repo` at exactly
 /// `head`, only while the ruleset state the row showed (`ruleset`) is the one it read (R-150),
-/// and the ask shows the facts `digest` is of (T1-41). The ask is answered at the press, so a
-/// second press merges nothing; where the forge refuses, it waits again and the refusal is
-/// said.
+/// and the ask shows the facts `digest` is of (T1-41). The ask stays listed, marked as being
+/// performed, while the forge is called: a second press merges nothing and is told an earlier
+/// press is still running (#9023). Where the forge refuses, it waits again and the refusal is
+/// said; where it merges, the ask is answered and goes.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
@@ -761,6 +846,10 @@ pub fn pressed(
     // Where the forge refused, the ask waits again, unanswered.
     if merged.is_ok() {
         answered(held, session, true);
+        // A merge purlis made is read at once (R-214).
+        if let Some(watches) = crate::mergewatch::app() {
+            watches.prompt_repo(repo);
+        }
     }
     held.chats().asks_may_have_moved();
     merged
@@ -782,6 +871,10 @@ fn pressed_in(
     // A moved head or base is another ask, which the person has not been shown (Q242).
     if refreshed == Refreshed::Moved {
         return Err(MOVED.to_owned());
+    }
+    // A head moved past the chat's pin is no ask at all (#9070).
+    if refreshed == Refreshed::Retired {
+        return Err(RETIRED.to_owned());
     }
     // The press is held to the ruleset state its own fresh read gives, whatever a raise did to
     // the ask meanwhile (Q269, R-150).
@@ -818,6 +911,11 @@ const SHOWN_OTHER: &str = "what you were shown of this merge changed since, so n
 /// What a press says where the re-read found the request at another head or base than its row's.
 const MOVED: &str = "the request moved to another head or base since you were asked, so nothing \
                      was merged. It is asked again where it is now.";
+
+/// What a press or a re-read says where a push moved the request past the head its chat pinned.
+const RETIRED: &str = "a push moved the request past the head the chat pinned, so nothing was \
+                       merged and the ask was put away. The chat asks again once it has reviewed \
+                       the new head.";
 
 /// **The person's press on chat `session`'s merge ask, Merge or not** (R-229), in its Chat log:
 /// by the window, the one client that presses.
@@ -888,13 +986,10 @@ pub fn dont_merge_held_request(
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
     let (key, _) = waiting(held.merge_holds(), session, &repo, number, &head)?;
-    if !held
-        .merge_holds()
+    held.merge_holds()
         .holds
         .dont_merge(session, &key, the_window()?)
-    {
-        return Err(mergehold::NotMerged::NotHeld.to_string());
-    }
+        .map_err(|why| why.to_string())?;
     answered(&*held, session, false);
     held.merge_holds().prune();
     held.chats().asks_may_have_moved();

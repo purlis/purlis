@@ -277,9 +277,15 @@ pub const MOST_SHOWN: usize = 200;
 /// dropped), no address's user or password (`ssh://me:pw@host` is `ssh://…@host`), and at most
 /// [`MOST_SHOWN`] characters, then `…`.
 pub fn shown_safely(text: &str) -> String {
+    shown_safely_within(text, MOST_SHOWN)
+}
+
+/// [`shown_safely`], at most `most` characters, then `…`: for a part of a sentence the window
+/// must never cut, such as a machine's name, which may be longer than [`MOST_SHOWN`] (#7873).
+pub fn shown_safely_within(text: &str, most: usize) -> String {
     // Read no further than a cap can use: a megabyte of text costs no more than its start.
-    let start: String = text.chars().take(MOST_SHOWN * 8).collect();
-    let cut = text.chars().nth(MOST_SHOWN * 8).is_some();
+    let start: String = text.chars().take(most * 8).collect();
+    let cut = text.chars().nth(most * 8).is_some();
     let one_line: String = start
         .chars()
         // Every blank parts two words, as a space does.
@@ -309,8 +315,8 @@ pub fn shown_safely(text: &str) -> String {
         }
         out.push_str(word);
     }
-    if out.chars().count() > MOST_SHOWN {
-        let mut capped: String = out.chars().take(MOST_SHOWN).collect();
+    if out.chars().count() > most {
+        let mut capped: String = out.chars().take(most).collect();
         capped.push('…');
         return capped;
     }
@@ -1110,11 +1116,15 @@ fn reading_disk() -> &'static Joined<Result<DiskHeld, String>> {
 pub async fn devices_disk() -> Result<DiskHeld, String> {
     #[cfg(unix)]
     {
-        crate::off_the_window("reading the disk this machine's runners hold", move || {
-            reading_disk().once("disk", WAITS_AT_MOST, read_disk, || {
-                Ok(DiskHeld::Unanswered)
-            })
-        })
+        crate::answer(
+            "devices_disk",
+            "reading the disk this machine's runners hold",
+            move || {
+                reading_disk().once("disk", WAITS_AT_MOST, read_disk, || {
+                    Ok(DiskHeld::Unanswered)
+                })
+            },
+        )
         .await
     }
     #[cfg(not(unix))]
@@ -1162,7 +1172,7 @@ pub async fn devices(
 ) -> Result<DevicesShown, String> {
     let (chats, browsers, _) = what_is_open(&planes);
     let projects = u32::try_from(planes.every_held().len()).unwrap_or(u32::MAX);
-    crate::off_the_window("reading this machine's devices", move || {
+    crate::answer("devices", "reading this machine's devices", move || {
         let (kept, pools, owned) = kept_here()?;
         Ok(DevicesShown {
             version: crate::runnerlinks::desktop_version().to_owned(),
@@ -1256,7 +1266,7 @@ pub async fn device_runner(
     let (_, _, open) = what_is_open(&planes);
     #[cfg(unix)]
     {
-        crate::off_the_window("asking a runner how it is", move || {
+        crate::answer("device_runner", "asking a runner how it is", move || {
             let name = format!("{pool}/{runner}");
             asking().once(
                 &name,

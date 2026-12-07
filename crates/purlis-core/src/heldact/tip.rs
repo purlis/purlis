@@ -13,6 +13,11 @@
 //! Only plain text files cross: a change that is not (a binary file, a symlink, a submodule, a
 //! path git does not show as text) is an error and nothing is pushed, because the person was
 //! shown a diff and can only be shown text. At most [`MOST_FILES`] files and [`MOST_BYTES`] bytes.
+//!
+//! **These are what purlis sends, never what the ask shows** (#8275): every changed file's whole
+//! content crosses, CI file or not, so a push of a branch with large source files is sent as long
+//! as it fits here, whatever its diff. A push that does not fit is refused in purlis's words
+//! ([`too_much`]), never as something the ask could not show or the forge did not do.
 
 use super::ci::GitTrees;
 use crate::mergehold::HeadSha;
@@ -20,8 +25,9 @@ use crate::mergehold::HeadSha;
 /// The most files one held push sends.
 pub const MOST_FILES: usize = 200;
 
-/// The most bytes of content one held push sends.
-pub const MOST_BYTES: usize = 4 * 1024 * 1024;
+/// The most bytes of content one held push sends: every file it changes, whole. A branch's own
+/// changes to large source files fit (#8275: 4 MiB did not, for one with a 250 KB file among many).
+pub const MOST_BYTES: usize = 32 * 1024 * 1024;
 
 /// One file a push changes, as the tip has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +44,15 @@ pub struct TipChange {
 /// **What the person and the chat are told where a tip does not contain `base`**, the commit the
 /// push would be made on, named as they know it.
 pub fn behind(base: &str) -> String {
-    format!("the branch is behind {base}: run `purlis worktree update --merge` and push again")
+    format!(
+        "{}: run `purlis worktree update --merge` and push again",
+        behind_why(base)
+    )
+}
+
+/// **Why a tip that lacks `base` is not pushed**, without the remedy: [`behind`]'s first half.
+pub fn behind_why(base: &str) -> String {
+    format!("the branch is behind {base}")
 }
 
 /// **The files a tip changes against its base**, as a push of them is made through a forge's API.
@@ -113,15 +127,13 @@ impl TipFiles for GitTrees {
             } else {
                 let left = MOST_BYTES.saturating_sub(bytes);
                 let blob = format!("{}:{path}", tip.as_str());
-                // Read to what is left of the budget and no further: git is stopped past it.
+                // Read to what is left of the budget and no further: git is stopped past it, and
+                // the push is then more than purlis sends, which is what it is told.
                 let text = self
-                    .git_capped(&["cat-file", "blob", &blob], left + 1)
-                    .map_err(|why| {
-                        format!("{path} cannot be read within the push's size: {why}")
-                    })?;
-                if text.len() > left {
-                    return Err(too_much());
-                }
+                    .git_within(&["cat-file", "blob", &blob], left)
+                    .map_err(|why| format!("purlis could not read {path} at the tip: {why}"))?
+                    .ok_or_else(too_much)?;
+                let text = String::from_utf8_lossy(&text).into_owned();
                 if text.contains('\u{fffd}') || text.contains('\0') {
                     return Err(format!(
                         "{path} is not text, and purlis pushes only text through the forge's API"
@@ -176,10 +188,11 @@ impl TipFiles for GitTrees {
 /// The most characters of a commit message a held push shows and sends.
 pub const MOST_MESSAGE: usize = 2_000;
 
-fn too_much() -> String {
+/// **What a push past [`MOST_FILES`] or [`MOST_BYTES`] is told**: purlis's limit, named as one.
+pub fn too_much() -> String {
     format!(
         "the push changes more than {MOST_FILES} files or {} MB, more than purlis sends through \
-         the forge's API",
+         the forge's API. Push it with git from your own terminal",
         MOST_BYTES / (1024 * 1024)
     )
 }

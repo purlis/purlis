@@ -398,6 +398,50 @@ fn a_runner_left_on_another_engine_is_remembered_with_the_engine_that_holds_it()
     );
 }
 
+/// **A runner left behind keeps the names its container and home were made under** (#8473,
+/// #7192): a runner a desktop made carries its tag, and one kept from before tags keeps its home's
+/// earlier name, so its home volume read back from the record is the one on that engine, which
+/// the window, `purlis pool left-behind` and its `--remove` all name.
+#[test]
+fn a_runner_left_behind_reads_back_its_tagged_home_volume() {
+    for (tag, home) in [
+        (Some("0a1b2c3d"), None),
+        (Some("0a1b2c3d"), Some("purlis-runner-first-home")),
+    ] {
+        let config = tempfile::tempdir().unwrap();
+        kept_on_engine_a(config.path());
+        let locked = lock(config.path());
+        note_locked(
+            config.path(),
+            "first",
+            |kept| {
+                kept.made.runner = kept
+                    .made
+                    .runner
+                    .clone()
+                    .named_as_kept(tag.map(str::to_owned), home.map(str::to_owned));
+            },
+            &locked,
+        )
+        .unwrap();
+        drop(locked);
+        let made = named(config.path(), "first").unwrap().unwrap().made;
+        let fake = FakeDocker::new(&inspected());
+        fake.set("engine", "engine-b\n");
+
+        remove(config.path(), &fake.docker(), "first", None).unwrap();
+
+        let left = left::read(config.path()).unwrap();
+        assert_eq!(left[0].made, made, "{tag:?} {home:?}");
+        assert_eq!(left[0].volume(), made.runner.volume(), "{tag:?} {home:?}");
+    }
+    // Tagged and kept as made: its home is under its tag.
+    let tagged = made()
+        .runner
+        .named_as_kept(Some("0a1b2c3d".to_owned()), None);
+    assert_eq!(tagged.volume(), "purlis-runner-first-0a1b2c3d-home");
+}
+
 #[test]
 fn the_record_of_runners_left_behind_holds_the_ruled_keys_for_its_user_alone() {
     use std::os::unix::fs::PermissionsExt;
@@ -433,6 +477,123 @@ fn the_record_of_runners_left_behind_holds_the_ruled_keys_for_its_user_alone() {
     );
     assert_eq!(row["container"], ID);
     assert_eq!(row["engine"], "engine-a");
+}
+
+/// **A home removed with its runner left behind is held no more** (#8531): once `purlis pool
+/// left-behind --remove` has removed it, nothing holds a chat's conversation there, and a chat
+/// marked with it reads as ended with its runner. Until then it is held.
+#[test]
+fn a_home_removed_with_its_runner_left_behind_is_held_no_more() {
+    let config = tempfile::tempdir().unwrap();
+    kept_on_engine_a(config.path());
+    let fake = FakeDocker::new(&inspected());
+    fake.set("engine", "engine-b\n");
+    remove(config.path(), &fake.docker(), "first", None).unwrap();
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
+        Some(true),
+        "held while left behind"
+    );
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-other-home", None),
+        Some(false),
+        "no other home is"
+    );
+
+    fake.set("engine", "engine-a\n");
+    left::remove(config.path(), &fake.docker()).unwrap();
+
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
+        Some(false)
+    );
+}
+
+/// **Whether a home is held says nothing where the runners left behind can't be read** (#8531):
+/// a mark is kept rather than read as gone on a list nobody could read.
+#[test]
+fn whether_a_home_is_held_is_unknown_where_the_runners_left_behind_cannot_be_read() {
+    let config = tempfile::tempdir().unwrap();
+    let path = crate::machine::dir(config.path()).join(left::FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "not json").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
+        None
+    );
+}
+
+/// **A home name a new runner reuses after `--remove` is not held for a chat marked with the old
+/// one** (#8581): `purlis pool left-behind --remove` forgets the runner, so its pool's own name is
+/// free again, and a new runner of it left behind too has the same home name on a volume holding
+/// another conversation. A mark names the container it was left in, and only that one holds it.
+#[test]
+fn a_home_name_reused_after_its_runner_was_removed_is_not_held_for_the_old_mark() {
+    let config = tempfile::tempdir().unwrap();
+    kept_on_engine_a(config.path());
+    let fake = FakeDocker::new(&inspected());
+    fake.set("engine", "engine-b\n");
+    remove(config.path(), &fake.docker(), "first", None).unwrap();
+    let old = made().container.as_str().to_owned();
+    fake.set("engine", "engine-a\n");
+    left::remove(config.path(), &fake.docker()).unwrap();
+    let again = other_made("first", &"c".repeat(64));
+    keep(
+        config.path(),
+        &again,
+        &answered("01JB0RUNNER0000000000000001"),
+        &OURS,
+    )
+    .unwrap();
+    note_locked(
+        config.path(),
+        "first",
+        |kept| kept.engine = Some("engine-a".to_owned()),
+        &lock(config.path()),
+    )
+    .unwrap();
+    fake.set("engine", "engine-b\n");
+    remove(config.path(), &fake.docker(), "first", None).unwrap();
+    let home = "purlis-runner-first-home";
+
+    assert_eq!(
+        left::holds_home(config.path(), home, Some(&old)),
+        Some(false),
+        "the old conversation went with --remove"
+    );
+    assert_eq!(
+        left::holds_home(config.path(), home, Some(again.container.as_str())),
+        Some(true),
+        "the new runner's is there"
+    );
+    assert_eq!(
+        left::holds_home(config.path(), home, None),
+        Some(true),
+        "a mark from before containers were noted is judged by its home"
+    );
+}
+
+/// **Whether a home is held says nothing where there is no record of runners left behind**
+/// (#8581): `purlis pool left-behind --remove` writes an empty list rather than deleting it, so
+/// a missing file is a config folder wiped or swapped, not a home removed, and a chat's mark is
+/// kept rather than dropped for good.
+#[test]
+fn whether_a_home_is_held_is_unknown_where_there_is_no_record_of_runners_left_behind() {
+    let config = tempfile::tempdir().unwrap();
+
+    assert_eq!(
+        left::holds_home(config.path(), "purlis-runner-first-home", None),
+        None
+    );
+    assert!(
+        left::read(config.path()).unwrap().is_empty(),
+        "listed as none"
+    );
 }
 
 /// **A runner left behind is removed once Docker answers as its engine again**, and only then
@@ -766,6 +927,8 @@ fn a_file_of_an_unknown_shape_is_refused_whole_and_never_replaced() {
         serde_json::json!({ "version": 1, "runners": [], "pools": [row, row] }).to_string(),
         with(&|row| row["kind"] = "podman".into()),
         with(&|row| row["owned"] = true.into()),
+        // Warming is never a key of a pool's row (#7866): an older purlis would refuse the file.
+        with(&|row| row["warmOnOpen"] = false.into()),
         with(&|row| row["mintInCluster"] = true.into()),
         with(&|row| row["image"] = "ghcr.io/purlis/purlis-runner:latest".into()),
         with(&|row| row["name"] = "Builds".into()),
@@ -931,7 +1094,15 @@ fn a_workspace_reaches_only_a_runner_whose_pool_and_runner_are_both_kept() {
     // the pool's runner.
     record_pool(config.path(), &pool("first", Set::default())).unwrap();
     let locked = lock(config.path());
-    keep_for_its_pool(config.path(), &made(), &kept.pinned, &OURS, &locked).unwrap();
+    keep_for_its_pool(
+        config.path(),
+        "first",
+        &made(),
+        &kept.pinned,
+        &OURS,
+        &locked,
+    )
+    .unwrap();
     drop(locked);
     assert_eq!(
         runner_for(config.path(), "first").unwrap().pinned,
@@ -969,6 +1140,7 @@ fn a_pools_runner_of_another_image_is_not_its_runner() {
     let locked = lock(config.path());
     keep_for_its_pool(
         config.path(),
+        "first",
         &made(),
         &answered("01JB0RUNNER0000000000000000"),
         &OURS,
@@ -2319,6 +2491,95 @@ fn only_a_pool_on_another_machine_is_marked_owned() {
     let before = the_file(config.path());
     assert!(set_remote_owned(config.path(), "here", true, &remote().pin.to_json()).is_err());
     assert!(set_remote_owned(config.path(), "nowhere", true, &remote().pin.to_json()).is_err());
+    assert_eq!(the_file(config.path()), before);
+}
+
+/// **A pool on another machine warms when a workspace that uses it opens, unless the person
+/// turned it off** (#7866, #7186 Q5): on by default and left out of its row, so a build before it
+/// **A pool warms on open by default, and turning it off leaves `runners.json` as it was**
+/// (#7866): every key of that file is one an older purlis must know, and it refuses the whole file
+/// on one it does not, so the pools turned off are named in a file of their own beside it, which
+/// an older purlis never reads. Turned on again, and with the pool forgotten, its name goes.
+/// Seen red: with `"warmOnOpen": false` on the pool's row, `runners.json` changed.
+#[test]
+fn a_pool_warms_on_open_by_default_and_off_leaves_runners_json_as_an_older_purlis_reads_it() {
+    let config = tempfile::tempdir().unwrap();
+    record_pool(
+        config.path(),
+        &pool("build-box", Set::default()).on(Some(remote())),
+    )
+    .unwrap();
+    let on = the_file(config.path());
+    assert!(pools(config.path()).unwrap()[0].warms_on_open());
+    let digest = pools(config.path()).unwrap()[0].definition_digest();
+    let not_warmed = crate::machine::dir(config.path()).join(NOT_WARMED_FILE);
+    assert!(
+        !not_warmed.exists(),
+        "nothing is written while every pool warms"
+    );
+
+    set_pool_warms_on_open(config.path(), "build-box", false).unwrap();
+    assert_eq!(
+        the_file(config.path()),
+        on,
+        "runners.json is as an older purlis reads it"
+    );
+    assert!(!pools(config.path()).unwrap()[0].warms_on_open());
+    let named: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&not_warmed).unwrap()).unwrap();
+    assert_eq!(
+        named,
+        serde_json::json!({"version": 1, "pools": ["build-box"]})
+    );
+    assert_eq!(
+        pools(config.path()).unwrap()[0].definition_digest(),
+        digest,
+        "warming is not how the pool is defined: its runner is not made again"
+    );
+
+    set_pool_warms_on_open(config.path(), "build-box", true).unwrap();
+    assert!(pools(config.path()).unwrap()[0].warms_on_open());
+    assert!(!not_warmed.exists(), "on again, it is named nowhere");
+
+    set_pool_warms_on_open(config.path(), "build-box", false).unwrap();
+    forget_pool(config.path(), "build-box").unwrap();
+    assert!(
+        !not_warmed.exists(),
+        "a pool added again under the name warms, as a new one does"
+    );
+}
+
+/// **A list of the pools not warmed that cannot be read warms none** (#7866): the person turned
+/// warming off for some pool, and which is not known, so no machine is reached until a chat
+/// needs it; the pools themselves are read as ever.
+#[test]
+fn a_list_of_pools_not_warmed_that_cannot_be_read_warms_none() {
+    let config = tempfile::tempdir().unwrap();
+    record_pool(
+        config.path(),
+        &pool("build-box", Set::default()).on(Some(remote())),
+    )
+    .unwrap();
+    std::fs::write(
+        crate::machine::dir(config.path()).join(NOT_WARMED_FILE),
+        "not json",
+    )
+    .unwrap();
+    let read = pools(config.path()).unwrap();
+    assert_eq!(read.len(), 1);
+    assert!(!read[0].warms_on_open());
+}
+
+/// **Only a pool reached over SSH warms** (#7866): a pool on this machine has no forward to open,
+/// and a pool named by nothing kept is refused, with the file as it was.
+#[test]
+fn only_a_pool_reached_over_ssh_warms_on_open() {
+    let config = tempfile::tempdir().unwrap();
+    record_pool(config.path(), &pool("here", Set::default())).unwrap();
+    let before = the_file(config.path());
+    assert!(!pools(config.path()).unwrap()[0].warms_on_open());
+    assert!(set_pool_warms_on_open(config.path(), "here", false).is_err());
+    assert!(set_pool_warms_on_open(config.path(), "nowhere", false).is_err());
     assert_eq!(the_file(config.path()), before);
 }
 

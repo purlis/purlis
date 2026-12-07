@@ -107,6 +107,15 @@ fn repository_administration_is_refused_to_read_and_to_write() {
         ("GET", "api.github.com", "/repos/acme/app/hooks"),
         ("POST", "api.github.com", "/repos/acme/app/keys"),
         ("GET", "api.github.com", "/repos/acme/app/actions/secrets"),
+        // A repo's Actions variables, read too (#8078): their values are the repo's settings,
+        // which GitHub gives only to its Variables permission. Carrying a read of one waits for
+        // the person's ruling.
+        ("GET", "api.github.com", "/repos/acme/app/actions/variables"),
+        (
+            "GET",
+            "api.github.com",
+            "/repos/acme/app/actions/variables/BUDGET_RUN_RUNNER",
+        ),
         (
             "PUT",
             "api.github.com",
@@ -118,11 +127,9 @@ fn repository_administration_is_refused_to_read_and_to_write() {
             "/repos/acme/app/collaborators/someone",
         ),
         ("POST", "api.github.com", "/repos/acme/app/transfer"),
-        (
-            "POST",
-            "api.github.com",
-            "/repos/acme/app/actions/workflows/ci.yml/dispatches",
-        ),
+        // `repository_dispatch`. A workflow's own dispatch is carried on a branch the chat owns
+        // (#8381): `a_chats_forge_proxy_dispatches_a_workflow_only_on_a_branch_it_owns`.
+        ("POST", "api.github.com", "/repos/acme/app/dispatches"),
         ("POST", "gitlab.com", "/api/v4/projects/42/hooks"),
         ("POST", "gitlab.com", "/api/v4/projects/42/deploy_keys"),
         ("POST", "gitlab.com", "/api/v4/projects/42/variables"),
@@ -151,17 +158,6 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
     purlis_core::unsteered!();
     let s = Scene::new();
     for (method, host, target) in [
-        (
-            "PUT",
-            "api.github.com",
-            "/repos/acme/app/contents/README.md",
-        ),
-        ("POST", "api.github.com", "/repos/acme/app/git/refs"),
-        (
-            "PATCH",
-            "api.github.com",
-            "/repos/acme/app/git/refs/heads/main",
-        ),
         ("POST", "api.github.com", "/repos/acme/app/forks"),
         ("POST", "api.github.com", "/repos/acme/app/statuses/abc"),
         (
@@ -169,13 +165,8 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
             "api.github.com",
             "/repos/acme/app/actions/runs/9/cancel",
         ),
-        ("POST", "gitlab.com", "/api/v4/projects/42/pipeline"),
-        ("POST", "gitlab.com", "/api/v4/projects/42/trigger/pipeline"),
-        (
-            "POST",
-            "gitlab.com",
-            "/api/v4/projects/42/repository/commits",
-        ),
+        // GitLab's pipeline triggers are refused as a separate question from GitHub's workflow
+        // dispatch (#8381): `a_chats_forge_proxy_dispatches_a_workflow_only_on_a_branch_it_owns`.
         ("GET", "api.github.com", "/user/repos"),
         ("GET", "gitlab.com", "/api/v4/users"),
         ("TRACE", "api.github.com", "/repos/acme/app/pulls"),
@@ -183,6 +174,94 @@ fn a_write_route_that_is_not_on_the_list_is_refused_whatever_it_is() {
         let out = s.send(method, host, target, b"{}");
         assert!(
             is_refused(&out, Refusal::NotOnList),
+            "{method} {host}{target}: {out:?}"
+        );
+    }
+    // A ref write is refused too, as one of its own, which points at the push (#9035), and so is
+    // a commit made through the API (#9043, #9142).
+    for (method, host, target, refusal) in [
+        (
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/git/refs",
+            Refusal::RefWrite,
+        ),
+        (
+            "PATCH",
+            "api.github.com",
+            "/repos/acme/app/git/refs/heads/main",
+            Refusal::RefWrite,
+        ),
+        (
+            "DELETE",
+            "api.github.com",
+            "/repos/acme/app/git/refs/heads/main",
+            Refusal::RefDelete,
+        ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/branches",
+            Refusal::RefWrite,
+        ),
+        (
+            "DELETE",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/branches/x",
+            Refusal::RefDelete,
+        ),
+        (
+            "DELETE",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/merged_branches",
+            Refusal::RefDelete,
+        ),
+        (
+            "PUT",
+            "api.github.com",
+            "/repos/acme/app/contents/README.md",
+            Refusal::CommitWrite,
+        ),
+        (
+            "DELETE",
+            "api.github.com",
+            "/repos/acme/app/contents/README.md",
+            Refusal::CommitWrite,
+        ),
+        (
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/git/commits",
+            Refusal::CommitWrite,
+        ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/commits",
+            Refusal::CommitWrite,
+        ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/files/README.md",
+            Refusal::CommitWrite,
+        ),
+        (
+            "PUT",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/files/README.md",
+            Refusal::CommitWrite,
+        ),
+        (
+            "DELETE",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/files/README.md",
+            Refusal::CommitWrite,
+        ),
+    ] {
+        let out = s.send(method, host, target, b"{}");
+        assert!(
+            is_refused(&out, refusal),
             "{method} {host}{target}: {out:?}"
         );
     }
@@ -291,7 +370,8 @@ fn a_push_whose_commands_cannot_be_read_is_refused() {
     let gzip = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0];
     for (name, body) in [
         ("no body", Vec::new()),
-        ("a flush alone", b"0000".to_vec()),
+        // A flush alone is git's probe ahead of a large push, which is let through (#7878).
+        ("two flushes", b"00000000".to_vec()),
         ("gzip", gzip.to_vec()),
         ("not a command", b"0008abcd0000".to_vec()),
         ("a length past the body", b"00ffxx".to_vec()),

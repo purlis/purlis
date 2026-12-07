@@ -45,11 +45,14 @@ pub mod budget;
 pub mod checks;
 pub mod cli;
 pub mod cliimport;
+pub mod closed;
 pub mod confirmed;
 pub mod createdbranches;
 pub mod credential;
 pub mod device;
 pub mod etag;
+#[cfg(unix)]
+pub mod forwarding;
 pub mod gitcredential;
 mod github;
 mod gitlab;

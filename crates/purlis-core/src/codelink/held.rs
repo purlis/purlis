@@ -231,6 +231,8 @@ pub const PURLIS_KEEPS: &[&str] = &[
     "engine-links",
     "engines",
     "events",
+    "folder-readings",
+    "folder-sizes",
     "harnesses",
     "inbox",
     "index",
@@ -1841,9 +1843,20 @@ fn reached_here(repo: &Path, oid: &str) -> bool {
     if !is_commit {
         return false;
     }
+    // Not by the hidden refs that keep a removed branch's commits (R-168): they are no home of
+    // anyone's work. `--exclude` is read only before the `--all` it narrows.
+    let hidden = crate::worktree::standing::without_hidden_refs();
     run(
         repo,
-        &["rev-list", "--max-count=1", oid, "--not", "--all", "HEAD"],
+        &[
+            "rev-list",
+            "--max-count=1",
+            oid,
+            "--not",
+            &hidden,
+            "--all",
+            "HEAD",
+        ],
     )
     .is_ok_and(|ran| ran.ok() && ran.out.trim().is_empty())
 }

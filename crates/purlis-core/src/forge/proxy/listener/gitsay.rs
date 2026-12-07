@@ -20,8 +20,19 @@
 //! fixed one per kind, or the sentence a held act or a pin already tells the chat (which may
 //! name the branch, tag or repo it is about, and a forge's own error): **never a token, the
 //! sentinel or a path**. It is one short line (control
-//! characters made spaces, cut at [`MOST_REASON`]). A push whose commands cannot be read, or a
-//! request that is not one of these two, is answered as it was, `403`.
+//! characters made spaces, cut at [`MOST_REASON`]).
+//!
+//! **A reason cut there is also said whole** (#8265): where the client asked for a side-band, the
+//! reason the `ng` line cut is sent first on the side-band's progress channel (2), which git
+//! prints as `remote: <reason>` and never shortens, up to [`MOST_SAID`]. Git's own
+//! `[remote rejected]` line keeps the short one.
+//!
+//! A refused push whose refs cannot be repeated (its commands do not read, or a name is not one a
+//! report can hold) is answered `200` with **`unpack <reason>`** and no ref, which git prints as
+//! `error: remote unpack failed: <reason>` and exits non-zero on (#7878). A `403` there read to git
+//! as `the remote end hung up unexpectedly`, then `Everything up-to-date`: no reason at all. Only
+//! a push whose body was never read, or a request that is not one of these two, is left to the
+//! caller (`403`).
 
 use std::io::{self, Write};
 
@@ -31,6 +42,9 @@ use crate::forge::proxy::git;
 
 /// The most bytes of a reason that is sent: git prints it on one line.
 const MOST_REASON: usize = 200;
+
+/// The most bytes of a reason said whole on the progress channel: a few sentences, never more.
+const MOST_SAID: usize = 4000;
 
 /// The data bytes of one side-band packet: `side-band` takes 999 with its channel byte and length,
 /// `side-band-64k` 65519. The smaller is used for both; a report is a few lines.
@@ -80,23 +94,45 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::NoCredential => {
             "purlis: no sign-in for this repo; sign in under Settings › You › Accounts"
         }
+        Refusal::CredentialRenewing => {
+            "purlis: its sign-in to this forge is renewing, so nothing was sent; try again in a minute"
+        }
         Refusal::Pinned => "purlis: an administrator turned this forge off for chats",
+        // As `Refusal::advice` says it (#7878).
+        Refusal::UnknownChat | Refusal::WrongSentinel | Refusal::Locked => {
+            "purlis: this chat's forge route no longer takes its credential (purlis restarted, or the chat ended or was locked out); push with `purlis worktree push`, or start a new chat"
+        }
         _ => "purlis: a chat may not make this request",
     }
 }
 
 /// A sentence purlis already told the chat (a pin's, a held act's), as one short line.
 pub(crate) fn one_line(said: &str) -> String {
+    cut(&flat(said), MOST_REASON)
+}
+
+/// `said` on one line: control characters made spaces, and every run of whitespace one space.
+fn flat(said: &str) -> String {
     let flat: String = said
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut end = flat.len().min(MOST_REASON);
-    while !flat.is_char_boundary(end) {
+    flat.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `text` cut at `most` bytes, on a character's boundary.
+fn cut(text: &str, most: usize) -> String {
+    let mut end = text.len().min(most);
+    while !text.is_char_boundary(end) {
         end -= 1;
     }
-    flat[..end].to_owned()
+    text[..end].to_owned()
+}
+
+/// The reason whole, on one line, where [`one_line`] cuts it: what the progress channel says.
+fn said_whole(said: &str) -> Option<String> {
+    let flat = flat(said);
+    (flat.len() > MOST_REASON).then(|| cut(&flat, MOST_SAID))
 }
 
 /// The longest ref name repeated in a report: git itself refuses far shorter, and a pkt-line's
@@ -110,13 +146,14 @@ fn pkt(out: &mut Vec<u8>, data: &[u8]) {
 }
 
 /// Answers `call` with `reason` in git's words, and says whether it did. `false` leaves the
-/// answer to the caller (a push whose commands do not read is not answered here).
+/// answer to the caller: a push whose body was not read, so whose side-band is not known.
 pub(crate) fn answer<W: Write>(
     out: &mut W,
     call: &Call<'_>,
     body: &[u8],
     reason: &str,
 ) -> io::Result<bool> {
+    let whole = said_whole(reason);
     let reason = one_line(reason);
     let (kind, bytes) = match call {
         Call::Advertise(service) => {
@@ -127,9 +164,11 @@ pub(crate) fn answer<W: Write>(
             (format!("application/x-{service}-advertisement"), bytes)
         }
         Call::ReceivePack => {
-            let Some(bytes) = report_status(body, &reason) else {
+            if body.is_empty() {
                 return Ok(false);
-            };
+            }
+            let report = report_status(body, &reason).unwrap_or_else(|| unpack_refused(&reason));
+            let bytes = in_side_band(body, report, whole.as_deref());
             ("application/x-git-receive-pack-result".to_owned(), bytes)
         }
     };
@@ -160,17 +199,40 @@ fn report_status(body: &[u8], reason: &str) -> Option<Vec<u8>> {
         pkt(&mut report, format!("ng {name} {reason}\n").as_bytes());
     }
     report.extend(b"0000");
+    Some(report)
+}
+
+/// The report-status refusing the push `body` as a whole, in its unpack status: for a push whose
+/// refs cannot be repeated. git reports every ref it sent as not taken.
+fn unpack_refused(reason: &str) -> Vec<u8> {
+    let mut report = Vec::new();
+    pkt(&mut report, format!("unpack {reason}\n").as_bytes());
+    report.extend(b"0000");
+    report
+}
+
+/// `report` in the side-band the client of the push `body` asked for, or bare where it asked none.
+/// `whole`, where the report's reason was cut, goes first on the progress channel.
+fn in_side_band(body: &[u8], report: Vec<u8>, whole: Option<&str>) -> Vec<u8> {
     if !asks_for_side_band(body) {
-        return Some(report);
+        return report;
     }
     let mut wrapped = Vec::new();
+    if let Some(whole) = whole {
+        let line = format!("{whole}\n");
+        for chunk in line.as_bytes().chunks(BAND_CHUNK) {
+            let mut data = vec![2u8];
+            data.extend(chunk);
+            pkt(&mut wrapped, &data);
+        }
+    }
     for chunk in report.chunks(BAND_CHUNK) {
         let mut data = vec![1u8];
         data.extend(chunk);
         pkt(&mut wrapped, &data);
     }
     wrapped.extend(b"0000");
-    Some(wrapped)
+    wrapped
 }
 
 /// Whether the first command of the push asks for either side-band capability.
@@ -293,6 +355,66 @@ mod tests {
         assert!(text.contains("ng refs/heads/work purlis: no\n"));
     }
 
+    /// The data each side-band packet of `bytes` carries on `channel`, joined.
+    fn on_channel(bytes: &[u8], channel: u8) -> String {
+        let (mut at, mut said) = (0, Vec::new());
+        while at + 4 <= bytes.len() {
+            let len = usize::from_str_radix(std::str::from_utf8(&bytes[at..at + 4]).unwrap(), 16)
+                .unwrap();
+            if len == 0 {
+                break;
+            }
+            if bytes[at + 4] == channel {
+                said.extend(&bytes[at + 5..at + len]);
+            }
+            at += len;
+        }
+        String::from_utf8(said).unwrap()
+    }
+
+    #[test]
+    fn a_reason_the_ng_line_cuts_is_said_whole_on_the_progress_channel_first() {
+        let body = push("report-status side-band-64k", &["refs/heads/work"]);
+        let reason = format!(
+            "purlis holds pushes that change CI files. Nobody was asked: {} pushing a CI file \
+             needs a second sign-in that grants the workflow permission; make it in Settings",
+            "word ".repeat(40)
+        );
+        let (_, bytes) = body_of_answer(&Call::ReceivePack, &body, &reason);
+        let progress = on_channel(&bytes, 2);
+        assert_eq!(progress, format!("{}\n", flat(&reason)), "said whole, once");
+        assert!(progress.ends_with("make it in Settings\n"));
+        // Before the report, so git prints it above the `[remote rejected]` line.
+        assert_eq!(bytes[4], 2, "the first packet is the progress channel's");
+        let report = on_channel(&bytes, 1);
+        let ng = report
+            .lines()
+            .find(|l| l.contains("ng refs/heads/work"))
+            .unwrap();
+        assert!(
+            ng.len() < reason.len(),
+            "the ng line keeps the short one: {ng}"
+        );
+    }
+
+    #[test]
+    fn a_reason_short_enough_for_the_ng_line_is_not_said_twice() {
+        let body = push("report-status side-band-64k", &["refs/heads/work"]);
+        let (_, bytes) = body_of_answer(&Call::ReceivePack, &body, "purlis: no");
+        assert_eq!(on_channel(&bytes, 2), "");
+    }
+
+    #[test]
+    fn a_whole_reason_is_bounded_and_one_line() {
+        let body = push("report-status side-band", &["refs/heads/work"]);
+        let reason = format!("x\n0000\r{}", "é".repeat(100_000));
+        let (_, bytes) = body_of_answer(&Call::ReceivePack, &body, &reason);
+        let progress = on_channel(&bytes, 2);
+        assert!(progress.len() <= MOST_SAID + 1, "{}", progress.len());
+        assert_eq!(progress.matches('\n').count(), 1);
+        assert!(progress.ends_with('\n'));
+    }
+
     #[test]
     fn without_a_side_band_the_report_is_bare_pkt_lines() {
         let body = push("report-status", &["refs/heads/a", "refs/heads/b"]);
@@ -316,9 +438,38 @@ mod tests {
     }
 
     #[test]
-    fn a_push_whose_commands_do_not_read_is_left_to_the_caller() {
+    fn a_push_whose_commands_do_not_read_is_refused_in_its_unpack_status() {
+        let (head, bytes) = body_of_answer(&Call::ReceivePack, b"0000PACK", "purlis: no");
+        assert!(head.starts_with("HTTP/1.1 200"));
+        assert_eq!(lines_of(&bytes), ["unpack purlis: no\n"]);
+    }
+
+    #[test]
+    fn a_push_whose_ref_it_cannot_repeat_is_refused_in_its_unpack_status_in_its_side_band() {
+        let body = push("report-status side-band-64k", &["refs/heads/a\u{7}b"]);
+        let (_, bytes) = body_of_answer(&Call::ReceivePack, &body, "purlis: no");
+        assert_eq!(bytes[4], 1, "channel 1");
+        assert_eq!(
+            lines_of(&bytes[5..bytes.len() - 4]),
+            ["unpack purlis: no\n"]
+        );
+    }
+
+    #[test]
+    fn a_hostile_reason_stays_inside_its_one_unpack_line() {
+        for reason in ["x\n0000\n", "x\r\n0000ok refs/heads/b", "\u{0}0000"] {
+            let (_, bytes) = body_of_answer(&Call::ReceivePack, b"0000PACK", reason);
+            let lines = lines_of(&bytes);
+            assert_eq!(lines.len(), 1, "{reason:?}: {lines:?}");
+            assert!(lines[0].starts_with("unpack "), "{reason:?}");
+            assert_eq!(lines[0].matches('\n').count(), 1, "{reason:?}");
+        }
+    }
+
+    #[test]
+    fn a_push_whose_body_was_not_read_is_left_to_the_caller() {
         let mut out = Vec::new();
-        assert!(!answer(&mut out, &Call::ReceivePack, b"0000", "purlis: no").unwrap());
+        assert!(!answer(&mut out, &Call::ReceivePack, b"", "purlis: no").unwrap());
         assert!(out.is_empty());
     }
 
@@ -330,6 +481,25 @@ mod tests {
             String::from_utf8(bytes).unwrap(),
             "001f# service=git-receive-pack\n00000013ERR purlis: no\n"
         );
+    }
+
+    /// A chat that purlis restarted and put back keeps its program and the credential of a route
+    /// that went with the old app (ADR 0128 D3a): git is told what still pushes for it (#7878).
+    #[test]
+    fn a_chat_whose_route_is_gone_is_told_what_pushes_for_it() {
+        for refusal in [
+            Refusal::UnknownChat,
+            Refusal::WrongSentinel,
+            Refusal::Locked,
+        ] {
+            let said = reason_for(refusal);
+            assert!(
+                said.contains("purlis worktree push") && said.contains("start a new chat"),
+                "{refusal:?}: {said}"
+            );
+            assert!(said.len() <= MOST_REASON, "{refusal:?}: {said}");
+            assert_eq!(refusal.advice(), Some(said.trim_start_matches("purlis: ")));
+        }
     }
 
     #[test]

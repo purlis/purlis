@@ -126,21 +126,16 @@ fn serve(mut client: TcpStream, route: &ForgeRoute, pin: &dyn Pin, idle: Duratio
     };
     let mut line = head.lines().next().unwrap_or_default().split_whitespace();
     let (Some(method), Some(target)) = (line.next(), line.next()) else {
-        return answer(&mut client, "400 Bad Request", "not a request purlis reads");
+        return answer(&mut client, "400 Bad Request", super::NOT_A_REQUEST);
     };
     if !method.eq_ignore_ascii_case("CONNECT") {
-        return answer(
-            &mut client,
-            "405 Method Not Allowed",
-            "this port carries CONNECT to a forge and nothing else",
-        );
+        return answer(&mut client, "405 Method Not Allowed", super::ONLY_CONNECT);
     }
-    let Some((host, port)) = target
-        .rsplit_once(':')
-        .and_then(|(host, port)| Some((host.to_ascii_lowercase(), port.parse::<u16>().ok()?)))
-        .filter(|(host, _)| !host.is_empty() && !host.starts_with('['))
+    // Read as every forge door reads it, in the same words.
+    let Some((host, port)) =
+        super::connect_authority(target).map(|(host, port)| (host.to_ascii_lowercase(), port))
     else {
-        return answer(&mut client, "400 Bad Request", "not a host and port");
+        return answer(&mut client, "400 Bad Request", super::NOT_A_HOST_AND_PORT);
     };
     // The administrator's pin, read for this connection, before the door is dialled.
     if let Some(said) = pinned_forge(pin, &host, port) {
@@ -150,7 +145,7 @@ fn serve(mut client: TcpStream, route: &ForgeRoute, pin: &dyn Pin, idle: Duratio
         return answer(
             &mut client,
             "403 Forbidden",
-            "purlis carries this connection to a forge of the chat's repos only",
+            super::NOT_A_FORGE_OF_ITS_REPOS,
         );
     }
     let (door, answered) = match open_door(route, &host, port, &[], idle) {

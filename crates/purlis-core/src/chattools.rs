@@ -168,6 +168,25 @@ pub fn worktree_remove_args(args: &Map<String, Value>) -> Result<(String, String
     Ok((name("repo")?, name("piece")?, delete_branch))
 }
 
+/// The branch folder [`WORKTREE_UPDATE`] is asked to update by name (#8356), `repo` and
+/// `piece` both, or `None` where neither is given: the tool then updates the folder the chat
+/// started in. The tool's server runs where the chat started, so a chat that cut a folder from
+/// its workspace and moved into it names it here.
+pub fn worktree_update_folder(
+    args: &Map<String, Value>,
+) -> Result<Option<(String, String)>, String> {
+    let name = |key: &str| match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(name)) if !name.trim().is_empty() => Ok(Some(name.trim().to_owned())),
+        _ => Err(format!("{key} is the name of the branch folder's {key}")),
+    };
+    match (name("repo")?, name("piece")?) {
+        (Some(repo), Some(piece)) => Ok(Some((repo, piece))),
+        (None, None) => Ok(None),
+        _ => Err("name the branch folder with both repo and piece, or neither".to_owned()),
+    }
+}
+
 /// What [`WORKTREE_UPDATE`] is asked to do: `start` (the default), `merge`, `continue` or
 /// `abort`; for a branch folder's start or merge, the `base` branch; and for a merge, whether a
 /// conflicted screenshot baseline takes the base's copy.
@@ -193,6 +212,14 @@ pub fn worktree_update_args(
     if take_base_baselines && step != "merge" {
         return Err("take_base_baselines is taken only when a merge starts".to_owned());
     }
+    let message = match args.get("message") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(message)) if !message.trim().is_empty() => Some(message.clone()),
+        Some(_) => return Err("message is the merge commit's message, not blank".to_owned()),
+    };
+    if message.is_some() && step != "continue" {
+        return Err("message is taken only at continue, for a stopped merge".to_owned());
+    }
     match (step, base) {
         ("start", base) => Ok(UpdateStep::Start { base }),
         ("merge", base) => Ok(UpdateStep::Merge {
@@ -202,7 +229,13 @@ pub fn worktree_update_args(
         ("continue" | "abort" | "fetch_only", Some(_)) => {
             Err("base is taken only when an update starts".to_owned())
         }
-        ("continue", None) => Ok(UpdateStep::Continue),
+        ("continue", None) => {
+            Ok(
+                message.map_or(UpdateStep::Continue, |message| UpdateStep::ContinueWith {
+                    message,
+                }),
+            )
+        }
         ("abort", None) => Ok(UpdateStep::Abort),
         ("fetch_only", None) => Ok(UpdateStep::FetchOnly),
         _ => Err("step is start, merge, continue or abort".to_owned()),
@@ -819,9 +852,11 @@ pub static TOOLS: [Tool; 33] = [
                       its base (a branch folder), or runs the window's Update (the root). \
                       Refused with uncommitted changes, or where it would overwrite a file that \
                       is not committed. A conflict stops it and names the files: resolve them, \
-                      then call it with step continue, or abort. Step merge merges the base into \
+                      then call it with step continue, which commits every tracked change in the \
+                      folder, or abort. Step merge merges the base into \
                       a branch folder instead of rebasing onto it, so no commit is rewritten and \
-                      a plain push follows.",
+                      a plain push follows. A chat that started outside the branch folder it \
+                      works in names it with repo and piece.",
         schema: || {
             json!({
                 "type": "object",
@@ -843,6 +878,23 @@ pub static TOOLS: [Tool; 33] = [
                         "type": "boolean",
                         "description": "At merge only: a conflicted .png under a __screenshots__ \
                                         folder takes the base's copy. Nothing else does.",
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "At continue, for a stopped merge only: the merge \
+                                        commit's message. A rebase keeps each commit's own.",
+                    },
+                    "repo": {
+                        "type": "string",
+                        "description": "With piece: the repo of the branch folder of this \
+                                        chat's workspace to update, where the chat started \
+                                        outside it (this tool runs where the chat started, not \
+                                        where it has moved to since).",
+                    },
+                    "piece": {
+                        "type": "string",
+                        "description": "With repo: that branch folder's name, as `purlis \
+                                        worktree list` shows it.",
                     },
                 },
                 "additionalProperties": false,

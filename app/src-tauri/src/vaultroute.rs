@@ -412,6 +412,104 @@ pub fn refused(
     }
 }
 
+/// **A refusal the app makes itself, of a vault `asker`'s persona may not use** (#8583): a
+/// browser login's, or a Secret ask's. The vault's Notice is raised as [`refused`] raises it, once
+/// per chat and vault, and `why` says where it is, so the chat is never told to have the person
+/// press an Allow that no Notice offers. The app reads the vault for the chat here, sandboxed or
+/// not, so the Notice is raised either way. Where the person kept the vault blocked for this chat,
+/// nothing is raised, and `why` says that instead.
+pub fn refused_said(
+    plane: &PlaneId,
+    refusals: &Refusals,
+    asker: &brokered::Asker,
+    vault: &str,
+    tell: &(dyn Fn(VaultRefused) + Send + Sync),
+    why: &str,
+) -> String {
+    refused(plane, refusals, asker, false, vault, tell);
+    if refusals.holds(asker.chat, vault) {
+        // Under policy that forbids Allow, the Notice offers none: never said to wait on one.
+        let shown = if sandbox::policy::Locks::of(plane.root()).forbids_vault_grants() {
+            shown_without_allow_said(vault)
+        } else {
+            waiting_said(vault)
+        };
+        format!("{why} {shown}")
+    } else if refusals.kept_blocked(asker.chat, vault) {
+        format!(
+            "{why} The person kept vault {vault} blocked for this chat, so no notice is raised \
+             again: go on without it."
+        )
+    } else {
+        why.to_owned()
+    }
+}
+
+/// **What chat `asker` is told of its browser login `name`'s refusal `why`** (#8583): where only
+/// the login's vault is refused, that vault's Notice is raised for the chat, as a brokered run's
+/// refusal raises it, and `why` says where it waits ([`refused_said`]). The refusal itself
+/// stands: the login goes ahead only on the chat's next call, once the person has pressed Allow.
+/// `unconfined` is how the login was read: as for a chat with no sandbox, or one on a pool's
+/// runner.
+pub fn login_refused_said(
+    plane: &PlaneId,
+    refusals: &Refusals,
+    asker: &brokered::Asker,
+    name: &str,
+    unconfined: bool,
+    tell: &(dyn Fn(VaultRefused) + Send + Sync),
+    why: &str,
+) -> String {
+    match brokered::login_vault_refused(asker, name, unconfined) {
+        Some(vault) => refused_said(plane, refusals, asker, &vault, tell, why),
+        None => why.to_owned(),
+    }
+}
+
+/// **A Secret ask into a vault the chat's persona may not use raises that vault's Allow Notice**
+/// (#8583), as [`refused_said`] does, in place of a fill: `said` is the core's answer to the
+/// chat's `secret_ask` line. Where the person kept the vault blocked for this chat, nothing is
+/// raised, and the chat hears its ask declined by them.
+pub fn allow_asked(
+    plane: &PlaneId,
+    refusals: &Refusals,
+    asker: &brokered::Asker,
+    tell: &(dyn Fn(VaultRefused) + Send + Sync),
+    said: purlis_core::secrets::ask::Said,
+) -> purlis_core::secrets::ask::Said {
+    use purlis_core::secrets::ask::{DECLINED_BY_THE_PERSON, Said};
+    let Said::AllowAsked { vault, key } = said else {
+        return said;
+    };
+    refused(plane, refusals, asker, false, &vault, tell);
+    if refusals.kept_blocked(asker.chat, &vault) {
+        return Said::Declined {
+            vault,
+            key,
+            reason: DECLINED_BY_THE_PERSON.to_owned(),
+        };
+    }
+    Said::AllowAsked { vault, key }
+}
+
+/// Where the Notice [`refused_said`] raised waits, as the chat is told it.
+pub fn waiting_said(vault: &str) -> String {
+    format!(
+        "purlis has raised that notice for vault {vault}: it is waiting in the window, on this \
+         chat's tab and in the Inbox, and nothing more is needed from this chat to raise it."
+    )
+}
+
+/// Where the Notice [`refused_said`] raised is shown, where policy forbids Allow and so it offers
+/// none, as the chat is told it.
+pub fn shown_without_allow_said(vault: &str) -> String {
+    format!(
+        "purlis has shown this refusal of vault {vault} in the window, on this chat's tab and in \
+         the Inbox, with no Allow: policy forbids one, so the person cannot allow the vault for \
+         this chat there."
+    )
+}
+
 /// What a press on the Notice answered: the sentence it then says.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct VaultAnswered {
@@ -445,7 +543,7 @@ pub struct Chat<'a> {
 /// chat runs under ([`Ctx::under_chain`]), so it answers what the chat's brokered read will
 /// (#7153). `None` for a chat no dispatch started.
 pub(crate) fn chain_policy(held: &crate::planes::Held, chat: u32) -> Option<String> {
-    held.chats().handed_from(chat).and_then(|from| from.policy)
+    held.chats().chain_floor(chat)
 }
 
 /// **Lets `chat`'s persona use `vault` in the project at `root` on this machine** (#1430).
@@ -575,10 +673,26 @@ pub enum Allowed {
 /// value in the chat stays refused, and the line says so.
 ///
 /// `tooled` is whether the persona declares a tool with the vault
-/// ([`brokered::declares_a_tool_with`]): only then does the line name `secret exec`.
-pub fn told_allowed(grant: &sandbox::local::VaultGrant, tooled: bool) -> String {
+/// ([`brokered::declares_a_tool_with`]): only then does the line name `secret exec`. `waiting`
+/// names those of them this machine has not allowed ([`brokered::tools_waiting_with`]): they
+/// wait on their own Allow, the persona's hosts and tools, so the line never says they run
+/// (#8669).
+pub fn told_allowed(
+    grant: &sandbox::local::VaultGrant,
+    tooled: bool,
+    waiting: &[String],
+) -> String {
     let (persona, vault) = (&grant.persona, &grant.vault);
-    let opens = if !tooled {
+    let opens = if tooled && !waiting.is_empty() && brokered::runs_a_chats_command_here() {
+        format!(
+            "`purlis secret list {vault}` now lists its key names here. The tools {persona} \
+             declares with it ({}) do not run yet: they wait on a separate Allow, {persona}'s \
+             hosts and tools ({}), and then a new start of this chat. Reading a value directly \
+             (`secret get`, `secret cp`) stays refused in a sandboxed chat.",
+            waiting.join(", "),
+            sandbox::tools::ALLOW_IS_ASKED
+        )
+    } else if !tooled {
         format!(
             "`purlis secret list {vault}` now lists its key names here. Reading a value \
              directly (`secret get`, `secret cp`) stays refused in a sandboxed chat."
@@ -620,15 +734,30 @@ pub fn allowed_outcome(grant: &sandbox::local::VaultGrant) -> purlis_core::askou
 /// **"The chat", never "this chat"** (#1538): the Notice is drawn on a tab whose chat is not
 /// on screen too (a task's, `NoticeOf`), where "this chat" would read as the one in front.
 /// The Notice's own sentence says which chat it is; the answer under it names none.
-pub fn allowed_said(grant: &sandbox::local::VaultGrant, told: Told) -> String {
+///
+/// `waiting` names the tools the persona declares with the vault that still wait on their own
+/// Allow ([`brokered::tools_waiting_with`]): the Notice says so, and where that Allow is, since
+/// this press does not cover them (#8669).
+pub fn allowed_said(grant: &sandbox::local::VaultGrant, told: Told, waiting: &[String]) -> String {
     let then = match told {
         Told::Sent => "The chat is told what now runs.",
         Told::Queued => "The chat is told what now runs when its turn ends.",
         Told::NotSent => "The chat is told when it next starts a turn.",
     };
+    let tools = if waiting.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " {}'s tools {} still wait on their own Allow: {}'s hosts and tools, its row in \
+             Asks under the ✋. Allow that too, then start the chat again.",
+            grant.persona,
+            waiting.join(", "),
+            grant.persona
+        )
+    };
     format!(
         "Allowed. Chats opened as {} can use vault {} in this project on this machine. {then} \
-         It does not restart.",
+         It does not restart.{tools}",
         grant.persona, grant.vault
     )
 }
@@ -673,7 +802,7 @@ pub async fn allow_refused_vault(
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     // Off the window's thread (#1949): the grant is audited and kept on disk.
-    crate::off_the_window("keeping your Allow", move || {
+    crate::answer("allow_refused_vault", "keeping your Allow", move || {
         let root = held.root().to_path_buf();
         let open = held
             .chats()
@@ -702,9 +831,11 @@ pub async fn allow_refused_vault(
                 });
             }
         };
+        let waiting = brokered::tools_waiting_with(&root, &grant.persona, &grant.vault);
         let line = told_allowed(
             &grant,
             brokered::declares_a_tool_with(&root, &grant.persona, &grant.vault),
+            &waiting,
         );
         let told = tell_every(
             held.vault_refusals(),
@@ -722,7 +853,7 @@ pub async fn allow_refused_vault(
             held.chats().tell_outcome(session, allowed_outcome(&grant));
         }
         Ok(VaultAnswered {
-            said: allowed_said(&grant, told),
+            said: allowed_said(&grant, told, &waiting),
             allowed_list: false,
         })
     })
@@ -750,15 +881,19 @@ pub async fn keep_vault_blocked(
     let network = planes.network().cloned();
     // Off the window's thread (#5424): a Run grant's ask open on the vault is answered Don't
     // allow, and that answer is audited on disk.
-    crate::off_the_window("keeping the vault blocked", move || {
-        Ok(kept_vault_blocked_said(
-            &held,
-            network.as_ref(),
-            session,
-            &vault,
-            reason.as_deref(),
-        ))
-    })
+    crate::answer(
+        "keep_vault_blocked",
+        "keeping the vault blocked",
+        move || {
+            Ok(kept_vault_blocked_said(
+                &held,
+                network.as_ref(),
+                session,
+                &vault,
+                reason.as_deref(),
+            ))
+        },
+    )
     .await
 }
 

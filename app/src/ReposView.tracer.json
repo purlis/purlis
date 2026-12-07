@@ -1,0 +1,851 @@
+{
+  "model": {
+    "workspaces": [
+      {
+        "workspace": "alpha",
+        "read": {
+          "kind": "reading",
+          "done": 4,
+          "of": 7
+        },
+        "totals": {
+          "bytes": null,
+          "folders": 4,
+          "can_go": null,
+          "can_go_finished": null,
+          "can_go_build_outputs": null,
+          "dormant": null,
+          "dormant_can_go": null,
+          "dormant_can_go_count": 0,
+          "set_aside_bytes": 0.0,
+          "unmeasured": 4,
+          "upper_bound": false
+        },
+        "counts": {
+          "needs_you": 0,
+          "working": 0,
+          "finished": 3,
+          "finished_can_go": 2,
+          "finished_held": 1,
+          "dormant": 0,
+          "unfinished": 1,
+          "gone": 0,
+          "set_aside": 0
+        },
+        "repos": [
+          {
+            "repo": "api",
+            "clone": {
+              "kind": "cloned"
+            },
+            "subtotal": {
+              "bytes": null,
+              "folders": 3,
+              "can_go": null,
+              "can_go_finished": null,
+              "can_go_build_outputs": null,
+              "dormant": null,
+              "dormant_can_go": null,
+              "dormant_can_go_count": 0,
+              "set_aside_bytes": 0.0,
+              "unmeasured": 3,
+              "upper_bound": false
+            },
+            "head": null,
+            "folders": [
+              {
+                "id": "branch 3:api/held",
+                "kind": "branch",
+                "repo": "api",
+                "piece": "held",
+                "branch": "held",
+                "path": "/plane/workspaces/alpha/.worktrees/api/held",
+                "title": null,
+                "state": {
+                  "kind": "finished",
+                  "of": {
+                    "kind": "held",
+                    "of": {
+                      "by": "chat 1"
+                    }
+                  }
+                },
+                "reasons": [
+                  {
+                    "kind": "held",
+                    "in_window": "Chat 1 holds it.",
+                    "next_step": "Close that chat, or mark the branch done.",
+                    "act": null
+                  }
+                ],
+                "size": {
+                  "kind": "not_measured"
+                },
+                "untouched_since": null,
+                "owner": null,
+                "last_commit": null,
+                "request": null,
+                "ahead": null,
+                "behind": null,
+                "changed": null,
+                "settling": null,
+                "busy": null,
+                "words": {
+                  "name": "Held",
+                  "short": "Held by “chat 1”",
+                  "second": "Chat 1 holds it. Close that chat, or mark the branch done.",
+                  "clamp": 2,
+                  "trail": null,
+                  "act": null,
+                  "tip": [
+                    "held"
+                  ]
+                },
+                "working": null,
+                "stale": false
+              },
+              {
+                "id": "branch 3:api/on-base",
+                "kind": "branch",
+                "repo": "api",
+                "piece": "on-base",
+                "branch": "on-base",
+                "path": "/plane/workspaces/alpha/.worktrees/api/on-base",
+                "title": null,
+                "state": {
+                  "kind": "finished",
+                  "of": {
+                    "kind": "proposed",
+                    "of": {
+                      "kind": "not_chosen_yet"
+                    }
+                  }
+                },
+                "reasons": [
+                  {
+                    "kind": "proposed",
+                    "in_window": "Finished. purlis is waiting for your answer above.",
+                    "next_step": null,
+                    "act": null
+                  }
+                ],
+                "size": {
+                  "kind": "not_measured"
+                },
+                "untouched_since": null,
+                "owner": null,
+                "last_commit": null,
+                "request": null,
+                "ahead": null,
+                "behind": null,
+                "changed": null,
+                "settling": null,
+                "busy": null,
+                "words": {
+                  "name": "On base",
+                  "short": null,
+                  "second": null,
+                  "clamp": 1,
+                  "trail": null,
+                  "act": null,
+                  "tip": [
+                    "on-base"
+                  ]
+                },
+                "working": null,
+                "stale": false
+              },
+              {
+                "id": "branch 3:api/squashed",
+                "kind": "branch",
+                "repo": "api",
+                "piece": "squashed",
+                "branch": "squashed",
+                "path": "/plane/workspaces/alpha/.worktrees/api/squashed",
+                "title": null,
+                "state": {
+                  "kind": "finished",
+                  "of": {
+                    "kind": "proposed",
+                    "of": {
+                      "kind": "not_chosen_yet"
+                    }
+                  }
+                },
+                "reasons": [
+                  {
+                    "kind": "proposed",
+                    "in_window": "Finished. purlis is waiting for your answer above.",
+                    "next_step": null,
+                    "act": null
+                  }
+                ],
+                "size": {
+                  "kind": "not_measured"
+                },
+                "untouched_since": null,
+                "owner": null,
+                "last_commit": null,
+                "request": null,
+                "ahead": null,
+                "behind": null,
+                "changed": null,
+                "settling": null,
+                "busy": null,
+                "words": {
+                  "name": "Squashed",
+                  "short": null,
+                  "second": null,
+                  "clamp": 1,
+                  "trail": null,
+                  "act": null,
+                  "tip": [
+                    "squashed"
+                  ]
+                },
+                "working": null,
+                "stale": false
+              }
+            ]
+          },
+          {
+            "repo": "web",
+            "clone": {
+              "kind": "cloned"
+            },
+            "subtotal": {
+              "bytes": null,
+              "folders": 1,
+              "can_go": null,
+              "can_go_finished": null,
+              "can_go_build_outputs": null,
+              "dormant": null,
+              "dormant_can_go": null,
+              "dormant_can_go_count": 0,
+              "set_aside_bytes": 0.0,
+              "unmeasured": 1,
+              "upper_bound": false
+            },
+            "head": null,
+            "folders": [
+              {
+                "id": "branch 3:web/dirty",
+                "kind": "branch",
+                "repo": "web",
+                "piece": "dirty",
+                "branch": "dirty",
+                "path": "/plane/workspaces/alpha/.worktrees/web/dirty",
+                "title": null,
+                "state": {
+                  "kind": "unfinished"
+                },
+                "reasons": [
+                  {
+                    "kind": "uncommitted",
+                    "in_window": "Has uncommitted changes (`notes.txt`).",
+                    "next_step": "Commit or discard them.",
+                    "act": null
+                  }
+                ],
+                "size": {
+                  "kind": "not_measured"
+                },
+                "untouched_since": null,
+                "owner": null,
+                "last_commit": null,
+                "request": null,
+                "ahead": null,
+                "behind": null,
+                "changed": null,
+                "settling": null,
+                "busy": null,
+                "words": {
+                  "name": "Dirty",
+                  "short": null,
+                  "second": "Has uncommitted changes (`notes.txt`).",
+                  "clamp": 1,
+                  "trail": null,
+                  "act": null,
+                  "tip": [
+                    "dirty"
+                  ]
+                },
+                "working": {
+                  "kind": "idle",
+                  "dormant_in_days": 7
+                },
+                "stale": false
+              },
+              {
+                "id": "branch 3:web/slow-1",
+                "kind": "branch",
+                "repo": "web",
+                "piece": "slow-1",
+                "branch": "slow-1",
+                "path": "/plane/workspaces/alpha/.worktrees/web/slow-1",
+                "title": null,
+                "state": {
+                  "kind": "not_read"
+                },
+                "reasons": [],
+                "size": {
+                  "kind": "not_measured"
+                },
+                "untouched_since": null,
+                "owner": null,
+                "last_commit": null,
+                "request": null,
+                "ahead": null,
+                "behind": null,
+                "changed": null,
+                "settling": null,
+                "busy": null,
+                "words": {
+                  "name": "Slow 1",
+                  "short": null,
+                  "second": null,
+                  "clamp": 1,
+                  "trail": null,
+                  "act": null,
+                  "tip": [
+                    "slow-1"
+                  ]
+                },
+                "working": null,
+                "stale": false
+              },
+              {
+                "id": "branch 3:web/slow-2",
+                "kind": "branch",
+                "repo": "web",
+                "piece": "slow-2",
+                "branch": "slow-2",
+                "path": "/plane/workspaces/alpha/.worktrees/web/slow-2",
+                "title": null,
+                "state": {
+                  "kind": "not_read"
+                },
+                "reasons": [],
+                "size": {
+                  "kind": "not_measured"
+                },
+                "untouched_since": null,
+                "owner": null,
+                "last_commit": null,
+                "request": null,
+                "ahead": null,
+                "behind": null,
+                "changed": null,
+                "settling": null,
+                "busy": null,
+                "words": {
+                  "name": "Slow 2",
+                  "short": null,
+                  "second": null,
+                  "clamp": 1,
+                  "trail": null,
+                  "act": null,
+                  "tip": [
+                    "slow-2"
+                  ]
+                },
+                "working": null,
+                "stale": false
+              },
+              {
+                "id": "branch 3:web/slow-3",
+                "kind": "branch",
+                "repo": "web",
+                "piece": "slow-3",
+                "branch": "slow-3",
+                "path": "/plane/workspaces/alpha/.worktrees/web/slow-3",
+                "title": null,
+                "state": {
+                  "kind": "not_read"
+                },
+                "reasons": [],
+                "size": {
+                  "kind": "not_measured"
+                },
+                "untouched_since": null,
+                "owner": null,
+                "last_commit": null,
+                "request": null,
+                "ahead": null,
+                "behind": null,
+                "changed": null,
+                "settling": null,
+                "busy": null,
+                "words": {
+                  "name": "Slow 3",
+                  "short": null,
+                  "second": null,
+                  "clamp": 1,
+                  "trail": null,
+                  "act": null,
+                  "tip": [
+                    "slow-3"
+                  ]
+                },
+                "working": null,
+                "stale": false
+              }
+            ]
+          }
+        ],
+        "removed": [],
+        "earlier": 0,
+        "notices": []
+      }
+    ],
+    "disks": [],
+    "proposal": null,
+    "merge_watch": {
+      "kind": "not_yet"
+    },
+    "generation": 1,
+    "view_is_mounted": false,
+    "set_aside_notices": [],
+    "badge": 0
+  },
+  "events": [
+    {
+      "plane": "/plane",
+      "generation": 1,
+      "rows_upserted": [
+        {
+          "workspace": "alpha",
+          "row": {
+            "id": "branch 3:api/held",
+            "kind": "branch",
+            "repo": "api",
+            "piece": "held",
+            "branch": "held",
+            "path": "/plane/workspaces/alpha/.worktrees/api/held",
+            "title": null,
+            "state": {
+              "kind": "finished",
+              "of": {
+                "kind": "held",
+                "of": {
+                  "by": "chat 1"
+                }
+              }
+            },
+            "reasons": [
+              {
+                "kind": "held",
+                "in_window": "Chat 1 holds it.",
+                "next_step": "Close that chat, or mark the branch done.",
+                "act": null
+              }
+            ],
+            "size": {
+              "kind": "not_measured"
+            },
+            "untouched_since": null,
+            "owner": null,
+            "last_commit": null,
+            "request": null,
+            "ahead": null,
+            "behind": null,
+            "changed": null,
+            "settling": null,
+            "busy": null,
+            "words": {
+              "name": "Held",
+              "short": "Held by “chat 1”",
+              "second": "Chat 1 holds it. Close that chat, or mark the branch done.",
+              "clamp": 2,
+              "trail": null,
+              "act": null,
+              "tip": [
+                "held"
+              ]
+            },
+            "working": null,
+            "stale": false
+          }
+        },
+        {
+          "workspace": "alpha",
+          "row": {
+            "id": "branch 3:api/on-base",
+            "kind": "branch",
+            "repo": "api",
+            "piece": "on-base",
+            "branch": "on-base",
+            "path": "/plane/workspaces/alpha/.worktrees/api/on-base",
+            "title": null,
+            "state": {
+              "kind": "finished",
+              "of": {
+                "kind": "proposed",
+                "of": {
+                  "kind": "not_chosen_yet"
+                }
+              }
+            },
+            "reasons": [
+              {
+                "kind": "proposed",
+                "in_window": "Finished. purlis is waiting for your answer above.",
+                "next_step": null,
+                "act": null
+              }
+            ],
+            "size": {
+              "kind": "not_measured"
+            },
+            "untouched_since": null,
+            "owner": null,
+            "last_commit": null,
+            "request": null,
+            "ahead": null,
+            "behind": null,
+            "changed": null,
+            "settling": null,
+            "busy": null,
+            "words": {
+              "name": "On base",
+              "short": null,
+              "second": null,
+              "clamp": 1,
+              "trail": null,
+              "act": null,
+              "tip": [
+                "on-base"
+              ]
+            },
+            "working": null,
+            "stale": false
+          }
+        },
+        {
+          "workspace": "alpha",
+          "row": {
+            "id": "branch 3:api/squashed",
+            "kind": "branch",
+            "repo": "api",
+            "piece": "squashed",
+            "branch": "squashed",
+            "path": "/plane/workspaces/alpha/.worktrees/api/squashed",
+            "title": null,
+            "state": {
+              "kind": "finished",
+              "of": {
+                "kind": "proposed",
+                "of": {
+                  "kind": "not_chosen_yet"
+                }
+              }
+            },
+            "reasons": [
+              {
+                "kind": "proposed",
+                "in_window": "Finished. purlis is waiting for your answer above.",
+                "next_step": null,
+                "act": null
+              }
+            ],
+            "size": {
+              "kind": "not_measured"
+            },
+            "untouched_since": null,
+            "owner": null,
+            "last_commit": null,
+            "request": null,
+            "ahead": null,
+            "behind": null,
+            "changed": null,
+            "settling": null,
+            "busy": null,
+            "words": {
+              "name": "Squashed",
+              "short": null,
+              "second": null,
+              "clamp": 1,
+              "trail": null,
+              "act": null,
+              "tip": [
+                "squashed"
+              ]
+            },
+            "working": null,
+            "stale": false
+          }
+        },
+        {
+          "workspace": "alpha",
+          "row": {
+            "id": "branch 3:web/dirty",
+            "kind": "branch",
+            "repo": "web",
+            "piece": "dirty",
+            "branch": "dirty",
+            "path": "/plane/workspaces/alpha/.worktrees/web/dirty",
+            "title": null,
+            "state": {
+              "kind": "unfinished"
+            },
+            "reasons": [
+              {
+                "kind": "uncommitted",
+                "in_window": "Has uncommitted changes (`notes.txt`).",
+                "next_step": "Commit or discard them.",
+                "act": null
+              }
+            ],
+            "size": {
+              "kind": "not_measured"
+            },
+            "untouched_since": null,
+            "owner": null,
+            "last_commit": null,
+            "request": null,
+            "ahead": null,
+            "behind": null,
+            "changed": null,
+            "settling": null,
+            "busy": null,
+            "words": {
+              "name": "Dirty",
+              "short": null,
+              "second": "Has uncommitted changes (`notes.txt`).",
+              "clamp": 1,
+              "trail": null,
+              "act": null,
+              "tip": [
+                "dirty"
+              ]
+            },
+            "working": {
+              "kind": "idle",
+              "dormant_in_days": 7
+            },
+            "stale": false
+          }
+        },
+        {
+          "workspace": "alpha",
+          "row": {
+            "id": "branch 3:web/slow-1",
+            "kind": "branch",
+            "repo": "web",
+            "piece": "slow-1",
+            "branch": "slow-1",
+            "path": "/plane/workspaces/alpha/.worktrees/web/slow-1",
+            "title": null,
+            "state": {
+              "kind": "not_read"
+            },
+            "reasons": [],
+            "size": {
+              "kind": "not_measured"
+            },
+            "untouched_since": null,
+            "owner": null,
+            "last_commit": null,
+            "request": null,
+            "ahead": null,
+            "behind": null,
+            "changed": null,
+            "settling": null,
+            "busy": null,
+            "words": {
+              "name": "Slow 1",
+              "short": null,
+              "second": null,
+              "clamp": 1,
+              "trail": null,
+              "act": null,
+              "tip": [
+                "slow-1"
+              ]
+            },
+            "working": null,
+            "stale": false
+          }
+        },
+        {
+          "workspace": "alpha",
+          "row": {
+            "id": "branch 3:web/slow-2",
+            "kind": "branch",
+            "repo": "web",
+            "piece": "slow-2",
+            "branch": "slow-2",
+            "path": "/plane/workspaces/alpha/.worktrees/web/slow-2",
+            "title": null,
+            "state": {
+              "kind": "not_read"
+            },
+            "reasons": [],
+            "size": {
+              "kind": "not_measured"
+            },
+            "untouched_since": null,
+            "owner": null,
+            "last_commit": null,
+            "request": null,
+            "ahead": null,
+            "behind": null,
+            "changed": null,
+            "settling": null,
+            "busy": null,
+            "words": {
+              "name": "Slow 2",
+              "short": null,
+              "second": null,
+              "clamp": 1,
+              "trail": null,
+              "act": null,
+              "tip": [
+                "slow-2"
+              ]
+            },
+            "working": null,
+            "stale": false
+          }
+        },
+        {
+          "workspace": "alpha",
+          "row": {
+            "id": "branch 3:web/slow-3",
+            "kind": "branch",
+            "repo": "web",
+            "piece": "slow-3",
+            "branch": "slow-3",
+            "path": "/plane/workspaces/alpha/.worktrees/web/slow-3",
+            "title": null,
+            "state": {
+              "kind": "not_read"
+            },
+            "reasons": [],
+            "size": {
+              "kind": "not_measured"
+            },
+            "untouched_since": null,
+            "owner": null,
+            "last_commit": null,
+            "request": null,
+            "ahead": null,
+            "behind": null,
+            "changed": null,
+            "settling": null,
+            "busy": null,
+            "words": {
+              "name": "Slow 3",
+              "short": null,
+              "second": null,
+              "clamp": 1,
+              "trail": null,
+              "act": null,
+              "tip": [
+                "slow-3"
+              ]
+            },
+            "working": null,
+            "stale": false
+          }
+        }
+      ],
+      "rows_gone": [],
+      "removed_upserted": [],
+      "removed_gone": [],
+      "head": {
+        "workspaces": [
+          {
+            "workspace": "alpha",
+            "read": {
+              "kind": "reading",
+              "done": 4,
+              "of": 7
+            },
+            "totals": {
+              "bytes": null,
+              "folders": 4,
+              "can_go": null,
+              "can_go_finished": null,
+              "can_go_build_outputs": null,
+              "dormant": null,
+              "dormant_can_go": null,
+              "dormant_can_go_count": 0,
+              "set_aside_bytes": 0.0,
+              "unmeasured": 4,
+              "upper_bound": false
+            },
+            "counts": {
+              "needs_you": 0,
+              "working": 0,
+              "finished": 3,
+              "finished_can_go": 2,
+              "finished_held": 1,
+              "dormant": 0,
+              "unfinished": 1,
+              "gone": 0,
+              "set_aside": 0
+            },
+            "repos": [
+              {
+                "repo": "api",
+                "clone": {
+                  "kind": "cloned"
+                },
+                "subtotal": {
+                  "bytes": null,
+                  "folders": 3,
+                  "can_go": null,
+                  "can_go_finished": null,
+                  "can_go_build_outputs": null,
+                  "dormant": null,
+                  "dormant_can_go": null,
+                  "dormant_can_go_count": 0,
+                  "set_aside_bytes": 0.0,
+                  "unmeasured": 3,
+                  "upper_bound": false
+                },
+                "head": null,
+                "folders": []
+              },
+              {
+                "repo": "web",
+                "clone": {
+                  "kind": "cloned"
+                },
+                "subtotal": {
+                  "bytes": null,
+                  "folders": 1,
+                  "can_go": null,
+                  "can_go_finished": null,
+                  "can_go_build_outputs": null,
+                  "dormant": null,
+                  "dormant_can_go": null,
+                  "dormant_can_go_count": 0,
+                  "set_aside_bytes": 0.0,
+                  "unmeasured": 1,
+                  "upper_bound": false
+                },
+                "head": null,
+                "folders": []
+              }
+            ],
+            "removed": [],
+            "earlier": 0,
+            "notices": []
+          }
+        ],
+        "disks": [],
+        "proposal": null,
+        "merge_watch": {
+          "kind": "not_yet"
+        },
+        "generation": 1,
+        "view_is_mounted": false,
+        "set_aside_notices": [],
+        "badge": 0
+      },
+      "acts": []
+    }
+  ]
+}

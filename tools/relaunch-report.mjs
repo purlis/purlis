@@ -81,6 +81,28 @@ export function checkLine(what, ok, detail = "") {
   return `${ok ? "ok  " : "FAIL"} ${what}${detail ? ` — ${redactedLines(detail)}` : ""}`;
 }
 
+/**
+ * **The other copies of the app at `app` still running**, from a listing of
+ * `ps -A -o pid=,ppid=,command=`, the one at `own` left out: each as `pid N (parent P): command`.
+ *
+ * What a launch that never came up is told (#8344). On 2026-11-30 three launches in a row stopped
+ * at "building" for their whole patience, before `setup`, and nothing said what else was running.
+ * The app's single-instance socket is one name in `/tmp` for every copy of the build, so a copy an
+ * earlier launch left behind is the first thing to rule out.
+ */
+export function othersOfTheApp(listed, app, own) {
+  return String(listed)
+    .split("\n")
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+    .filter(
+      (found) =>
+        found &&
+        Number(found[1]) !== own &&
+        (found[3] === app || found[3].startsWith(`${app} `)),
+    )
+    .map((found) => `pid ${found[1]} (parent ${found[2]}): ${found[3]}`);
+}
+
 /** What a run that threw prints to stderr: its stack, or what it threw, redacted. */
 export function stopLine(error) {
   return redactedLines(error?.stack ?? error);

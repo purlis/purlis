@@ -53,8 +53,9 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@lezer/highlight": "^1.2.5",
+    "@tanstack/react-query": "5.108.4",
     "@tanstack/react-virtual": "3.14.26",
-    "@tauri-apps/api": "~2.12.4",
+    "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-opener": "~2.7.3",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
@@ -62,6 +63,7 @@
     "@xterm/xterm": "^6.0.0",
     "clsx": "^2.1.1",
     "dequal": "^2.0.3",
+    "dom-accessibility-api": "^0.6.3",
     "lucide-react": "^1.73.0",
     "react": "^19.3.1",
     "react-aria": "3.53.1",
@@ -82,7 +84,7 @@
     "@storybook/addon-vitest": "10.6.7",
     "@storybook/react-vite": "10.6.7",
     "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/cli": "~2.12.4",
+    "@tauri-apps/cli": "~2.12.6",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.12",
@@ -118,25 +120,25 @@
     "@puppeteer/browsers": "^3.2.3",
     "serialize-javascript": "^7.1.4",
     "@eslint/config-array": {
-      "minimatch": "^11.0.5"
+      "minimatch": "^11.0.8"
     },
     "@joshwooding/vite-plugin-react-docgen-typescript": {
-      "glob": "^14.0.4"
+      "glob": "^14.0.6"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.5"
+      "minimatch": "^11.0.8"
     },
     "@wdio/config": {
-      "glob": "^14.0.4"
+      "glob": "^14.0.6"
     },
     "archiver-utils": {
-      "glob": "^14.0.4"
+      "glob": "^14.0.6"
     },
     "eslint": {
-      "minimatch": "^11.0.5"
+      "minimatch": "^11.0.8"
     },
     "readdir-glob@3": {
-      "minimatch": "^11.0.5"
+      "minimatch": "^11.0.8"
     }
   }
 }

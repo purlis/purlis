@@ -1,0 +1,19 @@
+Test: a_held_directory_s_parent_cannot_be_moved_either
+
+The checked directory's handle is let go and another file's held in its place: nothing open under the parent then stops it being renamed.
+
+diff --git a/crates/same-user/src/windows.rs b/crates/same-user/src/windows.rs
+index 768ef5455c..5b54383142 100644
+--- a/crates/same-user/src/windows.rs
++++ b/crates/same-user/src/windows.rs
+@@ -453,8 +453,9 @@ impl PrivateDirectory {
+         // Made or not, what is held is checked as a directory found there: by now one this call
+         // made is this user's.
+         Self::check_and_close(dir, &opened, owner, false)?;
++        drop(opened);
+         Ok(PrivateDirectory {
+-            _held: opened,
++            _held: File::open(std::env::current_exe()?)?,
+             path: dir.to_path_buf(),
+             owner,
+         })

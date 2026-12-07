@@ -120,3 +120,64 @@ fn a_search_of_two_recorded_repos_on_two_accounts_is_not_sent() {
     });
     assert!(!matches!(out, Outcome::Forward(_)), "{out:?}");
 }
+
+/// How a source answers for one repo, by its name.
+type Answers = fn(&str) -> Result<Credential, CredentialError>;
+
+/// A source that answers each repo of a document by its name.
+struct ByRepo(Answers);
+
+impl CredentialSource for ByRepo {
+    fn credential_for(&self, request: &CredentialRequest) -> Result<Credential, CredentialError> {
+        (self.0)(&request.repo)
+    }
+}
+
+#[test]
+fn a_document_naming_a_repo_that_is_never_served_is_refused_as_no_sign_in_though_another_is_renewing()
+ {
+    purlis_core::unsteered!();
+    use purlis_core::forge::proxy::Refusal;
+    // Whichever repo the document names first: waiting would not serve the other.
+    let sources: [Answers; 2] = [
+        |repo| match repo {
+            "acme/app" => Err(CredentialError::Unavailable),
+            _ => Err(CredentialError::Renewing {
+                retry_in: std::time::Duration::from_secs(30),
+            }),
+        },
+        |repo| match repo {
+            "acme/app" => Err(CredentialError::Renewing {
+                retry_in: std::time::Duration::from_secs(30),
+            }),
+            _ => Err(CredentialError::Unavailable),
+        },
+    ];
+    for answers in sources {
+        let proxy = ForgeProxy::new(Box::new(ByRepo(answers)), Box::new(Objects::default()));
+        let chat = ChatId::new("chat");
+        let sentinel = proxy.enrol(
+            &chat,
+            vec![
+                AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main").unwrap(),
+                AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/lib", "main").unwrap(),
+            ],
+        );
+        let head = RequestHead::new("POST", "api.github.com", 443, "/graphql");
+        let mut h = headers(Auth::Bearer(sentinel.expose()));
+        h.push(("Content-Type".into(), "application/json".into()));
+        let body = graphql(BOTH, serde_json::json!({}));
+        let out = proxy.handle(
+            &chat,
+            &Inbound {
+                head: &head,
+                headers: &h,
+                body: &body,
+            },
+        );
+        assert!(
+            matches!(out, Outcome::Refused(Refusal::NoCredential)),
+            "{out:?}"
+        );
+    }
+}

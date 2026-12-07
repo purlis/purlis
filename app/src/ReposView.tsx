@@ -1,0 +1,150 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { memo, useEffect, useState, type ComponentType } from "react";
+import { CircleCheck, FolderGit2, GitBranch, Pause } from "lucide-react";
+import type { FolderRow, FolderState, PlaneId, ReposModel } from "./bindings";
+import { counted } from "./dispatches";
+import { ASKING, followModel, type Following } from "./reposViewFollow";
+import { askSettingsLink } from "./settings/links";
+import { Button } from "./ui/button/Button";
+import { EmptyState } from "./ui/empty-state/EmptyState";
+import { List, ListRow, ListRowSection } from "./ui/list/List";
+import { RowLabel, RowLead } from "./ui/list/Row";
+
+/**
+ * **The Repos view, unmounted** (V3, #8135; design UI.2, UI.8, §7.2, §13 V3): one flat list of
+ * the workspace's branch folders, each its status mark and its name, read from `repos_model` and
+ * kept by `repos-model-changed` (`reposViewFollow.ts`).
+ *
+ * No region, icon or route names it until phase 4's X1 mounts it: it is reached only by its
+ * stories and its tests. Repo lines, groups, folds, the trail, tooltips, filters and choosing are
+ * phase 2's (U1, U2, U4).
+ *
+ * - **While the branches are read** (`Reading { done, of }`), the list says "Reading 40 of 133
+ *   branches…" and is `aria-busy` (R-341, R-408). It says that, not an empty line, even with no
+ *   rows: a workspace before its first listing answers `Reading { done: 0, of: 0 }` (D28.12).
+ * - **Not read yet** rows are drawn last, under "N not read yet", with no mark (R-347, C94).
+ * - **Empty**: no repos, "No repos in this workspace" and **Add a repo…**, which opens the
+ *   workspace's Repos settings, the window's way to add one; repos and no branch folders, "No
+ *   branch folders. Chats cut one as they start." (R-341, R-436).
+ */
+export function ReposView({ plane, workspace }: { plane: PlaneId; workspace: string }) {
+  // Another project is another model, followed from its own first ask.
+  return <ReposOf key={plane} plane={plane} workspace={workspace} />;
+}
+
+/** **The view of one project's model**: drawn again once per event that moves it (W1). */
+function ReposOf({ plane, workspace }: { plane: PlaneId; workspace: string }) {
+  const model = useReposModel(plane);
+  const ws = model?.workspaces.find((one) => one.workspace === workspace);
+  const reading = ws?.read.kind === "reading" ? ws.read : undefined;
+  const busy = model === undefined || reading !== undefined;
+  const folders = ws?.repos.flatMap((repo) => repo.folders) ?? [];
+
+  // A workspace the model does not name has no repos the core reads.
+  if (!busy && (ws === undefined || ws.repos.length === 0)) {
+    return (
+      <EmptyState
+        variant="panel"
+        mark={FolderGit2}
+        headline="No repos in this workspace"
+        body="Add a repo and its branch folders are listed here."
+        action={
+          <Button
+            size="sm"
+            onPress={() => askSettingsLink(plane, { group: "workspace.repos", workspace })}
+          >
+            Add a repo…
+          </Button>
+        }
+      />
+    );
+  }
+  if (!busy && folders.length === 0) {
+    return (
+      <EmptyState
+        variant="panel"
+        mark={GitBranch}
+        headline="No branch folders. Chats cut one as they start."
+        testid="repos-empty"
+      />
+    );
+  }
+
+  const read = folders.filter((row) => row.state.kind !== "not_read");
+  const notRead = folders.filter((row) => row.state.kind === "not_read");
+  return (
+    <div data-testid="repos-view">
+      {reading !== undefined && (
+        <p className="ui-text-secondary" data-testid="repos-reading">
+          {reading.of === 0
+            ? // Before the first listing nothing is counted (D28.12), so the line counts nothing.
+              "Reading branches…"
+            : `Reading ${reading.done} of ${counted(reading.of, "branch", "branches")}…`}
+        </p>
+      )}
+      <List aria-label="Branch folders" size="sm" busy={busy}>
+        {read.map((row) => (
+          <ReposRow key={row.id} row={row} />
+        ))}
+        {notRead.length > 0 && (
+          <ListRowSection id="not-read" title={`${notRead.length} not read yet`}>
+            {notRead.map((row) => (
+              <ReposRow key={row.id} row={row} />
+            ))}
+          </ListRowSection>
+        )}
+      </List>
+    </div>
+  );
+}
+
+/** **A state's mark and the word it is named by** (UI.2, UI.3), for phase 1's three states;
+ *  none for a folder not read yet. "Not finished" is true of every phase-1 Unfinished row until
+ *  M1's `RowWords` names marks (D21.2). */
+const MARKS: Partial<
+  Record<
+    FolderState["kind"],
+    { Icon: ComponentType<{ role: "img"; "aria-label": string }>; said: string }
+  >
+> = {
+  finished: { Icon: CircleCheck, said: "Finished" },
+  unfinished: { Icon: Pause, said: "Not finished" },
+};
+
+/** **A row's name** is `RowWords.name`, made by core's one rule (`words::folder_name`, D28.37)
+ *  and drawn as sent: the window derives none of its own, so the head and the row agree (#9089). */
+export function nameOf(row: FolderRow): string {
+  return row.words.name;
+}
+
+/** **One folder**: its mark, then its name. Drawn again only when its row moves. The row is
+ *  named by its name and described by its mark's word, which a reader hears after it. */
+const ReposRow = memo(function ReposRow({ row }: { row: FolderRow }) {
+  const name = nameOf(row);
+  const mark = MARKS[row.state.kind];
+  return (
+    <ListRow id={row.id} textValue={name}>
+      {mark !== undefined && (
+        <RowLead said={mark.said}>
+          {/* The lead's own icon, which `list.css` sizes to the text. */}
+          <mark.Icon role="img" aria-label={mark.said} />
+        </RowLead>
+      )}
+      <RowLabel>{name}</RowLabel>
+    </ListRow>
+  );
+});
+
+/**
+ * **The model of `plane`, followed** (for one `plane` only: `ReposView` keys it) by
+ * `followModel` (`reposViewFollow.ts`). `undefined` until the first answer. As it goes, it tells
+ * the app the view is closed, once its ask settled.
+ */
+function useReposModel(plane: PlaneId): ReposModel | undefined {
+  const [following, setFollowing] = useState<Following>(ASKING);
+  // The state is the follower's own once it starts, so another plane starts from nothing.
+  useEffect(() => followModel(plane, setFollowing), [plane]);
+  return following.model;
+}

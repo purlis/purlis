@@ -474,22 +474,29 @@ fn the_operators_act_refuses_each_condition_but_those_that_only_hold_the_app_bac
 }
 
 #[test]
-fn the_operators_act_still_refuses_any_open_task_of_its_own_and_being_a_task() {
-    // Conservative until a tell wakes a task (SC-4j, #7639): rested, yet refused by hand.
+fn the_operators_act_takes_a_parent_whose_tasks_reported_and_a_task_whose_report_is_not_owed() {
+    // SC-4j (#7639): a tell wakes a hibernated task and a wait on one answers at once, so the
+    // act no longer refuses a parent whose tasks are over, or a task nobody waits on.
     let a_parent = Facts {
         tasks: vec![task(TaskState::Reported(Some(Outcome::Done)))],
         ..at_rest()
     };
-    assert_eq!(rested(&a_parent), Ok(()));
-    assert_eq!(by_hand(&a_parent), Err(NotRested::FinishedTaskOpen));
+    assert_eq!(by_hand(&a_parent), Ok(()));
     let a_task = Facts {
         as_a_task: Some(AsATask {
             owes_its_report: false,
         }),
         ..at_rest()
     };
-    assert_eq!(rested(&a_task), Ok(()));
-    assert_eq!(by_hand(&a_task), Err(NotRested::IsATask));
+    assert_eq!(by_hand(&a_task), Ok(()));
+    // Its parent waits on its report: refused, as the app's own act refuses it.
+    let owed = Facts {
+        as_a_task: Some(AsATask {
+            owes_its_report: true,
+        }),
+        ..at_rest()
+    };
+    assert_eq!(by_hand(&owed), Err(NotRested::ReportOwed));
 }
 
 #[test]
@@ -520,7 +527,8 @@ fn the_operators_act_says_wait_for_its_report_only_while_the_report_is_owed() {
         ..at_rest()
     };
     assert_eq!(by_hand(&owed), Err(NotRested::TaskOpen));
-    // One that reported, or ended, with its row still open: nothing to wait for.
+    // One that reported, or ended, with its row still open: nothing to wait for, so it may
+    // be hibernated (SC-4j, #7639).
     for over in [
         task(TaskState::Reported(None)),
         task(TaskState::Ended),
@@ -533,10 +541,71 @@ fn the_operators_act_says_wait_for_its_report_only_while_the_report_is_owed() {
             tasks: vec![over],
             ..at_rest()
         };
+        assert_eq!(by_hand(&facts), Ok(()), "{over:?}");
+    }
+}
+
+#[test]
+fn the_operators_act_ends_its_own_work_only_once_its_caller_has_asked() {
+    // SC-4d (#7633, ruling 2): own work is refused unless the caller says it has asked the
+    // person, naming each piece; once it has, own work alone no longer refuses the act.
+    for own_work in [
+        OwnWorkSeen::InFlight(a_lapsed_shell()),
+        OwnWorkSeen::OutAfterItsWait,
+    ] {
+        let facts = Facts {
+            own_work,
+            ..at_rest()
+        };
+        assert_eq!(by_hand(&facts), Err(NotRested::OwnWork), "{facts:?}");
         assert_eq!(
-            by_hand(&facts),
-            Err(NotRested::FinishedTaskOpen),
-            "{over:?}"
+            by_hand_ending_its_own_work(&facts),
+            Ok(()),
+            "asked first: {facts:?}"
         );
+    }
+}
+
+#[test]
+fn asking_about_its_own_work_lifts_no_other_refusal() {
+    // What the person was asked about is own work alone: every other refusal stands.
+    for facts in [
+        Facts {
+            run: RunState::Working,
+            ..at_rest()
+        },
+        Facts {
+            run: RunState::InputRequired(Reason::Asked),
+            ..at_rest()
+        },
+        Facts {
+            resumes_by_id: false,
+            ..at_rest()
+        },
+        Facts {
+            line_coming: true,
+            ..at_rest()
+        },
+        Facts {
+            tasks: vec![task(TaskState::Running)],
+            ..at_rest()
+        },
+        Facts {
+            as_a_task: Some(AsATask {
+                owes_its_report: true,
+            }),
+            ..at_rest()
+        },
+    ] {
+        let with_own_work = Facts {
+            own_work: OwnWorkSeen::OutAfterItsWait,
+            ..facts.clone()
+        };
+        assert_eq!(
+            by_hand_ending_its_own_work(&with_own_work),
+            by_hand(&facts),
+            "{facts:?}"
+        );
+        assert!(by_hand(&facts).is_err(), "{facts:?}");
     }
 }

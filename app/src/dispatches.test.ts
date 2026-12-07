@@ -197,6 +197,7 @@ describe("the Dispatches tab's filters", () => {
       branch: "check-the-queue-b5rc0def",
       standing,
       discard: standing === "kept",
+      kept: [],
     });
     const said = ["kept", "merged", "merged-branch-kept", "discarded", "gone"].map((standing) =>
       worktreeSaid(worktree(standing)),
@@ -211,6 +212,13 @@ describe("the Dispatches tab's filters", () => {
       "own branch, folder removed",
     ]);
     expect(said[0]).not.toMatch(/not merged/);
+    // Why its last tidy kept it (D26.7), each reason in its words, the record's order.
+    expect(worktreeSaid({ ...worktree("kept"), kept: ["uncommitted"] })).toBe(
+      "own branch, folder kept: it holds uncommitted changes",
+    );
+    expect(worktreeSaid({ ...worktree("kept"), kept: ["linked_into", "own_git_state"] })).toBe(
+      "own branch, folder kept: another folder links into it, and git keeps something for this folder alone",
+    );
     // ADR 0072 §4: on screen it is a branch and its folder, never a worktree or a piece.
     for (const one of said) expect(one).not.toMatch(/worktree|piece/i);
   });

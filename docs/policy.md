@@ -52,10 +52,49 @@ answer refuses the call too, since it judges the sandbox's own rules (Q327).
 forwards a merge only where your committed `[policy]` names `guards.merge` itself, or a template
 other than the default `watch` (`open`); with no `[policy]`, or `watch` and no `guards.merge` key,
 it holds every merge for your press, though the hook runs `watch` as `log`. Under `log` or `off` a chat's
-merge through its own forge route (REST, GraphQL, auto-merge, the merge queue, GitLab's merge and
-merge when the pipeline succeeds, and so `gh pr merge` and `glab mr merge`) goes through, and
-`log` writes one line to the chat's enforcement log (the chat and the repo, never the request);
-under `enforce` it is still a held act the window asks you about. Only a repo your chat's own run
+merge through its own forge route (REST, GraphQL, the merge queue and GitLab's merge, and so
+`gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through unless it may delete
+a head that is not the chat's (next), and `log` writes one line to the chat's enforcement log (the
+chat and the repo, never the request); under `enforce` it is still a held act the window asks you
+about. **A merge that may delete a head the chat does not own is held for your press** under `log`
+and `off` too (#7848; ADR 0128, amended 2026-12-05). The route reads the pull request's head from
+the forge first, and holds the merge when either of these is true:
+
+- the forge may delete the head once merged (GitHub's *Automatically delete head branches*,
+  GitLab's merge request flags, or the merge itself asking to remove the source branch), and the
+  chat did not push the head itself, nor did a task it dispatched that has ended (its direct
+  parent only: same workspace and persona, on the branch purlis cut for the task, after the
+  task's push through the route);
+- the forge does not say whether it will delete the head, and the head is not the chat's, or its
+  ended task's, as above.
+
+A head the chat owns is carried only at the tip the forge says now, and only when the merge is
+pinned to that very tip. So on a repo with *Automatically delete head branches* on, a chat's
+merge of another chat's pull request waits for your press, and so does one of its grandchild's or
+of a task still running. A merge of the chat's own head, or of a head the forge says it keeps
+(and the merge does not ask it to delete), goes through as before. **A merge or an enqueue goes
+through only pinned to its head**: the REST merge names its `sha` (a JSON string, and on GitHub in
+a JSON body, as `gh api -X PUT …/merge -f sha=<head>` sends it), GraphQL's `mergePullRequest` and
+`enqueuePullRequest` their `expectedHeadOid` (`gh pr merge --match-head-commit <sha>`), GitLab's
+merge its `sha`, each a whole commit id of 40 or 64 hex digits. The pin is read from the bytes the
+forge is sent. One that is not pinned never goes through: in every mode it falls back to the hold,
+since the forge, or the queue, would merge whatever the head is when it reads it (#8712, #8716).
+**The hold asks you only about a pinned merge or enqueue** (#9070): a GraphQL one with no
+`expectedHeadOid` (GitLab: `sha`) is refused, nobody is asked, and the chat is told how to add
+the pin (`gh pr merge --match-head-commit <sha>` for a merge; for an enqueue, `gh api graphql`
+with `enqueuePullRequest`, its `pullRequestId` and `expectedHeadOid`). The Ask keeps the pin, and
+is raised only while the pull request is at that head. If a push moves the head after it is
+raised, the Ask is put away, not asked again at the new head, and the chat asks again pinned to
+the new head once it has reviewed it. So your Merge press lands the commit the chat named, never
+a push that came after it (ADR 0128, amended 2026-12-05). A GraphQL pin counts only as the
+mutation's one `input` argument naming it once at its top level: a repeated `input`, another
+argument beside it, or a pin nested deeper is no pin (#8766). **Auto-merge is held in every
+mode** (#8766): GitHub's `enablePullRequestAutoMerge`, GitLab's merge when the pipeline succeeds
+(`merge_when_pipeline_succeeds` or `auto_merge` set on the merge) and a GitLab accept that sets a
+merge strategy are refused, with the hold's reason and nobody asked, under `log` and `off` as
+under `enforce`, pinned or not: the forge checks a pin only when auto-merge is turned on, so it
+would merge a head pushed later, and your press merges at once. Turning auto-merge off goes
+through. Only a repo your chat's own run
 recorded, a branch merge, a tag, a release, a ruleset and the repository's administration stay
 refused, an administrator's lock keeps the family enforced, and a policy purlis cannot read is
 `enforce` (ADR 0128, amended 2026-11-22).
@@ -90,7 +129,10 @@ unapproved, and then its chat's tab says so as it starts.
   **Would have blocked** count is every chat's enforcement log, and opens it: the newest lines,
   by rule, family, chat and the `host:port` a rule was about. A line that is not as purlis
   writes it (an unknown rule, a host that is no `host:port`, another chat's) is left out and
-  counted apart.
+  counted apart. A forge route refusal (#7779) is a line of `guards.forge` too, whatever the
+  family's mode: its rule names its kind and act (`forge.no-action`, `forge.no-action.<floor
+  act>`, `forge.not-allowed.<act>`), never its path, body or a number. A chat refused in a
+  loop is counted once a minute for each rule and `host:port`.
 - **Where this machine's acceptance does not hold**, every family is enforced: the pane head says
   `strict`, Settings says why and offers the Accept that seals it again, and nothing says
   `watch` is the default.
@@ -125,6 +167,9 @@ The window only says the policy; the app resolves it, as below.
 
 ## When a guard is wrong about your case
 
-Set its family to `log` in `[policy]`, commit it, and press Accept in the window; the chat's
-next start runs it that way. Or run the command yourself, in your own terminal: these guards
+Set its family to `log` in `[policy]`, commit it, and press Accept in the window; every chat
+of the project running then follows it from its next step: its hook, the policy a task it
+dispatches starts with, and its forge route's `guards.merge`. Its sandbox stays as it started
+until you restart it. If purlis itself restarts before the chat does, the chat goes back to what
+it started under until its own restart. Or run the command yourself, in your own terminal: these guards
 bound what an agent does with your authority, never what you do.

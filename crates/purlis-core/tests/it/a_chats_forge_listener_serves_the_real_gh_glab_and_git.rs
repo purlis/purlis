@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! One login, slice A2: the real `gh`, `glab` and `git`, each with the environment a chat would
-//! be given, through the real listener, to a fake forge. A tool is satisfied when it gets an answer;
-//! the proxy is satisfied when **it refused nothing the tools sent** and the forge was only ever
-//! sent the real token, never the sentinel.
+//! be given, through the real listener, to the fake forge (`crates/fake-forge`). A tool is
+//! satisfied when it gets an answer; the proxy is satisfied when **it refused nothing the tools
+//! sent**, the forge was only ever sent the real token, never the sentinel, and the fake forge was
+//! asked nothing it has no answer for.
 //!
 //! The tools are on the CI runners (`.github/workflows/one-login-proxy-listener.yml` installs
 //! `glab`); where one is missing the test says so and passes, unless `PURLIS_PROXY_REAL_CLIENTS` is
@@ -15,239 +16,27 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use fake_forge::FakeForge;
+use purlis_core::enforcement::Mode;
 use purlis_core::forge::pin::{NoPin, Pin};
-use purlis_core::forge::proxy::listener::{
-    ForgeListener, PushGate, PushRead, PushVerdict, Upstream, UpstreamError, UpstreamRequest,
-    UpstreamResponse,
+use purlis_core::forge::proxy::listener::{ForgeListener, PushGate, PushRead, PushVerdict};
+use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
+use purlis_core::forge::proxy::{
+    EndpointKind, Kind, Node, ObjectRepo, PullHead, PullRef, Unanswered, Verdict,
 };
-use purlis_core::forge::proxy::{EndpointKind, Verdict};
 use purlis_core::sandbox::egress::ForgeRoute;
 use purlis_core::sandbox::egress::relay::DoorRelay;
 
 use crate::support::forge_listener::{REAL, World};
 
-/// A fake forge that answers what the tools ask, with git served by `git` itself from a bare repo.
-pub(crate) struct Forge {
-    bare: PathBuf,
-    pub(crate) seen: Mutex<Vec<UpstreamRequest>>,
-    captured: AtomicUsize,
-}
-
-impl Forge {
-    fn json(&self, body: &str) -> Reply {
-        Reply::new(200, "application/json", body.as_bytes().to_vec())
-    }
-
-    fn git(&self, rpc: &str, advertise: bool, body: &[u8]) -> Reply {
-        let mut command = Command::new("git");
-        // `git upload-pack`, not `git git-upload-pack`.
-        command
-            .arg(rpc.trim_start_matches("git-"))
-            .arg("--stateless-rpc");
-        if advertise {
-            command.arg("--advertise-refs");
-        }
-        command.arg(&self.bare);
-        command
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = purlis_core::forklock::spawn(&mut command).expect("git");
-        let mut stdin = child.stdin.take().unwrap();
-        let body = body.to_vec();
-        let writer = std::thread::spawn(move || {
-            let _ = stdin.write_all(&body);
-        });
-        let out = child.wait_with_output().expect("git ran");
-        let _ = writer.join();
-        if !out.status.success() {
-            // The fake forge says what went wrong, so a failure is a reading and not a guess.
-            return Reply::new(
-                500,
-                "text/plain",
-                format!("git {rpc} failed: {}", String::from_utf8_lossy(&out.stderr)).into_bytes(),
-            );
-        }
-        let service = rpc.trim_start_matches("git-").to_string();
-        let mut bytes = Vec::new();
-        let kind = if advertise {
-            let line = format!("# service=git-{service}\n");
-            bytes.extend(format!("{:04x}{line}0000", line.len() + 4).bytes());
-            "advertisement"
-        } else {
-            "result"
-        };
-        bytes.extend(out.stdout);
-        Reply::new(200, &format!("application/x-git-{service}-{kind}"), bytes)
-    }
-
-    fn answer(&self, request: &UpstreamRequest) -> Reply {
-        let url = request.url.as_str();
-        let path = url.split_once("://").map_or(url, |(_, rest)| rest);
-        let (path, _) = path.split_once('?').map_or((path, ""), |(p, q)| (p, q));
-        let body = String::from_utf8_lossy(&request.body).into_owned();
-        if let Some(dir) = std::env::var_os("PURLIS_CAPTURE_GRAPHQL")
-            && path.ends_with("/graphql")
-        {
-            let n = self.captured.fetch_add(1, Ordering::SeqCst);
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::write(Path::new(&dir).join(format!("{n:03}.json")), &request.body);
-        }
-        match (request.method.as_str(), path) {
-            ("GET", "api.github.com/user") => self.json(r#"{"login":"octocat","id":1}"#),
-            ("GET", "api.github.com/repos/acme/app") => self.json(
-                r#"{"id":1,"name":"app","full_name":"acme/app","default_branch":"main","private":false}"#,
-            ),
-            ("GET", "api.github.com/repos/acme/app/readme") => {
-                Reply::new(404, "application/json", br#"{"message":"Not Found"}"#.to_vec())
-            }
-            ("POST", "api.github.com/graphql") => self.json(&graphql_answer(&body)),
-            ("PUT", "api.github.com/repos/acme/app/pulls/1/merge") => {
-                self.json(r#"{"merged":true,"sha":"abc","message":"Pull Request successfully merged"}"#)
-            }
-            ("PUT", "gitlab.com/api/v4/projects/group%2Fproj/merge_requests/1/merge") => {
-                self.json(r#"{"iid":1,"state":"merged"}"#)
-            }
-            ("GET", "gitlab.com/api/v4/user") => self.json(r#"{"id":1,"username":"tanuki"}"#),
-            ("GET", p) if p.starts_with("gitlab.com/api/v4/projects/group%2Fproj/merge_requests") => {
-                self.json("[]")
-            }
-            // What `glab ci` reads and retries.
-            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/pipelines") => self.json(
-                r#"[{"id":9,"iid":3,"project_id":42,"status":"failed","ref":"main","sha":"abc","web_url":"https://gitlab.com/group/proj/-/pipelines/9"}]"#,
-            ),
-            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/jobs/5") => self.json(JOB),
-            ("GET", "gitlab.com/api/v4/projects/group%2Fproj/jobs/5/trace") => {
-                Reply::new(200, "text/plain", b"Running with the runner\nJOBLOGLINE\n".to_vec())
-            }
-            ("POST", "gitlab.com/api/v4/projects/group%2Fproj/pipelines/9/retry") => {
-                self.json(r#"{"id":9,"project_id":42,"status":"pending","ref":"main"}"#)
-            }
-            ("GET", "gitlab.com/api/v4/projects/group%2Fproj") => self.json(
-                r#"{"id":42,"name":"proj","path_with_namespace":"group/proj","default_branch":"main"}"#,
-            ),
-            ("GET", "github.com/acme/app.git/info/refs") => {
-                if url.ends_with("service=git-receive-pack") {
-                    self.git("git-receive-pack", true, b"")
-                } else {
-                    self.git("git-upload-pack", true, b"")
-                }
-            }
-            ("POST", "github.com/acme/app.git/git-upload-pack") => {
-                self.git("git-upload-pack", false, &request.body)
-            }
-            ("POST", "github.com/acme/app.git/git-receive-pack") => {
-                self.git("git-receive-pack", false, &request.body)
-            }
-            _ => Reply::new(
-                404,
-                "application/json",
-                format!(r#"{{"message":"the fake forge has no {} {path}"}}"#, request.method)
-                    .into_bytes(),
-            ),
-        }
-    }
-}
-
-/// A finished job, as GitLab answers one.
-const JOB: &str = r#"{"id":5,"name":"build","stage":"test","status":"success","ref":"main","web_url":"https://gitlab.com/group/proj/-/jobs/5","pipeline":{"id":9,"project_id":42,"status":"success","ref":"main"}}"#;
-
-struct Reply {
-    status: u16,
-    content_type: String,
-    body: Vec<u8>,
-}
-
-impl Reply {
-    fn new(status: u16, content_type: &str, body: Vec<u8>) -> Self {
-        Self {
-            status,
-            content_type: content_type.to_string(),
-            body,
-        }
-    }
-}
-
-/// What a document asks for, answered with the least a tool will read as an answer.
-fn graphql_answer(body: &str) -> String {
-    // Feature detection: `Name: __type(name: "X"){ fields { name } }`, one answer for each.
-    if body.contains("__type(") {
-        let mut data = serde_json::Map::new();
-        let mut rest = body;
-        while let Some(at) = rest.find("__type(") {
-            let before = rest[..at].trim_end().trim_end_matches(':').trim_end();
-            let alias: String = before
-                .chars()
-                .rev()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            let key = if alias.is_empty() || !rest[..at].trim_end().ends_with(':') {
-                "__type".to_string()
-            } else {
-                alias
-            };
-            data.insert(
-                key,
-                serde_json::json!({"fields": [], "inputFields": [], "enumValues": []}),
-            );
-            rest = &rest[at + 7..];
-        }
-        return serde_json::json!({ "data": data }).to_string();
-    }
-    if body.contains("issueOrPullRequest(") {
-        return r#"{"data":{"repository":{"hasIssuesEnabled":true,"issue":{"__typename":"Issue","id":"I_1","number":1,"title":"t","state":"OPEN","body":"b","url":"https://github.com/acme/app/issues/1","createdAt":"2020-01-01T00:00:00Z","author":{"login":"octocat"},"assignees":{"nodes":[],"totalCount":0},"labels":{"nodes":[],"totalCount":0},"comments":{"nodes":[],"totalCount":0},"reactionGroups":[]}}}}"#.to_string();
-    }
-    let page = r#""totalCount":0,"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}"#;
-    let repo = if body.contains("pullRequests(") {
-        format!(r#"{{"pullRequests":{{{page}}}}}"#)
-    } else if body.contains("pullRequest(number") {
-        r#"{"pullRequest":{"id":"PR_1","number":1,"title":"t","state":"OPEN","body":"b","url":"https://github.com/acme/app/pull/1","author":{"login":"octocat"},"baseRefName":"main","headRefName":"fix","isDraft":false,"mergeable":"MERGEABLE","additions":1,"deletions":0,"changedFiles":1,"isCrossRepository":false,"commits":{"totalCount":1,"nodes":[]},"reviews":{"nodes":[],"totalCount":0},"comments":{"nodes":[],"totalCount":0},"labels":{"nodes":[],"totalCount":0},"assignees":{"nodes":[],"totalCount":0},"reviewRequests":{"nodes":[]},"projectCards":{"nodes":[],"totalCount":0},"statusCheckRollup":{"nodes":[]}}}"#.to_string()
-    } else if body.contains("issues(") {
-        format!(r#"{{"hasIssuesEnabled":true,"issues":{{{page}}}}}"#)
-    } else if body.contains("issue(number") {
-        r#"{"hasIssuesEnabled":true,"issue":{"id":"I_1","number":1,"title":"t","state":"OPEN","body":"b","url":"https://github.com/acme/app/issues/1","author":{"login":"octocat"},"comments":{"nodes":[],"totalCount":0},"labels":{"nodes":[],"totalCount":0},"assignees":{"nodes":[],"totalCount":0},"projectCards":{"nodes":[],"totalCount":0}}}"#.to_string()
-    } else if body.contains("releases(") {
-        r#"{"releases":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}"#.to_string()
-    } else {
-        r#"{"id":"R_acme_app","name":"app","nameWithOwner":"acme/app","owner":{"login":"acme"},"description":"d","url":"https://github.com/acme/app","isPrivate":false,"isFork":false,"isArchived":false,"hasIssuesEnabled":true,"hasWikiEnabled":false,"viewerPermission":"WRITE","defaultBranchRef":{"name":"main"},"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true}"#.to_string()
-    };
-    if body.contains("viewer") && !body.contains("repository(") {
-        return r#"{"data":{"viewer":{"login":"octocat"}}}"#.to_string();
-    }
-    format!(r#"{{"data":{{"repository":{repo}}}}}"#)
-}
-
-impl Upstream for Forge {
-    fn send(&self, request: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
-        let reply = self.answer(&request);
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(request);
-        Ok(UpstreamResponse {
-            status: reply.status,
-            headers: vec![
-                ("Content-Type".into(), reply.content_type),
-                ("Content-Length".into(), reply.body.len().to_string()),
-            ],
-            body: Box::new(std::io::Cursor::new(reply.body)),
-        })
-    }
-}
-
 pub(crate) fn tool(name: &str) -> bool {
+    // With nothing of the night's environment (a token among it): a probe has no use for any.
+    let mut probe = Command::new(name);
+    clean(&mut probe, &std::env::temp_dir());
     let present = purlis_core::forklock::status(
-        Command::new(name)
+        probe
             .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -269,8 +58,11 @@ pub(crate) fn author_email() -> String {
 }
 
 pub(crate) fn git_ok(dir: &Path, args: &[&str]) {
+    // Nothing of the night's environment reaches it (`FORGE_LIVE_GITHUB_TOKEN` among it).
+    let mut command = Command::new("git");
+    clean(&mut command, dir);
     let out = purlis_core::forklock::output(
-        Command::new("git")
+        command
             .args(["-c", "user.name=t", "-c", &author_email()])
             .args(args)
             .current_dir(dir)
@@ -307,40 +99,11 @@ impl purlis_core::forge::proxy::listener::Observe for Seen {
     }
 }
 
-/// A fake forge serving `acme/app` from a bare repo made in `dir`: one commit on `main`.
-pub(crate) fn make_forge(dir: &Path) -> Arc<Forge> {
-    // A repo to serve: one commit on `main`.
-    let work = dir.join("work");
-    std::fs::create_dir(&work).unwrap();
-    git_ok(&work, &["init", "-q", "-b", "main"]);
-    std::fs::write(work.join("README.md"), "hello\n").unwrap();
-    git_ok(&work, &["add", "-A"]);
-    git_ok(&work, &["commit", "-q", "-m", "one"]);
-    let bare = dir.join("forge.git");
-    git_ok(
-        dir,
-        &[
-            "clone",
-            "-q",
-            "--bare",
-            work.to_str().unwrap(),
-            bare.to_str().unwrap(),
-        ],
-    );
-    git_ok(&bare, &["config", "http.receivepack", "true"]);
-
-    Arc::new(Forge {
-        bare,
-        seen: Mutex::new(Vec::new()),
-        captured: AtomicUsize::new(0),
-    })
-}
-
 /// The listeners are dropped before the folder the socket is in: a listener woken through a
 /// socket that is gone is a listener that is not woken.
 struct Setup {
     world: World,
-    forge: Arc<Forge>,
+    forge: Arc<FakeForge>,
     socket: ForgeListener,
     /// Held so the `CONNECT` door stays open for as long as the setup does.
     #[allow(dead_code, reason = "held for its drop")]
@@ -373,9 +136,128 @@ fn app_relay(door: std::net::SocketAddr, world: &World, pin: Arc<dyn Pin>) -> Do
     .expect("the app's relay")
 }
 
-/// [`setup`], its listeners checking every push with `gate`.
+/// [`setup`], its listeners checking every push with `gate`. The proxy places a GraphQL node id
+/// by asking the fake forge, as the app's proxy asks the forge ([`AsksTheForge`]).
 fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
-    setup_in(gate, World::new())
+    let forge = Arc::new(OnceLock::new());
+    let s = setup_in(
+        gate,
+        World::with_objects(Box::new(AsksTheForge(Arc::clone(&forge)))),
+    );
+    assert!(forge.set(Arc::clone(&s.forge)).is_ok(), "set once");
+    s
+}
+
+/// **Which repo a GraphQL node id is in, asked of the fake forge** with the query the app's own
+/// lookup sends (`app/src-tauri/src/forgeroute/objects.rs`, `QUERY`), its answer read as that
+/// lookup reads it: a lower-case `owner/name`. Without it the proxy can place no node id, and
+/// `gh pr checks` (gh 2.106 reads the checks by `node(id:)`) was refused as another repo's
+/// (`GraphqlOtherRepo`), which the app's proxy does not do (#9040).
+struct AsksTheForge(Arc<OnceLock<Arc<FakeForge>>>);
+
+impl ObjectRepo for AsksTheForge {
+    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<Node> {
+        const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
+            ... on PullRequest { repository { nameWithOwner } } \
+            ... on Issue { repository { nameWithOwner } } \
+            ... on Milestone { repository { nameWithOwner } } } }";
+        if kind != Kind::GitHub {
+            return None;
+        }
+        let answer = self.ask(QUERY, node_id)?;
+        let node = &answer["data"]["node"];
+        let repo = node["repository"]["nameWithOwner"].as_str()?;
+        let typename = node["__typename"].as_str()?;
+        Some(Node::new(repo.to_ascii_lowercase(), typename))
+    }
+
+    /// The pull request a node id is, asked as the app's lookup asks (`NUMBER_QUERY`), so a held
+    /// merge or enqueue can be named for the person.
+    fn pull_of(
+        &self,
+        kind: Kind,
+        host: &str,
+        node_id: &str,
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        const NUMBER_QUERY: &str =
+            "query($id: ID!) { node(id: $id) { ... on PullRequest { number } } }";
+        let Some(Node { repo, .. }) = self
+            .repo_of(kind, host, node_id)
+            .filter(|node| node.typename == "PullRequest")
+        else {
+            return Ok(None);
+        };
+        let number = self
+            .ask(NUMBER_QUERY, node_id)
+            .and_then(|answer| answer["data"]["node"]["number"].as_u64())
+            .filter(|n| *n > 0);
+        Ok(number.map(|number| (repo, number)))
+    }
+
+    /// A pull request's head, and whether the forge deletes it once merged, asked as the app's
+    /// lookup asks (`HEAD_BY_NODE`, `head_by_number`) and read as its `head_in` reads the answer
+    /// (#7848). Without it no merged head is read, and every carried merge or enqueue is held.
+    fn pull_head(&self, kind: Kind, _host: &str, pull: PullRef<'_>) -> Option<PullHead> {
+        const HEAD: &str = "headRefName headRefOid headRepository { nameWithOwner } \
+            repository { deleteBranchOnMerge }";
+        if kind != Kind::GitHub {
+            return None;
+        }
+        let answer = match pull {
+            PullRef::Node(id) => self.ask(
+                &format!(
+                    "query($id: ID!) {{ node(id: $id) {{ ... on PullRequest {{ {HEAD} }} }} }}"
+                ),
+                id,
+            )?["data"]["node"]
+                .take(),
+            PullRef::Number { repo, number } => {
+                let (owner, name) = repo.split_once('/')?;
+                self.send(
+                    &format!(
+                        "query($owner: String!, $name: String!) {{ repository(owner: $owner, \
+                         name: $name) {{ pullRequest(number: {number}) {{ {HEAD} }} }} }}"
+                    ),
+                    serde_json::json!({ "owner": owner, "name": name }),
+                )?["data"]["repository"]["pullRequest"]
+                    .take()
+            }
+        };
+        Some(PullHead {
+            repo: answer["headRepository"]["nameWithOwner"]
+                .as_str()?
+                .to_ascii_lowercase(),
+            branch: answer["headRefName"].as_str()?.to_owned(),
+            oid: answer["headRefOid"].as_str()?.to_owned(),
+            deletes_on_merge: answer["repository"]["deleteBranchOnMerge"].as_bool(),
+        })
+    }
+}
+
+impl AsksTheForge {
+    /// The fake forge's answer to `query` about `node_id`, sent with the person's credential.
+    fn ask(&self, query: &str, node_id: &str) -> Option<serde_json::Value> {
+        self.send(query, serde_json::json!({ "id": node_id }))
+    }
+
+    /// The fake forge's answer to `query` with `variables`, sent with the person's credential.
+    fn send(&self, query: &str, variables: serde_json::Value) -> Option<serde_json::Value> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let answer = self
+            .0
+            .get()?
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: "https://api.github.com/graphql".to_owned(),
+                headers: vec![("Authorization".to_owned(), format!("bearer {REAL}"))],
+                body: serde_json::to_vec(&body).ok()?,
+            })
+            .ok()?;
+        let mut text = Vec::new();
+        let mut reader = answer.body;
+        std::io::Read::read_to_end(&mut reader, &mut text).ok()?;
+        serde_json::from_slice(&text).ok()
+    }
 }
 
 /// [`setup_with`], on `world`.
@@ -388,7 +270,7 @@ fn setup_in(gate: Option<Arc<dyn PushGate>>, world: World) -> Setup {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let forge = make_forge(dir.path());
+    let forge = FakeForge::new(dir.path());
     let mut world = world;
     world.wiring.upstream = forge.clone();
     let seen = Arc::new(Seen::default());
@@ -522,11 +404,20 @@ impl Setup {
     }
 
     fn glab(&self, args: &[&str]) -> (bool, String) {
+        self.glab_in(None, args)
+    }
+
+    /// `glab` run in `cwd` (the test's own folder when `None`). `glab mr create` reads the head
+    /// project from the folder's git remotes, so it needs one that points at the GitLab host.
+    fn glab_in(&self, cwd: Option<&Path>, args: &[&str]) -> (bool, String) {
         let home = self.dir.path().join("glab-home");
         std::fs::create_dir_all(&home).unwrap();
         let proxy = format!("http://127.0.0.1:{}", self.port());
         let mut command = Command::new("glab");
         clean(&mut command, &home);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
         command
             .args(args)
             .env("GLAB_CONFIG_DIR", home.join("glab"))
@@ -535,7 +426,7 @@ impl Setup {
             .env("HTTPS_PROXY", &proxy)
             .env("https_proxy", &proxy)
             .env("GLAB_CA_CERT", &self.ca_file)
-            .env("NO_PROMPT", "1")
+            .env("GLAB_NO_PROMPT", "1")
             .env("GLAB_CHECK_UPDATE", "false")
             .env("GLAB_SEND_TELEMETRY", "false")
             .env("DO_NOT_TRACK", "1");
@@ -609,19 +500,26 @@ impl Setup {
             "the proxy refused what a tool sent: {refused:?}"
         );
         let sentinel = self.world.sentinel.expose();
-        for request in self.forge.seen.lock().unwrap().iter() {
+        for request in self.forge.seen().iter() {
             let text = format!("{request:?}");
             assert!(
                 !text.contains(sentinel),
                 "the sentinel reached the forge: {text}"
             );
         }
+        // A path the fake forge has no answer for is a finding, not a quiet 404: the tool asked
+        // something new, and the fake learns it before the test is trusted (spec-verified-forge §3.3).
+        let unknown = self.forge.unknown();
+        assert!(
+            unknown.is_empty(),
+            "the fake forge was asked what it has no answer for: {unknown:?}"
+        );
     }
 
     /// Whether anything the forge was sent names `needle`, in its address or its body.
     fn forge_was_sent(&self, needle: &str) -> bool {
         let needle = needle.to_ascii_lowercase();
-        self.forge.seen.lock().unwrap().iter().any(|r| {
+        self.forge.seen().iter().any(|r| {
             r.url.to_ascii_lowercase().contains(&needle)
                 || String::from_utf8_lossy(&r.body)
                     .to_ascii_lowercase()
@@ -640,7 +538,7 @@ impl Setup {
     }
 
     fn forge_saw_the_real_token(&self) -> bool {
-        self.forge.seen.lock().unwrap().iter().any(|r| {
+        self.forge.seen().iter().any(|r| {
             r.headers.iter().any(|(n, v)| {
                 n.eq_ignore_ascii_case("authorization")
                     && (v.contains(REAL)
@@ -652,6 +550,51 @@ impl Setup {
     }
 }
 
+/// Pull request #1, from a branch `fix` one commit ahead of `main`, and issue #2, made on the
+/// fake's own side as earlier work would have left them, never through the listener: the fake
+/// answers only what its model holds (#9036). Answers #1's head.
+fn seed_a_pull_request_and_an_issue(forge: &FakeForge) -> String {
+    seed(forge, false)
+}
+
+/// [`seed_a_pull_request_and_an_issue`], #1 a draft where `draft` says so.
+fn seed(forge: &FakeForge, draft: bool) -> String {
+    let bare = forge.bare();
+    let out = purlis_core::forklock::output(
+        Command::new("git")
+            .args(["-c", "user.name=t", "-c", &author_email()])
+            .args(["commit-tree", "main^{tree}", "-p", "main", "-m", "fix"])
+            .current_dir(bare)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1"),
+    )
+    .expect("git");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let head = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    git_ok(bare, &["update-ref", "refs/heads/fix", &head]);
+    let pull =
+        format!(r#"{{"title":"Fix","head":"fix","base":"main","body":"b","draft":{draft}}}"#);
+    for (path, body) in [
+        ("pulls", pull.as_str()),
+        ("issues", r#"{"title":"An issue"}"#),
+    ] {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: format!("https://api.github.com/repos/acme/app/{path}"),
+                headers: Vec::new(),
+                body: body.as_bytes().to_vec(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST {path}");
+    }
+    head
+}
+
 #[test]
 fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
     purlis_core::unsteered!();
@@ -659,6 +602,11 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         return;
     }
     let s = setup();
+    seed_a_pull_request_and_an_issue(&s.forge);
+    // `gh pr status` asks whether its base's protection rule requires strict status checks
+    // (`baseRef { branchProtectionRule { requiresStrictStatusChecks } }`, gh 2.106) and its
+    // checks' counts by state, which the proxy carries since the person's ruling on #9041: it
+    // must work like the rest, and any refusal fails the closing `assert_clean`.
     let mut outcomes = Vec::new();
     let mut refused = Vec::new();
     for args in [
@@ -666,11 +614,11 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         vec!["api", "graphql", "-f", "query={ viewer { login } }"],
         vec!["api", "repos/acme/app"],
         vec!["pr", "list", "-R", "github.localhost/acme/app"],
+        vec!["pr", "status", "-R", "github.localhost/acme/app"],
         vec!["pr", "view", "1", "-R", "github.localhost/acme/app"],
         vec!["pr", "checks", "1", "-R", "github.localhost/acme/app"],
-        vec!["pr", "status", "-R", "github.localhost/acme/app"],
         vec!["issue", "list", "-R", "github.localhost/acme/app"],
-        vec!["issue", "view", "1", "-R", "github.localhost/acme/app"],
+        vec!["issue", "view", "2", "-R", "github.localhost/acme/app"],
         vec!["release", "list", "-R", "github.localhost/acme/app"],
         vec!["repo", "view", "github.localhost/acme/app"],
     ] {
@@ -710,12 +658,411 @@ fn gh_reads_pull_requests_issues_releases_and_repos_through_the_socket() {
         "gh api user: ok",
         "gh api graphql -f query={ viewer { login } }: ok",
         "gh pr list -R github.localhost/acme/app: ok",
+        "gh pr status -R github.localhost/acme/app: ok",
+        "gh pr view 1 -R github.localhost/acme/app: ok",
         "gh issue list -R github.localhost/acme/app: ok",
+        "gh issue view 2 -R github.localhost/acme/app: ok",
+        "gh release list -R github.localhost/acme/app: ok",
     ] {
         assert!(
             outcomes.iter().any(|o| o.starts_with(wanted)),
             "{wanted}: {outcomes:#?}"
         );
+    }
+}
+
+/// What the fake forge holds for `acme/app`'s pull request #1, read on its own side.
+fn pull_one(forge: &FakeForge) -> serde_json::Value {
+    let read = forge
+        .send(UpstreamRequest {
+            method: "GET".to_owned(),
+            url: "https://api.github.com/repos/acme/app/pulls/1".to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        })
+        .expect("the fake forge answers");
+    let mut text = Vec::new();
+    let mut reader = read.body;
+    std::io::Read::read_to_end(&mut reader, &mut text).expect("its body");
+    serde_json::from_slice(&text).expect("JSON")
+}
+
+/// **`gh pr ready` and `gh pr edit` on the chat's own pull request** (#8023): the documents the
+/// real gh sends are carried as the REST writes are (#8677) and reach the forge, which makes the
+/// draft ready and takes the new title, body and milestone. A label edit names labels by id
+/// (`addLabelsToLabelable`), which the proxy cannot tell from a merge label, so it stays refused
+/// ([`Refusal::LabelById`](purlis_core::forge::proxy::Refusal)) and never reaches the forge. The
+/// same commands on another repo's pull request are refused.
+#[test]
+fn gh_marks_its_own_draft_ready_and_edits_it_but_not_another_repos() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed(&s.forge, true);
+    // The label `bug` needs no making: it is one of GitHub's default labels, which the fake
+    // holds from the start, and making it again is GitHub's 422 `already_exists`.
+    let made = s
+        .forge
+        .send(UpstreamRequest {
+            method: "POST".to_owned(),
+            url: "https://api.github.com/repos/acme/app/milestones".to_owned(),
+            headers: Vec::new(),
+            body: br#"{"title":"M1"}"#.to_vec(),
+        })
+        .expect("the fake forge answers");
+    assert_eq!(made.status, 201, "POST milestones");
+    let repo = "github.localhost/acme/app";
+    let mut outcomes = Vec::new();
+    for args in [
+        vec!["pr", "ready", "1", "-R", repo],
+        vec!["pr", "edit", "1", "-R", repo, "--title", "Renamed"],
+        vec!["pr", "edit", "1", "-R", repo, "--body", "New body"],
+        vec!["pr", "edit", "1", "-R", repo, "--milestone", "M1"],
+    ] {
+        let (ok, text) = s.gh(&args);
+        outcomes.push(format!("gh {}: {ok} {}", args.join(" "), text.trim()));
+    }
+    let documents = || {
+        s.seen
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, target, _)| target.ends_with("/graphql"))
+            .map(|(_, _, body)| body.clone())
+            .collect::<Vec<_>>()
+            .join("\n---\n")
+    };
+    assert!(
+        outcomes.iter().all(|o| o.contains(": true ")),
+        "gh failed on the chat's own pull request:\n{}\n--- every GraphQL document gh sent:\n{}",
+        outcomes.join("\n"),
+        documents()
+    );
+    s.assert_clean();
+    let pull = pull_one(&s.forge);
+    assert_eq!(pull["draft"], false, "{pull}");
+    assert_eq!(pull["title"], "Renamed", "{pull}");
+    assert_eq!(pull["body"], "New body", "{pull}");
+    assert_eq!(pull["milestone"]["title"], "M1", "{pull}");
+
+    // A label is named by id: refused, and the forge never hears of it.
+    let before = s.refusals();
+    let (ok, text) = s.gh(&["pr", "edit", "1", "-R", repo, "--add-label", "bug"]);
+    assert!(
+        !ok && s.refusals() > before,
+        "gh pr edit --add-label: {text}"
+    );
+    assert!(
+        !s.forge_was_sent("addLabelsToLabelable"),
+        "a label by id reached the forge"
+    );
+    assert!(
+        pull_one(&s.forge)["labels"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+
+    // Another repo's pull request is refused, whatever the command.
+    for args in [
+        vec!["pr", "ready", "1", "-R", "github.localhost/acme/other"],
+        vec![
+            "pr",
+            "edit",
+            "1",
+            "-R",
+            "github.localhost/acme/other",
+            "--title",
+            "X",
+        ],
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.gh(&args);
+        assert!(
+            !ok,
+            "gh {}, on another repo, succeeded: {text}",
+            args.join(" ")
+        );
+        assert!(s.refusals() > before, "gh {}: {text}", args.join(" "));
+        assert!(
+            !s.forge_was_sent("acme/other"),
+            "another repo reached the forge"
+        );
+    }
+}
+
+/// Issues made on the fake's own side, as earlier work would have left them.
+fn seed_issues(forge: &FakeForge, titles: &[&str]) {
+    for title in titles {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: "https://api.github.com/repos/acme/app/issues".to_owned(),
+                headers: Vec::new(),
+                body: serde_json::json!({ "title": title })
+                    .to_string()
+                    .into_bytes(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST issues {title}");
+    }
+}
+
+/// Every request the listener read so far, as `METHOD target`, for a failure to show.
+fn requests_seen(s: &Setup) -> String {
+    s.seen
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(method, target, body)| format!("{method} {target} {body}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// #8399 and #8303: the chat's own issue list, filtered, and `--paginate` past its first page,
+/// whose next page GitHub's `Link` names by `repositories/{id}/`.
+#[test]
+fn gh_lists_and_paginates_the_chats_own_issues_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_issues(&s.forge, &["First flake", "Second flake", "Third flake"]);
+    let (ok, text) = s.gh(&["api", "repos/acme/app/issues?state=all&per_page=100"]);
+    assert!(
+        ok && text.contains("Third flake"),
+        "{text}\n--- seen:\n{}",
+        requests_seen(&s)
+    );
+    let (ok, text) = s.gh(&[
+        "api",
+        "--paginate",
+        "repos/acme/app/issues?state=all&per_page=1",
+        "--jq",
+        ".[].title",
+    ]);
+    assert!(
+        ok && ["First flake", "Second flake", "Third flake"]
+            .iter()
+            .all(|t| text.contains(t)),
+        "{text}\n--- seen:\n{}",
+        requests_seen(&s)
+    );
+    assert!(
+        s.forge_was_sent("repositories/41/issues"),
+        "the second page was not asked by the repo's id: {}",
+        requests_seen(&s)
+    );
+    s.assert_clean();
+}
+
+/// #8081: `gh search issues` and `gh issue list --search`, scoped to the chat's own repo.
+#[test]
+fn gh_searches_the_chats_own_issues_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_a_pull_request_and_an_issue(&s.forge);
+    let mut unanswered = Vec::new();
+    for args in [
+        vec!["search", "issues", "--repo", "acme/app", "--state", "open"],
+        vec![
+            "issue",
+            "list",
+            "-R",
+            "github.localhost/acme/app",
+            "--search",
+            "is:open",
+        ],
+    ] {
+        let (ok, text) = s.gh(&args);
+        if !ok || !text.contains("An issue") {
+            unanswered.push(format!("gh {}: {}", args.join(" "), text.trim()));
+        }
+    }
+    assert!(
+        unanswered.is_empty(),
+        "a search of the chat's own repo did not answer its issue:\n{}\n--- seen:\n{}",
+        unanswered.join("\n"),
+        requests_seen(&s)
+    );
+    s.assert_clean();
+}
+
+/// #8310: code search stays off, even scoped to the chat's own repo (ADR 0128, amended
+/// 2026-12-02: "Code, repository and user searches stay off"), and nothing of it reaches the
+/// forge.
+#[test]
+fn gh_search_code_is_refused_even_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    for args in [
+        vec!["search", "code", "--repo", "acme/app", "fix"],
+        vec!["api", "search/code?q=fix+repo:acme/app"],
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.gh(&args);
+        assert!(
+            !ok && s.refusals() > before && text.contains("doesn't carry this request"),
+            "gh {}: {text}\n--- seen:\n{}",
+            args.join(" "),
+            requests_seen(&s)
+        );
+    }
+    assert!(
+        !s.forge_was_sent("search/code"),
+        "code search reached the forge"
+    );
+}
+
+/// Milestone 1, titled as #8084's was (a space and a `·`), holding issue #1, made on the fake's
+/// own side.
+fn seed_an_issue_in_a_milestone(forge: &FakeForge) {
+    for (path, body) in [
+        ("milestones", r#"{"title":"M66 · UI system"}"#),
+        ("issues", r#"{"title":"In the milestone","milestone":1}"#),
+        ("issues", r#"{"title":"In none"}"#),
+    ] {
+        let made = forge
+            .send(UpstreamRequest {
+                method: "POST".to_owned(),
+                url: format!("https://api.github.com/repos/acme/app/{path}"),
+                headers: Vec::new(),
+                body: body.as_bytes().to_vec(),
+            })
+            .expect("the fake forge answers");
+        assert_eq!(made.status, 201, "POST {path}");
+    }
+}
+
+/// #8078 and #8084: what a steward chat was refused on its own repo on 2026-11-28 is carried now.
+/// `gh issue list --milestone <title>` is a GraphQL issue search naming the milestone by its
+/// quoted title (#8084, refused then as `GraphqlOtherRepo`); `GET search/issues` scoped by
+/// `repo:` finds an issue before filing a duplicate (#8078); and `gh issue create --milestone`
+/// with no labels sends an empty `labelIds`, which names no label (#8084, refused then as
+/// `LabelById`; carried by #8360).
+#[test]
+fn gh_lists_searches_and_files_issues_by_milestone_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_an_issue_in_a_milestone(&s.forge);
+    let repo = "github.localhost/acme/app";
+    let mut outcomes = Vec::new();
+    for args in [
+        vec![
+            "issue",
+            "list",
+            "-R",
+            repo,
+            "--milestone",
+            "M66 · UI system",
+            "--state",
+            "open",
+        ],
+        vec![
+            "api",
+            "search/issues?q=repo:acme/app+is:issue+milestone:%22M66+%C2%B7+UI+system%22",
+        ],
+        vec![
+            "issue",
+            "create",
+            "-R",
+            repo,
+            "--title",
+            "Filed in the milestone",
+            "--body",
+            "b",
+            "--milestone",
+            "M66 · UI system",
+        ],
+    ] {
+        let (ok, text) = s.gh(&args);
+        outcomes.push((args.join(" "), ok, text));
+    }
+    let documents = || -> String {
+        s.seen
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, target, _)| target.ends_with("/graphql"))
+            .map(|(_, _, body)| body.clone())
+            .collect::<Vec<_>>()
+            .join("\n---\n")
+    };
+    for (args, ok, text) in &outcomes {
+        assert!(
+            *ok,
+            "gh {args}: {text}\n--- every GraphQL document gh sent:\n{}",
+            documents()
+        );
+    }
+    let (_, _, listed) = &outcomes[0];
+    assert!(
+        listed.contains("In the milestone") && !listed.contains("In none"),
+        "gh issue list --milestone: {listed}"
+    );
+    let (_, _, found) = &outcomes[1];
+    let found: serde_json::Value = serde_json::from_str(found).expect("search JSON");
+    let titles: Vec<&str> = found["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|i| i["title"].as_str())
+        .collect();
+    assert_eq!(titles, ["In the milestone"], "{found}");
+    assert!(
+        s.forge_was_sent("Filed in the milestone"),
+        "gh issue create did not reach the forge"
+    );
+    s.assert_clean();
+}
+
+/// #8078's other two reads stay refused, by policy, before the forge is asked: REST's issue
+/// timeline carries cross-referenced issues of other repos (ADR 0128, amended 2026-12-02; the
+/// merge-queue events are read through GraphQL's `timelineItems` instead), and a repo's Actions
+/// variable is its administration (the census's `Admin` row), for the person's ruling.
+#[test]
+fn gh_is_refused_an_issues_rest_timeline_and_an_actions_variable_on_the_chats_own_repo() {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    let s = setup();
+    seed_an_issue_in_a_milestone(&s.forge);
+    for (path, rule) in [
+        ("repos/acme/app/issues/1/timeline", "NotOnList"),
+        (
+            "repos/acme/app/actions/variables/BUDGET_RUN_RUNNER",
+            "Admin",
+        ),
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.gh(&["api", path]);
+        assert!(!ok && s.refusals() == before + 1, "gh api {path}: {text}");
+        let refused = s
+            .world
+            .proxy
+            .audit(&s.world.chat)
+            .into_iter()
+            .last()
+            .map(|r| format!("{:?}", r.verdict))
+            .unwrap_or_default();
+        assert!(refused.contains(rule), "gh api {path}: {refused}");
+        let last = path.rsplit('/').next().unwrap_or(path);
+        assert!(!s.forge_was_sent(last), "gh api {path} reached the forge");
     }
 }
 
@@ -736,6 +1083,219 @@ fn glab_reaches_the_forge_through_connect_and_the_chats_own_authority() {
     assert!(s.forge_saw_the_real_token());
 }
 
+/// **The real `glab mr view` and `glab ci get` against GitLab mode** (#8832's acceptance): the
+/// sequences `crates/fake-forge/src/gitlab/glab_tests.rs` replays without a listener, here sent by
+/// glab itself. `glab ci view` needs a terminal, so `ci get` reads the same pipeline.
+#[test]
+fn glab_views_a_merge_request_and_gets_a_pipeline_with_no_unknown_row() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
+    if !tool("glab") {
+        return;
+    }
+    let s = setup();
+    git_ok(s.forge.bare(), &["branch", "fix", "main"]);
+    // The merge request is the test's setup, so it goes to the fake directly, not through glab.
+    let opened = s
+        .forge
+        .send(UpstreamRequest {
+            method: "POST".into(),
+            url: "https://gitlab.com/api/v4/projects/group%2Fproj/merge_requests".into(),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: br#"{"source_branch":"fix","target_branch":"main","title":"Fix it"}"#.to_vec(),
+        })
+        .expect("the fake forge answers");
+    assert_eq!(opened.status, 201, "opening the merge request");
+    s.forge.gitlab_pipeline(
+        "main",
+        &[("build", "success", "built\n"), ("deploy", "manual", "")],
+    );
+
+    let (ok, text) = s.glab(&["mr", "view", "1", "-R", "group/proj"]);
+    assert!(ok && text.contains("Fix it"), "glab mr view: {text}");
+    let (ok, text) = s.glab(&["ci", "get", "-b", "main", "-R", "group/proj"]);
+    assert!(ok && text.contains("build"), "glab ci get: {text}");
+
+    s.assert_clean();
+    assert!(s.forge_saw_the_real_token());
+}
+
+/// **The real `glab mr create` and `glab mr update` on the chat's own project** (#8450): a chat
+/// opens a merge request from its branch, then edits its title and description, through the
+/// route, with nothing refused and no unknown row. One from the default branch, one from a branch
+/// the chat never pushed (#7848), and one on another project, are refused and never reach the
+/// forge. `crates/fake-forge/src/gitlab/glab_tests.rs` replays the same sequence without a
+/// listener.
+#[test]
+fn glab_creates_and_updates_a_merge_request_on_its_own_project() {
+    purlis_core::unsteered!();
+    use crate::support::forge_listener::PROJECT_ID;
+    use purlis_core::forge::createdbranches::{self, CreatedBranch, Via};
+    use purlis_core::forge::proxy::listener::{Upstream as _, UpstreamRequest};
+    if !tool("glab") {
+        return;
+    }
+    let config = tempfile::tempdir().unwrap();
+    let s = setup_in(None, World::recording_to(config.path().to_owned()));
+    git_ok(s.forge.bare(), &["branch", "fix", "main"]);
+    // `fix` is the chat's own: the line the route records when the forge confirms the chat's push
+    // of it (#7848). The fake serves git for `acme/app` alone, so the push itself is not sent.
+    createdbranches::record_via(
+        config.path(),
+        PROJECT_ID,
+        "chat-listener",
+        &[CreatedBranch {
+            host: "gitlab.com".to_owned(),
+            repo: "group/proj".to_owned(),
+            // `group/proj`'s forge id in `World::new`'s repos.
+            repo_id: Some(42),
+            branch: "fix".to_owned(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        }],
+        Some(Via::Route),
+    )
+    .unwrap();
+    // The chat's checkout of the project: `glab mr create` takes the head project from its remote.
+    let project = s.dir.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    git_ok(&project, &["init", "-q", "-b", "fix"]);
+    git_ok(&project, &["commit", "-q", "--allow-empty", "-m", "fix"]);
+    git_ok(
+        &project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://gitlab.com/group/proj.git",
+        ],
+    );
+    let project = Some(project.as_path());
+
+    let (ok, text) = s.glab_in(
+        project,
+        &[
+            "mr",
+            "create",
+            "-s",
+            "fix",
+            "-b",
+            "main",
+            "-t",
+            "Fix it",
+            "-d",
+            "Why it is fixed",
+            "--yes",
+            "-R",
+            "group/proj",
+        ],
+    );
+    assert!(ok, "glab mr create: {text}");
+    let (ok, text) = s.glab_in(
+        project,
+        &[
+            "mr",
+            "update",
+            "1",
+            "-t",
+            "Fix it well",
+            "-d",
+            "Why, at length",
+            "--yes",
+            "-R",
+            "group/proj",
+        ],
+    );
+    assert!(ok, "glab mr update: {text}");
+    s.assert_clean();
+    assert!(s.forge_saw_the_real_token());
+
+    // What the forge holds now is what glab asked for, read on the fake's own side.
+    let mut read = s
+        .forge
+        .send(UpstreamRequest {
+            method: "GET".into(),
+            url: "https://gitlab.com/api/v4/projects/group%2Fproj/merge_requests/1".into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        })
+        .expect("the fake forge answers");
+    let mr: serde_json::Value = serde_json::from_reader(&mut read.body).expect("JSON");
+    assert_eq!(mr["title"], "Fix it well", "{mr}");
+    assert_eq!(mr["description"], "Why, at length", "{mr}");
+    assert_eq!(mr["source_branch"], "fix", "{mr}");
+    assert_eq!(mr["target_branch"], "main", "{mr}");
+
+    for (what, args, needle) in [
+        (
+            "a merge request from the default branch",
+            vec![
+                "mr",
+                "create",
+                "-s",
+                "main",
+                "-b",
+                "fix",
+                "-t",
+                "Back",
+                "-d",
+                "x",
+                "--yes",
+                "-R",
+                "group/proj",
+            ],
+            "\"source_branch\":\"main\"",
+        ),
+        (
+            "a merge request from a branch the chat never pushed",
+            vec![
+                "mr",
+                "create",
+                "-s",
+                "theirs",
+                "-b",
+                "main",
+                "-t",
+                "Not mine",
+                "-d",
+                "x",
+                "--yes",
+                "-R",
+                "group/proj",
+            ],
+            "\"source_branch\":\"theirs\"",
+        ),
+        (
+            "a merge request on another project",
+            vec![
+                "mr",
+                "create",
+                "-s",
+                "fix",
+                "-b",
+                "main",
+                "-t",
+                "Theirs",
+                "-d",
+                "x",
+                "--yes",
+                "-R",
+                "other/proj",
+            ],
+            "other%2fproj",
+        ),
+    ] {
+        let before = s.refusals();
+        let (ok, text) = s.glab_in(project, &args);
+        assert!(!ok, "glab, {what}, succeeded: {text}");
+        assert!(
+            s.refusals() > before,
+            "glab, {what}, was not refused: {text}"
+        );
+        assert!(!s.forge_was_sent(needle), "glab, {what}, reached the forge");
+    }
+}
+
 #[test]
 fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route() {
     purlis_core::unsteered!();
@@ -744,19 +1304,23 @@ fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route
         return;
     }
     let s = setup();
+    // GitLab mode's pipeline on `main`, whose one job failed (#8832).
+    let pipeline = s.forge.gitlab_pipeline(
+        "main",
+        &[("build", "failed", "Running with the runner\nJOBLOGLINE\n")],
+    );
+    let (job, retry) = (
+        pipeline.jobs[0].to_string(),
+        format!("projects/group%2Fproj/pipelines/{}/retry", pipeline.id),
+    );
     let (ok, text) = s.glab(&["ci", "list", "-R", "group/proj"]);
     assert!(ok, "glab ci list: {text}");
-    let (ok, text) = s.glab(&["ci", "trace", "5", "-R", "group/proj"]);
+    let (ok, text) = s.glab(&["ci", "trace", &job, "-R", "group/proj"]);
     assert!(ok && text.contains("JOBLOGLINE"), "glab ci trace: {text}");
-    let (ok, text) = s.glab(&[
-        "api",
-        "-X",
-        "POST",
-        "projects/group%2Fproj/pipelines/9/retry",
-    ]);
+    let (ok, text) = s.glab(&["api", "-X", "POST", &retry]);
     assert!(ok, "glab api pipeline retry: {text}");
     assert!(
-        s.forge_was_sent("pipelines/9/retry"),
+        s.forge_was_sent(&format!("pipelines/{}/retry", pipeline.id)),
         "the retry did not reach the forge"
     );
     // Nothing a tool sent was refused, and the forge saw the real token only.
@@ -764,10 +1328,10 @@ fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route
     assert!(s.forge_saw_the_real_token());
     // A job's retry can start a manual job at once, so it is not carried: `glab ci retry` fails
     // and the forge never hears of it.
-    let (ok, text) = s.glab(&["ci", "retry", "5", "-R", "group/proj"]);
+    let (ok, text) = s.glab(&["ci", "retry", &job, "-R", "group/proj"]);
     assert!(!ok, "glab ci retry of a job succeeded: {text}");
     assert!(
-        !s.forge_was_sent("jobs/5/retry"),
+        !s.forge_was_sent(&format!("jobs/{job}/retry")),
         "a job retry reached the forge"
     );
 }
@@ -891,8 +1455,19 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
         move |_, said| kept.lock().unwrap().push(said.to_owned()),
     );
     let s = setup_in(None, World::with_merge_stance(Arc::new(stance)));
+    // The fake merges only a pull request it holds, at its head (#9036).
+    let head = seed_a_pull_request_and_an_issue(&s.forge);
     if have_gh {
-        let (ok, text) = s.gh(&["api", "-X", "PUT", "repos/acme/app/pulls/1/merge"]);
+        let (ok, text) = s.gh(&[
+            "api",
+            "-X",
+            "PUT",
+            "repos/acme/app/pulls/1/merge",
+            "-f",
+            "merge_method=merge",
+            "-f",
+            &format!("sha={head}"),
+        ]);
         assert!(ok, "gh, a merge under log: {text}");
         assert!(s.forge_was_sent("pulls/1/merge"), "the merge was not sent");
         // Another repo, and the token, stay out of reach.
@@ -912,6 +1487,8 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             "-X",
             "PUT",
             "projects/group%2Fproj/merge_requests/1/merge",
+            "-f",
+            "sha=abc1234def5678abc1234def5678abc1234def56",
         ]);
         assert!(
             !text.contains("purlis refused"),
@@ -927,6 +1504,150 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             .iter()
             .all(|said| said.ends_with("acme/app") || said.ends_with("group/proj"))
     );
+}
+
+/// Every merge or enqueue a [`World::holding_with_objects`] proxy asked the person about.
+#[derive(Default)]
+struct Asked(Mutex<Vec<purlis_core::heldact::Requested>>);
+
+struct Asks(Arc<Asked>);
+
+impl purlis_core::forge::proxy::HeldSink for Asks {
+    fn ask(
+        &self,
+        _: &purlis_core::forge::proxy::ChatId,
+        requested: &purlis_core::heldact::Requested,
+    ) -> String {
+        self.0
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(requested.clone());
+        "purlis holds merges. It has asked the person.".to_owned()
+    }
+}
+
+/// [`setup_with`]'s proxy, under `guards.merge` = `mode`, with a person to ask, as the app wires
+/// it: what it asked is kept in the [`Asked`].
+fn setup_holding(mode: Mode) -> (Setup, Arc<Asked>) {
+    let asked = Arc::new(Asked::default());
+    let forge = Arc::new(OnceLock::new());
+    let stance =
+        purlis_core::forge::mergestance::PolicyMergeStance::reading(move || mode, |_, _| {});
+    let s = setup_in(
+        None,
+        World::holding_with_objects(
+            Box::new(AsksTheForge(Arc::clone(&forge))),
+            Box::new(Asks(Arc::clone(&asked))),
+            Arc::new(stance),
+        ),
+    );
+    assert!(forge.set(Arc::clone(&s.forge)).is_ok(), "set once");
+    (s, asked)
+}
+
+/// **`gh pr merge N` where the base lands through a merge queue** (#8678). gh sends
+/// `enablePullRequestAutoMerge` there, whatever strategy it is given ("The merge strategy for main
+/// is set by the merge queue"), and auto-merge is refused in every mode and never held (#8766): it
+/// pins the head only as it is turned on. So the refusal names the route that does reach the
+/// person: an `enqueuePullRequest` pinned to the head, which `enforce` holds as an Ask to enqueue
+/// and `log` carries. Followed as said, that route does what it says. `log` carries it because the
+/// forge says it keeps the head once merged (`deleteBranchOnMerge` false, read through
+/// [`AsksTheForge::pull_head`]): the head is not the chat's own push, so one it would delete is
+/// held whatever the mode (#7848).
+#[test]
+fn gh_pr_merge_where_the_base_has_a_merge_queue_is_refused_naming_the_enqueue_that_reaches_the_person()
+ {
+    purlis_core::unsteered!();
+    if !tool("gh") {
+        return;
+    }
+    for mode in [Mode::Enforce, Mode::Log] {
+        let (s, asked) = setup_holding(mode);
+        let head = seed_a_pull_request_and_an_issue(&s.forge);
+        s.forge.merge_queue().require("main");
+
+        let before = s.refusals();
+        let (ok, text) = s.gh(&[
+            "pr",
+            "merge",
+            "1",
+            "--merge",
+            "-R",
+            "github.localhost/acme/app",
+        ]);
+        let sent: Vec<String> = s
+            .seen
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(_, _, body)| body.chars().take(300).collect())
+            .collect();
+        assert!(!ok, "{mode:?}: gh pr merge succeeded: {text}");
+        assert!(
+            s.refusals() > before,
+            "{mode:?}: gh pr merge was not refused: {text}\nsent: {sent:#?}"
+        );
+        assert!(
+            !s.forge_was_sent("enablePullRequestAutoMerge"),
+            "{mode:?}: auto-merge reached the forge"
+        );
+        assert!(
+            asked.0.lock().unwrap().is_empty(),
+            "{mode:?}: auto-merge was held: {:?}",
+            asked.0.lock().unwrap()
+        );
+        assert!(
+            text.contains("enqueuePullRequest") && text.contains("expectedHeadOid"),
+            "{mode:?}: the refusal does not name the route that reaches the person: {text}\nsent: {sent:#?}"
+        );
+        assert!(
+            s.forge.merge_queue().entries("main").is_empty(),
+            "{mode:?}: queued by a refused merge"
+        );
+
+        // The route the refusal names, followed as said.
+        let (ok, node) = s.gh(&["api", "repos/acme/app/pulls/1", "--jq", ".node_id"]);
+        assert!(ok, "{mode:?}: the pull request's node id: {node}");
+        let (ok, text) = s.gh(&[
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{position}}}",
+            "-f",
+            &format!("id={}", node.trim()),
+            "-f",
+            &format!("sha={head}"),
+        ]);
+        let entries = s.forge.merge_queue().entries("main");
+        match mode {
+            Mode::Enforce => {
+                assert!(!ok, "enforce: the enqueue was carried: {text}");
+                let asked = asked.0.lock().unwrap();
+                assert_eq!(
+                    *asked,
+                    vec![purlis_core::heldact::Requested::land_of(
+                        purlis_core::mergehold::Repo::try_from("acme/app").unwrap(),
+                        1,
+                        purlis_core::mergehold::LandAs::Enqueue,
+                        purlis_core::mergehold::HeadSha::try_from(head.as_str()).unwrap(),
+                    )],
+                    "enforce: the person was not asked to enqueue #1: {text}"
+                );
+                assert!(entries.is_empty(), "enforce: queued unasked: {entries:?}");
+            }
+            _ => {
+                assert!(ok, "log: the pinned enqueue was refused: {text}");
+                assert!(asked.0.lock().unwrap().is_empty(), "log: asked");
+                assert_eq!(
+                    entries.iter().map(|e| e.pr).collect::<Vec<_>>(),
+                    vec![1],
+                    "log: #1 is not queued: {text}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -964,13 +1685,13 @@ fn git_clones_fetches_and_pushes_a_branch_it_made_but_not_the_default_branch() {
     let refs = purlis_core::forklock::output(
         Command::new("git")
             .args(["branch", "--list"])
-            .current_dir(&s.forge.bare),
+            .current_dir(s.forge.bare()),
     )
     .unwrap();
     assert!(String::from_utf8_lossy(&refs.stdout).contains("mine"));
 
     // The default branch, a tag and a delete are refused by the proxy, and nothing reaches the forge.
-    let before = s.forge.seen.lock().unwrap().len();
+    let before = s.forge.seen().len();
     git_ok(&work, &["tag", "v1"]);
     for args in [
         vec!["push", "origin", "HEAD:refs/heads/main"],
@@ -988,14 +1709,87 @@ fn git_clones_fetches_and_pushes_a_branch_it_made_but_not_the_default_branch() {
     }
     let posts = s
         .forge
-        .seen
-        .lock()
-        .unwrap()
+        .seen()
         .iter()
         .skip(before)
         .filter(|r| r.method == "POST")
         .count();
     assert_eq!(posts, 0, "a refused push reached the forge");
+}
+
+/// #7679 on the fake's scripted CI (#8831): a push of the chat's own branch starts a run, and
+/// `gh run view <id> --json jobs` reads the run, then follows its `jobs_url`, an absolute
+/// `https://api.github.com/...` address on the fake's real host name, through the socket.
+#[test]
+fn gh_run_view_json_jobs_follows_a_scripted_runs_jobs_url_through_the_socket() {
+    purlis_core::unsteered!();
+    if !tool("gh") || !tool("git") {
+        return;
+    }
+    let s = setup();
+    s.forge.ci().on_push(
+        "mine",
+        fake_forge::Plan::new("CI")
+            .job(fake_forge::Job::new(
+                "build",
+                fake_forge::Conclusion::Success,
+            ))
+            .job(fake_forge::Job::new(
+                "test",
+                fake_forge::Conclusion::Failure,
+            )),
+    );
+    let work = s.dir.path().join("clone");
+    let (ok, text) = s.git(
+        s.dir.path(),
+        &[
+            "clone",
+            "https://github.com/acme/app.git",
+            work.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    std::fs::write(work.join("a.txt"), "a\n").unwrap();
+    git_ok(&work, &["add", "-A"]);
+    git_ok(&work, &["commit", "-q", "-m", "a"]);
+    let (ok, text) = s.git(&work, &["push", "origin", "HEAD:refs/heads/mine"]);
+    assert!(ok, "{text}");
+    // The clock moves past the push, the queue and both jobs: the run has finished.
+    s.forge
+        .clock()
+        .advance(std::time::Duration::from_secs(3600));
+
+    let (ok, text) = s.gh(&[
+        "api",
+        "repos/acme/app/actions/runs?branch=mine",
+        "--jq",
+        ".workflow_runs[0].id",
+    ]);
+    assert!(ok, "gh api actions/runs: {text}");
+    let id = text.trim().to_owned();
+    let (ok, text) = s.gh(&[
+        "run",
+        "view",
+        &id,
+        "--json",
+        "jobs",
+        "-R",
+        "github.localhost/acme/app",
+    ]);
+
+    assert!(ok, "gh run view --json jobs: {text}");
+    assert!(
+        text.contains("\"build\"") && text.contains("\"failure\""),
+        "{text}"
+    );
+    assert!(
+        s.forge
+            .seen()
+            .iter()
+            .any(|r| r.url.contains(&format!("/actions/runs/{id}/jobs"))),
+        "the jobs were not read from the run's jobs_url"
+    );
+    s.assert_clean_after_git_challenges();
 }
 
 /// A gate that holds a push of a branch named `ci-…`, as the app's holds a push that changes CI
@@ -1064,20 +1858,13 @@ fn the_apps_own_git_for_a_chat_pushes_through_the_listener_and_a_held_push_reach
     let refs = purlis_core::forklock::output(
         Command::new("git")
             .args(["branch", "--list"])
-            .current_dir(&s.forge.bare),
+            .current_dir(s.forge.bare()),
     )
     .unwrap();
     assert!(String::from_utf8_lossy(&refs.stdout).contains("brokered"));
 
     // A push the gate holds is answered by the listener and reaches the forge never.
-    let before = s
-        .forge
-        .seen
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|r| r.method == "POST")
-        .count();
+    let before = s.forge.seen().iter().filter(|r| r.method == "POST").count();
     let held = push("ci-workflow");
     assert!(!held.ok(), "a held push was sent");
     // Git prints purlis's reason, not "RPC failed; HTTP 403" (#7486).
@@ -1090,14 +1877,7 @@ fn the_apps_own_git_for_a_chat_pushes_through_the_listener_and_a_held_push_reach
         "{}",
         held.err
     );
-    let after = s
-        .forge
-        .seen
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|r| r.method == "POST")
-        .count();
+    let after = s.forge.seen().iter().filter(|r| r.method == "POST").count();
     assert_eq!(before, after, "a held push reached the forge");
 }
 
@@ -1256,6 +2036,132 @@ fn a_push_the_gate_refuses_or_holds_says_why_in_gits_own_output_for_each_ref_and
     }
 }
 
+/// Bytes no compression makes smaller, so a commit holding them makes a pack at least as big.
+fn incompressible(len: usize) -> Vec<u8> {
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()[0]
+        })
+        .collect()
+}
+
+#[test]
+fn a_held_push_of_an_explicit_sha_to_a_branch_says_why_whatever_its_size() {
+    purlis_core::unsteered!();
+    if !tool("git") {
+        return;
+    }
+    use crate::support::forge_listener::{ACME_APP_ID, PROJECT_ID};
+    use purlis_core::forge::createdbranches::{self, CreatedBranch};
+    use purlis_core::worktree::git::{Isolated, isolated, run_network};
+    let config = tempfile::tempdir().unwrap();
+    let s = setup_in(
+        Some(Arc::new(RefusesAndHolds)),
+        World::recording_to(config.path().to_owned()),
+    );
+    // The pull request's branch is on the forge already, so `<sha>:ci-pr` names it, and the chat
+    // made it: its record has the tip the push starts from, so the push reaches the gate's hold
+    // and not the refusal of a branch the chat does not own.
+    git_ok(s.forge.bare(), &["branch", "ci-pr", "main"]);
+    let base = {
+        let out = purlis_core::forklock::output(
+            Command::new("git")
+                .args(["rev-parse", "refs/heads/ci-pr"])
+                .current_dir(s.forge.bare()),
+        )
+        .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    createdbranches::record(
+        config.path(),
+        PROJECT_ID,
+        "chat-listener",
+        &[CreatedBranch {
+            host: "github.com".to_owned(),
+            repo: "acme/app".to_owned(),
+            repo_id: Some(ACME_APP_ID),
+            branch: "ci-pr".to_owned(),
+            tip: base.clone(),
+            fast_forward_only: false,
+        }],
+    )
+    .unwrap();
+    let work = s.dir.path().join("clone");
+    let (ok, text) = s.git(
+        s.dir.path(),
+        &[
+            "clone",
+            "https://github.com/acme/app.git",
+            work.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    std::fs::create_dir_all(work.join(".github/workflows")).unwrap();
+    std::fs::write(work.join(".github/workflows/ci.yml"), "on: push\n").unwrap();
+    // A pack larger than git's post buffer is announced by a probe request (a lone flush packet)
+    // before the push itself is sent.
+    std::fs::write(work.join("big.bin"), incompressible(300 * 1024)).unwrap();
+    git_ok(&work, &["add", "-A"]);
+    git_ok(&work, &["commit", "-q", "-m", "ci"]);
+    let sha = {
+        let out = purlis_core::forklock::output(
+            Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&work),
+        )
+        .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let route = production_route(&s, s.app_port(), &s.ca_file);
+    let isolation = Isolated::default().through_route(route);
+    for version in ["0", "2"] {
+        let config = format!("protocol.version={version}");
+        for buffer in ["1m", "64k"] {
+            let buffer = format!("http.postBuffer={buffer}");
+            for refspec in [format!("{sha}:ci-pr"), format!("{sha}:refs/heads/ci-pr")] {
+                let args = [
+                    "-c",
+                    config.as_str(),
+                    "-c",
+                    buffer.as_str(),
+                    "push",
+                    "origin",
+                    refspec.as_str(),
+                ];
+                let held = isolated(&isolation, || {
+                    run_network(&work, Some("!'/nonexistent/gh' auth git-credential"), &args)
+                })
+                .expect("git ran");
+                let case = format!("v{version}, {buffer}, {refspec}");
+                assert!(!held.ok(), "{case}: a held push was sent");
+                assert!(
+                    held.err.contains("[remote rejected]")
+                        && held.err.contains("waits in Asks")
+                        && !held.err.contains("hung up")
+                        && !held.err.contains("Everything up-to-date"),
+                    "{case}: {}",
+                    held.err
+                );
+            }
+        }
+    }
+    let tip = purlis_core::forklock::output(
+        Command::new("git")
+            .args(["rev-parse", "refs/heads/ci-pr"])
+            .current_dir(s.forge.bare()),
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&tip.stdout).trim(),
+        base,
+        "the held push reached the forge"
+    );
+}
+
 /// A pin on `github.com`, as policy would set it.
 struct PinsGithub;
 
@@ -1296,7 +2202,7 @@ fn the_apps_own_git_for_a_chat_is_refused_a_pinned_forge_and_the_door_is_never_d
     git_ok(&work, &["commit", "-q", "-m", "a"]);
     let route = production_route(&s, s.app_port(), &s.ca_file);
     let isolation = Isolated::default().through_route(route);
-    let before = s.forge.seen.lock().unwrap().len();
+    let before = s.forge.seen().len();
     let pushed = isolated(&isolation, || {
         run_network(
             &work,
@@ -1313,7 +2219,7 @@ fn the_apps_own_git_for_a_chat_is_refused_a_pinned_forge_and_the_door_is_never_d
     );
     assert_eq!(
         before,
-        s.forge.seen.lock().unwrap().len(),
+        s.forge.seen().len(),
         "the forge saw a request for a pinned forge"
     );
 }
@@ -1358,6 +2264,47 @@ fn the_apps_relay_answers_a_pinned_forge_and_its_api_host_with_the_pin_and_dials
         door.accept().is_err(),
         "the door was dialled for a pinned forge"
     );
+}
+
+/// **The app's relay reads a `CONNECT` target as every forge door does** (#8734): port 0 and a
+/// host of bytes no host has are no host and port, answered `400` in the doors' words, and no door
+/// is dialled for them.
+#[test]
+fn the_apps_relay_answers_400_to_what_no_forge_door_reads_as_a_host_and_port() {
+    purlis_core::unsteered!();
+    use std::io::Read;
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    door.set_nonblocking(true).unwrap();
+    let world = World::new();
+    let relay = app_relay(door.local_addr().unwrap(), &world, Arc::new(PinsNothing));
+    for target in ["github.com:0", "github.com/x:443", "git_hub.com:443"] {
+        let mut client = std::net::TcpStream::connect(relay.addr()).unwrap();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        write!(
+            client,
+            "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n"
+        )
+        .unwrap();
+        let mut said = String::new();
+        let _ = client.read_to_string(&mut said);
+        assert!(said.starts_with("HTTP/1.1 400"), "{target}: {said}");
+        assert!(
+            said.contains(purlis_core::sandbox::egress::NOT_A_HOST_AND_PORT),
+            "{target}: {said}"
+        );
+    }
+    assert!(door.accept().is_err(), "a door was dialled");
+}
+
+/// No forge pinned.
+struct PinsNothing;
+
+impl Pin for PinsNothing {
+    fn pinned(&self, _: &str, _: u16) -> Option<String> {
+        None
+    }
 }
 
 /// The pin as the policy answers it: `github.com` pinned, so its forge's other names are too.
@@ -1473,9 +2420,7 @@ fn the_chats_route(s: &Setup, ca: &Path) -> purlis_core::worktree::git::NetworkR
 /// too, so a test compares the count before and after the call it means to test.
 fn times_the_forge_was_asked_which_commits_it_has(s: &Setup) -> usize {
     s.forge
-        .seen
-        .lock()
-        .unwrap()
+        .seen()
         .iter()
         .filter(|r| r.url.contains("info/refs") && r.url.ends_with("service=git-upload-pack"))
         .count()

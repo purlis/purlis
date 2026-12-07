@@ -388,6 +388,28 @@ fn a_process_that_is_not_the_app_takes_the_apps_answer_and_never_the_folder_it_n
 }
 
 #[test]
+fn a_process_that_is_not_the_app_takes_the_start_only_to_tighten() {
+    // [`ENV`], the start's resolution, raises the app's answer and never lowers it; read through
+    // the test's stand-in for the environment, so a test run inside a chat reads as CI (#8238).
+    let _home = OwnConfigHome::new();
+    let named = plane("[policy]\ntemplate = \"open\"\n", None);
+    let watch = Resolved::of(&Settings::default(), &Locks::none());
+    crate::secrets::seal::set_for_this_test(None);
+    set_in_the_app_for_this_test(false);
+    answered_by_the_app(Some(watch.clone()));
+    set_started_for_this_test(Some("guards.git=enforce"));
+    let tightened = in_force(named.path());
+    set_started_for_this_test(Some("secrets=off"));
+    let not_loosened = in_force(named.path());
+    set_started_for_this_test(None);
+    set_in_the_app_for_this_test(true);
+    crate::secrets::seal::set_for_this_test(Some(vec![7; 32]));
+    assert_eq!(watch.mode(Family::GuardsGit), Mode::Log);
+    assert_eq!(tightened.mode(Family::GuardsGit), Mode::Enforce);
+    assert_eq!(not_loosened.mode(Family::Secrets), Mode::Enforce);
+}
+
+#[test]
 fn in_the_app_a_press_reaches_every_chat_at_once() {
     let _home = OwnConfigHome::new();
     let root = plane("[policy]\ntemplate = \"strict\"\n", None);
@@ -750,9 +772,11 @@ fn a_record_removed_under_its_anchor_refuses_every_dispatch_across_personas() {
     object.remove("policy_seal");
     std::fs::write(&file, doc.to_string()).expect("written");
     assert!(broken(root.path()));
+    // Refused as strict mode's, by the unaccepted policy (ADR 0130 §7), never blamed on the
+    // nevers, which the broken acceptance alone leaves unread.
     assert_eq!(
         a_dispatch_across_personas(root.path()),
-        crate::dispatchgrant::Covers::Unread
+        crate::dispatchgrant::Covers::NeversUnaccepted
     );
     // The press, on the committed file as it stands, mends it.
     press(root.path(), &digest_of(root.path())).expect("pressed again");
@@ -815,7 +839,7 @@ fn a_git_folder_copied_aside_and_back_is_no_fresh_install() {
     assert_eq!(in_force(root.path()), broken_accepted());
     assert_eq!(
         a_dispatch_across_personas(root.path()),
-        crate::dispatchgrant::Covers::Unread
+        crate::dispatchgrant::Covers::NeversUnaccepted
     );
 }
 
@@ -1409,6 +1433,228 @@ fn a_blob_git_cannot_read_at_head_is_strict_and_only_a_missing_path_is_no_file()
 }
 
 #[test]
+fn the_committed_file_at_head_is_read_with_no_program_started() {
+    // #8068, FS-C1c: `HEAD` and its blob are read in this process, and each read reads them as
+    // they stand, so the working tree's file is still never the project's.
+    let _home = OwnConfigHome::new();
+    let open = "[policy]\ntemplate = \"open\"\n";
+    let root = a_committed_plane(open);
+    std::fs::write(
+        root.path().join("charter.toml"),
+        "[policy]\ntemplate = \"strict\"\n",
+    )
+    .expect("an edit not committed");
+    let (text, tally) = crate::forklock::counting::counted(|| committed_text(root.path()));
+    assert_eq!(text, Ok(Some(open.to_owned())));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+    let (_, tally) = crate::forklock::counting::counted(|| in_force(root.path()));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+
+    // A commit that moves `HEAD` is read at once: nothing was kept from the read before.
+    for args in [
+        &["add", "charter.toml"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "strict",
+        ],
+    ] {
+        let ran = git_in(root.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    assert_eq!(Settings::read(root.path()).template, Template::Strict);
+}
+
+#[test]
+fn a_plane_below_its_repositorys_top_reads_its_own_file_at_head_in_process() {
+    // `./charter.toml` is the plane's own file, as git names it asked in the plane's folder,
+    // not the one at the repository's top.
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"strict\"\n", None);
+    let below = top.path().join("below");
+    std::fs::create_dir(&below).expect("a folder below");
+    std::fs::write(
+        below.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("its file");
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "p",
+        ],
+    ] {
+        let ran = git_in(top.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    let (text, tally) = crate::forklock::counting::counted(|| committed_text(&below));
+    assert_eq!(text, Ok(Some("[policy]\ntemplate = \"open\"\n".to_owned())));
+    assert_eq!(tally.started, 0, "{:?}", tally.programs);
+}
+
+#[test]
+fn under_a_brokered_commands_isolation_git_reads_the_committed_file() {
+    // An isolation gives git a ceiling and pinned git directories the in-process read does not
+    // take, so git is asked there, and answers as it always has.
+    let _home = OwnConfigHome::new();
+    let open = "[policy]\ntemplate = \"open\"\n";
+    let root = a_committed_plane(open);
+    let held = crate::worktree::git::Isolated::default();
+    let (text, tally) = crate::forklock::counting::counted(|| {
+        crate::worktree::git::isolated(&held, || committed_text(root.path()))
+    });
+    assert_eq!(text, Ok(Some(open.to_owned())));
+    assert!(tally.started > 0, "git was not asked");
+}
+
+/// The arguments that commit what is staged.
+const COMMIT: [&str; 8] = [
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "p",
+];
+
+/// The project at `root` reads as a file that does not read: `strict`.
+fn assert_reads_strict(root: &Path) {
+    let settings = Settings::read(root);
+    assert_eq!(settings.template, Template::Strict, "{settings:?}");
+    assert!(settings.unread);
+}
+
+/// Takes the object `rev` names out of `root`'s repository, as a damaged clone might lack it.
+fn lose_object(root: &Path, rev: &str) {
+    let named = git_in(root, &["rev-parse", rev]);
+    assert!(named.status.success(), "{rev}: {named:?}");
+    let id = String::from_utf8(named.stdout).expect("utf-8");
+    let id = id.trim();
+    let common = git_in(root, &["rev-parse", "--git-common-dir"]);
+    let common = root.join(String::from_utf8(common.stdout).expect("utf-8").trim());
+    std::fs::remove_file(common.join("objects").join(&id[..2]).join(&id[2..]))
+        .expect("a loose object");
+}
+
+#[test]
+fn a_head_whose_tree_is_missing_is_strict_not_a_project_that_says_nothing() {
+    // #8238: `HEAD` resolves, and `git show` says the file "exists on disk, but not in 'HEAD'"
+    // where it could not read `HEAD`'s tree at all.
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("[policy]\ntemplate = \"open\"\n");
+    lose_object(root.path(), "HEAD^{tree}");
+    assert!(committed_text(root.path()).is_err());
+    assert_reads_strict(root.path());
+}
+
+#[test]
+fn a_head_whose_commit_is_missing_is_strict_not_a_project_that_says_nothing() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("[policy]\ntemplate = \"open\"\n");
+    lose_object(root.path(), "HEAD");
+    assert!(committed_text(root.path()).is_err());
+    assert_reads_strict(root.path());
+}
+
+#[test]
+fn a_tree_missing_on_the_way_to_a_plane_below_the_top_is_strict() {
+    // `HEAD`'s own tree reads; the tree of the plane's folder below it does not.
+    let _home = OwnConfigHome::new();
+    let top = plane("[policy]\ntemplate = \"strict\"\n", None);
+    let below = top.path().join("below");
+    std::fs::create_dir(&below).expect("a folder below");
+    std::fs::write(
+        below.join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("its file");
+    for args in [&["init", "-q"][..], &["add", "."], &COMMIT] {
+        let ran = git_in(top.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    lose_object(top.path(), "HEAD:below");
+    assert!(committed_text(&below).is_err());
+}
+
+#[test]
+fn a_worktree_whose_commondir_names_another_repository_is_strict() {
+    // A linked worktree's `HEAD`, detached, is its own and resolves. Its git directory is kept
+    // outside the repository's `worktrees` (a layout the link check takes), and its `commondir`
+    // names an empty repository, where no object of it is: `git show` says "exists on disk,
+    // but not in 'HEAD'" (#8238).
+    let _home = OwnConfigHome::new();
+    let main = a_committed_plane("[policy]\ntemplate = \"open\"\n");
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    let linked = elsewhere.path().join("linked");
+    let added = git_in(
+        main.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().expect("utf-8"),
+        ],
+    );
+    assert!(added.status.success(), "{added:?}");
+    let admin = elsewhere.path().join("admin");
+    std::fs::rename(main.path().join(".git/worktrees/linked"), &admin).expect("moved");
+    std::fs::write(
+        linked.join(".git"),
+        format!("gitdir: {}\n", admin.display()),
+    )
+    .expect("the link");
+    let other = elsewhere.path().join("other");
+    std::fs::create_dir(&other).expect("a folder");
+    let init = git_in(&other, &["init", "-q"]);
+    assert!(init.status.success(), "{init:?}");
+    std::fs::write(
+        admin.join("commondir"),
+        format!("{}\n", other.join(".git").display()),
+    )
+    .expect("the wrong commondir");
+    let resolves = git_in(&linked, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+    assert!(resolves.status.success(), "{resolves:?}");
+    let shown = git_in(&linked, &["show", "HEAD:./charter.toml"]);
+    assert_eq!(shown.status.code(), Some(128), "{shown:?}");
+    assert!(committed_text(&linked).is_err());
+    assert_reads_strict(&linked);
+}
+
+#[test]
+fn git_asked_of_a_head_that_reads_and_holds_no_file_says_the_project_says_nothing() {
+    // The other side of #8238: every tree reads and none names the file. Under an isolation,
+    // so git is asked and not the in-process read.
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    for args in [&["rm", "-q", "--cached", "charter.toml"][..], &COMMIT] {
+        let ran = git_in(root.path(), args);
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+    let held = crate::worktree::git::Isolated::default();
+    let (text, tally) = crate::forklock::counting::counted(|| {
+        crate::worktree::git::isolated(&held, || committed_text(root.path()))
+    });
+    assert_eq!(text, Ok(None));
+    assert!(tally.started > 0, "git was not asked");
+}
+
+#[test]
 fn a_head_git_could_not_read_once_is_never_kept_as_accepted() {
     // #7073: strict while git cannot read `HEAD`, and back to what was pressed once it can,
     // with no press: a git that failed once is no tightening the project made.
@@ -1467,8 +1713,8 @@ fn a_log_line_is_not_a_read_of_the_whole_log() {
 
 #[test]
 fn a_press_with_a_seal_key_another_program_made_says_how_to_recover_and_then_accepts() {
-    // #7073: the app cannot delete an item another program owns, so the press says which item
-    // to delete and how; once it is gone, the next press makes a key and accepts.
+    // #7073, #7714: Accept says when this happens without claiming who made the item, and how
+    // to recover by hand; once the item is gone, the next press makes a key and accepts.
     let _home = OwnConfigHome::new();
     let root = plane("[policy]\ntemplate = \"open\"\n", None);
     crate::secrets::seal::set_foreign_for_this_test(true);
@@ -1477,9 +1723,14 @@ fn a_press_with_a_seal_key_another_program_made_says_how_to_recover_and_then_acc
     let why = refused.expect_err("nothing accepted").to_string();
     assert_eq!(why, crate::secrets::seal::FOREIGN_KEY);
     assert!(
-        why.contains("security delete-generic-password -s purlis-seal"),
+        why.contains("This happens after an update that macOS treats as a different app"),
         "{why}"
     );
+    assert!(
+        !why.contains("earlier build"),
+        "never claims the origin: {why}"
+    );
+    assert!(why.contains("Keychain Access"), "{why}");
     press(root.path(), &digest_of(root.path())).expect("accepted once the item is gone");
     assert!(!broken(root.path()));
     assert_eq!(in_force(root.path()).mode(Family::GuardsGit), Mode::Off);
@@ -1704,4 +1955,1415 @@ fn the_protected_list_and_the_lineage_denial_are_kept_and_read_back() {
     let read = Resolved::of_kept_for_test(&old);
     assert!(read.lineage());
     assert!(read.protected_branches().is_empty());
+}
+
+// ---- the workflows a chat may dispatch (#8381) ------------------------------------------------
+
+const DISPATCH: &str = "[workflow_dispatch]\n\"Acme/App\" = [\"ci.yml\", \"stories.yaml\"]\n";
+
+#[test]
+fn a_project_that_lists_no_workflow_lets_none_be_dispatched() {
+    for settings in [Settings::from_text(None), said(""), said("[policy]\n")] {
+        assert!(settings.dispatchable.is_empty());
+    }
+}
+
+#[test]
+fn only_a_github_repo_and_a_workflows_file_name_are_listed() {
+    let settings = said(concat!(
+        "[workflow_dispatch]\n",
+        "\"Acme/App\" = [\"ci.yml\", \"ci.yml\", \"161335\", \"x/ci.yml\", \"..yml\", ",
+        "\".hidden.yml\", \"ci%2Fx.yml\", \"notes.txt\", 7]\n",
+        "\"group/sub/proj\" = [\"ci.yml\"]\n",
+        "\"no-owner\" = [\"ci.yml\"]\n",
+        "\"acme/lib\" = \"ci.yml\"\n",
+    ));
+    assert_eq!(settings.dispatchable, ["acme/app:ci.yml"]);
+    assert_eq!(
+        dispatchable_for(&settings.dispatchable, "acme/app"),
+        ["ci.yml"]
+    );
+    assert!(dispatchable_for(&settings.dispatchable, "acme/lib").is_empty());
+}
+
+#[test]
+fn a_policy_that_does_not_read_lists_no_dispatchable_workflow() {
+    for text in [
+        format!("{DISPATCH}[policy]\nnot_a_family = \"off\"\n"),
+        format!("policy = 3\n{DISPATCH}"),
+        "workflow_dispatch = [unclosed\n".to_owned(),
+    ] {
+        assert!(said(&text).dispatchable.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_workflow_listed_only_in_the_local_file_is_not_dispatchable() {
+    let _home = OwnConfigHome::new();
+    let root = plane("", Some(DISPATCH));
+    assert!(Settings::read(root.path()).dispatchable.is_empty());
+}
+
+#[test]
+fn a_commit_that_adds_a_workflow_waits_for_the_press_and_one_that_drops_it_holds_at_once() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    assert!(dispatchable_workflows_in_force(root.path()).is_empty());
+    // Listed: still refused until the person presses.
+    commit_file(root.path(), DISPATCH);
+    assert!(dispatchable_workflows_in_force(root.path()).is_empty());
+    let waiting = standing(root.path());
+    assert_eq!(
+        waiting.dispatch_added,
+        ["acme/app:ci.yml", "acme/app:stories.yaml"]
+    );
+    assert!(waiting.waits());
+    press(root.path(), &waiting.digest).expect("pressed");
+    assert_eq!(
+        dispatchable_workflows_in_force(root.path()),
+        ["acme/app:ci.yml", "acme/app:stories.yaml"]
+    );
+    // Dropped: at once, with no press.
+    commit_file(
+        root.path(),
+        "[workflow_dispatch]\n\"acme/app\" = [\"ci.yml\"]\n",
+    );
+    assert_eq!(
+        dispatchable_workflows_in_force(root.path()),
+        ["acme/app:ci.yml"]
+    );
+    assert!(standing(root.path()).dispatch_added.is_empty());
+}
+
+#[test]
+fn a_workflow_listed_in_the_working_tree_alone_is_not_dispatchable() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    assert!(dispatchable_workflows_in_force(root.path()).is_empty());
+    std::fs::write(root.path().join("charter.toml"), DISPATCH).expect("edited, not committed");
+    assert!(dispatchable_workflows_in_force(root.path()).is_empty());
+}
+
+#[test]
+fn the_dispatchable_workflows_are_kept_and_read_back_and_an_old_acceptance_lists_none() {
+    let resolved = Resolved::of(&said(DISPATCH), &Locks::none());
+    let back = Resolved::of_kept_for_test(&resolved.as_kept_for_test());
+    assert_eq!(
+        back.dispatchable_workflows(),
+        ["acme/app:ci.yml", "acme/app:stories.yaml"]
+    );
+    let old =
+        Resolved::of_kept_for_test(&Resolved::of(&said(""), &Locks::none()).as_kept_for_test());
+    assert!(old.dispatchable_workflows().is_empty());
+    assert!(resolved.loosens(&old));
+    assert!(!old.loosens(&resolved));
+}
+
+// ---- an update's foreign seal key: one press makes a new key and accepts (#7714) ----------------
+
+/// A plane whose acceptance of `committed` was pressed and sealed with the key of now.
+fn accepted_plane(committed: &str) -> tempfile::TempDir {
+    let root = plane(committed, None);
+    press(root.path(), &digest_of(root.path())).expect("accepted");
+    root
+}
+
+#[test]
+fn a_press_with_an_updates_foreign_key_makes_a_new_key_and_accepts_what_was_shown() {
+    // #7714: after an update macOS takes for another program, the old build owns the seal's
+    // key. The one press replaces it and seals this plane's acceptance of what was shown.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    let shown = standing(root.path());
+    assert!(shown.key_foreign, "the window is told the key is foreign");
+    assert!(broken(root.path()));
+    press_with_new_key(root.path(), &shown.digest).expect("a new key, and accepted");
+    assert!(!crate::secrets::seal::key_is_foreign());
+    assert!(matches!(
+        crate::sandbox::local::policy_accepted_record(root.path()),
+        crate::sandbox::local::PolicyAccepted::Held(_)
+    ));
+    assert_eq!(in_force(root.path()).mode(Family::GuardsGit), Mode::Off);
+    let after = standing(root.path());
+    assert!(!after.key_foreign && !after.unsealed && !after.new_key);
+}
+
+#[test]
+fn the_new_key_press_still_accepts_only_what_was_shown() {
+    // The digest rule stays: a file that changed since it was shown accepts nothing, and no
+    // key is replaced for it.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    let refused = press_with_new_key(root.path(), "not what was shown");
+    assert!(refused.is_err());
+    assert!(crate::secrets::seal::key_is_foreign(), "no key replaced");
+    crate::secrets::seal::set_foreign_for_this_test(false);
+}
+
+#[test]
+fn another_plane_sealed_with_the_old_key_reads_as_accept_again_with_why() {
+    // #7714: the other planes' seals no longer verify under the new key. Each reads as needing
+    // acceptance again because purlis made a new key, never as a record edited by something.
+    let _home = OwnConfigHome::new();
+    let here = accepted_plane("[policy]\ntemplate = \"open\"\n");
+    let other = accepted_plane("[policy]\ntemplate = \"open\"\n");
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let there = standing(other.path());
+    assert!(
+        broken(other.path()),
+        "enforced as strictly as any broken record"
+    );
+    assert!(
+        there.unsealed && there.new_key,
+        "said as a new key: {there:?}"
+    );
+    // Accepted again, it holds, and the reason is gone.
+    press(other.path(), &digest_of(other.path())).expect("accepted again");
+    let there = standing(other.path());
+    assert!(!there.unsealed && !there.new_key);
+}
+
+#[test]
+fn a_record_edited_after_the_new_key_still_reads_broken_with_the_tamper_words() {
+    // #7714: tamper detection is not weakened. A record of this plane edited after the new key
+    // sealed it reads broken, and is never said to be the new key's.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(root.path(), &digest_of(root.path())).expect("a new key");
+    let file = crate::sandbox::local::path(root.path());
+    let text = std::fs::read_to_string(&file).expect("the record");
+    let edited = text.replacen("\"asks\": \"off\"", "\"asks\": \"log\"", 1);
+    assert_ne!(edited, text, "{text}");
+    std::fs::write(&file, edited).expect("edited");
+    let now = standing(root.path());
+    assert!(broken(root.path()));
+    assert!(now.unsealed && !now.new_key, "the tamper words: {now:?}");
+}
+
+#[test]
+fn a_new_key_press_macos_refuses_says_the_manual_step_and_accepts_nothing() {
+    // #7714: where macOS does not let purlis delete the old build's items, the press says so
+    // plainly and names the manual step.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    crate::secrets::seal::set_renew_refused_for_this_test(true);
+    let why = press_with_new_key(root.path(), &digest_of(root.path()))
+        .expect_err("nothing accepted")
+        .to_string();
+    crate::secrets::seal::set_renew_refused_for_this_test(false);
+    assert!(
+        why.contains("macOS did not let purlis replace its old key, so nothing was accepted"),
+        "{why}"
+    );
+    assert!(why.contains("Keychain Access"), "{why}");
+    assert!(crate::secrets::seal::key_is_foreign());
+    assert!(broken(root.path()));
+    // The press can be made again, and this time macOS allows it.
+    press_with_new_key(root.path(), &digest_of(root.path())).expect("pressed again");
+    assert!(!broken(root.path()));
+}
+
+#[test]
+fn the_new_key_press_checks_what_was_shown_again_after_macos_prompt_returns() {
+    // #7714, ruling 5: the file can change while macOS's prompt is open. The press then accepts
+    // nothing, keeps the new key, and a press on what is shown now accepts.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    let shown = digest_of(root.path());
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    let file = root.path().join("charter.toml");
+    crate::secrets::seal::set_during_prompt_for_this_test(Box::new(move || {
+        std::fs::write(file, "[policy]\ntemplate = \"team\"\n").expect("changed meanwhile");
+    }));
+    let why = press_with_new_key(root.path(), &shown)
+        .expect_err("nothing accepted")
+        .to_string();
+    assert!(why.contains("changed since it was shown"), "{why}");
+    assert!(
+        !crate::secrets::seal::key_is_foreign(),
+        "the new key is kept"
+    );
+    assert!(!matches!(
+        crate::sandbox::local::policy_accepted_record(root.path()),
+        crate::sandbox::local::PolicyAccepted::Held(_)
+    ));
+    press_with_new_key(root.path(), &digest_of(root.path())).expect("accepted as shown now");
+    assert_eq!(
+        crate::sandbox::local::policy_accepted_record(root.path()),
+        crate::sandbox::local::PolicyAccepted::Held(committed(root.path()).as_kept())
+    );
+}
+
+#[test]
+fn after_the_new_key_press_no_other_project_that_had_an_acceptance_reads_never() {
+    // #7714, ruling 1: every other project that had an acceptance stays broken, so no accepted
+    // deny drops to the shipped default; one whose record was already gone too. A project that
+    // never had one is left as it was, and the press accepts its own project alone.
+    use crate::sandbox::local::{PolicyAccepted, policy_accepted_record};
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let kept = accepted_plane("[policy]\ntemplate = \"strict\"\n");
+    let gone = accepted_plane("[policy]\ntemplate = \"strict\"\n");
+    let never = plane("[policy]\ntemplate = \"open\"\n", None);
+    std::fs::remove_file(crate::sandbox::local::path(gone.path())).expect("record gone");
+    assert_eq!(policy_accepted_record(gone.path()), PolicyAccepted::Broken);
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    for other in [&kept, &gone] {
+        assert_eq!(policy_accepted_record(other.path()), PolicyAccepted::Broken);
+        assert!(standing(other.path()).new_key);
+    }
+    assert_eq!(policy_accepted_record(never.path()), PolicyAccepted::Never);
+    assert!(!standing(never.path()).new_key);
+    assert!(matches!(
+        policy_accepted_record(here.path()),
+        PolicyAccepted::Held(_)
+    ));
+}
+
+#[test]
+fn a_new_key_press_where_the_key_is_the_apps_own_replaces_nothing() {
+    // The press makes a new key only where the old one is another program's: anywhere else it
+    // is Accept, and no other plane's seal is broken by it.
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let other = accepted_plane("[policy]\ntemplate = \"open\"\n");
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("accepted");
+    assert!(!broken(here.path()) && !broken(other.path()));
+    assert!(!standing(other.path()).new_key);
+}
+
+#[test]
+fn a_list_of_replaced_planes_whose_seal_does_not_hold_gives_no_new_key_words() {
+    // #7714, F3: the list is sealed with the new key. One edited, or put there by another
+    // program, gives no plane the new key's words; it only ever keeps a plane broken.
+    use crate::sandbox::local::{PolicyAccepted, anchor_key, policy_accepted_record};
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let other = accepted_plane("[policy]\ntemplate = \"strict\"\n");
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    assert!(standing(other.path()).new_key, "the list holds");
+    crate::secrets::seal::set_replaced_for_this_test(
+        &crate::secrets::seal::a_foreign_list_for_this_test(&[format!(
+            "policy-accepted:{}",
+            anchor_key(other.path())
+        )]),
+    );
+    assert!(
+        !standing(other.path()).new_key,
+        "a list that does not hold says nothing"
+    );
+    assert_eq!(policy_accepted_record(other.path()), PolicyAccepted::Broken);
+}
+
+#[test]
+fn a_project_accepted_again_after_the_new_key_is_taken_off_the_list() {
+    // #7714, F3: the entry goes when the project is accepted again, and the item with its last
+    // entry; a record that breaks after that gets the tamper words.
+    use crate::sandbox::local::anchor_key;
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let other = accepted_plane("[policy]\ntemplate = \"open\"\n");
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    assert!(
+        crate::secrets::seal::replaced().vouches(&["policy-accepted"], &anchor_key(other.path()))
+    );
+    press(other.path(), &digest_of(other.path())).expect("accepted again");
+    assert_eq!(
+        crate::secrets::seal::replaced(),
+        crate::secrets::seal::Replaced::default(),
+        "its last entry gone, the item went with it"
+    );
+    let file = crate::sandbox::local::path(other.path());
+    let text = std::fs::read_to_string(&file).expect("the record");
+    let edited = text.replacen("\"asks\": \"off\"", "\"asks\": \"log\"", 1);
+    assert_ne!(edited, text, "{text}");
+    std::fs::write(&file, edited).expect("edited");
+    let now = standing(other.path());
+    assert!(broken(other.path()));
+    assert!(now.unsealed && !now.new_key, "the tamper words: {now:?}");
+}
+
+#[test]
+fn a_second_new_key_adds_to_the_planes_the_first_listed() {
+    // #7714, F3: a plane the first replacement listed and not accepted since has no anchor left
+    // for the second to find; the list it kept carries it.
+    use crate::sandbox::local::anchor_key;
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let first = accepted_plane("[policy]\ntemplate = \"open\"\n");
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a first new key");
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    let again = plane("[policy]\ntemplate = \"team\"\n", None);
+    press_with_new_key(again.path(), &digest_of(again.path())).expect("a second new key");
+    let listed = crate::secrets::seal::replaced();
+    assert!(
+        listed.vouches(&["policy-accepted"], &anchor_key(first.path())),
+        "{listed:?}"
+    );
+    assert!(
+        listed.vouches(&["policy-accepted"], &anchor_key(here.path())),
+        "{listed:?}"
+    );
+    assert!(standing(first.path()).new_key && standing(here.path()).new_key);
+}
+
+// ---- the nevers after a new key (#7734's review, F3) -------------------------------------------
+
+/// The pair `steward` to `devops` said never to in the plane at `root`, sealed with the key of
+/// now.
+fn a_never(root: &std::path::Path) {
+    crate::dispatchnever::add(root, "steward", "devops").expect("a never kept");
+    assert_eq!(
+        crate::dispatchnever::read(root),
+        crate::dispatchnever::Nevers::Read(vec![("steward".to_owned(), "devops".to_owned())])
+    );
+}
+
+#[test]
+fn after_a_new_key_an_untouched_nevers_file_says_the_new_key_never_restore_that_file() {
+    // F3: the old key's anchor of the nevers went with it. The file is as purlis wrote it, so
+    // "Restore that file" cannot be done: the words say purlis made a new key, and to review it.
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    for other in [
+        accepted_plane("[policy]\ntemplate = \"open\"\n"),
+        plane("[policy]\ntemplate = \"open\"\n", None),
+    ] {
+        a_never(other.path());
+        crate::secrets::seal::set_foreign_for_this_test(true);
+        press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+        assert_eq!(
+            crate::dispatchnever::read(other.path()),
+            crate::dispatchnever::Nevers::Unread
+        );
+        let said = crate::dispatchnever::unread_said(other.path());
+        assert!(said.contains("purlis made a new seal key"), "{said}");
+        assert!(!said.contains("Restore that file"), "{said}");
+        assert!(standing(other.path()).nevers_new_key);
+    }
+}
+
+#[test]
+fn after_a_new_key_a_wiped_nevers_file_is_never_read_as_no_nevers() {
+    // F3: a project whose nevers the old key anchored, and whose file is gone now. Read as no
+    // nevers, the person's refusals would drop silently; it reads as unread until they accept.
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let other = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(other.path());
+    std::fs::remove_file(crate::dispatchnever::path(other.path())).expect("wiped");
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    assert_eq!(
+        crate::dispatchnever::read(other.path()),
+        crate::dispatchnever::Nevers::Unread
+    );
+}
+
+/// `list` as pairs.
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(asking, target)| ((*asking).to_owned(), (*target).to_owned()))
+        .collect()
+}
+
+/// What the window shows of the nevers of the plane at `root` after a new key.
+fn shown_nevers(root: &std::path::Path) -> crate::dispatchnever::ToKeep {
+    crate::dispatchnever::to_keep_after_a_new_key(root).expect("the pairs are shown")
+}
+
+#[test]
+fn accept_after_a_new_key_seals_no_never_and_the_shown_press_seals_exactly_what_was_shown() {
+    // H1 of #7734's round 3: Accept accepts exactly the policy the window showed, so it never
+    // seals nevers as a side effect, on the pressing project or another. With the file untouched,
+    // wiped or edited since the old key sealed it, the nevers stay unread after Accept; the
+    // window shows the pairs the file holds now, and the press that names them seals exactly
+    // those. A press naming anything else seals nothing.
+    use crate::dispatchnever::{Nevers, keep_shown_after_a_new_key, read};
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(here.path());
+    let wiped = accepted_plane("[policy]\ntemplate = \"open\"\n");
+    a_never(wiped.path());
+    std::fs::remove_file(crate::dispatchnever::path(wiped.path())).expect("wiped");
+    let edited = accepted_plane("[policy]\ntemplate = \"open\"\n");
+    a_never(edited.path());
+    std::fs::write(
+        crate::dispatchnever::path(edited.path()),
+        r#"{"never": [{"asking": "steward", "target": "ops"}, {"asking": "devops", "target": "steward"}]}"#,
+    )
+    .expect("edited");
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    for other in [&wiped, &edited] {
+        press(other.path(), &digest_of(other.path())).expect("accepted again");
+    }
+    for (root, kept) in [
+        (&here, pairs(&[("steward", "devops")])),
+        (&wiped, Vec::new()),
+        (&edited, pairs(&[("steward", "ops"), ("devops", "steward")])),
+    ] {
+        let root = root.path();
+        assert_eq!(read(root), Nevers::Unread, "Accept sealed no never");
+        assert!(standing(root).nevers_new_key);
+        let shown = shown_nevers(root);
+        assert_eq!(shown.pairs, kept);
+        assert!(keep_shown_after_a_new_key(root, "not what was shown").is_err());
+        assert_eq!(read(root), Nevers::Unread, "nothing kept");
+        keep_shown_after_a_new_key(root, &shown.digest).expect("kept as shown");
+        assert_eq!(read(root), Nevers::Read(kept));
+        assert!(!standing(root).nevers_new_key);
+        assert_eq!(crate::dispatchnever::to_keep_after_a_new_key(root), None);
+    }
+}
+
+#[test]
+fn a_nevers_file_changed_after_it_was_shown_keeps_nothing() {
+    // H1 of #7734's round 3: the press is bound to the pairs shown by their digest.
+    use crate::dispatchnever::{Nevers, keep_shown_after_a_new_key, read};
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(here.path());
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let shown = shown_nevers(here.path());
+    std::fs::write(
+        crate::dispatchnever::path(here.path()),
+        r#"{"never": [{"asking": "steward", "target": "ops"}]}"#,
+    )
+    .expect("changed meanwhile");
+    let why = keep_shown_after_a_new_key(here.path(), &shown.digest)
+        .expect_err("nothing kept")
+        .to_string();
+    assert!(why.contains("changed since it was shown"), "{why}");
+    assert_eq!(read(here.path()), Nevers::Unread);
+}
+
+#[test]
+fn a_nevers_list_with_a_name_no_persona_can_have_offers_no_press_shown_or_pressed() {
+    // M1 of #7734's round 4: a name that renders as another (a zero-width character, a
+    // homoglyph, a trailing space) or as several pairs (a comma, " to ") is never shown as
+    // pairs to keep, and a press naming its digest keeps nothing, checked under the lock.
+    use crate::dispatchnever::{
+        Nevers, digest_of_pairs, holds_a_name_it_cannot_show, keep_shown_after_a_new_key, read,
+    };
+    for (asking, target) in [
+        ("ste\u{200b}ward", "devops"),
+        ("st\u{0435}ward", "devops"),
+        ("steward ", "devops"),
+        ("steward, ops", "devops"),
+        ("steward", "ops to devops"),
+    ] {
+        let _home = OwnConfigHome::new();
+        let here = plane("[policy]\ntemplate = \"open\"\n", None);
+        a_never(here.path());
+        crate::secrets::seal::set_foreign_for_this_test(true);
+        press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+        std::fs::write(
+            crate::dispatchnever::path(here.path()),
+            serde_json::json!({"never": [{"asking": asking, "target": target}]}).to_string(),
+        )
+        .expect("written");
+        let root = here.path();
+        assert!(standing(root).nevers_new_key, "{asking:?}");
+        assert_eq!(
+            crate::dispatchnever::to_keep_after_a_new_key(root),
+            None,
+            "{asking:?} {target:?}"
+        );
+        assert!(holds_a_name_it_cannot_show(root), "{asking:?} {target:?}");
+        assert!(standing(root).nevers_unshowable, "{asking:?} {target:?}");
+        let shown = digest_of_pairs(&pairs(&[(asking, target)]));
+        let why = keep_shown_after_a_new_key(root, &shown)
+            .expect_err("nothing kept")
+            .to_string();
+        assert!(why.contains("no persona can have"), "{why}");
+        assert_eq!(read(root), Nevers::Unread);
+    }
+}
+
+#[test]
+fn a_list_item_planted_under_a_healthy_key_offers_no_new_key_words_and_no_reseal() {
+    // H2 of #7734's round 3: a list that does not hold under the key of now only keeps the
+    // nevers unread. It says nothing of a new key, shows no pairs to keep, and no press, Accept
+    // or the shown pairs', seals the file as it stands.
+    use crate::dispatchnever::{Nevers, keep_shown_after_a_new_key, read, unread_said};
+    use crate::sandbox::local::anchor_key;
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(root.path());
+    std::fs::write(crate::dispatchnever::path(root.path()), r#"{"never": []}"#).expect("tampered");
+    crate::secrets::seal::set_replaced_for_this_test(
+        &crate::secrets::seal::a_foreign_list_for_this_test(&[format!(
+            "dispatch-nevers-live:{}",
+            anchor_key(root.path())
+        )]),
+    );
+    assert_eq!(read(root.path()), Nevers::Unread);
+    let said = unread_said(root.path());
+    assert!(!said.contains("new seal key"), "{said}");
+    // L2 of #7734's round 4, as M1 of its round 5 corrects it: the words name the way out, the
+    // one item purlis did not seal, by account.
+    assert!(
+        said.contains(
+            "Delete only the keychain item named purlis-seal with the account seal-key-replaced \
+             in Keychain Access"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("unlock"), "{said}");
+    let now = standing(root.path());
+    assert!(!now.nevers_new_key, "{now:?}");
+    assert_eq!(
+        crate::dispatchnever::to_keep_after_a_new_key(root.path()),
+        None
+    );
+    press(root.path(), &digest_of(root.path())).expect("accepted");
+    let none = crate::dispatchnever::digest_of_pairs(&[]);
+    let why = keep_shown_after_a_new_key(root.path(), &none)
+        .expect_err("nothing kept")
+        .to_string();
+    assert!(why.contains("Keychain Access"), "{why}");
+    assert_eq!(
+        read(root.path()),
+        Nevers::Unread,
+        "the tampered file is never sealed"
+    );
+}
+
+#[test]
+fn a_nevers_list_with_one_name_no_persona_can_have_among_valid_ones_offers_no_press() {
+    // L3 of #7734's round 5: one name purlis cannot show faithfully among names it can is
+    // enough to offer no pair, and a press naming the pairs keeps nothing.
+    use crate::dispatchnever::{
+        Nevers, digest_of_pairs, holds_a_name_it_cannot_show, keep_shown_after_a_new_key, read,
+    };
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(here.path());
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let mixed = [
+        ("steward", "devops"),
+        ("st\u{0435}ward", "ops"),
+        ("devops", "steward"),
+    ];
+    let never: Vec<serde_json::Value> = mixed
+        .iter()
+        .map(|(asking, target)| serde_json::json!({"asking": asking, "target": target}))
+        .collect();
+    std::fs::write(
+        crate::dispatchnever::path(here.path()),
+        serde_json::json!({ "never": never }).to_string(),
+    )
+    .expect("written");
+    let root = here.path();
+    assert!(standing(root).nevers_new_key);
+    assert_eq!(crate::dispatchnever::to_keep_after_a_new_key(root), None);
+    assert!(holds_a_name_it_cannot_show(root));
+    for shown in [pairs(&mixed), pairs(&[mixed[0], mixed[2]])] {
+        let why = keep_shown_after_a_new_key(root, &digest_of_pairs(&shown))
+            .expect_err("nothing kept")
+            .to_string();
+        assert!(why.contains("no persona can have"), "{why}");
+    }
+    assert_eq!(read(root), Nevers::Unread);
+}
+
+#[test]
+fn deleting_the_item_the_words_name_turns_no_project_into_never_accepted_or_no_nevers() {
+    // M1 of #7734's round 5: after a new key, another program plants a list in the free slot.
+    // The words name that item alone, never purlis's own list; once the person deletes it as
+    // told, no project the new key listed reads as never accepted, and no nevers as none, a
+    // file wiped since included.
+    use crate::dispatchnever::{Nevers, read, unread_said};
+    use crate::sandbox::local::{PolicyAccepted, anchor_key, policy_accepted_record};
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let other = accepted_plane("[policy]\ntemplate = \"strict\"\n");
+    let nevers = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(nevers.path());
+    let wiped = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(wiped.path());
+    let ghost = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    std::fs::remove_file(crate::dispatchnever::path(wiped.path())).expect("wiped");
+    let planted = crate::secrets::seal::plant_in_the_free_slot_for_this_test(
+        &crate::secrets::seal::a_foreign_list_for_this_test(&[format!(
+            "dispatch-nevers-live:{}",
+            anchor_key(ghost.path())
+        )]),
+    );
+    let [first, second] = crate::secrets::seal::LIST_ACCOUNTS_FOR_TESTS;
+    let own = if planted == first { second } else { first };
+    let said = unread_said(ghost.path());
+    assert!(
+        said.contains(&format!(
+            "Delete only the keychain item named purlis-seal with the account {planted} in"
+        )),
+        "{said}"
+    );
+    assert!(!said.contains(&format!("account {own} ")), "{said}");
+    assert!(!said.contains(&format!("account {own}.")), "{said}");
+    for root in [&nevers, &wiped] {
+        let said = unread_said(root.path());
+        assert!(said.contains("purlis made a new seal key"), "{said}");
+    }
+    crate::secrets::seal::delete_in_keychain_access_for_this_test(planted);
+    assert_eq!(policy_accepted_record(other.path()), PolicyAccepted::Broken);
+    assert!(standing(other.path()).new_key);
+    for root in [&nevers, &wiped] {
+        assert_eq!(read(root.path()), Nevers::Unread);
+        assert!(standing(root.path()).nevers_new_key);
+    }
+    press(other.path(), &digest_of(other.path())).expect("accepted again");
+    for root in [&nevers, &wiped] {
+        assert_eq!(
+            read(root.path()),
+            Nevers::Unread,
+            "still listed after a write"
+        );
+        assert!(standing(root.path()).nevers_new_key);
+    }
+}
+
+#[test]
+fn a_project_purlis_own_list_carries_unvouched_stays_unread_and_no_delete_is_asked() {
+    // M1 of #7734's round 5: a plane only a list another program made named is carried onto
+    // purlis's own list by a new key, marked `?`. Its nevers stay unread, the words ask for no
+    // keychain item to go, and nothing is kept for it.
+    use crate::dispatchnever::{Nevers, digest_of_pairs, keep_shown_after_a_new_key, read};
+    use crate::sandbox::local::anchor_key;
+    let _home = OwnConfigHome::new();
+    let ghost = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(ghost.path());
+    crate::secrets::seal::forget_kept_for_this_test();
+    crate::secrets::seal::set_replaced_for_this_test(
+        &crate::secrets::seal::a_foreign_list_for_this_test(&[format!(
+            "dispatch-nevers-live:{}",
+            anchor_key(ghost.path())
+        )]),
+    );
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let root = ghost.path();
+    assert_eq!(read(root), Nevers::Unread);
+    assert!(crate::dispatchnever::listed_for_a_new_key(root));
+    assert!(!standing(root).nevers_new_key);
+    assert_eq!(crate::secrets::seal::unvouched_list_items_said(), None);
+    let said = crate::dispatchnever::unread_said(root);
+    // #7852: no delete helps, so the words point at the press that does.
+    assert!(said.contains("Seal these nevers"), "{said}");
+    assert!(said.contains("cannot vouch the list is whole"), "{said}");
+    assert!(!said.contains("Delete only"), "{said}");
+    assert!(!said.contains("new seal key on this machine"), "{said}");
+    for account in crate::secrets::seal::LIST_ACCOUNTS_FOR_TESTS {
+        assert!(!said.contains(account), "{account}: {said}");
+    }
+    let why = keep_shown_after_a_new_key(root, &digest_of_pairs(&pairs(&[("steward", "devops")])))
+        .expect_err("nothing kept")
+        .to_string();
+    assert!(why.contains("Seal these nevers"), "{why}");
+    assert_eq!(read(root), Nevers::Unread);
+}
+
+// ---- a way out of an unvouched list (#7852) ----------------------------------------------------
+
+/// A plane whose nevers (`steward` to `devops`) and acceptance are on purlis's own list marked
+/// `?` once a new key is made, carried from a list another program made, as in M1 of #7734's
+/// round 5; with the other accounts `more` named on that planted list too. Made first: it
+/// forgets every keychain item a test kept before.
+fn unvouched_plane(more: &[String]) -> tempfile::TempDir {
+    use crate::sandbox::local::anchor_key;
+    let ghost = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(ghost.path());
+    crate::secrets::seal::forget_kept_for_this_test();
+    let mut named = vec![
+        format!("dispatch-nevers-live:{}", anchor_key(ghost.path())),
+        format!("policy-accepted:{}", anchor_key(ghost.path())),
+    ];
+    named.extend_from_slice(more);
+    crate::secrets::seal::set_replaced_for_this_test(
+        &crate::secrets::seal::a_foreign_list_for_this_test(&named),
+    );
+    ghost
+}
+
+/// What the window shows Seal these nevers would seal in the plane at `root`.
+fn shown_to_seal(root: &std::path::Path) -> crate::dispatchnever::ToKeep {
+    crate::dispatchnever::to_seal_unvouched(root).expect("the pairs are shown to seal")
+}
+
+/// Grants of every kind this machine keeps for the plane at `root`, made after the new key so
+/// they count (#7952's round 2, L3): a pair and "any persona" of yours, one of yours limited to a
+/// workspace, this machine's yes to a pair, an "any persona" and a grant limited to a workspace
+/// of the project's, and a grant of yours and an acceptance set aside.
+fn grants_here(root: &std::path::Path) {
+    use crate::sandbox::local::{self, DispatchIn, Limited};
+    let limited = |asking: &str, target: &str| DispatchIn {
+        asking: asking.to_owned(),
+        target: target.to_owned(),
+        any: false,
+        workspace: "runners".to_owned(),
+        seen: 0,
+    };
+    local::grant_dispatch(root, "steward", "ops").expect("a pair granted");
+    local::grant_dispatch_any(root, "qa").expect("any persona granted");
+    local::keep_dispatch_in(root, Limited::Mine, &limited("steward", "web"))
+        .expect("one of yours in a workspace");
+    local::acknowledge_dispatch(root, &["steward -> docs".to_owned()])
+        .expect("a pair of the project's accepted");
+    local::acknowledge_dispatch_any(root, "dev").expect("an any persona accepted");
+    local::keep_dispatch_in(root, Limited::Accepted, &limited("steward", "infra"))
+        .expect("one of the project's in a workspace accepted");
+    local::grant_dispatch(root, "steward", "gone-mine").expect("a pair to set aside");
+    local::acknowledge_dispatch(
+        root,
+        &[
+            "steward -> docs".to_owned(),
+            "steward -> gone-seen".to_owned(),
+        ],
+    )
+    .expect("an acceptance to set aside");
+    local::set_aside_dispatch(root, &|name| name == "gone-mine" || name == "gone-seen")
+        .expect("set aside");
+    for (list, held) in grant_lists(root) {
+        assert!(held, "{list} holds a grant before the press");
+    }
+}
+
+/// Whether each of this machine's grant lists for the plane at `root` holds one that counts, or
+/// is kept aside to give back.
+fn grant_lists(root: &std::path::Path) -> [(&'static str, bool); 8] {
+    use crate::sandbox::local;
+    [
+        ("dispatch_mine", !local::granted_dispatch(root).is_empty()),
+        (
+            "dispatch_any",
+            !local::granted_dispatch_any(root).is_empty(),
+        ),
+        (
+            "dispatch_mine_in",
+            !local::dispatch_mine_in(root).is_empty(),
+        ),
+        (
+            "dispatch_seen",
+            !local::dispatch_seen(root).unwrap_or_default().is_empty(),
+        ),
+        (
+            "dispatch_any_seen",
+            !local::dispatch_any_seen(root).is_empty(),
+        ),
+        (
+            "dispatch_seen_in",
+            !local::dispatch_seen_in(root).is_empty(),
+        ),
+        (
+            "dispatch_dormant",
+            !local::dormant_dispatch(root).is_empty(),
+        ),
+        (
+            "dispatch_accepted_aside",
+            !local::accepted_aside_dispatch(root).is_empty(),
+        ),
+    ]
+}
+
+/// That no grant list of the plane at `root` holds anything.
+fn no_grant_left(root: &std::path::Path) {
+    for (list, held) in grant_lists(root) {
+        assert!(!held, "{list} cleared");
+    }
+}
+
+#[test]
+fn seal_these_nevers_seals_exactly_the_shown_pairs_and_clears_the_projects_grants() {
+    // #7852, the person's ruling: where purlis's own list carries the plane marked `?`, the press
+    // that shows the pairs seals exactly them, takes the plane's nevers off the list, and clears
+    // the project's dispatch grants, so every dispatch across personas asks again.
+    use crate::dispatchnever::{Nevers, read, seal_shown_unvouched};
+    let _home = OwnConfigHome::new();
+    let ghost = unvouched_plane(&[]);
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let root = ghost.path();
+    grants_here(root);
+    let now = standing(root);
+    assert!(now.nevers_unvouched && !now.nevers_new_key, "{now:?}");
+    let shown = shown_to_seal(root);
+    assert_eq!(now.nevers_to_seal, Some(shown.clone()));
+    assert_eq!(shown.pairs, pairs(&[("steward", "devops")]));
+    seal_shown_unvouched(root, &shown.digest, &|| {}).expect("sealed as shown");
+    assert!(!crate::dispatchnever::listed_for_a_new_key(root));
+    // Its acceptance is on the list too, and only Accept takes it off: until then the nevers
+    // read as unread by the policy, as any plane's do under a broken acceptance.
+    assert_eq!(read(root), Nevers::Unread);
+    press(root, &digest_of(root)).expect("accepted again");
+    assert_eq!(read(root), Nevers::Read(pairs(&[("steward", "devops")])));
+    let after = standing(root);
+    assert!(
+        !after.nevers_unvouched && after.nevers_to_seal.is_none(),
+        "{after:?}"
+    );
+    no_grant_left(root);
+    assert_eq!(crate::sandbox::local::dispatch_seen(root), Some(Vec::new()));
+}
+
+/// A plane on purlis's own list marked `?`, with a new key made and every grant list seeded:
+/// where each test of Seal these nevers' clear starts. Answers the plane, and the other kept for
+/// the new key.
+fn unvouched_with_grants() -> (tempfile::TempDir, tempfile::TempDir) {
+    let ghost = unvouched_plane(&[]);
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    grants_here(ghost.path());
+    (ghost, here)
+}
+
+#[test]
+fn seals_hidden_before_seal_these_nevers_never_count_once_put_back() {
+    // #7952's round 2, M1: a program takes the seals' entries out of this machine's file, and
+    // leaves the live list and the counter, so a clear that rewrote only what verified wrote no
+    // seal again. The clear always writes the sealed set again: the file as it was, put back
+    // whole after the press, holds no grant that counts.
+    use crate::dispatchnever::seal_shown_unvouched;
+    use crate::sandbox::local::DispatchKind;
+    let _home = OwnConfigHome::new();
+    let (ghost, _here) = unvouched_with_grants();
+    let root = ghost.path();
+    let file = crate::sandbox::local::path(root);
+    let before = std::fs::read_to_string(&file).expect("the file");
+    let mut hidden: serde_json::Value = serde_json::from_str(&before).expect("json");
+    hidden["dispatch_sealed"]
+        .as_object_mut()
+        .expect("a sealed set")
+        .remove("entries")
+        .expect("its entries");
+    std::fs::write(&file, hidden.to_string()).expect("hidden");
+    seal_shown_unvouched(root, &shown_to_seal(root).digest, &|| {}).expect("sealed");
+    assert!(crate::sandbox::local::dispatch_unsealed(root).is_empty());
+    std::fs::write(&file, &before).expect("put back");
+    // What is set aside is shown to give back, sealed or not: what counts is that no answer of
+    // any kind put back is sealed.
+    let unsealed: Vec<DispatchKind> = crate::sandbox::local::dispatch_unsealed(root)
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect();
+    for kind in [
+        DispatchKind::Mine,
+        DispatchKind::Any,
+        DispatchKind::MineIn,
+        DispatchKind::Seen,
+        DispatchKind::AnySeen,
+        DispatchKind::SeenIn,
+        DispatchKind::Dormant,
+        DispatchKind::Aside,
+    ] {
+        assert!(unsealed.contains(&kind), "{kind:?} counts: {unsealed:?}");
+    }
+    assert!(crate::dispatchgrant::yours(root).is_empty());
+    assert!(crate::dispatchgrant::any_yours(root).is_empty());
+    assert_eq!(crate::sandbox::local::dispatch_seen(root), Some(Vec::new()));
+}
+
+#[test]
+fn seal_these_nevers_clears_every_grant_before_the_nevers_read() {
+    // #7952's round 2, L1: the grants the app holds in memory go after this machine's file's
+    // grants and before the seal, so nothing reads the nevers while a grant still counts.
+    use crate::dispatchnever::{Nevers, read, seal_shown_unvouched};
+    let _home = OwnConfigHome::new();
+    let (ghost, _here) = unvouched_with_grants();
+    let root = ghost.path();
+    let cleared_also = std::cell::Cell::new(false);
+    let unsealed = std::fs::read_to_string(crate::dispatchnever::path(root)).expect("the list");
+    seal_shown_unvouched(root, &shown_to_seal(root).digest, &|| {
+        no_grant_left(root);
+        assert_eq!(
+            std::fs::read_to_string(crate::dispatchnever::path(root)).expect("the list"),
+            unsealed,
+            "the list is not sealed yet"
+        );
+        assert_eq!(read(root), Nevers::Unread, "not sealed yet");
+        assert!(crate::dispatchnever::listed_for_a_new_key(root));
+        cleared_also.set(true);
+    })
+    .expect("sealed");
+    assert!(cleared_also.get(), "the app's grants cleared too");
+    assert!(!crate::dispatchnever::listed_for_a_new_key(root));
+}
+
+#[test]
+fn a_seal_refused_after_the_clear_says_the_grants_were_cleared() {
+    // #7952's round 2, L2: the list is checked again under purlis's lock on it, after the clear.
+    // A list changed in that moment seals nothing, and the words say the grants went.
+    use crate::dispatchnever::{Nevers, read, seal_shown_unvouched};
+    let _home = OwnConfigHome::new();
+    let (ghost, _here) = unvouched_with_grants();
+    let root = ghost.path();
+    let why = seal_shown_unvouched(root, &shown_to_seal(root).digest, &|| {
+        std::fs::write(
+            crate::dispatchnever::path(root),
+            r#"{"never": [{"asking": "steward", "target": "ops"}]}"#,
+        )
+        .expect("changed meanwhile");
+    })
+    .expect_err("nothing sealed")
+    .to_string();
+    assert!(
+        why.contains("cleared this project's dispatch grants on this machine, but sealed nothing"),
+        "{why}"
+    );
+    assert!(why.contains("changed since it was shown"), "{why}");
+    assert_eq!(read(root), Nevers::Unread);
+    assert!(crate::dispatchnever::listed_for_a_new_key(root));
+    no_grant_left(root);
+}
+
+#[test]
+fn seal_these_nevers_refuses_a_list_changed_since_it_was_shown_and_clears_nothing() {
+    // #7852: bound to the pairs shown by their digest, as Keep these nevers is. A refusal seals
+    // nothing and leaves every grant as it was.
+    use crate::dispatchnever::{Nevers, read, seal_shown_unvouched};
+    let _home = OwnConfigHome::new();
+    let ghost = unvouched_plane(&[]);
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let root = ghost.path();
+    grants_here(root);
+    let shown = shown_to_seal(root);
+    std::fs::write(
+        crate::dispatchnever::path(root),
+        r#"{"never": [{"asking": "steward", "target": "ops"}]}"#,
+    )
+    .expect("changed meanwhile");
+    for named in [shown.digest.as_str(), "not what was shown"] {
+        let why = seal_shown_unvouched(root, named, &|| {})
+            .expect_err("nothing sealed")
+            .to_string();
+        assert!(why.contains("changed since it was shown"), "{why}");
+        assert_eq!(read(root), Nevers::Unread);
+        assert!(crate::dispatchnever::listed_for_a_new_key(root));
+        for (list, held) in grant_lists(root) {
+            assert!(held, "{list}: nothing cleared");
+        }
+    }
+}
+
+#[test]
+fn seal_these_nevers_is_refused_where_purlis_vouches_for_the_list() {
+    // #7852: the press is only the way out of a list purlis cannot vouch for. A vouched plane is
+    // Keep these nevers'.
+    use crate::dispatchnever::{Nevers, read, seal_shown_unvouched};
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let vouched = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(vouched.path());
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let shown = shown_nevers(vouched.path());
+    assert!(!standing(vouched.path()).nevers_unvouched);
+    let why = seal_shown_unvouched(vouched.path(), &shown.digest, &|| {})
+        .expect_err("Keep these nevers' plane")
+        .to_string();
+    assert!(why.contains("Keep these nevers"), "{why}");
+    assert_eq!(read(vouched.path()), Nevers::Unread);
+}
+
+#[test]
+fn while_the_key_is_foreign_seal_these_nevers_is_refused_and_the_words_point_at_a_new_key() {
+    // #7852, item 4: after an update, before the new-key press, no list can be told to be
+    // purlis's: the words point at a new key, never at "purlis's own list".
+    use crate::dispatchnever::{digest_of_pairs, seal_shown_unvouched};
+    let _home = OwnConfigHome::new();
+    let ghost = unvouched_plane(&[]);
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    assert!(!standing(ghost.path()).nevers_unvouched);
+    let why = seal_shown_unvouched(
+        ghost.path(),
+        &digest_of_pairs(&pairs(&[("steward", "devops")])),
+        &|| {},
+    )
+    .expect_err("a foreign key seals nothing")
+    .to_string();
+    assert!(why.contains("Make a new seal key first"), "{why}");
+    let said = crate::dispatchnever::file_unread_said(ghost.path());
+    assert!(said.contains("Make a new seal key first"), "{said}");
+    assert!(!said.contains("on purlis's own list"), "{said}");
+    crate::secrets::seal::set_foreign_for_this_test(false);
+}
+
+#[test]
+fn seal_these_nevers_is_refused_outside_the_app_and_clears_nothing() {
+    // #7852: no chat reaches the press. The command is the window's alone (`WINDOW_ONLY`), and
+    // the core seals and clears nothing in a process that is not the app, a chat's or the CLI's.
+    use crate::dispatchnever::{Nevers, read, seal_shown_unvouched};
+    let _home = OwnConfigHome::new();
+    let ghost = unvouched_plane(&[]);
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let root = ghost.path();
+    grants_here(root);
+    let shown = shown_to_seal(root);
+    let cleared_also = std::cell::Cell::new(false);
+    set_in_the_app_for_this_test(false);
+    let refused = seal_shown_unvouched(root, &shown.digest, &|| cleared_also.set(true));
+    set_in_the_app_for_this_test(true);
+    let why = refused.expect_err("not the app").to_string();
+    // Refused by the press's own gate, before anything else is asked (#7952's round 2, L3).
+    assert!(why.contains("only purlis's window can seal"), "{why}");
+    assert!(!cleared_also.get(), "the app's grants are not cleared");
+    assert_eq!(read(root), Nevers::Unread);
+    assert!(crate::dispatchnever::listed_for_a_new_key(root));
+    for (list, held) in grant_lists(root) {
+        assert!(held, "{list}: nothing cleared");
+    }
+}
+
+#[test]
+fn seal_these_nevers_turns_no_plane_never_or_fresh() {
+    // #7852: the press takes only this plane's nevers off the list. Every other plane the list
+    // keeps stays on it as it was, vouched for or not, so none reads as never accepted or its
+    // nevers as none; this plane's own acceptance stays listed too.
+    use crate::dispatchnever::{Nevers, read, seal_shown_unvouched};
+    use crate::sandbox::local::{PolicyAccepted, anchor_key, policy_accepted_record};
+    let _home = OwnConfigHome::new();
+    // The planted list names another plane's nevers too, and only it does.
+    let elsewhere = plane("[policy]\ntemplate = \"open\"\n", None);
+    let ghost = unvouched_plane(&[format!(
+        "dispatch-nevers-live:{}",
+        anchor_key(elsewhere.path())
+    )]);
+    let other = accepted_plane("[policy]\ntemplate = \"strict\"\n");
+    let nevers = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(nevers.path());
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let before = crate::secrets::seal::replaced();
+    seal_shown_unvouched(ghost.path(), &shown_to_seal(ghost.path()).digest, &|| {})
+        .expect("sealed");
+    let after = crate::secrets::seal::replaced();
+    let ghost_anchor = anchor_key(ghost.path());
+    assert!(!after.lists(&crate::dispatchnever::ANCHOR_KINDS, &ghost_anchor));
+    assert!(
+        after.lists(&["policy-accepted"], &ghost_anchor),
+        "{after:?}"
+    );
+    for (kinds, root) in [
+        (&["policy-accepted"][..], other.path()),
+        (&crate::dispatchnever::ANCHOR_KINDS[..], nevers.path()),
+        (&crate::dispatchnever::ANCHOR_KINDS[..], elsewhere.path()),
+    ] {
+        let anchor = anchor_key(root);
+        assert!(after.lists(kinds, &anchor), "{root:?}: {after:?}");
+        assert_eq!(
+            after.vouches(kinds, &anchor),
+            before.vouches(kinds, &anchor),
+            "{root:?}"
+        );
+    }
+    assert_eq!(policy_accepted_record(other.path()), PolicyAccepted::Broken);
+    assert_ne!(policy_accepted_record(ghost.path()), PolicyAccepted::Never);
+    for root in [nevers.path(), elsewhere.path()] {
+        assert_eq!(read(root), Nevers::Unread, "{root:?}");
+    }
+    assert!(standing(nevers.path()).nevers_new_key);
+}
+
+#[test]
+fn a_keep_press_past_a_planted_list_names_the_item_in_the_way_never_press_again() {
+    // #7852, item 3: with a list another program planted beside purlis's own, the keep press's
+    // unlist cannot rewrite the list. It says which item is in the way, so the person can act,
+    // instead of "press again" for ever.
+    use crate::dispatchnever::keep_shown_after_a_new_key;
+    use crate::sandbox::local::anchor_key;
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let nevers = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(nevers.path());
+    let ghost = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    let shown = shown_nevers(nevers.path());
+    let planted = crate::secrets::seal::plant_in_the_free_slot_for_this_test(
+        &crate::secrets::seal::a_foreign_list_for_this_test(&[format!(
+            "dispatch-nevers-live:{}",
+            anchor_key(ghost.path())
+        )]),
+    );
+    for _ in 0..2 {
+        let why = keep_shown_after_a_new_key(nevers.path(), &shown.digest)
+            .expect_err("in the way")
+            .to_string();
+        assert!(
+            why.contains(&format!("the account {planted} lists")),
+            "{why}"
+        );
+        assert!(why.contains("Delete only that item"), "{why}");
+        assert!(!why.contains("could not take the project off"), "{why}");
+    }
+    crate::secrets::seal::delete_in_keychain_access_for_this_test(planted);
+    keep_shown_after_a_new_key(nevers.path(), &shown.digest).expect("kept once it is gone");
+}
+
+#[test]
+fn a_new_key_press_refused_part_way_after_an_update_and_pressed_again_lists_every_project() {
+    // F2 and F4 of #7734's review, on the press's whole body: every item is the old build's
+    // after an update, and macOS refuses one anchor's delete after another anchor went. No
+    // project reads as never accepted, or its nevers as none, and the next press lists each.
+    use crate::sandbox::local::{PolicyAccepted, anchor_key, policy_accepted_record};
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let mut others = [
+        accepted_plane("[policy]\ntemplate = \"strict\"\n"),
+        accepted_plane("[policy]\ntemplate = \"strict\"\n"),
+    ];
+    others.sort_by_key(|one| anchor_key(one.path()));
+    let nevers = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(nevers.path());
+    crate::secrets::seal::an_update_for_this_test();
+    crate::secrets::seal::set_delete_refused_for_this_test(&format!(
+        "policy-accepted:{}",
+        anchor_key(others[1].path())
+    ));
+    let why = press_with_new_key(here.path(), &digest_of(here.path()))
+        .expect_err("refused part way")
+        .to_string();
+    assert!(
+        why.contains("macOS did not let purlis replace its old key"),
+        "{why}"
+    );
+    assert!(crate::secrets::seal::key_is_foreign());
+    for other in &others {
+        assert_ne!(policy_accepted_record(other.path()), PolicyAccepted::Never);
+    }
+    assert_eq!(
+        crate::dispatchnever::read(nevers.path()),
+        crate::dispatchnever::Nevers::Unread
+    );
+    crate::secrets::seal::set_renew_refused_for_this_test(false);
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("pressed again");
+    for other in &others {
+        assert_eq!(policy_accepted_record(other.path()), PolicyAccepted::Broken);
+        assert!(standing(other.path()).new_key);
+    }
+    assert!(standing(nevers.path()).nevers_new_key);
+    assert!(
+        crate::dispatchnever::unread_said(nevers.path()).contains("purlis made a new seal key")
+    );
+}
+
+#[test]
+fn a_plane_only_a_foreign_list_names_stays_broken_without_the_new_key_words() {
+    // F5 of #7734's review: a list before the press that holds under no key of the app's is
+    // carried, so its plane never reads as never accepted, and is never vouched for.
+    use crate::sandbox::local::{PolicyAccepted, anchor_key, policy_accepted_record};
+    let _home = OwnConfigHome::new();
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    let ghost = accepted_plane("[policy]\ntemplate = \"strict\"\n");
+    std::fs::remove_file(crate::sandbox::local::path(ghost.path())).expect("record gone");
+    crate::secrets::seal::forget_kept_for_this_test();
+    crate::secrets::seal::set_replaced_for_this_test(
+        &crate::secrets::seal::a_foreign_list_for_this_test(&[format!(
+            "policy-accepted:{}",
+            anchor_key(ghost.path())
+        )]),
+    );
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    assert_eq!(policy_accepted_record(ghost.path()), PolicyAccepted::Broken);
+    assert!(!standing(ghost.path()).new_key, "never vouched for");
+}
+
+#[test]
+fn accepting_a_plane_a_list_that_does_not_hold_names_takes_it_off_that_list() {
+    // F6 of #7734's review: the list is cleaned up even where its seal does not hold. Its last
+    // entry gone, the item goes with it.
+    use crate::sandbox::local::anchor_key;
+    let _home = OwnConfigHome::new();
+    let other = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::set_replaced_for_this_test(
+        &crate::secrets::seal::a_foreign_list_for_this_test(&[format!(
+            "policy-accepted:{}",
+            anchor_key(other.path())
+        )]),
+    );
+    assert!(
+        crate::secrets::seal::replaced().lists(&["policy-accepted"], &anchor_key(other.path()))
+    );
+    press(other.path(), &digest_of(other.path())).expect("accepted");
+    assert!(crate::secrets::seal::replaced().is_empty());
+}
+
+// ---- #8684: a tightening's seal the keyring did not take ------------------------------------
+
+/// A plane of `watch` accepted with a press, then tightened to `hold` while purlis was closed.
+fn tightened_after_a_press() -> tempfile::TempDir {
+    let root = plane("[policy]\ntemplate = \"watch\"\n", None);
+    press(root.path(), &digest_of(root.path())).expect("pressed");
+    std::fs::write(
+        root.path().join("charter.toml"),
+        "[policy]\ntemplate = \"hold\"\n",
+    )
+    .expect("tightened");
+    root
+}
+
+#[test]
+fn a_tightening_the_keyring_did_not_take_at_launch_is_said_and_kept_once_it_answers() {
+    // #8684: at a launch the keychain took the anchor away and refused the new one, so the
+    // acceptance read as Broken (strict) for hours with no reason said, until the person
+    // pressed again. Strict meanwhile, the keyring's words beside it, and kept again with no
+    // press once the keyring answers.
+    let _home = OwnConfigHome::new();
+    let kept = tightened_after_a_press();
+    let want = in_force(kept.path());
+    let root = tightened_after_a_press();
+    const LOCKED: &str = "the keychain is locked (User interaction is not allowed.)";
+    crate::secrets::seal::set_keep_fails_for_this_test(Some(LOCKED));
+    let _ = in_force(root.path());
+    let at_launch = (in_force(root.path()), standing(root.path()));
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    // The keyring answers now, but the backoff has not passed: still strict, and a chat that
+    // starts meanwhile keeps nothing in place of the tightening.
+    let meanwhile = (broken(root.path()), in_force(root.path()));
+    crate::sandbox::local::backoff_passed_for_this_test(root.path());
+    let later = (in_force(root.path()), standing(root.path()));
+
+    assert_eq!(at_launch.0, broken_accepted(), "strict while not kept");
+    assert!(at_launch.1.broken);
+    assert!(
+        at_launch
+            .1
+            .seal_not_kept
+            .as_deref()
+            .is_some_and(|why| why.contains(LOCKED)),
+        "the keyring's words are said: {:?}",
+        at_launch.1.seal_not_kept
+    );
+    assert!(meanwhile.0, "broken until the backoff passes");
+    assert_eq!(meanwhile.1, broken_accepted());
+    assert_eq!(
+        later.0, want,
+        "the tightening is kept, as where the keyring took it"
+    );
+    assert!(!later.1.broken);
+    assert_eq!(later.1.seal_not_kept, None);
+}
+
+#[test]
+fn a_tightening_not_kept_is_dropped_where_the_person_pressed_since() {
+    // #8684: the later try keeps only what the app decided over the record it read; the
+    // person's press since keeps what they pressed, and nothing is kept over it.
+    let _home = OwnConfigHome::new();
+    let root = tightened_after_a_press();
+    crate::secrets::seal::set_keep_fails_for_this_test(Some("refused"));
+    let _ = in_force(root.path());
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    std::fs::write(
+        root.path().join("charter.toml"),
+        "[policy]\ntemplate = \"open\"\n",
+    )
+    .expect("loosened");
+    press(root.path(), &digest_of(root.path())).expect("pressed again");
+    crate::sandbox::local::backoff_passed_for_this_test(root.path());
+    assert_eq!(in_force(root.path()).mode(Family::GuardsMerge), Mode::Off);
+    assert_eq!(standing(root.path()).seal_not_kept, None);
+}
+
+// ---- the review of #8700: a later keep is made only over the record it was decided from -----
+
+/// The tightening of [`tightened_after_a_press`] read once while the keyring refuses it, so a
+/// later read keeps it again, its backoff passed already.
+fn a_tightening_not_kept() -> tempfile::TempDir {
+    let root = tightened_after_a_press();
+    crate::secrets::seal::set_keep_fails_for_this_test(Some("refused"));
+    let _ = in_force(root.path());
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    crate::sandbox::local::backoff_passed_for_this_test(root.path());
+    root
+}
+
+/// The person loosens the project to `open` and presses for it.
+fn loosened_and_pressed(root: &Path) {
+    std::fs::write(root.join("charter.toml"), "[policy]\ntemplate = \"open\"\n").expect("loosened");
+    press(root, &digest_of(root)).expect("pressed again");
+}
+
+#[test]
+fn a_press_between_the_later_keeps_check_and_its_keep_is_not_undone() {
+    // The review of #8700, scenario A: the later try found the record as it had left it, the
+    // person's press kept their acceptance on another thread, and the later try then sealed
+    // the tightening it had decided before over the press.
+    use crate::sandbox::local::{Keep, run_just_before_for_this_test};
+    let _home = OwnConfigHome::new();
+    let root = a_tightening_not_kept();
+    let pressed = root.path().to_owned();
+    run_just_before_for_this_test(Keep::Retry, move || loosened_and_pressed(&pressed));
+    let _ = in_force(root.path());
+    assert_eq!(
+        in_force(root.path()).mode(Family::GuardsMerge),
+        Mode::Off,
+        "what the person pressed for stands"
+    );
+    assert_eq!(standing(root.path()).seal_not_kept, None);
+}
+
+#[test]
+fn a_press_between_the_read_and_a_keep_the_keyring_refused_drops_the_later_try() {
+    // The review of #8700, scenario B: the tightening's record was read, the person pressed,
+    // and the keep then failed. Noted with the counter read after the failure, the press's,
+    // the later try sealed the tightening over the press five seconds on.
+    use crate::sandbox::local::{Keep, run_just_before_for_this_test};
+    let _home = OwnConfigHome::new();
+    let root = tightened_after_a_press();
+    let pressed = root.path().to_owned();
+    run_just_before_for_this_test(Keep::Tightening, move || {
+        crate::secrets::seal::set_keep_fails_for_this_test(None);
+        loosened_and_pressed(&pressed);
+        crate::secrets::seal::set_keep_fails_for_this_test(Some("refused"));
+    });
+    crate::secrets::seal::set_keep_fails_for_this_test(Some("refused"));
+    let _ = in_force(root.path());
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    crate::sandbox::local::backoff_passed_for_this_test(root.path());
+    assert_eq!(
+        in_force(root.path()).mode(Family::GuardsMerge),
+        Mode::Off,
+        "what the person pressed for stands"
+    );
+    assert_eq!(standing(root.path()).seal_not_kept, None);
+}
+
+#[test]
+fn a_tighter_keep_between_the_later_keeps_check_and_its_keep_is_not_loosened() {
+    // The review of #8700, scenario C: where the old anchor held, another read kept a tighter
+    // acceptance between the later try's check and its keep, and the later try sealed its
+    // looser one over it.
+    use crate::sandbox::local::{Keep, policy_accepted, run_just_before_for_this_test};
+    let _home = OwnConfigHome::new();
+    let strict = accepted_plane("[policy]\ntemplate = \"strict\"\n");
+    let tighter = policy_accepted(strict.path()).expect("strict accepted");
+    let root = a_tightening_not_kept();
+    let (kept, at) = (tighter.clone(), root.path().to_owned());
+    run_just_before_for_this_test(Keep::Retry, move || {
+        crate::sandbox::local::accept_policy(&at, kept).expect("the tighter keep");
+    });
+    let _ = policy_accepted(root.path());
+    assert_eq!(policy_accepted(root.path()), Some(tighter));
 }

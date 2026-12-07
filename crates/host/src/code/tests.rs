@@ -53,6 +53,8 @@ struct Recorded {
     conversations: Arc<Mutex<Vec<KeptConversation>>>,
     /// Each project and workspace whose clones were asked for (1.51).
     clones_asked: Arc<Mutex<Vec<(PathBuf, String)>>>,
+    /// Each project and repository whose heads were asked for (1.100).
+    heads_asked: Arc<Mutex<Vec<(PathBuf, String)>>>,
     /// Whether it refuses to mark a program's start (#4933).
     refuses_starts: Arc<std::sync::atomic::AtomicBool>,
     /// Each file read for the window (1.90): the project, the chat's folder, the path as
@@ -185,6 +187,17 @@ impl Code for Recorded {
         })
     }
 
+    fn heads_held(&self, project: &Path, repo: &str) -> Result<Vec<CodeRef>, Refusal> {
+        self.heads_asked
+            .lock()
+            .unwrap()
+            .push((project.to_path_buf(), repo.to_owned()));
+        Ok(vec![CodeRef {
+            name: "refs/heads/main".into(),
+            oid: "1".repeat(40),
+        }])
+    }
+
     fn clones_of(&self, project: &Path, workspace: &str) -> Result<Vec<String>, Refusal> {
         self.clones_asked
             .lock()
@@ -306,7 +319,9 @@ async fn code_stream(streams: &mut Acceptor, transfer: u64) -> link::Stream {
             assert_eq!(header.transfer, transfer);
             stream
         }
-        Opened::View(_) => panic!("a view, where a code stream was meant"),
+        Opened::View(_) | Opened::Forge(..) => {
+            panic!("another stream, where a code stream was meant")
+        }
     }
 }
 
@@ -428,6 +443,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
         Some(session::CodeHeld {
             most_bytes,
             within_secs: 60,
+            bytes: None,
         })
     };
     let way = |held| Way::In {
@@ -444,6 +460,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
     let long = way(Some(session::CodeHeld {
         most_bytes: 1,
         within_secs: u64::MAX,
+        bytes: None,
     }));
     assert_eq!(
         long.held_to(8).1,
@@ -474,6 +491,7 @@ async fn a_send_past_what_its_client_gave_is_refused_too_large_over_the_link() {
         Some(session::CodeHeld {
             most_bytes: 8,
             within_secs: 60,
+            bytes: None,
         }),
     );
     let writing = async {
@@ -488,6 +506,72 @@ async fn a_send_past_what_its_client_gave_is_refused_too_large_over_the_link() {
     let refusal = refused.refusal().expect("the host refused it");
     assert_eq!(refusal.code, session::TOO_LARGE);
     assert!(runner.recorded.taken.lock().unwrap().is_empty());
+}
+
+/// **A send that comes short of the length its client named takes nothing** (#3070): a send the
+/// window gave up on resets its stream, which reads here as its end, and git is never run on what
+/// came of it.
+#[tokio::test]
+async fn a_send_that_comes_short_of_the_length_its_client_named_takes_nothing() {
+    let runner = a_runner();
+    let (client, mut streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let asked = client.take_code_held(
+        PROJECT,
+        REPO,
+        7,
+        vec![fix()],
+        None,
+        Some(session::CodeHeld {
+            most_bytes: 1024,
+            within_secs: 60,
+            bytes: Some(9),
+        }),
+    );
+    let writing = async {
+        let mut stream = code_stream(&mut streams, 7).await;
+        let _ = stream.write_all(b"four").await;
+        let _ = stream.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+
+    let refusal = answered.unwrap_err();
+    let refusal = refusal.refusal().expect("the host refused it");
+    assert!(refusal.why.contains("4 of its 9 bytes"), "{}", refusal.why);
+    assert!(runner.recorded.taken.lock().unwrap().is_empty());
+}
+
+/// **A send whose length is named and met is taken as before** (#3070).
+#[tokio::test]
+async fn a_send_that_brings_the_length_its_client_named_is_taken() {
+    let runner = a_runner();
+    let (client, mut streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let asked = client.take_code_held(
+        PROJECT,
+        REPO,
+        7,
+        vec![fix()],
+        None,
+        Some(session::CodeHeld {
+            most_bytes: 1024,
+            within_secs: 60,
+            bytes: Some(4),
+        }),
+    );
+    let writing = async {
+        let mut stream = code_stream(&mut streams, 7).await;
+        let _ = stream.write_all(b"four").await;
+        let _ = stream.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+
+    answered.expect("taken");
+    assert_eq!(runner.recorded.taken.lock().unwrap().len(), 1);
 }
 
 /// **A wait given is only a wait** (spec #4275): out of it, nothing is taken.
@@ -507,6 +591,7 @@ async fn a_send_out_of_the_time_its_client_gave_takes_nothing() {
             Some(session::CodeHeld {
                 most_bytes: 1024,
                 within_secs: 0,
+                bytes: None,
             }),
         ),
     )
@@ -748,6 +833,45 @@ async fn the_window_hears_the_clones_a_runner_holds_in_a_workspace_and_no_other_
     assert_eq!(runner.recorded.clones_asked.lock().unwrap().len(), 1);
 }
 
+/// **The window asks a runner which heads it holds of a repository** (1.100, #7866): through the
+/// relay, of a project the runner keeps, answered as its binary reads them; and no other client
+/// of the desktop's host may ask.
+#[tokio::test]
+async fn the_window_hears_the_heads_a_runner_holds_of_a_repository_and_no_other_client_does() {
+    let runner = a_runner();
+    let (client, _streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let heads = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, "workspaces/app/web"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        heads,
+        vec![CodeRef {
+            name: "refs/heads/main".into(),
+            oid: "1".repeat(40),
+        }]
+    );
+    assert_eq!(
+        *runner.recorded.heads_asked.lock().unwrap(),
+        vec![(
+            runner.projects.join(PROJECT),
+            "workspaces/app/web".to_owned()
+        )]
+    );
+
+    for scope in [Scope::Terminal, Scope::FleetMcp] {
+        let (client, _streams) = through_the_relay(scope, &runner).await;
+        let refused = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, ""))
+            .await
+            .unwrap()
+            .unwrap_err();
+        let refusal = refused.refusal().expect("refused");
+        assert_eq!(refusal.code, session::NOT_ALLOWED, "{scope:?}");
+    }
+    assert_eq!(runner.recorded.heads_asked.lock().unwrap().len(), 1);
+}
+
 /// **A program its host can't mark the start of is not started** (#4933): the start is refused
 /// as not started, and nothing runs, so what it would have kept outside its project can't be lost
 /// from sight.
@@ -869,4 +993,41 @@ async fn the_window_reads_a_file_a_runner_chat_printed_and_no_other_client_does(
         );
     }
     assert_eq!(runner.recorded.files_read.lock().unwrap().len(), 1);
+}
+
+/// **A window before 1.97 hears a file its runner keeps from it as not there** (#7064): it knows
+/// no `kept`, and its pane keeps such a path no link. A window of 1.97 hears it kept.
+#[test]
+fn a_window_before_1_97_hears_a_kept_file_as_not_there() {
+    let kept = || session::FileRead::Kept {
+        path: "/home/purlis/.codex/auth.json".into(),
+    };
+    let older = purlis_session_protocol::version::Version {
+        major: 1,
+        minor: 96,
+    };
+
+    assert_eq!(
+        crate::hosting::said_to(kept(), older),
+        session::FileRead::NotThere
+    );
+    assert_eq!(
+        crate::hosting::said_to(kept(), session::KNOWS_KEPT_FILES),
+        kept()
+    );
+    let unsure = || session::FileRead::Unsure {
+        path: "/home/purlis/projects/p/second.md".into(),
+    };
+    assert_eq!(
+        crate::hosting::said_to(unsure(), older),
+        session::FileRead::NotThere
+    );
+    assert_eq!(
+        crate::hosting::said_to(unsure(), session::KNOWS_KEPT_FILES),
+        unsure()
+    );
+    assert_eq!(
+        crate::hosting::said_to(session::FileRead::NotThere, older),
+        session::FileRead::NotThere
+    );
 }

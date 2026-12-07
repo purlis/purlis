@@ -39,6 +39,7 @@ import type {
   ExtensionCommand,
   ExtensionView,
   FinishedTask,
+  FolderRow,
   HarnessGlance,
   StudioLink,
   MemoryScope,
@@ -620,6 +621,27 @@ export type Does =
    *  the piece it means, the same way `tab.close:<id>` spells out its tab. */
   | { verb: "removeWorktree"; cut: Cut; force: boolean }
   | { verb: "mergeWorktree"; cut: Cut }
+  /** **Push N commits** (M2, R-300): the folder's own branch to its remote, as `purlis worktree
+   *  push` does, after purlis's scan of what it would publish. **It never commits**: what the
+   *  folder holds uncommitted stays so (`repo_folder_push`). */
+  | { verb: "pushCommits"; cut: Cut }
+  /** **Pull N commits** (M2, R-300): the repo's clone brought up to the remote branch it
+   *  follows, as `purlis worktree update` standing in it does, never over uncommitted changes
+   *  (`repo_clone_pull`). */
+  | { verb: "pullCommits"; workspace: string; repo: string }
+  /** **Wire again** (M2, R-300): the project's layer written into the folder again, as a cut
+   *  writes it (`repo_folder_wire_again`). */
+  | { verb: "wireAgain"; cut: Cut }
+  /** **See check** (M2, R-300): the request's checks, on its forge, in the person's browser.
+   *  The page is the core's (`repo_check_page`), built from the forge the plane declares. */
+  | { verb: "openCheck"; workspace: string; repo: string; request: number }
+  /** **Merge when checks pass** (M2, R-300): the forge asked to merge the branch's open request
+   *  once its checks pass, at the head it has now. Refused for a change's branch (R-611). */
+  | { verb: "mergeWhenChecksPass"; workspace: string; repo: string; branch: string; seen: string }
+  /** **Land the change…** (M2, R-611): in Merge's place on a branch of a cross-repo change,
+   *  that change's own landing in order, asked first (`change_land_question`, then
+   *  `change_land`). It lands nothing by itself. */
+  | { verb: "landChange"; workspace: string; repo: string; branch: string }
   /** Records the piece `done` in its log, as `charter worktree done` run inside it would
    *  (charter#368). Not destructive: the tree and the branch are left as they are. */
   | { verb: "declareWorktreeDone"; cut: Cut }
@@ -865,6 +887,12 @@ export type Offer = {
    */
   menuOnly?: true;
   /**
+   * **The window's key for this row works here now** (#6488): set on a pane's *Links in this
+   * pane…* row while that pane is the focused one of the tab in front, the only terminal
+   * ⇧⌘L reaches. A menu draws the key on this row alone (`menuModel.ts`).
+   */
+  keyHere?: true;
+  /**
    * **A row about the chat in front, though its id names it** (#4851): the palette ranks it
    * with the rows that name nothing ({@link aboutWhatIsInFront}). A chat's Branch rows used to
    * be `worktree.merge` and `worktree.remove`, about the chat in front alone, and at fifty
@@ -1090,9 +1118,17 @@ export type Now = {
   /** Whether a chat can be restarted on its conversation: it has a Restart chat row. A shell
    *  has no conversation, and no row. */
   restartable?: (session: number) => boolean;
+  /** Whether a chat has a conversation at all, so a Start fresh row (NO-3): not a shell. Unlike
+   *  {@link restartable}, true for a chat whose conversation went with its runner (#8486), since
+   *  a fresh start needs none. Where not given, {@link restartable} answers. */
+  conversational?: (session: number) => boolean;
   /** Whether a chat has a Hibernate row (SC-4a, #7630): not a shell, which has no conversation
    *  to pick up. Whether it may be hibernated now is the core's answer, in words, when pressed. */
   hibernatable?: (session: number) => boolean;
+  /** Why a chat's Hibernate row is greyed, in the window's words, where it is (#7877): a chat
+   *  that may never be hibernated where it runs, such as a runner's, whose link refuses the act.
+   *  Nothing for a chat offered Hibernate, or offered no row. */
+  hibernateGreyed?: (session: number) => string | undefined;
   /** Where a chat can move (#2048): each pool it may move to, or `null` for this machine, for a
    *  chat on a pool's runner. Nothing for a chat that does not move. */
   movesTo?: (session: number) => readonly (string | null)[];
@@ -1344,6 +1380,23 @@ export type Doing = {
   removeWorktree: (cut: Cut, force: boolean) => Promise<Ran>;
   mergeWorktree: (cut: Cut) => Promise<Ran>;
   declareWorktreeDone: (cut: Cut) => Promise<Ran>;
+  /** The Repos view's new acts (M2, R-300), each its own command. Absent where no project is
+   *  open, and so no Repos view is drawn. Push never commits. */
+  pushCommits?: (cut: Cut) => Promise<Ran>;
+  pullCommits?: (workspace: string, repo: string) => Promise<Ran>;
+  wireAgain?: (cut: Cut) => Promise<Ran>;
+  openCheck?: (workspace: string, repo: string, request: number) => Promise<Ran>;
+  /** Merge `branch`'s open request once its checks pass, at `seen`, the commit its row showed:
+   *  the forge's head must be that commit, so nothing pushed since merges unseen. */
+  mergeWhenChecksPass?: (
+    workspace: string,
+    repo: string,
+    branch: string,
+    seen: string,
+  ) => Promise<Ran>;
+  /** Asks the change `branch` belongs to how it lands (#474's question). Lands nothing until
+   *  it is answered; the `Ran` says why the question could not be asked. */
+  landChange?: (workspace: string, repo: string, branch: string) => Promise<Ran>;
   /** Focuses the explorer on that branch: its cockpit (FM-5). It starts and writes nothing. */
   focusBranch: (cut: Cut) => void;
   /** Narrows the explorer to a clone of the focused workspace, its own folder (#1152): the
@@ -3736,6 +3789,119 @@ export function readOnlyOffers(offers: Offer[], sentence: string | undefined): O
  */
 const piecesBusy = new Map<string, string>();
 
+/** What a Repos act answers in a window with no project, where no Repos view is drawn. */
+const NO_REPOS_VIEW: Ran = {
+  ok: false,
+  refused: "Open a project first. Its repos are acted on from its own window.",
+};
+
+/** Where a Repos view act is pressed: the project, the workspace, the repo, and the row, for
+ *  an act on a folder (UI.3, UI.8). A repo line's acts have no row. */
+export type ReposActAt = { plane: string; workspace: string; repo: string; row?: FolderRow };
+
+/** The folder a row stands for, where it has one. */
+function cutOfRow(at: ReposActAt): Cut | undefined {
+  const piece = at.row?.piece;
+  if (piece === undefined || piece === null) return undefined;
+  return { workspace: at.workspace, repo: at.repo, piece, branch: at.row?.branch ?? null };
+}
+
+/**
+ * **Each Repos act's carrier** (M2, R-300, design §7.1's act table): the `Does` a button or menu
+ * item of the Repos view runs, by the act's name, which is the verb the core's
+ * `reposmodel::NeedsAct` names a row's act by (an `Act::Offer` is `<verb>:<row id>`). Each
+ * answers `undefined` where the row cannot carry it: See check with no request, Push with no
+ * folder. The window runs the `Does` as it runs a catalogue offer (`perform`).
+ */
+export const REPOS_ACTS: Readonly<Record<string, (at: ReposActAt) => Does | undefined>> = {
+  // Merge: a task's own folder by the task's merge, asked first (#1511); any other by
+  // `mergeWorktree`. Both refuse a change's branch (R-611).
+  mergeWorktree: (at) => {
+    const owner = at.row?.owner;
+    if (owner?.kind === "task") return { verb: "taskBranch", id: owner.of, act: "merge" };
+    const cut = cutOfRow(at);
+    return cut === undefined ? undefined : { verb: "mergeWorktree", cut };
+  },
+  landChange: (at) => {
+    const branch = at.row?.branch;
+    return branch === undefined || branch === null
+      ? undefined
+      : { verb: "landChange", workspace: at.workspace, repo: at.repo, branch };
+  },
+  cloneAgain: (at) => ({ verb: "cloneMissing", workspace: at.workspace, repos: [at.repo] }),
+  // Resolve and Start a chat: a chat started in the folder with a reference to it typed as its
+  // first prompt, never sent (FM-9).
+  resolve: (at) => startChatInRow(at),
+  startChat: (at) => startChatInRow(at),
+  openCheck: (at) => {
+    const request = at.row?.request;
+    return request === undefined || request === null
+      ? undefined
+      : { verb: "openCheck", workspace: at.workspace, repo: at.repo, request: request.number };
+  },
+  wireAgain: (at) => {
+    const cut = cutOfRow(at);
+    return cut === undefined ? undefined : { verb: "wireAgain", cut };
+  },
+  pullCommits: (at) => ({ verb: "pullCommits", workspace: at.workspace, repo: at.repo }),
+  pushCommits: (at) => {
+    const cut = cutOfRow(at);
+    return cut === undefined ? undefined : { verb: "pushCommits", cut };
+  },
+  // Pinned to the commit the row showed (`last_commit`): a row that showed none offers it not.
+  mergeWhenChecksPass: (at) => {
+    const branch = at.row?.branch;
+    const seen = at.row?.last_commit?.sha;
+    return branch === undefined || branch === null || seen === undefined
+      ? undefined
+      : { verb: "mergeWhenChecksPass", workspace: at.workspace, repo: at.repo, branch, seen };
+  },
+  // The existing offer: the workspace's Repos settings (ReposView's empty state).
+  addRepo: (at) => ({
+    verb: "openSettingsGroup",
+    group: "workspace.repos",
+    plane: at.plane,
+    workspace: at.workspace,
+  }),
+};
+
+/** Resolve's and Start a chat's carrier: a chat in the row's folder. */
+function startChatInRow(at: ReposActAt): Does | undefined {
+  const cut = cutOfRow(at);
+  return cut === undefined
+    ? undefined
+    : {
+        verb: "startChatHere",
+        at: { workspace: cut.workspace, repo: cut.repo, piece: cut.piece, path: "" },
+      };
+}
+
+/**
+ * **The acts design §7.1 maps to a command not built yet**, by the command and the ticket that
+ * builds it, within the Repos view effort (#7990). Mapped now and offered on no row: each moves
+ * into [`REPOS_ACTS`] with its command.
+ */
+export const REPOS_ACTS_NOT_YET: Readonly<Record<string, string>> = {
+  tryAgain: "folder_try_again (§7.3)",
+  finishRemoving: "folder_try_again on a CouldNotFinish entry (§7.3)",
+  restoreFolder: "folder_restore (R2)",
+  forgetIt: "folder_forget (M3)",
+  newFolder: "folder_recut (R2, M3)",
+  putItBack: "folder_put_back (M4)",
+  deleteIt: "set_aside_delete_question / set_aside_delete (M4)",
+  reveal: "folder_reveal over revealSaid (M4)",
+  startAnyway: "task_start_anyway (phase 4)",
+  remove: "folders_preview / folders_apply (F2)",
+  putAway: "folders_preview / folders_apply (phase 4)",
+  clearBuildOutputs: "folders_preview / folders_apply (phase 4)",
+  markDone: "folders_preview / folders_apply (phase 4)",
+};
+
+/** The `Does` of Repos act `act` at `at`, or `undefined` where nothing carries it there. */
+export function reposActDoes(act: string, at: ReposActAt): Does | undefined {
+  return Object.prototype.hasOwnProperty.call(REPOS_ACTS, act) ? REPOS_ACTS[act](at) : undefined;
+}
+
 /**
  * Sends one of a piece's mutating verbs unless one is already on its way for that piece.
  *
@@ -3999,6 +4165,27 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
       return onePerPiece(does.cut, "merging", () => doing.mergeWorktree(does.cut));
     case "declareWorktreeDone":
       return onePerPiece(does.cut, "being marked done", () => doing.declareWorktreeDone(does.cut));
+    case "pushCommits": {
+      const push = doing.pushCommits;
+      if (push === undefined) return NO_REPOS_VIEW;
+      return onePerPiece(does.cut, "pushing", () => push(does.cut));
+    }
+    case "pullCommits":
+      return doing.pullCommits?.(does.workspace, does.repo) ?? NO_REPOS_VIEW;
+    case "wireAgain": {
+      const wire = doing.wireAgain;
+      if (wire === undefined) return NO_REPOS_VIEW;
+      return onePerPiece(does.cut, "being wired", () => wire(does.cut));
+    }
+    case "openCheck":
+      return doing.openCheck?.(does.workspace, does.repo, does.request) ?? NO_REPOS_VIEW;
+    case "mergeWhenChecksPass":
+      return (
+        doing.mergeWhenChecksPass?.(does.workspace, does.repo, does.branch, does.seen) ??
+        NO_REPOS_VIEW
+      );
+    case "landChange":
+      return doing.landChange?.(does.workspace, does.repo, does.branch) ?? NO_REPOS_VIEW;
     case "focusRepo":
       doing.focusRepo(does.repo);
       return DID;
@@ -4796,12 +4983,28 @@ function chatRows(now: Now): Offer[] {
   const drawn = new Set(
     now.tabs.order.flatMap((tab) => panesOf(now.tabs, tab).map((one) => one.session)),
   );
+  const focused = focusedChat(now.tabs);
+  /**
+   * **Links in this pane…** (#6332, spec #6208 D10): the links on its pane's screen, to pick
+   * from by the keyboard, on its list's Open ▸ and in the palette, as Use skill… is (#4753). A
+   * chat no pane draws has no screen to list. ⇧⌘L is said on the focused pane's row alone.
+   */
+  const linksRow = (session: number, name: string): Offer[] =>
+    drawn.has(session)
+      ? [
+          {
+            ...can(chatLinksId(session), `Links in ${name}…`, { verb: "listLinks", session }, name),
+            ...(session === focused ? { keyHere: true as const } : {}),
+          },
+        ]
+      : [];
   for (const { session, name } of chatsHere(now)) {
     // **A chat ended on purpose that its pane still shows** (#5019): the core has closed it, so
-    // only what reads it is left, its Activity and its Network. The ended band's Resume and
-    // Clear pane are its ways out, and no End… is offered a second time.
+    // only what reads it is left, its Activity and its Network, and its pane's links (#6488).
+    // The ended band's Resume and Clear pane are its ways out, and no End… is offered a second
+    // time.
     if (endedHere.has(session)) {
-      offers.push(...readingRows(session, name));
+      offers.push(...linksRow(session, name), ...readingRows(session, name));
       continue;
     }
     // A shell runs no harness: no tool with skills, no profile to ask a persona on.
@@ -4827,13 +5030,7 @@ function chatRows(now: Now): Offer[] {
       can(renameId(session), `Rename chat ${name}…`, { verb: "renameChat", session }, name),
     );
 
-    // **Links in this pane…** (#6332, spec #6208 D10): the links on its pane's screen, to pick
-    // from by the keyboard, on its list's Open ▸ and in the palette, as Use skill… is (#4753). A
-    // chat no pane draws has no screen to list.
-    if (drawn.has(session))
-      offers.push(
-        can(chatLinksId(session), `Links in ${name}…`, { verb: "listLinks", session }, name),
-      );
+    offers.push(...linksRow(session, name));
 
     // **Move…** (#4764): the keyboard's drag of the chat, as its row's drag is the pointer's.
     // Every chat's, as Rename is; ⌘⇧M on its row or its pane does the same.
@@ -4931,7 +5128,9 @@ function chatRows(now: Now): Offer[] {
 
     // **Hibernate** (SC-4a, #7630): the chat's program ends at a turn boundary and its
     // conversation is kept; Restart chat is its Resume. Where it may not be hibernated the core
-    // says why, in words, when it is pressed.
+    // says why, in words, when it is pressed. A chat that may never be hibernated where it runs
+    // has the row greyed, with the core's reason (#7877).
+    const hibernateGreyed = now.hibernateGreyed?.(session);
     if (now.hibernatable?.(session) ?? false)
       offers.push({
         ...can(
@@ -4942,12 +5141,14 @@ function chatRows(now: Now): Offer[] {
         ),
         note: HIBERNATE_NOTE,
       });
+    else if (hibernateGreyed !== undefined)
+      offers.push(cannot(hibernateId(session), `Hibernate chat ${name}`, hibernateGreyed, name));
 
     // **Start fresh** (NO-3, charter#369): for a chat the project's instructions changed under
     // since it started, and greyed with its reason for any other chat with a conversation. It
     // ends the chat's program, so it is asked about first and drawn in the danger colour.
     const files = now.planeUpdated?.[session] ?? [];
-    if (files.length > 0 || restartable) {
+    if (files.length > 0 || (now.conversational?.(session) ?? restartable)) {
       const title = `Start chat ${name} fresh`;
       if (files.length === 0) offers.push(cannot(freshId(session), title, FRESH_UNCHANGED, name));
       // **A task** (#1489, #1609): a fresh start is a new conversation, and a task's brief is
@@ -6104,6 +6305,10 @@ export function menuOn(what: MenuOn): { above: string[]; below: string[] } {
         below: [
           restartId(at),
           freshId(at),
+          // **Hibernate** (#7630): the first of the ways to stop it, under Stop ▸ as `menuModel`
+          // dresses it, which keeps the list ten rows at most (#7877); greyed with its reason on
+          // a chat that may never be hibernated where it runs.
+          hibernateId(at),
           stopId(at),
           stopBelowId(at),
           stopAllId(at),
@@ -6422,6 +6627,29 @@ export type Catalogued = ReadonlyMap<string, Offer>;
 export function catalogued(offers: readonly Offer[]): Catalogued {
   return new Map(offers.map((offer) => [offer.id, offer]));
 }
+
+/**
+ * **Whether a row says which tab or pane is in front** (FS-W2, #7910): the tab strip's and the
+ * panes' own rows, a chat's *Links in this pane…* (its key works in the pane in front alone,
+ * #6488), a chat's Branch rows (about the chat in front, #4851), the tab's Tasks and Focus mode.
+ * A press on a tab moves these rows, and no other (`actions.test.ts` holds it).
+ *
+ * A view that draws none of them, such as the Changes view, the panels and the explorer, reads
+ * the catalogue without them (`besideRows`, `PlaneView.tsx`) and is not drawn again for a tab.
+ */
+function ofTheFront(id: string): boolean {
+  return (
+    id.startsWith("tab.") ||
+    id.startsWith("pane.") ||
+    id.startsWith("chat.links:") ||
+    id.startsWith("chat.branch.") ||
+    id === TAB_TASKS_ID ||
+    id === FOCUS_MODE_ID
+  );
+}
+
+/** Every row but the ones {@link ofTheFront}: what a view beside the tabs reads. */
+export const besideTheFront = (id: string): boolean => !ofTheFront(id);
 
 /**
  * The rows a context menu on that item draws: the catalogue's own offers, in menu order.

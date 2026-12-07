@@ -82,7 +82,24 @@ impl App {
 
 /// `purlis <args>` with `stdin` on a pipe, as the app's chat `chat` runs it.
 fn purlis_as(root: &Path, app: Option<&App>, chat: u32, args: &[&str], stdin: &str) -> Output {
+    purlis_patient(root, app, chat, args, stdin, None)
+}
+
+/// [`purlis_as`], where `patience_ms` gives each try at a busy app that long (#8264, #8267):
+/// the debug build's `PURLIS_TEST_APP_PATIENCE_MS`, five tries' worth in all.
+fn purlis_patient(
+    root: &Path,
+    app: Option<&App>,
+    chat: u32,
+    args: &[&str],
+    stdin: &str,
+    patience_ms: Option<u64>,
+) -> Output {
     let mut command = support::purlis();
+    match patience_ms {
+        Some(ms) => command.env("PURLIS_TEST_APP_PATIENCE_MS", ms.to_string()),
+        None => command.env_remove("PURLIS_TEST_APP_PATIENCE_MS"),
+    };
     // Without any spelling of the variables that choose a project or name a chat, which a
     // suite run inside a chat inherits under both names (V93k).
     for rest in purlis_core::envvar::SELECTING {
@@ -260,7 +277,14 @@ fn a_task_is_dispatched_on_one_ticket_and_the_request_says_only_what_the_agent_c
         ticket,
         long: _,
         runs_on,
+        start,
     } = the_dispatch(&asked);
+    assert!(
+        start
+            .as_deref()
+            .is_some_and(purlis_core::dispatchstart::well_formed),
+        "a start token (#8264): {start:?}"
+    );
     assert_eq!(profile, None, "no profile asked for");
     assert_eq!(place, None, "no place asked for: the asking chat's folder");
     assert_eq!(
@@ -1572,6 +1596,7 @@ fn a_dispatch_as_another_chat_is_never_heard_by_the_app() {
 
     let forged = Ask::Dispatch(Box::new(DispatchAsk {
         runs_on: None,
+        start: None,
         chat: STARTED,
         to: None,
         name: "forged".to_owned(),
@@ -1814,6 +1839,7 @@ fn the_list_prints_each_task_s_persona_name_place_state_and_age() {
                 by_person: false,
                 branch: None,
                 branch_stands: None,
+                notes_waiting: None,
                 long: false,
                 last_note: None,
                 noted_secs: None,
@@ -2109,6 +2135,7 @@ fn sent(kind: Kind, to: &str) -> Answer {
         kind,
         to: to.to_owned(),
         instruction: None,
+        not_woken: None,
     }))
 }
 
@@ -2264,6 +2291,7 @@ fn the_list_marks_a_task_the_person_asked_for_as_theirs() {
         by_person,
         branch: None,
         branch_stands: None,
+        notes_waiting: None,
         long: false,
         last_note: None,
         noted_secs: None,
@@ -2818,5 +2846,316 @@ fn a_report_the_app_did_not_answer_says_so_and_to_send_it_again() {
         text(&out.stderr),
         "✗ purlis dispatch report: the purlis app did not answer, so nothing was sent. It may \
          be busy or restarting: send the report again.\n"
+    );
+}
+
+// ----- a busy app (#8264, #8267, #7593) -----------------------------------------------------
+
+/// How long each try at the stand-in waits in these tests, and so how late "late" is.
+const PATIENCE_MS: u64 = 300;
+
+/// A stand-in that starts what it is asked to as the app does (#8264): by its start token,
+/// through the core's own [`purlis_core::dispatchstart::Starts`], answering the first start
+/// `late_by` late. How many starts it made, and every dispatch it was sent.
+#[allow(clippy::type_complexity)]
+fn a_late_app(
+    tmp: &tempfile::TempDir,
+    late_by: std::time::Duration,
+) -> (App, Reading, Asked, Arc<std::sync::atomic::AtomicU32>) {
+    use purlis_core::dispatchstart::{Begun, Starts};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let starts: Arc<Starts<Answer>> = Arc::default();
+    let started = Arc::new(AtomicU32::new(0));
+    let counted = Arc::clone(&started);
+    let (app, reading, asked) = an_app(tmp, move |tickets, connection, ask| {
+        on_a_ticket(tickets, connection, ask, |ask| {
+            let Ask::Dispatch(dispatch) = ask else {
+                return Answer::No {
+                    why: "not a dispatch".to_owned(),
+                };
+            };
+            let token = dispatch.start.clone().expect("a start token");
+            match starts.begin(dispatch.chat, &token, std::time::Duration::from_secs(30)) {
+                Begun::Known(answer) => answer,
+                Begun::StillStarting => Answer::No {
+                    why: "still starting".to_owned(),
+                },
+                Begun::Fresh(starting) => {
+                    if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                        std::thread::sleep(late_by);
+                    }
+                    let answer = Answer::Dispatched {
+                        chat: STARTED,
+                        name: dispatch.name.clone(),
+                        persona: Some("steward".to_owned()),
+                        note: None,
+                        works: None,
+                    };
+                    starting.answered(answer.clone(), purlis_core::dispatchstart::KEPT_FOR);
+                    answer
+                }
+            }
+        })
+    });
+    (app, reading, asked, started)
+}
+
+/// The start tokens of every dispatch the stand-in was sent.
+fn start_tokens(asked: &Asked) -> Vec<String> {
+    asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(_, ask)| match ask {
+            Ask::Dispatch(dispatch) => dispatch.start.clone(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #8264: an app that answers the start later than a try waits is asked again, with the same
+/// start token, and the task starts exactly once; the command says it started.
+#[test]
+fn a_busy_app_that_answers_late_still_gets_the_dispatch_started_exactly_once() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let (app, _reading, asked, started) =
+        a_late_app(&tmp, std::time::Duration::from_millis(PATIENCE_MS * 3));
+
+    let args = ["dispatch", "--name", "check the queue"];
+    let out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &args,
+        BRIEF,
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(text(&out.stderr), "", "a late app refuses nothing");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        text(&out.stdout)
+            .starts_with("purlis dispatch: started 'check the queue' as steward (chat 9)."),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(
+        started.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "started once"
+    );
+    let tokens = start_tokens(&asked);
+    assert!(tokens.len() >= 2, "asked again: {tokens:?}");
+    assert!(tokens.iter().all(|token| *token == tokens[0]), "{tokens:?}");
+}
+
+/// #7593, #8264: a dispatch whose every try went unanswered says it cannot say yet, and that
+/// dispatching it again is safe; dispatched again, the app finds its task by the start token
+/// and starts nothing more.
+#[test]
+fn a_dispatch_that_timed_out_is_found_by_its_token_and_is_not_dispatched_twice() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    // Later than all five tries' worth.
+    let (app, _reading, asked, started) =
+        a_late_app(&tmp, std::time::Duration::from_millis(PATIENCE_MS * 8));
+    let args = ["dispatch", "--name", "check the queue"];
+
+    let timed_out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &args,
+        BRIEF,
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(timed_out.status.code(), Some(1));
+    let said = text(&timed_out.stderr);
+    assert!(
+        said.contains("cannot say yet whether the chat started"),
+        "{said}"
+    );
+    assert!(
+        said.contains("dispatch 'check the queue' again exactly as before"),
+        "{said}"
+    );
+
+    let again = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &args,
+        BRIEF,
+        Some(PATIENCE_MS * 4),
+    );
+
+    assert_eq!(text(&again.stderr), "");
+    assert!(
+        text(&again.stdout).contains("started 'check the queue' as steward (chat 9)"),
+        "{}",
+        text(&again.stdout)
+    );
+    assert_eq!(
+        started.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the second dispatch found the first one's task and started nothing more"
+    );
+    let tokens = start_tokens(&asked);
+    assert!(tokens.iter().all(|token| *token == tokens[0]), "{tokens:?}");
+}
+
+/// #8267: `list`, which may be asked twice, is asked again when the app does not answer in
+/// time, and succeeds; `cancel`, which may not, is asked once.
+#[test]
+fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_asked_once() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // How late the next ask is answered, in milliseconds: once, then on time.
+    let late = Arc::new(AtomicU64::new(PATIENCE_MS * 2));
+    let next = Arc::clone(&late);
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |_| {
+        std::thread::sleep(std::time::Duration::from_millis(
+            next.swap(0, Ordering::SeqCst),
+        ));
+        Answer::Task(Box::new(Answered::Listed {
+            messages: Vec::new(),
+            rows: Vec::new(),
+        }))
+    });
+
+    let out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "list"],
+        "",
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(text(&out.stderr), "", "asked again, it was answered");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        text(&out.stdout).contains("no dispatched tasks"),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(the_task_asks(&asked).len(), 2, "asked twice");
+
+    // A cancel the app answers later than its two seconds is asked once, and said unanswered.
+    late.store(2_500, Ordering::SeqCst);
+    let out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "cancel", "9"],
+        "",
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("did not answer within 2 seconds"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(the_task_asks(&asked).len(), 3, "asked once");
+}
+
+/// #8370: a wait the app answers later than the command waits, while it answers other asks at
+/// once, is said to be still running, as a wait that ran out is: never "the app did not
+/// answer". A wait asks nothing twice that matters, so it is asked again, for where the task
+/// stands now, as a read is.
+#[test]
+fn a_wait_the_app_answers_too_late_says_the_task_is_still_running() {
+    purlis_core::unsteered!();
+    // A wait reads no persona, so its project is an empty one.
+    let tmp = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root(&tmp)).expect("a project");
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |what| match what {
+        What::Wait { within_secs, .. } if *within_secs > 0 => {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            waited(Waited::Ended)
+        }
+        _ => waited(Waited::Running {
+            state: "running".to_owned(),
+        }),
+    });
+
+    let out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "wait", "9", "--timeout", "2"],
+        "",
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' (chat 9) has not reported after 2 seconds: it is \
+         running. It is still running, and its report reaches this chat as context when it \
+         lands. `purlis dispatch wait 9` waits again, and `purlis dispatch list` shows where it \
+         stands.\n"
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "a wait that runs out is an answer"
+    );
+    let asks: Vec<What> = the_task_asks(&asked)
+        .into_iter()
+        .map(|(_, ask)| ask.what)
+        .collect();
+    assert_eq!(
+        asks.first(),
+        Some(&What::Wait {
+            of: 9,
+            within_secs: 2
+        })
+    );
+    assert_eq!(
+        asks.last(),
+        Some(&What::Wait {
+            of: 9,
+            within_secs: 0
+        }),
+        "asked again where it stands: {asks:?}"
+    );
+}
+
+/// #8371: a cancel of a task whose chat never started, which the app answers by ending its
+/// dispatch, says so: no turn ends, no report comes, and its folder can be removed.
+#[test]
+fn a_cancel_of_a_task_whose_chat_never_started_says_its_dispatch_ended() {
+    purlis_core::unsteered!();
+    // A cancel reads no persona, so its project is an empty one.
+    let tmp = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root(&tmp)).expect("a project");
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| {
+        Answer::Task(Box::new(Answered::Closed {
+            of: 77,
+            name: "tidy up".to_owned(),
+        }))
+    });
+
+    let out = purlis_as(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "cancel", "77"],
+        "",
+    );
+
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: cancelled 'tidy up' (chat 77): its chat never started, so purlis \
+         ended its dispatch as one that did not start. No report comes from it. A branch \
+         folder cut for it can be removed now.\n"
     );
 }

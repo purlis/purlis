@@ -17,6 +17,11 @@
  *   `standsOut`) is drawn on its own, before the line, and never folded.
  * - **Folding moves only what is under it**: the rows above keep their place. The twist is the
  *   tree's own (`TwistMark`), never a chevron drawn here.
+ * - **Only a section's own line sticks** (#8117, R-452), in a list in its view's scroller
+ *   (`listScroller()`), under what the view pins there: by CSS, while the list is drawn whole
+ *   (`data-sticky`). A run's line is a sub-group's and scrolls away with its rows. Drawn in part,
+ *   no line sticks, and the list tells its view which section is open at its top
+ *   (`onGroupAtTop`, by the section's `id`, `data-group`).
  *
  * Both live in a `List` of rows that act. **In a list that chooses** (`selectionMode`, the
  * studio's Library) a fold's row and a run's closing line are never chosen (#3769): they say so
@@ -37,7 +42,15 @@ import {
   type Key,
 } from "react-aria-components";
 import { TwistMark } from "../tree/Tree";
-import { groupHeader, ListChooses, ListFolds, ListSize, useSaidOnRow } from "./List";
+import {
+  groupHeader,
+  ListChooses,
+  ListDrawnInPart,
+  ListFolds,
+  ListRetells,
+  ListSize,
+  useSaidOnRow,
+} from "./List";
 
 /** **Folded or not**, held by its owner (`folded`) or here, starting as `defaultFolded`. */
 function useFolded(
@@ -93,6 +106,10 @@ function FoldRow({
   const folds = useContext(ListFolds);
   const size = useContext(ListSize);
   const chooses = useContext(ListChooses);
+  const inPart = useContext(ListDrawnInPart);
+  const retell = useContext(ListRetells);
+  // Folded or unfolded, the rows under it moved with no scroll: the list reads its top again.
+  useLayoutEffect(() => retell?.(), [open, retell]);
   useLayoutEffect(() => {
     folds.set(id, onOpen);
     return () => {
@@ -112,6 +129,9 @@ function FoldRow({
         : { "data-scope": "list", "data-part": "run" })}
       data-size={size}
       data-fold={id}
+      // **Only a group's own line sticks** (R-452), and only in a list drawn whole: drawn in
+      // part, the list tells its view which group is open at its top instead (`onGroupAtTop`).
+      data-sticky={part === "header" && !inPart ? "" : undefined}
       data-expanded={open || undefined}
       data-tone={tone}
     >
@@ -156,6 +176,7 @@ export function ListFoldSection({
       aria-label={title}
       data-scope="list"
       data-part="section"
+      data-group={id}
       data-folded={isFolded || undefined}
     >
       <FoldRow

@@ -36,6 +36,7 @@ const TREES: &[&str] = &[
     "crates/purlis-core/src/clusterpool.rs",
     "crates/purlis-core/src/clusterpool",
     "crates/purlis-core/src/runners.rs",
+    "crates/purlis-core/src/forge/forwarding.rs",
     "crates/purlis-core/src/pools.rs",
     "crates/purlis-core/src/boundedrun.rs",
     "crates/purlis-core/src/profilestore/onrunner.rs",
@@ -44,7 +45,9 @@ const TREES: &[&str] = &[
     "app/src-tauri/src/runnerlinks.rs",
     "app/src-tauri/src/poolprofiles.rs",
     "app/src-tauri/src/runnercode.rs",
+    "app/src-tauri/src/forgeroute/forwarded.rs",
     "crates/session-protocol/src/code.rs",
+    "crates/session-protocol/src/forge.rs",
     "crates/session-protocol/src/link.rs",
     "crates/session-protocol/src/session.rs",
     "crates/host/src/reach.rs",
@@ -62,8 +65,8 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     (
         "app/src-tauri/src/hostedsessions.rs",
         "ANSWER_WITHIN",
-        Internal,
-        "the wait on this machine's own host: a pool's follows answerWait",
+        PoolLimit,
+        "the wait on this machine's own host: answerWait's default (poollimits::ANSWER_WAIT, #4470)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -82,6 +85,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "UNTIL_THE_HOST_SAYS",
         Internal,
         "how purlis waits or looks",
+    ),
+    (
+        "app/src-tauri/src/forgeroute/forwarded.rs",
+        "MOST_ROUTES_PER_RUNNER",
+        Security,
+        "bounds what a runner can make this machine hold: each route holds two listeners, a \
+         folder and a relay (#8734)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -106,6 +116,19 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "MOST_UNCLAIMED_ENDS",
         Internal,
         "purlis's own tuning",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "MOST_STARTS_KEPT",
+        Internal,
+        "purlis's own tuning: a backstop, as MOST_UNCLAIMED_ENDS is",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "MOST_EARLY_VIEW_ENDS",
+        Internal,
+        "purlis's own tuning: a backstop, as MOST_UNCLAIMED_ENDS is (#8535); a relay passes on \
+         only the ends of views this window attached, so it guards no boundary",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -145,12 +168,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
-        "ANSWER_WITHIN",
-        Internal,
-        "what a link waits with no pool's limit to hand (#4275's leftovers)",
-    ),
-    (
-        "app/src-tauri/src/runnerlinks.rs",
         "CHECK_WITHIN",
         Internal,
         "how long the check before a link to a Docker runner is waited for",
@@ -163,12 +180,6 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
-        "SIGN_IN_STARTS_WITHIN",
-        Internal,
-        "derived: the first link's wait and one answer",
-    ),
-    (
-        "app/src-tauri/src/runnerlinks.rs",
         "KEPT_WITHIN",
         Internal,
         "purlis's own tuning",
@@ -178,6 +189,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "A_SIGN_IN_ENDS_WITHIN",
         Internal,
         "how long ending a sign-in over the link waits for the runner to say it ended",
+    ),
+    (
+        "app/src-tauri/src/runnerlinks.rs",
+        "HEARD_AFTER",
+        Internal,
+        "purlis's own tuning: a margin past a sign-in's own deadlines, so the thread that asked \
+         hears its verdict (the pool's answer wait among them) and not a LATE of its own (#8494)",
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
@@ -226,6 +244,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "PARKED_FOR",
         Internal,
         "how purlis waits or looks",
+    ),
+    (
+        "crates/host/src/relay.rs",
+        "MOST_NOTES_KEPT",
+        Internal,
+        "purlis's own tuning: a backstop on the notes this machine's own window sends (#3380); \
+         nothing a runner or a peer says reaches it, so it guards no boundary",
     ),
     (
         "crates/purlis-core/src/boundedrun.rs",
@@ -325,6 +350,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "crates/purlis-core/src/dockerpool.rs",
+        "PIN_SAID_FOR",
+        Security,
+        "how long the pin check's docker info stands for the daemon in the container check (#7862)",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool.rs",
         "CONVERSATIONS_WITHIN",
         Internal,
         "how purlis waits or looks",
@@ -342,10 +373,10 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds",
     ),
     (
-        "crates/purlis-core/src/dockerpool/asked.rs",
+        "crates/purlis-core/src/dockerpool.rs",
         "PULL_WITHIN",
-        Internal,
-        "how purlis waits or looks",
+        Candidate,
+        "depends on the setup: the person's link and the image's size (#8489)",
     ),
     (
         "crates/purlis-core/src/dockerpool/contract.rs",
@@ -786,6 +817,56 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds",
     ),
     (
+        "crates/session-protocol/src/code.rs",
+        "STALLS_AFTER",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "MOST_CONNECTIONS",
+        Security,
+        "bounds what a runner's chat can make the runner and the desktop hold: each connection \
+         is a thread here and a stream on the link (#8734)",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "MOST_HEAD",
+        Security,
+        "bounds what a chat or a window can make the runner read of a head (#8734)",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "HEAD_WITHIN",
+        Security,
+        "bounds how long a chat or a window can hold a door's thread before its head (#8734)",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "ACCEPT_AGAIN_AFTER",
+        Internal,
+        "purlis's own pacing of a door whose accept failed, so it does not spin (#8734)",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "ACCEPT_POLL",
+        Internal,
+        "purlis's own pacing of a door's accepts, which bounds how long its doors take to stop \
+         (#8734)",
+    ),
+    (
+        "crates/session-protocol/src/forge.rs",
+        "FORGE",
+        Internal,
+        "what the format or a tool holds",
+    ),
+    (
+        "crates/session-protocol/src/forge.rs",
+        "MOST_RUN_BYTES",
+        Security,
+        "bounds what a runner can make this machine read of a forge stream's header (#8734)",
+    ),
+    (
         "crates/session-protocol/src/link.rs",
         "MOST_CONTROL_FRAME_BYTES",
         Security,
@@ -1068,6 +1149,7 @@ fn the_candidates_are_the_ones_brought_to_the_person() {
         candidates,
         [
             "CARRIED_WITHIN",
+            "PULL_WITHIN",
             "STANDING_WITHIN",
             "SIGN_OUT_WITHIN",
             "REPOS_WAITED_FOR",

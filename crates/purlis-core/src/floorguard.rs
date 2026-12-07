@@ -54,6 +54,7 @@
 mod exact;
 mod merge;
 mod placed;
+mod split;
 mod token;
 
 use crate::credguard::git_subcommand;
@@ -161,7 +162,44 @@ fn version_tag_re() -> &'static Regex {
 /// `unattended` is the host's answer, passed in rather than read: the Python takes the whole hook
 /// payload and asks [`unattended`] of its `permission_mode`, and the core holds no globals.
 pub fn release_floor_reason(cmd: &str, unattended: bool) -> Option<String> {
-    metered(cmd, unattended).0
+    // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
+    let read = |cmd: &str| shellseg::on_either_reading(|| metered(cmd, unattended).0);
+    said_of_a_heredoc_it_runs(cmd, read(cmd), read)
+}
+
+/// What a chat is told when only a heredoc body a program runs earned the refusal (#7880).
+pub const A_HEREDOC_IT_RUNS: &str = "The words that earned this stand in a heredoc handed to an \
+     interpreter (`python3 -`, `node -`), which may run commands, so purlis reads them as \
+     commands. To write or change a file, write it with your editor tool (Write or Edit) instead \
+     of a heredoc.";
+
+/// `said`, the refusal of `cmd`, with [`A_HEREDOC_IT_RUNS`] after it where `cmd` hands a
+/// heredoc's body to an interpreter of another language ([`crate::heredoc::LayoutLine::foreign`],
+/// `python3 - <<'EOF'`) and `read` lets the line through without those bodies: then the body's
+/// words, not the command, earned it. The refusal itself stands. A body a shell runs keeps the
+/// answer the Python charter recorded: its lines are commands.
+fn said_of_a_heredoc_it_runs(
+    cmd: &str,
+    said: Option<String>,
+    read: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let said = said?;
+    if !cmd.contains("<<") {
+        return Some(said);
+    }
+    let layout = crate::heredoc::heredoc_layout(cmd);
+    if !layout.iter().any(|l| l.body && l.foreign) {
+        return Some(said);
+    }
+    let without: Vec<&str> = layout
+        .iter()
+        .filter(|l| !(l.body && l.foreign))
+        .map(|l| l.text.as_str())
+        .collect();
+    if read(&without.join("\n")).is_some() {
+        return Some(said);
+    }
+    Some(format!("{said} {A_HEREDOC_IT_RUNS}"))
 }
 
 /// **The floor's merge half alone** (R-115): the refusal [`release_floor_reason`] gives
@@ -171,7 +209,8 @@ pub fn release_floor_reason(cmd: &str, unattended: bool) -> Option<String> {
 /// ([`crate::mergehold`]), in any mode: every route the floor knows is the same act to it.
 pub fn merge_reason(cmd: &str) -> Option<String> {
     let _only = OnlyMerges::on();
-    metered(cmd, true).0
+    let read = |cmd: &str| shellseg::on_either_reading(|| metered(cmd, true).0);
+    said_of_a_heredoc_it_runs(cmd, read(cmd), read)
 }
 
 /// **The floor reads for merges alone while this lives** ([`merge_reason`]), and as it did before
@@ -222,6 +261,478 @@ impl Drop for ReadingAHedge {
     fn drop(&mut self) {
         READING_A_HEDGE.set(self.outer);
     }
+}
+
+std::thread_local! {
+    /// Whether the next level the floor reads is the printed words of a program that does not
+    /// print its words ([`NotItsWords`], #7709).
+    static NOT_ITS_WORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **The level the floor reads next is the words of a program that does not print them, joined
+/// into a line**, while this lives (#7709, round 2): `jq -r 'sort_by(.iid) | .[]'` prints no
+/// program `.[]`. That level reads the line for a merge spelled out, exactly as any line is read
+/// (past a redirection, through an API path the shell fills in), but not for a program the shell
+/// would build from it. The level takes the flag as it begins, so the levels it reads in turn (a
+/// `sh -c` among those words) are read in full.
+struct NotItsWords {
+    outer: bool,
+}
+
+impl NotItsWords {
+    fn on() -> Self {
+        Self {
+            outer: NOT_ITS_WORDS.replace(true),
+        }
+    }
+}
+
+impl Drop for NotItsWords {
+    fn drop(&mut self) {
+        NOT_ITS_WORDS.set(self.outer);
+    }
+}
+
+std::thread_local! {
+    /// Whether a line the floor is reading, at this level or one around it, may change what a
+    /// program's name runs ([`MayPlant`], #7982).
+    static MAY_PLANT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the line being read may change what a name runs, so no name is trusted never to run
+/// its words ([`exact`]'s `never_executes`): a `PATH` it changes, or a program it plants.
+fn the_line_may_plant_a_program() -> bool {
+    MAY_PLANT.get()
+}
+
+/// **The line being read, or one around it, may change what a name runs**, while this lives:
+/// what an outer line plants reaches the lines it runs (`export PATH=x; sh -c 'cat …'`), so a
+/// level only adds to the flag, and puts it back as it was once dropped.
+struct MayPlant {
+    outer: bool,
+}
+
+impl MayPlant {
+    fn on(plants: bool) -> Self {
+        let outer = MAY_PLANT.get();
+        MAY_PLANT.set(outer || plants);
+        Self { outer }
+    }
+}
+
+/// **Whether a line handed to a shell as one line of its script plants a program** (#7982, round
+/// 2): the lines fed to one shell are one script, so what one plants (`export PATH=x`, `source
+/// ./defs.sh`, a definition under a trusted name) reaches the others, though the floor reads each
+/// on its own. Asked of every line before any is read, so the order the floor reads them in, and
+/// the segment each comes from, change nothing. One pass over its words, no allocation and no
+/// reading of the line as commands: a word that may plant, wherever it stands, counts, so it errs
+/// toward trusting nothing.
+fn a_fed_line_plants(line: &str) -> bool {
+    the_text_may_plant(line)
+        || line
+            .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '{' | '}' | '`'))
+            .map(|w| w.trim_matches(|c| matches!(c, '\'' | '"' | '(' | ')')))
+            .any(|w| {
+                let name = w.split(['=', '+', '[']).next().unwrap_or(w);
+                let base = shellwrap::basename(w);
+                names_what_a_name_runs(name)
+                    || w.starts_with("--rcfile")
+                    || w.starts_with("--init-file")
+                    || matches!(w, "function" | "alias")
+                    || w.ends_with("()")
+                    || PLANTERS.contains(&base)
+                    || ASSIGNERS.contains(&base)
+            })
+        || line.contains("()")
+}
+
+impl Drop for MayPlant {
+    fn drop(&mut self) {
+        MAY_PLANT.set(self.outer);
+    }
+}
+
+/// Names whose value says where a program is found or what a name runs: the search path (zsh's
+/// `path` array is tied to it), the shells' tables of commands, functions and aliases, and the
+/// startup file a nested shell reads before its script (`BASH_ENV`, `ENV`, `ZDOTDIR`), and the
+/// home it finds its startup files under (zsh's `$HOME/.zshenv`, a login bash's
+/// `$HOME/.bash_profile`, fish's `$XDG_CONFIG_HOME/fish`; round 3). No list of names is
+/// complete: it holds the common routes, not every spelling a shell accepts.
+const WHAT_A_NAME_RUNS: [&str; 15] = [
+    "PATH",
+    "path",
+    "commands",
+    "functions",
+    "aliases",
+    "galiases",
+    "BASH_CMDS",
+    "BASH_ALIASES",
+    "fpath",
+    "FPATH",
+    "BASH_ENV",
+    "ENV",
+    "ZDOTDIR",
+    "HOME",
+    "XDG_CONFIG_HOME",
+];
+
+/// Prefixes of names that do the same: a function bash exports to the shells it starts
+/// (`BASH_FUNC_cat%%`), and what the loader runs inside any program (`LD_PRELOAD`,
+/// `DYLD_INSERT_LIBRARIES`).
+const WHAT_A_NAME_RUNS_PREFIXES: [&str; 3] = ["BASH_FUNC_", "LD_", "DYLD_"];
+
+/// Whether `name`, a variable's name, is one of [`WHAT_A_NAME_RUNS`] or starts with one of
+/// [`WHAT_A_NAME_RUNS_PREFIXES`].
+fn names_what_a_name_runs(name: &str) -> bool {
+    WHAT_A_NAME_RUNS.contains(&name)
+        || WHAT_A_NAME_RUNS_PREFIXES
+            .iter()
+            .any(|p| name.starts_with(p))
+}
+
+/// Programs that change what a name runs, in the shell that runs them: a hashed path, a builtin
+/// loaded from a file, a file or a string of definitions read in, a string run at a signal or
+/// before each command (`trap … DEBUG`), zsh's `emulate … -c`, which runs its string in the
+/// shell itself, and arithmetic, which assigns any name a string spells (`let "$v=x"`).
+const PLANTERS: [&str; 10] = [
+    "hash", "enable", "source", ".", "eval", "autoload", "zmodload", "trap", "emulate", "let",
+];
+
+/// Programs that assign the names their words spell: a `$`, a brace or a glob in such a word
+/// may spell one of [`WHAT_A_NAME_RUNS`] (`v=PATH; export $v=x`), and the floor can't tell.
+const ASSIGNERS: [&str; 15] = [
+    "export",
+    "declare",
+    "typeset",
+    "local",
+    "readonly",
+    "read",
+    "printf",
+    "unset",
+    "integer",
+    "float",
+    "mapfile",
+    "readarray",
+    "getopts",
+    "vared",
+    "set",
+];
+
+/// Whether `word` holds what the shell fills in or expands before a program sees it: a `$`, a
+/// backtick, a brace, or a glob character.
+fn the_shell_fills_in(word: &str) -> bool {
+    word.contains(['$', '`', '{', '}', '*', '?', '['])
+}
+
+/// Whether a segment may change what a later name runs (#7982): a word that assigns or names one
+/// of [`WHAT_A_NAME_RUNS`] (`PATH=x`, `export PATH`, `path+=(x)`, `read -r PATH`,
+/// `BASH_FUNC_cat%%=…`), a shell's own startup file (`--rcfile`, `--init-file`), a program of
+/// [`PLANTERS`], or one of [`ASSIGNERS`] whose name the shell fills in (`export $v=x`,
+/// `printf -v "$v" x`) or that makes a name stand for another (`declare -n`). Read as words,
+/// wherever they stand, so it errs toward trusting nothing.
+fn plants_a_program(toks: &[String]) -> bool {
+    let names = toks.iter().any(|w| {
+        let name = w.split(['=', '+', '[']).next().unwrap_or(w);
+        names_what_a_name_runs(name)
+            || w.starts_with("--rcfile")
+            || w.starts_with("--init-file")
+            || the_text_assigns_a_name_it_spells(w)
+    });
+    if names || a_test_does_arithmetic(toks.iter().map(String::as_str)) {
+        return true;
+    }
+    // The program is placed only where a word could be one: placing it costs a pass over the
+    // segment, and the floor reads every segment at every level.
+    let could_be = |list: &[&str]| {
+        toks.iter().any(|w| {
+            let base = shellwrap::basename(w);
+            list.iter().any(|p| base.eq_ignore_ascii_case(p))
+        })
+    };
+    if !could_be(&PLANTERS) && !could_be(&ASSIGNERS) {
+        return false;
+    }
+    let (prog, _, argv) = shellwrap::split_env(toks);
+    let prog = base_lower(&prog);
+    if PLANTERS.contains(&prog.as_str()) {
+        return true;
+    }
+    if !ASSIGNERS.contains(&prog.as_str()) {
+        return false;
+    }
+    let args = argv.get(1..).unwrap_or(&[]);
+    // `printf` assigns only with `-v`; it otherwise prints its words.
+    if prog == "printf" && !args.iter().any(|w| w.starts_with("-v")) {
+        return false;
+    }
+    // A nameref (`declare -n r=PATH`) or an integer (whose value is arithmetic, which may assign
+    // any name) stands for a name the floor does not read.
+    let flagged = matches!(prog.as_str(), "declare" | "typeset" | "local")
+        && args
+            .iter()
+            .any(|w| w.starts_with(['-', '+']) && w[1..].contains(['n', 'i']));
+    flagged
+        || args.iter().any(|w| {
+            let target = w.split_once('=').map_or(w.as_str(), |(name, _)| name);
+            the_shell_fills_in(target)
+        })
+}
+
+/// Whether `byte` may be part of a shell variable's name.
+fn an_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// **Whether the text, read whole, assigns a name of [`WHAT_A_NAME_RUNS`] anywhere in a word**
+/// (#7982, round 2): where no word starts with it, so [`plants_a_program`] misses it. A string
+/// some program runs later (`trap 'export PATH=x' DEBUG`), zsh's `${PATH::=x}`, a brace's list
+/// (`export {PATH,X}=x`), a name split by quotes (`export P''ATH=x`). One pass, no allocation:
+/// quotes and backslashes are stepped through as the shell removes them, and a name counts where
+/// an assignment follows it (`=`, `+=`, `[`, a brace's `,` or `}`), where `${` opens it, or, for a
+/// prefix such as `BASH_FUNC_`, anywhere. A name read with `$` (`$PATH`) assigns nothing.
+fn the_text_assigns_what_a_name_runs(text: &str) -> bool {
+    const LONGEST: usize = 16;
+    let bytes = text.as_bytes();
+    let see_through = |b: u8| matches!(b, b'\'' | b'"' | b'\\');
+    let mut i = 0;
+    while i < bytes.len() {
+        if !an_identifier_byte(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        // The bytes right before the name say whether `$` reads it or `${` opens it: `$"PATH"`
+        // and `$'PATH'` are quoted words, which an `export` may assign.
+        let read_with_dollar = i > 0 && bytes[i - 1] == b'$';
+        let opened_by_brace = i > 1 && bytes[i - 1] == b'{' && bytes[i - 2] == b'$';
+        // The name, its first bytes kept, quotes stepped through.
+        let mut name = [0u8; LONGEST];
+        let mut len = 0;
+        while i < bytes.len() && (an_identifier_byte(bytes[i]) || see_through(bytes[i])) {
+            if an_identifier_byte(bytes[i]) {
+                if len < LONGEST {
+                    name[len] = bytes[i];
+                }
+                len += 1;
+            }
+            i += 1;
+        }
+        if read_with_dollar {
+            continue;
+        }
+        let kept = &name[..len.min(LONGEST)];
+        let prefixed = WHAT_A_NAME_RUNS_PREFIXES
+            .iter()
+            .any(|p| kept.starts_with(p.as_bytes()));
+        let named = len <= LONGEST && WHAT_A_NAME_RUNS.iter().any(|n| n.as_bytes() == kept);
+        // Arithmetic allows blanks before its `=` (`(( PATH = 0 ))`).
+        let mut after = i;
+        while matches!(bytes.get(after), Some(b' ' | b'\t')) {
+            after += 1;
+        }
+        let assigned = opened_by_brace
+            || matches!(bytes.get(i), Some(b'[' | b',' | b'}'))
+            || bytes.get(after) == Some(&b'=')
+            || (bytes.get(after) == Some(&b'+') && bytes.get(after + 1) == Some(&b'='));
+        if prefixed || (named && assigned) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The operators of `[[ … ]]` whose sides are arithmetic, which bash evaluates as it does `(( ))`.
+const ARITHMETIC_TESTS: [&str; 6] = ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
+
+/// Whether `words` hold a `[[` and one of [`ARITHMETIC_TESTS`]: `[[ x -eq 0 ]]` evaluates `x`,
+/// whose value may assign any name (#7982, round 3).
+fn a_test_does_arithmetic<'a>(mut words: impl Iterator<Item = &'a str>) -> bool {
+    let (mut opened, mut compared) = (false, false);
+    words.any(|w| {
+        opened |= w == "[[";
+        compared |= ARITHMETIC_TESTS.contains(&w);
+        opened && compared
+    })
+}
+
+/// **Whether the text holds what may assign a name it spells, which the floor can't read**
+/// (#7982, round 3): arithmetic (`((`, `$((`, `$[`, a subscript `a[x]` or an offset `${s:x}`
+/// that is not a number), whose names are read again as arithmetic, so `x='PATH=0'; (( x ))`
+/// sets `PATH`; zsh's `::=`, which assigns where it stands; and zsh's flag groups (`${(P)v}`,
+/// `${(e)u}`), which name a variable indirectly or expand a string again. One pass that stops
+/// only at a `(`, a `[` or a `:`, no allocation: it is asked of every word at every level.
+fn the_text_assigns_a_name_it_spells(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let at = |k: Option<usize>| k.and_then(|k| bytes.get(k)).copied();
+    bytes.iter().enumerate().any(|(k, &b)| {
+        let (before, after) = (at(k.checked_sub(1)), at(Some(k + 1)));
+        match b {
+            // `((`, `$((`, and zsh's flag group `${(`.
+            b'(' => {
+                before == Some(b'(') || (before == Some(b'{') && at(k.checked_sub(2)) == Some(b'$'))
+            }
+            // `$[`, or a subscript that is not a number (`a[x]`, `a[$v]`).
+            b'[' => {
+                before == Some(b'$')
+                    || (before.is_some_and(an_identifier_byte)
+                        && !matches!(after, Some(b'0'..=b'9' | b'@' | b'*' | b']') | None))
+            }
+            // zsh's `::=`, or an offset that is not a number (`${s:x}`): the name before the `:`
+            // is opened by `${`. The name's run is walked back once, as only one `:` follows it.
+            b':' => {
+                (after == Some(b':') && at(Some(k + 2)) == Some(b'='))
+                    || (!matches!(after, Some(b'-' | b'=' | b'+' | b'?' | b':') | None) && {
+                        let start = bytes[..k]
+                            .iter()
+                            .rposition(|&c| !an_identifier_byte(c))
+                            .map_or(0, |p| p + 1);
+                        start < k
+                            && start >= 2
+                            && bytes[start - 1] == b'{'
+                            && bytes[start - 2] == b'$'
+                    })
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Whether the text, read whole, may change what a name runs where no word starts with the name
+/// ([`the_text_assigns_what_a_name_runs`], [`the_text_assigns_a_name_it_spells`], and a test
+/// that does arithmetic).
+fn the_text_may_plant(text: &str) -> bool {
+    the_text_assigns_what_a_name_runs(text)
+        || the_text_assigns_a_name_it_spells(text)
+        || (text.contains("[[") && a_test_does_arithmetic(text.split_whitespace()))
+}
+
+/// A handler a shell runs for a name it can't find, with that name and its words (zsh's, and
+/// bash 4's spelling): defined on the line, it runs whatever a name the floor trusts stands for
+/// where `PATH` doesn't hold it (#7982, round 2).
+const NOT_FOUND_HANDLERS: [&str; 2] = ["command_not_found_handler", "command_not_found_handle"];
+
+/// What a segment defines as a function or an alias that may stand in for a name the floor
+/// trusts ([`trusted_names_it_defines`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StandIns {
+    /// The trusted names it defines, each a base name of a fixed list: a name the floor trusts
+    /// never to run its words, a wrapper it steps over on the way to one, or a handler of
+    /// [`NOT_FOUND_HANDLERS`].
+    names: Vec<String>,
+    /// It defines a name the shell fills in (`$n() { … }`, `alias $n=…`), which may be any.
+    filled: bool,
+}
+
+/// The names a segment defines as a function or an alias that the floor trusts never to run
+/// their words, or steps over on the way to one ([`exact::is_a_trusted_name`]), or that a shell
+/// runs for a name it can't find, each a stand-in that may run them (#7982): `cat() { eval
+/// "$*"; }`, `function git { … }`, zsh's `function cat grep { … }` and `cat grep () { … }`,
+/// `alias purlis='sh -c'`, `command_not_found_handler() { "$@"; }`; and whether one of its
+/// names is filled in by the shell (`$n() { … }`).
+fn trusted_names_it_defines(toks: &[String]) -> StandIns {
+    let word = |k: usize| toks.get(k).map(String::as_str);
+    let keyword = |k: usize| {
+        word(k).is_some_and(|w| w != "function" && shellwrap::SHELL_KEYWORDS.contains(&w))
+    };
+    let mut names: Vec<&str> = Vec::new();
+    let mut at = 0;
+    loop {
+        while keyword(at) {
+            at += 1;
+        }
+        if word(at) == Some("function") {
+            at += 1;
+            while let Some(w) = word(at).filter(|w| !matches!(*w, "{" | "(" | "((")) {
+                names.push(w);
+                at += 1;
+            }
+            if word(at) == Some("(") && word(at + 1) == Some(")") {
+                at += 2;
+            }
+            continue;
+        }
+        let mut end = at;
+        while word(end).is_some_and(|w| w != "(" && !keyword(end)) {
+            end += 1;
+        }
+        if end == at || word(end) != Some("(") || word(end + 1) != Some(")") {
+            break;
+        }
+        names.extend(toks.get(at..end).unwrap_or(&[]).iter().map(String::as_str));
+        at = end + 2;
+    }
+    let (prog, _, argv) = if toks
+        .iter()
+        .any(|w| shellwrap::basename(w).eq_ignore_ascii_case("alias"))
+    {
+        shellwrap::split_env(toks)
+    } else {
+        Default::default()
+    };
+    if base_lower(&prog) == "alias" {
+        names.extend(
+            argv.iter()
+                .skip(1)
+                .filter_map(|def| def.split_once('=').map(|(name, _)| name)),
+        );
+    }
+    let filled = names.iter().any(|name| the_shell_fills_in(name));
+    // The base name, one of a fixed list, is what a refusal quotes: never the chat's spelling.
+    let names = names
+        .into_iter()
+        .map(base_lower)
+        .filter(|base| {
+            exact::is_a_trusted_name(base) || NOT_FOUND_HANDLERS.contains(&base.as_str())
+        })
+        .collect();
+    StandIns { names, filled }
+}
+
+/// **Whether the line may call a forge through a stand-in it defines** (#7982, round 2): it names
+/// a forge CLI (`gh`, `glab`, read through quotes and backslashes, in any case), or holds a word
+/// the shell fills in from outside the definition's own words (`$X`, `$(…)`, `${…}`, a backtick,
+/// `<(…)`). The words a function is handed (`"$@"`, `$*`, `$1`) are none: they are the caller's,
+/// and a caller is read as any other line. One pass, no allocation.
+fn the_line_may_reach_a_forge(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let see_through = |b: u8| matches!(b, b'\'' | b'"' | b'\\');
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'`' => return true,
+            b'$' => {
+                if matches!(bytes.get(i + 1), Some(b'(' | b'{' | b'[' | b'\'' | b'"'))
+                    || bytes
+                        .get(i + 1)
+                        .is_some_and(|n| n.is_ascii_alphabetic() || *n == b'_')
+                {
+                    return true;
+                }
+                i += 1;
+            }
+            b'<' | b'>' if bytes.get(i + 1) == Some(&b'(') => return true,
+            _ if an_identifier_byte(b) => {
+                // A name, quotes stepped through, compared with `gh` and `glab` in any case.
+                let mut name = [0u8; 4];
+                let mut len = 0;
+                while i < bytes.len() && (an_identifier_byte(bytes[i]) || see_through(bytes[i])) {
+                    if an_identifier_byte(bytes[i]) {
+                        if len < name.len() {
+                            name[len] = bytes[i].to_ascii_lowercase();
+                        }
+                        len += 1;
+                    }
+                    i += 1;
+                }
+                let name = &name[..len.min(4)];
+                if (len == 2 && name == b"gh") || (len == 4 && name == b"glab") {
+                    return true;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    false
 }
 
 /// The rows of [`PUBLISH_FORGE`] that merge a request rather than cut a release.
@@ -457,16 +968,22 @@ fn closed_on_a_cutoff(said: Option<String>, cut: bool, unattended: bool) -> Opti
 std::thread_local! {
     /// The scripts the floor has read in this reading, with the depth and whether as a hedge:
     /// one that was read and let through is not read again ([`first_read_of_script`]).
-    static SCRIPTS_READ: std::cell::RefCell<std::collections::HashSet<(String, usize, bool)>> =
+    static SCRIPTS_READ: std::cell::RefCell<std::collections::HashSet<(String, usize, bool, bool)>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
-/// Whether `script` is read now for the first time at `depth` in this reading. A script that
-/// refused is never asked about twice, since the reading ends at its refusal.
+/// Whether `script` is read now for the first time at `depth` in this reading, as a hedge or
+/// not, and with a line around it that may plant a program or not ([`MayPlant`]): a script let
+/// through where no name was planted is read again where one may be. A script that refused is
+/// never asked about twice, since the reading ends at its refusal.
 fn first_read_of_script(script: &str, depth: usize) -> bool {
     SCRIPTS_READ.with(|read| {
-        read.borrow_mut()
-            .insert((script.to_owned(), depth, reading_a_hedge()))
+        read.borrow_mut().insert((
+            script.to_owned(),
+            depth,
+            reading_a_hedge(),
+            the_line_may_plant_a_program(),
+        ))
     })
 }
 
@@ -537,11 +1054,35 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;
     }
-    rewrite_backticks(cmd).and_then(|rewritten| floor(&rewritten, unattended, depth + 1))
+    // An expansion that may give a blank splits the word it stands in, so
+    // `gh${IFS}pr${IFS}merge 5` and `gh${PS4#?}pr${PS4#?}merge 5` are read with a blank there too
+    // (#7750, round 2).
+    if let Some(split) = split::blanks(cmd)
+        && let Some(said) = floor(&split, unattended, depth + 1)
+    {
+        return Some(said);
+    }
+    // An unquoted heredoc a shell runs is handed on with its `\$` as `$` (round 2).
+    if let Some(expanded) = split::heredocs_expanded(cmd)
+        && let Some(said) = floor(&expanded, unattended, depth + 1)
+    {
+        return Some(said);
+    }
+    rewrite_backticks(cmd).and_then(|rewritten| {
+        // The rewritten reading is one level in, where the text is not read whole again: it
+        // keeps what the text as written may plant (#7982, round 3).
+        let _plants = MayPlant::on(depth == 0 && the_text_may_plant(cmd));
+        floor(&rewritten, unattended, depth + 1)
+    })
 }
 
 /// [`floor`] of the line as written.
 fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String> {
+    // Taken by this level alone ([`NotItsWords`]).
+    let not_its_words = NOT_ITS_WORDS.replace(false);
+    // The speculative checks of #7131 are not made on a hedged body line, nor on the words of a
+    // program that does not print them.
+    let speculates = !reading_a_hedge() && !not_its_words;
     if !unattended {
         return None;
     }
@@ -555,16 +1096,26 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         return Some(format!("{fix}{}", merge::UNREADABLE));
     }
     let inner_floor = |inner: &str| floor(inner, unattended, depth + 1);
-    // A heredoc body nothing runs is data, and only the substitutions of one the shell
-    // expands run (#6293).
-    let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
-    let mut segments = commands_of(&runs);
     // A `case` pattern's `)` ends the pattern and starts the arm's command (`x) gh pr merge`),
     // which the segment walk keeps as a word: read the line again with its patterns blanked, and
     // the arm's commands are segments of their own (#7131). Only the segments that are new are
     // added: a copy of each would be read again at every depth of an `eval` chain.
     let shell_lines = crate::heredoc::lines_a_shell_runs_without_the_hedge(cmd);
     let (lines, unparsed_case, mut time_option) = in_command_position(&shell_lines);
+    // A line with no heredoc and nothing blanked is the text every reading below starts from:
+    // its segments are made once, here, and not again for its bindings, its commands and its
+    // words (#8774).
+    let read_once =
+        (!cmd.contains("<<") && lines == cmd).then(|| shellseg::segment_readings(&lines));
+    // What this line sets, with the lines around it, for the values it fills in (#7750).
+    let _level = split::Level::on(cmd, read_once.as_deref());
+    // A heredoc body nothing runs is data, and only the substitutions of one the shell
+    // expands run (#6293).
+    let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
+    let mut segments = match &read_once {
+        Some(readings) => commands_from(readings),
+        None => commands_of(&runs),
+    };
     if nested_too_deep() {
         return Some(too_nested(fix));
     }
@@ -577,6 +1128,51 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
             }
         }
     }
+    // A name the floor trusts never to run its words is trusted only where nothing on the line
+    // may stand in for it (#7982): a definition under it is held, and a line that may change
+    // what a name runs trusts no name. The text is read whole once, at the top, for a name
+    // assigned where no word starts with it (round 2); a level inside it keeps the flag.
+    let stand_ins: Vec<StandIns> = segments
+        .iter()
+        .map(|toks| trusted_names_it_defines(toks))
+        .collect();
+    let defined = stand_ins.iter().find_map(|s| s.names.first());
+    let _plants = MayPlant::on(
+        defined.is_some()
+            || stand_ins.iter().any(|s| s.filled)
+            || segments.iter().any(|toks| plants_a_program(toks))
+            || (depth == 0 && the_text_may_plant(cmd)),
+    );
+    if speculates && stand_ins.iter().any(|s| s.filled) {
+        return Some(format!(
+            "{fix}{} The line defines a function or an alias whose name the shell fills in, so \
+             it may stand for any program. {WRITE_IT_OUT}",
+            merge::UNREADABLE
+        ));
+    }
+    // A definition under a trusted name, on a line that names no forge CLI and fills in no word
+    // (`timeout() { perl -e '…' "$@"; }`, `alias grep='grep --color'`), only takes the trust
+    // away above: no call the floor reads goes through it.
+    if speculates
+        && let Some(name) = defined
+        && the_line_may_reach_a_forge(cmd)
+    {
+        return Some(if NOT_FOUND_HANDLERS.contains(&name.as_str()) {
+            format!(
+                "{fix}{} The line defines `{name}`, which the shell runs for any name it can't \
+                 find, with that name's words, so purlis can't read what it runs. Run the \
+                 command without the definition.",
+                merge::UNREADABLE
+            )
+        } else {
+            format!(
+                "{fix}{} The line defines a function or an alias named `{name}`, a name purlis \
+                 reads as the program it is, so purlis can't read what it runs. Run the program \
+                 by its own name, without the definition.",
+                merge::UNREADABLE
+            )
+        });
+    }
     // The body lines read as commands only as bash 3.2's hedge (a `)` in a quoted substitution's
     // heredoc body, `Enclosed::quoted_alone`) are read for a literal merge, and for that alone:
     // both joined with the lines around them, as any line is, and each on its own, so that a
@@ -585,32 +1181,26 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // (the program the shell builds, a substitution that could print a command, a `case` not
     // read to its end) are made only on lines a shell runs on every reading (#7131, the ruling
     // on the large commit body).
-    // Each line on its own, but a line that ends in a backslash is one with the next.
-    let mut hedged_lines: Vec<String> = Vec::new();
-    let mut continued = false;
-    for line in crate::heredoc::hedged_body_lines(cmd) {
-        match hedged_lines.last_mut().filter(|_| continued) {
-            Some(last) => {
-                last.push('\n');
-                last.push_str(&line);
-            }
-            None => hedged_lines.push(line.clone()),
-        }
-        continued = crate::heredoc::ends_in_line_continuation(&line);
-    }
-    // A line read twice reads the same, and a blank one holds no command: each distinct line is
-    // read once, however long the body that repeats it (a long body is mostly blank lines and
-    // the same few bullets), which keeps a 64 KB body well inside the hook's budget on a slow
-    // debug runner too (#7245, round 4).
+    // Each line as [`crate::heredoc::in_place_reading`] reads it: a line that ends in a backslash
+    // one with the next, read from each place it may begin, a quote it leaves open closed where
+    // it ends; and each line as written too, which a line that does not lex is read as by the
+    // segment reader's own fallback. Each distinct line is read once, however long the body
+    // that repeats it (a long body is mostly blank lines and the same few bullets), which keeps
+    // a 64 KB body well inside the hook's budget on a slow debug runner too (#7245, round 4).
+    let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::InPlace);
     let mut distinct = std::collections::HashSet::new();
-    hedged_lines.retain(|line| !line.trim().is_empty() && distinct.insert(line.clone()));
+    let hedged_lines: Vec<String> = hedged
+        .lines
+        .into_iter()
+        .chain(hedged.texts)
+        .filter(|line| !line.trim().is_empty() && distinct.insert(line.clone()))
+        .collect();
     let mut hedge_segments: Vec<Vec<String>> = Vec::new();
     // The segments of each hedged line, to feed a shell on that line and no other line.
     let mut hedged_line_segments: Vec<Vec<Vec<String>>> = Vec::new();
-    // A residual, known: each hedged line is read on its own as if it began outside any quote,
-    // so a quote one line opens and the next closes is read wrongly by the line-by-line reading.
-    // The reading of the whole text above, which joins the lines, is what holds a merge after
-    // such a close.
+    // A quote one line opens and the next closes is read by reading each line from inside
+    // each quote too; the reading of the whole text above, which joins the lines, holds a merge
+    // after such a close as well.
     let mut unparsed_hedge_case = false;
     if !hedged_lines.is_empty() {
         let mut read: std::collections::HashSet<Vec<String>> = segments.iter().cloned().collect();
@@ -670,6 +1260,14 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let a_shell_reads_stdin = segments
         .iter()
         .any(|toks| takes_its_script_from_stdin(toks));
+    // The lines the rest of the line feeds that shell are one script ([`a_fed_line_plants`]).
+    let _fed_plants = MayPlant::on(
+        a_shell_reads_stdin
+            && segments
+                .iter()
+                .filter(|toks| !takes_its_script_from_stdin(toks))
+                .any(|toks| fed_lines(toks).iter().any(|line| a_fed_line_plants(line))),
+    );
     // The hedged lines are fed by a shell on any line of the text, and feed one: a shell they
     // hold reads the lines after it. Only their own segments are read as fed by it, so a shell
     // they name never makes a line a shell runs outright be read as a script.
@@ -683,18 +1281,32 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // A shell (or a program the shell builds, read as one) handed a process substitution reads
     // what its commands print as its script: `bash <(echo gh pr merge 12)`, `$SHELL < <(…)`.
     // Each body is read for what it could print, and only a merge among it is refused (round 7).
+    // What it prints is its words only for a program that prints them (`echo`, `printf`, a
+    // here-string): those words are read as a shell would read the line, the speculative checks
+    // too. Any other program's words lost their quoting in the join, so they are read for a
+    // merge spelled out, exactly, and not for a program the shell would build from them:
+    // `jq -r 'sort_by(.iid) | .[]' f.json` prints no program `.[]` (#7709, [`NotItsWords`]).
     if cmd.contains("<(") && segments.iter().any(|toks| hands_a_script_to_a_shell(toks)) {
         let (bodies, _) = substitution_bodies(cmd, true);
         if nested_too_deep() {
             return Some(too_nested(fix));
         }
-        for body in bodies {
-            for toks in commands_of(&body) {
-                for printed in fed_lines(&toks) {
-                    if let Some(said) = inner_floor(&printed) {
-                        return Some(said);
-                    }
-                }
+        let printed: Vec<(String, bool)> = bodies
+            .iter()
+            .flat_map(|body| commands_of(body))
+            .flat_map(|toks| {
+                let prints_them = prints_its_words(&toks);
+                fed_lines(&toks)
+                    .into_iter()
+                    .map(move |line| (line, prints_them))
+            })
+            .collect();
+        // What the bodies print is one script, so a plant on one line reaches the rest (#7982).
+        let _fed_plants = MayPlant::on(printed.iter().any(|(line, _)| a_fed_line_plants(line)));
+        for (line, prints_them) in &printed {
+            let _not_its_words = (!prints_them).then(NotItsWords::on);
+            if let Some(said) = inner_floor(line) {
+                return Some(said);
             }
         }
     }
@@ -757,16 +1369,23 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let mut filled = None;
     // Each segment's words read once, exactly, with its redirections taken out (#7423).
     let mut exact_segments: Vec<exact::Segment> = Vec::new();
-    for reading in shellseg::segment_readings(&lines)
-        .into_iter()
-        .filter(|_| !reading_a_hedge())
-    {
+    let readings: Vec<shellseg::Reading> = if reading_a_hedge() {
+        Vec::new()
+    } else {
+        read_once.unwrap_or_else(|| shellseg::segment_readings(&lines))
+    };
+    // What the line hands the shells it runs, read once for the line (#8595, round 3).
+    let handed = split::Handed::of(&readings, cmd);
+    for (at, reading) in readings.iter().enumerate() {
         // A definition's body is read as the commands it will run: its first program, if the
         // shell builds it, is as unreadable as one in the line itself (round 7).
-        for toks in [&reading.outward, &reading.own] {
+        for toks in [&reading.outward, &reading.own]
+            .into_iter()
+            .filter(|_| speculates)
+        {
             if let Some(at) = shellwrap::past_function_headers(toks) {
                 let (body, ..) = shellwrap::split_env(&toks[at..]);
-                if program_built_by_the_shell(&body) {
+                if program_built_by_the_shell(&body, reading.split_in_braces.contains(&body)) {
                     return Some(format!(
                         "{fix}{} The program `{body}` of a function's body is built by the shell, \
                          so purlis can't read which command this is. {WRITE_IT_OUT}",
@@ -777,7 +1396,7 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         }
         // A forge API call whose arguments the shell fills in, read or not (#7416). Said after
         // the segments' own reasons, which name more.
-        let exact = exact::of_reading(&reading);
+        let exact = exact::of_reading(reading);
         if filled.is_none() {
             filled = merge::shell_filled_api_reason(&exact, cmd).or_else(|| {
                 exact
@@ -786,19 +1405,91 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
                     .and_then(|c| merge::shell_filled_api_reason(c, cmd))
             });
         }
+        // The segment read with the values the line sets filled in (#7750, #7751).
+        let checked = speculates.then(|| split::check_segment(&exact.words, &exact.spelled));
         exact_segments.push(exact);
         let (prog, ..) = shellwrap::split_env(&reading.own);
-        if program_built_by_the_shell(&prog) {
+        let Some(checked) = checked else {
+            continue;
+        };
+        if program_built_by_the_shell(&prog, reading.split_in_braces.contains(&prog)) {
             return Some(format!(
                 "{fix}{} The program `{prog}` is built by the shell, so purlis can't read which \
                  command this is. {WRITE_IT_OUT}",
                 merge::UNREADABLE
             ));
         }
+        if let Some(why) = checked.hold {
+            return Some(format!("{fix}{} {why} {WRITE_IT_OUT}", merge::UNREADABLE));
+        }
+        for line in &checked.readings {
+            if let Some(said) = inner_floor(line) {
+                return Some(said);
+            }
+        }
+        // A string the shell runs before a command or a prompt it prints (`PS4='$(…)' bash -x`,
+        // `PROMPT_COMMAND='…' bash -i`) is read as a line (#8595).
+        // The name is read with its quotes gone too (`env 'PS4=$(…)'`, `P''S4=…`), and a value
+        // the line sets any other way (`printf -v PS4`, `read PS4`, a nameref) is held (round 3).
+        for k in 0..reading.own.len() {
+            let spelled = reading
+                .own_source
+                .get(k)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&reading.own[k]);
+            for word in [spelled, &reading.own[k]] {
+                let Some((name, value)) = word.split_once('=') else {
+                    continue;
+                };
+                if split::PROMPTS.contains(&name)
+                    && let Some(said) = inner_floor(unquoted(unquoted(value)))
+                {
+                    return Some(said);
+                }
+            }
+            // An array (`PROMPT_COMMAND=('…' '…')`), whose elements the segments read as a
+            // group of their own, is held: a prompt is rarely set that way.
+            if let Some(name) = reading.own[k].strip_suffix('=')
+                && split::PROMPTS.contains(&name)
+                && cmd.contains(&format!("{name}=("))
+            {
+                return Some(format!(
+                    "{fix}{} This line sets `{name}` to an array, whose elements the shell runs \
+                     or expands before a command or a prompt. {WRITE_IT_OUT}",
+                    merge::UNREADABLE
+                ));
+            }
+        }
+        if at == 0
+            && let Some(name) = split::a_prompt_set_unreadably()
+        {
+            return Some(format!(
+                "{fix}{} This line sets `{name}`, which the shell runs or expands before a \
+                 command or a prompt, in a way purlis can't read. {WRITE_IT_OUT}",
+                merge::UNREADABLE
+            ));
+        }
+        // A script a shell reads from stdin, a process substitution or a file the line writes
+        // (the ruling on #8595).
+        match handed.script(at) {
+            split::Script::Read => {}
+            split::Script::Text(text) => {
+                if let Some(said) = inner_floor(&text) {
+                    return Some(said);
+                }
+            }
+            split::Script::Unread(from) => {
+                return Some(format!(
+                    "{fix}{} A shell here runs a script from {from}, which purlis can't read. \
+                     Run the commands themselves instead.",
+                    merge::UNREADABLE
+                ));
+            }
+        }
         // A substitution anywhere in the program word is split into words, so a path around it
         // makes no path of it: what it prints could be the command (`$(echo gh pr merge 12)/y`,
         // `$X$(…)/y`). Only one that prints a path is read past (#7131).
-        let printed = substitution_that_could_print_a_command(&reading, &prog);
+        let printed = substitution_that_could_print_a_command(reading, &prog);
         if nested_too_deep() {
             return Some(too_nested(fix));
         }
@@ -904,7 +1595,30 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
             merge::UNREADABLE
         ));
     }
+    // A body fed to a shell is a script of its own, whatever the line around it closes: one
+    // whose quoting does not close is a script the floor cannot read.
+    let unlexed = |script: &String| {
+        crate::shellseg::joined_argv(&crate::heredoc::commands_a_shell_runs(script)).is_none()
+    };
+    if crate::heredoc::scripts_fed_to_a_shell(cmd)
+        .iter()
+        .any(unlexed)
+    {
+        return Some(format!(
+            "{fix}{} A shell here runs a script from a heredoc, which purlis can't read. Run \
+             the commands themselves instead.",
+            merge::UNREADABLE
+        ));
+    }
     None
+}
+
+/// `value`, an assignment's value as spelled, without the one pair of quotes around it.
+fn unquoted(value: &str) -> &str {
+    ['\'', '"']
+        .into_iter()
+        .find_map(|q| value.strip_prefix(q).and_then(|v| v.strip_suffix(q)))
+        .unwrap_or(value)
 }
 
 /// `text` with each backtick substitution written `$( … )` and its body as the shell reads it: a
@@ -1180,6 +1894,17 @@ fn segment_reason(
             return Some(said);
         }
         let (forge, _, inner) = shellwrap::split_env(&run);
+        // A program `find` runs that the shell fills in from a value the line may set is split
+        // into words (#7750). The quotes are gone here, so a quoted one is read split too.
+        if forge.contains('$')
+            && let Some(what) = split::find_runs_a_split_word(&forge)
+        {
+            return Some(format!(
+                "{fix}{} The program that `find` runs is filled in from {what}, a value this line \
+                 sets, and the shell splits it into words. {WRITE_IT_OUT}",
+                merge::UNREADABLE
+            ));
+        }
         let forge = base_lower(&forge);
         if matches!(forge.as_str(), "gh" | "glab") && placed::may_be_completed(&forge, &inner, &[])
         {
@@ -1250,6 +1975,17 @@ fn segment_reason(
                  command would be refused. {WRITE_IT_OUT}",
                 merge::UNREADABLE
             ));
+        }
+    }
+    // `xcrun` and `npx` run the command after their options, which is read as that command: a
+    // push behind one is a push (round 3).
+    if split::RUNNERS.contains(&base_lower(&prog).as_str()) {
+        let past = split::past_runners(&argv);
+        if !past.is_empty() && past.len() < argv.len() {
+            let toks: Vec<String> = env.iter().cloned().chain(past.iter().cloned()).collect();
+            if let Some(said) = segment_reason(&toks, cmd, unattended, depth, a_shell_reads_stdin) {
+                return Some(said);
+            }
         }
     }
     // `GIT tag v1` is a tag — see A2's fold.
@@ -1617,8 +2353,12 @@ fn refspec_end(spec: &str) -> &str {
 /// command substitution is judged by what it prints
 /// ([`substitution_that_could_print_a_command`]), a parameter expansion (`${cmd[@]}`) is a
 /// program the shell fills in ([`FILLED_IN_PROGRAM_READ_AS`]), and `[` and `[[` are the test
-/// builtins.
-fn program_built_by_the_shell(prog: &str) -> bool {
+/// builtins. A parameter expansion that holds an unquoted blank (`${x:-gh pr merge 1}`) is built
+/// too: the shell splits what it gives into words and runs them, a whole command (#7709, round
+/// 2). Where the blanks stood is the lexer's fact, `split_in_braces`
+/// ([`shellseg::Reading::split_in_braces`]): the word's text has lost the quotes that say which
+/// `}` closes it (round 3).
+fn program_built_by_the_shell(prog: &str, split_in_braces: bool) -> bool {
     if prog == "[" || prog == "[[" {
         return false;
     }
@@ -1639,7 +2379,17 @@ fn program_built_by_the_shell(prog: &str) -> bool {
                 '\u{0}'
             }
             '$' if chars.peek() == Some(&'{') => {
-                skip_to_close(&mut chars, '{', '}');
+                let mut depth = 0;
+                for c in chars.by_ref() {
+                    match c {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                }
                 '$'
             }
             '`' => {
@@ -1657,7 +2407,8 @@ fn program_built_by_the_shell(prog: &str) -> bool {
         .is_some_and(|open| last[open + 1..].contains(']'));
     // `?` alone matches only a name one character long, which no CLI the floor reads has.
     let lone_one_character_glob = last == "?";
-    (last.contains(['*', '?']) && !lone_one_character_glob)
+    split_in_braces
+        || (last.contains(['*', '?']) && !lone_one_character_glob)
         || glob_class
         || merge::brace_expansion(&whole)
 }
@@ -2603,8 +3354,13 @@ fn skip_to_close(chars: &mut std::iter::Peekable<std::str::Chars>, open: char, c
 /// -1)` runs nothing but its substitution, whose commands are segments of their own, so it is
 /// not read outward as a `gh api` with `head`'s `-1` among its flags.
 fn commands_of(line: &str) -> Vec<Vec<String>> {
+    commands_from(&shellseg::segment_readings(line))
+}
+
+/// [`commands_of`] the line whose segments are `readings`.
+fn commands_from(readings: &[shellseg::Reading]) -> Vec<Vec<String>> {
     let mut commands = Vec::new();
-    for reading in shellseg::segment_readings(line) {
+    for reading in readings {
         let runs_a_program = !shellwrap::split_env(&reading.own).0.is_empty();
         // A definition's body is read as the commands it will run (`f() { gh pr merge 12; }`).
         for toks in [&reading.outward, &reading.own] {
@@ -2613,9 +3369,9 @@ fn commands_of(line: &str) -> Vec<Vec<String>> {
             }
         }
         if runs_a_program && reading.outward != reading.own {
-            commands.push(reading.outward);
+            commands.push(reading.outward.clone());
         }
-        commands.push(reading.own);
+        commands.push(reading.own.clone());
     }
     commands
 }
@@ -2625,6 +3381,17 @@ fn commands_of(line: &str) -> Vec<Vec<String>> {
 fn hands_a_script_to_a_shell(toks: &[String]) -> bool {
     let (prog, ..) = shellwrap::split_env(toks);
     shellwrap::runs_a_script_file(&prog) || prog.contains(['$', '`'])
+}
+
+/// Whether what a segment prints is its own words, read as a line (#7709): `echo`, `printf` and
+/// zsh's `print`, `yes`, which prints them again and again, or a program handed a here-string,
+/// whose text the line spells out.
+fn prints_its_words(toks: &[String]) -> bool {
+    let (prog, _env, argv) = shellwrap::split_env(toks);
+    matches!(
+        base_lower(&prog).as_str(),
+        "echo" | "printf" | "print" | "yes"
+    ) || argv.iter().any(|w| w == "<<<")
 }
 
 /// What a segment could print into a shell reading stdin: its words as one line, with and
@@ -3070,7 +3837,14 @@ mod tests {
             assert!(refused_for_a_built_program(&after), "{after}");
             // A `<<` in an arithmetic expansion that a shell reads as a shift.
             let shift = format!("echo $((1<<2))\n{built}\ntrue\n2\n");
-            assert!(refused_for_a_built_program(&shift), "{shift}");
+            // Arithmetic may assign any name, so since #7982's round 3 the line trusts no name,
+            // and `echo` in front of `gh` is refused before the program it builds is.
+            assert!(
+                refused_for_a_built_program(&shift)
+                    || merge_reason(&shift)
+                        .is_some_and(|said| said.contains("A program in front of `gh`")),
+                "{shift}"
+            );
         }
     }
 
@@ -3228,6 +4002,216 @@ mod tests {
         assert!(release_floor_reason(&case, true).is_some(), "{case}");
     }
 
+    /// The padded line of `a_line_padded_with_thousands_of_words_and_references_is_read_in_time`
+    /// with `n` references: a header of two names the line does not set, and an endpoint of one
+    /// of them and a substitution that prints a number.
+    fn padded_line(n: usize) -> String {
+        let mut cmd = String::from("gh api repos/o/r/pulls/5");
+        for i in 0..n {
+            cmd.push_str(&format!(
+                " -H \"X-k{i}: a$N$M\" \"repos/o/r/pulls/${{N}}/$(echo {i})\" w{i}"
+            ));
+        }
+        cmd
+    }
+
+    /// The bytes of the `echo {i}` bodies of [`padded_line`]`(n)`, each read as a line of its own.
+    fn padded_bodies(n: usize) -> usize {
+        (0..n).map(|i| format!("echo {i}").len()).sum()
+    }
+
+    /// **A reference filled in from a number is not a reason to read the line again** (#8686's
+    /// padded line): `"repos/o/r/pulls/$(echo 5)"` in a `gh api` call is one word of digits
+    /// however the shell fills it in, so a line of thousands of them is read once, with each
+    /// substitution's body, and not a second time with every number written out. Counted, not
+    /// timed: the second reading doubled what the floor read.
+    #[test]
+    fn a_line_of_references_filled_in_with_numbers_is_read_once() {
+        let cmd = padded_line(3000);
+        let (said, read) = metered(&cmd, true);
+        assert_eq!(said, None);
+        // The line, and each `echo {i}` body as a line of its own.
+        let bodies = padded_bodies(3000);
+        assert!(
+            read <= cmd.len() + bodies,
+            "read {read} of a line of {} and bodies of {bodies}",
+            cmd.len()
+        );
+    }
+
+    /// **The padded line four times as long is read with no more work for each byte of it**,
+    /// and let through: a reading that reads the line again for each reference grows with its
+    /// square, and is cut short and refused at [`WORK_FACTOR`] times the line. Counted with the
+    /// work meter, not timed (ADR 0086, amended 2026-11-27: wall clock is never a gate).
+    #[test]
+    fn a_padded_line_four_times_as_long_is_read_with_no_more_work_per_byte() {
+        let read = |n: usize| {
+            let cmd = padded_line(n);
+            let (said, read) = metered(&cmd, true);
+            assert_eq!(said, None, "{n} references refused");
+            // The bodies are read as lines of their own, and grow faster than the line.
+            (read.saturating_sub(padded_bodies(n)), cmd.len())
+        };
+        let ((small, small_len), (large, large_len)) = (read(500), read(2000));
+        // large / large_len <= small / small_len, without division.
+        assert!(
+            large * small_len <= small * large_len,
+            "500 references read {small} bytes besides their bodies of a line of {small_len}, \
+             2,000 read {large} of {large_len}"
+        );
+    }
+
+    /// **A number left as written answers as the number filled in does** (the review of
+    /// #8740): each line below, a number spelled each way a line binds one and standing in each
+    /// place digits pick something (a request, a release, a tag, a ref, a key), gets the same
+    /// verdict from the merge hold and from the release floor whether or not every number is
+    /// filled in and the line read again. The lines are a differential, not a list of verdicts:
+    /// a narrower rule for leaving a number unfilled that changes any one of them fails here.
+    #[test]
+    fn a_number_left_unfilled_answers_as_the_number_filled_in() {
+        let spellings: [(&str, &str); 10] = [
+            ("n=1; ", "$n"),
+            ("n=1; ", "\"$n\""),
+            ("n=1; ", "${n}"),
+            ("export n=1; ", "$n"),
+            ("n=01; ", "$n"),
+            ("n=5; ", "\"${n}\""),
+            ("", "$(echo 1)"),
+            ("", "\"$(echo 5)\""),
+            ("", "`echo 1`"),
+            ("", "$(printf 5)"),
+        ];
+        let lines = [
+            "gh api -X PUT repos/o/r/pulls/{N}/merge",
+            "gh api repos/o/r/pulls/{N}/merge -X PUT",
+            "gh api --method PUT repos/o/r/pulls/5{N}/merge",
+            "gh api -X PUT \"repos/o/r/pulls/{N}/merge\"",
+            "gh api -X PUT repos/o/r/pulls/5/merge -H \"X-k: {N}\"",
+            "gh api -X PUT repos/o/r/pulls/{N}/merge -f merge_method=squash",
+            "gh api -X PUT repos/o/r/pulls/5/merg{N}",
+            "gh api -X PUT repos/o/r/pulls/5/merge{N}",
+            "gh api repos/o/r/pulls/5/merge -X PU{N}",
+            "gh api -X{N} repos/o/r/pulls/5/merge",
+            "gh api \"repos/o/r/pulls/\\${N}/merge\" -X PUT",
+            "gh api '$'{N} -X PUT",
+            "gh api -X PUT repos/o/r/pulls/5/merge -f \"k{N}=\\${{N}}\"",
+            "gh api repos/o/r/pulls/{N}",
+            "gh api repos/o/r/pulls/{N}/comments -f body=x{N}",
+            "gh api -X POST repos/o/r/releases -f tag_name=v{N}",
+            "gh api -X PATCH repos/o/r/releases/{N} -F draft=false",
+            "gh api -X DELETE repos/o/r/git/refs/tags/v{N}",
+            "gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v{N} -f sha=abc",
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc{N}",
+            "gh api -X PATCH repos/o/r/git/refs/heads/release{N} -f sha=abc",
+            "gh api -X PUT repos/o/r/contents/f{N} -f message=m",
+            "gh api repos/o/r/actions/runs/{N}/rerun -X POST",
+            "gh api graphql -F n={N} -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+            "gh -R o/r api -X PUT repos/o/r/pulls/{N}/merge",
+            "glab api -X PUT projects/{N}/merge_requests/{N}/merge",
+            "glab api projects/o%2Fr/merge_requests/{N}/merge -X PUT",
+            "glab api -X POST projects/{N}/releases -f tag_name=v{N}",
+            "gh pr merge {N}",
+            "gh pr merge {N} --squash",
+            "glab mr merge {N}",
+            "gh pr view {N}",
+            "gh release create v{N}",
+            "gh release create v{N} --target main",
+            "gh release view v{N}",
+            "git push origin v{N}",
+            "git push origin HEAD:refs/tags/v{N}",
+            "git tag v{N}",
+            "set -- 'gh pr merge 5'; eval \"\\${N}\"",
+            "bash -c \"\\${N}\" _ 'gh pr merge 5'",
+            "git -c alias.x{N}='!gh pr merge 5' x1",
+            "gh api -X PUT repos/o/r/pulls/5/merge $(echo {N})",
+        ];
+        // Digits written once, where they join a name, a slice or a positional index that the
+        // line reads again.
+        let joined = [
+            r#"n=1; gh alias set --shell m "eval \\\$$n"; gh m 'gh pr merge 5'"#,
+            r#"set -- 'gh pr merge 5'; n=1; gh extension exec x "\$$n""#,
+            r#"n=1; gh alias set m "\$$n"; gh m 'gh pr merge 5'"#,
+            r#"gh() { eval "\$$2"; }; set -- 'gh pr merge 5'; n=1; gh api "\$$n""#,
+            r#"alias gh=eval; set -- 'gh pr merge 5'; n=1; gh api "\$$n""#,
+            r#"export PATH=.; n=1; gh api "\$$n""#,
+            r#"IFS=0; gh api -X PUT repos/o/r/pulls/5/merge$(echo 0)"#,
+            r#"IFS=0; gh api -X PUT repos/o/r/pulls/5/merge`echo 0`"#,
+            r#"IFS=1; n=1; gh api -X PUT repos/o/r/pulls/5/merge$n"#,
+            r#"IFS=5; gh api -X PUT repos/o/r/pulls/$(echo 5)5/merge"#,
+            r#""" gh api -X PUT repos/o/r/pulls/$(echo 5)/merge"#,
+            r#"$nosuch gh api -X PUT repos/o/r/pulls/$(echo 5)/merge"#,
+            r#"set -- 'gh pr merge 5'; n=1; eval api "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; watch api "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; gh pr "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; gh alias set x "\$$n""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@:$n}""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${*:$n:1}""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@: $n}""#,
+            r#"n=2; bash -c 'eval "\$$1"' _ $n 'gh pr merge 5'"#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\$(($n))""#,
+            r#"set -- 'gh pr merge 5'; n=1; eval "\${@:$n:1}""#,
+            r#"set -- 'gh release create v1'; n=1; eval "\${@:$n}""#,
+            r#"n=1; eval "x$n='gh pr merge 5'"; $x1"#,
+            r#"n=1; eval x$n="'gh pr merge 5'"; $x1"#,
+            r#"n=1; declare x$n='gh pr merge 5'; $x1"#,
+            r#"n=1; export x$n='gh pr merge 5'; $x1"#,
+            r#"n=1; printf -v x$n '%s' 'gh pr merge 5'; $x1"#,
+            r#"n=1; read x$n <<< 'gh pr merge 5'; $x1"#,
+            r#"n=1; alias a$n='gh pr merge 5'; a1"#,
+            r#"n=1; git config alias.x$n '!gh pr merge 5'; git x1"#,
+        ];
+        let mut cases: Vec<String> = joined.iter().map(|l| (*l).to_owned()).collect();
+        for line in lines {
+            for (sets, number) in spellings {
+                cases.push(format!("{sets}{}", line.replace("{N}", number)));
+            }
+            cases.push(format!(
+                "for n in 1; do {}; done",
+                line.replace("{N}", "$n")
+            ));
+        }
+        // A verdict is held or let through: a refusal may name what it read in other words.
+        let answers = |every: bool| -> Vec<(bool, bool)> {
+            split::FILL_EVERY_NUMBER.set(every);
+            let said = cases
+                .iter()
+                .map(|cmd| {
+                    (
+                        merge_reason(cmd).is_some(),
+                        release_floor_reason(cmd, true).is_some(),
+                    )
+                })
+                .collect();
+            split::FILL_EVERY_NUMBER.set(false);
+            said
+        };
+        let (filled, left) = (answers(true), answers(false));
+        let differ: Vec<&String> = cases
+            .iter()
+            .zip(filled.iter().zip(&left))
+            .filter(|(_, (filled, left))| filled != left)
+            .map(|(cmd, _)| cmd)
+            .collect();
+        assert!(
+            differ.is_empty(),
+            "{} of {} lines answer otherwise unfilled:\n{}",
+            differ.len(),
+            cases.len(),
+            differ
+                .iter()
+                .map(|c| c.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        // Both verdicts are in the lines, so the test reads holds and passes alike.
+        let held = filled.iter().filter(|(m, r)| *m || *r).count();
+        assert!(
+            held > 0 && held < cases.len(),
+            "{held} of {} held",
+            cases.len()
+        );
+    }
+
     /// What a run really sends — a long pull request body in a substitution, a long script fed
     /// to a shell — is read whole, inside the budget, and not refused for its length.
     #[test]
@@ -3287,5 +4271,101 @@ mod tests {
                 "{merge_line}: {said}"
             );
         }
+    }
+
+    /// A heredoc body fed to a shell is a script of its own: one whose quoting does not close is
+    /// one the floor cannot read, wherever the line around it closes the quote.
+    #[test]
+    fn a_script_a_heredoc_feeds_a_shell_that_does_not_lex_is_unread() {
+        for cmd in [
+            "x=$(cat <<'E'\na \" b\nE\ncat <<'F'\n\"\nF\n) |\nbash",
+            "x=$(cat <<'E'\na \" b\nE\ncat <<F\n`\nF\n) |\nbash",
+            "bash <<'E'\necho \"\nE",
+        ] {
+            let said = release_floor_reason(cmd, true).unwrap_or_default();
+            assert!(said.contains(merge::UNREADABLE), "{cmd:?}: {said}");
+        }
+        for cmd in [
+            "bash <<'E'\necho \"it's\"\n# don't\nE",
+            "bash <<'E'\ncat > f <<'X'\nit's\nX\nE",
+            "python3 - <<'E'\n# don't\nE",
+            "git commit -m \"$(cat <<'EOF'\nit's done\n\nand it's (still) \"fine\"\nEOF\n)\"",
+            "git commit -m \"$(cat <<EOF\nit's done\nEOF\n)\"",
+            "git commit -m \"it's done\"",
+            "echo \"$(cat <<E\na \" b\nE\n)\"",
+            "x=$(cat <<'EOF'\nit's\nEOF\n)",
+            "gh pr create --title t --body \"$(cat <<'EOF'\n## Why\nit's (now) fixed\nEOF\n)\"",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
+        }
+    }
+
+    /// A body line read as a command only for bash 3.2, which does not lex on its own, is read from
+    /// where bash 3.2 begins it.
+    #[test]
+    fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
+        let cmd = crate::heredoc::hedged_shapes::unlexed_alone("gh", "pr merge 7");
+        assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 that ends in a backslash is read with the
+    /// line it continues onto.
+    #[test]
+    fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
+        let cmd = crate::heredoc::hedged_shapes::continued("gh", "pr merge 7");
+        assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 is read from inside the double quote around
+    /// the substitution, which bash 3.2 still holds there.
+    #[test]
+    fn a_body_line_is_read_from_inside_the_quote_bash_3_2_still_holds() {
+        let cmd = crate::heredoc::hedged_shapes::inside_the_quote("gh", "pr merge 7");
+        assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// A body line read as a command only for bash 3.2 whose program is a variable is not let
+    /// through.
+    #[test]
+    fn a_body_line_whose_program_is_a_variable_is_not_let_through() {
+        let cmd = crate::heredoc::hedged_shapes::through_a_variable("gh", "pr merge 7");
+        assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// Everyday commit and pull request bodies that name git inside quotes and parentheses, with
+    /// apostrophes, in a heredoc whose delimiter is quoted, are read as before.
+    #[test]
+    fn everyday_bodies_naming_git_in_quotes_and_parentheses_are_read_as_before() {
+        for cmd in [
+            "git commit -m \"$(cat <<'EOF'\nGuard: read \"git add\" lines (#12)\n\n- It's \"done\" (it's fine)\n- Fix git's parser\nEOF\n)\"",
+            "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
+        }
+    }
+
+    /// A heredoc body the layout feeds a shell is read for what it publishes, as a script of its
+    /// own, whatever later bodies on the line hold.
+    #[test]
+    fn a_publish_in_a_body_the_layout_feeds_a_shell_is_on_the_floor() {
+        for cmd in [
+            "echo \"$(cat <<'E'\ngit push --force origin main # it's\nE\ncat <<F\n(\nF\n)\" | bash",
+            "echo \"$(cat <<'E' | tr a b\ngit push --force origin main # it's\nE\ncat <<F\n(\nF\n)\" | bash",
+            "echo \"$(cat <<'E'\ngit push --force origin main # it's\nE\ncat <<F\n(\nF\ncat <<'Z'\n)\" | wc\nZ\n)\" | bash",
+        ] {
+            assert!(release_floor_reason(cmd, true).is_some(), "{cmd:?}");
+            let counted = cmd.replace("| bash", "| wc -l");
+            assert_eq!(release_floor_reason(&counted, true), None, "{counted:?}");
+        }
+    }
+
+    /// A body read again from where the lines between it and its substitution's close leave
+    /// the quotes, piped on with `|&`, is on the floor unattended. bash 3.2 and dash refuse
+    /// `|&` and zsh runs no line of the body; bash 5 is not on every machine the tests run on,
+    /// so the floor's answer is what is pinned, and it holds whichever shell reads the line.
+    #[test]
+    fn a_body_read_past_the_lines_between_it_and_its_close_is_on_the_floor() {
+        let cmd = "x=\"$(x=\"$(cat <<\"E\"\ngit push --force origin main # it's\nE\ncat <<'F'\n\"\nF\ncat <<'F'\n\"\nF\necho x # '\n)\")\" |& bash && echo done";
+        assert!(release_floor_reason(cmd, true).is_some(), "{cmd:?}");
     }
 }

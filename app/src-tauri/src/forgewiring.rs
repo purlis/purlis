@@ -14,7 +14,7 @@
 //!   fresh repository, the base fetched from the forge with the person's credential, the chat's
 //!   pack taken in by git, which hashes every object. **One quarantine per push**, kept for its
 //!   ask, so the ask, the press and the files the push sends are read from the same objects
-//!   ([`Quarantines`]). A push goes on only when [`check_push_since`] says it changes no CI file; a
+//!   ([`Quarantines`]). A push goes on only when [`check_push_vouched`] says it changes no CI file; a
 //!   refusal, or an unreadable `ci_config_path`, sends nothing.
 //!
 //! **Tier** (ADR 0069): the quarantines are Machine, device-bound and rebuildable
@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::forge::accounts::{self, ForgeAccount};
 use purlis_core::forge::confirmed::{self, Admission, ConfirmedRepo, Serving};
+use purlis_core::forge::createdbranches::CreatedBranch;
 use purlis_core::forge::credential::{
     CredentialError as SourceError, CredentialSource as HostSource, SignedIn,
 };
@@ -38,8 +39,9 @@ use purlis_core::forge::transport::Transport;
 use purlis_core::forge::{Forge, ForgeError};
 use purlis_core::forgewire::{ExposeSecret, SecretString};
 use purlis_core::heldact::{
-    Handoff, HeldContext, NoClone, OwnedWorld, PushCheck, Quarantine, Recorded, Requested,
-    TipFiles, Trees, Unavailable, WorkflowCredential, check_push_since,
+    Act, FetchingTrees, Handoff, HeldContext, NoClone, NotAdopted, OwnedWorld, PushCheck,
+    Quarantine, Recorded, Requested, TipFiles, Trees, Unavailable, WorkflowCredential,
+    check_push_vouched, follow_published, published_as_approved,
 };
 use purlis_core::mergehold::{Base, HeadSha, Repo, Request};
 use purlis_core::secrets::keyring::Secret;
@@ -62,7 +64,28 @@ type Key = (u32, String);
 #[derive(Default)]
 pub struct Quarantines {
     kept: Mutex<Vec<(Key, Arc<Quarantine>)>>,
+    /// Whose push each kept quarantine was read from, by the same key (#8273).
+    pushers: Mutex<Vec<(Key, Arc<Pusher>)>>,
     fetching: AtomicUsize,
+}
+
+/// **Whose held push a quarantine was read from** (#8273): the route that checked it and let it
+/// through as the chat's own, the chat's clone, and the branch as the route would have recorded
+/// it, at the tip the person is asked about. What a press's published commit is recorded and
+/// followed by.
+pub(crate) struct Pusher {
+    pub(crate) proxy: Arc<ForgeProxy>,
+    /// The chat's run, as its route names it.
+    pub(crate) run: ChatId,
+    pub(crate) clone: PathBuf,
+    /// Its `tip` is the tip the push was of.
+    pub(crate) created: CreatedBranch,
+}
+
+/// Where a push was read for: the repo's forge id and the chat's clone of it.
+pub(crate) struct PushedAt {
+    pub(crate) repo_id: u64,
+    pub(crate) clone: PathBuf,
 }
 
 /// A place among the [`MOST_FETCHING`], given back when dropped.
@@ -85,7 +108,7 @@ impl Quarantines {
             .map(|_| Fetching(&self.fetching))
     }
 
-    fn keep(&self, session: u32, repo: &str, quarantine: Quarantine) {
+    fn keep(&self, session: u32, repo: &str, quarantine: Quarantine, pusher: Pusher) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (session, repo.to_ascii_lowercase());
         kept.retain(|(of, _)| *of != key);
@@ -93,7 +116,24 @@ impl Quarantines {
         while kept.len() >= MOST_KEPT {
             kept.remove(0);
         }
-        kept.push((key, Arc::new(quarantine)));
+        kept.push((key.clone(), Arc::new(quarantine)));
+        let mut pushers = self.pushers.lock().unwrap_or_else(PoisonError::into_inner);
+        pushers.retain(|(of, _)| kept.iter().any(|(still, _)| still == of) && *of != key);
+        pushers.push((key, Arc::new(pusher)));
+    }
+
+    /// The quarantine of chat `session`'s push to `repo`, and whose push it was.
+    fn pushed_from(&self, session: u32, repo: &str) -> Option<(Arc<Quarantine>, Arc<Pusher>)> {
+        let key = (session, repo.to_ascii_lowercase());
+        let quarantine = self.of(session, repo)?;
+        let pusher = self
+            .pushers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(of, _)| *of == key)
+            .map(|(_, pusher)| pusher.clone())?;
+        Some((quarantine, pusher))
     }
 
     fn of(&self, session: u32, repo: &str) -> Option<Arc<Quarantine>> {
@@ -113,11 +153,19 @@ impl Quarantines {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(of, _)| *of != key);
+        self.pushers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(of, _)| *of != key);
     }
 
     /// A chat's session closed: none of its pushes waits.
     pub fn forget(&self, session: u32) {
         self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|((of, _), _)| *of != session);
+        self.pushers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|((of, _), _)| *of != session);
@@ -149,6 +197,15 @@ impl TokenSource for Fixed {
     }
 }
 
+/// Why a held CI-file push waits: the second sign-in is not made yet.
+const NEEDS_SECOND_SIGN_IN: &str = "pushing a CI file needs a second sign-in that grants the \
+    workflow permission; press Allow CI files on this ask, or in Settings › You › Accounts, then \
+    press again";
+
+/// Why a CI-file push is not offered: GitHub folded `workflow` into the everyday sign-in.
+const NOT_OFFERED: &str = "this account's everyday sign-in already holds the workflow permission, \
+    so purlis does not push CI files for it: push this one from your own terminal";
+
 /// **Slice G's second token** as the transport of a held CI-file push.
 struct WorkflowOver {
     config_root: PathBuf,
@@ -157,53 +214,109 @@ struct WorkflowOver {
 
 impl WorkflowCredential for WorkflowOver {
     fn available(&self, _: &str) -> Result<(), Unavailable> {
-        use accounts::workflow::{Availability, availability};
-        let keyring = accounts::keyring_at(&self.config_root);
-        match availability(keyring.as_ref(), &self.account) {
-            Availability::Ready => Ok(()),
-            Availability::NeedsPress => Err(Unavailable(
-                "pushing a CI file needs a second sign-in that grants the workflow permission; \
-                 make it in Settings › You › Accounts, then try again"
-                    .to_owned(),
-            )),
-            Availability::NotOffered => Err(Unavailable(
-                "this account's everyday sign-in already holds the workflow permission, so purlis \
-                 does not push CI files for it: push this one from your own terminal"
-                    .to_owned(),
-            )),
+        Self::said(self.availability())
+    }
+
+    fn offered(&self, _: &str) -> Result<(), Unavailable> {
+        use accounts::workflow::Availability;
+        match self.availability() {
+            Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
+            _ => Ok(()),
         }
     }
 
     fn secret(&self, _: &str) -> Result<Secret, Unavailable> {
-        use accounts::workflow::{CiPushCredential, for_ci_push};
+        use accounts::workflow::{CiPushCredential, Renewing, for_ci_push};
         let scope = HostScope::claim()
             .ok_or_else(|| Unavailable("only the app itself may make this push".to_owned()))?;
         let keyring = accounts::keyring_at(&self.config_root);
-        match for_ci_push(&scope, keyring.as_ref(), &self.account) {
+        match for_ci_push(
+            &scope,
+            &self.config_root,
+            keyring.as_ref(),
+            &self.account,
+            &Renewing::by_the_forge(),
+        ) {
             Ok(CiPushCredential::Token(token)) => Ok(Secret::new(token.expose_secret().to_owned())),
-            Ok(_) => Err(Unavailable(
-                "the CI permission is not made for this account".to_owned(),
-            )),
+            Ok(CiPushCredential::NeedsPress) => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
+            Ok(CiPushCredential::NotOffered) => Err(Unavailable(NOT_OFFERED.to_owned())),
+            // Why it was lost, so the person knows the press is not a mistake of theirs (#8543).
+            Ok(CiPushCredential::Ended(why)) => Err(Unavailable(why)),
             Err(why) => Err(Unavailable(why)),
         }
     }
 
-    fn refused(&self, _: &str) {
-        if let Some(scope) = HostScope::claim() {
-            self.drop_refused(&scope);
-        }
+    fn refused(&self, _: &str, refused: &Secret, may_renew: bool) -> Option<Secret> {
+        let scope = HostScope::claim()?;
+        self.after_refused(&scope, refused, may_renew)
     }
 }
 
 impl WorkflowOver {
-    /// [`WorkflowCredential::refused`] once the host's scope is in hand: the dead second token is
+    /// **What a held CI-file push waits on**, in the words its ask says: the second
+    /// sign-in, or a keychain that did not answer. `None` where nothing is waited on: the sign-in
+    /// is there, or a push is not offered for this account at all (#8265), whose ask keeps its
+    /// Push enabled so the press withdraws it and says why.
+    fn waits_on(&self) -> Option<String> {
+        // One read of the keychain, which may be the item's value itself.
+        match self.availability() {
+            accounts::workflow::Availability::NotOffered => None,
+            other => Self::said(other).err().map(|Unavailable(said)| said),
+        }
+    }
+
+    /// Whether a CI-file push can be made for this account, read now.
+    fn availability(&self) -> accounts::workflow::Availability {
+        let keyring = accounts::keyring_at(&self.config_root);
+        accounts::workflow::availability(keyring.as_ref(), &self.account)
+    }
+
+    /// [`WorkflowCredential::available`]'s answer for `availability`.
+    fn said(availability: accounts::workflow::Availability) -> Result<(), Unavailable> {
+        use accounts::workflow::Availability;
+        match availability {
+            Availability::Ready => Ok(()),
+            Availability::NeedsPress => Err(Unavailable(NEEDS_SECOND_SIGN_IN.to_owned())),
+            Availability::NotOffered => Err(Unavailable(NOT_OFFERED.to_owned())),
+            // Never said as a sign-in not made (#8265): the person made it, and the keychain
+            // did not answer this time.
+            Availability::Unreadable(why) => Err(Unavailable(format!(
+                "{why}; unlock the keychain if it is locked, then press again. If it still \
+                 cannot be read, allow CI files again in Settings › You › Accounts"
+            ))),
+        }
+    }
+
+    /// [`WorkflowCredential::refused`] once the host's scope is in hand (#8576): a pair that can
+    /// still be renewed is renewed and pushed with once more, and only a dead second token is
     /// deleted, and the window told. Best effort: the ask has ended whatever the keychain says,
     /// and the next push reads the item again. The keychain's words name the item, never the
     /// token.
-    fn drop_refused(&self, scope: &HostScope) {
+    fn after_refused(
+        &self,
+        scope: &HostScope,
+        refused: &Secret,
+        may_renew: bool,
+    ) -> Option<Secret> {
+        use accounts::workflow::{AfterRefused, Renewing};
         let keyring = accounts::keyring_at(&self.config_root);
-        if let Err(why) = accounts::workflow::refused(scope, keyring.as_ref(), &self.account) {
-            tracing::warn!(account = %self.account.id, "a refused second sign-in stays: {why}");
+        let renewing = Renewing::by_the_forge();
+        match accounts::workflow::refused(
+            scope,
+            &self.config_root,
+            keyring.as_ref(),
+            &self.account,
+            &refused.to_secret_string(),
+            may_renew.then_some(&renewing),
+        ) {
+            Ok(AfterRefused::PushAgain(token)) => {
+                Some(Secret::new(token.expose_secret().to_owned()))
+            }
+            Ok(AfterRefused::Ended) => None,
+            Err(why) => {
+                tracing::warn!(account = %self.account.id, "a refused second sign-in stays: {why}");
+                None
+            }
         }
     }
 }
@@ -237,6 +350,7 @@ impl Recorded for RecordedRepos {
 }
 
 /// A repo served as the person: its confirmed entry, its account and its clone.
+#[derive(Clone)]
 struct Served {
     repo: ConfirmedRepo,
     account: ForgeAccount,
@@ -275,12 +389,68 @@ pub struct ProjectContext {
     config_root: PathBuf,
     sessions: Arc<dyn SessionOfRun>,
     quarantines: Arc<Quarantines>,
+    /// Where the forge repos' object caches are, which a held push's ask and press fetch the
+    /// commit they compare with into (#8243). `None` fetches into the quarantine itself.
+    cache_parent: Option<PathBuf>,
     held: std::sync::Weak<Held>,
+    /// **The forge as the person, for a test** (J4, #8828): where a test sets it, the repo it
+    /// serves, the person's REST reads and the git fetches of a push's base reach the test's fake
+    /// forge instead of the forge's own address, with no keyring or sign-in. Everything else the
+    /// gate does is what it does for the app.
+    #[cfg(test)]
+    as_the_person: Option<Arc<AsThePerson>>,
+}
+
+/// What [`ProjectContext::as_the_person`] stands in for: the repo served, its REST reads as the
+/// person, and where a push's base is fetched from.
+#[cfg(test)]
+struct AsThePerson {
+    served: Served,
+    transport: Arc<dyn Transport>,
+    git_url: String,
 }
 
 impl ProjectContext {
+    /// The context of project `project`'s held acts, as the app makes it: its reads as the person
+    /// are the forge's own.
+    fn new(
+        project: &Path,
+        config_root: PathBuf,
+        sessions: Arc<dyn SessionOfRun>,
+        quarantines: Arc<Quarantines>,
+        cache_parent: Option<PathBuf>,
+        held: std::sync::Weak<Held>,
+    ) -> Self {
+        Self {
+            project: project.to_path_buf(),
+            config_root,
+            sessions,
+            quarantines,
+            cache_parent,
+            held,
+            #[cfg(test)]
+            as_the_person: None,
+        }
+    }
+
+    /// What [`context_in`] made this of, for a test to read back: the project, the config root,
+    /// the object caches' folder and the project held.
+    #[cfg(test)]
+    pub(crate) fn made_of(&self) -> (PathBuf, PathBuf, Option<PathBuf>, Option<Arc<Held>>) {
+        (
+            self.project.clone(),
+            self.config_root.clone(),
+            self.cache_parent.clone(),
+            self.held.upgrade(),
+        )
+    }
+
     /// Every confirmed repo of the project's clones, with its clone.
     fn candidates(&self) -> Vec<(ConfirmedRepo, PathBuf)> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return vec![(person.served.repo.clone(), person.served.clone.clone())];
+        }
         crate::forgeroute::prod::clones_of(&self.project)
             .into_iter()
             .flat_map(|clone| {
@@ -298,6 +468,14 @@ impl ProjectContext {
     /// ([`confirmed::account_for`]). A path confirmed on more than one forge is refused: a path is
     /// not a repo, and the held acts name a repo by its path alone.
     fn served(&self, repo: &Repo) -> Result<Served, String> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return pick(
+                vec![(person.served.repo.clone(), person.served.clone.clone())],
+                repo.as_str(),
+            )
+            .map(|_| person.served.clone());
+        }
         let (confirmed, clone) = pick(self.candidates(), repo.as_str())?;
         match confirmed::serves(
             &self.config_root,
@@ -334,22 +512,11 @@ impl ProjectContext {
         quarantine: Option<&Quarantine>,
     ) -> Result<(Box<dyn purlis_core::heldact::HeldForge>, ForgeAccount), String> {
         let account = served.account.clone();
-        let scope = HostScope::claim()
-            .ok_or_else(|| "only the app itself acts as the person".to_owned())?;
-        let signed_in = SignedIn::new(&scope, &self.config_root);
         let forge = Forge {
             kind: account.kind,
             host: account.host.clone(),
         };
-        let tokens = Arc::new(CredentialTokens::new(
-            &account.host,
-            Arc::new(AccountSource {
-                signed_in,
-                account: account.id.clone(),
-            }),
-        ));
-        let person = crate::forgeaccounts::token_check(&forge, tokens)
-            .map_err(|why| format!("purlis could not reach {}: {why}", account.host))?;
+        let person = self.person(&forge, &account)?;
         let files: Arc<dyn TipFiles> = match quarantine {
             Some(quarantine) => Arc::new(quarantine.trees()),
             None => Arc::new(NoClone),
@@ -359,6 +526,25 @@ impl ProjectContext {
             account: account.clone(),
         });
         Ok((held_forge(forge, person, files, workflow), account))
+    }
+
+    /// The forge's REST API as `account`, its token checked.
+    fn person(&self, forge: &Forge, account: &ForgeAccount) -> Result<Arc<dyn Transport>, String> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return Ok(person.transport.clone());
+        }
+        let scope = HostScope::claim()
+            .ok_or_else(|| "only the app itself acts as the person".to_owned())?;
+        let tokens = Arc::new(CredentialTokens::new(
+            &account.host,
+            Arc::new(AccountSource {
+                signed_in: SignedIn::new(&scope, &self.config_root),
+                account: account.id.clone(),
+            }),
+        ));
+        crate::forgeaccounts::token_check(forge, tokens)
+            .map_err(|why| format!("purlis could not reach {}: {why}", account.host))
     }
 }
 
@@ -389,13 +575,14 @@ pub fn branch_tip_as_the_person(
     repo_id: u64,
     branch: &str,
 ) -> Result<String, String> {
-    let context = ProjectContext {
-        project: project.to_owned(),
-        config_root: config_root.to_owned(),
-        sessions: Arc::new(NoSessions),
-        quarantines: Arc::new(Quarantines::default()),
-        held: std::sync::Weak::new(),
-    };
+    let context = ProjectContext::new(
+        project,
+        config_root.to_owned(),
+        Arc::new(NoSessions),
+        Arc::new(Quarantines::default()),
+        None,
+        std::sync::Weak::new(),
+    );
     let repo = Repo::try_from(repo_path).map_err(|_| format!("{repo_path} is not a repo name"))?;
     let base = Base::try_from(branch).map_err(|_| format!("{branch} is not a branch name"))?;
     let served = context.served(&repo)?;
@@ -439,8 +626,16 @@ impl HeldContext for ProjectContext {
         let served = self.served(repo)?;
         let quarantine = self.quarantines.of(session, repo.as_str());
         let (forge, account) = self.forge_of(&served, quarantine.as_deref())?;
-        let trees: Arc<dyn Trees> = match quarantine.as_deref() {
-            Some(quarantine) => Arc::new(quarantine.trees()),
+        let trees: Arc<dyn Trees> = match &quarantine {
+            // The ask and the press read the default branch's tip again: where main moved since
+            // the push was read, that commit is fetched with the route's own credential (#8243).
+            Some(quarantine) => match self.compare_source(&served) {
+                Ok(from) => Arc::new(FetchingTrees::new(quarantine.clone(), Box::new(from))),
+                Err(why) => {
+                    tracing::warn!(repo = %repo.as_str(), "a held push fetches nothing more: {why}");
+                    Arc::new(quarantine.trees())
+                }
+            },
             None => Arc::new(NoClone),
         };
         let recorded: Vec<Repo> = self
@@ -485,6 +680,79 @@ impl HeldContext for ProjectContext {
             }
             _ => "purlis did not hold this merge.".to_owned(),
         }
+    }
+
+    /// **The chat's branch follows the commit the person's press published** (#8273), where it
+    /// is the push approved, read in the push's own quarantine. Its quarantine goes after.
+    fn pushed(&self, session: u32, act: &Act, published: &HeadSha) -> Option<String> {
+        let Act::CiPush {
+            repo, branch, tip, ..
+        } = act
+        else {
+            return None;
+        };
+        let said = match self.quarantines.pushed_from(session, repo.as_str()) {
+            None => NotAdopted::NotApproved(
+                "purlis no longer holds what the push was read from".to_owned(),
+            )
+            .to_string(),
+            Some((quarantine, pusher)) => match self
+                .served(repo)
+                .and_then(|served| self.compare_source(&served))
+            {
+                Ok(from) => follow_held_push(&quarantine, &pusher, &from, branch, tip, published),
+                Err(why) => NotAdopted::NotApproved(format!(
+                    "it could not reach the forge to read that commit ({why})"
+                ))
+                .to_string(),
+            },
+        };
+        self.quarantines.release(session, repo.as_str());
+        Some(said)
+    }
+}
+
+/// **The chat's branch brought to `published`**, the commit the person's press of `pusher`'s push
+/// of `tip` to `branch` published, and the sentence of what was done (#8273):
+///
+/// 1. it is the push approved, read in `quarantine` once fetched there by `from`: the tip's tree,
+///    on the tip's history ([`published_as_approved`]). Otherwise nothing is recorded or moved.
+/// 2. it is recorded as the chat's own tip on the branch, as the route records a push it let
+///    through ([`ForgeProxy::confirm_held_push`]): the chat's next push and update-branch, and
+///    those of the chat that dispatched it, start from it.
+/// 3. the chat's branch moves to it from `tip`, keeping its working tree ([`follow_published`]).
+pub(crate) fn follow_held_push(
+    quarantine: &Quarantine,
+    pusher: &Pusher,
+    from: &dyn purlis_core::heldact::BaseObjects,
+    branch: &Base,
+    tip: &HeadSha,
+    published: &HeadSha,
+) -> String {
+    if pusher.created.branch != branch.as_str() || pusher.created.tip != tip.as_str() {
+        return NotAdopted::NotApproved(
+            "the push it holds is not the one the person approved".to_owned(),
+        )
+        .to_string();
+    }
+    if let Err(why) = published_as_approved(quarantine, from, tip, published) {
+        tracing::warn!(branch = %branch.as_str(), "a published CI-file push is not followed: {why}");
+        return why.to_string();
+    }
+    pusher.proxy.confirm_held_push(
+        &pusher.run,
+        &[CreatedBranch {
+            tip: published.as_str().to_owned(),
+            ..pusher.created.clone()
+        }],
+    );
+    match follow_published(quarantine, &pusher.clone, branch, tip, published) {
+        Ok(_) => format!(
+            "The chat's {} is at {} now, as on the forge, so it pushes on from there.",
+            branch.as_str(),
+            &published.as_str()[..12]
+        ),
+        Err(why) => why.to_string(),
     }
 }
 
@@ -579,6 +847,44 @@ impl PushGate for CiPushGate {
                 "purlis did not send this push: it is reading other pushes now, so try again in a moment.",
             );
         };
+        let url = format!("https://{}/{}.git", served.repo.host, served.repo.path);
+        let sources = |budget: std::time::Duration| -> Result<Sources, String> {
+            let (forge, _) = self.context.forge_of(&served, None)?;
+            // Each push fetches what changed since the last into the repo's own cache, all its
+            // fetches within one deadline (inside the listener's connection total).
+            let from = purlis_core::heldact::FromForge {
+                cache: self.cache_of(&served).map(|cache| cache.for_a_push(budget)),
+                ..self.context.fetch_source(&served, &url)?
+            };
+            Ok((forge, Box::new(from)))
+        };
+        let at = PushedAt {
+            repo_id: served.repo.repo_id,
+            clone: served.clone.clone(),
+        };
+        self.read_push(chat, session, &repo, push, &at, &sources)
+    }
+}
+
+/// The forge as the person, and where a quarantine fetches the push's base from, for one update.
+type Sources = (
+    Box<dyn purlis_core::heldact::HeldForge>,
+    Box<dyn purlis_core::heldact::BaseObjects>,
+);
+
+impl CiPushGate {
+    /// **Every branch update of `push`, each read by [`Self::read_update`]** against the forge
+    /// `sources` gives for it, as [`PushGate::check`] reads them once the push's repo is known:
+    /// the first refusal answers for the whole push.
+    fn read_push(
+        &self,
+        chat: &ChatId,
+        session: u32,
+        repo: &Repo,
+        push: &PushRead,
+        at: &PushedAt,
+        sources: &dyn Fn(std::time::Duration) -> Result<Sources, String>,
+    ) -> PushVerdict {
         // One deadline for every fetch of this push, whatever the number of branches it updates.
         let started = std::time::Instant::now();
         for update in &push.updates {
@@ -596,18 +902,8 @@ impl PushGate for CiPushGate {
             else {
                 return Self::refuse("purlis did not send this push: a name it cannot read.");
             };
-            let (forge, _) = match self.context.forge_of(&served, None) {
+            let (forge, from) = match sources(budget) {
                 Ok(made) => made,
-                Err(why) => return Self::refuse(format!("purlis did not send this push: {why}.")),
-            };
-            let url = format!("https://{}/{}.git", served.repo.host, served.repo.path);
-            let from = match self.context.fetch_source(&served, &url) {
-                // Each push fetches what changed since the last into the repo's own cache, all
-                // its fetches within one deadline (inside the listener's connection total).
-                Ok(from) => purlis_core::heldact::FromForge {
-                    cache: self.cache_of(&served).map(|cache| cache.for_a_push(budget)),
-                    ..from
-                },
                 Err(why) => return Self::refuse(format!("purlis did not send this push: {why}.")),
             };
             let one = Update {
@@ -615,10 +911,14 @@ impl PushGate for CiPushGate {
                 tip,
                 old: &update.old,
                 created,
+                fast_forward_only: update.fast_forward_only,
                 pack: &push.pack,
+                host: &push.host,
+                repo_path: &push.repo,
+                at,
             };
             if let Err(verdict) =
-                self.read_update(chat, session, forge.as_ref(), &from, &repo, &one)
+                self.read_update(chat, session, forge.as_ref(), from.as_ref(), repo, &one)
             {
                 return verdict;
             }
@@ -634,7 +934,15 @@ struct Update<'a> {
     /// The tip the push says the branch starts from (all zeros where it makes the branch).
     old: &'a str,
     created: bool,
+    /// The chat holds the branch by the person's Allow, so the push must be a fast-forward of the
+    /// branch's tip on the forge (floor item 6 of ADR 0125's 2026-11-27 amendment; #7841).
+    fast_forward_only: bool,
     pack: &'a [u8],
+    /// The host and the repo's path as the route names them, which its record of a branch is
+    /// keyed by.
+    host: &'a str,
+    repo_path: &'a str,
+    at: &'a PushedAt,
 }
 
 impl CiPushGate {
@@ -658,7 +966,11 @@ impl CiPushGate {
             tip,
             old,
             created,
+            fast_forward_only,
             pack,
+            host,
+            repo_path,
+            at,
         } = update;
         let created = *created;
         let refuse = |why: String| {
@@ -724,22 +1036,70 @@ impl CiPushGate {
         if let Err(why) = quarantine.take_in_known(pack, tip, &base, from) {
             return refuse(format!("git did not take its objects in ({why})."));
         }
-        let trees = quarantine.trees();
+        // **No force push onto a branch that was someone else's** (floor item 6 of ADR 0125's
+        // 2026-11-27 amendment; #7841): a branch the chat holds by the person's Allow moves only
+        // forward. The new tip must descend from the branch's tip on the forge, read as the
+        // person just now, by git over the forge's objects and the push's own. Refused with no
+        // ask: no level or press reaches the floor.
+        if *fast_forward_only && !created {
+            match quarantine.descends(&base, tip) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return refuse(format!(
+                        "{} was not this chat's before the person let it push it, so it may only \
+                         add to the branch's history, and this push replaces it. Fetch the \
+                         branch, put your commits on top of it, and push again.",
+                        branch.as_str()
+                    ));
+                }
+                Err(why) => {
+                    return refuse(format!(
+                        "it could not tell whether it only adds to {} ({why}).",
+                        branch.as_str()
+                    ));
+                }
+            }
+        }
         let already = (!created).then_some(&base);
-        match check_push_since(
+        // A CI file the push holds as a protected branch it merged has it on the forge now (an
+        // integration branch a merge of the default branch was made into) is no change of its own
+        // (#8588), where one such branch holds them all (#8715). The forge's protected branches
+        // are read only for a push that would otherwise be held or refused.
+        let checked = check_push_vouched(
             forge.kind(),
             config.as_deref(),
-            &trees,
+            &quarantine,
             &default_tip,
             already,
             tip,
-        ) {
+            || forge.protected_tips(repo),
+        );
+        match checked {
             PushCheck::NoCiFiles => Ok(()),
             PushCheck::Refuse(why) => refuse(why),
+            PushCheck::CannotCheck(why) => {
+                Err(Self::refuse(purlis_core::heldact::cannot_check_said(&why)))
+            }
             PushCheck::Hold(_) => {
                 // The ask is made from the quarantine this push was read in, and the press
                 // reads the same one again.
-                self.quarantines.keep(session, repo.as_str(), quarantine);
+                // Whose push it is, as the route would have recorded it had it gone on: what the
+                // commit the press publishes is recorded and followed by (#8273).
+                let pusher = Pusher {
+                    proxy: self.proxy.clone(),
+                    run: chat.clone(),
+                    clone: at.clone.clone(),
+                    created: CreatedBranch {
+                        host: (*host).to_owned(),
+                        repo: repo_path.to_ascii_lowercase(),
+                        repo_id: Some(at.repo_id),
+                        branch: branch.as_str().to_owned(),
+                        tip: tip.as_str().to_owned(),
+                        fast_forward_only: *fast_forward_only,
+                    },
+                };
+                self.quarantines
+                    .keep(session, repo.as_str(), quarantine, pusher);
                 let asked = Requested::CiPush {
                     repo: repo.clone(),
                     branch: branch.clone(),
@@ -763,6 +1123,42 @@ impl CiPushGate {
 }
 
 impl ProjectContext {
+    /// **The second sign-in a held CI-file push of `repo` waits on** (#8265), read now: the
+    /// account the person chose for the repo, where it is GitHub's and its sign-in that allows
+    /// CI files cannot be had. `None` where it can, or where the repo is not served now (the
+    /// press says why).
+    fn ci_sign_in(&self, repo: &Repo) -> Option<crate::heldacts::HeldCiSignIn> {
+        let served = self.served(repo).ok()?;
+        if served.account.kind != purlis_core::forge::Kind::GitHub {
+            return None;
+        }
+        let over = WorkflowOver {
+            config_root: self.config_root.clone(),
+            account: served.account.clone(),
+        };
+        let said = over.waits_on()?;
+        Some(crate::heldacts::HeldCiSignIn {
+            account_id: served.account.id,
+            login: served.account.login,
+            host: served.account.host,
+            said,
+        })
+    }
+
+    /// Where a held push's ask or press fetches a commit it compares with: the repo's object cache
+    /// (as a push does), within one push's time.
+    fn compare_source(&self, served: &Served) -> Result<purlis_core::heldact::FromForge, String> {
+        let url = format!("https://{}/{}.git", served.repo.host, served.repo.path);
+        let cache = self.cache_parent.as_ref().map(|parent| {
+            purlis_core::heldact::ObjectCache::of(parent, &served.repo.host, &served.repo.path)
+                .for_a_push(purlis_core::heldact::PUSH)
+        });
+        Ok(purlis_core::heldact::FromForge {
+            cache,
+            ..self.fetch_source(served, &url)?
+        })
+    }
+
     /// Whether a held act of chat `session` in `repo` waits on the person in this project.
     fn waits_in(&self, session: u32, repo: &Repo) -> bool {
         self.held
@@ -778,6 +1174,14 @@ impl ProjectContext {
         served: &Served,
         url: &str,
     ) -> Result<purlis_core::heldact::FromForge, String> {
+        #[cfg(test)]
+        if let Some(person) = &self.as_the_person {
+            return Ok(purlis_core::heldact::FromForge {
+                url: person.git_url.clone(),
+                helper: None,
+                cache: None,
+            });
+        }
         let scope = HostScope::claim()
             .ok_or_else(|| "only the app itself acts as the person".to_owned())?;
         // A sign-in about to expire is renewed here, as the helper never renews: it reads what the
@@ -832,6 +1236,9 @@ impl AppHeldSinks {
         }
     }
 
+    /// The project the window holds at `project`, and its held acts' context, put in place
+    /// ([`context_in`]): `None` where the window holds no such project, or there is no config
+    /// root.
     fn context_of(
         &self,
         project: &Path,
@@ -840,16 +1247,44 @@ impl AppHeldSinks {
         use tauri::Manager as _;
         let held = self.app.state::<crate::planes::Planes>().held_at(project)?;
         let config_root = purlis_core::machine::config_root()?;
-        let context = Arc::new(ProjectContext {
-            project: project.to_path_buf(),
+        let context = context_in(
+            &held,
+            project,
             config_root,
             sessions,
-            quarantines: self.quarantines.clone(),
-            held: Arc::downgrade(&held),
-        });
-        held.held_acts().set_context(context.clone());
+            self.quarantines.clone(),
+            self.cache_parent.clone(),
+        );
         Some((held, context))
     }
+}
+
+/// **The context of project `held`'s held acts, put in place** ([`AppHeldSinks::context_of`]):
+/// made for `project` under `config_root`, with its chats' `sessions`, the app's `quarantines` and
+/// its object caches under `cache_parent`, and linked to `held` (whose window answers its asks).
+/// From now on the project's held acts read it, and read through it the second sign-in a held
+/// CI-file push waits on.
+pub(crate) fn context_in(
+    held: &Arc<Held>,
+    project: &Path,
+    config_root: PathBuf,
+    sessions: Arc<dyn SessionOfRun>,
+    quarantines: Arc<Quarantines>,
+    cache_parent: Option<PathBuf>,
+) -> Arc<ProjectContext> {
+    let context = Arc::new(ProjectContext::new(
+        project,
+        config_root,
+        sessions,
+        quarantines,
+        cache_parent,
+        Arc::downgrade(held),
+    ));
+    held.held_acts().set_context(context.clone());
+    let reads = context.clone();
+    held.held_acts()
+        .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
+    context
 }
 
 impl HeldSinks for AppHeldSinks {
@@ -860,6 +1295,19 @@ impl HeldSinks for AppHeldSinks {
 
     fn forget(&self, session: u32) {
         self.quarantines.forget(session);
+    }
+
+    fn floors(
+        &self,
+        project: &Path,
+        chat: &str,
+        chain: Option<&str>,
+    ) -> purlis_core::forge::mergestance::ChatFloors {
+        use tauri::Manager as _;
+        match self.app.state::<crate::planes::Planes>().held_at(project) {
+            Some(held) => held.chats().route_floors(chat, chain),
+            None => purlis_core::forge::mergestance::ChatFloors::fixed(chain),
+        }
     }
 
     fn push_gate(
@@ -943,3 +1391,6 @@ impl Notices for AppNotices {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod journey_j4;

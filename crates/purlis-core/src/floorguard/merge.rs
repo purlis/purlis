@@ -876,13 +876,15 @@ fn lone_api_call(call: &str, name: &str, quoted: bool) -> bool {
 fn digit_bound_name(cmd: &str) -> Option<String> {
     use std::cell::RefCell;
     thread_local! {
-        static LAST: RefCell<Option<(String, Option<String>)>> = const { RefCell::new(None) };
+        static LAST: RefCell<Option<(String, bool, Option<String>)>> = const { RefCell::new(None) };
     }
+    // Kept with the reading it was found on ([`crate::shellseg::braces_off`]).
+    let old_way = crate::shellseg::braces_off();
     if let Some(name) = LAST.with(|last| {
         last.borrow()
             .as_ref()
-            .filter(|(text, _)| text == cmd)
-            .map(|(_, name)| name.clone())
+            .filter(|(text, braces, _)| text == cmd && *braces == old_way)
+            .map(|(.., name)| name.clone())
     }) {
         return name;
     }
@@ -906,7 +908,7 @@ fn digit_bound_name(cmd: &str) -> Option<String> {
         .map(|m| m.as_str())
         .filter(|name| digit_bound(cmd, name))
         .map(str::to_owned);
-    LAST.with(|last| *last.borrow_mut() = Some((cmd.to_owned(), name.clone())));
+    LAST.with(|last| *last.borrow_mut() = Some((cmd.to_owned(), old_way, name.clone())));
     name
 }
 
@@ -1155,10 +1157,20 @@ fn filled_in(spelled: &str, bound: Option<&str>) -> bool {
                         && plain_expansions_only(body)
                         && !brace_held(&bare, lead));
                 }
-                // A span with something else beside it: any expansion in it is not alone.
+                // A span with something else beside it: an expansion in it is one word only
+                // after a plain literal start that is no `-` (`body=@"$TMPDIR"/x.md`, #8085):
+                // the start cannot be a flag, and nothing in double quotes is split or
+                // globbed. Anything else beside it is read on, and held where it expands.
                 match end {
                     Some(at) => {
-                        if chars[i + 1..at - 1].iter().any(|&q| q == '$' || q == '`') {
+                        let body = &chars[i + 1..at - 1];
+                        let after_plain_start = lead == Some(i)
+                            && !bare.is_empty()
+                            && !bare.starts_with('-')
+                            && !chars[..i].contains(&'\\');
+                        if body.iter().any(|&q| q == '$' || q == '`')
+                            && !(after_plain_start && plain_expansions_only(body))
+                        {
                             return true;
                         }
                         i = at;
@@ -1381,31 +1393,52 @@ fn shell_filled_api_reason_of(own: &[String], source: &[String], cmd: &str) -> O
     }
     // A redirection's target is no argument, and [`plain_words`] took each unquoted one out with
     // its target: the shell opens it, or refuses it as ambiguous. A quoted operator is a word.
+    // A word the line did not measure (a line the lexer rejects, or what a `find` runs) has lost
+    // its quotes: any expansion character in it is held, not skipped (#7423).
+    let held_at = |i: usize, word: &str| match source.get(at + i).filter(|s| !s.is_empty()) {
+        Some(spelled) => {
+            let bound = spelled
+                .contains('$')
+                .then(|| bound.get_or_init(|| digit_bound_name(cmd)).as_deref())
+                .flatten();
+            (filled_in(spelled, bound), unquoted_glob_char(spelled))
+        }
+        None => (
+            opaque(word),
+            word.chars().find(|c| matches!(c, '*' | '?' | '[')),
+        ),
+    };
     for (i, word) in argv.iter().enumerate().skip(j + 1) {
-        // A word the line did not measure (a line the lexer rejects, or what a `find` runs) has
-        // lost its quotes: any expansion character in it is held, not skipped (#7423).
-        let measured = source.get(at + i).filter(|s| !s.is_empty());
-        let (held, glob) = match measured {
-            Some(spelled) => {
-                let bound = spelled
-                    .contains('$')
-                    .then(|| bound.get_or_init(|| digit_bound_name(cmd)).as_deref())
-                    .flatten();
-                (filled_in(spelled, bound), unquoted_glob_char(spelled))
-            }
-            None => (
-                opaque(word),
-                word.chars().find(|c| matches!(c, '*' | '?' | '[')),
-            ),
-        };
+        let (held, glob) = held_at(i, word);
         if held {
             let cause = match glob {
                 Some(c) if !word.contains(['$', '`']) && !brace_expansion(word) => format!(
                     "The argument `{word}` has a `{c}` that the shell reads as a pattern, and the word could come out as a flag. {GLOB_WAY_OUT}"
                 ),
-                _ => format!(
-                    "The argument `{word}` is filled in by the shell, which may split it into words or begin a flag, such as the method. {FILLED_IN_WAY_OUT}"
-                ),
+                _ => {
+                    // The quoted form is named only where the whole call would then pass (#8418):
+                    // no later word is held too, and the call as written is no merge
+                    // ([`api_reason`] reads the same words, the field's quoted or not).
+                    let passes_quoted = || {
+                        argv.iter()
+                            .enumerate()
+                            .skip(i + 1)
+                            .all(|(k, w)| !held_at(k, w).0)
+                            && api_reason(&argv[j + 1..], cmd, forge_program(prog) == Some("glab"))
+                                .is_none()
+                    };
+                    let way_out = match quoted_field(argv.get(i - 1).map(String::as_str), word) {
+                        Some(quoted) if passes_quoted() => format!(
+                            "Quote the field whole, {quoted}, so it stays one argument that cannot add a flag or a method, or write the value out."
+                        ),
+                        // Quoted, the call would still be held: quoting is no way out.
+                        Some(_) => FIELD_WAY_OUT.to_owned(),
+                        None => FILLED_IN_WAY_OUT.to_owned(),
+                    };
+                    format!(
+                        "The argument `{word}` is filled in by the shell, which may split it into words or begin a flag, such as the method. {way_out}"
+                    )
+                }
             };
             return Some(format!("{UNREADABLE} {cause}"));
         }
@@ -1416,6 +1449,47 @@ fn shell_filled_api_reason_of(own: &[String], source: &[String], cmd: &str) -> O
 /// What a refusal of an argument that is only a pattern says to do (#7423).
 const GLOB_WAY_OUT: &str = "Quote the whole word, or start it with literal text that is no flag \
      (`repos/o/r/pulls?state=open`), so the shell leaves it one word that cannot begin a flag.";
+
+/// The quoted form of a field whose value the shell fills in, `` `-f "milestone=$m"` ``, for a
+/// refusal to name (#8361): `word` is the field's own word, `before` the word before it. `None`
+/// where `word` is no `-f`/`-F`/`--field`/`--raw-field` field, or its name is not written out,
+/// since quoting does not make a shell-filled name readable.
+///
+/// Unquoted, `milestone=$m` is split by the shell: `m='1 -X DELETE'` adds a method, and gh reads
+/// its last `-X`. Double-quoted after a literal `key=` start, it is one argument whatever `m`
+/// holds, which [`filled_in`] already lets through. So the unquoted form stays held, and this is
+/// only its way out.
+fn quoted_field(before: Option<&str>, word: &str) -> Option<String> {
+    const FLAGS: [&str; 4] = ["-f", "-F", "--field", "--raw-field"];
+    let (flag, field) = match before.filter(|b| FLAGS.contains(b)) {
+        Some(flag) => (flag, word),
+        None => FLAGS.iter().find_map(|flag| {
+            let rest = word.strip_prefix(flag)?;
+            // `-fkey=…`, `-f=key=…` and `--field=key=…`; a long flag only with its `=`.
+            let rest = match rest.strip_prefix('=') {
+                Some(after) => after,
+                None if !flag.starts_with("--") => rest,
+                None => return None,
+            };
+            Some((*flag, rest))
+        })?,
+    };
+    let (key, _) = field.split_once('=')?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '[' | ']' | '.');
+    let quoted = format!("\"{field}\"");
+    // Named only where the quoted form is one this reader lets through: not for a backtick,
+    // a `$@` or a `${…}` with an operator, which stay held quoted too.
+    (!key.is_empty()
+        && !key.starts_with('-')
+        && key.chars().all(plain)
+        && !field.contains(['"', '\\'])
+        && !filled_in(&quoted, None))
+    .then(|| format!("`{flag} {quoted}`"))
+}
+
+/// What a refusal of a shell-filled field says to do where quoting it would leave the call held
+/// all the same (#8418): a field of a merge, or of a call another word of which is held too.
+const FIELD_WAY_OUT: &str = "Write the value out, so purlis reads the call as it will run.";
 
 /// What a refusal of a shell-filled `gh api` argument says to do.
 const FILLED_IN_WAY_OUT: &str = "Write the endpoint out, or put the shell-filled part in one \

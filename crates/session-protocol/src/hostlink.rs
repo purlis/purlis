@@ -62,7 +62,7 @@ use crate::version::{self, Refused, Speaks, Version};
 pub use handshake::Handshake;
 pub use keep::{
     Connector, Down, FarEndGone, FarEndHostKeyChanged, FarEndRefused, KeyNoLongerHeld, Linked,
-    Links, keep_linked,
+    Links, Status, keep_linked,
 };
 /// What holds a link key's private half: wiped when dropped.
 pub use zeroize::Zeroizing;
@@ -375,7 +375,7 @@ pub(crate) async fn connect_kept<S: AsyncRead + AsyncWrite + Unpin + Send + 'sta
     answering: &Pinned,
     liveness: Liveness,
 ) -> Result<(Link, channel::Ends), LinkRefused> {
-    let step = crate::steps::begin("link_handshake");
+    let step = crate::steps::begin(crate::steps::Name::LinkHandshake);
     let (stream, ends) = within_the_handshake(async {
         let (version, offered, io) = version::offer_opening_with(io, &speaks(), MAGIC)
             .await

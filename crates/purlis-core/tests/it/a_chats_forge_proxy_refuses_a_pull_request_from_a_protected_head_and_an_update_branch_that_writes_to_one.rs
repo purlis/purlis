@@ -139,22 +139,31 @@ fn a_pull_request_from_the_default_branch_is_refused_in_every_spelling_by_graphq
 }
 
 #[test]
-fn a_pull_request_from_a_release_branch_or_another_branch_is_opened_as_any_other() {
+fn a_pull_request_from_the_chats_branch_is_opened_and_from_a_release_or_another_branch_is_not() {
     purlis_core::unsteered!();
     let s = scene();
-    // Writing to the head is where ownership is asked (update-branch), not when it is opened.
-    for head in [
-        "fix",
-        "acme:fix",
-        "refs/heads/fix",
-        "release/1.2",
-        "develop",
-    ] {
+    // Ownership is asked when a pull request is opened too (#7848), not only where it is written
+    // to (update-branch): a merge that deleted the head would end its owner's record.
+    for head in ["fix", "acme:fix", "refs/heads/fix"] {
         for base in ["main", "fix"] {
             let out = create(&s, head, base);
             assert!(forwarded(&out), "graphql {head}->{base}: {out:?}");
             let out = rest_create(&s, head, base);
             assert!(forwarded(&out), "rest {head}->{base}: {out:?}");
+        }
+    }
+    for head in ["release/1.2", "develop"] {
+        for base in ["main", "fix"] {
+            let out = create(&s, head, base);
+            assert!(
+                is_refused(&out, Refusal::UnownedPullHead),
+                "graphql {head}->{base}: {out:?}"
+            );
+            let out = rest_create(&s, head, base);
+            assert!(
+                is_refused(&out, Refusal::UnownedPullHead),
+                "rest {head}->{base}: {out:?}"
+            );
         }
     }
 }
@@ -206,7 +215,10 @@ fn a_pull_request_from_a_non_main_default_branch_is_refused_and_one_from_main_is
             "{head}: {out:?}"
         );
     }
-    assert!(forwarded(&on_ghes("feature")));
+    // Any other head is not the default: it is refused only as a branch the chat does not own
+    // (#7848).
+    let out = on_ghes("feature");
+    assert!(is_refused(&out, Refusal::UnownedPullHead), "{out:?}");
 }
 
 #[test]
@@ -354,6 +366,33 @@ fn a_gitlab_rebase_is_forwarded_only_for_a_source_branch_the_chat_made() {
 }
 
 #[test]
+fn a_gitlab_rebase_of_a_source_branch_the_chat_holds_by_the_persons_allow_is_refused() {
+    purlis_core::unsteered!();
+    // The forge's rebase replaces the branch's history, and the route never reads the commits it
+    // would write: a branch the chat holds by the person's Allow moves only by the chat's own
+    // fast-forward push (#7841). The same rebase is forwarded on a branch the chat made.
+    let held = |fast_forward_only: bool| {
+        let tips: purlis_core::forge::proxy::TipSource =
+            std::sync::Arc::new(move |host: &str, repo_id: u64, branch: &str| {
+                (host == "gitlab.com" && repo_id == 42 && branch == "work").then(|| {
+                    purlis_core::forge::createdbranches::OwnedTip {
+                        tip: "1".repeat(40),
+                        fast_forward_only,
+                    }
+                })
+            });
+        let objects =
+            ObjectsWithHeads::default().pull("group/proj", "MR_own", 5, "group/proj", "work");
+        Scene::tuned(objects, move |proxy| proxy.with_tips(tips))
+    };
+
+    let out = rebase(&held(true), 5);
+    assert!(is_refused(&out, Refusal::ProtectedPullHead), "{out:?}");
+    let out = rebase(&held(false), 5);
+    assert!(forwarded(&out), "{out:?}");
+}
+
+#[test]
 fn a_gitlab_merge_request_from_the_default_branch_is_refused_when_opened() {
     purlis_core::unsteered!();
     let s = scene();
@@ -375,7 +414,9 @@ fn a_gitlab_merge_request_from_the_default_branch_is_refused_when_opened() {
         );
     }
     assert!(forwarded(&open("work")));
-    assert!(forwarded(&open("release/1.2")));
+    // A release branch is protected, so never the chat's own (#7848).
+    let out = open("release/1.2");
+    assert!(is_refused(&out, Refusal::UnownedPullHead), "{out:?}");
 }
 
 #[test]
@@ -431,8 +472,109 @@ fn a_gitlab_graphql_merge_request_from_the_default_branch_is_refused_inline_and_
             );
         }
     }
-    for source in ["work", "release/1.2"] {
-        assert!(forwarded(&inline(source)), "inline {source}");
-        assert!(forwarded(&by_variable(source)), "variable {source}");
+    assert!(forwarded(&inline("work")), "inline work");
+    assert!(forwarded(&by_variable("work")), "variable work");
+    // A release branch is protected, so never the chat's own (#7848).
+    for (how, out) in [
+        ("inline", inline("release/1.2")),
+        ("variable", by_variable("release/1.2")),
+    ] {
+        assert!(is_refused(&out, Refusal::UnownedPullHead), "{how}: {out:?}");
     }
+}
+
+/// **What `glab mr create` and `glab mr update` send, on the chat's own project** (#8450): the
+/// project read with `license` and `with_custom_attributes`, the open-request check, the create
+/// with glab's JSON body (its `target_project_id` a number), and the edit of the title and
+/// description, each forwarded by path or by numeric id. The same create naming another project,
+/// by its path or as its target, is refused, and so is a source on the default branch.
+#[test]
+fn a_gitlab_merge_request_is_opened_and_edited_on_the_chats_own_project_as_glab_sends_it() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let send = |method: &str, path: &str, body: &serde_json::Value| {
+        let bytes = if body.is_null() {
+            Vec::new()
+        } else {
+            body.to_string().into_bytes()
+        };
+        s.send(method, "gitlab.com", path, &bytes)
+    };
+    let create = |source: &str, target_project: serde_json::Value| {
+        serde_json::json!({
+            "title": "Fix it", "description": "Why it is fixed",
+            "source_branch": source, "target_branch": "main",
+            "target_project_id": target_project})
+    };
+    let none = serde_json::Value::Null;
+
+    for project in ["group%2Fproj", "42"] {
+        let at = |rest: &str| format!("/api/v4/projects/{project}{rest}");
+        for (method, path, body) in [
+            (
+                "GET",
+                at("?license=true&with_custom_attributes=true"),
+                none.clone(),
+            ),
+            (
+                "GET",
+                at("/merge_requests?source_branch=work&state=opened&target_branch=main"),
+                none.clone(),
+            ),
+            (
+                "POST",
+                at("/merge_requests"),
+                create("work", serde_json::json!(42)),
+            ),
+            ("GET", at("/merge_requests/5"), none.clone()),
+            (
+                "PUT",
+                at("/merge_requests/5"),
+                serde_json::json!({"title": "Fix it well", "description": "Why, at length"}),
+            ),
+        ] {
+            let out = send(method, &path, &body);
+            assert!(forwarded(&out), "{method} {path}: {out:?}");
+        }
+    }
+
+    for (path, body, refusal) in [
+        (
+            "/api/v4/projects/other%2Fproj/merge_requests",
+            create("work", serde_json::json!(42)),
+            Refusal::OtherRepo,
+        ),
+        (
+            "/api/v4/projects/43/merge_requests",
+            create("work", serde_json::json!(43)),
+            Refusal::OtherRepo,
+        ),
+        (
+            "/api/v4/projects/42/merge_requests",
+            create("work", serde_json::json!(43)),
+            Refusal::OtherRepo,
+        ),
+        (
+            "/api/v4/projects/42/merge_requests",
+            create("work", serde_json::json!("43")),
+            Refusal::OtherRepo,
+        ),
+        (
+            "/api/v4/projects/group%2Fproj/merge_requests",
+            create("main", serde_json::json!(42)),
+            Refusal::ProtectedPullHead,
+        ),
+    ] {
+        let out = send("POST", path, &body);
+        assert!(is_refused(&out, refusal), "{path} {body}: {out:?}");
+    }
+    let edit_another = send(
+        "PUT",
+        "/api/v4/projects/43/merge_requests/5",
+        &serde_json::json!({"title": "Theirs"}),
+    );
+    assert!(
+        is_refused(&edit_another, Refusal::OtherRepo),
+        "{edit_another:?}"
+    );
 }

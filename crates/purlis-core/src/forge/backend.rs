@@ -31,8 +31,8 @@ use serde_json::Value;
 use super::checks::{Annotation, Checks, FailedCheck};
 use super::cli::Cli;
 use super::pr::{
-    AutoMerge, Changes, Gate, HeadAt, Image, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request,
-    Review, State,
+    Asking, AutoMerge, Changes, Closed, Gate, HeadAt, Image, Landing, MergeAs, MergedAt, Opened,
+    Pinned, Polled, Pr, Ready, Request, Review, State,
 };
 use super::transport::{Call, NoAnswer, Reply, Transport};
 use super::{Forge, ForgeError, Kind, Raised};
@@ -674,6 +674,16 @@ pub struct NewWorkItem {
     pub workspace_label: Option<String>,
 }
 
+/// **A branch's last CI word and the commit it is about** ([`Requests::ci_at`], #8855).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CiAt {
+    /// One of `cistate::CI_STATES`, or `None` where the forge said none.
+    pub word: Option<String>,
+    /// The commit the word is about, a whole commit id, lowercase; `None` where the forge
+    /// named none, or named something that is not one.
+    pub at: Option<String>,
+}
+
 /// Pull requests, merge requests on GitLab: opening, reading, merging and their checks.
 pub trait Requests {
     /// Open a request from `head` into `base` in the repo at `path`, or update charter's own
@@ -734,6 +744,27 @@ pub trait Requests {
     /// keyed on ([`crate::mergehold::MergeKey`]). Strict.
     fn head(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<HeadAt, ForgeError>;
 
+    /// **Whether `pr` of the repo at `path` landed, or waits in its queue to, at exactly
+    /// `head_sha` and into `base`** (#9038): the merge-hold watch's read of a request queued or
+    /// merged another way. A request at another head, or into another base, is
+    /// [`Landing::Open`] (#9056): the ask was for that head into that base, as a press merges
+    /// only while the request still merges into it (Q239). One closed without merging is
+    /// [`Landing::Closed`] at any head and into any base (#8659). It only reads: it never merges or
+    /// queues anything. A forge purlis does not read it on says so. Strict.
+    fn landing_at(
+        &self,
+        _caller: &Caller,
+        path: &str,
+        pr: &Pr,
+        _head_sha: &str,
+        _base: &str,
+    ) -> Result<Landing, ForgeError> {
+        Err(ForgeError::new(format!(
+            "purlis does not read whether request {} of {path} landed on this forge",
+            pr.number
+        )))
+    }
+
     /// **The reviews of `pr`** of the repo at `path`, oldest first (T1-41, R-122): what a merge
     /// ask's look is judged from ([`crate::mergehold::approves`]). A forge purlis does not read
     /// them on says so, and nothing reads as approved. Strict.
@@ -792,6 +823,37 @@ pub trait Requests {
     /// Replace `pr`'s description with `body`, and nothing else about it: not its title, its
     /// base or its state (ADR 0060).
     fn set_body(&self, caller: &Caller, path: &str, pr: &Pr, body: &str) -> Result<(), ForgeError>;
+
+    /// **The requests into the repo at `path` that closed lately**, newest update first: one
+    /// page of the forge's closed list, which tells purlis of a merge without asking per branch
+    /// (R-211, R-212; design §4.1). A `304` is [`Polled::Unchanged`]. A read that fails, or an
+    /// answer that cannot be read, is an error and never an empty list. It has no default: a
+    /// forge with no closed list answers `Ok(Polled::Unchanged)`, and its folders rely on the
+    /// startup resolution and the person's acts (ledger C-17).
+    ///
+    /// `asking` says whether the read is conditional: `Whole` sends no `If-None-Match`, so the
+    /// answer is the page itself even where an ETag is kept: a merge watch's first read in its
+    /// life, which must see the list whatever an earlier run stored (C2).
+    fn recently_closed(
+        &self,
+        caller: &Caller,
+        path: &str,
+        asking: Asking,
+    ) -> Result<Polled<Vec<Closed>>, ForgeError>;
+
+    /// **How each open request into the repo at `path` merges as it stands**, in one read
+    /// (#8855, R-287): each one's number and [`Mergeable`](super::pr::Mergeable), for the
+    /// merge watch to keep with the open answers `by_head` gave, and the commit each one's head
+    /// is at. At most [`OPEN_MERGEABILITY_LISTED`](super::pr::OPEN_MERGEABILITY_LISTED), the
+    /// ones updated most lately. A request the forge has not worked out is `Unknown`, and one
+    /// the answer does not list is not in it. A read that fails,
+    /// or an answer that cannot be read, is an error. Only a forge whose request list does not
+    /// already say it is asked (D28.32): GitLab's does, so it answers an error.
+    fn open_mergeability(
+        &self,
+        caller: &Caller,
+        path: &str,
+    ) -> Result<Vec<super::pr::Merging>, ForgeError>;
 
     /// The newest request whose head is `branch`, in any state (ADR 0060).
     fn by_head(
@@ -887,7 +949,16 @@ pub trait Requests {
     ) -> Result<Option<Value>, Raised>;
 
     /// The branch's last CI result as one of `cistate::CI_STATES`. Permissive, as above.
-    fn ci_word(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised>;
+    fn ci_word(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised> {
+        self.ci_at(caller, path, branch).map(|ci| ci.word)
+    }
+
+    /// **The branch's last CI result and the commit it is about** (#8855): the word as
+    /// [`Self::ci_word`] has it, from the same one read, and the commit the forge said it is
+    /// about, a whole commit id or `None`. What `gl-refresh` records, so a reader can tell the
+    /// word is about the commit it has, and not one a push has since moved the branch from.
+    /// Permissive, as above.
+    fn ci_at(&self, caller: &Caller, path: &str, branch: &str) -> Result<CiAt, Raised>;
 
     /// Keep `images` where `pr`'s page can show them, and answer the address of each, in
     /// order (browser proof, #2026). GitHub has no API for a comment's attachments, so a
@@ -1418,6 +1489,27 @@ fn first_line(out: &str) -> String {
     format!("\"{line}\"")
 }
 
+/// The error for `answer`, which `kind`'s transport handed back as malformed JSON: which CLI said
+/// it, with its version, since a CLI's answer has no HTTP status (#6960), and its first line.
+pub(super) fn malformed(
+    kind: Kind,
+    answer: &Reply,
+    doing: &str,
+    e: &serde_json::Error,
+) -> ForgeError {
+    let version = match answer.status {
+        None => super::cli::version(kind)
+            .map(|version| format!(" ({version})"))
+            .unwrap_or_default(),
+        Some(_) => String::new(),
+    };
+    ForgeError::new(format!(
+        "{doing}: {}{version} answered malformed JSON: {e}; its first line: {}",
+        kind.cli(),
+        first_line(&answer.out)
+    ))
+}
+
 /// A forge and the transports its requests take: what both backends are built on.
 pub(super) struct Asker {
     pub(super) forge: Forge,
@@ -1439,6 +1531,23 @@ impl Asker {
         transport.send(&self.forge, call)
     }
 
+    /// Send `call` and hand back the forge's reply as it came, its status and headers with it,
+    /// for a caller that reads more than the JSON: a transport that could not answer is an error.
+    pub(super) fn sent(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        doing: &str,
+    ) -> Result<Reply, ForgeError> {
+        match self.send(caller, call) {
+            Ok(answer) => Ok(answer),
+            Err(NoAnswer::Timeout(why)) => Err(ForgeError::transport(format!("{doing}: {why}"))),
+            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
+                Err(no.error(no.said().to_string()))
+            }
+        }
+    }
+
     /// Send `call` and read its answer as JSON. Any failure is an error in the forge's own
     /// words; nothing here reads a failure as "none".
     pub(super) fn ask(
@@ -1448,35 +1557,14 @@ impl Asker {
         doing: &str,
     ) -> Result<Value, ForgeError> {
         let kind = self.kind();
-        let answer = match self.send(caller, call) {
-            Ok(answer) => answer,
-            Err(NoAnswer::Timeout(why)) => {
-                return Err(ForgeError::transport(format!("{doing}: {why}")));
-            }
-            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
-                return Err(no.error(no.said().to_string()));
-            }
-        };
+        let answer = self.sent(caller, call, doing)?;
         if !answer.ok() {
             return Err(ForgeError::of(
                 answer.failure(),
                 format!("{doing} failed: {}", answer.said(kind)),
             ));
         }
-        read_json(&answer.out, answer.status).map_err(|e| {
-            // A CLI's answer has no HTTP status: say which CLI it was (#6960).
-            let version = match answer.status {
-                None => super::cli::version(kind)
-                    .map(|version| format!(" ({version})"))
-                    .unwrap_or_default(),
-                Some(_) => String::new(),
-            };
-            ForgeError::new(format!(
-                "{doing}: {}{version} answered malformed JSON: {e}; its first line: {}",
-                kind.cli(),
-                first_line(&answer.out)
-            ))
-        })
+        read_json(&answer.out, answer.status).map_err(|e| malformed(kind, &answer, doing, &e))
     }
 
     /// Send a write and keep the forge's refusal apart from a transport that could not answer:

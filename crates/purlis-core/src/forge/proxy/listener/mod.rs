@@ -172,6 +172,12 @@ pub struct PushUpdate {
     pub old: String,
     pub new: String,
     pub name: String,
+    /// **The update must be a fast-forward of the forge's tip**: the chat holds the branch by the
+    /// person's Allow, so it was someone else's, and floor item 6 of ADR 0125's 2026-11-27
+    /// amendment allows no force push onto it (#7841). The core sees old and new ids, never
+    /// history; the gate reads the push's objects, and sends nothing whose new tip does not
+    /// descend from the branch's tip on the forge.
+    pub fast_forward_only: bool,
 }
 
 /// A push as the listener read it, before any of it goes to the forge: the repo, the refs it moves
@@ -547,7 +553,7 @@ fn serve_connect(wiring: &Wiring, ca: &ChatCa, stream: TcpStream, slot: Slot) {
             let _ = write_answer(
                 &mut framed.stream,
                 400,
-                &message("not a request purlis reads"),
+                &message(crate::sandbox::egress::NOT_A_REQUEST),
             );
             return;
         }
@@ -556,14 +562,14 @@ fn serve_connect(wiring: &Wiring, ca: &ChatCa, stream: TcpStream, slot: Slot) {
         let _ = write_answer(
             &mut framed.stream,
             405,
-            &message("this port carries CONNECT to a forge and nothing else"),
+            &message(crate::sandbox::egress::ONLY_CONNECT),
         );
         return;
     }
     // **Only the chat's own egress proxy comes in by this door** ([`handoff`]): a connection that
     // does not prove the run's secret is answered with nothing that proves the door, and carried
     // nowhere.
-    let target = authority(&head.target);
+    let target = crate::sandbox::egress::connect_authority(&head.target);
     let proven = target.as_ref().and_then(|(host, port)| {
         head.headers
             .iter()
@@ -574,16 +580,16 @@ fn serve_connect(wiring: &Wiring, ca: &ChatCa, stream: TcpStream, slot: Slot) {
         let _ = write_answer(
             &mut framed.stream,
             407,
-            &message("this port takes the chat's own egress proxy and nothing else"),
+            &message(crate::sandbox::egress::NOT_ITS_PROXY),
         );
         return;
     };
     let proof = wiring.handoff.reply(&nonce);
-    let Some((host, port)) = authority(&head.target) else {
+    let Some((host, port)) = crate::sandbox::egress::connect_authority(&head.target) else {
         let _ = answer_proving(
             &mut framed.stream,
             400,
-            &message("not a host and port"),
+            &message(crate::sandbox::egress::NOT_A_HOST_AND_PORT),
             &proof,
         );
         return;
@@ -670,18 +676,6 @@ pub fn serve_terminated<S: Read + Write>(
         }
     }
     true
-}
-
-/// `host:port`, the way a `CONNECT` names it: no scheme, no path, no userinfo, no bracketed
-/// address, and a port.
-fn authority(target: &str) -> Option<(String, u16)> {
-    let (host, port) = target.rsplit_once(':')?;
-    let port: u16 = port.parse().ok().filter(|p| *p != 0)?;
-    (!host.is_empty()
-        && host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
-    .then(|| (host.to_string(), port))
 }
 
 /// Carry bytes both ways, untouched, until either side ends or goes quiet.

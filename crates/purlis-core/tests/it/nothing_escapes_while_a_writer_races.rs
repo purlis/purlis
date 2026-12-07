@@ -83,6 +83,7 @@ fn one_chat() -> Record {
         clone_seat: None,
         layout: None,
         focus: None,
+        focuses: Default::default(),
         chats: vec![Chat {
             program: "claude".to_owned(),
             args: vec!["--resume".to_owned(), "abc".to_owned()],

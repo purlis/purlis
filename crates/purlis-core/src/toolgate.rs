@@ -64,8 +64,8 @@ use crate::handoffguard::{self, Caller};
 use crate::harness::Harness;
 use crate::{
     branchgit, cloneupdate, commitguard, consentspelling, credguard, floorguard, guardcaps,
-    leakguard, planeroot, projectgit, proseguard, pyjson, rootupdate, rulespelling, shellseg,
-    shellwrap,
+    leakguard, planeroot, projectgit, proseguard, pyjson, refguard, rootupdate, rulespelling,
+    shellseg,
 };
 
 /// What to do when a guard is WRONG about your case (charter#370, reversed by Q308) —
@@ -279,6 +279,8 @@ arms! {
     ProjectGit => "A9",
     /// A9b: `git add` or `git commit` in a branch folder.
     BranchGit => "A9b",
+    /// A9c: a chat's git that writes or deletes under `refs/purlis/` ([`refguard`]).
+    HiddenRefs => "A9c",
     /// A10: a dispatch, handoff or commit with a rider.
     Rider => "A10",
 }
@@ -306,6 +308,8 @@ impl Arm {
             Arm::RootUpdate | Arm::CloneUpdate | Arm::ProjectGit | Arm::BranchGit => {
                 Family::Sandbox
             }
+            // The refs purlis keeps in a clone's git, which only purlis writes (R-165).
+            Arm::HiddenRefs => Family::GuardsGit,
             // What a forge publishes, and the prose it publishes.
             Arm::ReleaseFloor | Arm::ForgeSubstitution => Family::GuardsRelease,
             // A commit that skips the scan, and the text purlis's own commands write into the
@@ -340,6 +344,32 @@ pub struct Verdict {
     pub shape: Option<String>,
     /// The arm's sentence, **without** [`OVERRIDE_NOTE`] — [`said`] adds that.
     pub denial: String,
+    /// **Why it was refused, where an unaccepted policy is the cause** (ADR 0130 §7): the
+    /// family that refused runs enforced only because this machine's acceptance of the
+    /// project's policy is Broken or Waiting, and this is
+    /// [`crate::enforcement::unaccepted_said`]'s clause. Said in place of [`OVERRIDE_NOTE`],
+    /// whose way out (set the family to `log`) changes nothing until the policy is accepted.
+    /// `None` for a refusal on the family's own merits.
+    pub unaccepted: Option<String>,
+}
+
+/// What a refusal an unaccepted policy causes says after the arm's sentence, in place of
+/// [`OVERRIDE_NOTE`] (ADR 0130 §7): `cause` is [`crate::enforcement::unaccepted_said`]'s clause.
+pub fn unaccepted_note(cause: &str) -> String {
+    format!("{UNACCEPTED_NOTE_LEAD}{cause}")
+}
+
+/// How [`unaccepted_note`] begins.
+const UNACCEPTED_NOTE_LEAD: &str = " — Refused because ";
+
+/// **A refusal's own words** (`said`), without what every refusal ends with: [`OVERRIDE_NOTE`],
+/// or the cause an unaccepted policy gives it ([`unaccepted_note`]).
+pub fn own_words(said: &str) -> &str {
+    [OVERRIDE_NOTE, UNACCEPTED_NOTE_LEAD]
+        .into_iter()
+        .filter_map(|note| said.find(note))
+        .min()
+        .map_or(said, |at| &said[..at])
 }
 
 impl Verdict {
@@ -354,16 +384,39 @@ impl Verdict {
             reason: reason.into(),
             shape,
             denial: denial.into(),
+            unaccepted: None,
         }
+    }
+
+    /// **This refusal, by `family` under `policy`, with the cause an unaccepted policy gives it**
+    /// (ADR 0130 §7), where `policy` enforces `family` only because this machine's acceptance is
+    /// Broken or Waiting; as it is otherwise. `on` is where that acceptance lives. For a refusal
+    /// made outside the gate (the merge hold, the branch-folder claim, the vault-file guard).
+    #[must_use]
+    pub fn caused_by(
+        mut self,
+        policy: &crate::enforcement::Resolved,
+        family: Family,
+        on: crate::enforcement::AcceptedOn<'_>,
+    ) -> Self {
+        if policy.mode(family) == Mode::Enforce && policy.unaccepted(family) {
+            self.unaccepted = Some(crate::enforcement::unaccepted_said(on));
+        }
+        self
     }
 
     /// What the harness shows the chat — `_deny`'s `f"charter guard: {reason}{_OVERRIDE_NOTE}"`,
     /// and without the note where the arm names the shape to retry ([`RETRY_SHAPED`], #3830).
+    ///
+    /// **Where an unaccepted policy is the cause** ([`Self::unaccepted`], ADR 0130 §7), it says
+    /// so in the note's place, after a shape to retry as after any other sentence.
     pub fn said(&self) -> String {
-        if RETRY_SHAPED.contains(&self.reason.as_str()) {
-            format!("purlis guard: {}", self.denial)
-        } else {
-            said(&self.denial)
+        match &self.unaccepted {
+            Some(cause) => format!("purlis guard: {}{}", self.denial, unaccepted_note(cause)),
+            None if RETRY_SHAPED.contains(&self.reason.as_str()) => {
+                format!("purlis guard: {}", self.denial)
+            }
+            None => said(&self.denial),
         }
     }
 
@@ -471,18 +524,60 @@ pub fn judged(
     modes: &dyn Fn(Family) -> Mode,
 ) -> Judged {
     // A relative path in the line is read against the payload's directory (#7195).
-    floorguard::in_directory(call.cwd, || judged_in_its_directory(call, plane, modes))
+    floorguard::in_directory(call.cwd, || {
+        judged_in_its_directory(call, plane, modes, None)
+    })
+}
+
+/// **[`judged`] under `policy`, each refusal naming its cause** (ADR 0130 §7): where the arm
+/// that refused runs enforced only because this machine's acceptance of the project's policy is
+/// Broken or Waiting ([`crate::enforcement::Resolved::unaccepted`]), its refusal says so, with
+/// `on` where that acceptance lives, and not [`OVERRIDE_NOTE`]. An arm enforced on its own
+/// merits (the committed file, its template, a lock) refuses as [`judged`] has it.
+pub fn judged_under(
+    call: &Call<'_>,
+    plane: Option<&Plane<'_>>,
+    policy: &crate::enforcement::Resolved,
+    on: crate::enforcement::AcceptedOn<'_>,
+) -> Judged {
+    let modes = |family| policy.mode(family);
+    // On its merits, a family the unaccepted policy alone holds is not enforced.
+    let merits = |family| {
+        if policy.unaccepted(family) {
+            Mode::Log
+        } else {
+            policy.mode(family)
+        }
+    };
+    let cause = Cause {
+        merits: &merits,
+        said: crate::enforcement::unaccepted_said(on),
+    };
+    floorguard::in_directory(call.cwd, || {
+        judged_in_its_directory(call, plane, &modes, Some(&cause))
+    })
+}
+
+/// What [`judged_under`] tells an unaccepted policy's refusals by (ADR 0130 §7).
+struct Cause<'a> {
+    /// How each family runs on its own merits: as in force, but below enforced where only the
+    /// unaccepted policy holds it.
+    merits: &'a dyn Fn(Family) -> Mode,
+    /// [`crate::enforcement::unaccepted_said`]'s clause.
+    said: String,
 }
 
 fn judged_in_its_directory(
     call: &Call<'_>,
     plane: Option<&Plane<'_>>,
     modes: &dyn Fn(Family) -> Mode,
+    cause: Option<&Cause<'_>>,
 ) -> Judged {
     let gate = Gate {
         modes,
         logged: std::cell::RefCell::new(Vec::new()),
         sandboxed: plane.is_some_and(|plane| plane.launched.sandboxed),
+        cause,
     };
     // **A7c holds in every mode** (Q308b keeps the person's own denies): where the person's
     // ask and deny rules name a program, a command too big or too deep to read whole cannot be
@@ -498,7 +593,7 @@ fn judged_in_its_directory(
         })
     };
     let caps_refuse = |verdict: Verdict| match gate.mode(Arm::Caps) {
-        Mode::Enforce => Some(verdict),
+        Mode::Enforce => Some(gate.caused(verdict)),
         _ if persons_rules_bind() => Some(verdict),
         _ => gate.refuses(verdict),
     };
@@ -515,14 +610,40 @@ fn judged_in_its_directory(
     // an arm that met one nested too deep to read whole decided nothing, so the call is refused
     // as too big to check, whatever the arms said (#1355). Where the caps let it through, an arm
     // that refused on what it did read still refuses.
-    let refused = match shellseg::too_deep_within(|| arms(call, plane, &gate)) {
-        (verdict, true) => caps_refuse(too_deep()).or(verdict),
-        (verdict, false) => verdict,
+    // Every arm reads the line twice where a `${…}` held a blank
+    // ([`shellseg::on_either_reading`], #7709, round 4); an arm that only logs may log the same
+    // refusal on both readings, and it is logged once.
+    // And once more on each line with the `${…}` words taken, every variable unset and every
+    // one set ([`crate::paramword::with_defaults_taken`], #7752, #8657 round 3): a program, a
+    // verb or a flag a `${…}` writes is one bash may run (`${x:-git} commit --no-verify`), and
+    // no arm reads a word's default for itself. A line it cannot read to its end is refused as
+    // unreadable: what follows the part it could not read may be such a command.
+    let refused = match shellseg::unread_within(|| {
+        shellseg::on_either_reading(|| arms(call, plane, &gate)).or_else(|| {
+            let Ok(lines) = crate::paramword::with_defaults_taken(call.command) else {
+                shellseg::met_an_unreadable_line();
+                return None;
+            };
+            lines.iter().find_map(|taken| {
+                let call = Call {
+                    command: taken,
+                    ..*call
+                };
+                shellseg::on_either_reading(|| arms(&call, plane, &gate))
+            })
+        })
+    }) {
+        (verdict, Some(shellseg::Unread::NoEnd)) => caps_refuse(unreadable()).or(verdict),
+        (verdict, Some(shellseg::Unread::TooDeep)) => caps_refuse(too_deep()).or(verdict),
+        (verdict, None) => verdict,
     };
-    Judged {
-        refused,
-        logged: gate.logged.into_inner(),
+    let mut logged: Vec<Verdict> = Vec::new();
+    for verdict in gate.logged.into_inner() {
+        if !logged.contains(&verdict) {
+            logged.push(verdict);
+        }
     }
+    Judged { refused, logged }
 }
 
 /// How the arms of one call are run (Q308): each by its family's mode.
@@ -532,6 +653,8 @@ struct Gate<'a> {
     /// Whether the chat runs in a wrap: only then are the arms that exist because of it
     /// (A3c, A3d, A9, A9b) asked at all.
     sandboxed: bool,
+    /// How an unaccepted policy's refusals are told ([`judged_under`]); none for [`judged`].
+    cause: Option<&'a Cause<'a>>,
 }
 
 impl Gate<'_> {
@@ -541,17 +664,20 @@ impl Gate<'_> {
     /// re-review of #6992): `--no-verify` and `send-pack` skip the token scan, which Q308a keeps
     /// at enforce wherever `guards.credential` is.
     fn mode(&self, arm: Arm) -> Mode {
+        self.mode_under(arm, self.modes)
+    }
+
+    /// [`Self::mode`], each family run as `modes` says.
+    fn mode_under(&self, arm: Arm, modes: &dyn Fn(Family) -> Mode) -> Mode {
         // The wrap's own arms are enforced whatever the project's level (the review of #7105): a
         // chat may run wrapped at its person's own level where the project's is no sandbox, and
         // git its wrap stops partway is refused whenever a wrap is applied.
         if arm.family() == Some(Family::Sandbox) {
             return Mode::Enforce;
         }
-        let mode = arm
-            .family()
-            .map_or(Mode::Enforce, |family| (self.modes)(family));
+        let mode = arm.family().map_or(Mode::Enforce, modes);
         if arm == Arm::HookSkip {
-            return mode.max((self.modes)(Family::GuardsCredential));
+            return mode.max(modes(Family::GuardsCredential));
         }
         // **The caps run at the strictest family the gate asks** (Q308b): a command too big or
         // too deep to read is one no arm read whole, so it cannot be shown clear of an
@@ -565,14 +691,22 @@ impl Gate<'_> {
                 .iter()
                 .filter(|other| **other != Arm::Caps)
                 .filter(|other| self.sandboxed || other.family() != Some(Family::Sandbox))
-                .filter_map(|other| other.family().map(|_| self.mode(*other)))
-                .chain([
-                    (self.modes)(Family::GuardsMerge),
-                    (self.modes)(Family::GuardsGit),
-                ])
+                .filter_map(|other| other.family().map(|_| self.mode_under(*other, modes)))
+                .chain([modes(Family::GuardsMerge), modes(Family::GuardsGit)])
                 .fold(mode, Mode::max);
         }
         mode
+    }
+
+    /// `verdict`, an enforced refusal, with the cause an unaccepted policy gives it where its arm
+    /// is enforced only because of it (ADR 0130 §7): below enforced on its own merits.
+    fn caused(&self, mut verdict: Verdict) -> Verdict {
+        if let (Some(cause), Some(arm)) = (self.cause, verdict.arm)
+            && self.mode_under(arm, cause.merits) < Mode::Enforce
+        {
+            verdict.unaccepted = Some(cause.said.clone());
+        }
+        verdict
     }
 
     /// Whether `arm` is asked at all.
@@ -584,7 +718,7 @@ impl Gate<'_> {
     fn refuses(&self, verdict: Verdict) -> Option<Verdict> {
         let mode = verdict.arm.map_or(Mode::Enforce, |arm| self.mode(arm));
         match mode {
-            Mode::Enforce => Some(verdict),
+            Mode::Enforce => Some(self.caused(verdict)),
             Mode::Log => {
                 self.logged.borrow_mut().push(verdict);
                 None
@@ -603,6 +737,17 @@ pub fn too_deep() -> Verdict {
         guardcaps::REASON,
         None,
         guardcaps::too_deep_refusal(),
+    )
+}
+
+/// The refusal of a call a part of which has no end any guard can find for certain, so what
+/// follows it cannot be read (#8657 round 3).
+fn unreadable() -> Verdict {
+    Verdict::new(
+        Arm::Caps,
+        guardcaps::REASON,
+        None,
+        guardcaps::unreadable_refusal(),
     )
 }
 
@@ -682,7 +827,7 @@ fn arms(call: &Call<'_>, plane: Option<&Plane<'_>>, gate: &Gate<'_>) -> Option<V
         //
         // The two are asked of one reading of the line: the walk is the costly part of each,
         // and the same walk answers both.
-        if plane.launched.sandboxed && shellwrap::may_name(cmd, "git") {
+        if plane.launched.sandboxed && crate::heredoc::may_run_git(cmd) {
             let chat_dir = plane.chat_dir();
             let root = planeroot::plane_root(plane.root);
             let line = planeroot::line_git(cmd, call.cwd, &root);
@@ -892,6 +1037,20 @@ fn arms(call: &Call<'_>, plane: Option<&Plane<'_>>, gate: &Gate<'_>) -> Option<V
         && let Some(refused) = gate.refuses(Verdict::new(
             Arm::BranchGit,
             branchgit::REASON,
+            Some(sub),
+            why,
+        ))
+    {
+        return Some(refused);
+    }
+    // A9c: a chat's git that writes or deletes under `refs/purlis/`, where purlis keeps a
+    // removed branch's commits for Restore (R-165). UNGATED: a chat's git reaches a clone
+    // outside any plane's guard as well. purlis's own, so no recorded answer moves.
+    if gate.runs(Arm::HiddenRefs)
+        && let Some((sub, why)) = refguard::refusal(cmd)
+        && let Some(refused) = gate.refuses(Verdict::new(
+            Arm::HiddenRefs,
+            refguard::REASON,
             Some(sub),
             why,
         ))
@@ -1946,5 +2105,19 @@ mod tests {
             out.contains("under [policy]"),
             "the override note rides along"
         );
+    }
+
+    #[test]
+    fn a_chat_s_write_under_refs_purlis_is_refused_in_a_plane_and_out_of_one() {
+        // R-165: the Bash guard is where a chat's own git is read before it runs; the broker
+        // takes no ask that names a ref.
+        let fix = Fixture::new();
+        for in_a_plane in [true, false] {
+            let refused = verdict_of("git update-ref -d refs/purlis/removed/x", &fix, in_a_plane)
+                .expect("refused");
+            assert_eq!(refused.reason, crate::refguard::REASON);
+            assert_eq!(refused.arm, Some(Arm::HiddenRefs));
+        }
+        assert!(verdict_of("git for-each-ref refs/purlis/removed/", &fix, true).is_none());
     }
 }

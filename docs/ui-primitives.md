@@ -665,6 +665,15 @@ spec #2897, ADR 0104), each one wrapper under `app/src/ui/` and its own lint rul
   did; Purlis floats its panels 8 apart with 12px corners and no hairline, one step lighter than
   the frame (its theme's `panel.root.fill: surface.raised`). The regions draw the
   gutter (`App.css`, `.regions`), the panel family the corners and the ground.
+- **Each panel is its own stacking context** (#8117, R-392, R-452, bug 2): `panel.css` gives
+  every panel's root `isolation: isolate`, and no `z-index`. A layer a panel's parts set (a
+  sticky group line, a view's top, a selection bar) counts only inside its panel, whatever
+  number it sets, so no pinned part of a list draws over another panel or over a dialog. The rule
+  lives here and in the dialog family, never in a view, so every list has it. It cuts off none
+  of a panel's own layers: its menus and tooltips are portaled to the body, outside the panel,
+  and are drawn whole over and beyond its box as before (`expectDrawnWhole` in
+  `stories.testkit.ts`, over the menus and tooltips of `ViewFrame`, `CardRow`, `PaneBand` and
+  `ChatsSection`'s stories).
 - **A section's title** is the label's capitals in the secondary tier, its mark in the title's
   colour. Where it sits (its margin) is its view's; the line between two sections is a separator.
 - **A resize handle is a panel separator** (#3143): the room it takes and its line at rest are
@@ -926,6 +935,26 @@ Only the wrapper writes `data-scope="pane-preview"`: `purlis/pane-preview-family
   `pane-preview.css`; a theme's parts reach the same attributes (`pane-preview.*`, the next release's
   manifest version).
 
+## The explorer head family
+
+**The narrowed Explorer's head is the explorer head family** (`app/src/ui/explorer-head/`, N2.1
+#8179, D28.29): `HeadSurface`, one quiet surface down to a rule, and its `HeadPart`s, the
+`title-row` with the `name` and the chat `count`, each `line` and its `line-end`.
+`ExplorerHead.tsx` composes them. Only the wrapper writes `data-scope="explorer-head"`:
+`purlis/explorer-head-family` is an error.
+
+- **Its controls are the button family's.** The chat count, Collapse all, Merge into main, Mark
+  done, Copy branch name, New chat here and Whole workspace are the real `Button`, `IconButton`
+  and `Menu`; the family draws none of its own.
+- **Its role and its steps.** The surface is the `explorer-head` role, the list's selected ground
+  the narrowed row wears. A button on it, under the pointer or pressed, takes the ghost's quiet
+  fill and a 1px edge on its own border, in a word role at least 3:1 against the role in every
+  shipped theme (`parts_explorer_head.rs`'s `EDGES`). The steps are parts, `hover` and `pressed`,
+  not states of the head's root, since what is under the pointer is a button inside it.
+- **Its parts** are `root`, `hover` and `pressed`, in `explorer-head.css`; a theme's parts reach the
+  same attributes, and `hover` and `pressed` reach the head's buttons in that state
+  (`explorer-head.*`, the next release's manifest version).
+
 ## The secret ask family
 
 **A secret's one notice is drawn from the secret ask family** (`app/src/ui/secret-ask/`, #5080,
@@ -962,6 +991,14 @@ for a run's one notice, in the Inbox's card. Only the wrapper writes `data-scope
 - **Parts:** `root` carries the state as its `data-variant`; `who`, `badge` and `word`. Each state has one glyph and one colour (`CHAT_STATE_SAID`) and no two share either, so a glyph tells each state as well as its colour.
 - **The place sets** `--chat-mark-size` and `--chat-mark-ground`, nothing else.
 - **`who` is its own part** so a control can stand in it (the grip, #5290), with the badge left beside it. `ChatPersonaState`'s `grip` puts one there.
+
+## The pending family
+
+`Pending` (`app/src/ui/pending`, ADR 0104 amended 2026-11-29, #8115, R-448) is what purlis is still reading, said in a view: "Reading the project…" in the Changes view and the Explorer, "Finding files…" in the Explorer. A turning mark stands before its words. It is the one place in a view where motion earns its place, since nothing else can tell "still happening" from "stopped with nothing back". Reduced motion stops the spin and keeps the mark.
+
+- **Props:** `children` (what is being read, ending "…"), and `secondary`, which puts its words in the secondary role, as the Explorer's are. Without it, where it stands colours them (the Changes view's muted bar).
+- **Parts:** `root`, `mark` and `words`. Only `root` has a property (`text`, its words' colour). The root keeps the window's `pending` class, so where it stands lays out its line as before.
+- **Takes no keyboard**, and has no role. A surface that must announce the reading says so itself.
 
 ## The grip family
 
@@ -1243,11 +1280,12 @@ old `.ui-list` class: `eslint.config.js` refuses both (`purlis/list-family`, an 
 | Member | What it is |
 | --- | --- |
 | `ListBox`, `ListOption`, `ListSection` | **A list to choose from** (the WAI-ARIA listbox): a persona to start a chat with, a theme, a search hit, a skill. A choice of one follows the arrows; `onAction` runs the one picked; `layout="grid"` lays its options out as cards the arrows walk in two directions; an option `unavailable` says so (`aria-disabled`) and keeps the keyboard, so why is read |
-| `List`, `ListRow`, `ListRowSection` | **A list of rows that act** (a grid of one column): a panel's todos, a vault's rows, the Inbox's asks and updates. A row runs something (`onAction`), may be chosen, and may hold its own buttons, which ← and → reach, and text boxes, which keep their own keys (below). **A long one draws only the rows in sight** (`drawnInPart`, #6013), as a long tree does: React Aria's own `Virtualizer` with its list layout, each row measured as it is drawn, so the keyboard still walks every row; the list is then its own scroll, and its owner gives it a height (All chats) |
+| `List`, `ListRow`, `ListRowSection` | **A list of rows that act** (a grid of one column): a panel's todos, a vault's rows, the Inbox's asks and updates. A row runs something (`onAction`), may be chosen, and may hold its own buttons, which ← and → reach, and text boxes, which keep their own keys (below). **A long one draws only the rows in sight** (`drawnInPart`, #6013), as a long tree does: React Aria's own `Virtualizer` with its list layout, each row measured as it is drawn, so the keyboard still walks every row; the list is then its own scroll, and its owner gives it a height (All chats). **A list whose rows are still being read is `busy`** (`aria-busy`, R-341, R-408; the Repos view while its branches are read): React Aria's grid drops the attribute, so the family writes it |
 | `ListRowDrawn` | **A row another family draws** (#3123): its element is that family's root, with that family's parts and look (a message of the Inbox's views, `MessageRow as="row"`), and the list gives it a row's role, its keyboard and React Aria's state attributes, writing no part of its own. It is named and described by its own parts (`aria-labelledby`, `aria-describedby`, which React Aria hands no row), and `onDrawn` hears each drawing of it once it is in the document: React Aria draws a list's rows a commit after the components that make them, so whatever reads a row as it is drawn (where its answers stand, #3167) is told there, never in an effect of its own |
-| `RowLead`, `RowLabel`, `RowDescription`, `RowTrail`, `RowBelow` (`Row.tsx`) | A row's slots, the same in a list, a tree and a table: its marks, its words (one line, cut with an ellipsis), the one line about it in the quiet tier, its end (a count, its own actions), and a line under its words inside it (what a search matched in its body, why the core refused it). **In an option, its words are its name and its one line its description**, so a reader hears the name alone and then what it is, never the row's content run together. **An option is named by its content, and every part of it but its words is kept from a reader** (#6043): `RowLead`, `RowTrail`, `RowBelow` and the description are `aria-hidden` in an option, and anything else a caller draws in one (a gallery card's pictures) is `aria-hidden` too. **What else it draws that says something is heard, after its name, as its description** (#6075): its one line, then its `RowBelow` (read whole, whatever its clamp cuts), then a `RowLead` given words to say (`said`, a search hit's "Line 42"; a mark with none says nothing), then what React Aria adds (its hint for dragging). React Aria's `useOption` sets `aria-describedby` to its `description` slot alone and takes no other id, so the family fills no slot: each part hands its id to its option (`OptionHeard`, `Row.tsx`), and `ListOption` draws its element (React Aria's `render`) with those ids before React Aria's. A reference from `aria-describedby` reaches content kept from a reader, so each line is heard once, and the name stays the label alone. Named by `aria-labelledby`, its visible words would be more than its name, which axe's `label-content-name-mismatch` refuses whatever is `aria-hidden` (see [the menu family](#the-menu-and-popover-families)); the list's stories hold the rule in Chromium and WebKit with nothing turned off. **A `RowBelow` with `clamp` and `tipWhenCut` says its whole words in its row's tooltip while the clamp cuts them** (#4711), under the pointer and while the keyboard is on the row, and nothing while they fit, the tooltip being the row's description while it is shown (a list's row is named by its `textValue` alone). One to a row, and a list's row's alone (`ListRow`, `ListOption`) |
+| `RowLead`, `RowLabel`, `RowDescription`, `RowTrail`, `RowBelow` (`Row.tsx`) | A row's slots, the same in a list, a tree and a table: its marks, its words (one line, cut with an ellipsis), the one line about it in the quiet tier, its end (a count, its own actions), and a line under its words inside it (what a search matched in its body, why the core refused it). **In an option, its words are its name and its one line its description**, so a reader hears the name alone and then what it is, never the row's content run together. **An option is named by its content, and every part of it but its words is kept from a reader** (#6043): `RowLead`, `RowTrail`, `RowBelow` and the description are `aria-hidden` in an option, and anything else a caller draws in one (a gallery card's pictures) is `aria-hidden` too. **What else it draws that says something is heard, after its name, as its description** (#6075): its one line, then its `RowBelow` (read whole, whatever its clamp cuts), then a `RowLead` given words to say (`said`, a search hit's "Line 42"; a mark with none says nothing), then what React Aria adds (its hint for dragging). React Aria's `useOption` sets `aria-describedby` to its `description` slot alone and takes no other id, so the family fills no slot: each part hands its id to its option (`OptionHeard`, `Row.tsx`), and `ListOption` draws its element (React Aria's `render`) with those ids before React Aria's. A reference from `aria-describedby` reaches content kept from a reader, so each line is heard once, and the name stays the label alone. Named by `aria-labelledby`, its visible words would be more than its name, which axe's `label-content-name-mismatch` refuses whatever is `aria-hidden` (see [the menu family](#the-menu-and-popover-families)); the list's stories hold the rule in Chromium and WebKit with nothing turned off. **A `RowBelow` with `clamp` and `tipWhenCut` says its whole words in its row's tooltip while the clamp cuts them** (#4711), under the pointer and while the keyboard is on the row, and nothing while they fit, the tooltip being the row's description while it is shown (a list's row is named by its `textValue` alone). One to a row, and a list's row's alone (`ListRow`, `ListOption`). **In a list's or a tree's row, a `RowLead` given words is heard after the row's name** (V3, #8135): the row is named by its `textValue` alone, so a mark that says a state (a branch folder's "Finished") is the row's description (`HeardInRow`, through `RowHeard`) |
 | `ListCardRow`, `RowMenuButton` (`CardRow.tsx`); `RowSummary`, `RowActions` (`Row.tsx`) | **A card row** (#3669, the sidebar Skills view's variant C): a row of a `List` drawn as a small card (`variant="card"`), as tall as its lines. Its first line is its name, its tag, its own actions (Use) and its **⋯**, which opens the row's own menu (`menu`), the one a right-click and Shift+F10 open, at the ⋯: pressed by the pointer the menu takes the keyboard with no item chosen, from the keys on its first item, and either way the ⋯ says `aria-expanded` while it is open and has the keyboard back as it closes (`askForAMenuFrom`, #3769); then **two lines about it** (`RowSummary`), its description cut cleanly after the second line, or a reason in its place in the waiting colour (it needs the person) or the quiet tier (it is left out); then its **action line** (`RowActions`), its one fix. The whole of its summary is its tooltip. ← and → reach Use, the ⋯ and the fix; a press on it runs it. A state changes a fill or a ring, never its height; it fits a 260 px side view |
 | `ListFoldSection`, `ListRun` (`Fold.tsx`) | **What folds** (#3670, in a `List`): a group whose name folds its rows, and a run of rows folded to one quiet line. A group's name is a row the keyboard reaches, with the tree's twist (`TwistMark`), its count at its end and an optional `waiting` tone (Needs you); Enter, Space, → and ← fold and unfold it, `aria-expanded` on its cell says which (a grid's row takes none), and it may start folded, its owner holding what is folded (`folded`, `onFoldedChange`). A run (`ListRun`, folded by default) is one row in the quiet tier, a mark and "N …"; pressing it unfolds its rows in place, then its closing line ("They ship with purlis…", with what may be done). A row of the run that must show (`standsOut`: it needs the person, it clashes, it matches the filter) is drawn on its own, outside the fold. Folding moves only what is under it, and a fold's row runs nothing of the list's `onAction`. In a list that chooses, a fold's row and a run's closing line are never chosen and Select all leaves them out; they are still reached and still fold (#3769). Folding a section unmounts what is under it: a run inside it keeps its fold only where its owner holds it (`folded`), and the family keeps no state of its own (#3769) |
+| `listScroller()` (`List.tsx`), the sticky group line (`list.css`) | **A list under what its view pins** (#8117, R-392, R-452; design UI.7, UI.9, C96): the view's own scroller spreads `listScroller()` and holds a pinned block above the list and a selection bar below it, each `position: sticky`, and gives the list their heights as `--list-pinned-size` and `--list-bar-size` (0 while it has none). **Only a group's own line sticks** (a `ListFoldSection`'s), under the pinned block, by CSS alone, while the list is drawn whole; a sub-group's line (a `ListRun`'s) scrolls away with its rows. Drawn in part (`drawnInPart`, the view's choice above `DRAWN_WHOLE`, 250 rows), a line held by CSS would leave with its group's first rows, so none sticks: the list tells its view which group is open at its top (`onGroupAtTop`, once a group, as it is drawn, folded and scrolled) and the view pins that line. **The row the keyboard is on is never under a pinned part** (WCAG 2.4.11): the scroller's `scroll-padding` is the pinned block, and one group's line where one sticks, at its top and the bar at its foot; and a list drawn in part that tells keeps clear the line its view pins. React Aria's scrolling and the browser's both honour it |
 | `AimedList`, `AimedOption` (`AimedList.tsx`) | **A list a field aims at**: a combobox's list drawn in place, the palette's actions, projects and files. The field keeps the keyboard and moves the aim (`aria-activedescendant`); the aimed row wears the keyboard's ring inside it and the aim's fill (`control.aimed`); a press runs a row. Its owner gives it `count` and draws each option with `option(index)`: past 250 rows (`DRAWN_WHOLE`) it draws only the rows in sight and the aimed one, each with `aria-posinset` of `aria-setsize` (#5501) |
 | `useDrawnRows`, `useRowPlace` (`virtualRows.tsx`) | **A long list draws only the rows in sight** (#5501): the one wrapper of `@tanstack/react-virtual`. A list past `DRAWN_WHOLE` rows keeps the whole list's height and places each drawn row in it; the aimed row is always drawn, so `aria-activedescendant` names an element that is there, and each row says its place in the whole. Its geometry (padding, gap, row height) is read from the list's CSS. `AimedList` and the title bar's `SwitcherList` stand on it |
 | `ListFilter`, `useListFilter`, `noMatchSaid` (`ListFilter.tsx`) | **A list over about seven items gets a filter** (R164): from eight, a field at the large size over the list, the total in its placeholder ("Filter 28 personas"), a case-insensitive part of each name, and "No persona is called “x”." where nothing matches. What is typed is the caller's, so drawing the list again keeps the field, its focus and its caret (R168) |
@@ -1550,6 +1588,12 @@ Every other dialog stays modal, and a click outside one answers nothing.
 
 - **Answers a part of the body owns** (a guided sign-in's Test and Create, `VaultSignIn`) are
   drawn by it with `DialogAnswers`, in the footer, in their places, instead of the dialog's own.
+- **Over every panel** (#8117, R-392, R-590, bug 2): a dialog is portaled to the body, after the
+  window, and each panel is its own stacking context (the panel family's rule above), so no
+  sticky line, pinned block or bar of any panel is drawn over any point of it, whatever
+  `z-index` it sets. The dialog is given no number to win with (#1481). `Fold.stories.tsx`'s
+  `no_dialog_is_covered` holds it: at the dialog's corners and centre, what is drawn is the
+  dialog's.
 - **Over the window, and only its project's** (`projectShown.tsx`): a dialog is drawn only while
   the project it is under is in front, and React Aria makes the rest of the window unreachable
   while it is up. A menu, a popover or a select's list opened in a dialog is React Aria's too, and
@@ -1564,6 +1608,38 @@ Every other dialog stays modal, and a click outside one answers nothing.
 - **Stories hold it** (`Dialog.stories.tsx`): a form, Esc, a question, a dialog longer than the
   window with every field walked and never under the footer, and a list beside its details
   whose choice moves nothing, in Chromium and WebKit, with axe.
+
+### An alert the app raises
+
+**A question the app asks with no press of the person's is `RaisedAlert`**
+(`app/src/ui/dialog/RaisedAlert.tsx`, #7728; [ADR 0104's amendment of
+2026-11-26](adr/0104/2026-11-26-the-dialog-family-serves-an-app-raised-alert.md)). It is the
+family's `AlertDialog`, with the dialog rules whole. A screen asks for one by drawing it with
+`raised` while the app has it to ask, and it closes when the screen stops raising it, once the
+answer has landed. It holds no content of its own (the first is an open prerequisite's, ADR 0130).
+
+| Rule | How |
+| --- | --- |
+| **Its answers' places** | `cancel` is the answer that grants nothing, and is required: it leads, Esc chooses it, and the keyboard starts on it, since the person may be typing when it opens. `main` is the granting answer, of the `grants` variant, so Return never finds it from a field (`returnFinds`). |
+| **A settle guard** | No key (Return, Space, Esc) and no press reaches an answer for `SETTLE_MS` (1.5 s, the Notices' guard, #1695) after it is drawn or after what it shows changes. A press then does nothing and says so in the alert; a key that repeats, held down, answers nothing at any time. |
+| **No silent swap** | `shows` is what it shows, as one value (a digest, a reason). A new value while it is up is said ("This question changed while it was open. Read it again."), drawn, arms the guard again, and takes the keyboard off any answer to `cancel`. A redraw with the same value is no change. |
+| **When it may open** | Never during an IME composition, while a key is down, or while a dialog, the palette, a menu or a select's list is up (`ui/layers.ts` counts the dialogs and menus; `ui/dialog/raised.ts` hears the keys). It waits, and opens when that ends. A key with no keyup counts as down for 2 s after its last keydown, and the window losing focus forgets every key. |
+| **One per window** | Alerts raised together are shown one after another in the order raised, never stacked. While more than one is in the run, each says where it stands in its subtitle ("1 of 2"); the run starts again once none is left. |
+| **For a screen reader** | `aria-busy` while an answer's press is in flight (its `onPress` returned a promise that has not settled), and no second press meanwhile; described by its count and its why-line (`why`); a body that scrolls is a stop of the keyboard's, named by the title, so it can be scrolled. A list in the body is the screen's, and is a real list. |
+| **Focus returns** | To what had it when it opened, as in every dialog of the family. |
+
+| Prop | Says |
+| --- | --- |
+| `raised` | whether the app has it to ask now |
+| `shows` | what it shows, as one value; a change while it is up is a change of content |
+| `title`, `why` | the header, and the why-line: what each answer does |
+| `cancel`, `main`, `alternative` | the answers, as the family's, whose `onPress` may return a promise |
+| `summary`, `size`, `className`, `afterClose` | as a dialog's |
+
+- **Stories hold it** (`RaisedAlert.stories.tsx`): raised with no press, a press before it
+  settles refused, Esc keeping the rules; and its content changing while it is up, in Chromium
+  and WebKit, with axe.
+
 ## A workspace's tabs are drawn by the tabs family's parts (#2914)
 
 The tabs on a workspace's strip are drawn by `app/src/ui/tabs`: `TabCell` is one tab's cell (its
@@ -1730,8 +1806,8 @@ words are written once, in `app/src/menuWords.ts`; and every menu is drawn by th
    says no more than the catalogue's note for its row; the whole note is the tooltip.
 3. **Rows of one kind are one row that opens a submenu.** *Open ▸* holds the views that open in
    a tab of their own (Activity, Network); *Ask ▸* a row per persona, named by the persona
-   alone; *Stop ▸* the ways to stop a chat; *Curate ▸* and *Move to ▸* the rows the catalogue
-   decides the length of. What every row of a submenu does is said once, as the tooltip of the
+   alone; *Stop ▸* the ways to stop a chat, Hibernate first, which keeps its conversation;
+   *Curate ▸* and *Move to ▸* the rows the catalogue decides the length of. What every row of a submenu does is said once, as the tooltip of the
    row that opens it. A menu's top level is **at most ten rows in at most four groups**: the
    thing itself, what it opens or starts, how it runs, and last what ends or deletes it. A
    submenu whose rows end something (*Stop ▸*) is in that last group too, above the row that

@@ -42,8 +42,8 @@ pub const REASON: &str = "too-big-to-check";
 /// script of two, three or four bytes a character is not held at that length, and the refusal
 /// names the route out, a file the forge CLI reads (`--body-file`). Every guard's cost is
 /// linear in the size up to here, and `every_guard_reads_a_hostile_command_in_linear_time`
-/// holds the whole verdict on the slowest shapes known, at this size and at the nesting cap,
-/// well inside the hook's budget.
+/// holds the whole verdict on the slowest shapes known to its length, and, in an optimised
+/// build each night, at this size and at the nesting cap well inside the hook's budget.
 pub const MAX_COMMAND_BYTES: usize = 128 * 1024;
 
 /// The deepest substitutions may nest. A commit message in `"$(cat <<'EOF'` is one level; the
@@ -113,6 +113,17 @@ pub fn too_deep_refusal() -> String {
         "this command's substitutions are too deeply nested for purlis to check in time (the \
          most it reads is {MAX_NESTING} levels), so split it into smaller commands, or pass \
          long text with `--body-file` / `git commit -F <file>`."
+    )
+}
+
+/// The sentence a command is refused with where a part of it has no end purlis can find for
+/// certain, so what follows it cannot be read (#8657 round 3).
+pub fn unreadable_refusal() -> String {
+    format!(
+        "purlis cannot tell for certain where a `${{…}}` or a `$(…)` in this command ends (a \
+         `case` inside `$(…)`, a comment the shells read differently, or `${{…}}` nested past \
+         {MAX_NESTING} levels), so it cannot check what runs after it. Put that part in a \
+         command of its own, or write the script to a file and run the file."
     )
 }
 

@@ -71,6 +71,46 @@ fn a_cut_may_not_take_the_name_of_a_branch_a_remote_has() {
     worktree::add(&f.plane, &f.ws, &f.repo, "mine", Some("task/mine")).unwrap();
 }
 
+/// A branch named `origin/x` would shadow the remote-tracking `origin/x` a piece's base can
+/// record: `base_ref` reads `refs/heads` first, so the cut refuses any name a remote's prefix
+/// reads as `<remote>/<branch>`, whether that remote has the branch yet or not, in any case
+/// (`Origin/x`'s loose ref answers for `origin/x` where the disk folds case), and any name
+/// starting with `refs/`, which git's rules for a short name read as the ref it spells (#8632).
+#[test]
+fn a_cut_may_not_take_a_name_that_reads_as_a_remotes_branch() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("thing");
+    remote_has(&f, "elsewhere");
+
+    for asked in [
+        "refs/heads/origin/x",
+        "refs/remotes/origin/x",
+        "Refs/heads/origin/x",
+    ] {
+        let refused = worktree::add(&f.plane, &f.ws, &f.repo, "mine", Some(asked));
+        assert!(
+            matches!(
+                refused,
+                Err(Refusal::BranchNamesARef { ref branch, .. }) if branch == asked
+            ),
+            "{asked}: {refused:?}"
+        );
+    }
+    for asked in ["origin/x", "origin/phase-1-proven", "Origin/x"] {
+        let refused = worktree::add(&f.plane, &f.ws, &f.repo, "mine", Some(asked));
+        assert!(
+            matches!(
+                refused,
+                Err(Refusal::BranchNamesARemote { ref branch, ref remote, .. })
+                    if branch == asked && remote == "origin"
+            ),
+            "{asked}: {refused:?}"
+        );
+    }
+    // A prefix no remote is called is an ordinary name.
+    worktree::add(&f.plane, &f.ws, &f.repo, "mine", Some("upstream/x")).unwrap();
+}
+
 fn own(config: &Path, chat: &str) -> Vec<String> {
     createdbranches::created_by(config, PROJECT, chat, HOST, REPO_ID)
 }
@@ -82,6 +122,7 @@ fn made(branch: &str) -> CreatedBranch {
         repo_id: Some(REPO_ID),
         branch: branch.to_owned(),
         tip: "1".repeat(40),
+        fast_forward_only: false,
     }
 }
 
@@ -133,6 +174,7 @@ fn taking_a_free_folder_on_an_existing_branch_makes_it_no_ones_own() {
         id: CHAT.to_owned(),
         chat: Some(7),
         back: true,
+        title: None,
     }];
     piececlaim::take(
         &f.plane,
@@ -456,6 +498,73 @@ fn a_branch_deleted_and_made_again_by_someone_else_is_not_the_chats() {
     assert!(own(config.path(), "chat-listener").is_empty());
 }
 
+/// A merge deleted the chat's head branch on the forge, another chat made the name again through
+/// the route, and only then did this chat's route note the advertisement it had read while the
+/// name was gone (#7848). The `gone` it writes ends this chat's record, never the other chat's.
+#[test]
+fn a_branch_a_merge_deleted_ends_only_the_record_of_the_chat_that_owned_it() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let w = World::recording_to(config.path().to_owned());
+    push_through(&w, "mine", &"0".repeat(40), accepted("mine"));
+    assert_eq!(own(config.path(), "chat-listener"), ["mine"]);
+
+    // The merge deleted `mine`; another chat made it again through the route.
+    let theirs = CreatedBranch {
+        tip: "3".repeat(40),
+        ..made("mine")
+    };
+    createdbranches::record_via(
+        config.path(),
+        PROJECT,
+        OTHER,
+        &[theirs],
+        Some(createdbranches::Via::Route),
+    )
+    .unwrap();
+
+    // This chat's advertisement, read while the name was gone, is noted now.
+    w.proxy
+        .note_advertised(&w.chat, HOST, REPO, vec!["main".into()]);
+
+    assert!(own(config.path(), "chat-listener").is_empty());
+    assert_eq!(
+        own(config.path(), OTHER),
+        ["mine"],
+        "another chat's record of the name it made again stands"
+    );
+    let owner = createdbranches::owner_line(config.path(), HOST, REPO_ID, "mine")
+        .expect("the other chat still owns the branch");
+    assert_eq!(owner.chat, OTHER);
+    assert_eq!(owner.tip, "3".repeat(40));
+    assert_eq!(owner.via, Some(createdbranches::Via::Route));
+}
+
+/// A `gone` line written before it named its chat ends whoever's record is the last, as it did.
+#[test]
+fn a_gone_line_that_names_no_chat_still_ends_the_last_record() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    createdbranches::record(config.path(), PROJECT, OTHER, &[made("old")]).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(createdbranches::file_in(config.path()))
+        .unwrap();
+    std::io::Write::write_all(
+        &mut file,
+        format!(
+            "{{\"host\":\"{HOST}\",\"repo\":\"{REPO}\",\"repo_id\":{REPO_ID},\"branch\":\"old\",\"gone\":true}}\n"
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    assert!(own(config.path(), OTHER).is_empty());
+    assert_eq!(
+        createdbranches::owner_line(config.path(), HOST, REPO_ID, "old"),
+        None
+    );
+}
+
 fn tip_of(config: &Path, chat: &str) -> Option<String> {
     createdbranches::tip_of(config, PROJECT, chat, HOST, REPO_ID, "mine")
 }
@@ -575,6 +684,7 @@ fn a_push_another_chat_made_through_the_route_moves_the_tip_under_this_live_run(
         OTHER,
         &[CreatedBranch {
             tip: "3".repeat(40),
+            fast_forward_only: false,
             ..made("mine")
         }],
     )
@@ -725,6 +835,9 @@ struct Task {
     other_workspace: bool,
     /// The chat is the task's grandparent: a chat it asked for asked for the task.
     grandchild: bool,
+    /// Who asked whom, `(asker, worker)`, in place of the chat asking for the task: each a task
+    /// cut `cut`, ended where the task is.
+    dispatches: Option<&'static [(&'static str, &'static str)]>,
     /// The names the project protects, exactly, as the route is wired with them.
     protecting: &'static [&'static str],
 }
@@ -739,6 +852,7 @@ impl Task {
             other_persona: false,
             other_workspace: false,
             grandchild: false,
+            dispatches: None,
             protecting: &[],
         }
     }
@@ -754,6 +868,13 @@ fn a_world_whose_chat_dispatched_the_task_that_made(
 }
 
 fn a_world_with(config: &Path, project: &Path, task: &Task) -> World {
+    let project = seed(config, project, task);
+    World::recording_with_dispatches_protecting(config.to_owned(), project, task.protecting)
+}
+
+/// The app's dispatch records in `project` and the task's route push in `config`, as `task`
+/// says; the project as the app holds it.
+fn seed(config: &Path, project: &Path, task: &Task) -> std::path::PathBuf {
     use purlis_core::dispatchrecord::{
         self, Asker, ChatRef, Ending, Mode, Opening, Place, Worker, Worktree,
     };
@@ -800,6 +921,7 @@ fn a_world_with(config: &Path, project: &Path, task: &Task) -> World {
                 piece: "work".to_owned(),
                 branch: Some(task.cut.to_owned()),
                 removed: None,
+                kept: Vec::new(),
             }),
         },
         brief: "do it".to_owned(),
@@ -812,7 +934,11 @@ fn a_world_with(config: &Path, project: &Path, task: &Task) -> World {
             assert!(dispatchrecord::close(project, &record.id, Ending::default(), now).unwrap());
         }
     };
-    if task.grandchild {
+    if let Some(dispatches) = task.dispatches {
+        for (asker, worker) in dispatches {
+            open(asker, worker, task.ended);
+        }
+    } else if task.grandchild {
         open("chat-listener", "mid-chat", true);
         open("mid-chat", "task-chat", task.ended);
     } else {
@@ -825,16 +951,13 @@ fn a_world_with(config: &Path, project: &Path, task: &Task) -> World {
         "task-chat",
         &[CreatedBranch {
             tip: "1".repeat(40),
+            fast_forward_only: false,
             ..made(task.pushed)
         }],
         task.via,
     )
     .unwrap();
-    World::recording_with_dispatches_protecting(
-        config.to_owned(),
-        project.to_owned(),
-        task.protecting,
-    )
+    project.to_owned()
 }
 
 #[test]
@@ -910,6 +1033,7 @@ fn a_chat_may_not_push_a_tasks_branch_from_a_stale_tip_or_a_branch_of_an_undispa
         "stranger",
         &[CreatedBranch {
             tip: "5".repeat(40),
+            fast_forward_only: false,
             ..made("task/theirs")
         }],
     )
@@ -943,6 +1067,7 @@ fn a_task_does_not_move_the_branch_of_the_chat_that_dispatched_it() {
         "chat-listener",
         &[CreatedBranch {
             tip: "7".repeat(40),
+            fast_forward_only: false,
             ..made("asker/own")
         }],
     )
@@ -1217,6 +1342,7 @@ fn a_branch_the_person_allowed_is_no_lineage_after_the_child_pushes_it_again_thr
         "task-chat",
         &[CreatedBranch {
             tip: "2".repeat(40),
+            fast_forward_only: false,
             ..made("task/work")
         }],
         Some(createdbranches::Via::Route),
@@ -1303,4 +1429,193 @@ fn lineage_never_reaches_a_delete() {
     assert!(w.fake.requests().is_empty(), "never sent");
     // An update of it is what lineage lets through, so the refusal was the delete's.
     assert_eq!(the_chat_pushes(&w, "task/work"), 200);
+}
+
+// ---- a merge that deletes the head, by lineage (#7848, the person's ruling of 2026-12-05) ----
+
+/// Pull request 1 of `acme/app` (GitHub's node `PR_1`) is from `branch` at the task's recorded
+/// tip, in a repo whose forge deletes a head once merged.
+struct DeletingHead(&'static str);
+
+impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
+    fn repo_of(
+        &self,
+        _: purlis_core::forge::proxy::Kind,
+        _: &str,
+        id: &str,
+    ) -> Option<purlis_core::forge::proxy::Node> {
+        (id == "PR_1").then(|| purlis_core::forge::proxy::Node::new("acme/app", "PullRequest"))
+    }
+
+    fn pull_head(
+        &self,
+        _: purlis_core::forge::proxy::Kind,
+        _: &str,
+        pull: purlis_core::forge::proxy::PullRef<'_>,
+    ) -> Option<purlis_core::forge::proxy::PullHead> {
+        use purlis_core::forge::proxy::PullRef;
+        if !matches!(
+            pull,
+            PullRef::Number {
+                repo: "acme/app",
+                number: 1,
+            } | PullRef::Node("PR_1")
+        ) {
+            return None;
+        }
+        Some(purlis_core::forge::proxy::PullHead {
+            repo: "acme/app".to_owned(),
+            branch: self.0.to_owned(),
+            oid: "1".repeat(40),
+            deletes_on_merge: Some(true),
+        })
+    }
+}
+
+/// How the chat in [`World`] merges pull request 1.
+#[derive(Debug, Clone, Copy)]
+enum MergeBy {
+    /// REST's `PUT …/pulls/1/merge`.
+    Rest,
+    /// GraphQL's `enqueuePullRequest`, into the repo's merge queue.
+    Enqueue,
+}
+
+/// The chat in [`World`] merges pull request 1 by REST, pinned to its head, under
+/// `guards.merge` = `log` with `task`'s dispatch records: whether the route carries it.
+fn merge_is_carried(task: &Task) -> bool {
+    merge_by_is_carried(task, MergeBy::Rest)
+}
+
+/// [`merge_is_carried`], the merge made `by`.
+fn merge_by_is_carried(task: &Task, by: MergeBy) -> bool {
+    use purlis_core::forge::proxy::{Inbound, Outcome, RequestHead};
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = seed(config.path(), project.path(), task);
+    let w = World::merging_with_dispatches(
+        config.path().to_owned(),
+        project,
+        Box::new(DeletingHead(task.pushed)),
+    );
+    let tip = "1".repeat(40);
+    let (head, body) = match by {
+        MergeBy::Rest => (
+            RequestHead::new(
+                "PUT",
+                "api.github.com",
+                443,
+                "/repos/acme/app/pulls/1/merge",
+            ),
+            format!(r#"{{"sha":"{tip}"}}"#),
+        ),
+        MergeBy::Enqueue => (
+            RequestHead::new("POST", "api.github.com", 443, "/graphql"),
+            serde_json::json!({
+                "query": format!(
+                    "mutation{{ enqueuePullRequest(input:{{pullRequestId:\"PR_1\", expectedHeadOid:\"{tip}\"}}){{ clientMutationId }} }}"
+                ),
+            })
+            .to_string(),
+        ),
+    };
+    let headers = vec![
+        (
+            "Authorization".to_owned(),
+            format!("Bearer {}", w.sentinel.expose()),
+        ),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+    ];
+    let out = w.proxy.handle(
+        &w.chat,
+        &Inbound {
+            head: &head,
+            headers: &headers,
+            body: body.as_bytes(),
+        },
+    );
+    matches!(out, Outcome::Forward(_))
+}
+
+#[test]
+fn a_chat_merges_the_head_of_a_task_it_dispatched_though_the_merge_deletes_it() {
+    purlis_core::unsteered!();
+    for by in [MergeBy::Rest, MergeBy::Enqueue] {
+        assert!(merge_by_is_carried(&Task::good("task/work"), by), "{by:?}");
+    }
+}
+
+#[test]
+fn an_enqueue_that_deletes_the_head_of_a_grandchild_or_a_running_child_is_held() {
+    purlis_core::unsteered!();
+    let cases = [
+        (
+            "a grandchild's",
+            Task {
+                grandchild: true,
+                ..Task::good("task/work")
+            },
+        ),
+        (
+            "a running child's",
+            Task {
+                ended: false,
+                ..Task::good("task/work")
+            },
+        ),
+    ];
+    for (why, task) in &cases {
+        assert!(!merge_by_is_carried(task, MergeBy::Enqueue), "{why}");
+    }
+}
+
+#[test]
+fn a_merge_that_deletes_the_head_of_a_sibling_an_unrelated_chat_or_its_parent_is_held() {
+    purlis_core::unsteered!();
+    let cases: [(&str, Task); 6] = [
+        (
+            "a sibling's: the chat and the task were both asked for by another chat",
+            Task {
+                dispatches: Some(&[("boss", "chat-listener"), ("boss", "task-chat")]),
+                ..Task::good("task/work")
+            },
+        ),
+        (
+            "an unrelated chat's: no dispatch links them",
+            Task {
+                dispatches: Some(&[]),
+                ..Task::good("task/work")
+            },
+        ),
+        (
+            "its parent's: a task never takes up a branch of the chat that asked for it",
+            Task {
+                dispatches: Some(&[("task-chat", "chat-listener")]),
+                ..Task::good("task/work")
+            },
+        ),
+        (
+            "a running child's",
+            Task {
+                ended: false,
+                ..Task::good("task/work")
+            },
+        ),
+        (
+            "a grandchild's",
+            Task {
+                grandchild: true,
+                ..Task::good("task/work")
+            },
+        ),
+        (
+            "a branch other than the one cut for the task",
+            Task {
+                cut: "task/cut",
+                ..Task::good("task/work")
+            },
+        ),
+    ];
+    for (why, task) in &cases {
+        assert!(!merge_is_carried(task), "{why}");
+    }
 }

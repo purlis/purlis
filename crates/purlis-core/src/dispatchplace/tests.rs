@@ -783,6 +783,7 @@ fn a_tree(piece: &str, removed: Option<Removed>) -> dispatchrecord::Worktree {
         piece: piece.to_owned(),
         branch: Some(piece.to_owned()),
         removed,
+        kept: Vec::new(),
     }
 }
 
@@ -826,6 +827,7 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
                 piece: piece.to_owned(),
                 branch: Some("b".to_owned()),
                 removed: None,
+                kept: Vec::new(),
             }),
             workspace,
         );
@@ -833,7 +835,13 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
         assert_eq!(standing(&root, &record), Some(Standing::Gone));
         // Nothing is run for it, so nothing is removed and nothing is marked.
         assert_eq!(
-            tidy_recorded(&root, &record, &git::Isolated::default()),
+            tidy_recorded(
+                &root,
+                &record,
+                &OpenChats::nobody(),
+                &git::Isolated::default(),
+                crate::finished::Forges::none()
+            ),
             Tidied::Kept
         );
     }
@@ -860,7 +868,13 @@ fn a_record_names_only_the_worktree_purlis_cut_for_that_dispatch() {
         // Listed as gone: no Discard is offered for it, and nothing is run in it.
         assert_eq!(standing(&root, &another), Some(Standing::Gone), "{piece}");
         assert_eq!(
-            tidy_recorded(&root, &another, &git::Isolated::default()),
+            tidy_recorded(
+                &root,
+                &another,
+                &OpenChats::nobody(),
+                &git::Isolated::default(),
+                crate::finished::Forges::none()
+            ),
             Tidied::Kept
         );
     }
@@ -1495,8 +1509,9 @@ fn what_purlis_itself_hides_in_a_folder_is_not_counted_as_the_task_s() {
 #[test]
 fn a_discard_the_broker_will_not_run_is_said_in_the_window_s_own_words_with_a_way_out() {
     // #1453 review, fold-in 7: the broker's sentence names a command and a path, for a chat
-    // at a command line. The person at the window is told what stands in the way and what
-    // they can do there.
+    // at a command line. The person at the window is told what stands in the way and their way
+    // out: their own terminal, where git runs as theirs, since the explorer's Remove runs git
+    // in a checked clone too and refuses such a repo (A2.4).
     let said = NotDone::Repo(
         "/Users/x/p/workspaces/alpha/api sets `filter.x.smudge` (file:.git/config), which \
          names a program git would run outside the chat's sandbox, so the app will not run \
@@ -1507,10 +1522,10 @@ fn a_discard_the_broker_will_not_run_is_said_in_the_window_s_own_words_with_a_wa
     assert_eq!(
         said,
         "purlis will not run git in api for this: the repo's own git settings name a program, \
-         which git would run outside any sandbox. Remove the folder from its branch's row in \
-         the explorer instead, or take that setting out of the repo."
+         which git would run outside any sandbox. Remove the folder from your own terminal \
+         instead, or take that setting out of the repo."
     );
-    for leak in ["/Users/", "terminal", "worktree", "command"] {
+    for leak in ["/Users/", "worktree", "command", "explorer"] {
         assert!(!said.contains(leak), "{leak}: {said}");
     }
     assert_eq!(
@@ -1527,7 +1542,13 @@ fn a_running_dispatch_s_worktree_is_never_looked_at() {
     std::fs::create_dir_all(root.join("workspaces/alpha/.worktrees/api/check-b5rc0def")).unwrap();
 
     assert_eq!(
-        tidy_recorded(&root, &running, &git::Isolated::default()),
+        tidy_recorded(
+            &root,
+            &running,
+            &OpenChats::nobody(),
+            &git::Isolated::default(),
+            crate::finished::Forges::none()
+        ),
         Tidied::Kept
     );
     assert!(
@@ -1884,4 +1905,143 @@ fn an_entry_that_vanishes_while_it_is_read_is_told_from_one_that_cannot_be_read(
         sealed(&folder.join("not-there"), &[]),
         Err(NotSealed::Unread)
     );
+}
+
+#[test]
+fn a_clone_whose_config_git_cannot_read_is_not_read_as_one_with_no_remote() {
+    // #7870: "no remote" cuts the task from the clone's HEAD, so a git error must never read
+    // as it.
+    let dir = tempfile::tempdir().unwrap();
+    let clone = dir.path();
+    let init = crate::forklock::status(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(clone)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null"),
+    )
+    .unwrap();
+    assert!(init.success());
+    assert_eq!(
+        has_origin(clone),
+        Ok(false),
+        "a clone with no remote has none"
+    );
+
+    let config = clone.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[remote \"origin\"]\n\turl = /somewhere\n");
+    std::fs::write(&config, &text).unwrap();
+    assert_eq!(has_origin(clone), Ok(true));
+
+    text.push_str("[broken\n");
+    std::fs::write(&config, text).unwrap();
+    let why = has_origin(clone).expect_err("an unreadable config is no answer");
+    assert!(why.starts_with("git could not read its config: "), "{why}");
+}
+
+/// The explorer's run of `api · done`, which failed at `step` saying `said`.
+fn failed_at(
+    step: crate::sweep::StepKind,
+    said: &str,
+) -> (worktree::Located, crate::sweep::Swept, Vec<String>) {
+    let at = worktree::Located {
+        workspace: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "done".to_owned(),
+    };
+    let folder = crate::sweep::Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "done".to_owned(),
+    };
+    let swept = crate::sweep::Swept {
+        failed: vec![(
+            folder,
+            crate::sweep::Failure {
+                step,
+                why: crate::sweep::FailWhy::Git(said.to_owned()),
+                tip: String::new(),
+            },
+        )],
+        ..crate::sweep::Swept::default()
+    };
+    (at, swept, vec![format!("api · done: {said}")])
+}
+
+#[test]
+fn the_explorer_says_a_folder_that_went_before_its_record_was_finished_was_removed() {
+    // Steps 12 to 15 failed: the folder is gone, so it was not kept.
+    for step in [
+        crate::sweep::StepKind::Branch,
+        crate::sweep::StepKind::Removed,
+    ] {
+        let (at, swept, failed) = failed_at(step, "the record could not be written");
+        let said = the_window_says(&at, &swept, &failed, false, |_| Some(false)).unwrap_err();
+        assert!(!said.contains("was kept"), "{step:?}: {said}");
+        assert!(said.contains("was removed"), "{step:?}: {said}");
+        assert!(
+            said.contains("the record could not be written"),
+            "{step:?}: {said}"
+        );
+    }
+}
+
+#[test]
+fn the_explorer_says_it_cannot_tell_where_git_may_have_removed_the_folder() {
+    let (at, swept, failed) = failed_at(crate::sweep::StepKind::GitRemoving, "git stopped");
+    let said = the_window_says(&at, &swept, &failed, false, |_| None).unwrap_err();
+    assert!(!said.contains("was kept"), "{said}");
+    assert!(said.contains("cannot tell"), "{said}");
+    assert!(said.contains("git stopped"), "{said}");
+}
+
+#[test]
+fn the_explorer_says_a_folder_git_did_not_remove_was_kept() {
+    let (at, swept, failed) = failed_at(crate::sweep::StepKind::GitRemoving, "git stopped");
+    let said = the_window_says(&at, &swept, &failed, false, |_| Some(true)).unwrap_err();
+    assert!(said.contains("'done' was kept: git stopped"), "{said}");
+    assert!(said.contains("Nothing was removed"), "{said}");
+}
+
+#[test]
+fn the_explorer_judges_a_removal_that_stopped_short_of_the_branch_line_by_whether_its_folder_stands()
+ {
+    // A2.4, delta review: only a failure at the branch or removed line, past git, says the
+    // folder went. At any other step, the mark's included and a step the window does not know,
+    // the folder is judged where it stands, so a step not known fails closed.
+    let mut wrong = Vec::new();
+    for step in [
+        crate::sweep::StepKind::Marked,
+        crate::sweep::StepKind::Moved,
+        crate::sweep::StepKind::Deleting,
+    ] {
+        let (at, swept, failed) = failed_at(step, "it stopped");
+        let kept = "'done' was kept: it stopped";
+        for (stands, says) in [
+            (Some(true), kept),
+            (None, "cannot tell"),
+            (Some(false), "'done' was removed"),
+        ] {
+            let said = the_window_says(&at, &swept, &failed, false, |_| stands).unwrap_err();
+            if !said.contains(says) || !said.contains("it stopped") {
+                wrong.push(format!("{step:?}, {stands:?}: {said}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_explorer_says_why_a_step_10_through_the_trash_could_not_remove_it() {
+    // A3b.2, J-2: only through the trash does a failure at `Moved` mean step 10 refused, the
+    // folder at its place; production's own failures there keep their sentence.
+    let (at, swept, failed) = failed_at(crate::sweep::StepKind::Moved, "it stopped");
+    let said = the_window_says(&at, &swept, &failed, true, |_| Some(true)).unwrap_err();
+    assert_eq!(said, "purlis could not remove it: git refused: it stopped.");
+    let said = the_window_says(&at, &swept, &failed, false, |_| Some(true)).unwrap_err();
+    assert!(said.starts_with("'done' was kept: it stopped"), "{said}");
+    // Through the trash, a folder not at its place is said as before.
+    let said = the_window_says(&at, &swept, &failed, true, |_| None).unwrap_err();
+    assert!(said.contains("cannot tell"), "{said}");
 }

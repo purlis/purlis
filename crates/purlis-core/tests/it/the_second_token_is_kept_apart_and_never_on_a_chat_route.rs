@@ -23,14 +23,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use purlis_core::forge::Kind;
-use purlis_core::forge::accounts::workflow::{self, Availability, CiPushCredential, Outcome};
+use purlis_core::forge::accounts::workflow::{
+    self, AfterRefused, Availability, CiPushCredential, Outcome, ReadBack, Renewing,
+};
 use purlis_core::forge::accounts::{self, ForgeAccount, Method};
 use purlis_core::forge::credential::SignedIn;
+use purlis_core::forge::credential::renewal::Renewal;
 use purlis_core::forge::oauth::{Answer, Endpoint, Endpoints};
 use purlis_core::forge::refresh::Refresher;
 use purlis_core::forge::registration;
 use purlis_core::forge::route::HostScope;
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::support::one_login::{Tokens, grant, grant_that_does_not_expire};
 
@@ -122,6 +125,28 @@ impl Scene {
     }
 }
 
+/// The credential a held CI push is made with now, from a forge that must not be asked.
+fn push_credential(
+    home: &Path,
+    keyring: &dyn purlis_core::secrets::keyring::Store,
+    account: &ForgeAccount,
+) -> Result<CiPushCredential, String> {
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    workflow::for_ci_push(
+        &scope(),
+        home,
+        keyring,
+        account,
+        &Renewing::through(Arc::new(Never), Endpoints::of(github), now()),
+    )
+}
+
+/// Renewing at a forge that must not be asked, at `at`.
+fn never_renewing(at: u64) -> Renewing {
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    Renewing::through(Arc::new(Never), Endpoints::of(github), at)
+}
+
 fn token_of(credential: CiPushCredential) -> String {
     match credential {
         CiPushCredential::Token(token) => token.expose_secret().to_string(),
@@ -190,7 +215,8 @@ fn a_press_keeps_the_second_token_as_its_own_item_beside_the_unchanged_everyday_
         .unwrap()
         .unwrap()
         .into_inner();
-    assert_eq!(item, SECOND);
+    // Kept as the pair the everyday item is (#8543): its access token, and a renewal's needs.
+    assert!(item.contains(SECOND), "the second token is the item's");
     let everyday_item = keyring
         .get(&service, "token")
         .unwrap()
@@ -202,7 +228,7 @@ fn a_press_keeps_the_second_token_as_its_own_item_beside_the_unchanged_everyday_
         Availability::Ready
     );
     // A held CI push is performed with the second, and never with the everyday one.
-    let credential = workflow::for_ci_push(&scope(), keyring.as_ref(), &scene.account).unwrap();
+    let credential = push_credential(scene.home.path(), keyring.as_ref(), &scene.account).unwrap();
     assert_eq!(token_of(credential), SECOND);
 }
 
@@ -285,7 +311,7 @@ fn when_github_folds_workflow_into_the_everyday_token_nothing_is_kept_and_a_push
         Availability::NotOffered
     );
     assert!(matches!(
-        workflow::for_ci_push(&scope(), keyring.as_ref(), &listed).unwrap(),
+        push_credential(scene.home.path(), keyring.as_ref(), &listed).unwrap(),
         CiPushCredential::NotOffered
     ));
 }
@@ -693,7 +719,7 @@ fn a_gitlab_account_has_no_second_token_and_its_one_serves_the_app_for_a_held_pu
     .unwrap_err();
     assert!(why.contains("no separate permission"), "{why}");
     assert_eq!(
-        token_of(workflow::for_ci_push(&scope(), keyring.as_ref(), &account).unwrap()),
+        token_of(push_credential(home.path(), keyring.as_ref(), &account).unwrap()),
         "canaryGITLABapi"
     );
 }
@@ -918,6 +944,216 @@ fn approving_a_later_code_while_an_earlier_one_is_live_leaves_the_account_unknow
     );
 }
 
+/// The app's renewal thread, reading scopes back at the scene's stand-in forge.
+fn renewal(scene: &Scene) -> Renewal {
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    Renewal::through(
+        Refresher::through(
+            &scope(),
+            scene.home.path(),
+            Arc::new(Never),
+            Endpoints::of(github),
+        ),
+        scene.home.path(),
+    )
+    .reading_back_at(Arc::new(scene.tokens.reach()))
+}
+
+/// The account's record of codes, rewritten as if every one of them lapsed long ago.
+fn every_code_lapses(scene: &Scene) {
+    let file = accounts::path(scene.home.path());
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let codes = json["accounts"][0]["ci_flows"].as_object_mut().unwrap();
+    for until in codes.values_mut() {
+        *until = serde_json::json!(1);
+    }
+    std::fs::write(&file, serde_json::to_string(&json).unwrap()).unwrap();
+}
+
+/// The person's report of 2026-12-02 (#8664): two codes, the later one allowed, the earlier one
+/// left live. The second token was kept and the everyday one was served to no chat, until a new
+/// sign-in that nothing asked for.
+#[test]
+fn once_the_earlier_code_lapses_chats_are_served_again_without_a_sign_in() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    start_flow(&scene, "A");
+    start_flow(&scene, "B");
+    scene
+        .tokens
+        .know(SECOND, "octocat", "repo, read:org, workflow");
+    let outcome = scene
+        .second_sign_in_for("B", SECOND, "repo,read:org,workflow")
+        .unwrap();
+    assert!(matches!(outcome, Outcome::KeptAccountHeld), "{outcome:?}");
+    assert!(!served(&scene));
+    // While A can still be approved, nothing is read back.
+    assert_eq!(
+        renewal(&scene).read_back_scopes(),
+        vec![("octocat".to_string(), Ok(ReadBack::Waiting))]
+    );
+    assert!(!served(&scene), "code A could still fold `workflow` in");
+    every_code_lapses(&scene);
+    let found = renewal(&scene).read_back_scopes();
+    assert!(
+        matches!(found.as_slice(), [(_, Ok(ReadBack::Recorded(_)))]),
+        "{found:?}"
+    );
+    assert!(served(&scene), "chats are served the everyday token again");
+    assert_eq!(
+        workflow::availability(scene.keyring().as_ref(), &scene.listed()),
+        Availability::Ready,
+        "and CI files stay allowed"
+    );
+}
+
+#[test]
+fn a_read_back_that_finds_workflow_on_the_everyday_token_records_it_and_serves_no_chat() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    start_flow(&scene, "A");
+    every_code_lapses(&scene);
+    // Code A was approved before it lapsed, and GitHub folded `workflow` into the everyday grant.
+    scene
+        .tokens
+        .know(EVERYDAY, "octocat", "repo, read:org, workflow");
+    let found = renewal(&scene).read_back_scopes();
+    assert!(
+        matches!(found.as_slice(), [(_, Ok(ReadBack::Folded(_)))]),
+        "{found:?}"
+    );
+    assert!(!served(&scene));
+    assert_eq!(
+        accounts::workflow_doubt(&scene.listed()),
+        accounts::WorkflowDoubt::Holds
+    );
+}
+
+#[test]
+fn a_read_back_while_a_code_is_being_asked_for_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    // The press has begun and the forge is being asked; no code is named yet.
+    workflow::begin(&scope(), scene.home.path(), &scene.account).unwrap();
+    assert_eq!(
+        renewal(&scene).read_back_scopes(),
+        vec![("octocat".to_string(), Ok(ReadBack::Waiting))]
+    );
+    assert!(!served(&scene));
+}
+
+/// The security review of #8676: a read-back already in flight when the press begins must not
+/// record scopes beside the code being asked for, wherever between `begin`'s writes it lands.
+#[test]
+fn a_read_back_that_lands_while_a_press_begins_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    // An earlier flow left the scopes not known, and its code has lapsed: a read-back is due.
+    start_flow(&scene, "A");
+    every_code_lapses(&scene);
+    let mut between = Vec::new();
+    workflow::begin_interrupted(&scope(), scene.home.path(), &scene.account, || {
+        between = renewal(&scene).read_back_scopes();
+    })
+    .unwrap();
+    assert!(
+        !served(&scene),
+        "the everyday token is served while a code can be approved (read back: {between:?})"
+    );
+    assert_eq!(
+        accounts::workflow_doubt(&scene.listed()),
+        accounts::WorkflowDoubt::Unknown
+    );
+}
+
+/// The account left not known with no code live, and a read-back made through `reach`.
+fn read_back_through(
+    scene: &Scene,
+    reach: purlis_core::forge::credential::renewal::Reacher,
+) -> Vec<(String, Result<ReadBack, String>)> {
+    start_flow(scene, "A");
+    every_code_lapses(scene);
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    Renewal::through(
+        Refresher::through(
+            &scope(),
+            scene.home.path(),
+            Arc::new(Never),
+            Endpoints::of(github),
+        ),
+        scene.home.path(),
+    )
+    .reading_back_at(reach)
+    .read_back_scopes()
+}
+
+fn still_unknown(scene: &Scene) {
+    assert_eq!(
+        accounts::workflow_doubt(&scene.listed()),
+        accounts::WorkflowDoubt::Unknown
+    );
+    assert!(!served(scene));
+}
+
+#[test]
+fn a_read_back_the_network_fails_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    let found = read_back_through(
+        &scene,
+        Arc::new(
+            |_: &purlis_core::forge::Forge, _: Arc<dyn purlis_core::forge::http::TokenSource>| {
+                Err(purlis_core::forge::ForgeError::transport(
+                    "the network is down",
+                ))
+            },
+        ),
+    );
+    assert!(matches!(found.as_slice(), [(_, Err(_))]), "{found:?}");
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_the_forge_refuses_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.forget(EVERYDAY);
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    assert!(matches!(found.as_slice(), [(_, Err(_))]), "{found:?}");
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_that_answers_as_another_login_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.know(EVERYDAY, "mallory", "repo, read:org");
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    match found.as_slice() {
+        [(_, Err(why))] => assert!(why.contains("mallory"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    still_unknown(&scene);
+}
+
+#[test]
+fn a_read_back_that_says_nothing_of_scopes_records_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.tokens.know_without_scopes(EVERYDAY, "octocat");
+    let found = read_back_through(&scene, Arc::new(scene.tokens.reach()));
+    assert_eq!(found, vec![("octocat".to_string(), Ok(ReadBack::Unsaid))]);
+    still_unknown(&scene);
+}
+
+#[test]
+fn an_account_whose_scopes_are_known_is_not_read_back() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    assert!(renewal(&scene).read_back_scopes().is_empty());
+}
+
 #[test]
 fn a_denied_later_code_leaves_the_earlier_one_pending() {
     purlis_core::unsteered!();
@@ -1039,11 +1275,31 @@ fn a_second_token_the_forge_refused_is_dropped_and_the_everyday_one_kept() {
             .collect::<Vec<_>>()
     };
 
-    workflow::refused(&scope(), keyring.as_ref(), &account).unwrap();
+    let refuse = || {
+        workflow::refused(
+            &scope(),
+            scene.home.path(),
+            keyring.as_ref(),
+            &account,
+            &SecretString::from(SECOND),
+            Some(&never_renewing(now())),
+        )
+        .unwrap()
+    };
+    // A token that does not expire has no refresh token: nothing renews it.
+    assert!(matches!(refuse(), AfterRefused::Ended));
     assert_eq!(told(), ["SecondSignInRefused"]);
     // A second refusal (a new second token, refused again) is new news, and is told again.
-    workflow::refused(&scope(), keyring.as_ref(), &account).unwrap();
-    assert_eq!(told(), ["SecondSignInRefused", "SecondSignInRefused"]);
+    scene
+        .second_sign_in(SECOND, "repo,read:org,workflow")
+        .unwrap();
+    assert!(matches!(refuse(), AfterRefused::Ended));
+    let refusals = told();
+    let refusals: Vec<_> = refusals
+        .iter()
+        .filter(|trouble| *trouble == "SecondSignInRefused")
+        .collect();
+    assert_eq!(refusals, ["SecondSignInRefused", "SecondSignInRefused"]);
 
     // No ask offers the dead token again: the next CI-file push needs a new second sign-in.
     assert_eq!(
@@ -1051,7 +1307,7 @@ fn a_second_token_the_forge_refused_is_dropped_and_the_everyday_one_kept() {
         Availability::NeedsPress
     );
     assert!(matches!(
-        workflow::for_ci_push(&scope(), keyring.as_ref(), &account).unwrap(),
+        push_credential(scene.home.path(), keyring.as_ref(), &account).unwrap(),
         CiPushCredential::NeedsPress
     ));
     // The everyday sign-in is not touched.
@@ -1062,4 +1318,502 @@ fn a_second_token_the_forge_refused_is_dropped_and_the_everyday_one_kept() {
             .expose_secret(),
         EVERYDAY
     );
+}
+
+/// **A restart, as the keyring sees one** (#8265): what this process remembers of the account's
+/// two items is forgotten, so the next read asks the store itself, as a new app's first read does.
+fn restart(scene: &Scene) {
+    let keyring = scene.keyring();
+    let service = accounts::service(&scene.account);
+    keyring.forget(&service, "workflow");
+    keyring.forget(&service, "token");
+}
+
+#[test]
+fn the_second_sign_in_is_there_after_a_restart_and_a_held_push_is_made_with_it() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene
+        .tokens
+        .know(SECOND, "octocat", "repo, read:org, workflow");
+    assert_eq!(
+        scene.second_sign_in(SECOND, "repo,read:org,workflow"),
+        Ok(Outcome::Kept)
+    );
+    restart(&scene);
+    let keyring = scene.keyring();
+    assert_eq!(
+        workflow::availability(keyring.as_ref(), &scene.account),
+        Availability::Ready
+    );
+    restart(&scene);
+    let credential = push_credential(scene.home.path(), keyring.as_ref(), &scene.account).unwrap();
+    assert_eq!(token_of(credential), SECOND);
+}
+
+/// A keychain that cannot be read now (locked, or it would ask the person with its dialogs off),
+/// as the first read after a restart may find it: it can tell neither that an item is there nor
+/// that it is not.
+struct Unreadable;
+
+impl purlis_core::secrets::keyring::Store for Unreadable {
+    fn get(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<purlis_core::secrets::keyring::Secret>, purlis_core::secrets::VaultError>
+    {
+        Err(purlis_core::secrets::VaultError::would_ask(
+            "the keychain would have asked",
+        ))
+    }
+
+    fn set(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<purlis_core::secrets::keyring::Held, purlis_core::secrets::VaultError> {
+        unreachable!("nothing is written")
+    }
+
+    fn delete(&self, _: &str, _: &str) -> Result<bool, purlis_core::secrets::VaultError> {
+        unreachable!("nothing is deleted")
+    }
+}
+
+#[test]
+fn a_second_sign_in_the_keychain_cannot_read_now_is_unreadable_never_missing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    // Read as "there is none", it was refused as "needs a second sign-in" though the person
+    // had made it (#8265): a read that fails says it failed.
+    let Availability::Unreadable(why) = workflow::availability(&Unreadable, &scene.account) else {
+        panic!("{:?}", workflow::availability(&Unreadable, &scene.account))
+    };
+    assert!(why.contains("keychain"), "{why}");
+    assert!(
+        why.contains("would have asked"),
+        "the store's own words: {why}"
+    );
+    let Err(said) = push_credential(scene.home.path(), &Unreadable, &scene.account) else {
+        panic!("no credential is handed out of a keychain that cannot be read");
+    };
+    assert!(said.contains("keychain"), "{said}");
+}
+
+/// A stand-in forge's token endpoint: it answers every renewal with `answer`, and records the form
+/// of each.
+struct Renews {
+    status: u16,
+    answer: String,
+    asked: std::sync::Mutex<Vec<Vec<(String, String)>>>,
+}
+
+impl Renews {
+    fn with(status: u16, answer: &str) -> Arc<Renews> {
+        Arc::new(Renews {
+            status,
+            answer: answer.to_string(),
+            asked: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    fn asked(&self) -> Vec<Vec<(String, String)>> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Endpoint for Renews {
+    fn post(&self, _url: &str, form: &[(&str, &str)]) -> Result<Answer, String> {
+        self.asked.lock().unwrap().push(
+            form.iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+        );
+        Ok(Answer::of(self.status, &self.answer))
+    }
+}
+
+const SECOND_REFRESH: &str = "canarySECONDrefresh3b8";
+const SECOND_RENEWED: &str = "canarySECONDrenewed5d2";
+
+impl Scene {
+    /// The second sign-in, granted as GitHub grants it on this registration: a token that lasts
+    /// two hours, and a refresh token.
+    fn second_sign_in_that_expires(&self) -> Outcome {
+        self.tokens
+            .know(SECOND, "octocat", "repo, read:org, workflow");
+        let keyring = self.keyring();
+        let reach = self.tokens.reach();
+        workflow::keep(
+            &scope(),
+            self.home.path(),
+            keyring.as_ref(),
+            &reach,
+            &self.account,
+            "ONLY",
+            grant(SECOND, SECOND_REFRESH, "repo,read:org,workflow"),
+        )
+        .unwrap()
+    }
+
+    fn push_credential_at(
+        &self,
+        endpoint: Arc<dyn Endpoint>,
+        at: u64,
+    ) -> Result<CiPushCredential, String> {
+        let github = registration::on(Kind::GitHub, "github.com").unwrap();
+        let keyring = self.keyring();
+        workflow::for_ci_push(
+            &scope(),
+            self.home.path(),
+            keyring.as_ref(),
+            &self.listed(),
+            &Renewing::through(endpoint, Endpoints::of(github), at),
+        )
+    }
+}
+
+#[test]
+fn a_second_sign_in_that_expires_is_renewed_before_a_held_push_and_not_asked_for_again() {
+    purlis_core::unsteered!();
+    // #8543: GitHub's tokens on purlis's registration last eight hours and come with a refresh
+    // token. The second token was kept without it, so the first held CI push after it expired was
+    // refused, the token deleted, and the person asked to allow CI files again, every day.
+    let scene = scene();
+    assert_eq!(scene.second_sign_in_that_expires(), Outcome::Kept);
+    let three_hours_on = now() + 3 * 60 * 60;
+    let forge = Renews::with(
+        200,
+        &format!(
+            r#"{{"access_token": "{SECOND_RENEWED}", "refresh_token": "canarySECONDrefreshNEXT",
+                 "scope": "repo,read:org,workflow", "expires_in": 28800}}"#
+        ),
+    );
+    let credential = scene
+        .push_credential_at(forge.clone(), three_hours_on)
+        .unwrap();
+    assert_eq!(token_of(credential), SECOND_RENEWED);
+    let asked = forge.asked();
+    assert_eq!(asked.len(), 1, "one renewal");
+    let form: std::collections::HashMap<_, _> = asked[0].iter().cloned().collect();
+    assert_eq!(form["grant_type"], "refresh_token");
+    assert_eq!(form["refresh_token"], SECOND_REFRESH);
+    assert_eq!(form["client_id"], "Ov23litEn94I5HXrpdsX");
+    // The renewed pair is kept: the next push in its lifetime asks the forge nothing.
+    let credential = scene
+        .push_credential_at(Arc::new(Never), three_hours_on + 60)
+        .unwrap();
+    assert_eq!(token_of(credential), SECOND_RENEWED);
+    // And the everyday sign-in is not touched.
+    assert_eq!(
+        accounts::token(scene.keyring().as_ref(), &scene.account)
+            .unwrap()
+            .unwrap()
+            .expose_secret(),
+        EVERYDAY
+    );
+}
+
+#[test]
+fn a_second_token_with_time_left_is_handed_out_without_asking_the_forge() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.second_sign_in_that_expires();
+    let credential = scene.push_credential_at(Arc::new(Never), now()).unwrap();
+    assert_eq!(token_of(credential), SECOND);
+}
+
+#[test]
+fn a_renewal_github_refuses_ends_the_ci_permission_and_the_ask_says_why() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.second_sign_in_that_expires();
+    let forge = Renews::with(200, r#"{"error": "bad_refresh_token"}"#);
+    let credential = scene
+        .push_credential_at(forge, now() + 3 * 60 * 60)
+        .unwrap();
+    let CiPushCredential::Ended(why) = credential else {
+        panic!("{credential:?}")
+    };
+    assert!(why.contains("ended"), "{why}");
+    assert!(why.contains("Allow CI files again"), "{why}");
+    assert!(!why.contains("canary"), "{why}");
+    let keyring = scene.keyring();
+    assert_eq!(
+        workflow::availability(keyring.as_ref(), &scene.listed()),
+        Availability::NeedsPress,
+        "the dead pair is gone"
+    );
+    assert_eq!(
+        accounts::token(keyring.as_ref(), &scene.account)
+            .unwrap()
+            .unwrap()
+            .expose_secret(),
+        EVERYDAY
+    );
+}
+
+#[test]
+fn a_forge_that_cannot_be_reached_ends_no_ci_permission() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.second_sign_in_that_expires();
+    let forge = Renews::with(503, "");
+    // Still within its two hours: the token in hand serves.
+    let credential = scene
+        .push_credential_at(forge.clone(), now() + 2 * 60 * 60 - 60)
+        .unwrap();
+    assert_eq!(token_of(credential), SECOND);
+    // Past them: the push waits, and nothing is deleted.
+    let Err(why) = scene.push_credential_at(forge, now() + 3 * 60 * 60) else {
+        panic!("an expired token is not handed out")
+    };
+    assert!(why.contains("renew"), "{why}");
+    assert_eq!(
+        workflow::availability(scene.keyring().as_ref(), &scene.listed()),
+        Availability::Ready
+    );
+}
+
+#[test]
+fn a_second_token_kept_as_bare_text_before_8543_is_still_read() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    let keyring = scene.keyring();
+    keyring
+        .set(&accounts::service(&scene.account), "workflow", SECOND)
+        .unwrap();
+    let credential = push_credential(scene.home.path(), keyring.as_ref(), &scene.account).unwrap();
+    assert_eq!(token_of(credential), SECOND);
+}
+
+#[test]
+fn a_second_tokens_item_that_is_no_pair_is_never_handed_out_whole_as_a_token() {
+    purlis_core::unsteered!();
+    // #8576: an item that starts with `{` and is not the pair (a newer purlis's, or a damaged one)
+    // may hold a refresh token. It is never sent to the forge as the push credential.
+    let scene = scene();
+    let keyring = scene.keyring();
+    let service = accounts::service(&scene.account);
+    for item in [
+        r#"{"access_token": "canarySECONDnewer1e7", "refresh": "canarySECONDrefreshNEWER"}"#,
+        r#"{"access": "", "refresh": "canarySECONDrefreshEMPTY"}"#,
+        r#"{"access": "canarySECONDcut", "refresh": "canarySECONDrefreshCUT""#,
+    ] {
+        keyring.set(&service, "workflow", item).unwrap();
+        let Err(why) = push_credential(scene.home.path(), keyring.as_ref(), &scene.account) else {
+            panic!("{item} was handed out as a token")
+        };
+        assert!(why.contains("cannot be read from the keychain"), "{why}");
+        assert!(why.contains("Allow CI files again"), "{why}");
+        assert!(!why.contains("canary"), "{why}");
+    }
+}
+
+/// **Another process renews the second token** behind this one's memory: the window and a session
+/// host are two processes, and each remembers what it read. Written to the store under the memory,
+/// as that process's write lands.
+fn renewed_elsewhere(scene: &Scene, access: &str, refresh: &str, expires_at: u64) {
+    use purlis_core::secrets::keyring::Store as _;
+    let stub =
+        purlis_core::machine::dir(scene.home.path()).join(purlis_core::secrets::keyring::STUB_FILE);
+    let pair =
+        format!(r#"{{"access":"{access}","refresh":"{refresh}","expires_at":{expires_at}}}"#);
+    purlis_core::secrets::keyring::FileStore::at(stub)
+        .set(&accounts::service(&scene.account), "workflow", &pair)
+        .unwrap();
+}
+
+#[test]
+fn a_renewal_reads_the_pair_afresh_and_never_sends_a_refresh_token_another_process_spent() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.second_sign_in_that_expires();
+    // This process reads the pair and remembers it.
+    assert_eq!(
+        token_of(scene.push_credential_at(Arc::new(Never), now()).unwrap()),
+        SECOND
+    );
+    let three_hours_on = now() + 3 * 60 * 60;
+    renewed_elsewhere(
+        &scene,
+        SECOND_RENEWED,
+        "canarySECONDrefreshNEXT",
+        three_hours_on + 8 * 60 * 60,
+    );
+    // Its memory says the token is due; under the locks the pair the other process kept is read,
+    // and the forge is asked nothing (`Never` panics if it is).
+    let credential = scene
+        .push_credential_at(Arc::new(Never), three_hours_on)
+        .unwrap();
+    assert_eq!(token_of(credential), SECOND_RENEWED);
+}
+
+#[test]
+fn a_401_to_a_token_another_process_has_since_renewed_deletes_nothing() {
+    purlis_core::unsteered!();
+    // #8576: A takes T1, B renews to T2, then A's push is answered 401. T2 is good, and stays.
+    let scene = scene();
+    scene.second_sign_in_that_expires();
+    assert_eq!(
+        token_of(scene.push_credential_at(Arc::new(Never), now()).unwrap()),
+        SECOND
+    );
+    renewed_elsewhere(
+        &scene,
+        SECOND_RENEWED,
+        "canarySECONDrefreshNEXT",
+        now() + 8 * 60 * 60,
+    );
+    let keyring = scene.keyring();
+    let account = scene.listed();
+    for renewing in [Some(never_renewing(now())), None] {
+        let after = workflow::refused(
+            &scope(),
+            scene.home.path(),
+            keyring.as_ref(),
+            &account,
+            &SecretString::from(SECOND),
+            renewing.as_ref(),
+        )
+        .unwrap();
+        if renewing.is_some() {
+            let AfterRefused::PushAgain(again) = after else {
+                panic!("{after:?}")
+            };
+            assert_eq!(again.expose_secret(), SECOND_RENEWED);
+        }
+        assert_eq!(
+            workflow::availability(keyring.as_ref(), &account),
+            Availability::Ready,
+            "T2 is kept"
+        );
+        assert_eq!(
+            token_of(scene.push_credential_at(Arc::new(Never), now()).unwrap()),
+            SECOND_RENEWED
+        );
+    }
+}
+
+#[test]
+fn a_401_to_a_token_that_can_be_renewed_renews_it_once_and_the_push_goes_again() {
+    purlis_core::unsteered!();
+    // #8576: the push waited in Asks past the token's lifetime, or GitHub refused it early. Its
+    // pair can still be renewed, so the 401 renews it, whatever its expiry says, and nothing is
+    // deleted.
+    let scene = scene();
+    scene.second_sign_in_that_expires();
+    let forge = Renews::with(
+        200,
+        &format!(
+            r#"{{"access_token": "{SECOND_RENEWED}", "refresh_token": "canarySECONDrefreshNEXT",
+                 "scope": "repo,read:org,workflow", "expires_in": 28800}}"#
+        ),
+    );
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    let keyring = scene.keyring();
+    let after = workflow::refused(
+        &scope(),
+        scene.home.path(),
+        keyring.as_ref(),
+        &scene.listed(),
+        &SecretString::from(SECOND),
+        Some(&Renewing::through(
+            forge.clone(),
+            Endpoints::of(github),
+            now(),
+        )),
+    )
+    .unwrap();
+    let AfterRefused::PushAgain(again) = after else {
+        panic!("{after:?}")
+    };
+    assert_eq!(again.expose_secret(), SECOND_RENEWED);
+    let asked = forge.asked();
+    assert_eq!(asked.len(), 1, "one renewal");
+    let form: std::collections::HashMap<_, _> = asked[0].iter().cloned().collect();
+    assert_eq!(form["refresh_token"], SECOND_REFRESH);
+    assert_eq!(
+        token_of(scene.push_credential_at(Arc::new(Never), now()).unwrap()),
+        SECOND_RENEWED,
+        "the renewed pair is kept"
+    );
+}
+
+#[test]
+fn a_401_whose_renewal_github_refuses_ends_the_ci_permission() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.second_sign_in_that_expires();
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    let keyring = scene.keyring();
+    let after = workflow::refused(
+        &scope(),
+        scene.home.path(),
+        keyring.as_ref(),
+        &scene.listed(),
+        &SecretString::from(SECOND),
+        Some(&Renewing::through(
+            Renews::with(200, r#"{"error": "bad_refresh_token"}"#),
+            Endpoints::of(github),
+            now(),
+        )),
+    )
+    .unwrap();
+    assert!(matches!(after, AfterRefused::Ended), "{after:?}");
+    assert_eq!(
+        workflow::availability(keyring.as_ref(), &scene.listed()),
+        Availability::NeedsPress
+    );
+}
+
+#[test]
+fn a_401_with_a_forge_that_cannot_be_reached_deletes_nothing() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    scene.second_sign_in_that_expires();
+    let github = registration::on(Kind::GitHub, "github.com").unwrap();
+    let keyring = scene.keyring();
+    let Err(why) = workflow::refused(
+        &scope(),
+        scene.home.path(),
+        keyring.as_ref(),
+        &scene.listed(),
+        &SecretString::from(SECOND),
+        Some(&Renewing::through(
+            Renews::with(503, ""),
+            Endpoints::of(github),
+            now(),
+        )),
+    ) else {
+        panic!("the refused token is not pushed with again")
+    };
+    assert!(why.contains("renew"), "{why}");
+    assert_eq!(
+        workflow::availability(keyring.as_ref(), &scene.listed()),
+        Availability::Ready
+    );
+}
+
+#[test]
+fn an_expired_second_token_with_nothing_to_renew_it_says_it_expired() {
+    purlis_core::unsteered!();
+    let scene = scene();
+    let keyring = scene.keyring();
+    keyring
+        .set(
+            &accounts::service(&scene.account),
+            "workflow",
+            &format!(r#"{{"access":"{SECOND}","expires_at":1}}"#),
+        )
+        .unwrap();
+    let credential = push_credential(scene.home.path(), keyring.as_ref(), &scene.account).unwrap();
+    let CiPushCredential::Ended(why) = credential else {
+        panic!("{credential:?}")
+    };
+    assert!(why.contains("expired"), "{why}");
+    assert!(!why.contains("revoked"), "{why}");
+    assert!(why.contains("Allow CI files again"), "{why}");
 }

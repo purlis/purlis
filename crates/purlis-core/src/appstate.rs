@@ -46,7 +46,7 @@ pub const NO_DATA_HOME: &str = "purlis has no usable data folder on this machine
 /// (none in a project or a git work tree, ADR 0075 §6, asked of the disk once per data home in a
 /// process, so a chat's open adds no walk of its folders); or, in a fenced build whose environment
 /// names no data home inside its fence, [`FENCED_DATA`] in the project's own tree.
-fn data_home(root: &Path) -> Option<PathBuf> {
+pub fn data_home(root: &Path) -> Option<PathBuf> {
     if crate::fence::FENCED {
         return match crate::datahome::root_in(&crate::envvar::var) {
             Some(data)
@@ -671,6 +671,20 @@ pub const CARRIED_ON_A_MOVE: [(&str, Carried); 4] = [
     ),
 ];
 
+/// **The removal stores a move of the project carries** (A4.2, R-152, R-528, design §3.5): the
+/// intent records and the trash, each entry by one rename, so a removal under way is settled at
+/// the new key; Removed's months, added to; and the folders seen. Never the person's consent to
+/// the sweep, which they give again, nor its clock. A copy carries none of them. A list apart
+/// from [`CARRIED_ON_A_MOVE`]: a trash entry holds a whole folder, links and all, which the
+/// generic carry refuses, so each entry moves by one rename of the whole entry.
+pub const REMOVALS_CARRIED_ON_A_MOVE: [&str; 4] = [
+    // `removing` and `removed-folders`, named where every OS has them.
+    crate::sweep::sweeper::RECORDS[1],
+    crate::sweep::TRASH,
+    crate::sweep::sweeper::RECORDS[0],
+    "folders-seen.json",
+];
+
 /// What a project's open found about where its record of open chats came from, for
 /// [`follow_arrival`]: the two V43 answers that concern its app state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -837,6 +851,7 @@ fn carried_from(data: &Path, root: &Path, key: &str, old_root: &Path) -> Moved {
                 .push(format!("{name} was not carried: {}", missed.join("; ")));
         }
     }
+    out.left.extend(removals_carried(&old, &into));
     // The old folder goes first, and only where its root is known gone (its folder above is
     // there and it is not): one on a volume that is not mounted is another clone's still, and
     // kept. A removal that fails leaves the carry under way, taken up again at the next open.
@@ -893,6 +908,91 @@ const DEEPEST: usize = 16;
 
 /// The most bytes of one carried file: past any store's.
 const MOST_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// **[`REMOVALS_CARRIED_ON_A_MOVE`] from `old` into `into`**: what could not be, each said.
+/// The trash's own marker ([`crate::sweep::trash`]'s `NEVER_INDEX`), which every trash place
+/// holds: not an entry, so never carried.
+const NEVER_INDEX: &str = ".metadata_never_index";
+
+fn removals_carried(old: &Path, into: &Path) -> Vec<String> {
+    let mut left = Vec::new();
+    let [removing, trash, removed, seen] = REMOVALS_CARRIED_ON_A_MOVE;
+    for (name, append) in [(removing, false), (removed, true)] {
+        let from = old.join(name);
+        if std::fs::symlink_metadata(&from).is_ok_and(|meta| meta.is_dir()) {
+            let missed = carry(&from, &into.join(name), append);
+            if !missed.is_empty() {
+                left.push(format!("{name} was not carried: {}", missed.join("; ")));
+            }
+        }
+    }
+    // Each trash entry whole, by one rename on the data home's own disk: an entry holds a whole
+    // folder, links and all, which a carry file by file would refuse. Into the new key's trash
+    // where it has one already, entry by entry, beside its own; the trash's own marker is not an
+    // entry, and the new trash keeps its own. An entry that cannot be read is said, so the old
+    // app state is kept with it inside.
+    let from = old.join(trash);
+    if std::fs::symlink_metadata(&from).is_ok_and(|meta| meta.is_dir()) {
+        let to = into.join(trash);
+        let entries = held_private(&to).and_then(|()| std::fs::read_dir(&from));
+        match entries {
+            Err(why) => left.push(format!("{trash} was not carried: {why}")),
+            Ok(entries) => trash_entries_carried(
+                entries.map(|entry| entry.map(|entry| entry.file_name())),
+                &from,
+                &to,
+                &mut left,
+            ),
+        }
+    }
+    // The folders seen: the new key's own, where it has one, is newer.
+    let from = old.join(seen);
+    let to = into.join(seen);
+    if std::fs::symlink_metadata(&from).is_ok_and(|meta| meta.is_file())
+        && std::fs::symlink_metadata(&to).is_err()
+        && let Err(why) = std::fs::rename(&from, &to)
+    {
+        left.push(format!("{seen} was not carried: {why}"));
+    }
+    left
+}
+
+/// **Each trash entry `names` gives carried from `from` to `to`**, whole, by one rename beside
+/// what `to` holds; the trash's own marker is not an entry. Each that is not carried goes into
+/// `left`, an entry that could not be read among them, so the old app state is kept with it
+/// inside.
+fn trash_entries_carried(
+    names: impl Iterator<Item = std::io::Result<std::ffi::OsString>>,
+    from: &Path,
+    to: &Path,
+    left: &mut Vec<String>,
+) {
+    let trash = REMOVALS_CARRIED_ON_A_MOVE[1];
+    for name in names {
+        let name = match name {
+            Ok(name) => name,
+            Err(why) => {
+                left.push(format!("{trash} was not carried: an entry: {why}"));
+                continue;
+            }
+        };
+        if name == NEVER_INDEX {
+            continue;
+        }
+        let (source, target) = (from.join(&name), to.join(&name));
+        let moved = if std::fs::symlink_metadata(&target).is_ok() {
+            Err("its place holds something else".to_owned())
+        } else {
+            std::fs::rename(&source, &target).map_err(|why| why.to_string())
+        };
+        if let Err(why) = moved {
+            left.push(format!(
+                "{trash} was not carried: {}: {why}",
+                source.display()
+            ));
+        }
+    }
+}
 
 /// **The folder `from` carried to `to`**, which is made where it is not, and what of it was not
 /// (empty when all of it was). Each file `to` does not have is written in; one it has with the

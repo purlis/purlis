@@ -419,6 +419,23 @@ const NO_ROUTE: &str = "this chat has no forge route, so purlis does not push or
     for it with a login of yours. Sign in under Settings › You › Accounts, trust this clone, and \
     start the chat again. Nothing was pushed.";
 
+/// **What a sandboxed chat with no route is told** (#8359): why it has none and the person's fix,
+/// as its start read them ([`crate::forgelock::NO_ROUTE_VAR`], shown as one line), or
+/// [`NO_ROUTE`] where its start said nothing.
+fn no_route_said(env: &dyn Fn(&str) -> Option<String>) -> String {
+    match env(crate::forgelock::NO_ROUTE_VAR)
+        .as_deref()
+        .and_then(crate::forgelock::NoRoute::from_code)
+    {
+        Some(cause) => format!(
+            "this chat has no forge route: {} So purlis does not push or open a request for it, \
+             and nothing was pushed.",
+            shown::one_line(&cause.remedy(), TEXT_LIMIT)
+        ),
+        None => NO_ROUTE.to_owned(),
+    }
+}
+
 /// [`push_with`], where `env` is this process's environment (#7693).
 ///
 /// **In a chat with a forge route** (ADR 0128), every member's git goes the chat's way: through
@@ -468,7 +485,7 @@ pub fn push_in_chat(
             REFUSED
         }
         None if crate::sandbox::chat_is_sandboxed_in(env) => {
-            say(Say::Fail(NO_ROUTE.into()));
+            say(Say::Fail(no_route_said(env).into()));
             REFUSED
         }
         None => push_with(plane, ws, slug, backend_of, route, say),

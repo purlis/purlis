@@ -32,13 +32,8 @@ import {
 } from "./chatSkillNeeds";
 import type { SkillsChangedHere } from "./PlaneUpdated";
 import { usePromptRoutingMoved } from "./promptRouting";
-import {
-  commands,
-  type ChatSkill,
-  type ChatSkills,
-  type PlaneId,
-  type SkillBudget,
-} from "./bindings";
+import { type ChatSkill, type ChatSkills, type PlaneId, type SkillBudget } from "./bindings";
+import { READS, askRead } from "./reads";
 
 /** What the filter over a chat's skills calls them. */
 const SKILLS = { one: "skill", many: "skills" };
@@ -365,8 +360,7 @@ export function useChatSkillSets(
     (session: number) => {
       const read = ++reads.current;
       asked.current.set(session, read);
-      void commands
-        .chatSkills(plane, session)
+      void askRead(READS.chatSkills(plane, session))
         .then((said) => {
           // Refused (the plane not held for a moment, a skill half-written): what was read
           // before still stands, and the next change reads it again.

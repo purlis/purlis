@@ -402,6 +402,7 @@ fn variant(finding: &Finding) -> usize {
         Finding::NotSsh { .. } => 24,
         Finding::NotMetThrough { .. } => 25,
         Finding::KernelShort { .. } => 26,
+        Finding::ImageLate { .. } => 27,
     }
 }
 
@@ -423,7 +424,7 @@ fn facts(route: &str, finding: &Finding) -> Facts {
             ..Connecting::default()
         }),
         pool: None,
-        identity: Identity::None,
+        identity: Identity::signed_out_of_github(),
         repos: true,
         cluster: super::super::cluster::ClusterFacts::default(),
     }
@@ -783,7 +784,8 @@ impl Stand {
              *'{{{{json .}}}}'*) cat \"$d/info\" ;;\n\
              *'image inspect'*) [ -f \"$d/inspect\" ] || {{ echo '[]'; echo 'Error: No such \
              image' >&2; exit 1; }}; cat \"$d/inspect\" ;;\n\
-             *'pull '*) cat \"$d/pull-said\" >&2 2>/dev/null; code=$(cat \"$d/pull-exit\" \
+             *'pull '*) [ -f \"$d/pull-hangs\" ] && exec sleep 60; \
+             cat \"$d/pull-said\" >&2 2>/dev/null; code=$(cat \"$d/pull-exit\" \
              2>/dev/null || echo 0); [ \"$code\" = 0 ] && cp \"$d/pulled\" \"$d/inspect\"; \
              exit $code ;;\n\
              esac\n"
@@ -882,6 +884,29 @@ fn a_download_that_fills_the_disk_is_a_full_disk() {
             host: "build-box".into(),
             registry: "ghcr.io".into()
         })
+    );
+}
+
+/// **A download that runs out of its time is said so, not as a registry out of reach** (#8489):
+/// it may only be slow, and Check again carries it on.
+#[test]
+fn a_download_that_runs_out_of_its_time_is_late_not_unreachable() {
+    let stand = Stand::new();
+    stand.gone("inspect");
+    stand.set("pull-hangs", "");
+    let within = std::time::Duration::from_secs(2);
+    let found = engine(&stand.docker().pulls_within(within), "build-box", &ours());
+    assert_eq!(
+        found,
+        Err(Finding::ImageLate {
+            host: "build-box".into(),
+            within
+        })
+    );
+    let said = crate::poolsetup::connecting::said(&found.unwrap_err());
+    assert!(
+        said.contains("didn't finish within 2 seconds") && said.contains("Check again to carry on"),
+        "{said}"
     );
 }
 

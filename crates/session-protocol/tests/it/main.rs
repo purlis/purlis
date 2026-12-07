@@ -36,6 +36,7 @@ mod a_client_that_stops_reading_its_events_holds_a_bounded_queue;
 mod a_command_that_waits_delays_no_other_answer_on_its_link;
 mod a_connection_without_its_scopes_credential_is_refused;
 mod a_dialer_that_goes_away_mid_handshake_is_not_called_another_host;
+mod a_forge_stream_says_its_door_and_run_and_then_carries_bytes_both_ways;
 mod a_frame_view_has_one_frame_in_flight_and_then_the_newest;
 mod a_hosts_word_on_a_chats_skills_is_names_and_levels_bounded;
 mod a_keystroke_gets_through_ten_flooding_panes;
@@ -45,8 +46,10 @@ mod a_link_from_inside_a_chat_is_closed_unread;
 mod a_link_keeps_itself_up;
 mod a_link_key_that_is_not_pinned_is_refused;
 mod a_peer_that_stalls_the_handshake_is_refused_in_time;
+mod a_probe_start_names_its_clone_and_is_judged_by_its_exit;
 mod a_profiles_settings_cross_in_batches_each_within_a_frame;
 mod a_remote_link_client_in_another_process_lists_snapshots_and_stops;
+mod a_start_on_a_runner_carries_its_forge_route_and_never_shows_its_sentinel;
 mod a_subscriber_reads_on_from_its_cursor_and_an_attach_opens_a_view;
 mod a_view_is_a_snapshot_then_the_live_stream;
 mod a_view_is_attached_again_by_epoch_with_backoff;
@@ -66,7 +69,10 @@ mod the_version_is_negotiated_and_an_unknown_major_is_refused;
 mod the_version_is_negotiated_over_a_socket_a_pipe_and_a_childs_stdio;
 
 /// The `.rs` files straight under `tests/` that are binaries of their own on purpose.
-const OWN_BINARIES: [&str; 2] = [
+const OWN_BINARIES: [&str; 3] = [
+    // #7864: it reads `purlis::step` through its thread's subscriber, and tracing caches whether
+    // a callsite is listened to across the process, so a test beside it could silence its lines.
+    "a_kept_link_names_the_start_it_was_made_for.rs",
     "a_peer_that_opens_thousands_of_streams_cannot_grow_the_hosts_memory.rs",
     "fifty_chats_share_one_shaped_link_fairly_with_bounded_memory.rs",
 ];

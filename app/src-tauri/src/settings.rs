@@ -198,10 +198,17 @@ pub async fn save_project_settings(
     base: Option<String>,
     change: SettingsChange,
 ) -> Result<SettingsSaved, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || save(&root, which, base.as_deref(), change))
-        .await
-        .map_err(|err| format!("saving the settings did not finish: {err}"))?
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
+    let saved =
+        tauri::async_runtime::spawn_blocking(move || save(&root, which, base.as_deref(), change))
+            .await
+            .map_err(|err| format!("saving the settings did not finish: {err}"))??;
+    // This machine's file may hold `[chats] hibernate_after`: the gate reads it again at once.
+    if which == SettingsWhich::Local && matches!(saved, SettingsSaved::Saved { .. }) {
+        held.local_settings_written();
+    }
+    Ok(saved)
 }
 
 /// The command above, without a runtime.

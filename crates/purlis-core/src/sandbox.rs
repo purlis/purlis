@@ -25,7 +25,7 @@ pub const FILE: &str = crate::names::PLANE_MANIFEST.reads[0];
 
 /// A named set of hosts a sandboxed chat may reach (ADR 0067 §3). What each holds is
 /// [`hosts`]; SD-4 and SD-31 add to the set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Preset {
     ModelProviders,
     Forge,
@@ -439,6 +439,7 @@ impl Plane {
     /// The plane at `root`. No file says nothing. A file that cannot be read, or is not TOML,
     /// is [`Self::unreadable`]: it may say `[sandbox]`, so it never reads as saying nothing.
     pub fn read(root: &Path) -> Self {
+        crate::forklock::counting::note_a_plane_read();
         match read_plane_file(&crate::names::manifest(root)) {
             Ok(text) => Self::of(text.as_deref()),
             Err(()) => Self {
@@ -1570,6 +1571,22 @@ pub fn app_state_held(data: &Path) -> Vec<Denial> {
     .collect()
 }
 
+/// **The app state's trash place a chat is denied reading** (A3a, ADR 0067 as amended
+/// 2026-11-29): `<data>/app-state/<clone key>/trash` of the project at `root`, there or not, by its
+/// fixed path and never a pattern, so every backend holds it, under every spelling a case-folding
+/// disk takes. Writing it is already denied with the whole app state ([`app_state_held`]). What is
+/// there is a removed folder's whole tree, which is no chat's to read while purlis deletes it.
+pub fn app_state_trash_held(data: &Path, root: &Path) -> Vec<Denial> {
+    vec![Denial {
+        class: Class::Integrity,
+        path: crate::appstate::in_data(data, root).join(crate::sweep::TRASH),
+        access: Access::ReadWrite,
+        named: None,
+        reach: Reach::AndBelow,
+        any_case: true,
+    }]
+}
+
 /// **A part of a denied path that stands for any one name** (SK-9): `workspaces/*/skills` holds
 /// the skills of every workspace, made now or later. Only [`skills_held`] writes one.
 pub const ANY_NAME: &str = "*";
@@ -1997,6 +2014,7 @@ impl Denied {
 
     /// The denials for a chat in the plane at `root`, on `machine`.
     pub fn of(root: &Path, machine: &Machine) -> Self {
+        crate::forklock::counting::note_a_denial_build();
         let KeptList {
             mut paths,
             keyring,
@@ -2593,6 +2611,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             app.join(crate::chatscreens::DIR_NAME),
             Access::ReadWrite,
         );
+        // Every hibernated chat's kept screen (#7631), neither read nor written: what a chat
+        // showed is the person's to read in its pane, and a chat that wrote one would choose
+        // what a hibernated chat's pane shows.
+        deny(
+            Class::Integrity,
+            app.join(crate::hibernatedscreens::DIR_NAME),
+            Access::ReadWrite,
+        );
         // What each chat was handed, by vault and key (#6309), neither read nor written: a chat
         // that rewrote its own would choose what its kept screen is masked with after a crash.
         deny(
@@ -2641,6 +2667,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             root.join(state).join(crate::hoststart::SETTINGS_DIR),
             Access::Write,
         );
+        // The project's trash place (A3a, ADR 0067 as amended 2026-11-29): a removal's folder
+        // on this disk, between its move and its deletion, neither read nor written, by its fixed
+        // path and never a pattern, so every backend holds it.
+        deny(
+            Class::Integrity,
+            root.join(state).join(crate::sweep::TRASH),
+            Access::ReadWrite,
+        );
     }
     // The MCP approvals are read where `$PURLIS_HOME` puts the state folder, when it does.
     if !crate::names::STATE_DIR
@@ -2667,6 +2701,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             Class::Integrity,
             ctx.state.join(crate::hoststart::SETTINGS_DIR),
             Access::Write,
+        );
+        // …and the project's trash place, where purlis uses the state folder in use.
+        deny(
+            Class::Integrity,
+            ctx.state.join(crate::sweep::TRASH),
+            Access::ReadWrite,
         );
     }
     // …and a state folder the project does not have as a folder is not the chat's to make
@@ -2775,6 +2815,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             deny(
                 Class::HumanPowers,
                 home.join(crate::machine::RUNNERS_FILE),
+                Access::ReadWrite,
+            );
+            // Which of those pools warm as a project opens (#7866): denied as they are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::runners::NOT_WARMED_FILE),
                 Access::ReadWrite,
             );
             // The runners a removal left on another engine (#2587): denied as they are.
@@ -2919,6 +2965,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // the data home where only purlis writes it.
     for data in Homes::data_homes(machine) {
         paths.extend(app_state_held(&data));
+        paths.extend(app_state_trash_held(&data, root));
     }
     // A vault's file is kept under the other names purlis finds for it in the project.
     let mut vaults: Vec<PathBuf> = Vec::new();
@@ -3708,15 +3755,27 @@ pub struct Besides {
 }
 
 /// [`Besides`] for the project at `root`, read as `plane`, on `machine`: nothing where no
-/// sandbox is in force ([`Plane::in_force`]).
+/// sandbox is in force ([`Plane::in_force`]). The locks (their `policy = "never"`) and the
+/// ground's floor are judged from `plane` too, not from the manifest on disk (#7900). Outside
+/// tests it is read through [`besides_read_as`] by the sandbox's state in Settings, which
+/// passes the manifest it read from disk, so nothing it shows moved.
 pub fn besides(root: &Path, plane: &Plane, machine: &Machine) -> Besides {
-    let locks = policy::Locks::of(root);
-    let Some(policy) = plane.in_force(&locks) else {
+    besides_read_as(root, plane, &policy::Locks::of_plane(plane), machine)
+}
+
+/// [`besides`], with the project's manifest read as `plane` and its locks as `locks` (#7900).
+pub fn besides_read_as(
+    root: &Path,
+    plane: &Plane,
+    locks: &policy::Locks,
+    machine: &Machine,
+) -> Besides {
+    let Some(policy) = plane.in_force(locks) else {
         return Besides::default();
     };
     Besides {
-        folders: granted_folders(root, machine, &grant::Grants::default(), &locks).len(),
-        ..counted_hosts(&granted_hosts(&policy, root, &[], &[], &locks))
+        folders: granted_folders(root, machine, &grant::Grants::default(), plane, locks).len(),
+        ..counted_hosts(&granted_hosts(&policy, root, &[], &[], locks))
     }
 }
 
@@ -3778,6 +3837,7 @@ fn granted_folders(
     root: &Path,
     machine: &Machine,
     chat: &grant::Grants,
+    plane: &Plane,
     locks: &policy::Locks,
 ) -> Vec<PathBuf> {
     if locks.forbids_write_grants() {
@@ -3794,7 +3854,16 @@ fn granted_folders(
     if locks.keeps_scope(grant::Level::You) {
         writes.extend(local::granted_writes(root));
     }
-    grant::still_grantable(&writes, &grant::Ground::of(root, root, machine).place())
+    // Nothing to judge, so nothing grantable: the ground is what judging costs (every denial
+    // resolved, the `PATH` folders and their links followed), and Settings' count asks on every
+    // plane change (#8323).
+    if writes.is_empty() {
+        return Vec::new();
+    }
+    grant::still_grantable(
+        &writes,
+        &grant::Ground::read_as(root, root, machine, plane, locks).place(),
+    )
 }
 
 /// One grant this machine keeps that an administrator's policy holds: it reaches no chat
@@ -4513,7 +4582,8 @@ impl Compiled {
     /// sockets and system services stay as a person granted them (the operator's ruling Q1 on
     /// #2071): a socket can reach what the floor denies. The certificate check is on.
     pub fn floor(root: &Path, machine: &Machine, chat: &grant::Grants) -> Self {
-        let locks = policy::Locks::of(root);
+        let plane = Plane::read(root);
+        let locks = policy::Locks::of_plane(&plane);
         let mut denied = Denied::of(root, machine);
         // The person's own credentials (ruling Q325): held at the floor only where the project's
         // policy enforces `secrets.credential_files` (`team`, `strict`, or the key itself), so
@@ -4549,7 +4619,7 @@ impl Compiled {
         let (kept_sockets, kept_services) = kept_in_scope(root, &locks);
         sockets.extend(kept_sockets);
         services.extend(kept_services);
-        let writable = granted_folders(root, machine, chat, &locks);
+        let writable = granted_folders(root, machine, chat, &plane, &locks);
         // Services on this Mac (qw384), as the full sandbox grants them.
         let mut ports: Vec<(u16, reach::By)> = chat
             .ports
@@ -4746,7 +4816,8 @@ impl Compiled {
             }
         }
         let denied = Denied::of(root, machine);
-        let writable = granted_folders(root, machine, chat, &locks);
+        // The floor of the ground judged from the manifest on disk, as before #7900.
+        let writable = granted_folders(root, machine, chat, &Plane::read(root), &locks);
         // Sockets and services: this chat's, then yours for this project on this machine
         // (D-sock-2), then yours for every project on it (R2), never a committed file's. Each
         // is judged again below for this project, whichever level kept it, **and against the
@@ -5355,10 +5426,12 @@ impl Applied {
     /// wrapped Claude Code's config folder ([`claude_wrap::prepare`]), for a chat in `cwd`. Called
     /// by each start after its line and every later check (its settings' file), just before it
     /// spawns the chat, so a start refused after its line was built marks nothing trusted and
-    /// changes nothing in the folder. Nothing for any other form.
-    pub fn ready_to_start(&self, cwd: &Path) {
-        if let Form::ClaudeWrapped(wrap) = &*self.form {
-            claude_wrap::prepare(wrap, cwd);
+    /// changes nothing in the folder. Nothing for any other form. Where it cannot be readied, the
+    /// sentence saying why, and the chat is not started.
+    pub fn ready_to_start(&self, cwd: &Path) -> Result<(), String> {
+        match &*self.form {
+            Form::ClaudeWrapped(wrap) => claude_wrap::prepare(wrap, cwd),
+            _ => Ok(()),
         }
     }
 
@@ -5454,6 +5527,9 @@ impl Applied {
         // The persona's tools (#1407): their shims first on the chat's `PATH`.
         if let Some(resolved) = self.tools_for_line(at.confinement) {
             let gained = tools::armed(&resolved, self.harness);
+            // Why a chat has no forge route goes to its `gh` stand-in alone (#8359): carried on
+            // the line too, even as a short code, it changed how a pool runner's chat ended when
+            // its pool was forgotten (the remote Docker parity suite), so the line carries none.
             line.env
                 .retain(|(key, _)| !gained.iter().any(|(set, _)| set == key));
             line.env.extend(gained);
@@ -5498,27 +5574,46 @@ impl Applied {
         // ssh in a Claude Code chat (#1667): its route, written where no chat writes, goes
         // first on each command's `PATH` through the one file Claude Code reads before each
         // command, never on the harness's own `PATH`. The persona's tools go before it there.
-        if let Some(route) = self.claude_ssh_route(at.confinement) {
+        // The project's compile cache (Q324), for the chat's sandboxed commands alone: in this
+        // file, never on the harness's own line ([`compile_cache`]). Written whenever the cache
+        // is on, with an ssh route or without one (#7935).
+        let compile_cache = self.compile_cache_script(at);
+        let written = if let Some(route) = self.claude_ssh_route(at.confinement) {
             let tools_first = line
                 .env
                 .iter()
                 .find(|(key, _)| key == tools::FIRST_ON_PATH)
                 .map(|(_, dir)| PathBuf::from(dir));
-            // The project's compile cache (Q324), for the chat's sandboxed commands alone: in
-            // this file, never on the harness's own line ([`compile_cache`]).
-            let compile_cache = self.compile_cache_script(at);
-            match route.write_claude_env(tools_first.as_deref(), compile_cache.as_deref()) {
-                Ok(file) => {
-                    line.env.retain(|(key, _)| key != tools::CLAUDE_ENV_FILE);
-                    line.env.push((
-                        tools::CLAUDE_ENV_FILE.to_owned(),
-                        file.display().to_string(),
-                    ));
-                }
-                Err(err) => {
-                    tracing::warn!("purlis: a chat's ssh route was not handed on ({err})");
-                }
+            Some(route.write_claude_env(tools_first.as_deref(), compile_cache.as_deref()))
+        } else {
+            compile_cache
+                .as_deref()
+                .zip(self.claude_env_folder(at.confinement))
+                .map(|(script, dir)| {
+                    tunnel::write_claude_env_in(
+                        dir,
+                        &format!(
+                            "# Written by purlis as a chat starts (#7935). Claude Code reads this \
+                             before each command\n# (CLAUDE_ENV_FILE). Edits here are overwritten.\n\
+                             {script}"
+                        ),
+                    )
+                })
+        };
+        match written {
+            Some(Ok(file)) => {
+                line.env.retain(|(key, _)| key != tools::CLAUDE_ENV_FILE);
+                line.env.push((
+                    tools::CLAUDE_ENV_FILE.to_owned(),
+                    file.display().to_string(),
+                ));
             }
+            Some(Err(err)) => {
+                tracing::warn!(
+                    "purlis: the file a chat reads before each command was not written ({err})"
+                );
+            }
+            None => {}
         }
         Ok(line)
     }
@@ -5705,15 +5800,18 @@ impl Applied {
         use std::borrow::Cow;
         let resolved = self.tools.as_deref()?;
         #[cfg(feature = "forge-wiring")]
-        if self.forge_route(confinement).is_some()
-            && self.forge.as_ref().is_some_and(|inputs| {
+        if self.forge_route(confinement).is_some() {
+            // A wired chat's `gh` is the route's (#8359): the guard of a chat with none goes.
+            let mut kept = tools::without_guard(resolved.clone(), &self.root, "gh");
+            if self.forge.as_ref().is_some_and(|inputs| {
                 inputs
                     .repos
                     .iter()
                     .any(|repo| repo.kind() == crate::forgewire::ForgeKind::GitLab)
-            })
-        {
-            return tools::without_guard(resolved.clone(), &self.root, "glab").map(Cow::Owned);
+            }) {
+                kept = kept.and_then(|left| tools::without_guard(left, &self.root, "glab"));
+            }
+            return kept.map(Cow::Owned);
         }
         let _ = confinement;
         Some(Cow::Borrowed(resolved))
@@ -5780,6 +5878,18 @@ impl Applied {
         confinement
             .and_then(Confinement::ssh_route)
             .filter(|route| route.is_within(&tunnel::routes_folder(&self.root)))
+    }
+
+    /// **The folder a Claude Code chat with no ssh route has its `CLAUDE_ENV_FILE` written in**
+    /// (#7935): the folder of its own its route would have been written in
+    /// ([`Confinement::routed`]), only one in this project's routes folder, where no chat writes.
+    pub fn claude_env_folder<'c>(&self, confinement: Option<&'c Confinement>) -> Option<&'c Path> {
+        if !matches!(*self.form, Form::ClaudeCode(_)) {
+            return None;
+        }
+        confinement
+            .and_then(Confinement::routed)
+            .filter(|dir| dir.starts_with(tunnel::routes_folder(&self.root)))
     }
 
     /// [`Self::confine_keeping`], its proxy also telling `reached` each connection it carried
@@ -6285,13 +6395,20 @@ impl Confinement {
     /// logged.
     pub fn proxy_only_routed(serving: egress::Serving, within: &Path) -> std::io::Result<Self> {
         let mut confinement = Self::proxy_only(serving)?;
-        match tunnel::routed_in(
-            within,
-            confinement.socks_port(),
-            tools::purlis_binary().as_deref(),
-        ) {
-            Ok((dir, route)) => {
-                confinement.ssh = Some(route);
+        // The folder is kept where the route in it is not written: the file Claude Code reads
+        // before each command goes there all the same ([`Applied::claude_env_folder`], #7935).
+        match tunnel::route_folder_in(within) {
+            Ok(dir) => {
+                match tunnel::SshRoute::write(
+                    dir.path(),
+                    confinement.socks_port(),
+                    tools::purlis_binary().as_deref(),
+                ) {
+                    Ok(route) => confinement.ssh = Some(route),
+                    Err(err) => {
+                        tracing::warn!("purlis: a chat's ssh route was not written ({err})")
+                    }
+                }
                 confinement.routed = Some(Folder::Own(dir));
             }
             Err(err) => tracing::warn!("purlis: a chat's ssh route was not written ({err})"),
@@ -6415,6 +6532,12 @@ impl Confinement {
     /// Its ssh route through its SOCKS port (#1667), where it was written.
     pub fn ssh_route(&self) -> Option<&tunnel::SshRoute> {
         self.ssh.as_ref()
+    }
+
+    /// The folder of its own its ssh route is written in, where no chat writes
+    /// ([`Self::proxy_only_routed`]): there even where the route in it could not be written.
+    pub fn routed(&self) -> Option<&Path> {
+        self.routed.as_ref().map(Folder::path)
     }
 
     /// The loopback port of its proxy's HTTP side.
@@ -7898,24 +8021,34 @@ fn guard_forges_in(
     persona: &str,
     personas: &std::collections::BTreeMap<String, persona::Grants>,
 ) {
-    if !applied
+    if applied
         .confines
         .denied
         .iter()
         .any(|denial| denial.class == Class::Credentials)
     {
-        return;
+        let hosts: Vec<String> = crate::forge::agentidentity::hosts_of_the_project(root)
+            .into_iter()
+            .filter(|found| found.kind == Some(crate::forge::Kind::GitLab))
+            .map(|found| found.host)
+            .collect();
+        let resolved = applied.tools.take().map(|boxed| *boxed);
+        let declared: Vec<String> = persona::of(personas, Some(persona))
+            .map(|grants| grants.tools.iter().map(|tool| tool.name.clone()).collect())
+            .unwrap_or_default();
+        applied.tools =
+            tools::guard_forges(resolved, root, persona, &hosts, &declared).map(Box::new);
     }
-    let hosts: Vec<String> = crate::forge::agentidentity::hosts_of_the_project(root)
-        .into_iter()
-        .filter(|found| found.kind == Some(crate::forge::Kind::GitLab))
-        .map(|found| found.host)
-        .collect();
-    let resolved = applied.tools.take().map(|boxed| *boxed);
-    let declared: Vec<String> = persona::of(personas, Some(persona))
-        .map(|grants| grants.tools.iter().map(|tool| tool.name.clone()).collect())
-        .unwrap_or_default();
-    applied.tools = tools::guard_forges(resolved, root, persona, &hosts, &declared).map(Box::new);
+    // One login (ADR 0128): every chat is on the lock's baseline, so one started with no forge
+    // route has an empty `gh` config. Its `gh` says why, read now, at its start (#8359); the guard
+    // comes off where the route is composed ([`Applied::tools_for_line`]). After the guards above,
+    // which [`tools::guard_forges`] sets whole.
+    #[cfg(feature = "forge-wiring")]
+    if let Some(config_root) = local::config_home() {
+        let said = crate::forgelock::no_route_in(root, &config_root).said();
+        let resolved = applied.tools.take().map(|boxed| *boxed);
+        applied.tools = tools::guard_gh(resolved, root, persona, &said).map(Box::new);
+    }
 }
 
 /// **The floor for a chat of `harness`** in a project that has not turned the sandbox on
@@ -8708,12 +8841,25 @@ pub fn your_level(
     locks: &policy::Locks,
     made: &Made,
 ) -> Option<personal::Choice> {
-    let in_force = personal::in_force(root);
+    your_level_read_as(root, persona, &Plane::read(root), locks, made)
+}
+
+/// [`your_level`], with the project's manifest read as `plane` and its locks as `locks`
+/// (#7900): everything it judges, your level, the team's bound and the project's own level,
+/// judges them, so an answer that read them once reads them no more here.
+pub fn your_level_read_as(
+    root: &Path,
+    persona: Option<&str>,
+    plane: &Plane,
+    locks: &policy::Locks,
+    made: &Made,
+) -> Option<personal::Choice> {
+    let in_force = personal::in_force_read_as(root, plane, locks);
     // What the team's policy and this machine's let a person choose here, and the level of a
     // chat whose person chose none: the project's own — the full sandbox where it turned it on,
     // the floor where it has not, no sandbox once they accepted the team's off (#2071 PR C).
     // Every level below is read through it, the chain's included.
-    let bound = team::allowed_levels_under(root, locks);
+    let bound = team::allowed_levels_read_as(root, plane, locks);
     let held = |level| bounded(level, &bound);
     let own = held(in_force.for_persona(persona));
     let not_off = |level: Option<personal::Choice>| level.filter(|l| *l != personal::Choice::Off);
@@ -8721,7 +8867,7 @@ pub fn your_level(
     let unset = bound.default;
     // A start that does not say how it was made, or whose chain purlis cannot read whole, is
     // never read as a shorter chain: never `off`, and never below the project's own level.
-    let unread = || not_off(own).map(|level| level.min(personal::base(root)));
+    let unread = || not_off(own).map(|level| level.min(personal::base_read_as(root, plane, locks)));
     match made {
         Made::Unnamed | Made::Asked { above: None, .. } => unread(),
         Made::Asked {
@@ -9030,8 +9176,6 @@ pub mod wrapper;
 mod arrived_tests;
 #[cfg(test)]
 mod claude_tests;
-#[cfg(all(test, unix))]
-mod claude_wrap_tests;
 #[cfg(test)]
 mod codex_tests;
 #[cfg(test)]

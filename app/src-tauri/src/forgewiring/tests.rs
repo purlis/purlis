@@ -125,7 +125,9 @@ fn context(open: bool, config_root: &std::path::Path) -> Arc<ProjectContext> {
         config_root: config_root.to_path_buf(),
         sessions: Arc::new(Sessions { open }),
         quarantines: Arc::new(Quarantines::default()),
+        cache_parent: None,
         held: std::sync::Weak::new(),
+        as_the_person: None,
     })
 }
 
@@ -151,8 +153,17 @@ fn push_of(host: &str, repo: &str) -> PushRead {
             old: "0".repeat(40),
             new: "1".repeat(40),
             name: "refs/heads/work".to_owned(),
+            fast_forward_only: false,
         }],
         pack: Vec::new(),
+    }
+}
+
+/// Where a push is read for, where no test reads the clone.
+fn no_clone() -> PushedAt {
+    PushedAt {
+        repo_id: 42,
+        clone: PathBuf::from("/no/such/clone"),
     }
 }
 
@@ -264,7 +275,7 @@ impl HeldForge for TwoTips {
         _: &HeadSha,
         _: bool,
         _: Option<&purlis_core::secrets::keyring::Secret>,
-    ) -> Result<(), purlis_core::heldact::PushError> {
+    ) -> Result<HeadSha, purlis_core::heldact::PushError> {
         unreachable!()
     }
 }
@@ -342,21 +353,7 @@ fn commit_with(dir: &std::path::Path, files: &[(&str, &[u8])], message: &str) ->
 
 /// The thin pack a client sends for `tip` when the forge advertises `have`.
 fn thin_pack(dir: &std::path::Path, tip: &HeadSha, have: &[&HeadSha]) -> Vec<u8> {
-    let mut input = format!("{}\n", tip.as_str());
-    for h in have {
-        input.push_str(&format!("^{}\n", h.as_str()));
-    }
-    let mut child = purlis_core::forklock::spawn(
-        std::process::Command::new("git")
-            .current_dir(dir)
-            .args(["pack-objects", "--stdout", "--revs", "--thin", "-q"])
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped()),
-    )
-    .unwrap();
-    std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
-    child.wait_with_output().unwrap().stdout
+    thin_pack_of(dir, &[tip], have)
 }
 
 const CI: &str = ".github/workflows/ci.yml";
@@ -407,6 +404,30 @@ impl Rebase {
 
     /// [`Self::read`], and whether a quarantine of the push is kept after it.
     fn read_keeping(&self, tip: &HeadSha, pack: &[u8]) -> (Result<(), PushVerdict>, bool) {
+        self.read_as(tip, pack, false)
+    }
+
+    /// [`Self::read`] of a branch the chat holds by the person's Allow, whose update must be a
+    /// fast-forward.
+    fn read_allowed(&self, tip: &HeadSha, pack: &[u8]) -> Result<(), PushVerdict> {
+        self.read_as(tip, pack, true).0
+    }
+
+    /// The chat's commit on the branch's old tip, with `ci` as the CI file: a fast-forward.
+    fn added(&self, ci: &[u8]) -> (HeadSha, Vec<u8>) {
+        git_in(&self.forge, &["checkout", "-q", "-B", "added", "task"]).unwrap();
+        let tip = commit_with(&self.forge, &[(CI, ci), ("b.txt", b"b\n")], "t1");
+        git_in(&self.forge, &["checkout", "-q", "main"]).unwrap();
+        let pack = thin_pack(&self.forge, &tip, &[&self.old_tip, &self.default_tip]);
+        (tip, pack)
+    }
+
+    fn read_as(
+        &self,
+        tip: &HeadSha,
+        pack: &[u8],
+        fast_forward_only: bool,
+    ) -> (Result<(), PushVerdict>, bool) {
         let home = tempfile::tempdir().unwrap();
         let parent = tempfile::tempdir().unwrap();
         let gate = CiPushGate {
@@ -428,7 +449,11 @@ impl Rebase {
                 tip: tip.clone(),
                 old: self.old_tip.as_str(),
                 created: false,
+                fast_forward_only,
                 pack,
+                host: "github.com",
+                repo_path: "acme/app",
+                at: &no_clone(),
             },
         );
         let kept = gate.quarantines.of(7, "acme/app").is_some();
@@ -476,6 +501,200 @@ fn a_held_ci_push_nobody_waits_on_keeps_no_quarantine() {
 
     assert!(matches!(read, Err(PushVerdict::Refuse(_))), "{read:?}");
     assert!(!kept, "the quarantine of a push nobody waits on is let go");
+}
+
+// ---- a branch the chat holds by the person's Allow moves only forward (#7841) ----
+
+#[test]
+fn a_force_push_onto_a_branch_the_chat_holds_by_allow_is_refused_and_nothing_is_sent() {
+    // Floor item 6 of ADR 0125's 2026-11-27 amendment: the branch was someone else's, so a push
+    // that replaces its history is refused, with no ask. The same rebase is let through on a
+    // branch the chat made (above): only the Allow makes it a refusal.
+    let scene = rebase_scene();
+    let (tip, pack) = scene.rebased(b"v2\n");
+    assert!(scene.read(&tip, &pack).is_ok(), "the chat's own branch");
+
+    let why = match scene.read_allowed(&tip, &pack) {
+        Err(PushVerdict::Refuse(why)) => why,
+        other => panic!("not refused: {other:?}"),
+    };
+
+    assert!(why.contains("task was not this chat's"), "{why}");
+    assert!(why.contains("replaces it"), "{why}");
+}
+
+#[test]
+fn a_fast_forward_of_a_branch_the_chat_holds_by_allow_is_sent() {
+    let scene = rebase_scene();
+    let (tip, pack) = scene.added(b"bin\0\n");
+
+    let read = scene.read_allowed(&tip, &pack);
+
+    assert!(read.is_ok(), "{read:?}");
+}
+
+#[test]
+fn pushing_the_branch_s_own_tip_again_to_a_branch_the_chat_holds_by_allow_is_sent() {
+    // An update to the tip it is at already is no change of history.
+    let scene = rebase_scene();
+    let pack = thin_pack(&scene.forge, &scene.old_tip, &[&scene.old_tip]);
+
+    let read = scene.read_allowed(&scene.old_tip.clone(), &pack);
+
+    assert!(read.is_ok(), "{read:?}");
+}
+
+impl Rebase {
+    /// The commit the branch's old tip was made on: a reset of the branch to it is a rewind
+    /// whose pack is empty, for the forge has every object of it.
+    fn older(&self) -> HeadSha {
+        let out = git_in(
+            &self.forge,
+            &["rev-parse", &format!("{}~1", self.old_tip.as_str())],
+        );
+        HeadSha::try_from(String::from_utf8(out.unwrap()).unwrap().trim().to_owned()).unwrap()
+    }
+
+    /// `push` read whole, as [`PushGate::check`] reads it once its repo is known: every update
+    /// against this forge, whose branches are each at the old tip.
+    fn read_push(&self, updates: Vec<PushUpdate>, pack: Vec<u8>) -> PushVerdict {
+        let home = tempfile::tempdir().unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let gate = CiPushGate {
+            parent: parent.path().to_path_buf(),
+            ..gate(context(true, home.path()))
+        };
+        let push = PushRead {
+            host: "github.com".to_owned(),
+            port: 443,
+            repo: "acme/app".to_owned(),
+            updates,
+            pack,
+        };
+        let sources = |_| -> Result<Sources, String> {
+            Ok((
+                Box::new(TwoTips {
+                    default_tip: self.default_tip.clone(),
+                    branch_tip: self.old_tip.clone(),
+                }),
+                Box::new(LocalForge(self.forge.clone())),
+            ))
+        };
+        gate.read_push(
+            &ChatId::new("chat"),
+            7,
+            &Repo::try_from("acme/app").unwrap(),
+            &push,
+            &no_clone(),
+            &sources,
+        )
+    }
+
+    /// An update of `branch` from the old tip to `tip`, marked as the core marks it.
+    fn update(&self, branch: &str, tip: &HeadSha, fast_forward_only: bool) -> PushUpdate {
+        PushUpdate {
+            old: self.old_tip.as_str().to_owned(),
+            new: tip.as_str().to_owned(),
+            name: format!("refs/heads/{branch}"),
+            fast_forward_only,
+        }
+    }
+}
+
+/// The thin pack a client sends for every one of `tips` when the forge advertises `have`.
+fn thin_pack_of(dir: &std::path::Path, tips: &[&HeadSha], have: &[&HeadSha]) -> Vec<u8> {
+    let mut input = String::new();
+    for tip in tips {
+        input.push_str(&format!("{}\n", tip.as_str()));
+    }
+    for h in have {
+        input.push_str(&format!("^{}\n", h.as_str()));
+    }
+    let mut child = purlis_core::forklock::spawn(
+        std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["pack-objects", "--stdout", "--revs", "--thin", "-q"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped()),
+    )
+    .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
+    child.wait_with_output().unwrap().stdout
+}
+
+#[test]
+fn a_reset_of_a_branch_the_chat_holds_by_allow_to_an_older_commit_is_refused_though_it_sends_no_objects()
+ {
+    // A rewind adds no commit, so its pack is empty: only the gate's reading of the forge's
+    // objects shows that it drops the branch's tip. On the chat's own branch the same reset is
+    // no rewind refused: only its CI file (back to the old default's) is read, and held.
+    let scene = rebase_scene();
+    let older = scene.older();
+    let own = match scene.read(&older, &scene.empty()) {
+        Err(PushVerdict::Refuse(why)) => why,
+        other => panic!("not held: {other:?}"),
+    };
+    assert!(own.contains("changes CI files"), "{own}");
+
+    let why = match scene.read_allowed(&older, &scene.empty()) {
+        Err(PushVerdict::Refuse(why)) => why,
+        other => panic!("not refused: {other:?}"),
+    };
+
+    assert!(why.contains("task was not this chat's"), "{why}");
+}
+
+#[test]
+fn the_mark_the_core_put_on_an_update_is_what_the_gate_reads_it_by() {
+    // `check`'s own reading of a push: the same rebase is sent where the core did not mark the
+    // update, and refused where it did.
+    let scene = rebase_scene();
+    let (tip, pack) = scene.rebased(b"v2\n");
+
+    let unmarked = scene.read_push(vec![scene.update("task", &tip, false)], pack.clone());
+    let marked = scene.read_push(vec![scene.update("task", &tip, true)], pack);
+
+    assert!(matches!(unmarked, PushVerdict::Forward), "{unmarked:?}");
+    let why = said(marked);
+    assert!(why.contains("task was not this chat's"), "{why}");
+}
+
+#[test]
+fn a_push_of_two_branches_is_refused_when_its_marked_one_is_rewritten_and_sent_when_only_the_other_is()
+ {
+    let scene = rebase_scene();
+    let (rebased, _) = scene.rebased(b"v2\n");
+    let (added, _) = scene.added(b"bin\0\n");
+    let pack = || {
+        thin_pack_of(
+            &scene.forge,
+            &[&rebased, &added],
+            &[&scene.old_tip, &scene.default_tip],
+        )
+    };
+
+    // The branch the chat holds by Allow (`task`) rewritten, its own (`mine`) moved on.
+    let refused = scene.read_push(
+        vec![
+            scene.update("mine", &added, false),
+            scene.update("task", &rebased, true),
+        ],
+        pack(),
+    );
+    // The branch held by Allow moved on, its own rewritten.
+    let sent = scene.read_push(
+        vec![
+            scene.update("task", &added, true),
+            scene.update("mine", &rebased, false),
+        ],
+        pack(),
+    );
+
+    let why = said(refused);
+    assert!(why.contains("task was not this chat's"), "{why}");
+    assert!(!why.contains("mine"), "{why}");
+    assert!(matches!(sent, PushVerdict::Forward), "{sent:?}");
 }
 
 // ---- a push that sends no new objects: its tip must be in a branch of this repo ----
@@ -557,7 +776,13 @@ fn a_refused_second_sign_in_is_deleted_from_the_keychain_so_no_ask_offers_it_aga
         account: account.clone(),
     };
 
-    over.drop_refused(&HostScope::for_a_test());
+    // A bare token has no refresh token: nothing renews it, and the 401 ends it.
+    let again = over.after_refused(
+        &HostScope::for_a_test(),
+        &purlis_core::secrets::keyring::Secret::new("a-second-token".to_owned()),
+        true,
+    );
+    assert!(again.is_none(), "nothing to push with once more");
 
     assert_eq!(
         availability(keyring.as_ref(), &account),
@@ -571,3 +796,116 @@ fn a_refused_second_sign_in_is_deleted_from_the_keychain_so_no_ask_offers_it_aga
             .is_some()
     );
 }
+
+#[test]
+fn a_ci_file_push_is_offered_without_the_second_sign_in_and_waits_on_it_by_name() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWNONE".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into(), "read:org".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+    // Asked (#8265): the second sign-in not made yet is no reason to ask nobody.
+    assert_eq!(over.offered("github.com"), Ok(()));
+    let Err(Unavailable(why)) = over.available("github.com") else {
+        panic!("no second sign-in is there");
+    };
+    assert!(why.contains("Allow CI files"), "the way to make it: {why}");
+    // And the press is handed nothing to push with.
+    assert!(
+        over.secret("github.com").is_err(),
+        "no credential without the second sign-in"
+    );
+}
+
+#[test]
+fn a_held_ci_file_push_of_a_not_offered_account_waits_on_no_sign_in_so_its_press_can_withdraw_it() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    // GitHub folded `workflow` into the everyday sign-in after the ask was raised.
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWFOLD".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into(), "workflow".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+    assert!(over.offered("github.com").is_err(), "not offered");
+
+    assert_eq!(
+        over.waits_on(),
+        None,
+        "a row that waits on a sign-in disables its Push, and only the press withdraws it"
+    );
+}
+
+#[test]
+fn a_held_ci_file_push_without_the_second_sign_in_waits_on_it() {
+    use purlis_core::forge::accounts::{Method, State};
+    let home = tempfile::tempdir().unwrap();
+    let account = ForgeAccount {
+        id: "01J9WORKFLOWWAIT".into(),
+        kind: Kind::GitHub,
+        host: "github.com".into(),
+        login: "octocat".into(),
+        method: Method::Device,
+        state: State::SignedIn,
+        scopes: Some(vec!["repo".into()]),
+        client_id: None,
+    };
+    let over = WorkflowOver {
+        config_root: home.path().to_path_buf(),
+        account,
+    };
+
+    let said = over.waits_on().expect("waits on the second sign-in");
+
+    assert!(said.contains("Allow CI files"), "{said}");
+}
+
+#[test]
+fn every_reason_a_ci_file_push_is_not_had_reaches_its_chat_whole_when_withdrawn() {
+    use purlis_core::askoutcome::{About, Answer, Outcome};
+    use purlis_core::heldact::Refused;
+    for why in [
+        NOT_OFFERED.to_owned(),
+        NEEDS_SECOND_SIGN_IN.to_owned(),
+        format!("the keychain could not be read: {}", "w".repeat(120)),
+    ] {
+        let said = purlis_core::heldact::said::refused(&Refused::NoWorkflowCredential(why));
+        let told = Outcome {
+            about: About::HeldAct {
+                ask: 1,
+                act: "CI-file push".to_owned(),
+                repo: "o/r".to_owned(),
+                named: "fix-ci".to_owned(),
+            },
+            answer: Answer::Withdrawn { why: said.clone() },
+        }
+        .line();
+
+        assert!(
+            told.contains(&serde_json::to_string(&said).unwrap()),
+            "the remedy is cut: {told}"
+        );
+    }
+}
+
+mod follows_a_published_push;

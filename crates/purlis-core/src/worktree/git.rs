@@ -90,6 +90,7 @@ use std::time::{Duration, Instant};
 mod connecting;
 mod destination;
 mod group;
+pub(crate) mod head;
 mod listing;
 mod network;
 pub mod presence;
@@ -130,6 +131,11 @@ pub const NETWORK: Duration = Duration::from_secs(120);
 /// and was stopped too. It runs once, under the save claim, off any thread a person waits on;
 /// two minutes, as a save's own writes ([`crate::planegit`]'s `WRITE`), still ends.
 pub const WRITES_INDEX: Duration = Duration::from_secs(120);
+
+/// The deadline for a call that writes git's own record of a branch folder (its registration's
+/// lock, taken or taken off): a write, not a read, so it is held to a write's limit, as a
+/// save's own writes are ([`crate::planegit`]'s `WRITE`), and a slow disk is not called stuck.
+pub const WRITES_RECORD: Duration = Duration::from_secs(120);
 
 /// Where to look for git when the inherited `PATH` is not to be trusted.
 ///
@@ -318,11 +324,14 @@ pub(crate) fn path_value(dirs: &[String]) -> String {
 /// module's link check never sees. So a submodule is read by its recorded commit only. What
 /// that costs: uncommitted work inside a submodule does not show in purlis. Plumbing diffs do
 /// not read `diff.ignoreSubmodules`, so they are given the option ([`PLUMBING_DIFFS`]).
-const NO_PROGRAMS: [&str; 8] = [
+const NO_PROGRAMS: [&str; 9] = [
     "core.hooksPath=/dev/null",
     "core.fsmonitor=false",
     // What git names is what the commit holds: no replacement under `refs/replace/` is read.
     "core.useReplaceRefs=false",
+    // A `log` of one path lists the commits that touched that path, never a rename's history
+    // a repository's config asks it to follow (#8100).
+    "log.follow=false",
     "log.showSignature=false",
     "diff.ignoreSubmodules=dirty",
     "status.submoduleSummary=false",
@@ -1199,6 +1208,9 @@ fn proxy_in_env() -> bool {
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
+/// The setting that resets every credential helper ([`Isolated::without_credential_helpers`]).
+const NO_HELPER: &str = "credential.helper=";
+
 /// The one-credential rule (charter `docs/git-policy.md`), put where no config file can
 /// relax it: every call that crosses a network goes over HTTPS with ONE forge CLI's token,
 /// never SSH, never a prompt, never a helper the operator's config happens to name.
@@ -1635,6 +1647,19 @@ impl NetworkRoute {
 }
 
 impl Isolated {
+    /// **The same, with every credential helper reset** (#8538): `credential.helper=` empty on
+    /// the command line, which git reads last, empties the list every config file built, the
+    /// helpers kept for one URL included. For git that reaches no network (a commit, a rebase
+    /// going on), which asks no credential: whatever helper a clone's own config names never
+    /// runs for it. Never for a network call, whose forge helper it would empty too.
+    #[must_use]
+    pub fn without_credential_helpers(mut self) -> Self {
+        if !self.config.iter().any(|setting| setting == NO_HELPER) {
+            self.config.push(NO_HELPER.to_owned());
+        }
+        self
+    }
+
     /// This isolation, its network calls going through `route`.
     #[must_use]
     pub fn through_route(mut self, route: NetworkRoute) -> Self {
@@ -2105,7 +2130,11 @@ pub fn run_status_writing_index(dir: &Path, tuning: Tuning) -> Option<Result<Run
         Err(why) => return Some(Err(why)),
     };
     Some(counted(dir, &args, || {
-        Ok(wait(spawn_with(dir, &args, &extra)?, WRITES_INDEX)?)
+        Ok(wait(
+            spawn_with(dir, &args, &extra)?,
+            WRITES_INDEX,
+            GIT_DEADLINE,
+        )?)
     }))
 }
 
@@ -2259,7 +2288,7 @@ pub(crate) fn run_with_vars(
         Err(answer) => return Ok(as_text(answer)),
     };
     counted(dir, args, || {
-        Ok(wait(spawn_with(dir, args, &extra)?, timeout)?)
+        Ok(wait(spawn_with(dir, args, &extra)?, timeout, GIT_DEADLINE)?)
     })
 }
 
@@ -2275,7 +2304,7 @@ pub fn run(dir: &Path, args: &[&str], timeout: Duration) -> Result<Run, GitUnava
         Err(answer) => return Ok(as_text(answer)),
     };
     counted(dir, args, || {
-        Ok(wait(spawn_with(dir, args, &extra)?, timeout)?)
+        Ok(wait(spawn_with(dir, args, &extra)?, timeout, GIT_DEADLINE)?)
     })
 }
 
@@ -2905,6 +2934,7 @@ fn run_network_shaped(
             None,
             stall,
             watch,
+            GIT_DEADLINE,
         )?))
     })?;
     // Listed once git has run (#959): a call refused before it started reached nobody. Each
@@ -2994,7 +3024,7 @@ pub(crate) fn run_network_handing(
     };
     let started = Instant::now();
     let run = counted(dir, args, || {
-        Ok::<_, GitUnavailable>(wait(spawn_with(dir, args, &extra)?, NETWORK)?)
+        Ok::<_, GitUnavailable>(wait(spawn_with(dir, args, &extra)?, NETWORK, GIT_DEADLINE)?)
     })?;
     for (operation, remote) in destinations(dir, args) {
         crate::netlog::git_call(operation, &remote, run.ok(), started.elapsed());
@@ -3204,8 +3234,10 @@ pub(crate) fn spawn_persons_clone(
 ///
 /// Shared with the forge CLI runner (`crate::forge`), which has the same two hazards: an
 /// undrained pipe that deadlocks the wait, and a child that never answers.
-pub(crate) fn wait(child: Child, timeout: Duration) -> std::io::Result<Run> {
-    let raw = wait_raw(child, timeout)?;
+///
+/// `named` is the deadline's name where it expires ([`crate::applog::expired`]).
+pub(crate) fn wait(child: Child, timeout: Duration, named: &'static str) -> std::io::Result<Run> {
+    let raw = wait_raw_until_named(child, timeout, None, None, named)?;
     Ok(Run {
         code: raw.code,
         out: String::from_utf8_lossy(&raw.out).into_owned(),
@@ -3227,8 +3259,26 @@ fn wait_raw_until(
     called_off: Option<&AtomicBool>,
     stall: Option<Duration>,
 ) -> std::io::Result<RawRun> {
-    wait_raw_watched(child, timeout, called_off, stall, None)
+    wait_raw_until_named(child, timeout, called_off, stall, GIT_DEADLINE)
 }
+
+/// [`wait_raw_until`], its deadline named `named` where it expires.
+fn wait_raw_until_named(
+    child: Child,
+    timeout: Duration,
+    called_off: Option<&AtomicBool>,
+    stall: Option<Duration>,
+    named: &'static str,
+) -> std::io::Result<RawRun> {
+    wait_raw_watched(child, timeout, called_off, stall, None, named)
+}
+
+/// What a git call's deadline is called where it expires ([`crate::applog::expired`]).
+const GIT_DEADLINE: &str = "git's deadline";
+
+/// What a git call's silence limit is called where it expires: the call wrote nothing for that
+/// long.
+const GIT_SILENCE: &str = "git's silence limit";
 
 /// [`wait_raw_until`], handing `watch` each chunk of stderr as the child writes it.
 fn wait_raw_watched(
@@ -3237,6 +3287,7 @@ fn wait_raw_watched(
     called_off: Option<&AtomicBool>,
     stall: Option<Duration>,
     watch: Option<Watch>,
+    named: &'static str,
 ) -> std::io::Result<RawRun> {
     // A caller that reads the output as it comes ([`run_capped`]) took it already.
     let stdout = child.stdout.take();
@@ -3261,6 +3312,9 @@ fn wait_raw_watched(
         ));
     });
 
+    // Inside a mark every call is held to the mark's limit too (R-115).
+    let timeout = mark::capped(timeout);
+    let pid = child.id();
     let started = Instant::now();
     let deadline = started + timeout;
     let mut timed_out = false;
@@ -3276,9 +3330,18 @@ fn wait_raw_watched(
             (seen, moved_at) = (total, now);
         }
         let silent = stall.is_some_and(|limit| now.duration_since(moved_at) >= limit);
-        if now >= deadline || silent || called_off.is_some_and(|off| off.load(Ordering::Relaxed)) {
-            timed_out = now >= deadline;
+        let up = now >= deadline || mark::up(pid);
+        if up || silent || called_off.is_some_and(|off| off.load(Ordering::Relaxed)) {
+            timed_out = up;
+            if timed_out {
+                mark::timed_out();
+            }
             stalled = silent;
+            if timed_out {
+                crate::applog::expired(named, timeout);
+            } else if let Some(limit) = stall.filter(|_| silent) {
+                crate::applog::expired(GIT_SILENCE, limit);
+            }
             stop(&mut child);
             break None;
         }
@@ -3342,6 +3405,106 @@ fn read_counting_watching(
         }
     }
     all
+}
+
+/// **Git inside a removal's mark** (A3b.1, R-115, design §3.4 step 9): every call this thread
+/// makes inside [`mark::within`] is held to the mark's limit (`Limits::git_timeout`), whatever
+/// its own deadline, and a call stopped there is remembered, so the removal fails it as
+/// `GitBusy` rather than reading a stopped git as an answer.
+pub(crate) mod mark {
+    use std::cell::RefCell;
+    use std::time::Duration;
+
+    /// When a call inside a mark is up.
+    #[derive(Clone)]
+    pub(crate) enum Within {
+        /// Once this much time has passed since the call started.
+        After(Duration),
+        /// In a test: once `up` answers true of the call's process id, as a fake clock says.
+        #[cfg(test)]
+        When(std::sync::Arc<dyn Fn(u32) -> bool + Send + Sync>),
+    }
+
+    struct Scope {
+        within: Within,
+        timed_out: bool,
+    }
+
+    thread_local! {
+        static SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `then` with every git call this thread makes held to `within`; what `then` answered,
+    /// and whether any call was stopped for its time.
+    pub(crate) fn within<T>(within: Within, then: impl FnOnce() -> T) -> (T, bool) {
+        struct Restore(Option<Scope>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let before = self.0.take();
+                SCOPE.with(|held| *held.borrow_mut() = before);
+            }
+        }
+        let before = SCOPE.with(|held| {
+            held.borrow_mut().replace(Scope {
+                within,
+                timed_out: false,
+            })
+        });
+        let restore = Restore(before);
+        let answer = then();
+        let timed_out = SCOPE.with(|held| held.borrow().as_ref().is_some_and(|s| s.timed_out));
+        drop(restore);
+        (answer, timed_out)
+    }
+
+    /// `timeout`, no longer than the mark's limit where this thread is inside one.
+    pub(super) fn capped(timeout: Duration) -> Duration {
+        SCOPE.with(|held| match held.borrow().as_ref().map(|s| &s.within) {
+            Some(Within::After(limit)) => timeout.min(*limit),
+            _ => timeout,
+        })
+    }
+
+    /// Whether a test's clock says the call with process id `pid` is up.
+    pub(super) fn up(pid: u32) -> bool {
+        #[cfg(test)]
+        {
+            SCOPE.with(|held| match held.borrow().as_ref().map(|s| &s.within) {
+                Some(Within::When(up)) => up(pid),
+                _ => false,
+            })
+        }
+        #[cfg(not(test))]
+        {
+            let _ = pid;
+            false
+        }
+    }
+
+    /// The mark this thread is inside, where it is in one: for a thread it starts to carry
+    /// ([`carry`]), as [`crate::finished::each_at_most`]'s readers do.
+    pub(crate) fn carried() -> Option<Within> {
+        SCOPE.with(|held| held.borrow().as_ref().map(|s| s.within.clone()))
+    }
+
+    /// Runs `then` inside `carried`, the mark of the thread that started this one, where there
+    /// is one; what it answered, and whether a call was stopped for its time, which the
+    /// starting thread then records as its own ([`timed_out`]).
+    pub(crate) fn carry<T>(carried: Option<Within>, then: impl FnOnce() -> T) -> (T, bool) {
+        match carried {
+            Some(within_) => within(within_, then),
+            None => (then(), false),
+        }
+    }
+
+    /// A call inside the mark was stopped for its time.
+    pub(crate) fn timed_out() {
+        SCOPE.with(|held| {
+            if let Some(scope) = held.borrow_mut().as_mut() {
+                scope.timed_out = true;
+            }
+        });
+    }
 }
 
 #[cfg(test)]

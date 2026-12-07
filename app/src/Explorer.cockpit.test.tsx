@@ -6,7 +6,9 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { Explorer } from "./Explorer";
+import { Explorer, fileFold } from "./Explorer";
+import { keepTreeFolds } from "./explorerFolds";
+import { forgetProjectViews } from "./projectViews";
 import { ChatsHere, fixedChats, nothingKnown } from "./chatState";
 import type {
   AheadBehind,
@@ -31,6 +33,7 @@ import { tipOf } from "./ui/tooltip/tooltip.testkit";
 afterEach(() => {
   cleanup();
   clearMocks();
+  forgetProjectViews();
 });
 
 const PLANE = "/plane" as unknown as PlaneId;
@@ -54,6 +57,7 @@ const ONE: Piece = {
   piece: "one",
   path: "/plane/workspaces/alpha/.worktrees/svc/one",
   branch: "fix/one",
+  name: "fix/one",
   wired: true,
   stale: false,
   said: "",
@@ -88,15 +92,24 @@ const WORKING = chat(3, "steward 3", "/plane/workspaces/alpha/.worktrees/svc/one
 const ELSEWHERE = chat(4, "steward 4", "/plane/workspaces/alpha/svc");
 
 /** The core, answering how far the branch is with `apart`, or refusing with a string. */
-function core(apart: AheadBehind | string) {
+function core(apart: AheadBehind | string, status: unknown = STATUS) {
   mockIPC(
-    (cmd) => {
+    (cmd, args) => {
+      // The branch's own folder holds src/ and README.md; src/ holds main.rs.
       if (cmd === "branch_tree")
-        return {
-          entries: [{ name: "README.md", kind: "file", ignored: false, refused: null }],
-          more: 0,
-        };
-      if (cmd === "branch_status") return STATUS;
+        return (args as { folder?: string } | undefined)?.folder === "src"
+          ? { entries: [{ name: "main.rs", kind: "file", ignored: false, refused: null }], more: 0 }
+          : {
+              entries: [
+                { name: "src", kind: "folder", ignored: false, refused: null },
+                { name: "README.md", kind: "file", ignored: false, refused: null },
+              ],
+              more: 0,
+            };
+      if (cmd === "branch_status") {
+        if (typeof status === "string") throw status;
+        return status;
+      }
       if (cmd === "branch_ahead_behind") {
         if (typeof apart === "string") throw apart;
         return apart;
@@ -125,13 +138,15 @@ function draw({
   onPress = () => {},
   onFocus = () => {},
   plane = PLANE,
+  state = STATE,
 }: {
   offers?: Catalogued;
   onPress?: (offer: Offer) => void;
   onFocus?: (focus: Place | undefined) => void;
   plane?: PlaneId;
+  state?: WorkspaceState;
 } = {}) {
-  return render(cockpit({ offers, onPress, onFocus, plane }));
+  return render(cockpit({ offers, onPress, onFocus, plane, state }));
 }
 
 /** The cockpit as `draw` draws it, for drawing it again with other props. */
@@ -140,18 +155,20 @@ function cockpit({
   onPress = () => {},
   onFocus = () => {},
   plane,
+  state = STATE,
 }: {
   offers?: Catalogued;
   onPress?: (offer: Offer) => void;
   onFocus?: (focus: Place | undefined) => void;
   plane: PlaneId | undefined;
+  state?: WorkspaceState;
 }) {
   return (
     <ChatsHere.Provider value={fixedChats(nothingKnown)}>
       <Explorer
         plane={plane}
         workspace="alpha"
-        state={STATE}
+        state={state}
         chats={[WORKING, ELSEWHERE]}
         spot={undefined}
         onPick={() => {}}
@@ -166,67 +183,167 @@ function cockpit({
   );
 }
 
-const header = () => screen.getByRole("region", { name: "Branch fix/one" });
+/** The narrowed head (N2.1, R-380): its surface, named for the place. */
+const header = () => screen.getByRole("region", { name: "Explorer: only fix/one, svc" });
+/** Line two's facts (R-381, R-440's later part). */
+const facts = () => header().querySelector('[data-part-of="facts"]');
 
 describe("the branch cockpit", () => {
-  it("narrows the explorer to the branch: its state, then its files, and no chat (#1673)", async () => {
+  it("narrows the explorer to the branch: its state, then its folder's own rows with no lone Files row, and no chat (#1673, R-382)", async () => {
     core({ ahead: 2, behind: 1, base: "main" });
     draw();
 
     expect(screen.queryByRole("treegrid", { name: "Repos and branches" })).toBeNull();
-    expect(within(header()).getByRole("heading", { name: "fix/one" })).toBeTruthy();
-    await within(header()).findByText("2 ahead, 1 behind main");
-    await within(header()).findByText("2 changes");
+    expect(
+      within(header()).getByRole("heading", { name: "Explorer: only fix/one, svc" }),
+    ).toHaveTextContent("Only fix/one");
+    await waitFor(() => expect(facts()).toHaveTextContent("svc · ↑2 ↓1 · 2 changes"));
 
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const rows = within(tree).getAllByRole("row");
     // Its files, open with nothing clicked. The chat working in it is the Chats view's.
     expect(rows.some((row) => row.textContent?.includes("steward"))).toBe(false);
-    expect(rows[0].textContent).toContain("Files");
-    expect(rows[0].getAttribute("aria-expanded")).toBe("true");
-    await within(tree).findByRole("row", { name: /README\.md/ });
+    // No lone Files row (R-382): the folder's own rows start the tree, at its first level.
+    const readme = await within(tree).findByRole("row", { name: /README\.md/ });
+    const first = within(tree).getAllByRole("row")[0];
+    expect(first).toHaveAccessibleName(/^src/);
+    expect(first).toHaveAttribute("aria-level", "1");
+    expect(readme).toHaveAttribute("aria-level", "1");
+    expect(within(tree).queryByRole("row", { name: /^Files/ })).toBeNull();
   });
 
-  it("draws no workspaces above the cockpit, and its breadcrumb names the workspace (qw358)", async () => {
+  it("draws no workspaces above the cockpit, and its head's way back out is Whole workspace (qw358, R-381)", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     draw();
-    const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
 
     expect(screen.queryByRole("tree", { name: "Workspaces of this project" })).toBeNull();
     expect(screen.queryByRole("treegrid", { name: "Repos and branches" })).not.toBeInTheDocument();
-    // Which workspace the branch is in is still said, on the way back out.
-    expect(crumbs).toHaveTextContent("alpha");
+    // No breadcrumb: the head names the place once (D8.13).
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+    expect(within(header()).getByRole("button", { name: "Whole workspace" })).toBeTruthy();
+  });
+
+  it("opens the narrowed folder whatever fold was kept for its row before (#8810)", async () => {
+    // A branch row closed in an earlier cockpit, which drew it as its Files row: the narrowed
+    // view draws no row for it, so nothing could open it again.
+    keepTreeFolds(PLANE, {
+      shut: new Set([fileFold("alpha", { repo: "svc", piece: "one", folder: "" })]),
+    });
+    core({ ahead: 0, behind: 0, base: "main" });
+    draw();
+
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
+    await within(tree).findByRole("row", { name: /README\.md/ });
+    expect(screen.queryByText(/^Reading the files of/)).toBeNull();
+  });
+
+  it("copies git's branch from the head (R-381)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    core({ ahead: 0, behind: 0, base: "main" });
+    draw();
+
+    await userEvent.click(within(header()).getByRole("button", { name: "Copy branch name" }));
+    expect(writeText).toHaveBeenCalledWith("fix/one");
+  });
+
+  it("names the place by the folder's name core made, and copies git's branch (#8804, D28.37)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    core({ ahead: 0, behind: 0, base: "main" });
+    const branch = "8804-narrow-the-head-to-the-folder-s-name-t7dxtpke";
+    draw({
+      state: {
+        ...STATE,
+        pieces: { svc: [{ ...ONE, branch, name: "Narrow the head to the folder's name" }] },
+      },
+    });
+
+    const head = screen.getByRole("region", {
+      name: "Explorer: only Narrow the head to the folder's name, svc",
+    });
+    await userEvent.click(within(head).getByRole("button", { name: "Copy branch name" }));
+    expect(writeText).toHaveBeenCalledWith(branch);
+  });
+
+  it("never draws the folder's raw name before its repo's listing comes, only the repo's (#9089)", async () => {
+    core({ ahead: 0, behind: 0, base: "main" });
+    const view = draw({ state: { ...STATE, pieces: {} } });
+
+    // The listing is still to come: the head names the repo alone, not `one`, the folder's own
+    // name, which core would then word and so make the head flip.
+    expect(screen.getByRole("region", { name: "Explorer: only svc" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /only one/ })).toBeNull();
+
+    view.rerender(
+      cockpit({
+        plane: PLANE,
+        state: { ...STATE, pieces: { svc: [{ ...ONE, name: "Fix one" }] } },
+      }),
+    );
+    expect(screen.getByRole("region", { name: "Explorer: only Fix one, svc" })).toBeInTheDocument();
+  });
+
+  it("copies nothing on a detached HEAD, never the folder's name (#8810)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    core({ ahead: 0, behind: 0, base: "main" });
+    // Core names a folder on no branch by its own name, as words (D28.37).
+    draw({ state: { ...STATE, pieces: { svc: [{ ...ONE, branch: null, name: "One" }] } } });
+
+    const head = screen.getByRole("region", { name: "Explorer: only One, svc" });
+    const copy = within(head).getByRole("button", { name: "Copy branch name" });
+    expect(copy).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(copy);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("says both troubles when how far it is and what it changed both fail to read (#8810)", async () => {
+    core("git could not count the branch", "git could not read the status");
+    draw();
+
+    const said = await within(header()).findByRole("alert");
+    expect(said).toHaveTextContent("git could not count the branch");
+    expect(said).toHaveTextContent("git could not read the status");
+  });
+
+  it("reads a status the core answers with null as no changes read yet, and draws on (#8810)", async () => {
+    core({ ahead: 2, behind: 1, base: "main" }, null);
+    draw();
+
+    await waitFor(() => expect(facts()).toHaveTextContent(/^svc · ↑2 ↓1$/));
+    expect(screen.getByRole("treegrid", { name: "Files of fix/one in svc" })).toBeInTheDocument();
   });
 
   it("says a branch with no base recorded has none, rather than a count", async () => {
     core({ ahead: 0, behind: 0, base: null });
     draw();
 
-    await within(header()).findByText("No base recorded");
+    await waitFor(() => expect(facts()).toHaveTextContent("svc · No base recorded"));
   });
 
   it("says a count the core stopped past its cap as that many or more (#1152)", async () => {
     core({ ahead: 10_001, behind: 1234, base: "main" });
     draw();
 
-    await within(header()).findByText("10,000+ ahead, 1,234 behind main");
+    await waitFor(() => expect(facts()).toHaveTextContent("svc · ↑10,000+ ↓1,234"));
   });
 
   it("says a count of exactly the cap as it is (#1152)", async () => {
     core({ ahead: 3, behind: 10_000, base: "main" });
     draw();
 
-    await within(header()).findByText("3 ahead, 10,000 behind main");
+    await waitFor(() => expect(facts()).toHaveTextContent("svc · ↑3 ↓10,000"));
   });
 
   it("says why it could not read how far the branch is", async () => {
     core("charter could not read the branch: it took too long");
     draw();
 
-    await within(header()).findByText(/it took too long/);
+    expect(await within(header()).findByRole("alert")).toHaveTextContent(/it took too long/);
   });
 
-  it("runs the explorer's own Merge and Done rows from its header", async () => {
+  it("runs the explorer's own Merge into main and Mark done rows from its head", async () => {
     core({ ahead: 1, behind: 0, base: "main" });
     const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc");
     const done = offer("worktree.done:svc/one", "Mark branch fix/one done", false);
@@ -239,8 +356,8 @@ describe("the branch cockpit", () => {
       onPress,
     });
 
-    await userEvent.click(within(header()).getByRole("button", { name: "Merge" }));
-    const doneButton = within(header()).getByRole("button", { name: "Done" });
+    await userEvent.click(within(header()).getByRole("button", { name: "Merge into main" }));
+    const doneButton = within(header()).getByRole("button", { name: "Mark done" });
 
     expect(onPress).toHaveBeenCalledWith(merge);
     // A row the catalogue cannot run is drawn, disabled, with why.
@@ -248,18 +365,16 @@ describe("the branch cockpit", () => {
     expect(tipOf(doneButton)).toContain("no project");
   });
 
-  it("steps back out on Esc and on the breadcrumb", async () => {
+  it("steps back out on Esc and on Whole workspace", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     const onFocus = vi.fn();
     draw({ onFocus });
 
-    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(crumbs).getByText("fix/one").getAttribute("aria-current")).toBe("location");
-    await userEvent.click(within(crumbs).getByRole("button", { name: "alpha" }));
+    await userEvent.click(within(header()).getByRole("button", { name: "Whole workspace" }));
     expect(onFocus).toHaveBeenLastCalledWith(undefined);
 
     onFocus.mockClear();
-    screen.getByRole("row", { name: /^Files/ }).focus();
+    (await screen.findByRole("row", { name: /README\.md/ })).focus();
     await userEvent.keyboard("{Escape}");
     expect(onFocus).toHaveBeenLastCalledWith(undefined);
   });
@@ -268,12 +383,10 @@ describe("the branch cockpit", () => {
     core({ ahead: 0, behind: 0, base: "main" });
     const onFocus = vi.fn();
     draw({ onFocus });
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
     const readme = await within(tree).findByRole("row", { name: /README\.md/ });
 
-    within(tree)
-      .getByRole("row", { name: /^Files/ })
-      .focus();
+    within(tree).getByRole("row", { name: /^src/ }).focus();
     await userEvent.keyboard("{ArrowDown}");
     await waitFor(() => expect(readme).toHaveFocus());
     // A file's path is the pointer's tooltip alone: no tooltip is up to spend the Esc on.
@@ -282,34 +395,27 @@ describe("the branch cockpit", () => {
     expect(onFocus).toHaveBeenLastCalledWith(undefined);
   });
 
-  it("keeps the keyboard on its row when the plane's read lands and its rows start dragging (#3532)", async () => {
+  it("keeps its tree when the plane's read lands and its rows start dragging (#3532)", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
-    // Drawn before the window knows its plane: nothing is read, and no row is dragged yet.
+    // Drawn before the window knows its plane: nothing is read, and no row is dragged yet. With
+    // no lone Files row (R-382), the folder's rows come with the read.
     const { rerender } = render(cockpit({ plane: undefined }));
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
-    const filesRow = within(tree).getByRole("row", { name: /^Files/ });
-    act(() => filesRow.focus());
-    expect(filesRow).toHaveFocus();
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
 
-    // The plane arrives: the rows can be dragged onto a chat from now, and the tree is the same
-    // tree, so the row the keyboard is on is still on the page and still has it.
+    // The plane arrives: the tree is the same tree, and its rows can be dragged onto a chat.
     rerender(cockpit({ plane: PLANE }));
-    await screen.findByRole("row", { name: /README\.md/ });
-    expect(screen.getByRole("treegrid", { name: "Files of fix/one" })).toBe(tree);
-    expect(filesRow.isConnected).toBe(true);
-    expect(filesRow).toHaveFocus();
-    expect(
-      within(tree)
-        .getByRole("row", { name: /README\.md/ })
-        .getAttribute("draggable"),
-    ).toBe("true");
+    const readme = await within(tree).findByRole("row", { name: /README\.md/ });
+    expect(screen.getByRole("treegrid", { name: "Files of fix/one in svc" })).toBe(tree);
+    act(() => readme.focus());
+    expect(readme).toHaveFocus();
+    expect(readme.getAttribute("draggable")).toBe("true");
   });
 
   it("moves between its rows with the arrows", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     draw();
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
-    const filesRow = within(tree).getByRole("row", { name: /^Files/ });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
+    const filesRow = await within(tree).findByRole("row", { name: /^src/ });
     const readme = await within(tree).findByRole("row", { name: /README\.md/ });
 
     filesRow.focus();
@@ -319,7 +425,7 @@ describe("the branch cockpit", () => {
     expect(document.activeElement).toBe(filesRow);
   });
 
-  it("closes its files on ArrowLeft, and they stay closed", async () => {
+  it("closes a folder on ArrowLeft, and it stays closed", async () => {
     core({ ahead: 0, behind: 0, base: "main" });
     const cockpit = (chats: OpenChat[]) => (
       <ChatsHere.Provider value={fixedChats(nothingKnown)}>
@@ -340,18 +446,20 @@ describe("the branch cockpit", () => {
       </ChatsHere.Provider>
     );
     const { rerender } = render(cockpit([WORKING, ELSEWHERE]));
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
-    const filesRow = () => within(tree).getByRole("row", { name: /^Files/ });
-    await within(tree).findByRole("row", { name: /README\.md/ });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
+    const filesRow = () => within(tree).getByRole("row", { name: /^src/ });
+    await within(tree).findByRole("row", { name: /^src/ });
 
     filesRow().focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await within(tree).findByRole("row", { name: /main\.rs/ });
     await userEvent.keyboard("{ArrowLeft}");
 
     expect(filesRow().getAttribute("aria-expanded")).toBe("false");
     // Drawn again with what the window now says — a chat ended — and still closed.
     rerender(cockpit([ELSEWHERE]));
     expect(filesRow().getAttribute("aria-expanded")).toBe("false");
-    expect(within(tree).queryByRole("row", { name: /README/ })).toBeNull();
+    expect(within(tree).queryByRole("row", { name: /main\.rs/ })).toBeNull();
   });
 
   it("lands the keyboard on the branch's row when Esc steps back out", async () => {
@@ -381,7 +489,7 @@ describe("the branch cockpit", () => {
       </ChatsHere.Provider>,
     );
 
-    screen.getByRole("row", { name: /^Files/ }).focus();
+    (await screen.findByRole("row", { name: /README\.md/ })).focus();
     await userEvent.keyboard("{Escape}");
 
     await screen.findByRole("treegrid", { name: "Repos and branches" });
@@ -395,7 +503,7 @@ describe("the branch cockpit", () => {
     core({ ahead: 0, behind: 0, base: "main" });
     const onFocus = vi.fn();
     draw({ onFocus });
-    const tree = screen.getByRole("treegrid", { name: "Files of fix/one" });
+    const tree = screen.getByRole("treegrid", { name: "Files of fix/one in svc" });
 
     fireEvent.contextMenu(await within(tree).findByRole("row", { name: /README\.md/ }));
     const menu = await screen.findByRole("menu");
@@ -404,7 +512,7 @@ describe("the branch cockpit", () => {
 
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     expect(onFocus).not.toHaveBeenCalled();
-    expect(screen.getByRole("treegrid", { name: "Files of fix/one" })).toBeTruthy();
+    expect(screen.getByRole("treegrid", { name: "Files of fix/one in svc" })).toBeTruthy();
   });
 
   it("is drawn while its repo is still listed, and not once the repo is gone, refused or lists no such branch", () => {
@@ -427,7 +535,7 @@ describe("the branch cockpit", () => {
           />
         </ChatsHere.Provider>,
       );
-    const cockpitDrawn = () => screen.queryByRole("region", { name: /^Branch / }) !== null;
+    const cockpitDrawn = () => screen.queryByRole("region", { name: /^Explorer: only / }) !== null;
 
     drawWith({ ...STATE, pieces: {}, piecesRefused: { svc: "git refused" } });
     expect(cockpitDrawn()).toBe(false);
@@ -500,19 +608,32 @@ describe("a repo's own folder's cockpit (#1152)", () => {
       </ChatsHere.Provider>,
     );
 
+  it("opens the repo's own folder when its row was closed in the one-repo workspace (#8810)", async () => {
+    // The repo's row in a workspace of one repo, closed there: the same fold as the narrowed top.
+    keepTreeFolds(PLANE, {
+      shut: new Set([fileFold("alpha", { repo: "svc", piece: null, folder: "" })]),
+    });
+    core({ ahead: 1, behind: 0, base: "origin/main" });
+    drawRepo(REPO_STATE);
+
+    const tree = screen.getByRole("treegrid", { name: "Files of svc" });
+    await within(tree).findByRole("row", { name: /README\.md/ });
+    expect(screen.queryByText(/^Reading the files of/)).toBeNull();
+  });
+
   it("narrows the explorer to the clone: its branch, its files, and no Merge or Done", async () => {
     core({ ahead: 1, behind: 0, base: "origin/main" });
     const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc");
     drawRepo(REPO_STATE, new Map([[merge.id, merge]]));
 
-    const head = screen.getByRole("region", { name: "Repo svc" });
-    expect(within(head).getByRole("heading", { name: "svc" })).toBeTruthy();
-    await within(head).findByText("on main · 1 ahead, 0 behind origin/main");
-    expect(within(head).queryByRole("button", { name: "Merge" })).toBeNull();
-    expect(within(head).queryByRole("button", { name: "Done" })).toBeNull();
-
-    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(within(crumbs).getByText("svc").getAttribute("aria-current")).toBe("location");
+    const head = screen.getByRole("region", { name: "Explorer: only svc" });
+    expect(within(head).getByRole("heading", { name: "Explorer: only svc" })).toBeTruthy();
+    // A repo's own folder reads "on main", with none of Merge, Done and Copy branch name (R-381).
+    await waitFor(() =>
+      expect(head.querySelector('[data-part-of="facts"]')).toHaveTextContent(/^svc · on main/),
+    );
+    for (const name of ["Merge into main", "Mark done", "Copy branch name"])
+      expect(within(head).queryByRole("button", { name })).toBeNull();
 
     const tree = screen.getByRole("treegrid", { name: "Files of svc" });
     const rows = within(tree).getAllByRole("row");
@@ -523,11 +644,11 @@ describe("a repo's own folder's cockpit (#1152)", () => {
   it("stands while the workspace holds the repo, and not once it is gone", () => {
     core({ ahead: 0, behind: 0, base: null });
     drawRepo(REPO_STATE);
-    expect(screen.queryByRole("region", { name: "Repo svc" })).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Explorer: only svc" })).not.toBeNull();
     cleanup();
 
     drawRepo({ ...REPO_STATE, panels: { ...PANELS, repos: [] } });
-    expect(screen.queryByRole("region", { name: "Repo svc" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Explorer: only svc" })).toBeNull();
   });
 });
 
@@ -561,7 +682,7 @@ describe("the cockpit beside the Repos view (#1737)", () => {
       </ChatsHere.Provider>,
     );
     // The cockpit is Explorer's; the Repos view keeps its tree, and the trouble with it.
-    expect(screen.getByRole("region", { name: "Branch fix/one" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Explorer: only fix/one, svc" })).toBeTruthy();
     expect(screen.getByRole("treegrid", { name: "Repos and branches" })).toBeTruthy();
     expect(said()).toBe(1);
     expect(

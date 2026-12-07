@@ -88,6 +88,12 @@ pub struct State {
     pub refuses: Option<String>,
     /// Answers a push with the forge's 401 to the second sign-in, in these words.
     pub second_refused: Option<String>,
+    /// Answers the next push alone with the forge's 401 to the second sign-in, in these words: a
+    /// token that expired while its push was held (#8576).
+    pub second_refused_once: Option<String>,
+    /// Answers a push with this failure (#7691): one to try again, or one whose outcome is not
+    /// known, or purlis's own refusal to send it (#8275).
+    pub push_fails: Option<PushError>,
     /// Refuses only the making of a release, in these words.
     pub fail_release: Option<String>,
     /// Every act performed, as one line each, in order.
@@ -272,13 +278,19 @@ impl HeldForge for Fake {
         base: &HeadSha,
         new_branch: bool,
         workflow: Option<&Secret>,
-    ) -> Result<(), PushError> {
+    ) -> Result<HeadSha, PushError> {
         self.with(|s| {
             if let Some(why) = &s.refuses {
                 return Err(why.clone().into());
             }
             if let Some(why) = &s.second_refused {
                 return Err(PushError::SecondSignInRefused(why.clone()));
+            }
+            if let Some(why) = s.second_refused_once.take() {
+                return Err(PushError::SecondSignInRefused(why));
+            }
+            if let Some(why) = &s.push_fails {
+                return Err(why.clone());
             }
             s.log.push(format!(
                 "push_tip {} {} {} base={} new_branch={} second_credential={}",
@@ -289,7 +301,8 @@ impl HeldForge for Fake {
                 new_branch,
                 workflow.is_some()
             ));
-            Ok(())
+            // The forge's commit on the base, never the tip: one id that is neither.
+            Ok(HeadSha::try_from("e".repeat(40)).expect("a commit id"))
         })
     }
 }
@@ -313,6 +326,8 @@ pub struct Second {
     pub reads: AtomicUsize,
     /// How many times the forge's refusal of the credential was reported.
     pub refusals: AtomicUsize,
+    /// Whether a refused credential is renewed, once, when it may be (#8576).
+    pub renews: bool,
 }
 
 impl Second {
@@ -321,6 +336,7 @@ impl Second {
             there: true,
             reads: AtomicUsize::new(0),
             refusals: AtomicUsize::new(0),
+            renews: false,
         }
     }
 
@@ -329,6 +345,7 @@ impl Second {
             there: false,
             reads: AtomicUsize::new(0),
             refusals: AtomicUsize::new(0),
+            renews: false,
         }
     }
 
@@ -358,8 +375,9 @@ impl WorkflowCredential for Second {
         Ok(Secret::new("the-workflow-token".to_owned()))
     }
 
-    fn refused(&self, _: &str) {
+    fn refused(&self, _: &str, _: &Secret, may_renew: bool) -> Option<Secret> {
         self.refusals.fetch_add(1, Ordering::SeqCst);
+        (self.renews && may_renew).then(|| Secret::new("the-renewed-workflow-token".to_owned()))
     }
 }
 

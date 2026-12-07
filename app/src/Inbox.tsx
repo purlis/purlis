@@ -3,6 +3,7 @@
 
 import { ALLOWED_LIST, askSettingsLink, OPEN_ALLOWED_LIST } from "./settings/links";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -241,8 +242,13 @@ export const NOTICES = "Notices";
  * there, a Smart close that stopped. Each has Dismiss, and Go to chat where it is about one; a
  * refused dispatch has its own three answers. **Mark all read and Dismiss all act on updates
  * alone** (I-10): an ask is never answered in bulk, so neither button is drawn among them.
+ *
+ * **Memoised** (FS-W3, #7911): what it is handed to draw inside it (`notices`, `project`,
+ * `quietTop`) is made once by the window and held while its props stand, so a draw of the window
+ * that moves nothing a part reads, such as a change to the project's settings, draws none of its
+ * parts.
  */
-export function Inbox({
+export const Inbox = memo(function Inbox({
   part,
   plane,
   asks,
@@ -1129,7 +1135,7 @@ export function Inbox({
   ) : (
     <SeenRowsOf.Provider value={seen}>{drawn}</SeenRowsOf.Provider>
   );
-}
+});
 
 /** Where the window's own lines are drawn in a project's Inbox, and how many there are. */
 export type WindowLines = {

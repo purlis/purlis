@@ -75,8 +75,18 @@ fn signing_isolation(held: &Held) -> purlis_core::worktree::git::Isolated {
     }
 }
 
+/// **Who is open, as a brokered prune reads it** (A2.4): as the project's sweeper reads it, on
+/// the app's clock, through a reader of its own ([`crate::sweeper::who_is_open`]), so it never
+/// takes the answer to a call the sweeper sent; not known while the project has no sweeper.
+pub(crate) fn a_prune_s_reader(held: &Held) -> purlis_core::gitbroker::Open {
+    held.app_clock()
+        .map_or(purlis_core::gitbroker::Open::NotKnown, |time| {
+            purlis_core::gitbroker::Open::Reading(crate::sweeper::who_is_open(held, &time))
+        })
+}
+
 /// The app's own record of chat `chat`, or the answer where it has none open.
-fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
+pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
     let Some(open) = held
         .chats()
         .open_now()
@@ -96,6 +106,8 @@ fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         // Started without the sandbox by the record of how its run started (#2692): a run with
         // no record is held as sandboxed here, where a chat with no sandbox is let reach more.
         unsandboxed: held.chats().started_unsandboxed(chat),
+        // Who is open, read only when a prune asks, again at each of its checks (A2.4).
+        open: a_prune_s_reader(held),
         // The project's git is held whole only where this window compiled the chat's sandbox
         // and the chat runs in it.
         roots_git_held: held.chats().runs_sandboxed(chat)
@@ -110,7 +122,7 @@ fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         config: held.config().map(std::path::Path::to_path_buf),
         id: held.chats().id_of(chat),
         live: Some(live_chats(held)),
-        policy: held.chats().handed_from(chat).and_then(|from| from.policy),
+        policy: held.chats().chain_floor(chat),
     })
 }
 
@@ -128,6 +140,8 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
                 id: held.chats().id_of(open.session)?,
                 chat: Some(open.session),
                 back: true,
+                // Chat-chosen text: core cleans it before it says it (D28.14).
+                title: Some(open.name),
             })
         })
         .collect();
@@ -136,6 +150,7 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
             id,
             chat,
             back: false,
+            title: None,
         }
     }));
     live
@@ -199,22 +214,38 @@ pub fn commit(held: &Held, ask: &CommitAsk) -> Answer {
     answer
 }
 
-/// What a chat is told when the app is asked to push or update for it and it has no forge route.
+/// What a chat is told when the app is asked to push or update for it and it has no forge route,
+/// where why is not known.
 #[cfg(feature = "forge-wiring")]
 const NO_ROUTE: &str = "This chat has no forge route, so the app does not push or update for it \
     with a login of yours. Sign in under Settings › You › Accounts, trust this clone, and start \
     the chat again. Nothing was sent.";
+
+/// [`NO_ROUTE`], naming why the chat has no route and the fix (#8359), where `cause` says.
+#[cfg(feature = "forge-wiring")]
+fn no_route(cause: Option<purlis_core::forgelock::NoRoute>) -> String {
+    match cause {
+        Some(cause) => format!(
+            "This chat has no forge route, so the app does not push or update for it with a \
+             login of yours. {} Nothing was sent.",
+            cause.remedy()
+        ),
+        None => NO_ROUTE.to_owned(),
+    }
+}
 
 /// **The route the app's git takes for a chat's `work`** (one login, ADR 0128): `Some` where the
 /// work reaches the network and the chat has a route, which it goes through; `None` for work that
 /// reaches none, and for the project's own update and save where the chat has no route (they keep
 /// the window's sign-in, a purlis account, never a CLI login); and the sentence where a push or an
 /// update of a branch folder or clone has no route, which is never answered with a login of the
-/// person's. `found` is what [`crate::forgeroute::git_route`] said of the chat.
+/// person's. `found` is what [`crate::forgeroute::git_route`] said of the chat, and `cause` reads
+/// why a chat has none, asked only for that sentence.
 #[cfg(feature = "forge-wiring")]
 fn route_for(
     work: &GitWork,
     found: Option<std::io::Result<purlis_core::worktree::git::NetworkRoute>>,
+    cause: &dyn Fn() -> Option<purlis_core::forgelock::NoRoute>,
 ) -> Result<Option<purlis_core::worktree::git::NetworkRoute>, String> {
     let on_the_network = matches!(
         work,
@@ -230,7 +261,7 @@ fn route_for(
             "purlis could not set up this chat's forge route for its git ({why}), so nothing was \
              sent."
         )),
-        None if on_the_network => Err(NO_ROUTE.to_owned()),
+        None if on_the_network => Err(no_route(cause())),
         None => Ok(None),
     }
 }
@@ -259,6 +290,8 @@ pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
         GitWork::WorktreeUpdate { repo, piece, .. } => format!("worktree update {repo} {piece}"),
         GitWork::WorktreePush { repo, piece, .. } => format!("worktree push {repo} {piece}"),
         GitWork::WorktreeRemove { repo, piece, .. } => format!("worktree remove {repo} {piece}"),
+        GitWork::WorktreeDone { repo, piece } => format!("worktree done {repo} {piece}"),
+        GitWork::WorktreeAbandon { repo, piece, .. } => format!("worktree abandon {repo} {piece}"),
         GitWork::CloneUpdate { repo, .. } => format!("worktree update {repo}"),
         GitWork::WorktreePrune { repo, .. } => match repo {
             Some(repo) => format!("worktree prune {repo}"),
@@ -278,7 +311,11 @@ pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
     // gets no push or update from the app: that is said, never a silent fall back to the login.
     #[cfg(feature = "forge-wiring")]
     let (isolation, through_route) =
-        match route_for(&ask.work, crate::forgeroute::git_route(ask.chat)) {
+        match route_for(&ask.work, crate::forgeroute::git_route(ask.chat), &|| {
+            crate::forgeaccounts::config_root()
+                .ok()
+                .map(|config_root| purlis_core::forgelock::no_route_in(held.root(), &config_root))
+        }) {
             Ok(Some(route)) => (isolation.through_route(route), true),
             Ok(None) => (isolation, false),
             Err(why) => return Answer::No { why },
@@ -388,16 +425,19 @@ mod route_tests {
 
     #[test]
     fn a_push_or_an_update_of_a_chat_with_a_route_goes_through_it() {
-        assert!(matches!(route_for(&push(), Some(route())), Ok(Some(_))));
         assert!(matches!(
-            route_for(&GitWork::RootUpdate {}, Some(route())),
+            route_for(&push(), Some(route()), &|| None),
+            Ok(Some(_))
+        ));
+        assert!(matches!(
+            route_for(&GitWork::RootUpdate {}, Some(route()), &|| None),
             Ok(Some(_))
         ));
     }
 
     #[test]
     fn a_push_of_a_chat_with_no_route_is_refused_and_never_falls_back_to_a_login() {
-        let said = route_for(&push(), None).unwrap_err();
+        let said = route_for(&push(), None, &|| None).unwrap_err();
         assert!(
             said.contains("no forge route") && said.contains("Nothing was sent"),
             "{said}"
@@ -406,18 +446,32 @@ mod route_tests {
             repo: "app".into(),
             step: purlis_core::hookwire::UpdateStep::Start { base: None },
         };
-        assert!(route_for(&update, None).is_err());
+        assert!(route_for(&update, None, &|| None).is_err());
+    }
+
+    #[test]
+    fn a_push_of_a_chat_with_no_route_names_why_and_the_fix() {
+        use purlis_core::forgelock::NoRoute;
+        let said = route_for(&push(), None, &|| Some(NoRoute::Untrusted(4))).unwrap_err();
+        assert!(said.contains("no forge route"), "{said}");
+        assert!(
+            said.contains("4 clones of this project are not trusted"),
+            "{said}"
+        );
+        assert!(said.contains("Trust these clones"), "{said}");
+        assert!(said.contains("start the chat again"), "{said}");
+        assert!(said.ends_with("Nothing was sent."), "{said}");
     }
 
     #[test]
     fn the_projects_own_update_and_save_keep_the_windows_sign_in_where_there_is_no_route() {
-        assert_eq!(route_for(&GitWork::RootUpdate {}, None), Ok(None));
+        assert_eq!(route_for(&GitWork::RootUpdate {}, None, &|| None), Ok(None));
     }
 
     #[test]
     fn a_route_that_cannot_be_made_refuses_and_says_so() {
         let broken = Err(std::io::Error::other("bad path"));
-        let said = route_for(&push(), Some(broken)).unwrap_err();
+        let said = route_for(&push(), Some(broken), &|| None).unwrap_err();
         assert!(
             said.contains("bad path") && said.contains("nothing was sent"),
             "{said}"
@@ -431,6 +485,6 @@ mod route_tests {
             piece: "p".into(),
             delete_branch: false,
         };
-        assert_eq!(route_for(&remove, None), Ok(None));
+        assert_eq!(route_for(&remove, None, &|| None), Ok(None));
     }
 }

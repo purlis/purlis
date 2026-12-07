@@ -45,7 +45,7 @@ pub async fn answer_secret_ask(
     remember: Option<String>,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("answering a secret ask", move || {
+    crate::answer("answer_secret_ask", "answering a secret ask", move || {
         secret_answered(
             &held,
             id,
@@ -71,15 +71,19 @@ pub async fn link_secret_ask(
     remember: Option<String>,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("linking a secret ask to an entry", move || {
-        answered_with(
-            &held,
-            id,
-            Answer::Link(Target { vault, key }),
-            Named::as_asked(),
-            remember.as_deref(),
-        )
-    })
+    crate::answer(
+        "link_secret_ask",
+        "linking a secret ask to an entry",
+        move || {
+            answered_with(
+                &held,
+                id,
+                Answer::Link(Target { vault, key }),
+                Named::as_asked(),
+                remember.as_deref(),
+            )
+        },
+    )
     .await
 }
 
@@ -156,7 +160,7 @@ pub async fn answer_run_grant(
 ) -> Result<Option<crate::vaultroute::VaultAnswered>, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
-    crate::off_the_window("answering a run grant", move || {
+    crate::answer("answer_run_grant", "answering a run grant", move || {
         let values = values
             .into_iter()
             .map(|one| (one.key, one.value.into_value()))
@@ -896,9 +900,11 @@ pub async fn secret_ask_entries(
     id: u32,
 ) -> Result<Vec<EntriesOf>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("listing the entries a secret ask may link to", move || {
-        entries_for(&held, id)
-    })
+    crate::answer(
+        "secret_ask_entries",
+        "listing the entries a secret ask may link to",
+        move || entries_for(&held, id),
+    )
     .await
 }
 
@@ -913,7 +919,8 @@ pub async fn run_ask_entries(
     id: u32,
 ) -> Result<Vec<EntriesOf>, String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window(
+    crate::answer(
+        "run_ask_entries",
         "listing the entries a run's notice may link to",
         move || run_entries_for(&held, id),
     )
@@ -1189,7 +1196,13 @@ pub fn asked(
     match purlis_core::secrets::ask::raised(&ctx, held.secret_asks(), chat, asked, &|| {
         held.chats().asks_may_have_moved();
     }) {
-        Ok(said) => Answer::Secret(said),
+        Ok(said) => Answer::Secret(crate::vaultroute::allow_asked(
+            held.plane_id(),
+            held.vault_refusals(),
+            &asker,
+            &**held.vault_refused_teller(),
+            said,
+        )),
         Err(why) => Answer::No { why },
     }
 }

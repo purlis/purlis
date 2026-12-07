@@ -33,7 +33,9 @@
 //! everyday token for a GitLab account, to the app alone.
 
 use super::*;
-use crate::forge::refresh::Trouble;
+use crate::forge::oauth::{Endpoint, Endpoints, Https};
+use crate::forge::refresh::{AHEAD, REFRESH_LOCK, REFRESHING, Renewed, Trouble, renewed};
+use crate::forge::registration;
 
 /// What a person is told after a second sign-in has begun and ended without a kept token: [`begin`]
 /// already recorded the account's scopes as not known, so "nothing changed" would be untrue.
@@ -47,7 +49,7 @@ pub const SCOPE: &str = "workflow";
 const ITEM: &str = "workflow";
 
 /// Whether a CI-file push can be performed for an account, and what it needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Availability {
     /// The second token is kept (GitHub), or the account is GitLab's, whose one token serves.
     Ready,
@@ -57,6 +59,12 @@ pub enum Availability {
     /// GitHub folded `workflow` into the everyday token, so the two cannot be kept apart: a
     /// CI-file push is not offered, and the person pushes it from their own terminal.
     NotOffered,
+    /// The keychain could not be read now (it is locked, or it would ask the person with its
+    /// dialogs off), so purlis cannot tell whether the second token is there, in the store's own
+    /// words. **Never read as [`Availability::NeedsPress`]** (#8265): after a restart this
+    /// process has nothing in memory and the first read asks the keychain itself, and a read
+    /// that failed then was told to the chat and the person as a sign-in never made.
+    Unreadable(String),
 }
 
 /// What a held CI push is to be performed with.
@@ -67,15 +75,53 @@ pub enum CiPushCredential {
     NeedsPress,
     /// Not offered: [`Availability::NotOffered`].
     NotOffered,
+    /// **The forge ended the second token just now** (its renewal was refused): it is deleted, and
+    /// this says why and what the person does, for the ask to show (#8543).
+    Ended(String),
 }
 
 impl std::fmt::Debug for CiPushCredential {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            CiPushCredential::Token(_) => "Token(***)",
-            CiPushCredential::NeedsPress => "NeedsPress",
-            CiPushCredential::NotOffered => "NotOffered",
-        })
+        match self {
+            CiPushCredential::Token(_) => f.write_str("Token(***)"),
+            CiPushCredential::NeedsPress => f.write_str("NeedsPress"),
+            CiPushCredential::NotOffered => f.write_str("NotOffered"),
+            CiPushCredential::Ended(why) => write!(f, "Ended({why:?})"),
+        }
+    }
+}
+
+/// **Where a second token about to expire is renewed** (#8543), and the time it is read at.
+///
+/// GitHub's tokens on purlis's registration last eight hours and come with a refresh token (ADR
+/// 0128 says the sign-in reads both whenever a reply carries them, and assumes neither). The
+/// second sign-in's reply is GitHub's like the first's, so its token is renewed the same way,
+/// with the same call ([`crate::forge::refresh`]), before a held push uses it.
+pub struct Renewing {
+    endpoint: Arc<dyn Endpoint>,
+    /// A stand-in's endpoints, in a test build; `None` for the registration's own.
+    at: Option<Endpoints>,
+    now: u64,
+}
+
+impl Renewing {
+    /// Renewing at the forge the account's registration names, now.
+    pub fn by_the_forge() -> Renewing {
+        Renewing {
+            endpoint: Https::shared(),
+            at: None,
+            now: now(),
+        }
+    }
+
+    /// Renewing through a stand-in `endpoint` at `at`, at the time `now`. Only a test build has it.
+    #[cfg(any(test, feature = "fenced"))]
+    pub fn through(endpoint: Arc<dyn Endpoint>, at: Endpoints, now: u64) -> Renewing {
+        Renewing {
+            endpoint,
+            at: Some(at),
+            now,
+        }
     }
 }
 
@@ -108,7 +154,12 @@ pub fn availability(keyring: &dyn Store, account: &ForgeAccount) -> Availability
     let present = match keyring.exists(&service(account), ITEM) {
         Presence::Present => true,
         Presence::Absent => false,
-        Presence::Unknown => matches!(keyring.get(&service(account), ITEM), Ok(Some(_))),
+        // The store could not say without the value: it is read, and a read that fails says it
+        // failed, never that the person made no second sign-in (#8265).
+        Presence::Unknown => match keyring.get(&service(account), ITEM) {
+            Ok(found) => found.is_some(),
+            Err(e) => return Availability::Unreadable(unreadable(account, &e)),
+        },
     };
     if present {
         Availability::Ready
@@ -120,10 +171,16 @@ pub fn availability(keyring: &dyn Store, account: &ForgeAccount) -> Availability
 /// **The credential for a held CI-file push** the person approved: the second token on GitHub
 /// (a `workflow`-scoped one, never the everyday token), GitLab's one token on GitLab. For the
 /// app's own call, in the host's process: a [`HostScope`] is refused inside a chat's tree.
+///
+/// A second token with less than [`AHEAD`] left is renewed first ([`Renewing`], #8543). A renewal
+/// the forge refuses ends it ([`CiPushCredential::Ended`]); one that cannot reach the forge ends
+/// nothing, and the token serves while it lasts.
 pub fn for_ci_push(
-    _host: &HostScope,
+    host: &HostScope,
+    config_root: &Path,
     keyring: &dyn Store,
     account: &ForgeAccount,
+    renewing: &Renewing,
 ) -> Result<CiPushCredential, String> {
     if account.kind != Kind::GitHub {
         return Ok(match token(keyring, account)? {
@@ -134,42 +191,310 @@ pub fn for_ci_push(
     match availability(keyring, account) {
         Availability::NotOffered => return Ok(CiPushCredential::NotOffered),
         Availability::NeedsPress => return Ok(CiPushCredential::NeedsPress),
+        Availability::Unreadable(why) => return Err(why),
         Availability::Ready => {}
     }
-    let read = keyring.get(&service(account), ITEM).map_err(|e| {
-        format!(
-            "purlis could not read the CI permission for {} on {} from the keychain: {}",
-            account.login,
-            account.host,
-            unechoed(e.message.to_string(), &SecretString::from(""))
-        )
-    })?;
-    let Some(secret) = read else {
+    let Some(kept) = kept_second(keyring, account)? else {
         return Ok(CiPushCredential::NeedsPress);
     };
-    let mut text = secret.into_inner();
-    let held = SecretString::from(text.trim());
-    text.zeroize();
-    crate::applog::keep_out(&held);
-    Ok(CiPushCredential::Token(held))
+    if !due(&kept, renewing.now) {
+        return Ok(CiPushCredential::Token(kept.access));
+    }
+    renew(host, config_root, keyring, account, renewing, None)
 }
 
-/// **The forge answered 401 to the second token**: it is dead (a classic OAuth token does not
-/// expire, but GitHub revokes the oldest once a user holds more than 10 for one app and scope
-/// set, and the person may have revoked it), and sending it again can never work. The kept item
-/// is deleted, so [`availability`] says [`Availability::NeedsPress`] and Settings no longer shows
-/// CI files as allowed, and the window is told ([`Trouble::SecondSignInRefused`]). The everyday
-/// token is untouched. Only the app's own held-push code calls this.
-pub fn refused(
-    _host: &HostScope,
+/// Whether a second token is to be renewed before a push at `now`: it says when it expires, and
+/// that is less than [`AHEAD`] away.
+fn due(kept: &Kept, now: u64) -> bool {
+    kept.expires_at
+        .is_some_and(|at| at <= now.saturating_add(AHEAD.as_secs()))
+}
+
+/// The second token's item, read: the pair [`keep`] writes (#8543), or the bare token an item
+/// written before it holds. Every value is kept out of the log.
+///
+/// **An item that starts with `{` is a pair or nothing** (#8576): one that does not parse as the
+/// pair, or whose access token is empty (a newer purlis's item, or a damaged one, may hold a
+/// refresh token), is an error and is never sent anywhere as a token. Only text without the `{`
+/// is the bare token of an item written before the pair.
+fn kept_second(keyring: &dyn Store, account: &ForgeAccount) -> Result<Option<Kept>, String> {
+    let read = keyring
+        .get(&service(account), ITEM)
+        .map_err(|e| unreadable(account, &e))?;
+    let Some(secret) = read else {
+        return Ok(None);
+    };
+    let mut text = secret.into_inner();
+    let trimmed = text.trim();
+    let kept = if trimmed.starts_with('{') {
+        match serde_json::from_str::<Pair>(trimmed) {
+            Ok(pair) if !pair.access.is_empty() => Some(Kept {
+                access: SecretString::from(pair.access.as_str()),
+                refresh: pair.refresh.as_deref().map(SecretString::from),
+                expires_at: pair.expires_at,
+            }),
+            _ => None,
+        }
+    } else {
+        Some(Kept {
+            access: SecretString::from(trimmed),
+            refresh: None,
+            expires_at: None,
+        })
+    };
+    text.zeroize();
+    let Some(kept) = kept else {
+        return Err(format!(
+            "purlis's permission to push CI files as {} on {} cannot be read from the keychain, \
+             so nothing was pushed. Allow CI files again in Settings › You › Accounts, then press \
+             again",
+            account.login, account.host
+        ));
+    };
+    crate::applog::keep_out(&kept.access);
+    if let Some(refresh) = &kept.refresh {
+        crate::applog::keep_out(refresh);
+    }
+    Ok(Some(kept))
+}
+
+/// [`kept_second`], read afresh past this process's memory (#8576): what a renewal reads under its
+/// locks, so a pair another process renewed is the one used, and its spent refresh token is never
+/// sent again.
+fn kept_second_afresh(keyring: &dyn Store, account: &ForgeAccount) -> Result<Option<Kept>, String> {
+    keyring.forget(&service(account), ITEM);
+    kept_second(keyring, account)
+}
+
+/// **Renews the second token of `account`** with its refresh token, as the everyday sign-in is
+/// renewed ([`crate::forge::refresh`]): one renewal at a time on the machine, the pair read afresh
+/// once that is had, the client id the account signed in through, and the new pair kept before it
+/// is used. A refusal ends it ([`ended`]); anything else ends nothing, and the token in hand serves
+/// while it lasts.
+///
+/// `stale` is a token the forge answered 401 to ([`refused`]): while the item still holds it, it
+/// is renewed whatever its expiry says, and never served again.
+fn renew(
+    host: &HostScope,
+    config_root: &Path,
     keyring: &dyn Store,
     account: &ForgeAccount,
-) -> Result<(), String> {
+    renewing: &Renewing,
+    stale: Option<&SecretString>,
+) -> Result<CiPushCredential, String> {
+    let now = renewing.now;
+    let _one = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
+    let across = crate::machine::Lock::named(config_root, REFRESH_LOCK);
+    // Read afresh under the locks, past this process's memory: another process may have renewed
+    // it, and its spent refresh token is never sent again (#8576).
+    let Some(kept) = kept_second_afresh(keyring, account)? else {
+        return Ok(CiPushCredential::NeedsPress);
+    };
+    let refused = stale.is_some_and(|stale| same(&kept.access, stale));
+    if !refused && !due(&kept, now) {
+        return Ok(CiPushCredential::Token(kept.access));
+    }
+    let expired = refused || kept.expires_at.is_some_and(|at| at <= now);
+    let serve_while_it_lasts = |why: String| {
+        if expired {
+            Err(why)
+        } else {
+            Ok(CiPushCredential::Token(kept.access.clone()))
+        }
+    };
+    let Some(spent) = kept.refresh.clone() else {
+        // Nothing to renew it with: used while it lasts, and ended once it has expired or the
+        // forge refused it.
+        return if refused {
+            ended(host, keyring, account, revoked(account))
+        } else if expired {
+            ended(
+                host,
+                keyring,
+                account,
+                format!(
+                    "The permission to push CI files as {} on {} expired, and GitHub gave purlis \
+                     nothing to renew it with, so nothing was pushed. {AGAIN}",
+                    account.login, account.host
+                ),
+            )
+        } else {
+            Ok(CiPushCredential::Token(kept.access))
+        };
+    };
+    if cfg!(unix) && !across.held() {
+        return serve_while_it_lasts(format!(
+            "purlis could not take the lock that makes a renewal one act on this machine, so it \
+             did not renew the CI permission for {} on {}. Try again.",
+            account.login, account.host
+        ));
+    }
+    let registration = match registration::resolve(config_root, account.kind, &account.host) {
+        Ok(Some(found))
+            if account.client_id.as_deref().map_or_else(
+                || registration::on(account.kind, &account.host).is_some(),
+                |pinned| pinned == found.client_id,
+            ) =>
+        {
+            found
+        }
+        Ok(_) => {
+            return serve_while_it_lasts(format!(
+                "{} now uses a different application than the one you signed in through, so \
+                 purlis cannot renew the CI permission for {}. Sign in again, then allow CI files \
+                 again.",
+                account.host, account.login
+            ));
+        }
+        Err(why) => return serve_while_it_lasts(why),
+    };
+    let at = renewing
+        .at
+        .clone()
+        .unwrap_or_else(|| Endpoints::of(registration));
+    match renewed(
+        renewing.endpoint.as_ref(),
+        &at,
+        registration.client_id,
+        &spent,
+    ) {
+        Renewed::Granted(granted) => {
+            crate::applog::keep_out(&granted.access);
+            if let Some(refresh) = &granted.refresh {
+                crate::applog::keep_out(refresh);
+            }
+            let item = pair_of(&granted, Some(&spent), now);
+            if let Err(e) = keyring.set(&service(account), ITEM, &item) {
+                // The forge has spent the old refresh token: this push is made with the new
+                // token, and the next one past its lifetime asks for the press again.
+                tracing::warn!(
+                    account = %account.id,
+                    "purlis: the renewed CI permission could not be kept: {}",
+                    unechoed(e.message.to_string(), &granted.access)
+                );
+            }
+            Ok(CiPushCredential::Token(granted.access))
+        }
+        Renewed::Refused => ended(host, keyring, account, revoked(account)),
+        Renewed::Unreachable(why) => serve_while_it_lasts(format!(
+            "purlis could not reach {} to renew the CI permission for {}: {why}. Try again.",
+            account.host, account.login
+        )),
+    }
+}
+
+/// What the person does once the second token has ended.
+const AGAIN: &str = "Allow CI files again on this ask, or in Settings › You › Accounts, then press \
+                     again";
+
+/// Why the second token of `account` ended when the forge refused it or its renewal.
+fn revoked(account: &ForgeAccount) -> String {
+    format!(
+        "GitHub ended the permission to push CI files as {} on {} (purlis was revoked on GitHub, \
+         or the permission went unused too long), so nothing was pushed. {AGAIN}",
+        account.login, account.host
+    )
+}
+
+/// Whether two tokens are the same token.
+fn same(a: &SecretString, b: &SecretString) -> bool {
+    a.expose_secret().as_bytes() == b.expose_secret().as_bytes()
+}
+
+/// **The forge ended the second token of `account`** (`why`, said to the ask): it is deleted and
+/// the window told ([`dropped`]), so the person knows the press it asks for is not a mistake of
+/// theirs.
+fn ended(
+    host: &HostScope,
+    keyring: &dyn Store,
+    account: &ForgeAccount,
+    why: String,
+) -> Result<CiPushCredential, String> {
+    dropped(host, keyring, account)?;
+    Ok(CiPushCredential::Ended(why))
+}
+
+/// Deletes the dead second token of `account`, so [`availability`] says
+/// [`Availability::NeedsPress`] and Settings no longer shows CI files as allowed, and tells the
+/// window ([`Trouble::SecondSignInRefused`]). The everyday token is untouched.
+fn dropped(_host: &HostScope, keyring: &dyn Store, account: &ForgeAccount) -> Result<(), String> {
     remove(keyring, account)?;
     // Told every time, not once per run: a second token made and refused again is new news.
     crate::forge::refresh::forget_raised_of(&account.id, &Trouble::SecondSignInRefused);
     crate::forge::refresh::raise_once(account, &Trouble::SecondSignInRefused);
     Ok(())
+}
+
+/// What a held push does after the forge answered 401 to the second token ([`refused`]).
+pub enum AfterRefused {
+    /// Another token is kept now (renewed just now, or by another process): the push may be sent
+    /// **once more** with it.
+    PushAgain(SecretString),
+    /// The push ends with the forge's refusal. The refused token is deleted if the item still
+    /// held it, and the person allows CI files again.
+    Ended,
+}
+
+impl std::fmt::Debug for AfterRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AfterRefused::PushAgain(_) => f.write_str("PushAgain(***)"),
+            AfterRefused::Ended => f.write_str("Ended"),
+        }
+    }
+}
+
+/// **The forge answered 401 to `token`, the second token of `account` a held push was made with**
+/// (#8576). A 401 alone never deletes a pair that could still serve:
+///
+/// - the item is read afresh, and if it no longer holds `token` (another process renewed it), the
+///   token it holds is pushed with, and nothing is deleted;
+/// - if it still holds `token` and has a refresh token, and `renewing` is given, it is renewed
+///   once now, whatever its expiry says, under the renewal's locks; only a renewal the forge
+///   refuses deletes it;
+/// - otherwise (no refresh token, or this is the 401 to the push sent once more, `renewing` is
+///   `None`) the dead token is deleted and the window told.
+///
+/// A renewal that cannot reach the forge deletes nothing and is an error. Only the app's own
+/// held-push code calls this.
+pub fn refused(
+    host: &HostScope,
+    config_root: &Path,
+    keyring: &dyn Store,
+    account: &ForgeAccount,
+    token: &SecretString,
+    renewing: Option<&Renewing>,
+) -> Result<AfterRefused, String> {
+    match renewing {
+        Some(renewing) => {
+            match renew(host, config_root, keyring, account, renewing, Some(token))? {
+                CiPushCredential::Token(again) => Ok(AfterRefused::PushAgain(again)),
+                _ => Ok(AfterRefused::Ended),
+            }
+        }
+        None => {
+            let Some(kept) = kept_second_afresh(keyring, account)? else {
+                return Ok(AfterRefused::Ended);
+            };
+            if !same(&kept.access, token) {
+                // Not the token refused: nothing of it is deleted, and this push ends.
+                return Ok(AfterRefused::Ended);
+            }
+            dropped(host, keyring, account)?;
+            Ok(AfterRefused::Ended)
+        }
+    }
+}
+
+/// Why the second token of `account` could not be read, in the store's own words, which name the
+/// item and never a value.
+fn unreadable(account: &ForgeAccount, e: &crate::secrets::VaultError) -> String {
+    format!(
+        "purlis could not read the CI permission for {} on {} from the keychain: {}",
+        account.login,
+        account.host,
+        unechoed(e.message.to_string(), &SecretString::from(""))
+    )
 }
 
 /// **Starts the second sign-in's account out as not known to be free of `workflow`**, before any
@@ -178,15 +503,62 @@ pub fn refused(
 /// that failed, the app quit): from here on the everyday token is served to no chat until a
 /// successful read-back in [`keep`] records what it holds. If the record cannot be written this
 /// fails and the flow must not start.
-pub fn begin(_host: &HostScope, config_root: &Path, account: &ForgeAccount) -> Result<(), String> {
+///
+/// It also records a code **being asked for** ([`STARTING`]) until [`pending`] records the code
+/// itself, so a [`read_back`] made while the forge is asked records nothing.
+pub fn begin(host: &HostScope, config_root: &Path, account: &ForgeAccount) -> Result<(), String> {
+    begun(host, config_root, account, || {})
+}
+
+/// [`begin`], running `between` between its two writes: a test's stand-in for a [`read_back`]
+/// that lands there.
+#[cfg(any(test, feature = "fenced"))]
+pub fn begin_interrupted(
+    host: &HostScope,
+    config_root: &Path,
+    account: &ForgeAccount,
+    between: impl FnOnce(),
+) -> Result<(), String> {
+    begun(host, config_root, account, between)
+}
+
+fn begun(
+    host: &HostScope,
+    config_root: &Path,
+    account: &ForgeAccount,
+    between: impl FnOnce(),
+) -> Result<(), String> {
     if account.kind != Kind::GitHub {
         return Ok(());
     }
+    // The code being asked for is recorded first: a [`read_back`] in flight that writes after it
+    // records nothing, and one that wrote before it is cleared below (#8676's review).
+    let until = now().saturating_add(STARTING_LASTS.as_secs());
+    edit_flows(config_root, account, STARTING, Some(until))
+        .map_err(|why| format!("{why} Nothing was started."))?;
+    between();
+    // Should this fail, the entry is left to lapse: it fails closed, and another press may share it.
+    unknown_from_now(host, config_root, account)
+}
+
+/// [`begin`]'s second half: the account's scopes recorded as not known, if they are recorded.
+fn unknown_from_now(
+    _host: &HostScope,
+    config_root: &Path,
+    account: &ForgeAccount,
+) -> Result<(), String> {
     if !scopes_recorded(config_root, account)? {
         return Ok(());
     }
     mark_unknown(config_root, account).map_err(|why| format!("{why} Nothing was started."))
 }
+
+/// The record's entry for a code being asked of the forge, before [`pending`] names it.
+const STARTING: &str = "starting";
+
+/// How long a [`STARTING`] entry counts as a live code when no code follows it (the forge was
+/// not reached, or the app quit): longer than asking the forge takes.
+const STARTING_LASTS: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The account field that records each second sign-in's code still approvable: an object of the
 /// code the person typed (`user_code`, which names the flow and is no secret) to the time, in
@@ -246,22 +618,28 @@ pub fn waiting_said(config_root: &Path, account: &ForgeAccount) -> Option<String
         .iter()
         .find(|value| account_of(value).is_some_and(|a| a.id == account.id))
         .and_then(Value::as_object)?;
-    let how_long = match flows_of(fields) {
+    // Once every code has lapsed the app reads the scopes back itself ([`read_back`]); a record
+    // that cannot be read never lapses, so only a new sign-in (which rewrites it) ends that wait.
+    let (how_long, then) = match flows_of(fields) {
         Flows::None => return None,
         Flows::Until(until) => {
             let minutes = until.saturating_sub(now()).div_ceil(60).max(1);
-            if minutes == 1 {
+            let how_long = if minutes == 1 {
                 "about a minute".to_string()
             } else {
                 format!("about {minutes} minutes")
-            }
+            };
+            (how_long, "purlis then checks the sign-in again by itself")
         }
-        Flows::Unreadable => "up to about 15 minutes".to_string(),
+        Flows::Unreadable => (
+            "up to about 15 minutes".to_string(),
+            "then sign in again here",
+        ),
     };
     Some(format!(
         "A code you started for CI files on {} can still be allowed for {how_long}, so purlis \
          cannot tell what a sign-in as {} may do and gives the account to no chat. Wait until \
-         it expires, then sign in again here.",
+         it expires; {then}.",
         account.host, account.login
     ))
 }
@@ -336,6 +714,10 @@ fn edit_flows(
         Some(until) => {
             let kept = codes.get(code).and_then(Value::as_u64).unwrap_or(0);
             codes.insert(code.to_string(), Value::from(until.max(kept)));
+            // The code asked for is named now: it stands in for its [`STARTING`] entry.
+            if code != STARTING {
+                codes.remove(STARTING);
+            }
         }
         None => {
             codes.remove(code);
@@ -390,13 +772,16 @@ pub fn keep(
     }
     // Whatever the caller did, nothing below can leave the everyday token served on a path that
     // ends early: the account is not known to be clean until the read-back at the end says so.
-    begin(host, config_root, account)?;
+    unknown_from_now(host, config_root, account)?;
     // The code was approved, so it can fold nothing more in: it alone is retired. Another code the
     // person started earlier may still be live ([`Outcome::KeptAccountHeld`]).
     dead(host, config_root, account, code)?;
     let held_back = held_back(config_root, account);
     let second = granted.access.clone();
     crate::applog::keep_out(&second);
+    if let Some(refresh) = &granted.refresh {
+        crate::applog::keep_out(refresh);
+    }
     if second.expose_secret().is_empty() {
         return Err(format!(
             "{} gave no token, so purlis kept nothing. {held_back}",
@@ -474,14 +859,95 @@ pub fn keep(
     // outcome serves it once more, **unless another code is still live**: that one can fold
     // `workflow` in unseen, so the scopes stay unknown until it has lapsed.
     let recorded = write_scopes(config_root, account, Some(scopes.clone()), true)?;
+    // Kept as the pair GitHub's reply gave, so it is renewed as the everyday token is: its tokens
+    // on purlis's registration last eight hours (#8543).
+    let item = pair_of(&granted, None, now());
     keyring
-        .set(&service(account), ITEM, second.expose_secret())
+        .set(&service(account), ITEM, &item)
         .map_err(|e| unechoed(e.message.to_string(), &second))?;
     Ok(if recorded.is_some() {
         Outcome::Kept
     } else {
         Outcome::KeptAccountHeld
     })
+}
+
+/// What [`read_back`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadBack {
+    /// A CI-permission code may still be approved: nothing was asked or recorded.
+    Waiting,
+    /// The forge said what the everyday token holds, without `workflow`: recorded, so it is
+    /// served to chats again. The account as listed now.
+    Recorded(ForgeAccount),
+    /// The everyday token holds `workflow`: recorded, and it is served to no chat
+    /// ([`super::everyday_holds_workflow`]). The account as listed now.
+    Folded(ForgeAccount),
+    /// The forge said nothing of what the token holds: still not known.
+    Unsaid,
+}
+
+/// Whether `account`'s scopes are for [`read_back`] to find out: a browser sign-in on GitHub,
+/// signed in, whose scopes are not known. A pasted token's are left alone: one that does not say
+/// what it may do never will.
+pub fn to_read_back(account: &ForgeAccount) -> bool {
+    account.kind == Kind::GitHub
+        && account.state == State::SignedIn
+        && account.scopes.is_none()
+        && matches!(account.method, Method::Device | Method::Pkce)
+}
+
+/// **Reads back what `account`'s everyday token holds, once no CI-permission code can be approved
+/// any more, and records it** (ADR 0128, amendment 2026-12-02). A second sign-in, cancelled or
+/// kept while another code was live, leaves the account's scopes not known, and the everyday
+/// token is served to no chat. Once every code has lapsed or ended nothing can fold `workflow`
+/// in unseen, so the forge's own word on the token is what `keep` would have recorded: the person
+/// never has to sign in again for their chats to be served.
+pub fn read_back(
+    _host: &HostScope,
+    config_root: &Path,
+    keyring: &dyn Store,
+    reach: Reach<'_>,
+    account: &ForgeAccount,
+) -> Result<ReadBack, String> {
+    if waiting_said(config_root, account).is_some() {
+        return Ok(ReadBack::Waiting);
+    }
+    let Some(everyday) = token(keyring, account)? else {
+        return Err(format!(
+            "the sign-in to {} as {} has no token in the keychain",
+            account.host, account.login
+        ));
+    };
+    let forge = Forge {
+        kind: account.kind,
+        host: account.host.clone(),
+    };
+    let checked = reach(&forge, Arc::new(Checking(everyday.clone())))
+        .map_err(|e| e.to_string())
+        .and_then(|transport| check(transport.as_ref(), &forge, true))
+        .map_err(|why| unechoed(why, &everyday))?;
+    if checked.login != account.login {
+        return Err(format!(
+            "the sign-in to {} as {} now answers as {}",
+            account.host, account.login, checked.login
+        ));
+    }
+    let Some(scopes) = checked.scopes else {
+        return Ok(ReadBack::Unsaid);
+    };
+    if grants(Kind::GitHub, &scopes, SCOPE) {
+        let account = set_scopes(config_root, account, scopes)?;
+        crate::forge::refresh::raise_once(&account, &Trouble::EverydayHoldsWorkflow);
+        return Ok(ReadBack::Folded(account));
+    }
+    // Under the one writing lock: a code asked for since the check above keeps it unknown.
+    Ok(
+        match write_scopes(config_root, account, Some(scopes), true)? {
+            Some(account) => ReadBack::Recorded(account),
+            None => ReadBack::Waiting,
+        },
+    )
 }
 
 /// What a sign-in's `account` is told when its scopes are not known.

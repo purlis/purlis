@@ -26,7 +26,7 @@
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, duplex};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 
@@ -59,6 +59,9 @@ pub(crate) struct Ends {
     pub ended: oneshot::Receiver<String>,
     /// Ends it now: the session protocol inside sees its stream close.
     pub retire: AbortHandle,
+    /// **The link's round trip, as its last answered ping measured it** (#7865): from the ping
+    /// going out to its answer coming in, `None` until one is answered.
+    pub rtt: watch::Receiver<Option<std::time::Duration>>,
 }
 
 /// The dialing host reads the answering host's word: admitted, or refused and why.
@@ -127,8 +130,9 @@ pub(super) fn run<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 ) -> (DuplexStream, Ends) {
     let (session, inside) = duplex(4 * MOST_DATA_BYTES);
     let (told, ended) = oneshot::channel();
+    let (measured, rtt) = watch::channel(None);
     let task = tokio::spawn(async move {
-        let why = carry(messages, seal, open, inside, liveness).await;
+        let why = carry(messages, seal, open, inside, liveness, measured).await;
         let _ = told.send(why);
     });
     (
@@ -136,6 +140,7 @@ pub(super) fn run<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         Ends {
             ended,
             retire: task.abort_handle(),
+            rtt,
         },
     )
 }
@@ -147,12 +152,15 @@ async fn carry<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     mut open: Box<dyn Open>,
     inside: DuplexStream,
     liveness: Liveness,
+    rtt: watch::Sender<Option<std::time::Duration>>,
 ) -> String {
     let (mut sink, mut frames) = messages.split();
     let (mut from_the_session, mut to_the_session) = tokio::io::split(inside);
     // The link's own frames, pings and their answers, which go ahead of the session's bytes.
     let (own, mut own_waiting) = mpsc::channel::<u8>(4);
     let answers = own.clone();
+    // When the last ping went out, for its answer to time the round trip by.
+    let pinged: std::sync::Mutex<Option<tokio::time::Instant>> = std::sync::Mutex::new(None);
 
     let reading = async {
         loop {
@@ -182,7 +190,12 @@ async fn carry<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     // An answer already waiting says the same.
                     let _ = answers.try_send(PONG);
                 }
-                Some((&PONG, [])) => {}
+                Some((&PONG, [])) => {
+                    let sent = pinged.lock().ok().and_then(|mut sent| sent.take());
+                    if let Some(sent) = sent {
+                        rtt.send_replace(Some(sent.elapsed()));
+                    }
+                }
                 _ => return "a frame of a kind this link does not know, so the link ended".into(),
             }
         }
@@ -206,6 +219,12 @@ async fn carry<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 Ok(sealed) => sealed,
                 Err(why) => return format!("a frame could not be sealed ({why})"),
             };
+            // Stamped as it goes out, so an answer that comes in before the send returns finds it.
+            if kind == PING
+                && let Ok(mut sent) = pinged.lock()
+            {
+                *sent = Some(tokio::time::Instant::now());
+            }
             if let Err(why) = sink.send(Bytes::from(sealed)).await {
                 return format!("the link's stream failed: {why}");
             }

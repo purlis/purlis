@@ -69,6 +69,60 @@ fn waits_on_signing(
     }
 }
 
+/// **Who is open, as the app reads it for a chat's prune** (A2.4, R-069): the chats whose
+/// claims hold a folder, and where each open chat stands. A prune reads it again before each
+/// folder's mark and at each check after it, so a chat that claims or enters a folder while
+/// others go keeps it. Nothing is read for any other ask.
+#[derive(Clone)]
+pub enum Open {
+    /// The app's own reading, as its sweeper reads who is open: from the session host where the
+    /// project's chats run in one, else from the window.
+    Reading(std::sync::Arc<dyn crate::sweep::sweeper::WhoIsOpen>),
+    /// The asker's [`Asker::live`] alone, no chat standing in any folder: for a caller that
+    /// knows no chat can stand in one, as a test's world.
+    FromAsker,
+    /// Not known: a prune keeps every folder (fail closed).
+    NotKnown,
+}
+
+impl std::fmt::Debug for Open {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Reading(_) => "Reading",
+            Self::FromAsker => "FromAsker",
+            Self::NotKnown => "NotKnown",
+        })
+    }
+}
+
+impl PartialEq for Open {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Reading(a), Self::Reading(b)) => {
+                std::ptr::addr_eq(std::sync::Arc::as_ptr(a), std::sync::Arc::as_ptr(b))
+            }
+            (Self::FromAsker, Self::FromAsker) | (Self::NotKnown, Self::NotKnown) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Open {}
+
+impl Open {
+    /// Who is open now, for `asker`.
+    pub fn read(&self, asker: &Asker) -> crate::dispatchplace::OpenChats {
+        match self {
+            Self::Reading(reading) => reading.open_chats(),
+            Self::FromAsker => crate::dispatchplace::OpenChats {
+                live: asker.live.clone(),
+                ..crate::dispatchplace::OpenChats::nobody()
+            },
+            Self::NotKnown => crate::sweep::sweeper::not_known(),
+        }
+    }
+}
+
 /// What the app knows of the chat that asks: its own record, never the ask's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asker {
@@ -82,6 +136,9 @@ pub struct Asker {
     pub harnessed: bool,
     /// Whether a person started this run of it without the sandbox (ruling V78 a).
     pub unsandboxed: bool,
+    /// **Who is open, as the app reads it for a chat's prune** (A2.4): read again before each
+    /// folder's mark and at each check after it, never once for the whole prune.
+    pub open: Open,
     /// **Whether the chat's sandbox, as its start compiled it, keeps the chat from writing
     /// anything in the project root's `.git`** ([`crate::sandbox::Confines::roots_git`]): only
     /// then does the app save or update the project for it. False for a chat with no sandbox,
@@ -175,7 +232,10 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
     let placed = match &ask.work {
         GitWork::Create { .. } => in_the_project(root, asker.cwd.as_deref()),
         // A branch folder's own git: the chat stands in it, or above it in its workspace.
-        GitWork::WorktreeUpdate { repo, piece, .. } | GitWork::WorktreePush { repo, piece, .. } => {
+        GitWork::WorktreeUpdate { repo, piece, .. }
+        | GitWork::WorktreePush { repo, piece, .. }
+        | GitWork::WorktreeDone { repo, piece }
+        | GitWork::WorktreeAbandon { repo, piece, .. } => {
             bound(root, asker.cwd.as_deref(), &ask.workspace)
                 .and_then(|()| at_or_above(root, asker.cwd.as_deref(), repo, piece))
         }
@@ -216,7 +276,7 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
     };
     let mut checked = Vec::new();
     for repo in touched(root, &ask.workspace, &ask.work) {
-        match checked_repo(&repo) {
+        match checked_repo_for(&repo, reaches_for(root, &ask.work)) {
             Ok(found) => checked.push((repo, found)),
             Err(why) => return no(why),
         }
@@ -281,9 +341,9 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 return no(why);
             }
             let held = git::isolation().unwrap_or_default();
-            let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || match &ask
-                .work
-            {
+            let place = (ask.workspace.as_str(), repo.as_str(), piece.as_str());
+            let reaches = reaches_for(root, &ask.work);
+            let ran = in_a_checked_folder_for(root, place, &held, reaches, || match &ask.work {
                 GitWork::WorktreeUpdate { step, .. } => {
                     crate::pieceupdate::update(&at, step, &reach, &mut say)
                 }
@@ -335,29 +395,77 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
             };
             let held = git::isolation().unwrap_or_default();
             let mut not_run = None;
+            let mut not_marked = None;
             let removed = crate::piececlaim::removing(
                 root,
                 &folder,
                 &who(asker),
                 crate::piececlaim::Judged::ByAChat(asker.live.as_deref()),
+                // Its mark is taken inside, once the folder is held: none is its own yet.
+                None,
                 now,
                 || {
                     let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || {
-                        // What git ignores there goes with the folder: refused, named (#3879),
-                        // with every other reason it is kept (#4500).
-                        crate::piececmd::remove_for_a_chat(
+                        // Marked before git runs, as the terminal's is (B-11, R-060), inside the
+                        // checked folder so its reads are pinned too: a state that will not take
+                        // the mark, or a folder being removed already, refuses it. Its end
+                        // writes its Removed line.
+                        let marking = match crate::prune::mark_removal(
                             root,
-                            &ask.workspace,
-                            repo,
-                            piece,
+                            &crate::sweep::Folder {
+                                ws: ask.workspace.clone(),
+                                repo: repo.clone(),
+                                piece: piece.clone(),
+                            },
                             *delete_branch,
-                            crate::finished::Forge::asking(&crate::finished::merged::of_the_plane(
+                            false,
+                            &who(asker),
+                            now,
+                        ) {
+                            Ok(marking) => marking,
+                            Err(why) => {
+                                not_marked = Some(why);
+                                return 1;
+                            }
+                        };
+                        let mut remove = || {
+                            crate::piececmd::remove_for_a_chat(
                                 root,
                                 &ask.workspace,
-                                &crate::forge::Caller::command(),
-                            )),
-                            &mut say,
-                        )
+                                repo,
+                                piece,
+                                *delete_branch,
+                                crate::finished::Forge::asking(
+                                    &crate::finished::merged::of_the_plane(
+                                        root,
+                                        &ask.workspace,
+                                        &crate::forge::Caller::command(),
+                                    ),
+                                ),
+                                &mut say,
+                            )
+                        };
+                        // What git ignores there goes with the folder: refused, named (#3879),
+                        // with every other reason it is kept (#4500). A branch it deletes is
+                        // kept under the mark's hidden ref.
+                        let code = match &marking {
+                            Some(marking) => match marking.removing(now, remove) {
+                                Ok(code) => code,
+                                Err(why) => {
+                                    not_marked = Some(why.to_string());
+                                    1
+                                }
+                            },
+                            None => remove(),
+                        };
+                        if let Some(marking) = marking
+                            && let Err(why) = marking.ended(root, code == 0, now)
+                        {
+                            tracing::warn!(
+                                "purlis: the end of a chat's removal was not recorded: {why}"
+                            );
+                        }
+                        code
                     });
                     match ran {
                         Ok(code) => code,
@@ -372,6 +480,9 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                     }
                 },
             );
+            if let Some(why) = not_marked {
+                return no(crate::prune::refused_for_records(&why));
+            }
             match (removed, not_run) {
                 (_, Some(why)) | (Err(why), _) => return no(why),
                 (Ok(code), None) => code,
@@ -403,17 +514,28 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                     repo: at.repo,
                     piece: at.piece,
                 });
+            // Recorded as the terminal's prune is: a state that cannot be written refuses it
+            // (B-11). Its own lines are A2.2's and A2.4's.
+            let records = match crate::prune::records_for(root, false, *dry_run, now) {
+                Ok(records) => records,
+                Err(why) => return no(crate::prune::refused_for_records(&why)),
+            };
+            // Who is open, read again before each folder's mark and at each check after it.
+            let open = || asker.open.read(asker);
             crate::prune::prune(
                 &crate::prune::Asked {
                     ws: &ask.workspace,
                     repo: repo.as_deref(),
                     dry_run: *dry_run,
                     keep_branches: *keep_branches,
+                    no_wait: false,
                     forge: crate::finished::Forge::asking(&crate::finished::merged::of_the_plane(
                         root,
                         &ask.workspace,
                         &crate::forge::Caller::command(),
                     )),
+                    open: &open,
+                    records: &*records,
                 },
                 &crate::prune::Asker {
                     who: &who(asker),
@@ -425,6 +547,37 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 now,
                 &mut say,
             )
+        }
+        // The piece log a sandboxed chat may not write (#8357), written for it only where the
+        // folder's claim lets it: a folder another live chat holds is refused, naming it. The
+        // folder is read in its checked clone, as the chat's other branch folder asks are.
+        GitWork::WorktreeDone { repo, piece } | GitWork::WorktreeAbandon { repo, piece, .. } => {
+            let what = match &ask.work {
+                GitWork::WorktreeAbandon { reason, .. } => {
+                    crate::pieces::Declaration::Abandoned { reason }
+                }
+                _ => crate::pieces::Declaration::Done,
+            };
+            let folder = crate::worktree::Located {
+                workspace: ask.workspace.clone(),
+                repo: repo.clone(),
+                piece: piece.clone(),
+            };
+            let held = git::isolation().unwrap_or_default();
+            let ran = in_a_checked_folder(root, &ask.workspace, repo, piece, &held, || {
+                crate::piececlaim::declaring(
+                    root,
+                    &folder,
+                    &who(asker),
+                    asker.live.as_deref(),
+                    || crate::piececmd::declare_at(root, &folder, what, &who(asker), now, &mut say),
+                )
+            });
+            match ran {
+                Ok(Ok(code)) => code,
+                Ok(Err(why)) | Err(NotRun::Repo(why)) => return no(why),
+                Err(NotRun::Folder(why)) => return no(why.to_string()),
+            }
         }
         // Answered before anything above was asked ([`claim`]), and never reaches here.
         GitWork::WorktreeClaim { .. } => unreachable!("a claim is answered before any check"),
@@ -454,7 +607,19 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
             // A save for a chat brings nothing of the remote's in: the chat's update does, as
             // judged for that chat. So `--pull` is refused before anything is staged.
             if *pull {
-                say(Say::Fail(SAVE_PULL_FOR_A_CHAT.into()));
+                // In a mode that saves through a pull request the update is the person's
+                // (#3831), so the refusal also reaches their Inbox, as the update's does.
+                let by_request = crate::planesave::Settings::read(root)
+                    .plane
+                    .mode
+                    .value
+                    .is_some_and(crate::planesave::Mode::opens_a_pr);
+                if by_request {
+                    needs = Some(crate::state::Need::RootUpdateRefused);
+                    say(Say::Fail(SAVE_PULL_FOR_A_CHAT_BY_REQUEST.into()));
+                } else {
+                    say(Say::Fail(SAVE_PULL_FOR_A_CHAT.into()));
+                }
                 1
             } else {
                 // The chat's own trailers, from the app's record of the chat that asked.
@@ -519,29 +684,45 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                 GitWork::WorktreeCut { base, .. } => base.as_deref(),
                 _ => Some(crate::piececmd::HEAD),
             };
-            // For a sandboxed chat (qw387): the remote-tracking branches a cut may start from
-            // are the app's own fetch's, and the cut is judged as the chat's own checkout of
-            // its start would be.
+            // For a sandboxed chat (qw387): the cut is judged as the chat's own checkout of its
+            // start would be.
             let sandboxed = match commit::sandboxed(root, asker) {
                 Ok(sandboxed) => sandboxed,
                 Err(why) => return no(why),
             };
-            if sandboxed
-                && base != Some(crate::piececmd::HEAD)
-                && let Ok(clone) = crate::worktree::clone_dir(root, &ask.workspace, repo)
-                && let Some(remote) = crate::pieceupdate::remote_of(&clone, base.unwrap_or("HEAD"))
-                && let Err(why) =
-                    crate::repocmd::sync::fetch_remote(root, &clone, &remote, hosts.as_deref())
-            {
-                return no(format!("{why}. Nothing was cut"));
-            }
+            // **Every remote of the clone is fetched before a chat's cut**, `--base HEAD` too
+            // (#8356): the remote-tracking branches a cut may start from are the app's own
+            // fetch's, and a cut may not take a branch name a remote has, which only a fresh
+            // fetch shows. Only where every fetch ran and succeeded is the cut's name one the
+            // chat originated, and its claim says so. A sandboxed chat's cut from a remote base
+            // still needs that base's remote, and is refused without it (qw387); any other
+            // failed fetch cuts the folder all the same, with no such claim.
+            let needs_base = sandboxed && base != Some(crate::piececmd::HEAD);
+            let originated = match crate::worktree::clone_dir(root, &ask.workspace, repo) {
+                Ok(clone) => match fetched_for_a_cut(
+                    root,
+                    &clone,
+                    base.unwrap_or("HEAD"),
+                    needs_base,
+                    hosts.as_deref(),
+                ) {
+                    Ok(every) => every,
+                    Err(why) => return no(format!("{why}. Nothing was cut")),
+                },
+                Err(_) => false,
+            };
             let judged = |clone: &Path, start: &str, folder: &Path| {
                 crate::cloneupdate::judged_cut(clone, start, folder, root, asker.cwd.as_deref())
                     .map_or(Ok(()), Err)
             };
             let vet: Option<crate::worktree::Vet<'_>> = sandboxed.then_some(&judged);
             let add = |say: &mut dyn FnMut(Say)| {
-                crate::piececmd::add(
+                let cut = if originated {
+                    crate::piececmd::add_for_a_chat
+                } else {
+                    crate::piececmd::add
+                };
+                cut(
                     root,
                     &ask.workspace,
                     repo,
@@ -590,6 +771,46 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
     }
 }
 
+/// **Fetches every remote of the clone at `clone` before a chat's cut from `base`** (#8356), and
+/// whether every one was fetched: no where the clone has no remote, its remotes could not be
+/// listed, one has a name git could read as an option, or a fetch failed. Where `needs_base`,
+/// the remote `base` follows is fetched first, and its failure is the refusal.
+fn fetched_for_a_cut(
+    root: &Path,
+    clone: &Path,
+    base: &str,
+    needs_base: bool,
+    hosts: Option<&[String]>,
+) -> Result<bool, String> {
+    let needed = needs_base
+        .then(|| crate::pieceupdate::remote_of(clone, base))
+        .flatten();
+    if let Some(remote) = &needed {
+        crate::repocmd::sync::fetch_remote(root, clone, remote, hosts)?;
+    }
+    let listed = match git::run(clone, &["remote"], git::READ) {
+        Ok(listed) if listed.ok() => listed,
+        _ => return Ok(false),
+    };
+    let remotes: Vec<&str> = listed
+        .out
+        .lines()
+        .map(str::trim)
+        .filter(|remote| !remote.is_empty())
+        .collect();
+    let mut every = !remotes.is_empty();
+    for remote in remotes {
+        if needed.as_deref() == Some(remote) {
+            continue;
+        }
+        // The clone's config is one a chat may write: a name git would read as an option is
+        // never handed to it, and nothing proved the cut's name free there.
+        every &= !remote.starts_with('-')
+            && crate::repocmd::sync::fetch_remote(root, clone, remote, hosts).is_ok();
+    }
+    Ok(every)
+}
+
 /// Runs `then` in the clone of `repo` in workspace `ws` **as a brokered git action is run**,
 /// for work the app does there on its own account and not on a chat's ask (#1453): the
 /// worktree it cuts for a persona chat a dispatch starts, and that worktree's removal.
@@ -606,6 +827,26 @@ pub fn in_a_checked_clone<T>(
     isolation: &git::Isolated,
     then: impl FnOnce() -> T,
 ) -> Result<T, String> {
+    in_a_checked_clone_for(
+        root,
+        ws,
+        repo,
+        isolation,
+        Reaches::Network { root: Some(root) },
+        then,
+    )
+}
+
+/// [`in_a_checked_clone`] for git that reaches `reaches`.
+pub fn in_a_checked_clone_for<T>(
+    root: &Path,
+    ws: &str,
+    repo: &str,
+    isolation: &git::Isolated,
+    reaches: Reaches<'_>,
+    then: impl FnOnce() -> T,
+) -> Result<T, String> {
+    let isolation = &reaching(isolation, reaches);
     if !crate::contain::workspace_name_ok(ws) {
         return Err(format!(
             "'{}' cannot name a workspace",
@@ -620,12 +861,21 @@ pub fn in_a_checked_clone<T>(
     }
     let clone = crate::repofolder::folder(root, ws, repo).map_err(|why| why.to_string())?;
     git::isolated(isolation, || {
-        let found = checked_repo(&clone)?;
+        let found = checked_repo_for(&clone, reaches)?;
         Ok(git::isolated(
             &isolation.pinned_as(&clone, &found.git_dir, found.id),
             then,
         ))
     })
+}
+
+/// `isolation` as git that reaches `reaches` runs under: with every credential helper reset
+/// where it reaches this machine alone (#8538).
+fn reaching(isolation: &git::Isolated, reaches: Reaches<'_>) -> git::Isolated {
+    match reaches {
+        Reaches::Local => isolation.clone().without_credential_helpers(),
+        Reaches::Network { .. } => isolation.clone(),
+    }
 }
 
 /// Why [`in_a_checked_folder`] ran nothing.
@@ -655,12 +905,31 @@ pub fn in_a_checked_folder<T>(
     isolation: &git::Isolated,
     then: impl FnOnce() -> T,
 ) -> Result<T, NotRun> {
+    in_a_checked_folder_for(
+        root,
+        (ws, repo, piece),
+        isolation,
+        Reaches::Network { root: Some(root) },
+        then,
+    )
+}
+
+/// [`in_a_checked_folder`] for git that reaches `reaches`: with [`Reaches::Local`], a clone's
+/// own credential helpers are not refused, and every call is run with them reset.
+pub fn in_a_checked_folder_for<T>(
+    root: &Path,
+    (ws, repo, piece): (&str, &str, &str),
+    isolation: &git::Isolated,
+    reaches: Reaches<'_>,
+    then: impl FnOnce() -> T,
+) -> Result<T, NotRun> {
+    let isolation = &reaching(isolation, reaches);
     let folder = crate::worktree::path_for(root, ws, repo, piece)
         .map_err(|refusal| NotRun::Repo(refusal.to_string()))?;
     let clone = crate::repofolder::folder(root, ws, repo)
         .map_err(|refused| NotRun::Repo(refused.to_string()))?;
     git::isolated(isolation, || {
-        let found = checked_repo(&clone).map_err(NotRun::Repo)?;
+        let found = checked_repo_for(&clone, reaches).map_err(NotRun::Repo)?;
         let git_dir = found.git_dir;
         let mut held = isolation.pinned_as(&clone, &git_dir, found.id);
         if folder.symlink_metadata().is_ok() {
@@ -815,6 +1084,13 @@ pub fn without_trailers(message: &str) -> String {
 pub const SAVE_PULL_FOR_A_CHAT: &str = "Not saved: a save the app makes for a chat brings \
      nothing of the remote's in. Run `purlis worktree update` first, then `purlis save` without \
      --pull.";
+
+/// [`SAVE_PULL_FOR_A_CHAT`] where the project saves through a pull request: a chat's own update
+/// is refused there (#3831), so the way on is the person's Update in the window.
+pub const SAVE_PULL_FOR_A_CHAT_BY_REQUEST: &str = "Not saved: a save the app makes for a chat \
+     brings nothing of the remote's in, and this project saves through a pull request, so the \
+     person brings it up to date. Ask them to use Update in the window, then run `purlis save` \
+     without --pull.";
 
 /// The paths below `root` of `unreadable`, relative to it with `/` between their parts: what a
 /// save the app makes for a chat leaves unstaged. Each is held whole, whatever its reach.
@@ -1015,6 +1291,18 @@ fn shortened(line: Say) -> Say {
     }
 }
 
+/// What the git `work` runs reaches (#8538): a branch folder's rebase or merge gone on with or
+/// put back fetches nothing, and reaches this machine alone; everything else may reach a network.
+fn reaches_for<'a>(root: &'a Path, work: &GitWork) -> Reaches<'a> {
+    match work {
+        GitWork::WorktreeUpdate {
+            step: crate::hookwire::UpdateStep::Continue | crate::hookwire::UpdateStep::Abort,
+            ..
+        } => Reaches::Local,
+        _ => Reaches::Network { root: Some(root) },
+    }
+}
+
 /// The repositories the work runs git in that are there before it starts: for a worktree,
 /// the clone it is cut from; for a clone, every clone of the workspace, which a clone wires
 /// (and an asked repo that is already cloned). A clone made by this call is new, and git
@@ -1026,6 +1314,8 @@ fn touched(root: &Path, ws: &str, work: &GitWork) -> Vec<PathBuf> {
         | GitWork::WorktreeUpdate { repo, .. }
         | GitWork::WorktreePush { repo, .. }
         | GitWork::WorktreeRemove { repo, .. }
+        | GitWork::WorktreeDone { repo, .. }
+        | GitWork::WorktreeAbandon { repo, .. }
         | GitWork::CloneUpdate { repo, .. } => {
             if crate::contain::workspace_name_ok(ws) {
                 // `piececmd::add` refuses a name `folder` refuses before git runs.
@@ -1103,6 +1393,11 @@ fn claim(
             lines: vec![Say::Fail(why.into())],
             code: crate::hookwire::CLAIM_HELD,
         },
+        // And where purlis is removing the folder (R-128): the chat's sentence, naming it.
+        Err(crate::piececlaim::Refusal::BeingRemoved(why)) => Answer::Said {
+            lines: vec![Say::Fail(why.into())],
+            code: crate::hookwire::BEING_REMOVED,
+        },
         Err(crate::piececlaim::Refusal::Otherwise(why)) => Answer::No { why },
     }
 }
@@ -1124,8 +1419,9 @@ fn claim(
 ///
 /// The one helper let through is the one purlis's own git policy writes into every clone it
 /// makes (`credential.helper = !gh auth git-credential`, or `glab`'s; [`crate::gitpolicy`]),
-/// which no git call made here reaches anyway: none of them but a clone crosses a network, and
-/// a clone's call names its own helper.
+/// also as the real CLI's absolute path ([`is_the_policys_helper`]), which a network call
+/// resets anyway and names its own in place of. Git that reaches this machine alone, a commit
+/// above all, refuses no helper and runs none ([`checked_repo_for`], [`Reaches::Local`], #8538).
 ///
 /// **Which repository is checked is git's answer, not the path's** (D-1335-8): git is asked,
 /// under the same isolation, which git directory it uses at `repo`, and anything but
@@ -1177,6 +1473,25 @@ const REPLACED: &str = "the clone's git directory was replaced while the app wor
 /// after each comparison, so a swap after one, or a rename away and back between two, gets
 /// past it. The boundary stays the denial of `.git` writes.
 pub fn checked_repo(repo: &Path) -> Result<Checked, String> {
+    checked_repo_for(repo, Reaches::Network { root: None })
+}
+
+/// Where the git a check clears the way for reaches, which decides what a clone's own
+/// `credential.helper` lines mean to it (#8538).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reaches<'a> {
+    /// This machine alone: a commit, or a rebase or merge going on or put back with no fetch.
+    /// git asks no credential there, and every helper is reset on its command line besides
+    /// ([`git::Isolated::without_credential_helpers`]), so a clone's helper lines are neither
+    /// refused nor ever run.
+    Local,
+    /// A network, where git may ask a helper: only the policy's is let through
+    /// ([`is_the_policys_helper`]). `root` is the project, whose folders a chat writes.
+    Network { root: Option<&'a Path> },
+}
+
+/// [`checked_repo`] for git that reaches `reaches`.
+pub fn checked_repo_for(repo: &Path, reaches: Reaches<'_>) -> Result<Checked, String> {
     let shown = repo.display();
     let not_a_clone = || {
         format!(
@@ -1224,13 +1539,24 @@ pub fn checked_repo(repo: &Path) -> Result<Checked, String> {
             continue;
         }
         let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
-        if names_a_program(key) && !is_the_policys_helper(key, value) {
-            return Err(format!(
-                "{shown} sets `{key}` ({origin}), which names a program git would run outside \
-                 the chat's sandbox, so the app will not run git there for the chat. Run the \
-                 command in your own terminal, or remove the key"
-            ));
+        if !names_a_program(key) {
+            continue;
         }
+        if is_a_credential_helper(key) {
+            match reaches {
+                // Reset on the command line, and never asked off the network.
+                Reaches::Local => continue,
+                Reaches::Network { root } if is_the_policys_helper(key, value, root) => continue,
+                Reaches::Network { .. } => {
+                    return Err(not_the_policys_helper(&shown, key, value, origin));
+                }
+            }
+        }
+        return Err(format!(
+            "{shown} sets `{key}` ({origin}), which names a program git would run outside \
+             the chat's sandbox, so the app will not run git there for the chat. Run the \
+             command in your own terminal, or remove the key"
+        ));
     }
     if git::DirId::of(&git_dir) != id {
         return Err(format!(
@@ -1283,8 +1609,129 @@ fn names_a_signer(key: &str) -> bool {
 }
 
 /// Whether `key = value` is the credential helper purlis's git policy writes into a clone.
-fn is_the_policys_helper(key: &str, value: &str) -> bool {
-    key.eq_ignore_ascii_case("credential.helper") && crate::forge::is_policy_helper(value)
+///
+/// Besides the bare spelling purlis writes ([`crate::forge::is_policy_helper`]), the one the
+/// forge CLI's own setup writes counts (`glab auth setup-git` writes
+/// `!/opt/homebrew/bin/glab auth git-credential`, #8538): the CLI by its absolute path, where
+/// that path is the very binary a network call is given ([`crate::forge::find_cli`]) and lies in
+/// no folder a chat of the project at `root` can write ([`is_the_real_cli_helper`]).
+fn is_the_policys_helper(key: &str, value: &str, root: Option<&Path>) -> bool {
+    key.eq_ignore_ascii_case("credential.helper")
+        && (crate::forge::is_policy_helper(value)
+            || is_the_real_cli_helper(value, &crate::forge::find_cli, &chat_writable(root)))
+}
+
+/// Whether config key `key` (as git lists it) is a credential helper, for every URL or one.
+fn is_a_credential_helper(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key.starts_with("credential.") && key.ends_with(".helper")
+}
+
+/// What a network operation is refused where a clone names a credential helper that is not the
+/// policy's (#8538): the line, where it is, and to remove that line alone. The policy's own
+/// helper stays, or the clone's network git has no credential.
+fn not_the_policys_helper(
+    shown: &std::path::Display<'_>,
+    key: &str,
+    value: &str,
+    origin: &str,
+) -> String {
+    let (key, value, origin) = (
+        crate::shown::readable(key, 200),
+        crate::shown::readable(value, 300),
+        crate::shown::readable(origin, 300),
+    );
+    format!(
+        "{shown} has a credential helper that is not the one purlis's git policy writes: \
+         `{key} = {value}` ({origin}). git would run it outside the chat's sandbox for this \
+         command, which reaches the network, so the app will not run git there for the chat. \
+         Remove only that line and keep the policy's own (`!gh auth git-credential` or \
+         `!glab auth git-credential`): `git config --show-origin --get-all {key}` lists every \
+         one. Or run the command in your own terminal"
+    )
+}
+
+/// The folders a chat of the project at `root` may write, as far as a check with no chat's
+/// sandbox in hand can tell: the temp folders, the project, and the folders the person granted
+/// its chats. A helper in one is never the policy's.
+fn chat_writable(root: Option<&Path>) -> Vec<PathBuf> {
+    let mut writable = crate::sandbox::program::temp_roots(&[]);
+    if let Some(root) = root {
+        writable.push(root.to_path_buf());
+        writable.extend(crate::sandbox::local::granted_writes(root));
+    }
+    writable
+}
+
+/// **Whether `value` is the forge CLI's own helper named by the CLI's absolute path** (#8538),
+/// held strictly, since git runs it outside the chat's sandbox:
+/// - exactly `!<path> auth git-credential`, the path bare (letters, digits and `/._+-@` alone,
+///   so the shell reads it as one word) or in single quotes (as [`crate::forge::cli_helper_for`]
+///   writes it), absolute, with no `.` or `..` in it;
+/// - the path and the file it resolves to both named `gh` or `glab`, and that file the very one
+///   `found` answers for that name: the binary the policy's own network call is given;
+/// - the file owned as a program is ([`crate::sandbox::compile_cache::owned_as_a_program`]):
+///   writable by nobody, or root's, in a folder only its owner may change;
+/// - neither the path nor its file in any of `writable`.
+fn is_the_real_cli_helper(
+    value: &str,
+    found: &dyn Fn(&str) -> Option<PathBuf>,
+    writable: &[PathBuf],
+) -> bool {
+    let Some(named) = value
+        .strip_prefix('!')
+        .and_then(|rest| rest.strip_suffix(" auth git-credential"))
+    else {
+        return false;
+    };
+    let path = match named
+        .strip_prefix('\'')
+        .and_then(|quoted| quoted.strip_suffix('\''))
+    {
+        Some(quoted) if !quoted.contains('\'') && !quoted.chars().any(char::is_control) => quoted,
+        Some(_) => return false,
+        None if named.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '+' | '-' | '@')
+        }) =>
+        {
+            named
+        }
+        None => return false,
+    };
+    let path = Path::new(path);
+    let plain = path.components().all(|part| {
+        matches!(
+            part,
+            std::path::Component::RootDir | std::path::Component::Normal(_)
+        )
+    });
+    if !path.is_absolute() || !plain {
+        return false;
+    }
+    let Some(cli) = crate::forge::KINDS
+        .iter()
+        .map(|kind| kind.cli())
+        .find(|cli| path.file_name() == Some(std::ffi::OsStr::new(cli)))
+    else {
+        return false;
+    };
+    let (Ok(real), Some(Ok(policys))) = (
+        path.canonicalize(),
+        found(cli).map(|policys| policys.canonicalize()),
+    ) else {
+        return false;
+    };
+    let inside = |at: &Path| {
+        writable.iter().any(|dir| {
+            at.starts_with(dir) || dir.canonicalize().is_ok_and(|dir| at.starts_with(dir))
+        })
+    };
+    real == policys
+        && real.file_name() == Some(std::ffi::OsStr::new(cli))
+        && real.is_file()
+        && crate::sandbox::compile_cache::owned_as_a_program(&real)
+        && !inside(path)
+        && !inside(&real)
 }
 
 /// Whether two paths name one directory, links resolved.

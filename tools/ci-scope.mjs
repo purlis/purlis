@@ -174,6 +174,10 @@ export const READ_BY_RUST = [
   "app/src/uiRpc.ts",
   "app/src/writeSites.json",
   "app/src/invisible.cases.json",
+  "app/src/reposModel.rows.json",
+  "app/src/ReposView.tracer.json",
+  // Core's words test writes the long branch's name that `ExplorerHead.stories` draws (#8804).
+  "app/src/aLongBranchNamed.json",
   "app/src/theme/theme.ts",
   "app/src/theme/geometry.css",
   "app/src/App.css",
@@ -185,6 +189,8 @@ export const READ_BY_RUST = [
   "app/src/ui/dialog/dialog.css",
   "app/src/ui/disclosure/disclosure.css",
   "app/src/ui/empty-state/empty-state.css",
+  // `parts_explorer_head_tests.rs` reads it whole (`include_str!`), N2.1 #8179.
+  "app/src/ui/explorer-head/explorer-head.css",
   "app/src/ui/field/field.css",
   "app/src/ui/grip/grip.css",
   "app/src/ui/list/list.css",
@@ -264,16 +270,19 @@ export const GATES = {
   "confinement":
     "^(crates/studio-probe/|\\.github/actions/studio-probe-names/|crates/purlis-core/src/(executor|extension)(\\.rs|/)|crates/purlis-core/src/sandbox/(seatbelt|confined|egress|reach|wrapper|hosts|localport|door|tunnel|sshproxy|floor_tests|codex|opencode|claude)(\\.rs|/)|crates/purlis-core/src/names\\.rs|crates/purlis-core/src/hookwire/serve(\\.rs|/)|crates/purlis-core/src/secrets/(brokered|keyhold)(\\.rs|/)|crates/purlis-cli/src/listen/|crates/purlis-core/tests/it/a_sandboxed_chat_listens_nowhere_under_seatbelt\\.rs|crates/purlis-cli/tests/it/a_chats_ssh_route_carries_from_inside_its_sandbox\\.rs|Cargo\\.lock$|rust-toolchain\\.toml$)",
   "parity":
-    "^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back)\\.rs$|crates/purlis-core/tests/support/(outage|real_infra|remote_rig)\\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|Cargo\\.lock$|rust-toolchain\\.toml$|\\.github/workflows/ci\\.yml$)",
+    "^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back)\\.rs$|crates/purlis-core/tests/support/(outage|real_infra|remote_rig)\\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/fixture-images\\.mjs$|Cargo\\.lock$|rust-toolchain\\.toml$|\\.github/workflows/ci\\.yml$)",
   // No step of its own greps this one: the job's steps are the scenario legs'. What the Skill
   // studio's outcome bars measure, and the suite and its stand-ins (#4343).
   "outcome-bars":
     "^(app/src/(Skill|UseSkill|skill|chatSkill|personaSkills)|app/src/ui/list/|app/src-tauri/src/(skill|useskill|personaskills)|crates/skills/|crates/purlis-core/src/(skills|skillspan|skilltools|skilluse)(\\.rs|/)|crates/fake-harness/|app/e2e/(outcomeBars|harness\\.ts|wdio\\.outcome\\.conf|specs/skill-outcome-bars)|Cargo\\.toml$|\\.github/workflows/ci\\.yml$)",
   // No step of its own greps this one either: Pool setup's walks in the window on Docker (#4985)
   // and on a kind cluster (#4494), what they press and the pools and runner image they make, and,
-  // for the cluster, the operator this build makes, what Install applies and the cluster's make.
+  // for the cluster, the operator this build makes, what Install applies and the cluster's make;
+  // and what the run builds its images from: the plugin copied into the runner image, the Claude
+  // Code version its pool runner installs, and `fixture-images.mjs` with every fixture its manifest
+  // builds (#8457). `ci-scope.test.mjs` finds each of these from the run itself.
   "pool-setup":
-    "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|clusterpool|runners|pools|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|tests/(remote-docker|remote-podman|kind-cluster)/|app/e2e/(pool-runner\\.Dockerfile$|wdio\\.pool\\.conf|poolsetup\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
+    "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|clusterpool|runners|pools|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|build-here\\.sh$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|app/src-tauri/plugin/|tests/(remote-docker|remote-podman|kind-cluster)/|tests/ssh-runner/(sshd\\.Dockerfile|systemd\\.Dockerfile|sshd-entrypoint\\.sh)$|tests/parity/fixture-images\\.json$|tests/fixtures/harness-versions/claude\\.txt$|tools/fixture-images\\.mjs$|app/e2e/(pool-runner\\.Dockerfile$|wdio\\.pool\\.conf|poolsetup\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
   "bench":
     "^(crates/session-protocol/|Cargo\\.toml$|Cargo\\.lock$|rust-toolchain\\.toml$|fixtures/corpora/|tools/bench\\.mjs$|tools/latency-gate\\.mjs$|\\.github/workflows/ci\\.yml$)",
 };
@@ -382,14 +391,21 @@ export const webParts = (scopes) => (scopes.has("web") ? [1, 2, 3, 4] : [2]);
 // (`stories-baselines.yml` commits them).
 export const BASELINES_LABEL = "update-baselines";
 
+// A path that changes what a story pictures: a story file, or a picture under `__screenshots__/`.
+const STORY_OR_PICTURE = /^app\/src\/(?:.+\/)?(?:[^/]+\.stories\.tsx|__screenshots__\/.+)$/;
+
 // The browsers `stories.yml` runs: WebKit alone on a ready pull request, which is where the two
 // diverge most, and both on the queue, main and a nightly run (#7335). Chromium's pictures are
-// held there, and the queue draws none. So a pull request that asks for baselines (the
-// `update-baselines` label, `labels` as the names joined by commas) runs Chromium as well: its
-// run is the only one that can draw a Chromium picture, and a Chromium-only picture change would
-// otherwise first fail in the queue with no way to take the baseline.
-export const storiesBrowsers = ({ event, labels = "" }) =>
-  event !== "pull_request" || labels.split(",").includes(BASELINES_LABEL)
+// held there, and the queue draws none, so a pull request's own run is the only one that can draw
+// a Chromium picture. Two pull requests run Chromium as well (ADR 0127, amended 2026-11-29,
+// D24.13): one whose `paths` (added, changed or deleted) hold a story file or a picture, whose
+// baselines in both browsers move with it, and one that asks for baselines (the
+// `update-baselines` label, `labels` as the names joined by commas), for a Chromium-only picture
+// change that touches neither, such as a stylesheet or a token.
+export const storiesBrowsers = ({ event, labels = "", paths = [] }) =>
+  event !== "pull_request" ||
+  labels.split(",").includes(BASELINES_LABEL) ||
+  paths.some((path) => STORY_OR_PICTURE.test(path))
     ? ["chromium", "webkit"]
     : ["webkit"];
 
@@ -675,6 +691,8 @@ function main([event, base, draftArg, labels = ""]) {
   const say = (line) => (out ? appendFileSync(out, `${line}\n`) : console.log(line));
   let result;
   let gates;
+  // `null` when the change could not be read: every job runs then, and so do both browsers.
+  let storyPaths = null;
   try {
     let paths = [];
     let ciToolNames = new Set();
@@ -701,6 +719,7 @@ function main([event, base, draftArg, labels = ""]) {
     }
     result = scopesOf({ event, paths, ciToolNames, deleted, draft });
     gates = gatesOf({ event, paths, draft });
+    storyPaths = paths;
     console.log(paths.join("\n"));
   } catch (error) {
     console.log(`::warning::the change could not be read, so every job runs: ${error.message}`);
@@ -710,7 +729,9 @@ function main([event, base, draftArg, labels = ""]) {
   for (const scope of SCOPES) say(`${scope}=${result.scopes.has(scope)}`);
   for (const [gate, on] of Object.entries(gates)) say(`${gate}=${on}`);
   say(`web-parts=${JSON.stringify(webParts(result.scopes))}`);
-  say(`stories-browsers=${JSON.stringify(storiesBrowsers({ event, labels }))}`);
+  const browsers =
+    storyPaths === null ? ["chromium", "webkit"] : storiesBrowsers({ event, labels, paths: storyPaths });
+  say(`stories-browsers=${JSON.stringify(browsers)}`);
   const skipped = SCOPES.filter((s) => !result.scopes.has(s));
   if (skipped.length === 0) {
     const because = result.why.length > 0 ? `: ${result.why.slice(0, 5).join(", ")}` : "";

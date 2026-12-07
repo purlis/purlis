@@ -118,16 +118,20 @@ fn a_refusal_longer_than_a_name_s_budget_is_said_whole_and_on_one_line() {
 #[test]
 fn an_app_that_does_not_answer_in_time_is_never_said_to_have_started_nothing() {
     // #1453 review, fold-in 2: the app may still be cutting the worktree.
+    // #8264, #7593: and it is told that dispatching it again is safe, the same dispatch
+    // carrying the same start token.
     assert_eq!(
-        no_answer("check the queue", true),
-        "purlis dispatch: the purlis app did not answer in time, so purlis cannot say \
-         whether the chat started. Cutting a worktree of a large repo can take longer than \
-         this command waits, and the chat may still start. Look for 'check the queue' under \
-         this chat in the explorer before you dispatch it again."
+        no_answer("check the queue", true, 3),
+        "purlis dispatch: the purlis app did not answer in time, so purlis cannot say yet \
+         whether the chat started. purlis asked 3 times, with one start token. Cutting a \
+         worktree of a large repo can take longer than this command waits, and the chat may \
+         still start. To hear for certain, dispatch 'check the queue' again exactly as before \
+         (the same name, brief and place) within 30 minutes: if it started, the app answers \
+         with its task and starts nothing more."
     );
     for cuts in [true, false] {
         assert!(
-            !no_answer("x", cuts)
+            !no_answer("x", cuts, 1)
                 .to_lowercase()
                 .contains("nothing was started")
         );
@@ -264,4 +268,129 @@ fn an_ask_that_runs_out_of_time_says_the_app_is_busy_not_gone() {
     ] {
         assert!(!no_answer_said(&silence).contains("no purlis app"));
     }
+}
+
+/// **A tell to a hibernated task whose last wake was refused** (SC-4j, #7639) says that is the
+/// earlier wake's reason, that this tell tries again, and how to see whether it took: never
+/// that this tell was not read, nor not to wait.
+#[test]
+fn a_tell_to_a_task_whose_last_wake_was_refused_says_it_tries_again_and_how_to_see_it_took() {
+    let said = super::told_text(
+        12,
+        super::SentTo {
+            name: "builder".to_owned(),
+            instruction: Some(4),
+            not_woken: Some("the kill switch is thrown.".to_owned()),
+        },
+    );
+    assert!(
+        said.contains(
+            "the last wake purlis tried was refused (the kill switch is thrown); purlis tries \
+             again for this tell"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("purlis dispatch wait 12"), "{said}");
+    assert!(!said.contains("not read"), "{said}");
+    assert!(!said.contains("Do not wait"), "{said}");
+}
+
+/// #8267: an ask the app does not answer in time is tried again, and the answer a later try
+/// gets is the outcome; a refusal is never tried again.
+#[test]
+fn a_try_the_app_did_not_answer_is_tried_again_until_one_is_answered() {
+    let patience = Patience {
+        each: std::time::Duration::from_millis(50),
+        total: std::time::Duration::from_secs(10),
+    };
+    let mut seen = Vec::new();
+    let (outcome, tries) = tried(patience, |within| {
+        seen.push(within);
+        match seen.len() {
+            1 => Err(Failed::NoAnswer(Silence::OutOfTime(within))),
+            2 => Err(Failed::NoAnswer(Silence::Closed)),
+            3 => Err(Failed::NoAnswer(Silence::NotReached)),
+            _ => Ok("listed"),
+        }
+    });
+    assert!(matches!(outcome, Ok("listed")));
+    assert_eq!(tries, 4);
+    assert!(seen.iter().all(|within| *within <= patience.each));
+
+    let (refused, tries) = tried(patience, |_| -> Result<(), Failed> {
+        Err(Failed::Refused("no".to_owned()))
+    });
+    assert!(matches!(refused, Err(Failed::Refused(_))));
+    assert_eq!(tries, 1, "a refusal is the app's answer");
+    let (unreadable, tries) = tried(patience, |_| -> Result<(), Failed> {
+        Err(Failed::NoAnswer(Silence::Unreadable))
+    });
+    assert!(matches!(
+        unreadable,
+        Err(Failed::NoAnswer(Silence::Unreadable))
+    ));
+    assert_eq!(tries, 1, "an answer that does not read is not a busy app");
+}
+
+/// #8267: tries stop within the whole patience, and the silence then names the whole wait.
+#[test]
+fn tries_stop_within_the_patience_and_say_how_long_it_was() {
+    let patience = Patience {
+        each: std::time::Duration::from_millis(20),
+        total: std::time::Duration::from_millis(600),
+    };
+    let began = std::time::Instant::now();
+    let (outcome, tries) = tried(patience, |within| -> Result<(), Failed> {
+        std::thread::sleep(within);
+        Err(Failed::NoAnswer(Silence::OutOfTime(within)))
+    });
+    assert!(began.elapsed() < std::time::Duration::from_secs(2));
+    assert!(tries > 1, "{tries}");
+    let Err(Failed::NoAnswer(Silence::OutOfTime(waited))) = outcome else {
+        panic!("out of time");
+    };
+    assert!(waited > patience.each, "the whole wait: {waited:?}");
+    assert!(no_answer_after(&Silence::OutOfTime(waited), tries).contains("asked"));
+}
+
+/// #8267: only what may be asked twice is.
+#[test]
+fn only_a_read_a_close_and_a_read_receipt_may_be_asked_twice() {
+    assert!(may_ask_twice(&What::List));
+    assert!(may_ask_twice(&What::Output { of: 9 }));
+    assert!(may_ask_twice(&What::Read { of: 9 }));
+    assert!(may_ask_twice(&What::Close { of: 9 }));
+    assert!(!may_ask_twice(&What::Cancel { of: 9 }));
+    assert!(!may_ask_twice(&What::Tell {
+        to: 9,
+        text: "x".to_owned()
+    }));
+    assert!(!may_ask_twice(&What::Wait {
+        of: 9,
+        within_secs: 1
+    }));
+}
+
+/// #8339 round 2: a refusal on a try after the first never says nothing was started, since
+/// the first try, which the app did not answer in time, may have started or held the task. It
+/// says so, and that the same dispatch run again is found by its start token. The first try's
+/// refusal still says nothing was started.
+#[test]
+fn a_refusal_on_a_later_try_never_says_nothing_was_started() {
+    let why = "this chat's ticket was already spent";
+    assert!(refused_on_try(why, 1).ends_with(NOTHING));
+    for tries in [2, 5] {
+        let said = refused_on_try(why, tries);
+        assert!(
+            !said.to_lowercase().contains("nothing was started"),
+            "{said}"
+        );
+        assert!(said.contains("may have started or held the task"), "{said}");
+        assert!(said.contains("same start token"), "{said}");
+    }
+    assert!(
+        !gone_on_a_later_try()
+            .to_lowercase()
+            .contains("nothing was started")
+    );
 }

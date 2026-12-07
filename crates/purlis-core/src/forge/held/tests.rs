@@ -37,6 +37,20 @@ impl Transport for Fake {
         ));
         let (status, body) =
             (self.answer)(method, &path, call).unwrap_or((404, json!({"message": "Not Found"})));
+        // Status 0 stands for a call the forge never answered in time.
+        if status == 0 {
+            return Err(NoAnswer::Timeout(
+                "the forge did not answer in time".to_owned(),
+            ));
+        }
+        // Status 1 stands for a call that got no HTTP answer at all, failing the way the
+        // production transport fails (`Http::send`): a timeout, a reset, a DNS or TLS error,
+        // all as `NoAnswer::Missing` with the transport's words.
+        if status == 1 {
+            return Err(NoAnswer::Missing(format!(
+                "{method} https://api.github.com failed: io: Connection reset by peer (os error 54)"
+            )));
+        }
         let ok = status < 400;
         Ok(Reply {
             code: i32::from(!ok),
@@ -334,7 +348,9 @@ fn github_push_forge(branch_exists: bool) -> (Box<dyn HeldForge>, Seen, Arc<Mute
             }
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("PATCH", p) if branch_exists && p == "repos/acme/app/git/refs/heads/ci" => {
                 Some((200, json!({})))
             }
@@ -435,7 +451,9 @@ fn github_refuses_a_branch_that_moved_and_says_the_forges_words() {
             ("GET", p) if p.contains("git/commits/") => Some((200, json!({"tree": {"sha": "t0"}}))),
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("PATCH", _) => Some((422, json!({"message": "Update is not a fast forward"}))),
             _ => None,
         },
@@ -582,6 +600,335 @@ fn gitlab_reads_say_what_an_ask_shows() {
     assert!(forge.may_fork(&app).unwrap());
 }
 
+// Which protected branches vouch (#8715, #8728) -------------------------------------------
+
+/// A GitHub repository whose branches are protected in every way a vouch must tell apart:
+/// `m75-policy` by rulesets that require a pull request and restrict creations, `phase-1` by
+/// rulesets that restrict updates and creations, `pr-only` by a ruleset that requires a pull
+/// request but lets the branch be made, `stable` by classic protection that requires reviews,
+/// `frozen` by classic protection that restricts who pushes and blocks creations, `pushers` by
+/// classic protection that restricts who pushes but not who makes the branch, `release/x` by a `release/*` (or `~ALL`) ruleset that stops no push,
+/// `main` against deletion alone, `classic-checks` by classic protection that only requires a
+/// check, and `unread` by rules the forge would not show.
+fn github_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Value)> {
+    let branch = |name: &str, c: char| -> Value {
+        json!({"name": name, "protected": true, "commit": {"sha": sha(c).as_str()}})
+    };
+    let rules = |types: &[&str]| -> Value {
+        types
+            .iter()
+            .map(|kind| json!({"type": kind, "ruleset_id": 7}))
+            .collect()
+    };
+    let no_classic = Some((404, json!({"message": "Branch not protected"})));
+    match (method, path) {
+        ("GET", "repos/acme/app/branches?protected=true&per_page=100") => Some((
+            200,
+            json!([
+                branch("main", '1'),
+                branch("m75-policy", '5'),
+                branch("phase-1", '6'),
+                branch("stable", '8'),
+                branch("frozen", '9'),
+                branch("pr-only", 'd'),
+                branch("pushers", 'e'),
+                branch("release/x", 'a'),
+                branch("classic-checks", 'b'),
+                branch("unread", 'c'),
+            ]),
+        )),
+        ("GET", "repos/acme/app/rules/branches/main?per_page=100") => {
+            Some((200, rules(&["deletion"])))
+        }
+        ("GET", "repos/acme/app/rules/branches/m75-policy?per_page=100") => {
+            Some((200, rules(&["deletion", "pull_request", "creation"])))
+        }
+        ("GET", "repos/acme/app/rules/branches/phase-1?per_page=100") => {
+            Some((200, rules(&["update", "creation"])))
+        }
+        ("GET", "repos/acme/app/rules/branches/pr-only?per_page=100") => {
+            Some((200, rules(&["deletion", "pull_request"])))
+        }
+        ("GET", "repos/acme/app/rules/branches/release/x?per_page=100") => Some((
+            200,
+            rules(&["deletion", "non_fast_forward", "required_status_checks"]),
+        )),
+        ("GET", "repos/acme/app/rules/branches/unread?per_page=100") => Some((
+            403,
+            json!({"message": "Resource not accessible by integration"}),
+        )),
+        ("GET", p) if p.starts_with("repos/acme/app/rules/branches/") => Some((200, json!([]))),
+        ("GET", "repos/acme/app/branches/stable/protection") => Some((
+            200,
+            json!({"required_pull_request_reviews": {"required_approving_review_count": 1}}),
+        )),
+        ("GET", "repos/acme/app/branches/frozen/protection") => Some((
+            200,
+            json!({"restrictions": {"users": [], "teams": [], "apps": []},
+                   "block_creations": {"enabled": true}}),
+        )),
+        ("GET", "repos/acme/app/branches/pushers/protection") => Some((
+            200,
+            json!({"restrictions": {"users": [], "teams": [], "apps": []},
+                   "block_creations": {"enabled": false}}),
+        )),
+        ("GET", "repos/acme/app/branches/classic-checks/protection") => Some((
+            200,
+            json!({"required_status_checks": {"strict": true, "contexts": ["ci"]},
+                   "allow_deletions": {"enabled": false}}),
+        )),
+        // Classic protection that would vouch, behind rules the forge would not show.
+        ("GET", "repos/acme/app/branches/unread/protection") => Some((
+            200,
+            json!({"required_pull_request_reviews": {"required_approving_review_count": 1}}),
+        )),
+        ("GET", p) if p.ends_with("/protection") => no_classic,
+        _ => github_reads(method, path, call),
+    }
+}
+
+fn github_vouchers() -> Vec<HeadSha> {
+    let (forge, _, _) = build(Kind::GitHub, github_protection, vec![]);
+    forge.protected_tips(&repo("acme/app")).unwrap()
+}
+
+#[test]
+fn a_github_branch_protected_only_by_a_pattern_ruleset_that_stops_no_push_does_not_vouch() {
+    assert!(!github_vouchers().contains(&sha('a')));
+}
+
+#[test]
+fn a_github_branch_protected_against_deletion_alone_does_not_vouch() {
+    assert!(!github_vouchers().contains(&sha('1')));
+}
+
+#[test]
+fn a_github_branch_whose_classic_protection_only_requires_a_check_does_not_vouch() {
+    assert!(!github_vouchers().contains(&sha('b')));
+}
+
+#[test]
+fn a_github_branch_whose_rulesets_require_a_pull_request_or_restrict_updates_and_restrict_creations_vouches()
+ {
+    let vouchers = github_vouchers();
+    assert!(vouchers.contains(&sha('5')), "{vouchers:?}");
+    assert!(vouchers.contains(&sha('6')), "{vouchers:?}");
+}
+
+#[test]
+fn a_github_branch_whose_ruleset_requires_a_pull_request_but_not_restricting_creations_does_not_vouch()
+ {
+    // A `release/*` or `~ALL` ruleset's rules come back for a branch a chat made itself.
+    assert!(!github_vouchers().contains(&sha('d')));
+}
+
+#[test]
+fn a_github_branch_whose_classic_protection_restricts_pushes_and_blocks_creations_vouches() {
+    let vouchers = github_vouchers();
+    assert!(vouchers.contains(&sha('9')), "{vouchers:?}");
+}
+
+#[test]
+fn a_github_branch_whose_classic_protection_does_not_block_creations_does_not_vouch() {
+    let vouchers = github_vouchers();
+    assert!(!vouchers.contains(&sha('8')), "{vouchers:?}");
+    assert!(!vouchers.contains(&sha('e')), "{vouchers:?}");
+}
+
+#[test]
+fn a_github_branch_whose_rules_cannot_be_read_vouches_for_nothing() {
+    assert!(!github_vouchers().contains(&sha('c')));
+}
+
+#[test]
+fn github_vouches_for_exactly_the_branches_whose_rules_stop_a_direct_push() {
+    assert_eq!(github_vouchers(), vec![sha('5'), sha('6'), sha('9')]);
+}
+
+#[test]
+fn a_github_forge_that_does_not_list_its_protected_branches_vouches_for_nothing() {
+    let (forge, _, _) = build(Kind::GitHub, github_protection, vec![]);
+    assert!(forge.protected_tips(&repo("acme/other")).is_err());
+}
+
+/// A GitLab project's protected branches: `m75-policy` by its own name, maintainers alone
+/// pushing; `frozen` by its own name, no one pushing; `release/x` by a `release/*` wildcard that
+/// lets developers push; `open` by its own name, developers pushing; `main` by its own name,
+/// maintainers alone pushing, and by a `ma*` wildcard that lets developers push; `named` by its
+/// own name, one user allowed to push. Each lets maintainers alone merge, `frozen` no one, but
+/// `merging`, whose own rule lets developers merge, `merger`, which lets one user merge, and
+/// `unprotecting`, which lets developers unprotect it; `mixed` lets maintainers push and no one
+/// or maintainers merge and unprotect.
+fn gitlab_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Value)> {
+    let branch = |name: &str, protected: bool, c: char| -> Value {
+        json!({"name": name, "protected": protected, "commit": {"id": sha(c).as_str()}})
+    };
+    let level = |n: u8| json!({"access_level": n, "user_id": null, "group_id": null});
+    let rule = |name: &str, levels: Value| {
+        let merge = if name == "frozen" {
+            level(0)
+        } else {
+            level(40)
+        };
+        json!({"name": name, "push_access_levels": levels, "merge_access_levels": [merge]})
+    };
+    match (method, path) {
+        ("GET", "projects/acme%2Fapp/repository/branches?per_page=100") => Some((
+            200,
+            json!([
+                branch("main", true, '1'),
+                branch("stale", false, '4'),
+                branch("m75-policy", true, '5'),
+                branch("frozen", true, '6'),
+                branch("release/x", true, 'a'),
+                branch("open", true, 'b'),
+                branch("named", true, 'c'),
+                branch("merging", true, 'd'),
+                branch("merger", true, 'e'),
+                branch("unprotecting", true, 'f'),
+                branch("mixed", true, '7'),
+            ]),
+        )),
+        ("GET", "projects/acme%2Fapp/protected_branches?per_page=100") => Some((
+            200,
+            json!([
+                rule("main", json!([level(40)])),
+                rule("ma*", json!([level(30)])),
+                rule("m75-policy", json!([level(40)])),
+                rule("frozen", json!([level(0)])),
+                rule("release/*", json!([level(30)])),
+                rule("open", json!([level(30)])),
+                rule(
+                    "named",
+                    json!([level(40),
+                                     {"access_level": 40, "user_id": 12, "group_id": null}])
+                ),
+                json!({"name": "merging", "push_access_levels": [level(40)],
+                       "merge_access_levels": [level(40), level(30)]}),
+                json!({"name": "merger", "push_access_levels": [level(40)],
+                       "merge_access_levels": [level(40),
+                           {"access_level": 40, "user_id": 12, "group_id": null}]}),
+                json!({"name": "unprotecting", "push_access_levels": [level(40)],
+                       "merge_access_levels": [level(40)],
+                       "unprotect_access_levels": [level(30)]}),
+                json!({"name": "mixed", "push_access_levels": [level(40)],
+                       "merge_access_levels": [level(0), level(40)],
+                       "unprotect_access_levels": [level(40)]}),
+            ]),
+        )),
+        _ => gitlab_reads(method, path, call),
+    }
+}
+
+fn gitlab_vouchers() -> Vec<HeadSha> {
+    let (forge, _, _) = build(Kind::GitLab, gitlab_protection, vec![]);
+    forge.protected_tips(&repo("acme/app")).unwrap()
+}
+
+#[test]
+fn a_gitlab_branch_protected_by_a_wildcard_does_not_vouch() {
+    assert!(!gitlab_vouchers().contains(&sha('a')));
+}
+
+#[test]
+fn a_gitlab_branch_a_wildcard_also_matches_does_not_vouch_even_with_its_own_rule() {
+    assert!(!gitlab_vouchers().contains(&sha('1')));
+}
+
+#[test]
+fn a_gitlab_branch_developers_or_a_named_user_may_push_to_does_not_vouch() {
+    let vouchers = gitlab_vouchers();
+    assert!(!vouchers.contains(&sha('b')), "{vouchers:?}");
+    assert!(!vouchers.contains(&sha('c')), "{vouchers:?}");
+}
+
+#[test]
+fn a_gitlab_branch_developers_may_merge_into_does_not_vouch() {
+    // A developer allowed to merge may make a protected branch through the API.
+    let vouchers = gitlab_vouchers();
+    assert!(!vouchers.contains(&sha('d')), "{vouchers:?}");
+}
+
+#[test]
+fn a_gitlab_branch_a_named_user_may_merge_into_does_not_vouch() {
+    let vouchers = gitlab_vouchers();
+    assert!(!vouchers.contains(&sha('e')), "{vouchers:?}");
+}
+
+#[test]
+fn a_gitlab_branch_developers_may_unprotect_does_not_vouch() {
+    let vouchers = gitlab_vouchers();
+    assert!(!vouchers.contains(&sha('f')), "{vouchers:?}");
+}
+
+#[test]
+fn gitlab_vouches_for_exactly_the_branches_its_own_rule_keeps_to_maintainers_or_no_one() {
+    // Push, merge and unprotect levels all at no one (0) or maintainers (40), by role alone.
+    assert_eq!(gitlab_vouchers(), vec![sha('5'), sha('6'), sha('7')]);
+}
+
+#[test]
+fn a_gitlab_rule_that_shows_no_merge_levels_does_not_vouch() {
+    let rules = [json!({"name": "keep", "push_access_levels": [{"access_level": 40}]})];
+    assert!(!gitlab_stops_a_push(&rules, "keep"));
+    let rules = [
+        json!({"name": "keep", "push_access_levels": [{"access_level": 40}],
+                        "merge_access_levels": []}),
+    ];
+    assert!(!gitlab_stops_a_push(&rules, "keep"));
+}
+
+#[test]
+fn a_gitlab_forge_whose_rules_cannot_be_read_vouches_for_nothing() {
+    // The branches are listed, the protection rules are not.
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, call| match path {
+            "projects/acme%2Fapp/protected_branches?per_page=100" => {
+                Some((403, json!({"message": "403 Forbidden"})))
+            }
+            _ => gitlab_protection(method, path, call),
+        },
+        vec![],
+    );
+    assert!(forge.protected_tips(&repo("acme/app")).is_err());
+    let (forge, _, _) = build(Kind::GitLab, gitlab_protection, vec![]);
+    assert!(forge.protected_tips(&repo("acme/other")).is_err());
+}
+
+#[test]
+fn a_gitlab_page_of_a_hundred_protected_branch_rules_vouches_for_nothing() {
+    // A wildcard rule past the first page would be missed, so a full page is not read as all.
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, call| match path {
+            "projects/acme%2Fapp/protected_branches?per_page=100" => {
+                let mut rules = vec![json!({"name": "m75-policy",
+                    "push_access_levels": [{"access_level": 40}]})];
+                rules.extend((1..100).map(|n| {
+                    json!({"name": format!("keep-{n}"),
+                           "push_access_levels": [{"access_level": 40}]})
+                }));
+                Some((200, Value::Array(rules)))
+            }
+            _ => gitlab_protection(method, path, call),
+        },
+        vec![],
+    );
+    assert!(forge.protected_tips(&repo("acme/app")).is_err());
+}
+
+#[test]
+fn a_gitlab_wildcard_matches_as_gitlab_matches_it() {
+    assert!(wildcard_matches("release/*", "release/x"));
+    assert!(wildcard_matches("release/*", "release/a/b"));
+    assert!(wildcard_matches("*-stable", "1-0-stable"));
+    assert!(wildcard_matches("*", "m75-policy"));
+    assert!(wildcard_matches("m*-po*y", "m75-policy"));
+    assert!(!wildcard_matches("release/*", "m75-policy"));
+    assert!(!wildcard_matches("*-stable", "stable-1"));
+    assert!(!wildcard_matches("ma*n", "main2"));
+}
 #[test]
 fn gitlab_makes_a_tag_at_the_commit_and_a_release_with_no_ref() {
     let (forge, seen, _) = build(Kind::GitLab, |_, _, _| Some((201, json!({}))), vec![]);
@@ -630,7 +977,7 @@ fn gitlab_push_forge(parent_of_commit: char) -> (Box<dyn HeldForge>, Seen) {
             }
             ("POST", "projects/acme%2Fapp/repository/commits") => Some((
                 201,
-                json!({"id": "new", "parent_ids": [sha(parent_of_commit).as_str()]}),
+                json!({"id": sha('e').as_str(), "parent_ids": [sha(parent_of_commit).as_str()]}),
             )),
             _ => None,
         },
@@ -723,6 +1070,45 @@ fn gitlab_says_so_when_the_branch_moved_between_the_read_and_the_commit() {
 }
 
 #[test]
+fn a_gitlab_commit_made_with_an_id_that_does_not_parse_has_failed_and_was_sent() {
+    let (forge, seen, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((
+                201,
+                json!({"id": "not a commit", "parent_ids": [sha('1').as_str()]}),
+            )),
+            _ => None,
+        },
+        vec![TipChange {
+            path: ".gitlab-ci.yml".into(),
+            content: Some("a: 1\n".into()),
+            executable: false,
+            added: true,
+        }],
+    );
+    let why = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    // The forge made the commit: that is never purlis's own refusal to send.
+    assert!(matches!(why, PushError::Failed(_)), "{why:?}");
+    assert!(
+        seen.lock().unwrap().iter().any(|(_, m, ..)| m == "POST"),
+        "the commit was sent"
+    );
+}
+
+#[test]
 fn a_credential_source_is_the_only_token_the_person_transport_reads() {
     use crate::forge::credential::{Credential, CredentialError, CredentialSource};
     struct None_;
@@ -788,7 +1174,9 @@ fn github_parents_a_new_branch_on_the_shown_base_though_the_default_branch_moved
             }
             ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
             ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
-            ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": "c1"}))),
+            ("POST", "repos/acme/app/git/commits") => {
+                Some((201, json!({"sha": sha('c').as_str()})))
+            }
             ("POST", "repos/acme/app/git/refs") => Some((201, json!({}))),
             _ => None,
         },
@@ -852,9 +1240,10 @@ fn gitlab_starts_a_new_branch_at_the_shown_base_though_the_default_branch_moved(
             ("GET", "projects/acme%2Fapp/repository/branches/main") => {
                 Some((200, json!({"commit": {"id": sha('5').as_str()}})))
             }
-            ("POST", "projects/acme%2Fapp/repository/commits") => {
-                Some((201, json!({"id": "new", "parent_ids": [sha('1').as_str()]})))
-            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((
+                201,
+                json!({"id": sha('e').as_str(), "parent_ids": [sha('1').as_str()]}),
+            )),
             _ => None,
         },
         vec![TipChange {
@@ -993,11 +1382,12 @@ fn answers_every_push(
         ("GET", p) if p.contains("/git/commits/") => Some((200, json!({"tree": {"sha": "t0"}}))),
         ("POST", p) if p.ends_with("git/blobs") => Some((201, json!({"sha": "b1"}))),
         ("POST", p) if p.ends_with("git/trees") => Some((201, json!({"sha": "t1"}))),
-        ("POST", p) if p.ends_with("git/commits") => Some((201, json!({"sha": "c1"}))),
+        ("POST", p) if p.ends_with("git/commits") => Some((201, json!({"sha": sha('c').as_str()}))),
         ("POST", p) if p.ends_with("git/refs") => Some((201, json!({}))),
-        ("POST", p) if p.ends_with("repository/commits") => {
-            Some((201, json!({"id": "new", "parent_ids": [base.as_str()]})))
-        }
+        ("POST", p) if p.ends_with("repository/commits") => Some((
+            201,
+            json!({"id": sha('e').as_str(), "parent_ids": [base.as_str()]}),
+        )),
         _ => None,
     }
 }
@@ -1092,4 +1482,222 @@ fn both_adapters_send_only_the_branchs_own_files_once_it_contains_the_base() {
         );
         assert_eq!(parent, [main.as_str()], "{kind:?}");
     }
+}
+
+// A push that fails says whether pressing again may work (#7691) --------------------------
+
+/// GitHub's push forge, with the call of `method` to `path` answered `status` instead: `0` for
+/// one never answered in time, `1` for one that got no HTTP answer at all, as `Http` fails.
+fn github_push_failing_at(
+    method: &'static str,
+    path: &'static str,
+    status: u16,
+) -> Box<dyn HeldForge> {
+    let (forge, ..) = build(
+        Kind::GitHub,
+        move |m, p, c| {
+            if m == method && p == path {
+                return Some((status, json!({"message": "Server Error"})));
+            }
+            github_push_answers(m, p, c)
+        },
+        workflow_file(),
+    );
+    forge
+}
+
+fn github_push_answers(method: &str, path: &str, _: &Call) -> Option<(u16, Value)> {
+    match (method, path) {
+        ("GET", "repos/acme/app/git/ref/heads/ci") => Some((
+            200,
+            json!({"object": {"type": "commit", "sha": sha('1').as_str()}}),
+        )),
+        ("GET", p) if p == format!("repos/acme/app/git/commits/{}", sha('1').as_str()) => {
+            Some((200, json!({"tree": {"sha": "t0"}})))
+        }
+        ("POST", "repos/acme/app/git/blobs") => Some((201, json!({"sha": "b1"}))),
+        ("POST", "repos/acme/app/git/trees") => Some((201, json!({"sha": "t1"}))),
+        ("POST", "repos/acme/app/git/commits") => Some((201, json!({"sha": sha('c').as_str()}))),
+        ("PATCH", "repos/acme/app/git/refs/heads/ci") => Some((200, json!({}))),
+        _ => None,
+    }
+}
+
+fn push_to_ci(forge: &dyn HeldForge) -> PushError {
+    let secret = Secret::new("wf".to_owned());
+    forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            Some(&secret),
+        )
+        .unwrap_err()
+}
+
+#[test]
+fn a_github_push_the_forge_answers_with_a_server_error_before_the_branch_moves_may_be_pressed_again()
+ {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/trees",
+        502,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_the_forge_rate_limits_may_be_pressed_again() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/blobs",
+        429,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_that_times_out_before_the_branch_moves_may_be_pressed_again() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/commits",
+        0,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_that_times_out_moving_the_branch_cannot_say_whether_it_was_pushed() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        0,
+    ));
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_connection_fails_before_the_branch_moves_may_be_pressed_again() {
+    // The production transport says a timeout or a reset as `Missing`, not `Timeout` (#8254).
+    let said = push_to_ci(&*github_push_failing_at(
+        "POST",
+        "repos/acme/app/git/commits",
+        1,
+    ));
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_connection_fails_moving_the_branch_cannot_say_whether_it_was_pushed() {
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        1,
+    ));
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_github_push_whose_branch_update_the_forge_refuses_has_failed() {
+    // A push rule or a protected branch: a definite answer, which pressing again cannot change.
+    let said = push_to_ci(&*github_push_failing_at(
+        "PATCH",
+        "repos/acme/app/git/refs/heads/ci",
+        422,
+    ));
+    assert!(matches!(said, PushError::Failed(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_commit_times_out_cannot_say_whether_it_was_pushed() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((0, json!({}))),
+            _ => None,
+        },
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_commit_connection_fails_cannot_say_whether_it_was_pushed() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |method, path, _| match (method, path) {
+            ("GET", "projects/acme%2Fapp/repository/branches/ci") => {
+                Some((200, json!({"commit": {"id": sha('1').as_str()}})))
+            }
+            ("POST", "projects/acme%2Fapp/repository/commits") => Some((1, json!({}))),
+            _ => None,
+        },
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Unknown(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_branch_read_connection_fails_may_be_pressed_again() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |_, _, _| Some((1, json!({}))),
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_gitlab_push_whose_branch_read_fails_with_a_server_error_may_be_pressed_again() {
+    let (forge, _, _) = build(
+        Kind::GitLab,
+        |_, _, _| Some((503, json!({"message": "Service Unavailable"}))),
+        workflow_file(),
+    );
+    let said = forge
+        .push_tip(
+            &repo("acme/app"),
+            &Base::try_from("ci").unwrap(),
+            &sha('9'),
+            &sha('1'),
+            false,
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(said, PushError::Again(_)), "{said:?}");
 }

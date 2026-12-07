@@ -1,6 +1,6 @@
 # The #6970 inventory, row by row, by family
 
-Every decision purlis makes about a chat, as the #6970 inventory lists it (1,199 rows, read
+Every decision purlis makes about a chat, as the #6970 inventory lists it (1,200 rows, read
 from `main` at `eb9c63fe8`), with the one family of `[policy]` that switches it (rulings Q308,
 Q308a and Q308b; [`docs/policy.md`](policy.md); [ADR
 0125](adr/0125-blocks-are-off-by-default-and-opt-in-per-family.md)). Ruling Q308b: "every
@@ -53,7 +53,7 @@ point asks it.
 | `tools` | `personaverbs::chatstart::unenforced` and `personaprofile::named_by`: a persona whose `disallowed-tools:` the harness cannot carry | `persona.disallowed-tools` | The deny-list itself is written into Claude Code's settings in every mode. |
 | `trust` | `wiring::not_asked` and `personaprofile::offers_of`: a profile's command, or the harness declaration it runs on, nobody approved on this machine | `profile.approval`, `declaration.approval` | Every template but `open` enforces it (Q329). A profile in a file purlis refused (a local file git would commit). Where it is lifted, the chat's tab says it started unapproved (`wiring::unapproved_notice`). Extensions are approved against the machine's config, which no plane's policy reaches. |
 | `runners` | `runnerwrite::held_for_the_person`, asked by the app before it holds a runner chat's dispatch (`runnerdispatches::held_from_a_pool`) or write (`brokered.rs`) | `runner.dispatch`, `runner.write` | No vault value, token or sign-in goes to a runner that is not the person's own (a `vaults` row); a runner's taint. |
-| `consents` | `windowonly::asks`: a window-only refusal (Trust this clone) is raised as an ask | `window-only.ask` | The press itself stays the window's: each releases a credential, publishes, or sends data off the machine, and which a chat may make needs a ruling of its own, as `skills` does. |
+| `consents` | `windowonly::asks`: a window-only refusal (Trust this clone) is raised as an ask | `window-only.ask` | The forge route's NotYourBranch refusal raises Let this chat push it in every mode, `off` and `log` included: a family turned down never makes purlis stricter (ADR 0125, amended 2026-11-27, §10; #7749). The press itself stays the window's: each releases a credential, publishes, or sends data off the machine, and which a chat may make needs a ruling of its own, as `skills` does. |
 | `limits` | `dispatchdecision::asked_by_a_chat` (depth, running per chat, live per lineage, may-dispatch, may-run-at-once, tokens per session: the dispatch is decided again with `Limits::lifted`), and `gitbroker::commit::paced` (30 commits in 10 minutes) | `dispatch.<limit>`, `commit.rate` | An administrator's ceiling, whichever level's value it bounds (a lifted limit goes up to it), depth beyond 8 (`DEEPEST`), and a 0 that switches dispatch off (the project's word), the destination workspace's included. |
 
 ## Rows per family
@@ -64,7 +64,7 @@ point asks it.
 | `network` | 58 |
 | `ports` | 32 |
 | `processes` | 47 |
-| `guards.git` | 55 |
+| `guards.git` | 56 |
 | `guards.merge` | 32 |
 | `guards.release` | 34 |
 | `guards.save` | 58 |
@@ -85,7 +85,7 @@ point asks it.
 | `consents` | 25 |
 | `limits` | 115 |
 | `fixed` | 50 |
-| **Total** | **1,199** |
+| **Total** | **1,200** |
 
 <!-- rows -->
 ## Sandbox files and paths
@@ -709,9 +709,9 @@ point asks it.
 | 3 | Fail closed: an unknown `pretooluse*`/`posttooluse*` hook word answers block (exit 2), and a crash in a PreToolUse hook refuses the call | `crates/purlis-cli/src/main.rs:2266` (`is_a_tool_hook`), `:2290` (`BLOCK = 2`); `crates/purlis-cli/src/guard.rs:454` (`refuse_on_a_crash`) | `guards.shape` |
 | 4 | No override exists: no config key, environment variable or switch lifts a denial; the only way past is the person running the command themselves | `crates/purlis-core/src/toolgate.rs:75` (`OVERRIDE_NOTE`) | `guards.shape` |
 | 5 | Retry-shaped arms (rider, forge/charter substitution, dispatch text, hook skip, handoff brief, branch git) name the shape to retry and drop the override note | `crates/purlis-core/src/toolgate.rs:92` (`RETRY_SHAPED`) | `guards.shape` |
-| 6 | The arm order is fixed (first refusal wins): caps, A, A2, A3, A3b, A3c, A3d, A4, A5, A6, A7, A7d, A7e, A7b, A7c, A8, A9, A9b, A10 | `crates/purlis-core/src/toolgate.rs:236` (`arms!`), `:424` (`fn arms`) | `guards.shape` |
+| 6 | The arm order is fixed (first refusal wins): caps, A, A2, A3, A3b, A3c, A3d, A4, A5, A6, A7, A7d, A7e, A7b, A7c, A8, A9, A9b, A9c, A10 | `crates/purlis-core/src/toolgate.rs:236` (`arms!`), `:424` (`fn arms`) | `guards.shape` |
 | 7 | Caps come before every arm: a command over 128 KiB, nested deeper than 8, run through more than 64 wrapper layers, or nested more than 16 commands deep is refused as `too-big-to-check` | `crates/purlis-core/src/toolgate.rs:396` (`verdict`); `crates/purlis-core/src/guardcaps.rs:47`, `:54`, `:59`, `:63` | `guards.shape` |
-| 8 | Plane gate: A2, A3, A3b, A3c, A3d, A4, A7, A7b, A7c, A7d, A7e, A9, A9b and A10 run only inside a plane; A, A5, A6 and A8 run in any directory | `crates/purlis-core/src/toolgate.rs:424` (`plane: Option<&Plane>`) | `guards.shape` |
+| 8 | Plane gate: A2, A3, A3b, A3c, A3d, A4, A7, A7b, A7c, A7d, A7e, A9, A9b and A10 run only inside a plane; A, A5, A6, A8 and A9c run in any directory | `crates/purlis-core/src/toolgate.rs:424` (`plane: Option<&Plane>`) | `guards.shape` |
 | 9 | A (leak guard) comes first and is never switchable | `crates/purlis-core/src/toolgate.rs:429` | `secrets` |
 | 10 | A2: one credential per forge (no SSH, no signing) | `crates/purlis-core/src/toolgate.rs:443` (calls `credguard`) | `guards.credential` |
 | 11 | A3: no branch move (`checkout`/`switch`, branch-creating and detach options) in the plane root's shared working tree | `crates/purlis-core/src/planeroot.rs:3189`; lists `:102` (`BRANCH_MOVERS`), `:107`, `:118`; alias hops `:244` (`MAX_ALIAS_HOPS = 4`), checkout operands `:154` (32) | `guards.plane` |
@@ -728,6 +728,7 @@ point asks it.
 | 22 | A8: a commit that skips hooks | `crates/purlis-core/src/toolgate.rs:627` (calls `commitguard`) | `guards.save` |
 | 23 | A9: in a sandboxed chat outside the root, refuse git that takes one of git's lock files on the project (18 subcommands) | `crates/purlis-core/src/projectgit.rs:103`; `:43` (`LOCKING`) | `sandbox` |
 | 24 | A9b: `git add`/`git commit` in a branch folder from a sandboxed chat; the retry is `purlis worktree commit` | `crates/purlis-core/src/toolgate.rs:657` (calls `branchgit`) | `sandbox` |
+| 24b | A9c, a mistake guard: a chat's git that may write a ref (`update-ref`, `branch`, `tag`, `fetch`, `push`, `replace`, `symbolic-ref`, `notes`, `config`, `pull`, `remote`, or a subcommand that is not git's own) any of whose words, a message aside, names `refs/purlis` (any letter case) or is a refspec whose destination is a pattern that may name it, and any `-c` value that does (a read, a grep or a commit message naming it goes on); a `-c` alias read as the words it stands for, and one that runs a shell or comes through `--config-env` refused; a remote's refspec or refmap through `--config-env`; `git fast-import`; and `update-ref` with `--stdin` or a prefix of it. The boundary is #8423's (R-165) | `crates/purlis-core/src/refguard.rs` (`refusal`); arm in `crates/purlis-core/src/toolgate.rs` | `guards.git` |
 | 25 | A10: a dispatch, handoff or `worktree commit/update/remove/prune` sharing its call with another command (a "rider") is refused; applies only where Claude Code holds the pre-allow | `crates/purlis-core/src/dispatchguard.rs:819` (`rider_refusal`); `:450` (`CLAUDE_CODE`) | `guards.shape` |
 
 ### prose guard
@@ -826,7 +827,7 @@ point asks it.
 | 44 | Requests handed on from a runner while the person is away: at most 16 kept, 4 per chat, each for at most 15 min. A waited login is answered within 60 s once the person is back. | `crates/purlis-core/src/hookwire/relay.rs:280`, `:283`, `:288`, `:297` | `runners` |
 | 45 | Workspace removal asked by a chat: only the person's press in the Delete dialog removes it. At most 3 questions per chat. Memory only. | `crates/purlis-core/src/removalask.rs:26` (`named`), `:81` (`holds`); `app/src-tauri/src/removalasks.rs:45` (`AT_MOST_PER_CHAT`) | `guards.plane` |
 | 46 | Merge ask: a chat never merges. The app merges on the person's press, only while the request's head is the commit asked about, and only for repos in the inventory. | `crates/purlis-core/src/mergehold.rs:4-27`; `app/src-tauri/src/asking.rs:2158` (`merge_hold`) | `guards.merge` |
-| 47 | A window-only refusal (e.g. Trust this clone) becomes an ask, one per chat per control. Unrecorded clones are trusted only through one project-wide ask. | `crates/purlis-core/src/windowonly.rs:4-25`, `:69`, `:240`; `app/src-tauri/src/asking.rs:2234`, `:2289` | `consents` |
+| 47 | A window-only refusal (e.g. Trust this clone) becomes an ask, one per chat per control. Unrecorded clones are trusted only through one project-wide ask. A NotYourBranch push raises Let this chat push it in every `consents` mode; the push stays refused until the person's press (#7749). | `crates/purlis-core/src/windowonly.rs:4-25`, `:69`, `:240`; `app/src-tauri/src/asking.rs:2234`, `:2289` | `consents` |
 | 48 | The project's "expects" consent (Allow on this machine, ADR 0093) and a persona's hosts/tools waiting for an Allow are Blocking asks. A changed list asks again. | `app/src-tauri/src/asking/consents.rs:222` (`persona_allows`); ADR 0121 amendments 2026-11-10 and 2026-11-12 | `trust` |
 | 49 | A `purlis` CLI command's confirmation in the window (pool sign-in, profile off a pool, signing check) waits 2 min, and a timeout counts as no. With no project open in the window it is refused at once. | `crates/purlis-core/src/windowline.rs:52` (`THE_PERSON_HAS`) | `fixed` |
 | 50 | Report consent: two streams (Crash reports, Agent drafts) plus "Always send". Unanswered, unreadable or missing means no. Asked once at first run, and once more after a crash. Window only; a committed file can never give it. Stored as `<config>/reports.json`, Machine tier. | `crates/purlis-core/src/report/consent.rs:51` (`Consent`), `:94` (`allows`), `:104` (`always_sends`), `:111` (`wants_the_crash_notice`), `:117` (`read`); `app/src-tauri/src/reportconsent.rs:8` (WINDOW_ONLY) | `consents` |
@@ -1444,8 +1445,8 @@ point asks it.
 | 69 | Which credential variables a profile's sign-in may hand a harness, per kind; only by vault reference | crates/purlis-core/src/profilesignin.rs:142 (`handed`), :99 | `vaults` |
 | 70 | Cloud sign-in refused for Codex/Azure and Vertex; cloud not handed in this version; an api-key profile waits for the key proxy (does not start) | crates/purlis-core/src/profilesignin.rs:656 (`handing`) | `trust` |
 | 71 | A chat's model: the profile's command (`--model`) or harness default; a sandboxed Claude chat may take `model` from the project's `.claude/settings.json` | crates/purlis-core/src/harness/claude.rs:1245; crates/purlis-core/src/harness/claude/project.rs:31; docs/adr/0087 (D-2036-6) | `trust` |
-| 72 | A chat whose profile hands vault credentials is not started in the session host; a person's sandbox opt-out is not sent to a runner | app/src-tauri/src/hostedsessions.rs:130, :4904, :142, :4952 | `vaults` |
-| 73 | Chats run in the session host unless `PURLIS_CHATS_IN_THE_HOST=0` | app/src-tauri/src/hostedsessions.rs:82 (`SWITCH`) | `runners` |
+| 72 | A chat whose profile hands vault credentials is not started in the session host; a person's sandbox opt-out is not sent to a runner | app/src-tauri/src/hostedsessions.rs:119, :5047, :130, :5095 | `vaults` |
+| 73 | Chats run only in the session host; with none, every start is refused with why, and `PURLIS_CHATS_IN_THE_HOST` is no longer read (#2005) | app/src-tauri/src/host.rs (`NoHost`, `NO_SESSION_HOST`); app/src-tauri/src/planes.rs (`no_host_yet`) | `runners` |
 | 74 | Extension approval: an installed extension contributes nothing until the person approves its fingerprint (every file in its dir); any change asks again | crates/purlis-core/src/extension.rs:1017 (`standing`), :2715 (`approve`) | `trust` |
 | 75 | Built-in extensions are approved without a prompt only at the app's bundle path; an install with a built-in's id is refused | crates/purlis-core/src/extension.rs:1027-1029, :2672 (`install`) | `trust` |
 | 76 | A themes-only extension needs no approval (runs nothing) | crates/purlis-core/src/extension.rs:825, :830 | `trust` |

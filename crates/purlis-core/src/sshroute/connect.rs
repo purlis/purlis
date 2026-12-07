@@ -120,6 +120,12 @@ pub enum Finding {
     },
     /// It couldn't download the runner image from its registry.
     ImageUnreachable { host: String, registry: String },
+    /// Its download of the runner image did not finish `within` its time (#8489), so purlis
+    /// ended it: slow or stuck, not known to be out of reach.
+    ImageLate {
+        host: String,
+        within: std::time::Duration,
+    },
     /// **The Docker context the pool's route was read from now names another route** (#6268).
     ContextMoved { name: String },
     /// Something else went wrong on this machine (no ssh, a folder that couldn't be made).
@@ -173,6 +179,7 @@ impl Finding {
             | Finding::NotMet { .. }
             | Finding::NotMetThrough { .. }
             | Finding::ImageUnreachable { .. }
+            | Finding::ImageLate { .. }
             | Finding::EngineSilent { .. }
             | Finding::Here(_) => RemoteState::Unreachable,
             Finding::KeyChanged { .. }
@@ -770,26 +777,36 @@ pub fn engine_holds(
     route: &Route,
     pin: &Pin,
 ) -> Result<(), Finding> {
-    let step = purlis_session_protocol::steps::begin("engine_pin_check");
+    let step =
+        purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::EnginePinCheck);
     let silent = |why: crate::dockerpool::Refused| Finding::EngineSilent {
         host: route.host().to_owned(),
         said: why.0,
     };
-    let now = match &pin.engine {
-        EnginePin::Docker(_) => EnginePin::Docker(docker.engine_id_said().map_err(silent)?),
-        EnginePin::Podman { .. } => match docker.engine_pin_said().map_err(silent)? {
-            crate::dockerpool::EngineSaid::Pin(now) => now,
-            crate::dockerpool::EngineSaid::PodmanOverDocker => {
-                return Err(Finding::NeedsPodman {
-                    host: route.host().to_owned(),
-                });
-            }
-        },
+    let read = match &pin.engine {
+        EnginePin::Docker(_) => docker
+            .engine_id_read()
+            .map_err(silent)?
+            .map(EnginePin::Docker),
+        EnginePin::Podman { .. } => {
+            docker
+                .engine_pin_read()
+                .map_err(silent)?
+                .try_map(|said| match said {
+                    crate::dockerpool::EngineSaid::Pin(now) => Ok(now),
+                    crate::dockerpool::EngineSaid::PodmanOverDocker => Err(Finding::NeedsPodman {
+                        host: route.host().to_owned(),
+                    }),
+                })?
+        }
     };
-    if now == pin.engine {
+    if read.engine == pin.engine {
+        // Only the pinned engine's `docker info` is handed on to the daemon's check (#7922).
+        docker.keep_for_the_daemon_check(read);
         step.done();
         return Ok(());
     }
+    let now = read.engine;
     // A pin that changed is a finding the check made: the check itself is refused.
     Err(Finding::EngineChanged {
         host: route.host().to_owned(),

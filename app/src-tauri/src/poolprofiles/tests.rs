@@ -693,6 +693,7 @@ fn a_carry_goes_on_only_while_the_kept_runner_is_the_one_it_started_on() {
     let locked = purlis_core::runners::lock(config.path());
     let kept = purlis_core::runners::keep_for_its_pool(
         config.path(),
+        runner.made.runner.name(),
         &runner.made,
         &runner.pinned,
         &ours,
@@ -1194,6 +1195,7 @@ fn a_stop_between_two_asks_says_its_reason() {
             wait: 1,
             driving: Arc::new(driving),
             judged: None,
+            timed: driven::Timed::started(pool, true),
         });
 
     cancel_sign_ins_on(pool);
@@ -1235,6 +1237,41 @@ fn a_pool_not_reached_is_offered_only_beside_the_refusal_it_made() {
     );
 }
 
+/// **A sign-in refused because its runner runs an older purlis names the pool** (#8650), so the
+/// strip offers to update the runner: beside its own refusal alone, as a pool not reached is,
+/// and never as a pool not reached.
+#[test]
+fn an_older_runner_is_named_only_beside_the_refusal_it_made() {
+    let refused = offering_limits(|| -> Result<(), String> {
+        Err(runner_behind(
+            "builds",
+            "runner builds-1 runs purlis 0.1.0, and this desktop runs 0.2.0".to_owned(),
+        ))
+    })
+    .unwrap_err();
+    assert_eq!(
+        refused.runner_behind.map(|behind| behind.pool).as_deref(),
+        Some("builds")
+    );
+    assert_eq!(refused.pool_unavailable, None);
+
+    let got_past = offering_limits(|| -> Result<(), String> {
+        let _ = runner_behind("builds", "runner builds-1 runs purlis 0.1.0".to_owned());
+        Err("its profile is signed out".to_owned())
+    })
+    .unwrap_err();
+    assert_eq!(got_past.runner_behind, None);
+
+    let not_reached = offering_limits(|| -> Result<(), String> {
+        Err(unavailable(
+            "builds",
+            "pool builds is not reached".to_owned(),
+        ))
+    })
+    .unwrap_err();
+    assert_eq!(not_reached.runner_behind, None);
+}
+
 /// **A start refused on its profile credential's Secret ask names that ask** (#5137), so the
 /// Start dialog fills it there: beside its own refusal alone, as a pool not reached is.
 #[test]
@@ -1267,4 +1304,33 @@ fn a_start_refused_on_its_secret_ask_names_it_beside_its_own_refusal_alone() {
     })
     .unwrap_err();
     assert_eq!(got_past.secret_ask, None);
+}
+
+/// **A start its runner refused as not holding its profile as kept keeps it again, and that
+/// runner is kept on at every start after** (#7863): what the start named is forgotten, and no
+/// skip is remembered there again until the app restarts.
+#[test]
+fn a_start_refused_as_changed_keeps_again_and_marks_the_runner_refused() {
+    let pool = "refused-at-a-start";
+    let readied = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let held = held_at_start("as-kept".to_owned(), pool, "work", {
+        let readied = readied.clone();
+        move |pool, profile| {
+            readied
+                .lock()
+                .unwrap()
+                .push((pool.to_owned(), profile.to_owned()));
+            Ok(())
+        }
+    });
+    assert_eq!(held.digest, "as-kept");
+    assert!(!kept_until_restart::refused_before(pool, "work"));
+
+    held.keep_again().expect("kept again");
+
+    assert_eq!(
+        *readied.lock().unwrap(),
+        [(pool.to_owned(), "work".to_owned())]
+    );
+    assert!(kept_until_restart::refused_before(pool, "work"));
 }

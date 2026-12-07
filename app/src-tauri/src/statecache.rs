@@ -46,6 +46,7 @@ use std::time::{Duration, Instant};
 
 use notify::event::{EventKind, ModifyKind};
 use notify::{EventHandler, RecursiveMode, Watcher};
+use purlis_core::forklock::counting::{self, Carried};
 
 /// What one folder's read said: the count of uncommitted files, or why it could not be read.
 pub type Read = (Option<u32>, Option<String>);
@@ -90,7 +91,7 @@ const FORGET_AFTER: Duration = if cfg!(test) {
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 thread_local! {
@@ -153,7 +154,12 @@ impl Entry {
 #[derive(Default)]
 struct Shared {
     entries: HashMap<PathBuf, Entry>,
-    queue: VecDeque<PathBuf>,
+    /// Each folder waiting for a worker, with the scope of the ask that queued it, so what its
+    /// read starts counts where the asker counts (`counting`, R-623): none outside a test build.
+    /// A folder already queued or being read keeps the scope of the ask that queued it, so a
+    /// later ask waiting on that read counts none of it: a count of one cache's reads is taken
+    /// over a cache no other scope asks.
+    queue: VecDeque<(PathBuf, Carried)>,
     workers: usize,
     /// The workers reading a folder now; the others are about to take one from the queue.
     busy: usize,
@@ -187,25 +193,34 @@ impl Shared {
         }
     }
 
-    fn moved(&mut self, path: &Path) {
+    /// Moves each folder a change at `path` may change, and answers which they are.
+    fn moved(&mut self, path: &Path) -> Vec<PathBuf> {
+        let mut moved = Vec::new();
         for (folder, entry) in &mut self.entries {
             if entry.moved_by(folder, path) {
                 entry.heard += 1;
                 entry.kept = None;
                 entry.once = None;
+                moved.push(folder.clone());
             }
         }
+        moved
     }
 
     /// The round an ask belongs to, when it began, and whether it is new: the one it names, or
     /// a new one from now when it names none, or one no longer known (from before a restart, or
     /// too long ago).
-    fn round(&mut self, asked: Option<Round>, now: Instant) -> (Round, Instant, bool) {
+    fn round(
+        &mut self,
+        asked: Option<Round>,
+        now: Instant,
+        forget_after: Duration,
+    ) -> (Round, Instant, bool) {
         if let Some((&round, &began)) = asked.and_then(|r| self.rounds.get_key_value(&r)) {
             return (round, began, false);
         }
         self.rounds
-            .retain(|_, began| now.saturating_duration_since(*began) <= FORGET_AFTER);
+            .retain(|_, began| now.saturating_duration_since(*began) <= forget_after);
         self.last_round = self.last_round.wrapping_add(1);
         self.rounds.insert(self.last_round, now);
         (self.last_round, now, true)
@@ -286,6 +301,9 @@ fn handler(events: Sender<notify::Event>) -> impl EventHandler {
 
 struct Inner {
     make: Make,
+    /// How long a folder no ask names is kept: [`FORGET_AFTER`], but for a test that costs the
+    /// cache as the app runs it ([`StateCache::watched_by_forgetting`]).
+    forget_after: Duration,
     read: Box<dyn Fn(&Path) -> Read + Send + Sync>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
     /// Held only to add or remove a watch, never with `shared`'s lock waited on inside it.
@@ -316,13 +334,62 @@ impl StateCache {
     }
 
     pub fn watched_by(make: Make, read: impl Fn(&Path) -> Read + Send + Sync + 'static) -> Self {
+        Self::built(make, read, FORGET_AFTER)
+    }
+
+    /// **[`watched_by`](Self::watched_by), forgetting a folder no ask names after `after`**: for
+    /// a test that costs the cache as the app runs it, where [`FORGET_AFTER`] is 10 minutes, not
+    /// the test build's second (M5, R-281).
+    #[cfg(test)]
+    pub(crate) fn watched_by_forgetting(
+        make: Make,
+        after: Duration,
+        read: impl Fn(&Path) -> Read + Send + Sync + 'static,
+    ) -> Self {
+        Self::built(make, read, after)
+    }
+
+    fn built(
+        make: Make,
+        read: impl Fn(&Path) -> Read + Send + Sync + 'static,
+        forget_after: Duration,
+    ) -> Self {
         Self(Arc::new(Inner {
             make,
+            forget_after,
             read: Box::new(read),
             shared: Arc::new((Mutex::default(), Condvar::new())),
             watching: Mutex::new(None),
             reads: AtomicUsize::new(0),
         }))
+    }
+
+    /// **Whether a watch vouches for what this cache keeps** (M5, R-281): a watch is up, and
+    /// the platform's limit was not met. Where none is (Linux, or before the first ask), every
+    /// round reads every folder again.
+    pub fn watched(&self) -> bool {
+        let shared = lock(&self.0.shared.0);
+        !shared.limited && !shared.dirs.is_empty()
+    }
+
+    /// **One full round of `folders`** (M5, R-281): asks until each is answered, each ask after
+    /// the first naming the round, as the window's refresh does. A folder still being read when
+    /// an ask brings nothing new (after [`NOTHING_WITHIN`]), or once `go_on` answers false, is
+    /// `None`.
+    pub fn round(&self, folders: &[Folder], go_on: &dyn Fn() -> bool) -> Vec<Said> {
+        let mut round = None;
+        let mut said: Vec<Said> = vec![None; folders.len()];
+        while go_on() {
+            let (r, now) = self.states(folders, round);
+            round = Some(r);
+            let answered = now.iter().filter(|one| one.is_some()).count();
+            let before = said.iter().filter(|one| one.is_some()).count();
+            said = now;
+            if answered == folders.len() || answered <= before {
+                return said;
+            }
+        }
+        said
     }
 
     /// How many folders have been read, kept or not.
@@ -365,7 +432,10 @@ impl StateCache {
     /// that round has had.
     pub fn states(&self, folders: &[Folder], round: Option<Round>) -> (Round, Vec<Said>) {
         let inner = &self.0;
-        let (round, since, begun) = lock(&inner.shared.0).round(round, Instant::now());
+        counting::note_a_state_ask();
+        let scope = counting::carried();
+        let (round, since, begun) =
+            lock(&inner.shared.0).round(round, Instant::now(), inner.forget_after);
         let keys: Vec<PathBuf> = folders
             .iter()
             .map(|f| f.path.canonicalize().unwrap_or_else(|_| f.path.clone()))
@@ -403,7 +473,7 @@ impl StateCache {
                         let ready = entry.began.map_or(now, |began| began + READ_EVERY);
                         if ready <= now {
                             entry.reading = true;
-                            guard.queue.push_back(key.clone());
+                            guard.queue.push_back((key.clone(), scope.clone()));
                             queued = true;
                         } else {
                             due = Some(due.map_or(ready, |d| d.min(ready)));
@@ -482,7 +552,7 @@ impl Inner {
                 Ok(()) => shared.workers += 1,
                 Err(err) if shared.workers == 0 => {
                     let why = format!("No thread could be started to read this folder: {err}");
-                    for key in std::mem::take(&mut shared.queue) {
+                    for (key, _) in std::mem::take(&mut shared.queue) {
                         if let Some(entry) = shared.entries.get_mut(&key) {
                             entry.reading = false;
                             entry.fresh = true;
@@ -502,9 +572,9 @@ impl Inner {
     fn work(&self) {
         let (shared, finished) = &*self.shared;
         loop {
-            let (key, path, heard, began) = {
+            let (key, path, heard, began, scope) = {
                 let mut guard = lock(shared);
-                let Some(key) = guard.queue.pop_front() else {
+                let Some((key, scope)) = guard.queue.pop_front() else {
                     guard.workers -= 1;
                     return;
                 };
@@ -513,12 +583,12 @@ impl Inner {
                 };
                 let began = Instant::now();
                 entry.began = Some(began);
-                let took = (key, entry.path.clone(), entry.heard, began);
+                let took = (key, entry.path.clone(), entry.heard, began, scope);
                 guard.busy += 1;
                 took
             };
             self.reads.fetch_add(1, Ordering::Relaxed);
-            let said = (self.read)(&path);
+            let said = scope.enter(|| (self.read)(&path));
             let mut guard = lock(shared);
             guard.busy -= 1;
             let Some(entry) = guard.entries.get_mut(&key) else {
@@ -582,7 +652,7 @@ impl Inner {
                     let unlisted = entry.common.as_ref().is_some_and(|c| commons.contains(c));
                     let unasked = entry
                         .asked
-                        .is_none_or(|at| now.saturating_duration_since(at) > FORGET_AFTER);
+                        .is_none_or(|at| now.saturating_duration_since(at) > self.forget_after);
                     !listed.contains(key) && (unlisted || unasked)
                 })
                 .map(|(key, entry)| (key.clone(), entry.common.clone()))
@@ -803,6 +873,7 @@ fn hear(events: &Receiver<notify::Event>, shared: &(Mutex<Shared>, Condvar)) {
             event.kind,
             EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
         );
+        let mut moved = Vec::new();
         for path in &event.paths {
             let marker = path
                 .file_name()
@@ -813,13 +884,19 @@ fn hear(events: &Receiver<notify::Event>, shared: &(Mutex<Shared>, Condvar)) {
                     state.flushed.insert(path.clone());
                 }
             } else if !(own_time && (state.dirs.contains(path) || state.homes.contains(path))) {
-                state.moved(path);
+                moved.extend(state.moved(path));
                 if gone {
                     state.lose(path);
                 }
             }
         }
         shared.1.notify_all();
+        drop(state);
+        // The one watch there is tells the measure worker too: no second recursive watch (D2,
+        // R-252, C27).
+        if !moved.is_empty() {
+            crate::measure::watch_moved(&moved);
+        }
     }
 }
 

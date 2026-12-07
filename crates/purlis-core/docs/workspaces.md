@@ -347,7 +347,13 @@ trailers. It names no repository or branch: the app uses the folder it started t
 - A chat in a clone uses `git commit` as before.
 - A chat that is not sandboxed, and a terminal, use the same command, and it does not go through
   the app: their own git stages and commits, with the person's config, the repository's hooks
-  and purlis's (the scan, the trailers), signing and filters, as `git add` and `git commit` would.
+  and purlis's (the scan, the trailers), signing and filters, as `git add` and
+  `git commit -- <paths>` would: the commit holds exactly the paths named, and anything else
+  already staged stays staged and is not committed (#7928). `--all` commits the whole index.
+  The names reach git on its standard input, so there is no limit on how many. A hook that
+  restages a named file has its content committed, and the folder is left as committed. In the
+  middle of a merge, a cherry-pick or a revert, named paths are refused before anything is
+  staged, because git commits only the whole index then: `--all` concludes it.
   None of the refusals above applies but a detached HEAD, another live chat's claim on the
   folder and a message claiming purlis's trailers. `purlis worktree push` works the same in any
   chat. To send such a chat to plain git instead, set `[plane] refuse_unsandboxed_commit = true`
@@ -394,7 +400,19 @@ piece, these run in the app for a chat (and here from a terminal):
   `--fetch-only` fetches and moves nothing else, also with uncommitted changes, so a chat can read
   what the remote has with `git diff origin/main`. Standing at or above a clone, a sandboxed chat
   resumes a stopped rebase with its own git, as the refusal names, and `--continue` or `--abort`
-  then puts the branch where it belongs.
+  then puts the branch where it belongs. **For a chat, a branch already on its remote is never
+  rebased** (#8369): where its remote-tracking branch holds a commit the base does not, the
+  app's plain update merges the base in instead, as `--merge` does, and says so, so a pull
+  request's branch is never left needing a force-push no chat can make. From the person's own
+  terminal it rebases, and the push that follows goes over the copy the update saw (#3895).
+  **For a chat, an update never takes its branch's own remote copy** (#8356): a base that
+  carries commits of `<remote>/<the folder's branch>` the folder does not have is refused, and
+  nothing is moved, so a name a chat cut before someone else pushed it never puts the folder on
+  their commits. To work on such a branch, cut a folder of a new branch from it.
+- `purlis worktree done` and `abandon "<reason>"` write the workspace's piece log, which a
+  sandboxed chat may not, so in a chat the app writes the declaration (#8357). Only for the
+  chat that holds the folder, or where no live chat does: another chat's declaration is
+  refused, naming the holder.
 - `purlis worktree update --merge` brings the same base in as a merge instead (#5253). No commit
   is rewritten, so where the branch is already pushed, a plain `purlis worktree push` follows.
   It is refused, stops, goes on and goes back as the rebase does, and `--continue` and `--abort`

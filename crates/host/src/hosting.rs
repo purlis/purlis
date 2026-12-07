@@ -160,7 +160,24 @@ pub trait Beside {
     fn not_there(&self, not: session::SkillsNotThere) {
         let _ = not;
     }
+    /// **What opens forge streams for the program being composed** (1.107, #8734): given where
+    /// its start carried a forge route ([`StartProgram::forge`]) and came on a link that may
+    /// compose a start. Each stream reaches that link under the program's run.
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        None
+    }
+    /// **Keeps `held` for as long as the program's confinement** (#8734): a chat's doors on a
+    /// runner, which go when its confinement ends, by any of its ends. Held before the
+    /// confinement is started ([`Self::confine`]); one held with none started goes with the
+    /// start.
+    fn hold(&self, held: HeldForIt) {
+        drop(held);
+    }
 }
+
+/// What a start's composition holds for its program ([`Beside::hold`]).
+pub type HeldForIt = Box<dyn std::any::Any + Send + Sync>;
 
 /// What a confinement's board holds now, read each time it is asked ([`Beside::reach_of`]).
 /// The same type as the core's `hostedchats::Live`, which keeps it with a chat's record.
@@ -653,6 +670,8 @@ struct Inner {
     /// The window each link this host relays is named, across every relay its links make
     /// (#2744): one link holds a name at a time.
     claimed: crate::relay::Claimed,
+    /// The window's notes of what this host's relays send on (#3380), shared as `claimed` is.
+    relayed_notes: crate::relay::KeptNotes,
     /// What moves code in a project this host keeps (#2046): the binary's, or nothing, and every
     /// transfer is refused.
     code: OnceLock<Arc<dyn crate::code::Code>>,
@@ -1012,6 +1031,9 @@ struct Hosted {
     process: Option<u32>,
     /// Where it started, where its start said: what its project's saver asks.
     cwd: Option<PathBuf>,
+    /// Whether its id is its chat's own, as its start named it (ADR 0066), not one minted here:
+    /// only such an id can be matched to a claim (`open_chats_of`, H1.1).
+    named: bool,
     ended: bool,
     /// How it ended, once it has: what a window that comes back is told (#2006).
     exit: Option<Exit>,
@@ -1057,6 +1079,10 @@ struct Hosted {
     /// launch said (1.89): kept in memory alone, for a window that takes it back, as
     /// [`Self::prompt_key`] is.
     pools_held: Option<Vec<String>>,
+    /// **The policy it started under, as its window's launch's `PURLIS_POLICY` spelled it** (1.105,
+    /// #7729, R11): kept for a window that takes it back after it restarted, and on its host
+    /// record line. Never from anything the chat sent; none for a start this host composed.
+    start_policy: Option<String>,
 }
 
 /// **Who opened a hosted program** (#2050): a link of this host's own (its window), or a link
@@ -1288,6 +1314,7 @@ impl Hosting {
                 elsewhere: OnceLock::new(),
                 relays: OnceLock::new(),
                 claimed: Arc::default(),
+                relayed_notes: Arc::default(),
                 code: OnceLock::new(),
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
@@ -1620,6 +1647,21 @@ impl Hosting {
     /// The names this host's relayed links hold (#2744), which every relay it makes shares.
     pub(crate) fn claimed(&self) -> crate::relay::Claimed {
         Arc::clone(&self.inner.claimed)
+    }
+
+    /// The window's notes of the programs this host's relays send on (#3380), which every
+    /// relay it makes shares.
+    pub(crate) fn relayed_notes(&self) -> crate::relay::KeptNotes {
+        Arc::clone(&self.inner.relayed_notes)
+    }
+
+    /// How many of the window's notes this host keeps for the programs it relays (#3380).
+    pub fn relayed_notes_kept(&self) -> usize {
+        self.inner
+            .relayed_notes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     /// A host that moves code in the projects it keeps with `code` (`take_code`, `give_code`,
@@ -2354,7 +2396,18 @@ impl Hosting {
         self.let_through(&start, peer)?;
         a_note_that_fits(start.note.as_ref())?;
         let _starting = self.starting(&start)?;
-        let step = purlis_session_protocol::steps::begin("harness_spawn");
+        // Named by the Start the window says it is for (1.98, #7864), where it has an id's shape,
+        // so this line in the runner's log joins the window's.
+        let step = purlis_session_protocol::steps::begin(
+            purlis_session_protocol::steps::Name::HarnessSpawn,
+        )
+        .of_start(
+            start
+                .start
+                .as_deref()
+                .and_then(purlis_session_protocol::steps::StartId::parse)
+                .as_ref(),
+        );
         let start = ids_of(start, peer.scope());
         let size = Size {
             columns: start.cols.unwrap_or(80),
@@ -2446,10 +2499,17 @@ impl Hosting {
         // window's launch says where it runs, never where it reports (#2000).
         let channel = self.channel(&at);
         let mut start = start;
+        // Whether that id is its chat's own, as the start named it, before it is set below.
+        let named = start.program.is_some();
         // The id it runs under, as its composition names it.
         start.program = Some(program.clone());
         let started_by = peer.scope();
-        let reporting = match channel.as_ref().map(|channel| channel.report_to(number)) {
+        // A Probe reports nothing (#8288): nothing it says is read, so it is issued no token.
+        let reporting = match channel
+            .as_ref()
+            .filter(|_| start.kind != ProgramKind::Probe)
+            .map(|channel| channel.report_to(number))
+        {
             Some(Ok(reporting)) => Some(reporting),
             Some(Err(why)) => {
                 self.end_confinements_of(&program);
@@ -2470,6 +2530,11 @@ impl Hosting {
         };
         // Its prompt key (#3369): the window's launch's, or one minted here for a chat's harness
         // this host composes, as its token is issued here.
+        // **The policy it starts under** (1.105, #7729, R11), as its window's launch spelled it.
+        let start_policy = start
+            .launch
+            .as_ref()
+            .and_then(purlis_session_protocol::session::start_policy_of);
         let prompt_key = match &start.launch {
             Some(launch) => launch.prompt_key.clone(),
             None if start.kind == ProgramKind::Harness => match session::PromptKey::mint() {
@@ -2499,6 +2564,17 @@ impl Hosting {
             let at = at.clone();
             let program = program.clone();
             let prompt_key = prompt_key.clone();
+            // A start that carried a forge route, from a link that may compose one: its streams
+            // go back on that link, under its run (#8734).
+            #[cfg(unix)]
+            let forge = match (&start.forge, &start.run) {
+                (Some(_), Some(run)) if answers_a_launch => Some(forge_opens(
+                    peer.opener().clone(),
+                    run.clone(),
+                    tokio::runtime::Handle::current(),
+                )),
+                _ => None,
+            };
             tokio::task::spawn_blocking(move || {
                 let beside = ForTheProgram {
                     hosting: hosting.clone(),
@@ -2512,6 +2588,9 @@ impl Hosting {
                     })),
                     armed: Mutex::default(),
                     not_there: Mutex::default(),
+                    #[cfg(unix)]
+                    forge,
+                    held: Mutex::default(),
                 };
                 let composed = hosting.inner.compose.compose(&ToCompose {
                     project: &at.project,
@@ -2623,6 +2702,7 @@ impl Hosting {
                         .and_then(|launch| launch.cwd.as_ref())
                         .map(PathBuf::from)
                         .or(cwd),
+                    named,
                     ended: false,
                     exit: None,
                     stopping: Arc::clone(&stopping),
@@ -2641,6 +2721,7 @@ impl Hosting {
                         .launch
                         .as_ref()
                         .and_then(|launch| launch.pools_held.clone()),
+                    start_policy: start_policy.clone(),
                 },
             );
             Some(windowless)
@@ -2667,6 +2748,7 @@ impl Hosting {
                 boot: crate::hostrecord::this_boot(),
                 sandbox: Some(sandbox.clone()),
                 ends_strays,
+                policy: start_policy.clone(),
             });
         }
         // A stop thrown while this one was being started: it is listed by now, so either the
@@ -2679,6 +2761,7 @@ impl Hosting {
         let hosting = self.clone();
         let ended = program.clone();
         let run = start.run.clone();
+        let a_probe = start.kind == ProgramKind::Probe;
         running.when_it_ends(Box::new(move |exit| {
             {
                 let mut state = hosting.state();
@@ -2715,6 +2798,16 @@ impl Hosting {
                 host_record.ended(&ended);
             }
             end_kept.store(true, Ordering::Release);
+            // **No route outlives a Probe** (#8288): its confinement, and the doors to the
+            // desktop held with it, end with its program, before anyone is told it ended. This
+            // thread is not the runtime's, so they end here, once the host's state is let go of:
+            // a confinement's proxy tells the host what it reached as it ends.
+            if a_probe {
+                let ending = take_confinements(&mut hosting.state(), |owner| {
+                    *owner == Owner::Program(ended.clone())
+                });
+                drop(ending);
+            }
             hosting.tell(&Pushed::Ended {
                 program: ended,
                 run,
@@ -2872,6 +2965,8 @@ impl Hosting {
                 process,
                 // A browser writes no project's files: its project's saver does not wait for it.
                 cwd: None,
+                // No chat's: `open_chats_of` answers no browser.
+                named: false,
                 ended: false,
                 exit: None,
                 stopping,
@@ -2897,6 +2992,7 @@ impl Hosting {
                 armed_skills: None,
                 skills_not_there: None,
                 pools_held: None,
+                start_policy: None,
             },
         );
         drop(state);
@@ -3109,6 +3205,58 @@ impl Hosting {
         Ok(Answer::Done)
     }
 
+    /// **Who is open in `project`** (1.104, H1.1): each chat program it has that no client has
+    /// closed, running or ended, as held on this link and opened for the window that asks, by
+    /// number. A browser is no chat. Its id only where its start named it, so a minted one is
+    /// matched to no claim. A link between hosts that named no window is refused: it could be
+    /// answered no chat, which would read as nobody open rather than as not known. So is a
+    /// chat standing in a folder whose path is not UTF-8: it is never sent as another path.
+    fn open_chats_of(&self, project: &str, peer: &Peer) -> Result<Answer, Refusal> {
+        let state = self.state();
+        let at = held_by(&state, project, link_of(peer))
+            .cloned()
+            .ok_or_else(|| no_such_project(project))?;
+        let asked_for = opened_by(&state, peer);
+        if asked_for == OpenedBy::Relayed(None) {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: "who is open is answered only to a window, and this link named none".into(),
+            });
+        }
+        let mut chats: Vec<session::OpenChat> = state
+            .programs
+            .iter()
+            .filter(|(_, hosted)| {
+                hosted.at == at
+                    && hosted.kind != ProgramKind::Browser
+                    && (asked_for == OpenedBy::ThisHost || hosted.opened_by == asked_for)
+            })
+            .map(|(id, hosted)| {
+                // Sent as it is, or not at all: a path sent as some other path would leave the
+                // folder it stands in judged as one no chat stands in.
+                let cwd = match &hosted.cwd {
+                    Some(cwd) => Some(cwd.to_str().map(str::to_owned).ok_or_else(|| Refusal {
+                        code: session::NOT_ALLOWED.into(),
+                        why: format!(
+                            "chat {} stands in a folder whose path is not UTF-8, which this \
+                             protocol cannot name: who is open is not answered",
+                            hosted.number
+                        ),
+                    })?),
+                    None => None,
+                };
+                Ok(session::OpenChat {
+                    chat: hosted.named.then(|| id.clone()),
+                    number: hosted.number,
+                    cwd,
+                    ended: hosted.ended,
+                })
+            })
+            .collect::<Result<_, Refusal>>()?;
+        chats.sort_by_key(|chat| chat.number);
+        Ok(Answer::OpenChats(chats))
+    }
+
     /// Every harness and shell `project` still has, running or ended, at the place the link
     /// `peer` came on holds it, which it must (#2006): what a window that comes back takes back,
     /// each with the place of the confinement it runs in. Each confinement it answers is named to
@@ -3180,6 +3328,7 @@ impl Hosting {
                 armed_skills: hosted.armed_skills.clone(),
                 skills_not_there: hosted.skills_not_there.clone(),
                 pools_held: hosted.pools_held.clone(),
+                start_policy: hosted.start_policy.clone(),
             })
             .collect();
         programs.sort_by(|a, b| (a.number, &a.program).cmp(&(b.number, &b.program)));
@@ -3443,7 +3592,7 @@ impl Hosting {
             code: session::NOT_STARTED.into(),
             why: format!("the read did not finish: {why}"),
         })??;
-        Ok(Answer::File(Box::new(read)))
+        Ok(Answer::File(Box::new(said_to(read, peer.version()))))
     }
 
     /// The hook channel of `project`, where it has one, for the link `peer` came on, which must
@@ -3787,6 +3936,103 @@ struct ForTheProgram {
     armed: Mutex<Option<Vec<session::ArmedSkill>>>,
     /// The skills its composition said it starts without here (#2977), where some are.
     not_there: Mutex<Option<session::SkillsNotThere>>,
+    /// What opens its forge streams, where its start carried a forge route (#8734).
+    #[cfg(unix)]
+    forge: Option<purlis_session_protocol::forge::Opens>,
+    /// What its composition holds for it, taken into its confinement as that starts (#8734).
+    held: Mutex<Vec<HeldForIt>>,
+}
+
+/// **A confinement and what its program's composition held for it** (#8734): both end together,
+/// the confinement first, so its proxy hands nothing more to what goes after it.
+struct HoldingToo {
+    confining: Box<dyn Confining>,
+    /// Kept to be dropped after it.
+    _held: Vec<HeldForIt>,
+}
+
+impl Confining for HoldingToo {
+    fn confined(&self) -> session::Confined {
+        self.confining.confined()
+    }
+    fn change(&self, change: &session::ReachChange) -> Result<Vec<String>, String> {
+        self.confining.change(change)
+    }
+    fn now(&self) -> session::ReachNow {
+        self.confining.now()
+    }
+    fn give_back(&self, port: u16) -> Result<(), String> {
+        self.confining.give_back(port)
+    }
+}
+
+/// What a forge stream of `run` is opened with on the link `opener` is of, as a local stream the
+/// host joins to it on `runtime` (#8734): the stream's header first, then its bytes both ways.
+#[cfg(unix)]
+fn forge_opens(
+    opener: purlis_session_protocol::link::Opener,
+    run: String,
+    runtime: tokio::runtime::Handle,
+) -> purlis_session_protocol::forge::Opens {
+    use purlis_session_protocol::forge::Header;
+    Arc::new(move |door| {
+        let header = Header::new(door, &run).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the chat's run is not one",
+            )
+        })?;
+        let (near, far) = std::os::unix::net::UnixStream::pair()?;
+        far.set_nonblocking(true)?;
+        let opener = opener.clone();
+        runtime.spawn(async move {
+            let Ok(far) = tokio::net::UnixStream::from_std(far) else {
+                return;
+            };
+            carry_forge_stream(far, async move { opener.open().await }, header).await;
+        });
+        Ok(near)
+    })
+}
+
+/// How long a runner's host waits for a chat's forge stream to open on its link, and take its
+/// header, before it answers the connection [`purlis_session_protocol::forge::not_carried_answer`].
+const FORGE_STREAM_OPENS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// **One forge connection of a chat, carried on a stream of the link** (#8734): the stream
+/// `opened`, sent `header`, then the connection's bytes both ways until either end shuts. A
+/// stream that does not open, or takes no header, is answered
+/// [`purlis_session_protocol::forge::not_carried_answer`] at the chat's end.
+async fn carry_forge_stream<F, L, E>(
+    mut far: F,
+    opened: impl std::future::Future<Output = Result<L, E>>,
+    header: purlis_session_protocol::forge::Header,
+) where
+    F: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    L: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt;
+    let opening = async {
+        match opened.await {
+            Ok(mut link) => link.write_all(&header.to_bytes()).await.map(|()| link),
+            Err(_) => Err(std::io::Error::other("no stream")),
+        }
+    };
+    // A link that never answers holds no door's place for ever.
+    let link = tokio::time::timeout(FORGE_STREAM_OPENS_WITHIN, opening)
+        .await
+        .unwrap_or_else(|_| Err(std::io::Error::other("no stream in time")));
+    match link {
+        Ok(mut link) => {
+            let _ = tokio::io::copy_bidirectional(&mut far, &mut link).await;
+        }
+        Err(_) => {
+            let _ = far
+                .write_all(purlis_session_protocol::forge::not_carried_answer().as_bytes())
+                .await;
+            let _ = far.shutdown().await;
+        }
+    }
 }
 
 /// The id a start gave the confinement composed for it, the link it is named to (#2407), the
@@ -3799,6 +4045,18 @@ struct NamedTo {
 }
 
 impl Beside for ForTheProgram {
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        self.forge.clone()
+    }
+
+    fn hold(&self, held: HeldForIt) {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(held);
+    }
+
     fn armed(&self, skills: Vec<session::ArmedSkill>) {
         *self
             .armed
@@ -3853,7 +4111,20 @@ impl Beside for ForTheProgram {
             tell,
             askable,
         )?;
-        let confining: Arc<dyn Confining> = Arc::from(confining);
+        let held = std::mem::take(
+            &mut *self
+                .held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let confining: Arc<dyn Confining> = if held.is_empty() {
+            Arc::from(confining)
+        } else {
+            Arc::new(HoldingToo {
+                confining,
+                _held: held,
+            })
+        };
         let mut confined = confining.confined();
         confined.confinement = id.clone();
         {
@@ -4283,6 +4554,7 @@ impl session::Host for Hosting {
                 self.clones_of(&project, workspace, peer).await
             }
             Command::ReposHeld => self.repos_held().await,
+            Command::HeadsHeld { project, repo } => self.heads_held(&project, repo, peer).await,
             Command::ReadFile {
                 program,
                 path,
@@ -4307,11 +4579,20 @@ impl session::Host for Hosting {
                 self.undo_turn(&project, turn, peer).await
             }
             Command::StartProgram(start) => {
+                // Only a Probe names a clone to push from (#8288), whatever starts it.
+                if start.kind != ProgramKind::Probe && start.probe_clone.is_some() {
+                    return Err(Refusal {
+                        code: session::MALFORMED.into(),
+                        why: purlis_session_protocol::probe::NOT_A_PROBE_WITH_A_CLONE.into(),
+                    });
+                }
                 if let Some(projects) = self.projects_kept_in() {
                     self.code().program_starting(&projects)?;
                 }
                 match start.kind {
-                    ProgramKind::Harness | ProgramKind::Shell => self.start(*start, peer).await,
+                    ProgramKind::Harness | ProgramKind::Shell | ProgramKind::Probe => {
+                        self.start(*start, peer).await
+                    }
                     ProgramKind::Browser => self.start_browser(*start, peer).await,
                 }
             }
@@ -4472,6 +4753,7 @@ impl session::Host for Hosting {
             Command::LogIn { program, login } => self.log_in(&program, *login).await,
             Command::FillSecret { program, fill } => self.fill_secret(&program, *fill).await,
             Command::ProgramsOf { project } => self.programs_of(&project, peer),
+            Command::OpenChatsOf { project } => self.open_chats_of(&project, peer),
             // Only the window's link reaches this: the grants refuse every other.
             Command::NoteProgram { program, note } => self.note_program(&program, note, peer),
             // Only the window's link reaches this: the grants refuse every other.
@@ -4722,6 +5004,19 @@ fn a_note_that_fits(note: Option<&session::ProgramNote>) -> Result<(), Refusal> 
             ),
         }),
         _ => Ok(()),
+    }
+}
+
+/// **`read` as a window of `version` hears it** (#7064): one before 1.97 knows no
+/// [`session::FileRead::Kept`], and no [`session::FileRead::Unsure`], so a file kept from it, or one the host could not tell of, is not there and stays no link.
+pub(crate) fn said_to(read: session::FileRead, version: Version) -> session::FileRead {
+    match read {
+        session::FileRead::Kept { .. } | session::FileRead::Unsure { .. }
+            if version < session::KNOWS_KEPT_FILES =>
+        {
+            session::FileRead::NotThere
+        }
+        read => read,
     }
 }
 
@@ -5197,5 +5492,74 @@ mod a_browsers_folders {
         };
         assert_eq!(folder_named(&save), Some("/p"));
         assert_eq!(folder_named(&Act::Pages), None);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod a_forge_stream_carried {
+    use super::carry_forge_stream;
+    use purlis_session_protocol::forge::{Door, Header};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// **A chat's forge connection the link cannot carry is answered `502`** (#8734), in HTTP,
+    /// as both doors start with a request: never ended with no answer at all.
+    #[tokio::test]
+    async fn a_connection_the_link_cannot_carry_is_answered_502() {
+        let (mut chat, far) = tokio::io::duplex(4096);
+        let header = Header::new(Door::Plain, "01J9RUN0000000000000000000").unwrap();
+        let failed = async {
+            Err::<tokio::io::DuplexStream, _>(std::io::Error::other("the link has ended"))
+        };
+
+        carry_forge_stream(far, failed, header).await;
+
+        let mut answer = String::new();
+        chat.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 502 "), "{answer:?}");
+        let (head, body) = answer.split_once("\r\n\r\n").expect("a head and a body");
+        assert!(
+            head.contains(&format!("Content-Length: {}\r\n", body.len())),
+            "its length is its body's: {answer:?}"
+        );
+    }
+
+    /// **A stream that does not open within its deadline is answered `502`** (#8734): a link that
+    /// never answers holds no door's place for ever.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_whose_stream_never_opens_is_answered_502_at_its_deadline() {
+        let (mut chat, far) = tokio::io::duplex(4096);
+        let header = Header::new(Door::Plain, "01J9RUN0000000000000000000").unwrap();
+        let never = std::future::pending::<Result<tokio::io::DuplexStream, std::io::Error>>();
+
+        carry_forge_stream(far, never, header).await;
+
+        let mut answer = String::new();
+        chat.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 502 "), "{answer:?}");
+    }
+
+    /// A stream that opens is sent its header, then carries the connection both ways.
+    #[tokio::test]
+    async fn a_connection_the_link_carries_reaches_it_after_its_header() {
+        let (mut chat, far) = tokio::io::duplex(4096);
+        let (link, mut window) = tokio::io::duplex(4096);
+        let header = Header::new(Door::Plain, "01J9RUN0000000000000000000").unwrap();
+        let carried = tokio::spawn(carry_forge_stream(
+            far,
+            async { Ok::<_, std::io::Error>(link) },
+            header.clone(),
+        ));
+
+        chat.write_all(b"ping").await.unwrap();
+        let mut sent = vec![0u8; header.to_bytes().len() + 4];
+        window.read_exact(&mut sent).await.unwrap();
+        assert_eq!(&sent[..header.to_bytes().len()], &header.to_bytes()[..]);
+        assert_eq!(&sent[header.to_bytes().len()..], b"ping");
+        window.write_all(b"pong").await.unwrap();
+        let mut back = [0u8; 4];
+        chat.read_exact(&mut back).await.unwrap();
+        assert_eq!(&back, b"pong");
+        drop((chat, window));
+        carried.await.unwrap();
     }
 }

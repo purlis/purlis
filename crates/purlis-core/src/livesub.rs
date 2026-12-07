@@ -251,17 +251,21 @@ pub fn heredoc_bodies(
             // Nothing left: every remaining body is empty and unterminated.
             continue;
         }
-        let rest: String = chars[i..].iter().collect();
-        let lines: Vec<&str> = rest.split('\n').collect();
-        let (len, found) = heredoc::body_extent(&lines, delim, *expands, *strip);
+        // The lines after `i` are handed over lazily, and only those up to the terminator are
+        // read: copying the whole rest of the command for every heredoc made a line of many
+        // heredocs cost the square of its length (#8758).
+        let mut widths: Vec<usize> = Vec::new();
+        let lines = chars[i..].split(|&c| c == '\n').map(|line| {
+            widths.push(line.len());
+            line.iter().collect::<String>()
+        });
+        let (len, found) = heredoc::body_extent(lines, delim, *expands, *strip);
         let taken = if found { len + 1 } else { len };
+        let body = i..i + widths[..len].iter().sum::<usize>() + len.saturating_sub(1);
+        let body: String = chars[body].iter().collect();
         // Each line taken, and the newline after it; past the end is the end.
-        i = (i + lines[..taken]
-            .iter()
-            .map(|l| l.chars().count() + 1)
-            .sum::<usize>())
-        .min(n);
-        if *expands && let Some(hit) = heredoc_substitution(&lines[..len].join("\n")) {
+        i = (i + widths[..taken].iter().map(|w| w + 1).sum::<usize>()).min(n);
+        if *expands && let Some(hit) = heredoc_substitution(&body) {
             return (Some(hit), i);
         }
     }

@@ -313,15 +313,24 @@ impl Report {
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
+                // The folder it works in now (#6367), read by its own harness's adapter alone:
+                // where a relative path in its pane starts, and nothing more.
+                folder: chat_harness(env)
+                    .as_deref()
+                    .and_then(crate::harness::Harness::of_registry_or_kind)
+                    .and_then(|harness| harness.adapter().reported_folder(field("cwd").as_deref())),
             },
         })
     }
 
     /// The report as it may be kept on disk: the same report without its prompt's marks, which
-    /// are digests of what the person typed and matter only to a host that hears it live.
+    /// are digests of what the person typed and matter only to a host that hears it live, and
+    /// without the folder the chat works in (#6367), which matters only live too.
     pub(crate) fn at_rest(&self) -> Report {
         let mut kept = self.clone();
         kept.detail.prompt_marks = crate::skillspan::PromptMarks::default();
+        // Where the chat is now matters only live, and a folder's name is the person's.
+        kept.detail.folder = None;
         kept
     }
 }
@@ -1705,6 +1714,48 @@ pub enum Ask {
     /// cannot. No ticket: the line can only name the chat whose token it carries, and what it
     /// hands over is what the forge says the repository's branches and tags are at.
     RemoteRefs(RemoteRefsAsk),
+    /// **What the asking chat's project needs from the person** (ADR 0130 §2): its whole list
+    /// of prerequisites, as the app holds it, which `purlis` in a chat says and never computes.
+    /// The app answers [`Answer::Prerequisites`] with the list of the project it holds the chat
+    /// in, never one a line names. It waits on nothing. No ticket, for a record's reason: it
+    /// reads.
+    Prerequisites(PrerequisitesAsk),
+    /// **Where one of this machine's pools' link stands** (#7865, the person's ruling Q8 of
+    /// 2026-11-27): what `purlis pool status` asks in a chat, which reaches no pool's machine and
+    /// reads no pool's file. The app answers [`Answer::PoolStatus`] from the link it keeps to the
+    /// pool, with no host, user, path or key ([`crate::poolstatus`]), or [`Answer::No`] for a
+    /// pool it has not. No ticket, for a record's reason: it reads.
+    PoolStatus(PoolStatusAsk),
+    /// **Where every one of this machine's pools' link stands** (#7865): what `purlis report
+    /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
+    /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
+    PoolStandings(PoolStandingsAsk),
+}
+
+/// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolStandingsAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+}
+
+/// **A chat's ask for a pool's standing** ([`Ask::PoolStatus`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolStatusAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The pool, by its name.
+    pub pool: String,
+}
+
+/// **A chat's ask for its project's prerequisites** ([`Ask::Prerequisites`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrerequisitesAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
 }
 
 /// **A hook's ask for a remote's ref tips** ([`Ask::RemoteRefs`]).
@@ -2115,6 +2166,11 @@ pub struct DispatchAsk {
     /// pool's runner that asks for anything is held for the person as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_on: Option<String>,
+    /// **Its start token** (#8264, [`crate::dispatchstart::token`]): the same for the same
+    /// dispatch from the same chat, so an ask the app did not answer in time is asked again and
+    /// the task starts once. `None` from a command older than it, which is started as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// What a task's report says beside its text, as `purlis dispatch report` hands it over
@@ -2310,13 +2366,27 @@ pub enum GitWork {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_branches: bool,
     },
+    /// `purlis worktree done` (#8357): the branch folder `<repo>/<piece>` of the ask's
+    /// workspace, which the chat stands in or above, declared finished in the workspace's piece
+    /// log, which a sandboxed chat may not write. Held to the folder's claim: a folder another
+    /// live chat holds is refused, and only the holder's declaration lets its claim go. A kind
+    /// of its own, so an app that does not know it answers nothing and declares nothing.
+    WorktreeDone { repo: String, piece: String },
+    /// `purlis worktree abandon "<reason>"` (#8357): [`GitWork::WorktreeDone`]'s twin, the
+    /// folder declared given up, with why.
+    WorktreeAbandon {
+        repo: String,
+        piece: String,
+        reason: String,
+    },
     /// **The guard's question before plain git writes a branch folder** (#3931): may this chat
     /// `act` in the folder `<repo>/<piece>` of the ask's workspace? The app runs no git: it
     /// judges the folder's claim against the chats it has, and takes the folder for the chat
     /// where no live chat holds it, as a brokered write does ([`crate::piececlaim::take`]). It
     /// answers an empty `Said` with exit 0 where the chat may write, and a `Said` with exit
     /// [`CLAIM_HELD`] and the refusal as its one line where another live chat holds the folder:
-    /// the one answer the asking guard refuses on. Any `No` (a chat the app does not have open,
+    /// one answer the asking guard refuses on, beside [`BEING_REMOVED`] where purlis is removing
+    /// the folder. Any `No` (a chat the app does not have open,
     /// a name that cannot be a branch folder, a claim it could not judge) lets the git run, as
     /// no answer does. Asked with [`GitAsk::alive`] off: the guard's wait is bounded, and a
     /// liveness line would only spend it. A kind of its own, so an app that does not know it
@@ -2332,6 +2402,13 @@ pub enum GitWork {
 /// the folder: the one answer the guard on a chat's own git refuses on (#3931, the review of
 /// #4129). Not 1, which any failure could say.
 pub const CLAIM_HELD: u8 = 3;
+
+/// The exit status a [`GitWork::WorktreeClaim`] is answered with where purlis is removing the
+/// folder (A2.3, R-128, D12.2), or cannot tell whether it is (fail closed): the guard on a
+/// chat's own git refuses on it too, with the one line the answer carries. An app older than
+/// this answers no such status, and its guard lets the git run, as no answer does: the
+/// removal's safety never rests on the guard.
+pub const BEING_REMOVED: u8 = 4;
 
 /// What plain git would do in a branch folder, as a [`GitWork::WorktreeClaim`] names it.
 ///
@@ -2367,7 +2444,9 @@ impl ClaimAct {
             crate::piececlaim::Act::Commit => Some(Self::Commit),
             crate::piececlaim::Act::Update => Some(Self::Update),
             crate::piececlaim::Act::Push => Some(Self::Push),
-            crate::piececlaim::Act::Remove | crate::piececlaim::Act::Write => None,
+            crate::piececlaim::Act::Remove
+            | crate::piececlaim::Act::Write
+            | crate::piececlaim::Act::Declare => None,
         }
     }
 }
@@ -2393,8 +2472,14 @@ pub enum UpdateStep {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         take_base_baselines: bool,
     },
-    /// Stage the files a stopped rebase or merge named, once resolved, and go on.
+    /// Stage the files a stopped rebase or merge named, once resolved, and every other tracked
+    /// change in the folder, and go on (#8364).
     Continue,
+    /// [`Self::Continue`], committing a stopped merge with `message` in place of purlis's own
+    /// (#8364). A rebase keeps each commit's own message, so it is refused there. **A step of
+    /// its own** for [`Self::Merge`]'s reason: an app that does not know it answers nothing,
+    /// where one that dropped the message would commit with another.
+    ContinueWith { message: String },
     /// Put the branch back where it was before the rebase or merge began.
     Abort,
     /// Fetch the remote, and move nothing else.
@@ -2575,8 +2660,24 @@ pub enum Answer {
     /// would stand once it heard the asking line. `false` for a chat the app holds no fact for.
     Attended { attended: bool },
     /// **How each family runs for the asking chat** ([`Ask::Policy`], Q308): `family=mode` pairs,
-    /// as [`crate::enforcement::Resolved::spelled`] writes them.
-    Policy { spelled: String },
+    /// as [`crate::enforcement::Resolved::spelled`] writes them, and **the families of those
+    /// enforced only because this machine's acceptance of the project's policy is Broken or
+    /// Waiting** ([`crate::enforcement::Resolved::unaccepted`], ADR 0130 §7), by their keys: a
+    /// refusal by one names the unaccepted policy as its cause. Absent from an older app, which
+    /// leaves every refusal its own words.
+    ///
+    /// **`pressed`: whether the person pressed Accept for this project since the asking chat
+    /// started**, by the app's record of both ([`crate::enforcement::Presses`]; ADR 0125 as
+    /// amended 2026-11-26): only then does the hook run this answer without its start's floor
+    /// ([`crate::enforcement::in_force`]). Absent from an older app, which reads as no press, so
+    /// the floor holds.
+    Policy {
+        spelled: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unaccepted: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pressed: bool,
+    },
     /// **The commits a remote's branches and tags are at** ([`Ask::RemoteRefs`], #7302), full
     /// object ids as `ls-remote` names them.
     RemoteRefs { tips: Vec<String> },
@@ -2650,6 +2751,13 @@ pub enum Answer {
     /// The chats of the asking chat's workspace ([`Ask::Chats`], #6235): the `purlis.chats`
     /// answer's data, names, states and times only.
     Chats { data: serde_json::Value },
+    /// The asking chat's project's whole list of prerequisites ([`Ask::Prerequisites`]): the
+    /// app's `Prerequisites`, the same payload its window's event carries.
+    Prerequisites { data: serde_json::Value },
+    /// Where a pool's link stands ([`Ask::PoolStatus`]): typed words and numbers only.
+    PoolStatus(Box<crate::poolstatus::Standing>),
+    /// Where every pool's link stands ([`Ask::PoolStandings`]), in Pool setup's order.
+    PoolStandings(Vec<crate::poolstatus::Standing>),
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -2921,6 +3029,9 @@ impl Ask {
             Self::Policy(asked) => asked.chat,
             Self::PolicyLog(line) => line.chat,
             Self::RemoteRefs(asked) => asked.chat,
+            Self::Prerequisites(asked) => asked.chat,
+            Self::PoolStatus(asked) => asked.chat,
+            Self::PoolStandings(asked) => asked.chat,
         }
     }
 }

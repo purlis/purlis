@@ -21,7 +21,9 @@ use purlis_core::worktree::git;
 
 use support::git;
 
+mod a_base_only_the_remote_has;
 mod by_a_merge;
+mod continue_commits_the_whole_resolution;
 mod hostile_record;
 mod sign_and_retry;
 mod signed;
@@ -1701,4 +1703,187 @@ fn a_push_on_a_config_git_will_not_read_says_so_rather_than_no_remote() {
     assert!(said.contains("could not read widget's config"), "{said}");
     assert!(said.contains("branch.other.remote"), "{said}");
     assert!(!said.contains("no remote"), "{said}");
+}
+
+/// #7875: a pull request's branch `pr` on the forge, its own commit on top of `from` there
+/// (`HEAD` or `HEAD~2` of the forge's main), and the clone's own branch of that name following
+/// it.
+fn their_pr_from(w: &World, from: &str) {
+    git(&w.theirs, &["pull", "-q", "--ff-only", "origin", "main"]);
+    git(&w.theirs, &["checkout", "-q", "-b", "pr", from]);
+    write(&w.theirs, "pr.txt", "pr\n");
+    git(&w.theirs, &["add", "pr.txt"]);
+    git(&w.theirs, &["commit", "-q", "-m", "theirs: pr"]);
+    git(&w.theirs, &["push", "-q", "origin", "HEAD:pr"]);
+    git(&w.theirs, &["checkout", "-q", "main"]);
+    git(&w.clone, &["fetch", "-q", "origin"]);
+    git(&w.clone, &["branch", "-q", "--track", "pr", "origin/pr"]);
+}
+
+/// #7875: a piece cut from `origin/main` while the clone's own `main`, checked out in the clone,
+/// is two commits behind it, so the base recorded (`main`) is not where the piece was cut.
+fn a_piece_cut_ahead_of_the_clones_main(w: &World) -> PathBuf {
+    w.they_commit("two.txt", "two\n");
+    w.they_commit("three.txt", "three\n");
+    git(&w.clone, &["fetch", "-q", "origin"]);
+    let (code, cut) = add(w, "p1", Some("origin/main"));
+    assert_eq!(code, 0, "{cut}");
+    let piece = w.piece("p1");
+    assert_eq!(
+        out(&piece, &["rev-parse", "HEAD"]),
+        out(&w.clone, &["rev-parse", "origin/main"])
+    );
+    assert_ne!(
+        out(&w.clone, &["rev-parse", "main"]),
+        out(&w.clone, &["rev-parse", "origin/main"]),
+        "the clone's main moved, so this no longer shows a cut ahead of the base recorded"
+    );
+    piece
+}
+
+#[test]
+fn a_piece_with_no_commits_moved_onto_a_branch_behind_main_lands_exactly_on_it() {
+    purlis_core::unsteered!();
+    let w = world();
+    let piece = a_piece_cut_ahead_of_the_clones_main(&w);
+    their_pr_from(&w, "HEAD~2");
+
+    let (code, said) = update(&w, "p1", &start(Some("origin/pr")), &Reach::default());
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(
+        out(&piece, &["rev-parse", "HEAD"]),
+        out(&w.clone, &["rev-parse", "origin/pr"]),
+        "{said}"
+    );
+    assert!(!piece.join("two.txt").exists());
+    assert!(!piece.join("three.txt").exists());
+}
+
+#[test]
+fn a_piece_moved_onto_a_branch_behind_main_replays_only_its_own_commits() {
+    purlis_core::unsteered!();
+    let w = world();
+    let piece = a_piece_cut_ahead_of_the_clones_main(&w);
+    commit_in(&piece, "mine.txt", "mine.txt\n");
+    commit_in(&piece, "more.txt", "more.txt\n");
+    their_pr_from(&w, "HEAD~2");
+
+    let (code, said) = update(&w, "p1", &start(Some("origin/pr")), &Reach::default());
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(own_commits(&piece, "origin/pr"), ["mine.txt", "more.txt"]);
+    assert_eq!(
+        out(&piece, &["rev-parse", "HEAD~2"]),
+        out(&w.clone, &["rev-parse", "origin/pr"])
+    );
+    assert!(!piece.join("two.txt").exists());
+}
+
+#[test]
+fn a_piece_with_no_commits_moved_onto_a_branch_ahead_of_main_lands_exactly_on_it() {
+    purlis_core::unsteered!();
+    let w = world();
+    let piece = a_piece_cut_ahead_of_the_clones_main(&w);
+    their_pr_from(&w, "HEAD");
+
+    let (code, said) = update(&w, "p1", &start(Some("origin/pr")), &Reach::default());
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(
+        out(&piece, &["rev-parse", "HEAD"]),
+        out(&w.clone, &["rev-parse", "origin/pr"]),
+        "{said}"
+    );
+}
+
+/// What the app's update is reached with for a chat that runs unsandboxed.
+fn for_a_chat() -> Reach<'static> {
+    Reach {
+        for_a_chat: true,
+        ..Reach::default()
+    }
+}
+
+/// #8369: a chat's plain update of a branch already on the forge never rewrites what was pushed:
+/// the base is merged in instead of the branch rebased onto it, said so, and the push that
+/// follows is a fast-forward of what the forge had, which no chat needs a force-push for.
+#[test]
+fn a_pushed_branch_a_chat_updates_plainly_is_merged_and_pushes_as_a_fast_forward() {
+    purlis_core::unsteered!();
+    let w = world();
+    let piece = pushed_piece(&w, "p1");
+    let published = forge_has(&w, "p1");
+    w.they_commit("new.txt", "new\n");
+
+    let (code, said) = update(&w, "p1", &start(None), &for_a_chat());
+
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("merged in rather than rebased"), "{said}");
+    let ancestor = |old: &str, new: &str| {
+        support::git_tried(&piece, &["merge-base", "--is-ancestor", old, new])
+            .status
+            .success()
+    };
+    assert!(
+        ancestor(&published, "HEAD"),
+        "the pushed commit is kept: {said}"
+    );
+    assert!(piece.join("new.txt").is_file(), "the base came in: {said}");
+    let (code, said) = push(&w, "p1");
+    assert_eq!(code, 0, "{said}");
+    let now = forge_has(&w, "p1");
+    assert_eq!(now, out(&piece, &["rev-parse", "HEAD"]));
+    assert!(
+        ancestor(&published, &now),
+        "a fast-forward of what the forge had"
+    );
+}
+
+/// #8369: a branch that was never pushed has nothing a rebase could rewrite for anyone else, so
+/// a chat's plain update still rebases it.
+#[test]
+fn a_branch_never_pushed_is_still_rebased_by_a_chat_s_plain_update() {
+    purlis_core::unsteered!();
+    let w = world();
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    commit_in(&w.piece("p1"), "mine.txt", "mine\n");
+    w.they_commit("new.txt", "new\n");
+
+    let (code, said) = update(&w, "p1", &start(None), &for_a_chat());
+
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("is rebased onto"), "{said}");
+    assert!(!said.contains("merged in"), "{said}");
+}
+
+/// #8356: a chat cuts a name before anyone has pushed it; once someone else pushes that name,
+/// no update for the chat puts the folder on their commits, by naming the remote copy or by
+/// way of another branch cut from it. A folder at the forge's very tip of a branch the chat
+/// did not write would pass for that branch's holder.
+#[test]
+fn a_chat_s_update_never_takes_its_branch_s_remote_copy_someone_else_pushed() {
+    purlis_core::unsteered!();
+    let w = world();
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    let before = out(&w.piece("p1"), &["rev-parse", "HEAD"]);
+    // Someone else pushes a branch of the same name.
+    git(&w.theirs, &["checkout", "-q", "-B", "p1", "origin/main"]);
+    commit_in(&w.theirs, "theirs-on-branch.txt", "theirs\n");
+    git(&w.theirs, &["push", "-q", "origin", "HEAD:p1"]);
+    git(&w.theirs, &["checkout", "-q", "main"]);
+    git(&w.clone, &["fetch", "-q", "origin"]);
+    let (code, cut) = add(&w, "w", Some("origin/p1"));
+    assert_eq!(code, 0, "{cut}");
+
+    for base in ["origin/p1", "w"] {
+        let (code, said) = update(&w, "p1", &start(Some(base)), &for_a_chat());
+        assert_ne!(code, 0, "moved onto {base}: {said}");
+        assert_eq!(
+            out(&w.piece("p1"), &["rev-parse", "HEAD"]),
+            before,
+            "{said}"
+        );
+    }
+    let (code, said) = update(&w, "p1", &start(Some("w")), &for_a_chat());
+    assert!(said.contains("origin/p1"), "{code}: {said}");
 }

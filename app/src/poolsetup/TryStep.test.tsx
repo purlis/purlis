@@ -12,7 +12,7 @@ import { TryStep } from "./TryStep";
 const check = (verdict: string, title: string, more: string | null = null): PoolSetupCheck => ({
   took_ms: null,
   waiting_on: null,
-  about: /identity|\bgh\b/.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
+  about: /forge|\bgh\b/i.test(title) ? "identity" : /signed in/.test(title) ? "signins" : "chat",
   verdict,
   title,
   more,
@@ -38,6 +38,7 @@ const READY: PoolSetupStep = {
   admin: null,
   undo: null,
   prefill: null,
+  forge: null,
   see: null,
   other: null,
   machine: null,
@@ -45,7 +46,7 @@ const READY: PoolSetupStep = {
   checks: [
     check("todo", "A chat starts on dev-box"),
     check("ok", "work is signed in"),
-    check("todo", "The agent's identity is set"),
+    check("todo", "You're signed in to your forge"),
   ],
 };
 
@@ -56,7 +57,7 @@ const PASSED: PoolSetupStep = {
   checks: [
     check("ok", "A chat started on dev-box"),
     check("ok", "work is signed in"),
-    check("ok", "The agent's identity is set: gh through steward"),
+    check("ok", "You're signed in to your forge: octocat on github.com"),
   ],
 };
 
@@ -122,9 +123,9 @@ describe("TryStep", () => {
     expect(lines.getByText(/A chat starts on dev-box/).closest("li")?.textContent).toMatch(
       /Running/,
     );
-    expect(lines.getByText(/The agent's identity is set/).closest("li")?.textContent).not.toMatch(
-      /Running/,
-    );
+    expect(
+      lines.getByText(/You're signed in to your forge/).closest("li")?.textContent,
+    ).not.toMatch(/Running/);
     const busy = screen.getByRole("button", { name: "Starting a test chat" });
     expect(busy.hasAttribute("disabled") || busy.getAttribute("aria-disabled") === "true").toBe(
       true,
@@ -168,31 +169,6 @@ describe("TryStep", () => {
     expect(calls.some((call) => call.cmd === "pool_setup_try_cancel")).toBe(false);
   });
 
-  it("says in the identity's line what the try proved of the identity itself", async () => {
-    let step = READY;
-    core({
-      pool_setup_try: () => ({
-        failed: null,
-        cancelled: false,
-        workspace: "web",
-        identity: check(
-          "ok",
-          "The agent's identity read acme/web on GitHub as acme-agent[bot]",
-          "purlis made a read-only token for it and revoked it at once.",
-        ),
-      }),
-    });
-    const props = { changed: vi.fn(), onGo: vi.fn(), onOpenChat: vi.fn() };
-    const { rerender } = render(<TryStep step={step} pool="dev-box" plane="p" {...props} />);
-    await userEvent.click(screen.getByRole("button", { name: "Start a test chat" }));
-    await waitFor(() => expect(props.changed).toHaveBeenCalled());
-    step = PASSED;
-    rerender(<TryStep step={step} pool="dev-box" plane="p" {...props} />);
-    const lines = within(screen.getByRole("list", { name: "What was checked" }));
-    expect(lines.getByText(/read acme\/web on GitHub as acme-agent\[bot\]/)).toBeTruthy();
-    expect(lines.queryByText(/gh through steward/)).toBeNull();
-  });
-
   it("adds the link's measured round trip to what was checked, on a pool on another machine", async () => {
     let step = READY;
     core({
@@ -200,7 +176,6 @@ describe("TryStep", () => {
         failed: null,
         cancelled: false,
         workspace: "web",
-        identity: null,
         link: {
           about: "link",
           verdict: "ok",
@@ -221,30 +196,6 @@ describe("TryStep", () => {
       lines.getByText("A docker command on build-box answers in 48 ms, from start to answer."),
     ).toBeTruthy();
     expect(screen.getByRole("heading", { name: "dev-box is ready" })).toBeTruthy();
-  });
-
-  it("reads works, except for this, where GitHub didn't confirm the identity", async () => {
-    let step = READY;
-    core({
-      pool_setup_try: () => ({
-        failed: null,
-        cancelled: false,
-        workspace: "web",
-        identity: check(
-          "missing",
-          "GitHub didn't confirm the agent's identity",
-          "It isn't installed.",
-        ),
-      }),
-    });
-    const props = { changed: vi.fn(), onGo: vi.fn(), onOpenChat: vi.fn() };
-    const { rerender } = render(<TryStep step={step} pool="dev-box" plane="p" {...props} />);
-    await userEvent.click(screen.getByRole("button", { name: "Start a test chat" }));
-    await waitFor(() => expect(props.changed).toHaveBeenCalled());
-    step = PASSED;
-    rerender(<TryStep step={step} pool="dev-box" plane="p" {...props} />);
-    expect(screen.getByRole("heading", { name: "dev-box works, except for this" })).toBeTruthy();
-    expect(screen.queryByText("Everything passed")).toBeNull();
   });
 
   it("ends on what passed, with one button to open a chat there", async () => {
@@ -272,7 +223,7 @@ describe("TryStep", () => {
     core();
     draw({
       ...PASSED,
-      checks: [...PASSED.checks, check("skip", "gh wasn't checked: agent identity was skipped")],
+      checks: [...PASSED.checks, check("skip", "Forge sign-in was skipped")],
     });
     expect(screen.getByRole("heading", { name: "dev-box works, except for this" })).toBeTruthy();
     expect(screen.queryByText("Everything passed")).toBeNull();

@@ -272,6 +272,8 @@ mod tests {
                 url: "https://x/pull/7".into(),
                 state: State::Open,
                 head: "9f3a1c2d4e5f".into(),
+                base: None,
+                mergeable: crate::forge::pr::Mergeable::Unknown,
             })),
             checks: Some(Checks {
                 total: Some(0),

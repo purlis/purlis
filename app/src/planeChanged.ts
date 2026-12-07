@@ -259,6 +259,22 @@ export function useViewChanged(planes: readonly PlaneId[], about: About | undefi
   return useCounted(planes, about, concernsAView);
 }
 
+/**
+ * **A change to what the chats' rows say** (#1484), as the core tells it (`Held::rows_changed`):
+ * a task's question opened or answered, its report settled, or the folder of a task its merge
+ * tidied (#8021). Nothing on disk says so, so no view follows it by its files.
+ */
+export const chatRows: About = (change) => change.kind === "chats";
+
+/**
+ * How many times the core has said the rows of one of `planes`' chats changed ([`chatRows`]):
+ * for a view drawn from the dispatch records those rows are, which no change on disk moves. A
+ * change whose paths are not known is left to [`useViewChanged`], which reads again for it.
+ */
+export function useRowsChanged(planes: readonly PlaneId[]): number {
+  return useCounted(planes, chatRows, (told, about) => told.changes?.some(about) ?? false);
+}
+
 /** The count both hooks above keep, of the events `wants` says concern what `mine` names. */
 function useCounted<T>(
   planes: readonly PlaneId[],

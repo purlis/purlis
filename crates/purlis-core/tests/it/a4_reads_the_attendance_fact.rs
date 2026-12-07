@@ -196,6 +196,7 @@ fn the_merge_hold_takes_precedence_over_a4() {
             repo: None,
             number: 12,
             act: Default::default(),
+            pin: None,
         }))
     );
     // With A4 reading attendance, neither an unattended nor an attended chat the app started is

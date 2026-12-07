@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, Inbound, Kind, ObjectRepo, Outcome, PullHead, PullRef, RequestHead, Sentinel,
+    ForgeProxy, Inbound, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, RequestHead, Sentinel,
     TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
@@ -40,14 +40,40 @@ impl CredentialSource for Creds {
     }
 }
 
-/// Which repo each GraphQL object id is in.
+/// Which repo each GraphQL object id is in. Its type is the one the id says ([`typename_of`]).
 #[derive(Default)]
 pub struct Objects(pub HashMap<String, String>);
 
 impl ObjectRepo for Objects {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<String> {
-        self.0.get(id).cloned()
+    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
+        self.0.get(id).map(|repo| Node::new(repo, typename_of(id)))
     }
+}
+
+/// **The type a test's node id stands for** (#9100), as the forges' ids say it: GitHub's
+/// prefixes (`I_` an issue, `MI_` a milestone, `R_` a repository, `IC_` an issue comment,
+/// `PRR_` a review, `PRRT_` a review thread, `U_` a user), an issue's first form (`05:Issue…`
+/// in base64), `MR_` a merge request, GitLab's `gid://gitlab/<Type>/<n>`, and a pull request
+/// otherwise.
+pub fn typename_of(id: &str) -> String {
+    if let Some(rest) = id.strip_prefix("gid://gitlab/") {
+        return rest.split('/').next().unwrap_or_default().to_owned();
+    }
+    let typename = [
+        ("PRRT_", "PullRequestReviewThread"),
+        ("PRR_", "PullRequestReview"),
+        ("IC_", "IssueComment"),
+        ("MI_", "Milestone"),
+        ("MR_", "MergeRequest"),
+        ("I_", "Issue"),
+        ("R_", "Repository"),
+        ("U_", "User"),
+        ("MDU6SXNzdWU", "Issue"),
+    ]
+    .into_iter()
+    .find(|(prefix, _)| id.starts_with(prefix))
+    .map_or("PullRequest", |(_, typename)| typename);
+    typename.to_owned()
 }
 
 /// [`Objects`] that also say what each pull request's head is, by node id (`Node`) and by
@@ -58,6 +84,12 @@ pub struct ObjectsWithHeads {
     pub objects: Objects,
     /// Keyed by node id, or `owner/repo#number`; the value is (repo, branch, tip).
     pub heads: HashMap<String, (String, String, String)>,
+    /// A branch's tip as the forge says it, keyed `owner/repo:branch`: a workflow dispatch's
+    /// lookup (#8381). A branch not listed is one the forge could not say the tip of.
+    pub branches: HashMap<String, String>,
+    /// Whether the forge deletes a pull request's head once merged, keyed as `heads` (#7848). A
+    /// pull request not listed is one the forge did not say of.
+    pub deletes: HashMap<String, bool>,
 }
 
 impl ObjectsWithHeads {
@@ -83,10 +115,24 @@ impl ObjectsWithHeads {
         self.heads.insert(format!("{repo}#{number}"), head);
         self
     }
+
+    /// The forge says whether pull request `id` (number `number` of `repo`) deletes its head once
+    /// merged (#7848).
+    pub fn deleting(mut self, repo: &str, id: &str, number: u64, deletes: bool) -> Self {
+        self.deletes.insert(id.into(), deletes);
+        self.deletes.insert(format!("{repo}#{number}"), deletes);
+        self
+    }
+
+    /// `branch` of `repo`, whose tip the forge says is `oid`.
+    pub fn branch_at(mut self, repo: &str, branch: &str, oid: &str) -> Self {
+        self.branches.insert(format!("{repo}:{branch}"), oid.into());
+        self
+    }
 }
 
 impl ObjectRepo for ObjectsWithHeads {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
         self.objects.repo_of(kind, host, id)
     }
 
@@ -99,20 +145,43 @@ impl ObjectRepo for ObjectsWithHeads {
             repo: repo.clone(),
             branch: branch.clone(),
             oid: oid.clone(),
+            deletes_on_merge: self.deletes.get(&key).copied(),
         })
+    }
+
+    fn branch_tip(&self, _: Kind, _: &str, repo: &str, branch: &str) -> Option<String> {
+        self.branches.get(&format!("{repo}:{branch}")).cloned()
     }
 }
 
-/// [`Objects`] that count each ask: how often the proxy resolved a node id.
+/// The pull requests the merge tests merge, from a branch no chat of theirs pushed, which the
+/// forge says it keeps once merged, so a merge the merge routes carry deletes nothing (#7848):
+/// `acme/app`'s 7 (node `PR_kwDO_1`), and merge request 3 of `group/proj` and of `grp/sub/proj`.
+pub fn kept_pulls() -> ObjectsWithHeads {
+    ObjectsWithHeads::default()
+        .pull("acme/app", "PR_kwDO_1", 7, "acme/app", "topic")
+        .deleting("acme/app", "PR_kwDO_1", 7, false)
+        .pull("group/proj", "MR_3", 3, "group/proj", "topic")
+        .deleting("group/proj", "MR_3", 3, false)
+        .pull("grp/sub/proj", "MR_sub_3", 3, "grp/sub/proj", "topic")
+        .deleting("grp/sub/proj", "MR_sub_3", 3, false)
+}
+
+/// [`ObjectsWithHeads`] that count each ask of a node id's repo: how often the proxy resolved
+/// one.
 pub struct CountingObjects {
-    pub known: Objects,
+    pub known: ObjectsWithHeads,
     pub asked: Arc<AtomicUsize>,
 }
 
 impl ObjectRepo for CountingObjects {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.known.repo_of(kind, host, id)
+    }
+
+    fn pull_head(&self, kind: Kind, host: &str, pull: PullRef<'_>) -> Option<PullHead> {
+        self.known.pull_head(kind, host, pull)
     }
 }
 
@@ -159,7 +228,7 @@ impl Scene {
         objects: impl ObjectRepo + 'static,
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
-        Self::build_tuned(TokenKind::Oauth, objects, false, &[], tune)
+        Self::build_tuned(TokenKind::Oauth, objects, false, &[], &[], &[], tune)
     }
 
     /// As [`Scene::tuned`], with chat-a's github.com repo (`Acme/App`) holding a tip of its own,
@@ -169,11 +238,45 @@ impl Scene {
         own: &[(&str, &str)],
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
-        Self::build_tuned(TokenKind::Oauth, objects, false, own, tune)
+        Self::build_tuned(TokenKind::Oauth, objects, false, own, &[], &[], tune)
+    }
+
+    /// As [`Scene::tuned_owning`], with chat-a's github.com repo (`Acme/App`) known by the numeric
+    /// id `id`, as the forge's own read records it.
+    pub fn owning_with_github_id(
+        objects: impl ObjectRepo + 'static,
+        own: &[(&str, &str)],
+        id: u64,
+    ) -> Self {
+        Self::with_github_ids(objects, own, false, &[("github.com", id)], |proxy| proxy)
+    }
+
+    /// As [`Scene::tuned_owning`], with each GitHub repo of chat-a's on a host of `ids` known by
+    /// that numeric id, as the forge's own read records it, and with the GHES repo where `ghes`.
+    pub fn with_github_ids(
+        objects: impl ObjectRepo + 'static,
+        own: &[(&str, &str)],
+        ghes: bool,
+        ids: &[(&str, u64)],
+        tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
+    ) -> Self {
+        Self::build_tuned(TokenKind::Oauth, objects, ghes, own, ids, &[], tune)
+    }
+
+    /// As [`Scene::with_github_ids`], with `workflows` (file names) the ones a chat may dispatch
+    /// in chat-a's `Acme/App` (#8381). `tune` may give the proxy a list of its own in their place.
+    pub fn with_dispatchable_workflows(
+        objects: impl ObjectRepo + 'static,
+        own: &[(&str, &str)],
+        ids: &[(&str, u64)],
+        workflows: &[&str],
+        tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
+    ) -> Self {
+        Self::build_tuned(TokenKind::Oauth, objects, false, own, ids, workflows, tune)
     }
 
     fn build(token_kind: TokenKind, objects: Objects, ghes: bool) -> Self {
-        Self::build_tuned(token_kind, objects, ghes, &[], |proxy| proxy)
+        Self::build_tuned(token_kind, objects, ghes, &[], &[], &[], |proxy| proxy)
     }
 
     fn build_tuned(
@@ -181,6 +284,8 @@ impl Scene {
         objects: impl ObjectRepo + 'static,
         ghes: bool,
         own: &[(&str, &str)],
+        github_ids: &[(&str, u64)],
+        workflows: &[&str],
         tune: impl FnOnce(ForgeProxy) -> ForgeProxy,
     ) -> Self {
         let asked = Arc::new(AtomicUsize::new(0));
@@ -191,23 +296,44 @@ impl Scene {
             }),
             Box::new(objects),
         );
+        let listed: Vec<String> = workflows.iter().map(|w| (*w).to_owned()).collect();
+        let proxy = proxy.with_dispatchable_workflows(Arc::new(move |host, path| {
+            if host == "github.com" && path == "acme/app" {
+                listed.clone()
+            } else {
+                Vec::new()
+            }
+        }));
         let proxy = tune(proxy);
         let a = ChatId::new("chat-a");
         let b = ChatId::new("chat-b");
+        let with_id =
+            |repo: AllowedRepo, host: &str| match github_ids.iter().find(|(h, _)| *h == host) {
+                Some((_, id)) => {
+                    repo.with_forge_id(purlis_core::forge::proxy::ForgeRepoId::for_a_test(*id))
+                }
+                None => repo,
+            };
+        let app = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main")
+            .unwrap()
+            .with_node_id("R_acme_app")
+            .with_own_branches(own)
+            .with_protected_branches(&["release"]);
         let mut a_repos = vec![
-            AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main")
-                .unwrap()
-                .with_node_id("R_acme_app")
-                .with_own_branches(own)
-                .with_protected_branches(&["release"]),
+            with_id(app, "github.com"),
             AllowedRepo::new(Kind::GitLab, "gitlab.com", 443, "group/proj", "main")
                 .unwrap()
                 .with_forge_id(purlis_core::forge::proxy::ForgeRepoId::for_a_test(42))
                 .with_own_branches(&[("work", &"1".repeat(40))]),
-            AllowedRepo::new(Kind::GitLab, GITLAB_SELF, 8443, "grp/sub/proj", "main").unwrap(),
+            AllowedRepo::new(Kind::GitLab, GITLAB_SELF, 8443, "grp/sub/proj", "main")
+                .unwrap()
+                .with_own_branches(&[("work", &"1".repeat(40))]),
         ];
         if ghes {
-            a_repos.push(AllowedRepo::new(Kind::GitHub, GHES, 443, "acme/app", "trunk").unwrap());
+            a_repos.push(with_id(
+                AllowedRepo::new(Kind::GitHub, GHES, 443, "acme/app", "trunk").unwrap(),
+                GHES,
+            ));
         }
         let advertised: Vec<(String, String)> = a_repos
             .iter()
@@ -364,6 +490,20 @@ pub fn push_body(commands: &[(&str, &str)]) -> Vec<u8> {
 
 pub fn is_refused(outcome: &Outcome, reason: purlis_core::forge::proxy::Refusal) -> bool {
     matches!(outcome, Outcome::Refused(r) if *r == reason)
+}
+
+/// Whether a GraphQL document was refused for what it asks: another repo's, not carried, or not
+/// one document (#8569). Which of the three each shape earns is pinned in
+/// `a_chats_forge_proxy_carries_read_only_requests_scoped_to_its_own_repo`.
+pub fn is_refused_for_its_document(outcome: &Outcome) -> bool {
+    use purlis_core::forge::proxy::Refusal;
+    [
+        Refusal::GraphqlOtherRepo,
+        Refusal::GraphqlFieldNotCarried,
+        Refusal::GraphqlParse,
+    ]
+    .into_iter()
+    .any(|reason| is_refused(outcome, reason))
 }
 
 /// The `Content-Type` a client would send with `body`: JSON, a form, or git's own for a push.

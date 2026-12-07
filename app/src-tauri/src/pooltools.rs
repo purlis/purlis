@@ -542,7 +542,10 @@ fn allowed_tool(
             program: PathBuf::new(),
         })
         .collect();
+    // The program is the runner's, so a refusal names every condition rather than judge this
+    // machine's search path (#8669).
     let ready = tools::declared(
+        None,
         &armed,
         &declared,
         persona,
@@ -1000,9 +1003,11 @@ pub async fn answer_pool_tool(
     allow: bool,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    crate::off_the_window("answering a run of a pool's tool", move || {
-        pool_tool_answered(&held, session, run, allow)
-    })
+    crate::answer(
+        "answer_pool_tool",
+        "answering a run of a pool's tool",
+        move || pool_tool_answered(&held, session, run, allow),
+    )
     .await
 }
 

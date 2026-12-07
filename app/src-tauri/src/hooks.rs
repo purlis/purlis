@@ -585,7 +585,12 @@ impl Relayed {
         }
         if Heeding::waits(&heard) {
             let heeding = Arc::clone(&self.heeding);
-            let exec = matches!(heard, purlis_core::hookwire::relay::Heard::SecretExec(_));
+            // Each is known from its admission: one that will not be heard is let go of.
+            let known = matches!(
+                heard,
+                purlis_core::hookwire::relay::Heard::SecretExec(_)
+                    | purlis_core::hookwire::relay::Heard::Permission(_)
+            );
             let replies = Arc::clone(&reply);
             let pool = self.pool.clone();
             let spawned = std::thread::Builder::new()
@@ -595,9 +600,9 @@ impl Relayed {
                 });
             if let Err(why) = spawned {
                 tracing::warn!("purlis: a chat's ask could not be heard ({why})");
-                // A secret exec that will not run keeps no input, and its host is told so
-                // (#2271).
-                if exec {
+                // A secret exec that will not run keeps no input, a permission ask that will
+                // not be held is not, and its host is told so (#2271, #3800).
+                if known {
                     self.heeding.not_begun(link, id, &replies);
                 }
             }
@@ -2372,6 +2377,10 @@ pub type Following = Arc<dyn Fn(u32, &str, Option<&str>) + Send + Sync + 'static
 /// Who is told each tool call a chat's hook line says it made ([`Hooks::tell_calls_to`]).
 pub type Called = Arc<dyn Fn(&purlis_core::hookwire::ToolCall) + Send + Sync + 'static>;
 
+/// The board's hearing of a report and everyone told of it, and whether it is recorded: a
+/// hook's line is, the prompt the app missed is not (#8904).
+type ToldOf = Arc<dyn Fn(&Report, bool) -> std::io::Result<()> + Send + Sync + 'static>;
+
 /// What answers an ask, told which connection it came on.
 pub type Answering = Arc<dyn Fn(u64, Ask) -> Answer + Send + Sync + 'static>;
 
@@ -2608,6 +2617,125 @@ impl Hooks {
                 }
             })
         };
+        // Every report the board takes, and whoever is told of it: a hook's line (`each`), or
+        // the prompt the app missed for a turn the chat's own tool began (#8904,
+        // [`a_prompt_it_missed`]), which is not recorded.
+        let told_of: ToldOf = {
+            let board = Arc::clone(&board);
+            let plane = plane.clone();
+            let heard = Arc::clone(&heard);
+            let following = Arc::clone(&following);
+            let all_reports = Arc::clone(&all_reports);
+            let waits = Arc::clone(&waits);
+            let moved = Arc::clone(&moved);
+            let events = Arc::clone(&events);
+            let doings = Arc::clone(&doings);
+            let skill_runs = Arc::clone(&skill_runs);
+            let throttle = Arc::clone(&throttle);
+            let repeated = Arc::clone(&repeated);
+            let spooled = spooled.clone();
+            Arc::new(move |report: &Report, recording: bool| {
+                // A chat whose turn ended has gone quiet: what its sandbox refused again
+                // within the minute is told now, not at the next block the project hears.
+                if report.agent.is_none() && report.event == purlis_core::state::Event::Stop {
+                    tell_repeats(&throttle, &repeated, |t| t.repeats_of(report.chat));
+                }
+                let waits_on = waits_at(&waits, report);
+                // A prompt the app missed begins the turn only if it is still missed as it
+                // is applied: another line of the same turn may have begun it since (#8904).
+                let applied = if recording {
+                    apply(&board, &plane, report, waits_on)
+                } else {
+                    match apply_missed(&board, &plane, report, waits_on) {
+                        Some(applied) => applied,
+                        None => return Ok(()),
+                    }
+                };
+                // A wait on its own work with a limit ends then, on the app's clock, whether
+                // or not the chat wakes (#3878).
+                if report.agent.is_none() && report.event == purlis_core::state::Event::Stop {
+                    let limit = held_board(&board)
+                        .own_work(report.chat)
+                        .and_then(|work| work.until);
+                    if let Some(until) = limit {
+                        lapse_at(
+                            OnTime {
+                                board: Arc::clone(&board),
+                                plane: plane.clone(),
+                                waits: Arc::clone(&waits),
+                                moved: Arc::clone(&moved),
+                            },
+                            report.chat,
+                            until,
+                        );
+                    }
+                }
+                // The chat's line follows the board (#1493): a turn that began starts
+                // it, and a chat that is no longer running loses it.
+                doings.reported(&board, report.chat);
+                // The skill run on its tab ends with the turn (SK-3).
+                skill_runs.reported(report);
+                let followed = applied.followed();
+                // The run a `/clear` begins is the host's, minted here, so the record
+                // names it whether or not this machine keeps an event log (ADR 0066).
+                let begun = (followed == purlis_core::eventlog::Followed::Moved)
+                    .then(purlis_core::reopen::mint);
+                // A prompt the app missed is the board's inference, not a line a hook sent,
+                // so it is never recorded as one (#8904), as a tool line's move is not.
+                let recorded = if recording {
+                    record(
+                        &events,
+                        Entry::Report {
+                            plane: plane.root().to_path_buf(),
+                            report: report.clone(),
+                            followed,
+                            begun: begun.clone(),
+                        },
+                    )
+                } else {
+                    Ok(())
+                };
+                // The chats' record (`following`) is told before the window is, so it
+                // already names the conversation by the time anything the move prompts
+                // could ask for it. Whether or not a reader sees a difference: after
+                // `/clear` the chat may be in the state it was in, under a conversation it
+                // was not. Where the session host writes the event log (#2003), the event
+                // above is written there once this hearing returns, after the window is
+                // told and before the hook is told its line is taken: nothing the window
+                // is told reads the event log. It is not sent ahead as `record`, because
+                // only the host thread that heard the line tells it from its spooled copy
+                // (#952, D-2003-4).
+                if let Some(id) = applied.followed {
+                    let listener = following
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone();
+                    if let Some(listener) = listener {
+                        listener(report.chat, &id, begun.as_deref());
+                    }
+                }
+                if let Some(what) = applied.moved {
+                    moved(what);
+                    // Only a report that moved the board: one for a chat it does not have,
+                    // or one ADR 0024's rules refused, is heard by nobody. A chat's first
+                    // start always moves it (`unknown` to `waiting`). Taken out of the
+                    // lock before it runs, as an answer is.
+                    let listener = heard.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                    if let Some(listener) = listener {
+                        listener(report);
+                    }
+                }
+                let listener = all_reports
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                if let Some(listener) = listener {
+                    listener(report);
+                }
+                spooled.heard_from(report.chat);
+                recorded
+            })
+        };
         let hearing = Hearing {
             // A slot a chat's server dialled in (#3316), parked at the chat's door. Taken out of
             // the lock before it runs, as an answer is.
@@ -2680,7 +2808,14 @@ impl Hooks {
                 let moved = Arc::clone(&moved);
                 let plane = plane.clone();
                 let doing_heard = Arc::clone(&doing_heard);
+                let told_of = Arc::clone(&told_of);
                 Box::new(move |said| {
+                    // A tool its own run began while the board has its turn ended: the turn's
+                    // prompt was missed, and the turn begins now, before its line is drawn
+                    // (#8904). Never recorded, so nothing is left to write.
+                    if let Some(missed) = a_prompt_it_missed(&board, &said) {
+                        told_of(&missed, false).ok();
+                    }
                     // Activity of the chat's own run, for a task's quiet stretch (#1981).
                     if said.agent.is_none()
                         && held_board(&board).spoken_by(said.chat, &said.speaker)
@@ -2744,104 +2879,8 @@ impl Hooks {
                 })
             },
             each: {
-                let board = Arc::clone(&board);
-                let plane = plane.clone();
-                let heard = Arc::clone(&heard);
-                let following = Arc::clone(&following);
-                let all_reports = Arc::clone(&all_reports);
-                let waits = Arc::clone(&waits);
-                let moved = Arc::clone(&moved);
-                let events = Arc::clone(&events);
-                let doings = Arc::clone(&doings);
-                let skill_runs = Arc::clone(&skill_runs);
-                let throttle = Arc::clone(&throttle);
-                let repeated = Arc::clone(&repeated);
-                let spooled = spooled.clone();
-                Box::new(move |report| {
-                    // A chat whose turn ended has gone quiet: what its sandbox refused again
-                    // within the minute is told now, not at the next block the project hears.
-                    if report.agent.is_none() && report.event == purlis_core::state::Event::Stop {
-                        tell_repeats(&throttle, &repeated, |t| t.repeats_of(report.chat));
-                    }
-                    let applied = apply(&board, &plane, &report, waits_at(&waits, &report));
-                    // A wait on its own work with a limit ends then, on the app's clock, whether
-                    // or not the chat wakes (#3878).
-                    if report.agent.is_none() && report.event == purlis_core::state::Event::Stop {
-                        let limit = held_board(&board)
-                            .own_work(report.chat)
-                            .and_then(|work| work.until);
-                        if let Some(until) = limit {
-                            lapse_at(
-                                OnTime {
-                                    board: Arc::clone(&board),
-                                    plane: plane.clone(),
-                                    waits: Arc::clone(&waits),
-                                    moved: Arc::clone(&moved),
-                                },
-                                report.chat,
-                                until,
-                            );
-                        }
-                    }
-                    // The chat's line follows the board (#1493): a turn that began starts
-                    // it, and a chat that is no longer running loses it.
-                    doings.reported(&board, report.chat);
-                    // The skill run on its tab ends with the turn (SK-3).
-                    skill_runs.reported(&report);
-                    let followed = applied.followed();
-                    // The run a `/clear` begins is the host's, minted here, so the record
-                    // names it whether or not this machine keeps an event log (ADR 0066).
-                    let begun = (followed == purlis_core::eventlog::Followed::Moved)
-                        .then(purlis_core::reopen::mint);
-                    let recorded = record(
-                        &events,
-                        Entry::Report {
-                            plane: plane.root().to_path_buf(),
-                            report: report.clone(),
-                            followed,
-                            begun: begun.clone(),
-                        },
-                    );
-                    // The chats' record (`following`) is told before the window is, so it
-                    // already names the conversation by the time anything the move prompts
-                    // could ask for it. Whether or not a reader sees a difference: after
-                    // `/clear` the chat may be in the state it was in, under a conversation it
-                    // was not. Where the session host writes the event log (#2003), the event
-                    // above is written there once this hearing returns, after the window is
-                    // told and before the hook is told its line is taken: nothing the window
-                    // is told reads the event log. It is not sent ahead as `record`, because
-                    // only the host thread that heard the line tells it from its spooled copy
-                    // (#952, D-2003-4).
-                    if let Some(id) = applied.followed {
-                        let listener = following
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .clone();
-                        if let Some(listener) = listener {
-                            listener(report.chat, &id, begun.as_deref());
-                        }
-                    }
-                    if let Some(what) = applied.moved {
-                        moved(what);
-                        // Only a report that moved the board: one for a chat it does not have,
-                        // or one ADR 0024's rules refused, is heard by nobody. A chat's first
-                        // start always moves it (`unknown` to `waiting`). Taken out of the
-                        // lock before it runs, as an answer is.
-                        let listener = heard.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                        if let Some(listener) = listener {
-                            listener(&report);
-                        }
-                    }
-                    let listener = all_reports
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .clone();
-                    if let Some(listener) = listener {
-                        listener(&report);
-                    }
-                    spooled.heard_from(report.chat);
-                    recorded
-                })
+                let told_of = Arc::clone(&told_of);
+                Box::new(move |report| told_of(&report, true))
             },
             answer: {
                 let answering = Arc::clone(&answering);
@@ -3602,6 +3641,16 @@ impl Hooks {
         moved
     }
 
+    /// A chat's tool hook's line of what it is doing, as the socket hears it, as far as the
+    /// board is concerned: the prompt the app missed for a turn it began
+    /// ([`a_prompt_it_missed`]) is heard as [`Self::hear_as_the_socket_does`] hears a report.
+    #[cfg(test)]
+    pub(crate) fn doing_as_the_socket_does(&self, said: &purlis_core::hookwire::Doing) {
+        if let Some(missed) = a_prompt_it_missed(&self.board, said) {
+            self.hear_as_the_socket_does(&missed);
+        }
+    }
+
     /// Whoever is told what a chat's turn put out ([`Self::when_output`]), told `output` as the
     /// socket tells them once the board has judged it the chat's own run's: a test's line reaches
     /// what a harness's line reaches.
@@ -3694,6 +3743,20 @@ impl Hooks {
         if let Some(blocks) = blocks {
             blocks(block);
         }
+    }
+
+    /// A chat's hook's block line, as the socket hears it: through the chat's throttle
+    /// ([`heard_block`]), then to whoever [`Self::when_blocked`] named, if the throttle lets it
+    /// through.
+    #[cfg(test)]
+    pub(crate) fn blocked_as_the_socket_does(&self, line: purlis_core::hookwire::SandboxBlocked) {
+        heard_block(
+            &self.throttle,
+            &self.blocked,
+            &self.repeated,
+            line.into(),
+            std::time::Instant::now(),
+        );
     }
 
     /// What hears a sandbox block from outside a chat's own hook (#1663): purlis's own proxy
@@ -3959,6 +4022,38 @@ impl ChatBoard for Hooks {
             board.answered_by(session, asker)
         })
     }
+}
+
+/// **The prompt the app missed for a turn chat `said.chat`'s own run began** (#8904): a tool of
+/// its own began, from the harness run the chat adopted (`Board::spoken_by`), while the board
+/// has its turn ended (`State::Waiting`) with no prompt of its harness's holding it there. No
+/// harness runs a tool of its own outside a turn, so a turn began whose `UserPromptSubmit` the
+/// app never heard (a slow start can lose it). Answers the report that prompt would have made,
+/// said by the same run, which begins the turn on the board and everywhere a prompt does: the
+/// turn counted, its old asks withdrawn as blocks, the mark of a Notice of a turn before over.
+/// `None` for a helper's tool, a line of a harness nested in the chat, or a chat the board has
+/// running.
+fn a_prompt_it_missed(board: &Mutex<Board>, said: &purlis_core::hookwire::Doing) -> Option<Report> {
+    if said.agent.is_some() || !said.doing.starts_a_tool_of_its_own() {
+        return None;
+    }
+    misses_its_prompt(&held_board(board), said.chat, &said.speaker).then(|| Report {
+        chat: said.chat,
+        event: purlis_core::state::Event::UserPromptSubmit,
+        conversation: said.speaker.conversation.clone(),
+        pid: said.speaker.pid,
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    })
+}
+
+/// Whether run `speaker` of chat `chat` has begun a turn whose prompt the board never heard
+/// ([`a_prompt_it_missed`]): the run the chat adopted, its turn ended, and no prompt of its
+/// harness holding it there.
+fn misses_its_prompt(board: &Board, chat: u32, speaker: &purlis_core::hookwire::Speaker) -> bool {
+    board.spoken_by(chat, speaker)
+        && board.state(chat) == State::Waiting
+        && !board.waits_on_its_prompt(chat)
 }
 
 /// **A tool of chat `chat`'s own, heard while it was stopped on its prompt** (#1601): one that
@@ -4256,9 +4351,37 @@ fn apply(
     report: &Report,
     waits: purlis_core::state::Waits,
 ) -> Applied {
+    applied(&mut held_board(board), plane, report, waits)
+}
+
+/// [`apply`] of `missed`, the prompt the app missed ([`a_prompt_it_missed`]), only while the
+/// turn it begins is still missed under the same hold that applies it (#8904): two tool lines
+/// heard at once each find the prompt missed before either takes the board, and the turn
+/// begins once. `None` for a turn begun already.
+fn apply_missed(
+    board: &Mutex<Board>,
+    plane: &PlaneId,
+    missed: &Report,
+    waits: purlis_core::state::Waits,
+) -> Option<Applied> {
     let mut guard = held_board(board);
+    let speaker = purlis_core::hookwire::Speaker {
+        pid: missed.pid,
+        conversation: missed.conversation.clone(),
+    };
+    misses_its_prompt(&guard, missed.chat, &speaker)
+        .then(|| applied(&mut guard, plane, missed, waits))
+}
+
+/// [`apply`] on `guard`, the board held.
+fn applied(
+    guard: &mut Board,
+    plane: &PlaneId,
+    report: &Report,
+    waits: purlis_core::state::Waits,
+) -> Applied {
     let was = guard.conversation(report.chat).map(str::to_owned);
-    let moved = moving(&mut guard, plane, report.chat, |board| {
+    let moved = moving(guard, plane, report.chat, |board| {
         board.reported_while(report, waits)
     });
     let now = guard.conversation(report.chat);

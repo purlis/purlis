@@ -159,6 +159,7 @@ impl Project {
                     id: id.to_owned(),
                     chat: Some(chat),
                     back: true,
+                    title: None,
                 };
                 gitbroker::answer(
                     &root,
@@ -168,6 +169,7 @@ impl Project {
                         persona: Some("steward".to_owned()),
                         harnessed: true,
                         unsandboxed: true,
+                        open: purlis_core::gitbroker::Open::FromAsker,
                         roots_git_held: false,
                         policy: None,
                         unreadable: Vec::new(),

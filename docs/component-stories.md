@@ -86,6 +86,13 @@ Story Format 3. `app/src/settings/Choice.stories.tsx` is the first, and the one 
 
 - Draw the component with the props a real call site hands it. A controlled component gets a
   small wrapper that holds its value, so the keyboard can change it.
+- A story that draws an age or a day pins its now with the testkit's `pinnedNow(iso)` decorator
+  (#8114): the window's clock (`rowClock.ts`'s `clockNow`, behind `useNow` and every drawn age)
+  reads that time for the story, and the pin is cleared when the story goes, so its picture says
+  the same on any day. A play moves the time on with `advance(ms)`. A story with no pin reads the
+  real clock and takes no picture (`screenshot: false`). A story of text at 200% uses the
+  `atTwiceTheText` decorator (the root at 28 px, put back after) and checks it with
+  `expectReadableAtTwiceTheText(rows)`. `app/src/storyKit.stories.tsx` shows all three.
 - Every interactive story has a `play` function for its keyboard path: Tab to it, every key it
   answers to, Esc where it dismisses something, and Tab or Shift+Tab out again. Wait for what a
   key causes with `waitFor` rather than assuming it is synchronous. Wait for the keyboard to land
@@ -256,10 +263,15 @@ add or change one:
      the checked-out head's own code, so take another person's pull request's baselines only in
      a checkout you would run anyway. It reads `purlis/purlis` unless `--repo` names another,
      never `gh`'s default repository, which in a fork's clone is the fork.
-     It needs `curl` and `unzip`: it fetches the artifact with `curl`, resuming a download that
-     breaks off and saying its size and where it stopped, and takes a path the artifact holds
-     twice when the copies are the same, refusing it by name when they differ.
-   - **The `update-baselines` label**: `.github/workflows/stories-baselines.yml` waits for the
+     It needs `gh` and `unzip`: it fetches the artifact through `gh api`, resuming a download
+     that breaks off and saying its size and where it stopped, and takes a path the artifact
+     holds twice when the copies are the same, refusing it by name when they differ. Since it
+     asks gh for nothing but API calls, never its token, it works from a sandboxed chat, whose gh
+     reaches GitHub through the chat's forge route (#7879).
+     **A chat takes baselines this way only**: it pulls them, reviews them and pushes them as its
+     own commit, and never puts the `update-baselines` label on (the person's ruling on #7879,
+     2026-11-27).
+   - **The `update-baselines` label** (for people, never a chat): `.github/workflows/stories-baselines.yml` waits for the
      head's `stories` run, takes its `story-baselines` with the base branch's own copy of
      `tools/story-baselines.mjs`, pushes them to the branch as one commit, takes the label off
      and comments which baselines it drew and which it deleted. It starts the `stories` check on
@@ -267,11 +279,16 @@ add or change one:
      maintainer to approve them in the pull request's Checks, or run on the branch's next push
      (or `gh pr update-branch`).
 
-   **Chromium's baselines need the label.** A ready pull request's `stories` run is WebKit's alone
-   (the ready gate, ADR 0127), and the merge queue's run draws no baselines, so put the
-   `update-baselines` label on before you take them: it makes the pull request's run cover Chromium
-   too, and starts that run if the label comes after the last push. `workflow_dispatch` of
-   `stories.yml` runs both browsers as well. A draft runs no stories.
+   **A pull request that changes a story draws both browsers.** A ready pull request's `stories`
+   run is WebKit's alone (the ready gate, ADR 0127), and the merge queue's run draws no baselines,
+   so a pull request whose diff adds, changes or deletes a story file (`*.stories.tsx`) or a
+   picture (a path under an `__screenshots__/` folder under `app/src`) runs Chromium's shards as
+   well, on its own (ADR 0127, amended 2026-11-29). Its lane pulls both browsers' baselines with
+   `node tools/story-baselines-pull.mjs <pull request>`. The `update-baselines` label is only for
+   a Chromium-only picture change that touches neither, such as a stylesheet or a token: it makes
+   the run cover Chromium too, and starts that run if the label comes after the last push. A chat
+   with such a change asks the person to put the label on, then pulls the run's pictures with the
+   tool. `workflow_dispatch` of `stories.yml` runs both browsers as well. A draft runs no stories.
 
    Both refuse baselines drawn of another head, or of a head behind the base its run merged it
    with: update the branch, let `stories` run, and take that run's.

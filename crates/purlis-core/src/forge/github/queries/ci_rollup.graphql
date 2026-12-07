@@ -1,0 +1,7 @@
+
+query($owner:String!, $name:String!, $ref:String!) {
+  repository(owner:$owner, name:$name) {
+    ref(qualifiedName:$ref) { target { oid ... on Commit {
+      statusCheckRollup { state } } } }
+  }
+}

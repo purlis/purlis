@@ -10,6 +10,12 @@
 //! - the base is **the tip the forge has of that branch**, or, for a branch the forge has no tip
 //!   for, **the default branch's tip** as the forge reports it for this push, so a new branch that
 //!   adds or changes a workflow against the default branch is in the diff;
+//! - CI files the new tip holds **byte for byte as one protected branch it merged has them on the
+//!   forge now** (an integration branch a merge of the default branch was made into, #8588) are no
+//!   change of the push's, as one the branch's own old tip had is not ([`check_push_vouched`]):
+//!   such a merge carries the integration branch's own workflows, which differ from the default
+//!   branch's. Only a branch whose rules stop a direct push vouches
+//!   ([`super::HeldForge::protected_tips`], #8728), and one vouches for all or none (#8715);
 //! - the same diff covers **every other way a ref moves**: a REST `POST …/git/refs`, a `PATCH`,
 //!   GraphQL's `createRef` and `updateRef`. Their target is a commit, and it is diffed the same
 //!   way: its **tree** against the base's, wherever the objects came from. GitHub shares objects
@@ -17,7 +23,21 @@
 //!   repository; a commit's own change from its parent says nothing of how its tree differs from
 //!   the base's.
 //! - **a diff that cannot be computed refuses the push** ([`PushCheck::Refuse`]): an object the
-//!   clone does not have, a diff too large to show, a path the app cannot read. It is never allowed and never guessed.
+//!   clone does not have, a path the app cannot read. It is never allowed and never guessed.
+//! - **what the ask can show never decides** (#8275): which files are CI files is read from the
+//!   tree entries, whatever their size, and only the CI files' patches are read for the ask. Where
+//!   they do not all fit what the ask shows ([`MOST_DIFF`] in all), they are shown **smallest
+//!   file first**, so a large file a chat adds never takes the room a small change is shown in.
+//!   **A CI file goes unshown only when its own patch is more than the ask shows**, and at most
+//!   [`MOST_UNSHOWN`] of them: it is still held, and the ask says plainly that its lines are not
+//!   shown ([`too_large_to_show`]). Where one that is not shown would fit alone, the files only do
+//!   not fit together, and the push is refused, never held with a small change said to be too
+//!   large. A file that is not a CI file is never read for the ask at all, so its size never
+//!   refuses a push.
+//!   A commit it is compared with (the forge's tip of the default branch, or of the branch) that
+//!   the clone has not fetched yet is fetched first, with the route's own credential, and only a
+//!   fetch that fails refuses, as a push purlis could not check ([`PushCheck::CannotCheck`],
+//!   #8243).
 //!
 //! **Which paths are CI files is decided by the path alone, never by reading a file.** A push is
 //! held if it adds, changes, deletes or renames:
@@ -34,13 +54,18 @@
 //! (tags, merge keys, document markers, line breaks, interpolation of keys), so the include graph
 //! is not parsed and no pipeline file is read to decide anything.
 
-use super::Trees;
+use super::{Counted, Trees};
 use crate::forge::Kind;
 use crate::mergehold::HeadSha;
 
-/// The most of a diff the ask shows. A larger one cannot be shown whole, and what cannot be shown
-/// is refused.
+/// The most of a diff the ask shows, of all its CI files together, the smallest files first. A CI
+/// file whose own patch is more than this is held all the same, and shown by its line counts
+/// alone ([`too_large_to_show`]); files that only do not fit together refuse the push.
 pub const MOST_DIFF: usize = 256 * 1024;
+
+/// The most CI files one ask leaves unshown, each because its own patch is more than
+/// [`MOST_DIFF`]. More refuses the push, so the reads of one check stay bounded.
+pub const MOST_UNSHOWN: usize = 8;
 
 /// The pipeline file GitLab reads where the project names none.
 pub const GITLAB_DEFAULT: &str = ".gitlab-ci.yml";
@@ -52,12 +77,56 @@ pub struct CiDiff {
     pub against: HeadSha,
     /// The CI files the push adds, changes or removes, sorted.
     pub files: Vec<String>,
-    /// The changed lines of those files, as git writes a patch. Only CI files are in it.
+    /// The changed lines of those files, as git writes a patch. Only CI files are in it, and only
+    /// those that fit what the ask shows ([`ChangedFile::shown`]).
     pub diff: String,
-    /// How many other files the same push changes, which are not CI files and are not shown.
+    /// How many other files the push sends, which are not CI files and are not shown.
     pub others: usize,
+    /// **Every file the push sends, with its line counts** (#8275), sorted by path: the tip
+    /// against the base the push is made on (the branch's tip on the forge, or the default
+    /// branch's for a new branch), never the default branch the CI files are judged against.
+    /// What a summary of the push draws (#8274), whatever the size of each.
+    pub changes: Vec<ChangedFile>,
     /// The message of the commit the push makes, as it will be sent.
     pub message: String,
+}
+
+/// **One file a push changes**, as the ask summarises it (#8274).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ChangedFile {
+    /// The path, as the tip has it (or the base, for a file the push removes).
+    pub path: String,
+    /// The lines it adds, or `None` where git counts none (a binary file) or could not say.
+    pub added: Option<u64>,
+    /// The lines it removes, likewise.
+    pub removed: Option<u64>,
+    /// Whether it is a CI file this push changes: what holds the push.
+    pub ci: bool,
+    /// Whether its changed lines are in [`CiDiff::diff`]. A file that is not a CI file never is.
+    pub shown: bool,
+    /// Whether the new tip has no such file: the push removes it. `false` where git counted
+    /// nothing for it.
+    pub gone: bool,
+}
+
+/// **The line the ask draws for a CI file whose lines are not shown**, because its own patch is
+/// more than the ask shows (#8275): the lines it adds and removes, apart, and a file
+/// the push removes said to be removed, never pointed at in the new tip that lacks it. Approving
+/// pushes it unseen, which the line says plainly.
+pub fn too_large_to_show(file: &ChangedFile) -> String {
+    let (added, removed) = (file.added.unwrap_or(0), file.removed.unwrap_or(0));
+    if file.gone {
+        format!(
+            "{}: removed, −{removed} lines, too large to show here. Approving removes it unseen",
+            file.path
+        )
+    } else {
+        format!(
+            "{}: +{added} / −{removed} lines, too large to show here. Read it at the new tip \
+             before you approve: approving pushes it unseen",
+            file.path
+        )
+    }
 }
 
 /// What a push's tree diff says.
@@ -69,6 +138,20 @@ pub enum PushCheck {
     Hold(CiDiff),
     /// The diff could not be computed, or cannot be shown: the push is refused, for this reason.
     Refuse(String),
+    /// A commit the push is compared with could not be read, even once fetched from the forge
+    /// (#8243), so purlis could not look: the push is refused, never let through, and trying
+    /// again reads it again. The reason is purlis's, never git's own line
+    /// ([`cannot_check_said`]).
+    CannotCheck(String),
+}
+
+/// **The sentence of a push purlis could not check**, because `why` ("it could not fetch …"): not
+/// that it may change CI files, which nobody looked at, and that pushing again is the way on.
+pub fn cannot_check_said(why: &str) -> String {
+    format!(
+        "purlis could not check this push for CI files, because {why}. Nothing was sent: push \
+         again in a minute, which reads it again."
+    )
 }
 
 /// **Whether pushing `tip`, as `against`'s successor, touches CI files** on a forge of `kind`.
@@ -102,6 +185,72 @@ pub fn check_push_since(
     already: Option<&HeadSha>,
     tip: &HeadSha,
 ) -> PushCheck {
+    check_push_merged(kind, ci_config, trees, against, already, &[], tip)
+}
+
+/// **What the gate makes of a push** (#8588, #8715): [`check_push_since`], and, only where that
+/// would hold or refuse the push, [`check_push_merged`] with the tips of the forge's protected
+/// branches (`protected`, asked for then and never before) that `tip` merged. A refusal is
+/// looked at again too: a merge with more CI files than the ask can name is refused for their
+/// number before any is vouched for. Fails closed: a forge that does not say which branches are
+/// protected, a quarantine that cannot list `tip`'s history, no protected tip in it, or a second
+/// run that vouches for nothing or cannot compare leaves the first verdict as it was.
+pub fn check_push_vouched(
+    kind: Kind,
+    ci_config: Option<&str>,
+    quarantine: &super::Quarantine,
+    against: &HeadSha,
+    already: Option<&HeadSha>,
+    tip: &HeadSha,
+    protected: impl FnOnce() -> Result<Vec<HeadSha>, String>,
+) -> PushCheck {
+    let trees = quarantine.trees();
+    let checked = check_push_since(kind, ci_config, &trees, against, already, tip);
+    if !matches!(checked, PushCheck::Hold(_) | PushCheck::Refuse(_)) {
+        return checked;
+    }
+    let Ok(protected) = protected() else {
+        return checked;
+    };
+    let merged = quarantine.merged_tips(&protected, against, tip);
+    if merged.is_empty() {
+        return checked;
+    }
+    match check_push_merged(kind, ci_config, &trees, against, already, &merged, tip) {
+        PushCheck::NoCiFiles => PushCheck::NoCiFiles,
+        // Vouched for by none: the first verdict stands, whatever the second run made of it.
+        _ => checked,
+    }
+}
+
+/// **[`check_push_since`], less what `tip` merged from one protected branch** (#8588, #8715).
+///
+/// `merged` are the tips of branches the forge protects that `tip` contains and the default branch
+/// does not ([`super::Quarantine::merged_tips`]): an integration branch a merge of `main` was made
+/// into, say. Where **one** of them holds every CI file the push would otherwise be held for, byte
+/// for byte and mode included, and lacks every one the push deletes, those files are already on
+/// the forge as that branch has them, so they are no change of the push's own. Files are never
+/// vouched for by two branches at once: a workflow from one and another from a second is a tree
+/// neither has, and is held whole. A file no one of them accounts for is still the push's: a
+/// conflict resolved by hand in a workflow, a workflow of a branch the forge does not protect, or
+/// of one that has moved on since it was merged. Each of `merged` costs one tree diff, never a
+/// read per file.
+pub fn check_push_merged(
+    kind: Kind,
+    ci_config: Option<&str>,
+    trees: &dyn Trees,
+    against: &HeadSha,
+    already: Option<&HeadSha>,
+    merged: &[HeadSha],
+    tip: &HeadSha,
+) -> PushCheck {
+    // The commits the push is compared with are the forge's own, and the clone may not have
+    // fetched them yet (main moved since): fetched first, and a failure is "could not check".
+    for compared in std::iter::once(against).chain(already) {
+        if let Err(why) = trees.compared(compared) {
+            return PushCheck::CannotCheck(why);
+        }
+    }
     let changed = match trees.changed(against, tip) {
         Ok(changed) => changed,
         Err(why) => {
@@ -118,7 +267,6 @@ pub fn check_push_since(
         Kind::GitHub => Matcher::github(),
         Kind::GitLab => Matcher::gitlab(ci_config),
     };
-    let total = changed.len();
     let mut files: Vec<String> = changed
         .into_iter()
         .filter(|path| matcher.matches(path))
@@ -139,25 +287,139 @@ pub fn check_push_since(
         };
         files.retain(|path| moved.contains(path));
     }
+    if !files.is_empty() {
+        for branch in merged {
+            let differs = match trees.changed(branch, tip) {
+                Ok(differs) => differs,
+                Err(why) => {
+                    return PushCheck::Refuse(format!(
+                        "purlis could not compare the push with the protected branch tip {} it \
+                         merged: {why}",
+                        short(branch)
+                    ));
+                }
+            };
+            let differs: std::collections::HashSet<String> = differs.into_iter().collect();
+            if files.iter().all(|path| !differs.contains(path)) {
+                return PushCheck::NoCiFiles;
+            }
+        }
+    }
     if files.is_empty() {
         return PushCheck::NoCiFiles;
     }
-    let diff = match trees.patch(against, tip, &files) {
-        Ok(diff) => diff,
+    // Refused on its paths before any patch is read: the ask names every CI file in one row, and
+    // a list it could not show is not read for it at all. This also bounds how many there are.
+    if files.join(", ").chars().count() > super::prepare::MOST_ROW {
+        return PushCheck::Refuse(
+            "the changed CI files' paths are longer than purlis shows".to_owned(),
+        );
+    }
+    // Counted from the trees, never cut by what the ask shows: a file's size decides nothing.
+    let counted = match trees.counted(against, tip) {
+        Ok(counted) => counted,
         Err(why) => {
             return PushCheck::Refuse(format!(
-                "purlis could not read what the push changes in {}: {why}",
-                files.join(", ")
+                "purlis could not count the lines the push changes: {why}"
             ));
         }
     };
-    if diff.len() > MOST_DIFF {
+    // Looked up by path: both lists are as long as the push makes them.
+    let counts: std::collections::HashMap<&str, &Counted> = counted
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    let lines_of = |path: &str| counts.get(path).map(|file| file.lines);
+    // The CI files' patch, in one read where it fits what the ask shows. Where it does not, the
+    // files are taken smallest first, by the size of the file at both sides, and the longest run
+    // of them that fits is found by halving: a large file never takes the room of a smaller one,
+    // whatever its path sorts as (#8275), and git is asked at most once more than the halvings of
+    // the list, never once a file. A file left out is then read alone (below), and stays unshown
+    // only where it is too large by itself.
+    let unread = |why: String| {
+        PushCheck::Refuse(format!(
+            "purlis could not read what the push changes in {}: {why}",
+            files.join(", ")
+        ))
+    };
+    let mut diff = String::new();
+    let mut unshown = Vec::new();
+    match trees.patch_within(against, tip, &files, MOST_DIFF) {
+        Ok(Some(whole)) => diff = whole,
+        Ok(None) => {
+            let sizes = match trees.sizes(against, tip, &files) {
+                Ok(sizes) => sizes,
+                Err(why) => return unread(why),
+            };
+            let size: std::collections::HashMap<&str, u64> = sizes
+                .iter()
+                .map(|(path, size)| (path.as_str(), *size))
+                .collect();
+            let mut order: Vec<&String> = files.iter().collect();
+            // A file whose size git did not give goes last: unshown, and said so.
+            order.sort_by_key(|path| {
+                (
+                    size.get(path.as_str()).copied().unwrap_or(u64::MAX),
+                    path.as_str(),
+                )
+            });
+            // The first `fits` of `order` fit together, and the first `over` do not.
+            let (mut fits, mut over) = (0, order.len());
+            while over - fits > 1 {
+                let mid = fits + (over - fits) / 2;
+                let some: Vec<String> = order[..mid].iter().map(|path| (*path).clone()).collect();
+                match trees.patch_within(against, tip, &some, MOST_DIFF) {
+                    Ok(Some(patch)) => (fits, diff) = (mid, patch),
+                    Ok(None) => over = mid,
+                    Err(why) => return unread(why),
+                }
+            }
+            unshown = order[fits..].iter().map(|path| (*path).clone()).collect();
+        }
+        Err(why) => return unread(why),
+    }
+    // A file stays unshown only where its own patch is more than the ask shows (Q340.6): one
+    // that fits alone is not too large to show, and only did not fit beside the others, so the
+    // push is refused, as it was before #8298. Each is read alone once, and there are at most
+    // [`MOST_UNSHOWN`] of them, so git is asked at most that many times more (#8275, R2-1).
+    if unshown.len() > MOST_UNSHOWN {
         return PushCheck::Refuse(format!(
-            "the push changes {} by more than purlis can show ({} KiB at most), so it is not \
-             held and not allowed",
-            files.join(", "),
+            "the CI files' changes are more than purlis shows ({} KiB at most), and more than \
+             {MOST_UNSHOWN} CI files would not be shown, so the push is not held and not allowed",
             MOST_DIFF / 1024
         ));
+    }
+    for path in &unshown {
+        match trees.patch_within(against, tip, std::slice::from_ref(path), MOST_DIFF) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                return PushCheck::Refuse(format!(
+                    "the CI files' changes together are more than purlis shows ({} KiB at most), \
+                     so the push is not held and not allowed: {}",
+                    MOST_DIFF / 1024,
+                    files.join(", ")
+                ));
+            }
+            Err(why) => return unread(why),
+        }
+    }
+    for path in &unshown {
+        match lines_of(path) {
+            Some(Some(_)) => {}
+            // Binary, by git's count: a change the person could not read even were it shown.
+            Some(None) => {
+                return PushCheck::Refuse(format!(
+                    "the push changes {path} in a way git shows as binary, so it cannot be shown \
+                     and is not allowed"
+                ));
+            }
+            None => {
+                return PushCheck::Refuse(format!(
+                    "purlis could not count the lines the push changes in {path}, which is too \
+                     large to show, so it is not held and not allowed"
+                ));
+            }
+        }
     }
     if diff.lines().any(|line| line.starts_with("Binary files ")) {
         // What git would not show as text is what a chat can hide a change in: never held on a
@@ -168,7 +430,7 @@ pub fn check_push_since(
             files.join(", ")
         ));
     }
-    if diff.trim().is_empty() {
+    if diff.trim().is_empty() && unshown.is_empty() {
         // A change git shows no lines at all for (an empty file added, say): nothing to read, so
         // nothing the person could approve knowingly. A chmod-only change to a `.yml` is not this
         // case: git prints `old mode` / `new mode` header lines, so it is held and shown.
@@ -178,7 +440,68 @@ pub fn check_push_since(
             files.join(", ")
         ));
     }
-    let others = total.saturating_sub(files.len());
+    // What the push sends is `base..tip` (#8275, R2-2): for a branch the forge has, `base` is its
+    // tip there, not the default branch the CI files are judged against. So the summary, and
+    // the count and paths prepare checks, are of that diff.
+    let sent_from_branch;
+    let sent: &[Counted] = match already {
+        Some(already) => {
+            sent_from_branch = match trees.counted(already, tip) {
+                Ok(sent) => sent,
+                Err(why) => {
+                    return PushCheck::Refuse(format!(
+                        "purlis could not count the lines the push sends: {why}"
+                    ));
+                }
+            };
+            &sent_from_branch
+        }
+        None => &counted,
+    };
+    let sent_paths: std::collections::HashSet<&str> =
+        sent.iter().map(|file| file.path.as_str()).collect();
+    let held: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
+    let unshown: std::collections::HashSet<&str> = unshown.iter().map(String::as_str).collect();
+    let mut changes: Vec<ChangedFile> = sent
+        .iter()
+        .cloned()
+        .chain(
+            files
+                .iter()
+                .filter(|path| !sent_paths.contains(path.as_str()))
+                .map(|path| Counted {
+                    path: path.clone(),
+                    lines: None,
+                    gone: false,
+                }),
+        )
+        .map(|Counted { path, lines, gone }| {
+            // A file is a CI file here only where the push moves it and it differs from the
+            // default branch: one the push reverts to the default branch's content is in
+            // `changes` with `ci: false`, though its path is a CI file's (#8274).
+            let ci = held.contains(path.as_str());
+            let hidden = ci && unshown.contains(path.as_str());
+            // An unshown file is counted by the patch it stands for, `against..tip`, never by
+            // what the push sends: a workflow far from the default branch that gains one line is
+            // not "+1 lines, too large to show" (Q340.6, #8298 R3-1). Each was counted above.
+            let lines = if hidden {
+                lines_of(&path).flatten()
+            } else {
+                lines
+            };
+            ChangedFile {
+                shown: ci && !hidden,
+                ci,
+                added: lines.map(|(added, _)| added),
+                removed: lines.map(|(_, removed)| removed),
+                gone,
+                path,
+            }
+        })
+        .collect();
+    changes.sort_by(|a, b| a.path.cmp(&b.path));
+    changes.dedup_by(|a, b| a.path == b.path);
+    let others = changes.iter().filter(|file| !file.ci).count();
     let message = match trees.message(tip) {
         Ok(message) => message,
         Err(why) => {
@@ -193,6 +516,7 @@ pub fn check_push_since(
         files,
         diff,
         others,
+        changes,
         message,
     })
 }
@@ -333,6 +657,13 @@ impl GitTrees {
 
     /// [`Self::git_capped`], the answer as git wrote it.
     fn git_capped_bytes(&self, args: &[&str], most: usize) -> Result<Vec<u8>, String> {
+        self.git_within(args, most)?
+            .ok_or_else(|| format!("git's answer is more than the {most} bytes purlis reads of it"))
+    }
+
+    /// git's answer, or `None` where it is more than `most` bytes: git is stopped there, so the
+    /// caller says what the limit is for.
+    pub(super) fn git_within(&self, args: &[&str], most: usize) -> Result<Option<Vec<u8>>, String> {
         use crate::worktree::git;
         let mut argv = vec![
             "--no-replace-objects",
@@ -343,12 +674,10 @@ impl GitTrees {
         let done = git::run_capped_bytes(&self.clone, &argv, git::READ, most)
             .map_err(|why| why.to_string())?;
         let Some(done) = done else {
-            return Err(format!(
-                "git's answer is more than {most} bytes, more than purlis can show"
-            ));
+            return Ok(None);
         };
         if done.code == Some(0) {
-            Ok(done.out)
+            Ok(Some(done.out))
         } else {
             Err(String::from_utf8_lossy(&done.err)
                 .trim()
@@ -375,6 +704,25 @@ impl Trees for NoClone {
 }
 
 impl Trees for GitTrees {
+    /// A store that fetches nothing: a commit it lacks could not be looked at.
+    fn compared(&self, compared: &HeadSha) -> Result<(), String> {
+        self.git_capped(
+            &[
+                "cat-file",
+                "-e",
+                &format!("{}^{{commit}}", compared.as_str()),
+            ],
+            1024,
+        )
+        .map(|_| ())
+        .map_err(|_| {
+            format!(
+                "purlis's copy of the repo does not have the forge's commit {} yet",
+                short(compared)
+            )
+        })
+    }
+
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String> {
         // Both objects must be here: a commit the clone lacks has no tree to compare.
         for sha in [against, tip] {
@@ -417,33 +765,132 @@ impl Trees for GitTrees {
     }
 
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String> {
-        let mut args = vec![
-            "--literal-pathspecs",
-            "diff-tree",
-            "-r",
-            "-p",
-            "--text",
-            "--no-renames",
-            "--no-textconv",
-            "--no-ext-diff",
-            "--no-color",
-            "--unified=3",
-            against.as_str(),
-            tip.as_str(),
-            "--",
-        ];
-        args.extend(paths.iter().map(String::as_str));
-        // Stopped past what can be shown, never buffered whole first.
-        self.git_capped(&args, MOST_DIFF + 1).and_then(|out| {
-            if out.len() > MOST_DIFF {
-                Err(format!(
-                    "the diff is more than purlis can show ({} KiB at most)",
+        self.patch_within(against, tip, paths, MOST_DIFF)?
+            .ok_or_else(|| {
+                format!(
+                    "the diff is more than the ask shows ({} KiB at most)",
                     MOST_DIFF / 1024
-                ))
-            } else {
-                Ok(out)
+                )
+            })
+    }
+
+    fn patch_within(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+        most: usize,
+    ) -> Result<Option<String>, String> {
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        // Stopped past what the ask has room for, never buffered whole first.
+        self.git_within(&patch_args(against, tip, &paths), most)
+            .map(|out| out.map(|out| String::from_utf8_lossy(&out).into_owned()))
+    }
+
+    fn counted(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<Counted>, String> {
+        let out = self.git_capped(
+            &[
+                "diff-tree",
+                "-r",
+                "-z",
+                "--raw",
+                "--numstat",
+                "--text",
+                "--no-renames",
+                "--no-textconv",
+                "--no-ext-diff",
+                against.as_str(),
+                tip.as_str(),
+            ],
+            MOST_LISTING,
+        )?;
+        // First each entry as `:<modes> <shas> <status>\0<path>\0`, then each count as
+        // `<added>\t<removed>\t<path>\0`, with `-` for each count of a binary file.
+        let mut gone = std::collections::HashSet::new();
+        let mut counted = Vec::new();
+        let mut tokens = out.split('\0').filter(|token| !token.is_empty());
+        while let Some(token) = tokens.next() {
+            if let Some(meta) = token.strip_prefix(':') {
+                let path = tokens
+                    .next()
+                    .ok_or_else(|| "git's diff ended inside an entry".to_owned())?;
+                if meta.ends_with('D') {
+                    gone.insert(path);
+                }
+                continue;
             }
-        })
+            let mut fields = token.splitn(3, '\t');
+            let (Some(added), Some(removed), Some(path)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                return Err("git's count was not in the form purlis reads".to_owned());
+            };
+            // Every path of the push is drawn by its summary (#8274), not only the CI files'.
+            if path.contains('\u{fffd}') {
+                return Err("a changed path is not text purlis can read".to_owned());
+            }
+            let lines = match (added.parse(), removed.parse()) {
+                (Ok(added), Ok(removed)) => Some((added, removed)),
+                _ if added == "-" && removed == "-" => None,
+                _ => return Err("git's count was not a number".to_owned()),
+            };
+            counted.push(Counted {
+                path: path.to_owned(),
+                lines,
+                gone: false,
+            });
+        }
+        for file in &mut counted {
+            file.gone = gone.contains(file.path.as_str());
+        }
+        Ok(counted)
+    }
+
+    fn sizes(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+    ) -> Result<Vec<(String, u64)>, String> {
+        let wanted: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
+        let mut sizes: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        for commit in [against, tip] {
+            let mut args = vec![
+                "--literal-pathspecs",
+                "ls-tree",
+                "-r",
+                "-l",
+                "-z",
+                "--full-tree",
+                commit.as_str(),
+                "--",
+            ];
+            args.extend(paths.iter().map(String::as_str));
+            let out = self.git_capped(&args, MOST_LISTING)?;
+            // `<mode> <type> <object> <size>\t<path>\0`, the size `-` for what is not a blob.
+            for entry in out.split('\0').filter(|entry| !entry.is_empty()) {
+                let Some((meta, path)) = entry.split_once('\t') else {
+                    return Err("git's listing was not in the form purlis reads".to_owned());
+                };
+                // A path below one asked for (a tree on one side) is not the entry asked for.
+                if !wanted.contains(path) {
+                    continue;
+                }
+                let size = match meta.split_whitespace().last() {
+                    Some("-") => 0,
+                    Some(size) => size
+                        .parse::<u64>()
+                        .map_err(|_| "git's size of a file was not a number".to_owned())?,
+                    None => return Err("git's listing was not in the form purlis reads".to_owned()),
+                };
+                *sizes.entry(path.to_owned()).or_default() += size;
+            }
+        }
+        // A path git listed at neither side is left out: it is ordered last, never first.
+        Ok(paths
+            .iter()
+            .filter_map(|path| sizes.get(path).map(|size| (path.clone(), *size)))
+            .collect())
     }
 
     fn message(&self, tip: &HeadSha) -> Result<String, String> {
@@ -452,6 +899,116 @@ impl Trees for GitTrees {
 
     fn missing(&self, base: &HeadSha, tip: &HeadSha) -> Result<usize, String> {
         self.commits_missing(base, tip)
+    }
+}
+
+/// git's arguments for the patch of `paths` between two trees, as the ask shows it.
+fn patch_args<'a>(against: &'a HeadSha, tip: &'a HeadSha, paths: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "--literal-pathspecs",
+        "diff-tree",
+        "-r",
+        "-p",
+        "--text",
+        "--no-renames",
+        "--no-textconv",
+        "--no-ext-diff",
+        "--no-color",
+        "--unified=3",
+        against.as_str(),
+        tip.as_str(),
+        "--",
+    ];
+    args.extend_from_slice(paths);
+    args
+}
+
+/// **A quarantine's trees that fetch a compared commit the quarantine lacks** (#8243), from the
+/// forge with the route's own credential (`from`), as the gate fetched the base: an ask and a
+/// press read the default branch's tip again, and main may have moved since the push was read.
+///
+/// Only a commit the forge reported is ever fetched ([`Trees::compared`]): never the
+/// pushed tip, whose objects are the chat's pack alone. A fetch that fails leaves the push
+/// refused as one purlis could not check; git's own words go to the log, not to the chat or the
+/// person.
+pub struct FetchingTrees {
+    quarantine: std::sync::Arc<super::Quarantine>,
+    from: Box<dyn super::BaseObjects + Send + Sync>,
+}
+
+impl FetchingTrees {
+    /// The trees of `quarantine`, fetching what it lacks from `from`.
+    pub fn new(
+        quarantine: std::sync::Arc<super::Quarantine>,
+        from: Box<dyn super::BaseObjects + Send + Sync>,
+    ) -> Self {
+        FetchingTrees { quarantine, from }
+    }
+}
+
+impl Trees for FetchingTrees {
+    fn compared(&self, compared: &HeadSha) -> Result<(), String> {
+        match self.quarantine.has(compared) {
+            Ok(()) => return Ok(()),
+            Err(Some(why)) => {
+                tracing::warn!(commit = %compared.as_str(), "git could not be asked for a commit: {why}");
+                return Err(format!(
+                    "git could not tell whether purlis has the forge's commit {}",
+                    short(compared)
+                ));
+            }
+            Err(None) => {}
+        }
+        self.quarantine
+            .also_have(self.from.as_ref(), compared)
+            .map_err(|why| {
+                tracing::warn!(commit = %compared.as_str(), "a compared commit was not fetched: {why}");
+                format!(
+                    "it could not fetch the forge's commit {} to compare with",
+                    short(compared)
+                )
+            })
+    }
+
+    fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String> {
+        self.quarantine.trees().changed(against, tip)
+    }
+
+    fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String> {
+        self.quarantine.trees().patch(against, tip, paths)
+    }
+
+    fn patch_within(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+        most: usize,
+    ) -> Result<Option<String>, String> {
+        self.quarantine
+            .trees()
+            .patch_within(against, tip, paths, most)
+    }
+
+    fn counted(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<Counted>, String> {
+        self.quarantine.trees().counted(against, tip)
+    }
+
+    fn sizes(
+        &self,
+        against: &HeadSha,
+        tip: &HeadSha,
+        paths: &[String],
+    ) -> Result<Vec<(String, u64)>, String> {
+        self.quarantine.trees().sizes(against, tip, paths)
+    }
+
+    fn message(&self, tip: &HeadSha) -> Result<String, String> {
+        self.quarantine.trees().message(tip)
+    }
+
+    fn missing(&self, base: &HeadSha, tip: &HeadSha) -> Result<usize, String> {
+        self.quarantine.trees().missing(base, tip)
     }
 }
 
@@ -479,7 +1036,178 @@ impl GitTrees {
 
 #[cfg(test)]
 mod tests {
-    use super::Matcher;
+    use super::{Counted, HeadSha, Kind, MOST_DIFF, Matcher, PushCheck, check_push};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A push of `files` GitLab CI files, each of whose patches is `each` bytes, counting how
+    /// often git would be asked for a patch.
+    struct Many {
+        files: Vec<String>,
+        each: usize,
+        /// Files whose patch is this many bytes instead of `each`, by path.
+        large: std::collections::HashMap<String, usize>,
+        reads: AtomicUsize,
+    }
+
+    impl Many {
+        fn new(files: usize, each: usize) -> Many {
+            Many {
+                files: (0..files).map(|n| format!("ci/{n:03}.yml")).collect(),
+                each,
+                large: std::collections::HashMap::new(),
+                reads: AtomicUsize::new(0),
+            }
+        }
+
+        /// `count` more files, each of whose patch is `bytes`.
+        fn with_large(mut self, count: usize, bytes: usize) -> Many {
+            for n in 0..count {
+                let path = format!("ci/large-{n:03}.yml");
+                self.large.insert(path.clone(), bytes);
+                self.files.push(path);
+            }
+            self
+        }
+
+        fn each_of(&self, path: &str) -> usize {
+            self.large.get(path).copied().unwrap_or(self.each)
+        }
+    }
+
+    impl super::super::Trees for Many {
+        fn changed(&self, _: &HeadSha, _: &HeadSha) -> Result<Vec<String>, String> {
+            Ok(self.files.clone())
+        }
+        fn patch(&self, _: &HeadSha, _: &HeadSha, _: &[String]) -> Result<String, String> {
+            unreachable!("read within a budget")
+        }
+        fn patch_within(
+            &self,
+            _: &HeadSha,
+            _: &HeadSha,
+            paths: &[String],
+            most: usize,
+        ) -> Result<Option<String>, String> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let patch: String = paths
+                .iter()
+                .map(|path| {
+                    let head = format!("diff --git a/{path} b/{path}\n+");
+                    let pad = self.each_of(path).saturating_sub(head.len() + 1);
+                    format!("{head}{}\n", "x".repeat(pad))
+                })
+                .collect();
+            Ok((patch.len() <= most).then_some(patch))
+        }
+        fn counted(&self, _: &HeadSha, _: &HeadSha) -> Result<Vec<Counted>, String> {
+            Ok(self
+                .files
+                .iter()
+                .map(|path| Counted {
+                    path: path.clone(),
+                    lines: Some((1, 0)),
+                    gone: false,
+                })
+                .collect())
+        }
+        fn sizes(
+            &self,
+            _: &HeadSha,
+            _: &HeadSha,
+            paths: &[String],
+        ) -> Result<Vec<(String, u64)>, String> {
+            Ok(paths
+                .iter()
+                .map(|path| (path.clone(), self.each_of(path) as u64))
+                .collect())
+        }
+        fn message(&self, _: &HeadSha) -> Result<String, String> {
+            Ok("many".to_owned())
+        }
+    }
+
+    fn ends() -> (HeadSha, HeadSha) {
+        (
+            HeadSha::try_from("a".repeat(40)).unwrap(),
+            HeadSha::try_from("b".repeat(40)).unwrap(),
+        )
+    }
+
+    #[test]
+    fn many_small_ci_files_that_do_not_fit_together_are_refused_in_a_bounded_number_of_reads() {
+        // 150 files of 4 KiB each, about 600 KiB in all: more than the ask shows, and each one fits
+        // it alone, so none is "too large to show" (Q340.6). The push is refused, as before #8298.
+        let many = Many::new(150, 4 * 1024);
+        let (against, tip) = ends();
+        let PushCheck::Refuse(why) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("refused")
+        };
+        assert!(why.contains("more than purlis shows"), "{why}");
+        let reads = many.reads.load(Ordering::SeqCst);
+        // One read of them all, then a halving search: never one per file.
+        assert!(reads <= 1 + 8, "{reads} reads of git for 150 files");
+    }
+
+    #[test]
+    fn small_filler_ci_files_never_push_a_small_real_change_out_as_too_large() {
+        // 160 fillers of 1.7 KB fill what the ask shows, and the real change sorts after them.
+        // Their paths are within the "CI files" row, so it is this rule that refuses, not that.
+        let many = Many::new(160, 1700).with_large(1, 2048);
+        let (against, tip) = ends();
+        let PushCheck::Refuse(why) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("refused, never held with a small file said to be too large")
+        };
+        assert!(why.contains("than purlis shows"), "{why}");
+    }
+
+    #[test]
+    fn a_few_unshown_small_files_are_each_read_alone_and_refuse_the_push() {
+        // 64 of 4 KiB fill it exactly; the two more fit alone, so they are not too large to show.
+        let many = Many::new(66, 4 * 1024);
+        let (against, tip) = ends();
+        let PushCheck::Refuse(why) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("refused")
+        };
+        assert!(why.contains("together are more than purlis shows"), "{why}");
+        let reads = many.reads.load(Ordering::SeqCst);
+        assert!(reads <= 1 + 7 + 2, "{reads} reads of git for 66 files");
+    }
+
+    #[test]
+    fn files_too_large_alone_stay_unshown_up_to_eight_in_bounded_reads() {
+        let many = Many::new(20, 1024).with_large(8, MOST_DIFF + 1);
+        let (against, tip) = ends();
+        let PushCheck::Hold(diff) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("held")
+        };
+        let unshown: Vec<&str> = diff
+            .changes
+            .iter()
+            .filter(|file| file.ci && !file.shown)
+            .map(|file| file.path.as_str())
+            .collect();
+        assert_eq!(unshown.len(), 8, "{unshown:?}");
+        assert!(unshown.iter().all(|path| path.starts_with("ci/large-")));
+        assert_eq!(diff.changes.iter().filter(|file| file.shown).count(), 20);
+        let reads = many.reads.load(Ordering::SeqCst);
+        // One whole read, at most log2(28) halvings, one read alone of each unshown file.
+        assert!(reads <= 1 + 5 + 8, "{reads} reads of git for 28 files");
+    }
+
+    #[test]
+    fn more_than_eight_files_too_large_to_show_refuse_the_push() {
+        let many = Many::new(4, 1024).with_large(9, MOST_DIFF + 1);
+        let (against, tip) = ends();
+        let PushCheck::Refuse(why) = check_push(Kind::GitLab, None, &many, &against, &tip) else {
+            panic!("refused")
+        };
+        assert!(why.contains("more than 8 CI files"), "{why}");
+        let reads = many.reads.load(Ordering::SeqCst);
+        assert!(
+            reads <= 1 + 4,
+            "{reads} reads: none alone once there are too many"
+        );
+    }
 
     #[test]
     fn a_basename_with_a_line_ending_in_yaml_is_yaml_to_gitlab_whatever_follows_the_line_break() {

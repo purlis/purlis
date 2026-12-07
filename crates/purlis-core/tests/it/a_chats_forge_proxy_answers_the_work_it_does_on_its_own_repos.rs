@@ -7,7 +7,10 @@
 //! allowed on github.com, a GitHub Enterprise Server, gitlab.com and a self-hosted GitLab, and the
 //! forge is sent the person's credential in the form that surface reads, with none of the chat's.
 
-use purlis_core::forge::proxy::{Class, Outcome, TokenKind};
+use std::sync::Arc;
+
+use purlis_core::forge::createdbranches::OwnedTip;
+use purlis_core::forge::proxy::{Class, Outcome, TipSource, TokenKind};
 
 use crate::support::forge_proxy::{
     Auth, GHES, GITLAB_SELF, Objects, REAL, Scene, graphql, headers, push_body,
@@ -82,9 +85,16 @@ fn a_push_of_a_feature_branch_to_the_recorded_address_is_answered() {
 #[test]
 fn opening_a_pull_request_commenting_and_reading_ci_are_answered_on_github() {
     purlis_core::unsteered!();
-    let s = Scene::new();
+    // The chat opens its pull request from `x`, a branch it pushed (#7848).
+    let s = Scene::tuned_owning(Objects::default(), &[("x", &"1".repeat(40))], |proxy| proxy);
+    let opened = s.send(
+        "POST",
+        "api.github.com",
+        "/repos/acme/app/pulls",
+        br#"{"head":"x","base":"main","title":"t"}"#,
+    );
+    assert_eq!(class(opened), Class::PullRequestWrite);
     for (method, target, want) in [
-        ("POST", "/repos/acme/app/pulls", Class::PullRequestWrite),
         ("PATCH", "/repos/acme/app/pulls/7", Class::PullRequestWrite),
         (
             "POST",
@@ -127,9 +137,23 @@ fn opening_a_pull_request_commenting_and_reading_ci_are_answered_on_github() {
 #[test]
 fn the_same_work_is_answered_on_a_github_enterprise_servers_api() {
     purlis_core::unsteered!();
-    let s = Scene::new();
+    // `x` is the chat's own on the GHES repo, by the record the push rule reads (#7848).
+    let tips: TipSource = Arc::new(|host, repo_id, branch| {
+        (host == GHES && repo_id == 9 && branch == "x").then(|| OwnedTip {
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        })
+    });
+    let s = Scene::with_github_ids(Objects::default(), &[], true, &[(GHES, 9)], |proxy| {
+        proxy.with_tips(tips)
+    });
     assert_eq!(
-        class(s.send("POST", GHES, "/api/v3/repos/acme/app/pulls", b"{}")),
+        class(s.send(
+            "POST",
+            GHES,
+            "/api/v3/repos/acme/app/pulls",
+            br#"{"head":"x","base":"trunk","title":"t"}"#
+        )),
         Class::PullRequestWrite
     );
     assert_eq!(
@@ -147,8 +171,18 @@ fn opening_a_merge_request_commenting_and_reading_ci_are_answered_on_gitlab() {
         ("gitlab.com", 443, "/api/v4/projects/42"),
         (GITLAB_SELF, 8443, "/api/v4/projects/grp%2Fsub%2Fproj"),
     ] {
+        // Opened from `work`, the chat's own on each project (#7848).
+        let opened = s.send_as(
+            &s.a,
+            "POST",
+            host,
+            port,
+            &format!("{base}/merge_requests"),
+            Auth::Bearer(s.a_sentinel.expose()),
+            br#"{"source_branch":"work","target_branch":"main","title":"t"}"#,
+        );
+        assert_eq!(class(opened), Class::PullRequestWrite, "{host} {base}");
         for (method, tail, want) in [
-            ("POST", "/merge_requests", Class::PullRequestWrite),
             ("PUT", "/merge_requests/3", Class::PullRequestWrite),
             ("POST", "/merge_requests/3/notes", Class::CommentWrite),
             (
@@ -177,7 +211,8 @@ fn opening_a_merge_request_commenting_and_reading_ci_are_answered_on_gitlab() {
 #[test]
 fn a_graphql_query_on_the_chats_repo_and_a_pull_request_it_creates_are_answered() {
     purlis_core::unsteered!();
-    let s = Scene::single();
+    // The pull request is opened from `x`, a branch the chat pushed (#7848).
+    let s = Scene::tuned_owning(Objects::default(), &[("x", &"1".repeat(40))], |proxy| proxy);
     let query = graphql(
         "query($o:String!,$n:String!){ viewer{login} repository(owner:$o,name:$n){ pullRequest(number:7){ title statusCheckRollup: commits(last:1){ totalCount } } } }",
         serde_json::json!({"o": "ACME", "n": "App"}),

@@ -42,7 +42,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
-purlis-core.workspace = true
+# `specta`: the Repos view's model is exported to `bindings.ts` from core's own types (D28.1).
+purlis-core = { workspace = true, features = ["specta"] }
 # The generated Bidi_Control table a name's direction marks are dropped by (SK-49).
 purlis-unicode.workspace = true
 # The session host the window starts with its own binary and is the first client of (#1997).
@@ -177,6 +178,12 @@ e2e = [
     "objc2-app-kit/NSWindow",
 ]
 
+# **Web Inspector on a release build** (FS-W9, #7899): Safari's Develop menu can then record a
+# timeline of the window, the only place layout and the collector are named, so a stall the slow
+# log cannot name can be read beside it (`tools/stall-causes.mjs`). Only for a build measured on
+# the operator's machine, never in a build anyone is given: on macOS it uses a private API.
+inspect = ["tauri/devtools"]
+
 [dev-dependencies]
 # Tauri's mock runtime, to invoke commands through the app's real ACL (`ipc.rs`, ADR 0052).
 tauri = { version = "2", features = ["test", "tray-icon", "unstable"] }
@@ -184,8 +191,15 @@ tauri = { version = "2", features = ["test", "tray-icon", "unstable"] }
 # crate's tests — and the one named in charter-app#129.
 purlis-core = { workspace = true, features = ["fenced", "test-support"] }
 stand-in.workspace = true
+# The fake forge journey J4 pushes to, behind the real listener and push gate
+# (`forgewiring/journey_j4.rs`, #8828). A test's dependency only: `tools/release-features.mjs`
+# fails if a build that ships resolves it.
+fake-forge.workspace = true
 # An event's id at a chosen time, for the tests of a question's trail (#4567).
 ulid = "3"
+# What the app's tracing says, as a test hears it: the answer spans and the watch's own lateness
+# (FS-M1a, #7893). Already in this workspace's lockfile through the core.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # The UI RPC's list of commands no link serves (`session_protocol::ui::WINDOW_ONLY`, HP-6), so
 # the client generated for the link leaves out the same ones; and an in-memory link to a session
 # host, for the tests of chats run in one (#1998).

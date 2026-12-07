@@ -384,6 +384,9 @@ fn never_executes(base: &str, argv: &[String], env: &[String]) -> bool {
     if NAMES_ONLY.contains(&base) {
         return true;
     }
+    if matches!(base, "purlis" | "charter") {
+        return commits_only_paths(argv, env);
+    }
     if base != "git" {
         return false;
     }
@@ -422,6 +425,153 @@ fn never_executes(base: &str, argv: &[String], env: &[String]) -> bool {
     !rest.any(runs)
 }
 
+/// Whether `base`, a program's lowercased file name, is one of the names the floor trusts never
+/// to run its words, wrappers aside.
+pub(super) fn never_runs_by_name(base: &str) -> bool {
+    NAMES_ONLY.contains(&base)
+}
+
+/// Whether `base`, a program's lowercased file name, is one the floor trusts never to run its
+/// words ([`never_executes`]) or a wrapper the reader steps over on the way to one: a function or
+/// an alias under such a name is a stand-in that may run them (#7982).
+pub(super) fn is_a_trusted_name(base: &str) -> bool {
+    NAMES_ONLY.contains(&base)
+        || matches!(base, "rg" | "git" | "purlis" | "charter")
+        || shellwrap::is_wrapper(base)
+}
+
+/// **Whether the program placed, and each wrapper in front of it, is what its name runs**
+/// (#7982): the trust of [`never_executes`] is in a name, so a stand-in under it breaks it. Each
+/// must be written bare and found on `PATH`, or as the absolute path its bare name resolves to;
+/// never as a relative or planted path (`./cat`, `tests/fakes/purlis`), with a `PATH` assignment
+/// in front (`PATH=x cat`), behind `env -P`, or on a line that may change what a name runs
+/// ([`super::the_line_may_plant_a_program`]: a `PATH` changed, a `hash -p`, a file sourced).
+/// Where the wrappers can't be walked word by word, nothing is trusted.
+fn runs_what_its_names_run(inv: &shellwrap::Invocation) -> bool {
+    if super::the_line_may_plant_a_program() || inv.env.iter().any(|a| changes_the_search(a)) {
+        return false;
+    }
+    let mut programs = vec![inv.prog.as_str()];
+    for (k, &start) in inv.layers.iter().enumerate() {
+        let end = inv.layers.get(k + 1).copied().unwrap_or(inv.taken.len());
+        // A layer's own words, its program first: none, or none to be had, trusts nothing.
+        let Some((wrapper, flags)) = inv.taken.get(start..end).and_then(<[String]>::split_first)
+        else {
+            return false;
+        };
+        // `env -P dir` searches `dir` for the program: BSD's flag, alone or in a bundle.
+        let searches_elsewhere = shellwrap::base_lower(wrapper) == "env"
+            && flags
+                .iter()
+                .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('P'));
+        if searches_elsewhere {
+            return false;
+        }
+        programs.push(wrapper.as_str());
+    }
+    programs.into_iter().all(is_what_the_name_runs)
+}
+
+/// Whether an assignment in front of a program changes where its name is looked up, or what the
+/// loader runs inside it.
+fn changes_the_search(assignment: &str) -> bool {
+    let name = assignment.split(['=', '+']).next().unwrap_or(assignment);
+    name == "PATH" || name.starts_with("LD_") || name.starts_with("DYLD_")
+}
+
+/// The trusted names the shells build in, which run whatever `PATH` holds: no file need be
+/// found for them, and no handler of a name not found runs in their place.
+const BUILT_IN: [&str; 9] = [
+    "echo",
+    "printf",
+    "type",
+    "command",
+    "builtin",
+    "exec",
+    "time",
+    "noglob",
+    "nocorrect",
+];
+
+/// Whether `word`, a program as written, runs what its bare name runs: it is that name, built
+/// into the shell or found as a file on `PATH`, or an absolute path that is the file the name
+/// resolves to on `PATH`. A bare name `PATH` doesn't hold runs the shell's handler of a name not
+/// found (`command_not_found_handler`), with its words (#7982, round 2).
+fn is_what_the_name_runs(word: &str) -> bool {
+    if !word.contains('/') {
+        if word.starts_with(['~', '=']) {
+            return false;
+        }
+        return BUILT_IN.contains(&shellwrap::base_lower(word).as_str())
+            || found_on_path(word).is_some();
+    }
+    if !word.starts_with('/') {
+        return false;
+    }
+    let Some(found) = found_on_path(shellwrap::basename(word)) else {
+        return false;
+    };
+    match (std::fs::canonicalize(word), std::fs::canonicalize(found)) {
+        (Ok(written), Ok(found)) => written == found,
+        _ => false,
+    }
+}
+
+/// The file `name` resolves to on `PATH`, as the shell would find it. A directory of `PATH` that
+/// is relative (`.`, or an empty entry) is the shell's own directory, which the floor can't see,
+/// so a name not found before one is not found.
+///
+/// Asked once per name for each `PATH`, on this thread: the floor asks it of every trusted name
+/// at every level it reads, and the names it asks of are the fixed lists of trusted names and
+/// wrappers, so what it keeps stays small.
+fn found_on_path(name: &str) -> Option<std::path::PathBuf> {
+    type Found = (
+        std::ffi::OsString,
+        std::collections::HashMap<String, Option<std::path::PathBuf>>,
+    );
+    std::thread_local! {
+        static FOUND: std::cell::RefCell<Found> = std::cell::RefCell::default();
+    }
+    if name.is_empty() {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    FOUND.with_borrow_mut(|(seen_for, found)| {
+        if *seen_for != path {
+            found.clear();
+            seen_for.clone_from(&path);
+        }
+        found
+            .entry(name.to_owned())
+            .or_insert_with(|| look_up_on(&path, name))
+            .clone()
+    })
+}
+
+/// [`found_on_path`], asked of the file system.
+fn look_up_on(path: &std::ffi::OsStr, name: &str) -> Option<std::path::PathBuf> {
+    for dir in std::env::split_paths(path) {
+        if !dir.is_absolute() {
+            return None;
+        }
+        let file = dir.join(name);
+        if file.is_file() {
+            return Some(file);
+        }
+    }
+    None
+}
+
+/// Whether `argv` (`purlis …` or `charter …`) is `purlis worktree commit`, whose words after the
+/// subcommand are its options (`-m`, `-a`, `--amend`) and the paths it hands git to stage
+/// (#7880): it runs none of them, so `tests/fakes/glab` is a file. Only where `worktree commit`
+/// are the first two words, as git's subcommand must be first ([`never_executes`]): a flag
+/// before them may take a value, and the real subcommand is then another. Not with an
+/// assignment in front, which may reach the git it runs (`GIT_EDITOR`, `GIT_SSH_COMMAND`).
+fn commits_only_paths(argv: &[String], env: &[String]) -> bool {
+    env.is_empty() && matches!(argv, [_, noun, verb, ..] if noun == "worktree" && verb == "commit")
+}
+
 /// **The general wrapper rule** (#7423, rounds 7, 8 and 11). The program placed is not a forge
 /// CLI, and a later word is one: whatever the program is (`taskset 1`, `chronic`, `ssh h`,
 /// `fd -x`, a wrapper no table lists), it may run that call. Only a program that
@@ -443,7 +593,7 @@ fn behind_an_unknown_program(
         return none;
     }
     let base = shellwrap::base_lower(&inv.prog);
-    if never_executes(&base, argv, &inv.env) {
+    if never_executes(&base, argv, &inv.env) && runs_what_its_names_run(inv) {
         return none;
     }
     let in_a_list = argv[1] == "in"

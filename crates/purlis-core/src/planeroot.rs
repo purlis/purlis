@@ -238,6 +238,15 @@ pub const GIT_KNOWN_SUBCOMMANDS: [&str; 67] = [
     "worktree",
 ];
 
+/// git's own plumbing that writes an index and the object store (#8076): `read-tree`, which
+/// writes the working tree only with `-u`, and `write-tree` and `commit-tree`, which never do.
+/// git ignores an alias that hides one of its own commands, so each is the command it names
+/// wherever it stands, after a command that may write too ([`RootInvocation::resolved`]), and
+/// no alias of its name is looked up: one in the configuration would be read for a command git
+/// never runs. Kept apart from [`GIT_KNOWN_SUBCOMMANDS`], whose order the recorded plane-root
+/// answers are drawn from.
+pub const INDEX_PLUMBING: [&str; 3] = ["read-tree", "write-tree", "commit-tree"];
+
 /// How many alias hops are followed — `_MAX_ALIAS_HOPS`. git resolves an alias to an alias
 /// (`ck = co`, `co = checkout` switches branches), so one hop is not enough and unbounded is a
 /// loop.
@@ -455,7 +464,11 @@ impl RootInvocation {
     /// ([`resolve_git_alias_to_its_end`]). After a command that may write, a word that is not
     /// git's own may be an alias that command defined: it is [`AliasEnd::Unread`].
     pub fn resolved(&self, root: &str) -> (String, Vec<String>, AliasEnd) {
-        let own = |sub: &str| BRANCH_MOVERS.contains(&sub) || GIT_KNOWN_SUBCOMMANDS.contains(&sub);
+        let own = |sub: &str| {
+            BRANCH_MOVERS.contains(&sub)
+                || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
+                || INDEX_PLUMBING.contains(&sub)
+        };
         if self.after_a_writer && !own(&self.sub) {
             return (self.sub.clone(), self.post.clone(), AliasEnd::Unread);
         }
@@ -1142,20 +1155,23 @@ fn invocation_readings(
 /// * **A string a shell is handed to run is read as a line of its own** (#1325): a shell's
 ///   `-c` ([`shellwrap::shell_scripts_of`], every shell that runs one), `eval`'s words, a
 ///   here-string, what a pipe feeds a shell reading its stdin
-///   ([`crate::consentspelling::fed_on_its_stdin`]), the command a `find -exec` runs, and a
-///   heredoc body fed to fish, read as fish reads it. It starts where that shell may be, with
-///   what the line exported to it and what it made; a `cd` inside it moves only that shell,
-///   except under `eval`, which runs in this one, and whose exports the line keeps. A string handed on deeper than [`guardcaps::MAX_NESTING`] is not read: where it
-///   may name git, the line is refused unread ([`plane_root_branch_reason`]).
+///   ([`crate::consentspelling::fed_on_its_stdin`]), the command a `find -exec` runs, and each
+///   heredoc body the layout feeds a shell ([`crate::heredoc::LayoutLine::fed`]), as written
+///   and, fed to fish, as fish reads it. It starts where that shell may be, with what the line
+///   exported to it and what it made; a `cd` inside it moves only that shell, except under
+///   `eval`, which runs in this one, and whose exports the line keeps. A string handed on
+///   deeper than [`guardcaps::MAX_NESTING`] is not read, nor is a line that does not lex: where
+///   either may name git, the line is refused unread ([`plane_root_branch_reason`]).
 pub fn plane_root_git(cmd: &str, cwd: &str, root: &str) -> Vec<RootInvocation> {
     read_line(cmd, cwd, root).0
 }
 
-/// [`plane_root_git`]'s invocations, and whether a string a shell is handed was nested past
-/// what the walk reads while it may name git.
-fn read_line(cmd: &str, cwd: &str, root: &str) -> (Vec<RootInvocation>, bool) {
+/// [`plane_root_git`]'s invocations, whether a string a shell is handed was nested past what
+/// the walk reads while it may name git, and whether a line it read did not lex while it may
+/// name git.
+fn read_line(cmd: &str, cwd: &str, root: &str) -> (Vec<RootInvocation>, bool, bool) {
     let walk = walked(cmd, cwd, root, None);
-    (walk.out, walk.too_deep)
+    (walk.out, walk.too_deep, walk.unlexed)
 }
 
 /// The walk of `cmd`, gathering the git invocations that act elsewhere too where `elsewhere`
@@ -1183,6 +1199,7 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
         git_wrote: false,
         configures_git: false,
         too_deep: false,
+        unlexed: false,
         budget: STRING_BUDGET_PER_BYTE
             .saturating_mul(cmd.len())
             .saturating_add(STRING_BUDGET_FLOOR),
@@ -1406,6 +1423,9 @@ struct Walk {
     /// A string was handed on past [`guardcaps::MAX_NESTING`], or past the budget, where it
     /// may name git.
     too_deep: bool,
+    /// A line or a string handed on did not lex (a quote is never closed), where it may name
+    /// git: the walk could not read it, so it is refused unread.
+    unlexed: bool,
     /// The bytes of handed-on strings the walk may still read ([`STRING_BUDGET_PER_BYTE`]).
     budget: usize,
 }
@@ -1464,13 +1484,62 @@ impl Left {
     }
 }
 
-/// How many heredoc bodies fed to fish one line's walk reads again as fish reads them; past it
-/// the line is refused unread where it may name git, as a string nested too deep is.
+/// How many readings of heredoc bodies fed to a shell one line's walk reads as scripts of their
+/// own; past it the line is refused unread where it may name git, as a string nested too deep
+/// is.
 const MAX_FED_BODIES: usize = 64;
 
 /// One command line, or a string a shell runs `depth` levels in, read from `start` — the walk
-/// [`plane_root_git`] documents. Answers what the line leaves its shell ([`Left`]).
+/// [`plane_root_git`] documents — and then read again with each program its shell builds written
+/// as git, where it may be one (`$(echo gi)t checkout b`, [`crate::heredoc::programs_built_as`]).
+/// Answers what the line leaves its shell ([`Left`]) as the line itself reads. Each reading
+/// after the first is another way the line may run, not a command that ran before the next
+/// segment: what it finds is the line's, and what it wrote is not.
 fn walk_line(
+    cmd: &str,
+    start: Whereabouts,
+    outer: &Outer<'_>,
+    depth: usize,
+    shared: &Shared<'_>,
+    walk: &mut Walk,
+) -> Left {
+    let state = |walk: &Walk| {
+        (
+            walk.wrote,
+            walk.changed,
+            walk.git_wrote,
+            walk.configures_git,
+        )
+    };
+    let before = state(walk);
+    let left = walk_line_as_written(cmd, start.clone(), outer, depth, shared, walk);
+    if depth > guardcaps::MAX_NESTING || !crate::heredoc::may_run_git(cmd) {
+        return left;
+    }
+    let built =
+        crate::heredoc::programs_built_as(&crate::heredoc::commands_a_shell_runs(cmd), "git");
+    walk.unlexed |= built.unread;
+    let after = state(walk);
+    for text in &built.texts {
+        (
+            walk.wrote,
+            walk.changed,
+            walk.git_wrote,
+            walk.configures_git,
+        ) = before;
+        walk_line(text, start.clone(), outer, depth, shared, walk);
+    }
+    (
+        walk.wrote,
+        walk.changed,
+        walk.git_wrote,
+        walk.configures_git,
+    ) = after;
+    left
+}
+
+/// [`walk_line`], the line as it is written.
+fn walk_line_as_written(
     cmd: &str,
     start: Whereabouts,
     outer: &Outer<'_>,
@@ -1494,17 +1563,45 @@ fn walk_line(
     }
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
-    let Some(segments) = shellseg::joined_argv(&crate::heredoc::commands_a_shell_runs(cmd)) else {
-        return Left::at(start);
+    let runs = crate::heredoc::commands_a_shell_runs(cmd);
+    let segments = match shellseg::joined_argv(&runs) {
+        Some(segments) => segments,
+        None => {
+            // A body line read as a command only as bash 3.2's hedge may be prose with a quote
+            // left open: the line is read without those, and those as the shell that runs them
+            // may ([`crate::heredoc::in_place_reading`]). Where the rest does not lex either, or
+            // one of those cannot be read, it is refused unread where it may name git.
+            let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
+            let Some(segments) = shellseg::joined_argv(&unhedged) else {
+                walk.unlexed |= shellwrap::may_name(&runs, "git") || unhedged.contains('$');
+                // Each script a heredoc hands a shell is still read as the lines that shell
+                // runs, from where the line starts.
+                let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
+                if scripts.len() > MAX_FED_BODIES {
+                    walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
+                }
+                for script in scripts.iter().take(MAX_FED_BODIES) {
+                    walk_line(script, start.clone(), outer, depth + 1, shared, walk);
+                }
+                return Left::at(start);
+            };
+            let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
+            walk.unlexed |= hedged.unread_where_it_may_name(cmd, "git");
+            for text in &hedged.texts {
+                walk_line(text, start.clone(), outer, depth + 1, shared, walk);
+            }
+            segments
+        }
     };
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let carried = shellwrap::exported_env_shared(&argvs);
     let aliases = &shared.aliases;
     let mut here = start;
     // Every directory the shell is in at some point of the line: where a heredoc body it feeds
-    // fish may run, since the body is not tied to the segment that reads it. Kept only where
+    // a shell may run, since the body is not tied to the segment that reads it. Kept only where
     // one may be read.
-    let fish_heredocs = cmd.contains("<<") && shellwrap::may_name(cmd, "fish");
+    let fed_heredocs = cmd.contains("<<");
+    let fish = fed_heredocs && shellwrap::may_name(cmd, "fish");
     let mut ever = here.clone();
     // The bare assignments an `eval` made: shell variables a later `export NAME` exports.
     let mut evals_set: Vec<String> = Vec::new();
@@ -1537,7 +1634,7 @@ fn walk_line(
         let own = carried.before(i);
         exported.extend_from_slice(&own[exports_taken..]);
         exports_taken = own.len();
-        if fish_heredocs {
+        if fed_heredocs {
             ever.merge(here.clone());
         }
         // A function's body runs wherever, and with whatever arguments, the shell calls it:
@@ -1964,15 +2061,26 @@ fn walk_line(
     here.merge(left_behind);
     exported.extend_from_slice(&carried.before(segments.len())[exports_taken..]);
     ever.merge(here.clone());
-    // The walk reads a heredoc's body as lines of this one, as the lexer hands them over, so a
-    // body fed to a shell is read already. One fed to fish is read again as fish reads it, its
-    // keywords read past, from every directory the shell was in (#1325).
-    if fish_heredocs {
-        let mut bodies: Vec<String> = crate::heredoc::Heredocs::of(cmd)
-            .bodies_fed_to_a_shell()
-            .iter()
-            .map(|body| shellwrap::as_sh_reads_fish(body))
+    // Every body the layout feeds a shell is read as that shell's script, from every directory
+    // the shell was in: the segments around it are not what says it is fed, since a substitution
+    // may hold it and the pipe that feeds it may stand on a later line. One fed to fish is read
+    // again as fish reads it, its keywords read past (#1325).
+    if fed_heredocs {
+        // A body fed to fish is read as fish reads it, as every body the layout feeds a
+        // program that runs text was before a shell's script was told apart.
+        let fed_to_fish = if fish {
+            crate::heredoc::Heredocs::of(cmd).bodies_fed_to_a_shell()
+        } else {
+            Vec::new()
+        };
+        let as_fish = fed_to_fish
+            .into_iter()
+            .map(|body| shellwrap::as_sh_reads_fish(&body));
+        let mut bodies: Vec<String> = crate::heredoc::scripts_a_shell_reads(cmd)
+            .into_iter()
+            .chain(as_fish)
             .collect();
+        bodies.dedup();
         if bodies.len() > MAX_FED_BODIES {
             walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
             bodies.truncate(MAX_FED_BODIES);
@@ -3046,6 +3154,7 @@ fn expand_alias(
     let settled = |sub: &str, seen: &[String]| {
         BRANCH_MOVERS.contains(&sub)
             || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
+            || INDEX_PLUMBING.contains(&sub)
             || seen.iter().any(|s| s == sub)
     };
     for _ in 0..MAX_ALIAS_HOPS {
@@ -3193,10 +3302,19 @@ pub fn plane_root_branch_reason(cmd: &str, cwd: &str, root: &str) -> Option<Stri
 /// [`plane_root_branch_reason`], each git question asked once.
 fn branch_reason(cmd: &str, cwd: &str, root: &str) -> Option<String> {
     let root = plane_root(root);
-    let (invocations, too_deep) = read_line(cmd, cwd, &root);
+    let (invocations, too_deep, unlexed) = read_line(cmd, cwd, &root);
     if too_deep {
         // A git in a string handed on past what the walk reads may move the root (#1325).
         return Some(guardcaps::too_deep_refusal());
+    }
+    if unlexed {
+        // A line the walk could not split into commands may hold a git that moves the root.
+        return Some(format!(
+            "cannot read this command: a quote in it is never closed, or it ends in a \
+             backslash, so purlis cannot tell whether a `git` in it moves the branch. Close the \
+             quote, or write the script to a file and run the file. {}",
+            root_tail(default_branch(&root).as_deref())
+        ));
     }
     for inv in invocations {
         if let Some(why) = branch_move_reason(&inv, &root) {
@@ -3628,7 +3746,7 @@ fn py_int(text: &str) -> Option<i128> {
 /// commits without the word. The filter folds and reads through quoting
 /// ([`shellwrap::may_name`]), because the walk behind it does: `GIT` and `g''it` are git.
 pub fn plane_root_reset_reason(cmd: &str, cwd: &str, root: &str) -> Option<String> {
-    if !shellwrap::may_name(cmd, "git") {
+    if !crate::heredoc::may_run_git(cmd) {
         return None;
     }
     remembering(|| reset_reason(cmd, cwd, root))

@@ -1690,12 +1690,14 @@ fn a_call_stopped_at_its_deadline_says_it_took_longer_than_the_deadline() {
     // A stopped git writes nothing, and a caller reading the first line of its stderr reported
     // "could not fetch" with no cause (the 120 s a push's base fetch is given).
     let dir = repo();
-    let answer = run(
-        dir.path(),
-        &["-c", "alias.hang=!sleep 30", "hang"],
-        Duration::from_secs(1),
-    )
-    .unwrap();
+    let (answer, logged) = logged(|| {
+        run(
+            dir.path(),
+            &["-c", "alias.hang=!sleep 30", "hang"],
+            Duration::from_secs(1),
+        )
+        .unwrap()
+    });
     assert_eq!(answer.code, None);
     assert_eq!(
         answer.err.lines().next(),
@@ -1703,6 +1705,37 @@ fn a_call_stopped_at_its_deadline_says_it_took_longer_than_the_deadline() {
         "{:?}",
         answer.err
     );
+    // And the diagnostic log names the deadline that ended it (FS-M1a, #7893).
+    assert!(
+        logged.contains("a timeout expired: git's deadline, after 1000 ms"),
+        "{logged}"
+    );
+}
+
+/// What `f` logs at `info` and above on this thread, beside its answer.
+fn logged<T>(f: impl FnOnce() -> T) -> (T, String) {
+    #[derive(Clone)]
+    struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let logged = Logged(std::sync::Arc::default());
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_writer({
+            let logged = logged.clone();
+            move || logged.clone()
+        })
+        .finish();
+    let answer = tracing::subscriber::with_default(subscriber, f);
+    let said = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+    (answer, said)
 }
 
 #[test]
@@ -2216,6 +2249,25 @@ fn every_git_call_reads_its_messages_in_the_c_locale() {
     });
     assert!(env.contains(&("LC_ALL", "C".to_owned())), "{env:?}");
     assert!(!env.iter().any(|(name, _)| *name == "LANG"), "{env:?}");
+}
+
+/// A repository whose config names a promisor remote fetches a missing object the moment a read
+/// needs one, and the remote's `uploadpack` is a program. The runner clears the environment and
+/// sets `GIT_NO_LAZY_FETCH=1` on every call, whatever this process holds; `cloneupdate`'s judge
+/// reads a chat's repository through `git::run` and relies on it (git 2.44+; the installed
+/// 2.39 ignores the variable, so no real-git row can go red on it).
+#[test]
+fn every_git_call_runs_with_no_lazy_fetch_whatever_this_process_holds() {
+    for held in [None, Some("0")] {
+        let env = child_env_from("/usr/bin", &|name: &str| {
+            (name == "GIT_NO_LAZY_FETCH").then(|| held.unwrap_or_default().into())
+        });
+        let set: Vec<_> = env
+            .iter()
+            .filter(|(name, _)| *name == "GIT_NO_LAZY_FETCH")
+            .collect();
+        assert_eq!(set, [&("GIT_NO_LAZY_FETCH", "1".to_owned())], "{env:?}");
+    }
 }
 
 /// A child that writes `lines` lines to stderr, `gap_ms` apart, then exits.

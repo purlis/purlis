@@ -445,8 +445,54 @@ folder and stops sccache at the end, `always()`). Unlike that build it restores 
 saves its rust-cache and sccache entries, as on a hosted runner. It never turns Spotlight off,
 which on GitHub's runners it does with `sudo`. The runner user is the dedicated non-admin user above.
 
+**The window has to paint** (#7738). The bars drive the real window, and WebKit runs no
+`requestAnimationFrame` for a window behind the lock screen, on a display that is asleep, or on a
+Mac with no display. Its DOM still answers every query, so the failures read as the app's: the
+Library draws its first screen and never the rest, and an opening is never timed. That is what the
+first run on the benchmark Mac (45897228656) did on all three harnesses. So the Mac needs:
+
+- **the runner user logged in on the console**, by automatic login, and its runner a LaunchAgent in
+  that session (not a LaunchDaemon, which has no window server);
+- **no screen lock**: as that user, `sysadminctl -screenLock off -password -` (asks for the
+  user's password), and no screen saver (`defaults -currentHost write com.apple.screensaver
+  idleTime -int 0`);
+- **a display that does not sleep**, as an admin: `sudo pmset -a displaysleep 0 sleep 0`, and on a
+  Mac with no monitor, an HDMI dummy plug, so that the window server has a display to paint on.
+
+The job checks what it can before the build (`A self-hosted Mac's window can be painted`): it
+fails when the runner user has no session on the console or its screen is locked, warns when no
+display is listed, and keeps the display awake with `caffeinate -d -i -u` while the bars run.
+Every scenario run also checks, before its first spec, that the window paints two frames within
+5 s (`theWindowPaintsFrames` in `app/e2e/drawn.ts`), and fails with that cause when it does not.
+
 The bars' limits were set on `macos-latest` (`app/e2e/outcomeBars.ts`), so a faster Mac passes
 them more easily. Re-set them from its runs before reading a green run there as the same claim.
+
+### The budget run on the benchmark Mac
+
+`budget-run.yml` (the window and felt rows of the performance budgets of record, on main's push and nightly;
+ADR 0086, amended 2026-11-27) runs **only** where the repository variable `BUDGET_RUN_RUNNER`
+says, as `fromJSON(vars.BUDGET_RUN_RUNNER)`, and only when it names a self-hosted runner. There is
+no fallback: unset, the job is skipped, so its `macos-max` series never mixes two machines.
+
+```sh
+gh variable set BUDGET_RUN_RUNNER --repo purlis/purlis \
+  --body '["self-hosted","macOS","ARM64","purlis-bars"]'
+```
+
+It shares the benchmark Mac, and so the runner group `purlis-bars`, with the outcome bars: add
+`purlis/purlis/.github/workflows/budget-run.yml@refs/heads/main` to that group's "Workflow
+access" beside `outcome-bars.yml`'s, or its job waits for a runner that never takes it. The Mac
+needs everything the outcome bars' section above says (a session on the console, no lock, a
+display awake); the job runs the same paint check before its build, and `tools/bench.mjs` keeps
+the display awake while it measures. Its steps for a persistent runner are the outcome bars'.
+
+Each run's points are recorded on the `benchmarks` branch under `macos-max/` by a second job, on
+a GitHub-hosted runner: the data set `budget run (macos-max)` when the screen is the pinned mode
+(looks like 1920×1080, HiDPI, at 60 Hz: `PINNED_SCREEN` in `tools/budget-series.mjs`), and
+`budget run (macos-max, evidence)` when it is any other, such as the built-in panel before the
+HDMI dummy plug is in, a second display, or the plug's mode at 59.94 Hz: the rate is read to its
+hundredths, so the NTSC rate is not the pinned 60 Hz. The run's summary and its `budget-run` artifact say which, and the screen.
 
 ## Cutting a stable release
 
@@ -607,8 +653,16 @@ version in the signature's trusted comment, as a bundle's is. `release-manifest`
 release whose line does not verify against the public key the app ships, is signed for another
 version, is not named by its digest, or is not purlis's own image.
 
-A while after each launch, and as often as it looks for updates, the app reads its channel's
-manifest for **its own** version and checks the image in it the same way. A Docker pool of
+A while after each launch, and as often as it looks for updates, the app reads the manifest of
+**its own** version's release and checks the image in it the same way. On stable that is
+`latest.json` on the `v<version>` release. On dev, whose `dev.json` moves with every build, each
+build also publishes its manifest as `dev-<version>.json` on the `dev` release, kept for the last
+20 builds, about a week of them, with their runner binaries (`tools/dev-runner-assets.mjs`), so a dev desktop a few
+builds behind still finds its own image (#8650). Where its own is gone, the app reads the
+channel's. A pool made in Pool setup is offered the same image, so it starts on the desktop's
+version. Where a sign-in is refused because a pool's runner runs another version, the sign-in
+offers **Replace the runner…**, which asks first, as everywhere a runner is replaced, then
+moves the pool as below and signs in again. A Docker pool of
 purlis's own image then gets a runner of that image beside its old one. New chats start on the
 new runner, and the old one keeps its chats until they end, then is removed once every project its
 chats ran for has brought back what they did there. Only a project open in a window does, so the

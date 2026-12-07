@@ -1257,8 +1257,8 @@ mod prs {
     fn landing() -> pr::MergeAs {
         pr::MergeAs {
             squash: false,
-            title: "@api-2: widget (#12)".into(),
-            message: "bump the api\n\nCharter-Change: api-2".into(),
+            title: Some("@api-2: widget (#12)".into()),
+            message: Some("bump the api\n\nCharter-Change: api-2".into()),
         }
     }
 

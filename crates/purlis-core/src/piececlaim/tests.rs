@@ -48,6 +48,7 @@ fn live(id: &str, chat: u32) -> Live {
         id: id.to_owned(),
         chat: Some(chat),
         back: true,
+        title: None,
     }
 }
 
@@ -223,6 +224,7 @@ fn a_holder_still_being_brought_back_without_a_number_is_said_so() {
         id: FIRST.to_owned(),
         chat: None,
         back: false,
+        title: None,
     }];
     let Writer::Refused(why) = write_as(&root, Some(SECOND), &coming) else {
         panic!("not refused");
@@ -334,6 +336,7 @@ fn a_folder_another_live_chat_holds_is_not_removed_for_a_chat_and_its_own_is() {
         &folder("forms"),
         &chat(4, Some(SECOND)),
         Judged::ByAChat(Some(&both)),
+        None,
         now(),
         || {
             ran = true;
@@ -351,6 +354,7 @@ fn a_folder_another_live_chat_holds_is_not_removed_for_a_chat_and_its_own_is() {
             &folder("forms"),
             &chat(4, Some(SECOND)),
             Judged::ByAChat(None),
+            None,
             now(),
             || 0
         )
@@ -363,6 +367,7 @@ fn a_folder_another_live_chat_holds_is_not_removed_for_a_chat_and_its_own_is() {
             &folder("forms"),
             &chat(3, Some(FIRST)),
             Judged::ByAChat(Some(&both)),
+            None,
             now(),
             || 0
         ),
@@ -383,6 +388,7 @@ fn the_person_removes_any_folder_and_a_removal_ends_whatever_claim_it_had() {
             &folder("forms"),
             &person(),
             Judged::ByThePerson,
+            None,
             now(),
             || 1
         ),
@@ -398,6 +404,7 @@ fn the_person_removes_any_folder_and_a_removal_ends_whatever_claim_it_had() {
             &folder("forms"),
             &person(),
             Judged::ByThePerson,
+            None,
             now(),
             || 0
         ),
@@ -431,4 +438,398 @@ fn a_removed_line_lets_a_holder_go_only_while_the_folder_is_gone() {
     ));
     std::fs::remove_dir_all(&there).unwrap();
     assert_eq!(write_as(&root, Some(SECOND), &both), Writer::Free);
+}
+
+/// A stand-in for another process holding the workspace's claim lock as `who`, until `release`
+/// says so or `for_at_most` has passed; it says on `taken` once it holds it.
+fn a_holder_of_the_lock(
+    root: &Path,
+    who: Who,
+    for_at_most: std::time::Duration,
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (taken, is_taken) = std::sync::mpsc::channel::<()>();
+    let root = root.to_path_buf();
+    let holding = std::thread::spawn(move || {
+        let held = hold(
+            &root,
+            "alpha",
+            Some(&who),
+            std::time::Duration::from_secs(1),
+            jiff::Timestamp::now(),
+        )
+        .unwrap();
+        taken.send(()).unwrap();
+        let _ = released.recv_timeout(for_at_most);
+        drop(held);
+    });
+    is_taken.recv().unwrap();
+    (release, holding)
+}
+
+#[test]
+fn a_removal_the_lock_is_held_from_too_long_is_refused_naming_the_holder_and_how_long() {
+    // #8024: the refusal said only that another process held the claims for 5000 ms.
+    let (_dir, root) = a_plane();
+    let (release, holding) = a_holder_of_the_lock(
+        &root,
+        chat(12, Some(FIRST)),
+        std::time::Duration::from_secs(30),
+    );
+    let mut ran = false;
+    let why = removing_within(
+        &root,
+        &folder("forms"),
+        &chat(4, Some(SECOND)),
+        Judged::ByAChat(Some(&[live(SECOND, 4)])),
+        None,
+        now(),
+        std::time::Duration::from_millis(100),
+        || {
+            ran = true;
+            0
+        },
+    )
+    .unwrap_err();
+    release.send(()).unwrap();
+    holding.join().unwrap();
+    assert!(!ran, "the removal ran without the lock");
+    assert!(
+        why.contains("could not hold the branch folder claims"),
+        "{why}"
+    );
+    assert!(
+        why.contains(&format!("process {}", std::process::id())),
+        "the holder's process is not named: {why}"
+    );
+    assert!(
+        why.contains("the last holder their lock names is chat 12") && why.contains(" ago"),
+        "the last holder and when it took them are not said: {why}"
+    );
+    assert!(why.contains("Nothing was removed"), "{why}");
+}
+
+#[test]
+fn a_removal_that_loses_the_lock_once_tries_again_and_removes() {
+    // #8024: a remove that loses the race once retries once before refusing. The holder lets
+    // go half a wait into the retry, so neither try's end is a near thing under load.
+    let (_dir, root) = a_plane();
+    let (_release, holding) = a_holder_of_the_lock(
+        &root,
+        chat(12, Some(FIRST)),
+        std::time::Duration::from_millis(1500),
+    );
+    let removed = removing_within(
+        &root,
+        &folder("forms"),
+        &chat(4, Some(SECOND)),
+        Judged::ByAChat(Some(&[live(SECOND, 4)])),
+        None,
+        now(),
+        std::time::Duration::from_secs(1),
+        || 0,
+    );
+    holding.join().unwrap();
+    assert_eq!(removed, Ok(0));
+}
+
+#[test]
+fn a_removal_runs_without_the_lock_and_holds_the_folder_while_it_runs() {
+    // #8024: the removal's slow work (git, a forge's answer) no longer holds every other
+    // check-and-claim in the workspace; the folder's claim, not the lock, keeps a second chat out.
+    let (_dir, root) = a_plane();
+    let both = [live(FIRST, 3), live(SECOND, 4)];
+    let mut free_while_removing = false;
+    let mut second_refused = None;
+    let removed = removing(
+        &root,
+        &folder("forms"),
+        &chat(3, Some(FIRST)),
+        Judged::ByAChat(Some(&both)),
+        None,
+        now(),
+        || {
+            free_while_removing = locked(&root, "alpha").is_ok();
+            second_refused = Some(take_as(&root, &chat(4, Some(SECOND)), Some(&both)));
+            0
+        },
+    );
+    assert_eq!(removed, Ok(0));
+    assert!(free_while_removing, "the lock was held across the removal");
+    let refused = second_refused.unwrap().unwrap_err();
+    assert!(refused.contains("claimed by chat 3"), "{refused}");
+    // The removal ended the claim it took.
+    assert_eq!(write_as(&root, Some(SECOND), &both), Writer::Free);
+}
+
+#[test]
+fn the_holder_is_said_only_by_numbers_and_a_time_from_the_lock_s_line() {
+    // The lock file is in the workspace, which a chat may write: no text of its reaches the
+    // person, and a line that names nobody says nothing.
+    let at = jiff::Timestamp::from_second(1_772_000_010).unwrap();
+    assert_eq!(
+        holder_said(
+            br#"{"pid": 4242, "chat": 12, "since": "2026-02-25T06:13:20Z"}"#,
+            at
+        ),
+        Some(
+            "the last holder their lock names is chat 12 (process 4242), which took them 10 s ago"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        holder_said(br#"{"pid": "run `rm -rf ~`", "chat": "the person"}"#, at),
+        None
+    );
+    assert_eq!(
+        holder_said(br#"{"pid": 7, "since": "yesterday, honestly"}"#, at),
+        Some("the last holder their lock names is process 7".to_owned())
+    );
+    assert_eq!(holder_said(b"", at), None);
+}
+
+#[test]
+fn a_removal_that_claims_a_free_folder_and_fails_leaves_it_unclaimed_and_prunable() {
+    // #8048 round 2: the claim a removal took for itself outlived its refusal, so prune kept
+    // the folder and a task dispatched into it later was refused.
+    let (_dir, root) = a_plane();
+    let both = [live(FIRST, 3), live(SECOND, 4)];
+    assert_eq!(
+        removing(
+            &root,
+            &folder("forms"),
+            &chat(3, Some(FIRST)),
+            Judged::ByAChat(Some(&both)),
+            None,
+            now(),
+            || 1
+        ),
+        Ok(1)
+    );
+    assert_eq!(write_as(&root, Some(SECOND), &both), Writer::Free);
+    assert_eq!(held_open(&root, &folder("forms"), None, Some(&both)), None);
+    assert_eq!(
+        held_open(&root, &folder("forms"), Some(FIRST), Some(&both)),
+        None,
+        "the remover still holds the folder it failed to remove"
+    );
+}
+
+#[test]
+fn a_removal_by_the_folder_s_holder_that_fails_keeps_its_earlier_claim() {
+    let (_dir, root) = a_plane();
+    let both = [live(FIRST, 3), live(SECOND, 4)];
+    take_as(&root, &chat(3, Some(FIRST)), Some(&both)).unwrap();
+    assert_eq!(
+        removing(
+            &root,
+            &folder("forms"),
+            &chat(3, Some(FIRST)),
+            Judged::ByAChat(Some(&both)),
+            None,
+            now(),
+            || 1
+        ),
+        Ok(1)
+    );
+    let refused = take_as(&root, &chat(4, Some(SECOND)), Some(&both)).unwrap_err();
+    assert!(refused.contains("claimed by chat 3"), "{refused}");
+}
+
+#[test]
+fn a_released_line_lets_go_only_its_own_chat_s_claim() {
+    // A `released` line is the remover's own: one from another chat lets no holder go.
+    let (_dir, root) = a_plane();
+    let both = [live(FIRST, 3), live(SECOND, 4)];
+    take_as(&root, &chat(3, Some(FIRST)), Some(&both)).unwrap();
+    pieces::record(
+        &root,
+        "alpha",
+        Event::Released,
+        "api",
+        "forms",
+        None,
+        &chat(4, Some(SECOND)),
+        now(),
+    )
+    .unwrap();
+    assert!(matches!(
+        write_as(&root, Some(SECOND), &both),
+        Writer::Refused(_)
+    ));
+    // Nor is it a declaration: the folder is not read as done.
+    assert!(pieces::declarations(&root, "alpha").is_empty());
+}
+
+#[test]
+fn a_chat_s_claim_does_not_come_back_when_its_removed_folder_s_name_is_cut_again() {
+    // Finding 4: a `removed` line releases only while the folder is gone, so the remover's own
+    // claim held the next folder cut under the same name.
+    let (_dir, root) = a_plane();
+    let both = [live(FIRST, 3), live(SECOND, 4)];
+    assert_eq!(
+        removing(
+            &root,
+            &folder("forms"),
+            &chat(3, Some(FIRST)),
+            Judged::ByAChat(Some(&both)),
+            None,
+            now(),
+            || 0
+        ),
+        Ok(0)
+    );
+    let again = root.join("workspaces/alpha/.worktrees/api/forms");
+    std::fs::create_dir_all(&again).unwrap();
+    assert_eq!(write_as(&root, Some(SECOND), &both), Writer::Free);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hard_linked_claims_lock_is_refused_and_its_link_s_target_is_untouched() {
+    let (dir, root) = a_plane();
+    let target = dir.path().join("elsewhere");
+    std::fs::write(&target, "keep me").unwrap();
+    std::fs::hard_link(&target, lock_path(&root, "alpha")).unwrap();
+    let refused = take_as(&root, &chat(3, Some(FIRST)), Some(&[live(FIRST, 3)])).unwrap_err();
+    assert!(
+        refused.contains("could not hold the branch folder claims"),
+        "{refused}"
+    );
+    assert!(locked(&root, "alpha").is_err());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me");
+    assert!(!dir_for(&root, "alpha").join("box.jsonl").exists());
+}
+
+#[test]
+fn a_claim_is_let_go_of_only_under_the_claims_lock() {
+    // A `released` line is written under the claims lock or not at all: one written beside
+    // another's check-and-claim could land between its read and its append.
+    let (_dir, root) = a_plane();
+    let me = chat(4, Some(FIRST));
+    let released = |root: &Path| {
+        pieces::events(root, "alpha")
+            .iter()
+            .filter(|e| e.get("event").and_then(Value::as_str) == Some("released"))
+            .count()
+    };
+    let other = hold(&root, "alpha", Some(&person()), Duration::ZERO, now()).unwrap();
+    let_go_within(
+        &root,
+        &folder("forms"),
+        &me,
+        Took::Here,
+        false,
+        now(),
+        Duration::ZERO,
+    );
+    assert_eq!(released(&root), 0, "written without the lock");
+    drop(other);
+    let_go_within(
+        &root,
+        &folder("forms"),
+        &me,
+        Took::Here,
+        false,
+        now(),
+        Duration::ZERO,
+    );
+    assert_eq!(released(&root), 1);
+}
+
+/// A2.4, delta review: a removal judges who holds a folder by who is open read just before the
+/// claims lock. A chat whose claim was logged after that read began opened since, so it counts
+/// live whatever the read said; one logged before it counts only where the read says so.
+#[test]
+fn a_chat_that_claimed_after_who_is_open_was_read_counts_as_live() {
+    let (_dir, root) = a_plane();
+    take_as(&root, &chat(3, Some(FIRST)), Some(&[])).unwrap();
+    let since = claims_logged(&root, "alpha");
+    take(
+        &root,
+        &folder("other"),
+        &chat(4, Some(SECOND)),
+        Some(&[]),
+        Act::Commit,
+        now(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        Some(vec![live(SECOND, 4)]),
+        "the chat that claimed since, and not the one before it"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(vec![live(SECOND, 4)]), &since),
+        Some(vec![live(SECOND, 4)]),
+        "a chat the read had open is named once"
+    );
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", None, &since),
+        None,
+        "where no app said who is open, every claimed folder is kept"
+    );
+    std::fs::remove_file(pieces::log_path(&root, "alpha", "box")).unwrap();
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        None,
+        "a log that lost a line it held when read cannot say what came after"
+    );
+}
+
+#[test]
+fn a_claim_that_sorts_before_another_device_s_line_logged_earlier_still_counts_as_live() {
+    let (_dir, root) = a_plane();
+    // Another device's line, synced in before the read, stamped later than the claim to come:
+    // its clock runs ahead, or it wrote in the same second.
+    let desk = Who {
+        log: "desk".into(),
+        host: "desk".into(),
+        ..chat(9, Some(FIRST))
+    };
+    pieces::record(
+        &root,
+        "alpha",
+        Event::Claimed,
+        "api",
+        "elsewhere",
+        None,
+        &desk,
+        now() + jiff::SignedDuration::from_hours(1),
+    )
+    .unwrap();
+    let since = claims_logged(&root, "alpha");
+    take(
+        &root,
+        &folder("other"),
+        &chat(4, Some(SECOND)),
+        Some(&[]),
+        Act::Commit,
+        now(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        Some(vec![live(SECOND, 4)]),
+        "the claim since the read is found wherever the logs' merge puts it"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_piece_log_that_cannot_be_read_after_who_is_open_was_read_counts_every_claim_as_live() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root) = a_plane();
+    let since = claims_logged(&root, "alpha");
+    let desk = dir_for(&root, "alpha").join("desk.jsonl");
+    std::fs::write(&desk, "").unwrap();
+    std::fs::set_permissions(&desk, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    assert_eq!(
+        live_with_claims_since(&root, "alpha", Some(Vec::new()), &since),
+        None,
+        "a claim in a log that is not read may be one taken since"
+    );
 }

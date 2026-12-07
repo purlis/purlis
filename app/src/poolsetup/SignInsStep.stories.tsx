@@ -27,6 +27,7 @@ const STEP: PoolSetupStep = {
   admin: null,
   undo: null,
   prefill: null,
+  forge: null,
   see: {
     note: "This is the sign-in the button runs.",
     text: "purlis profile sign-in personal --pool dev-box",
@@ -224,6 +225,91 @@ export const SigningIn: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: "Sign in 1 profile" }));
     await canvas.findByRole("heading", { name: "Sign in personal" });
+  },
+};
+
+/** Why the core refuses a sign-in on a runner of another version (#8650). */
+const BEHIND =
+  "runner dev-box-462f87f1 runs purlis 0.5.2-dev.2685, and this desktop runs 0.5.2-dev.2719, so purlis signs nothing in or out there itself. Sign in with Open in terminal, or once the runner runs this desktop's version.";
+
+/** The step walked into a sign-in its runner refuses, as the runner runs another version, and
+ *  what the core says of updating it (#8650). */
+function behind(update: unknown) {
+  return () => {
+    let added = false;
+    mockIPC((cmd, args) => {
+      if (cmd === "pool_setup_sign_ins_by_hand") return byHand(args);
+      if (cmd === "pool_profiles")
+        return added
+          ? {
+              ...PROFILES,
+              kept: [...PROFILES.kept, row("personal", "Claude Code", "signed-out")],
+              addable: [PROFILES.addable[1]],
+            }
+          : PROFILES;
+      if (cmd === "pool_profile_add") {
+        added = true;
+        return null;
+      }
+      if (cmd === "pool_setup_sizes") return SIZES;
+      if (cmd === "pool_limits") return { groups: [], advanced: [], waiting: [] };
+      if (cmd === "pool_sign_in_start")
+        throw { words: BEHIND, limit: null, runner_behind: { pool: "dev-box" } };
+      if (cmd === "pool_setup_runner_update") return update;
+      return null;
+    });
+  };
+}
+
+/** A runner of another version, and this version's image known: Replace the runner… (#8650). */
+export const RunnerOfAnotherVersion: Story = {
+  beforeEach: behind({ state: "offered" }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "Sign in 1 profile" }));
+    const replace = await canvas.findByRole("button", { name: "Replace the runner…" });
+    replace.focus();
+    await expect(replace).toHaveFocus();
+    await expectFocusInSight();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Close" })).toHaveFocus();
+  },
+};
+
+/**
+ * Replace the runner… pressed in the strip: asked first, with what it costs its running chats, as
+ * everywhere a runner is replaced (#8650). Escape leaves it as it was.
+ */
+export const RunnerOfAnotherVersionAsked: Story = {
+  beforeEach: behind({ state: "offered" }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "Sign in 1 profile" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Replace the runner…" }));
+    const dialog = await within(document.body).findByRole("alertdialog", {
+      name: "Replace pool dev-box's runner?",
+    });
+    // Its words, not their visibility: the dialog is still fading in (as PoolLimits' ReplaceAsksFirst).
+    await expect(dialog.textContent).toContain("carry on on the old runner until they end");
+    await within(dialog).findByRole("button", { name: "Replace the runner" });
+  },
+};
+
+/** A runner of another version, and no image of this version known: why, and the terminal's
+ *  line (#8650). */
+export const RunnerOfAnotherVersionNoImage: Story = {
+  beforeEach: behind({
+    state: "not_offered",
+    why: "the pool stays on its runner, because this version's release has no runner image. Update purlis when a newer version is out.",
+  }),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: "Sign in 1 profile" }));
+    await canvas.findByText(
+      "The pool stays on its runner, because this version's release has no runner image. Update purlis when a newer version is out.",
+    );
+    await expect(canvas.queryByRole("button", { name: "Replace the runner…" })).toBeNull();
+    await expect(canvas.getByText("purlis profile sign-in personal --pool dev-box")).toBeVisible();
   },
 };
 

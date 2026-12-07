@@ -3,10 +3,10 @@
 
 [workspace]
 resolver = "3"
-members = ["crates/purlis-core", "crates/purlis-cli", "crates/fake-harness", "crates/persona-statistics", "crates/extension-probe", "crates/studio-probe", "crates/check-probe", "crates/release-manifest", "crates/changelog", "crates/stand-in", "crates/session-protocol", "crates/same-user", "crates/terminal", "crates/browser-engine", "crates/host", "crates/linux-sandbox", "crates/skills", "crates/skill-grader", "crates/unicode", "crates/scale-project", "crates/crash-handler", "crates/cluster-doctor", "app/src-tauri"]
+members = ["crates/purlis-core", "crates/purlis-cli", "crates/fake-harness", "crates/fake-forge", "crates/persona-statistics", "crates/extension-probe", "crates/studio-probe", "crates/check-probe", "crates/release-manifest", "crates/changelog", "crates/stand-in", "crates/session-protocol", "crates/same-user", "crates/terminal", "crates/browser-engine", "crates/host", "crates/linux-sandbox", "crates/skills", "crates/skill-grader", "crates/unicode", "crates/scale-project", "crates/crash-handler", "crates/cluster-doctor", "app/src-tauri"]
 # Plain `cargo test` and `cargo clippy` cover the crates that need no built frontend.
 # The app crate compiles `app/dist` into itself, so it is checked through `npm run tauri`.
-default-members = ["crates/purlis-core", "crates/purlis-cli", "crates/fake-harness", "crates/persona-statistics", "crates/extension-probe", "crates/studio-probe", "crates/check-probe", "crates/release-manifest", "crates/changelog", "crates/stand-in", "crates/session-protocol", "crates/same-user", "crates/terminal", "crates/browser-engine", "crates/host", "crates/linux-sandbox", "crates/skills", "crates/skill-grader", "crates/unicode", "crates/scale-project", "crates/crash-handler", "crates/cluster-doctor"]
+default-members = ["crates/purlis-core", "crates/purlis-cli", "crates/fake-harness", "crates/fake-forge", "crates/persona-statistics", "crates/extension-probe", "crates/studio-probe", "crates/check-probe", "crates/release-manifest", "crates/changelog", "crates/stand-in", "crates/session-protocol", "crates/same-user", "crates/terminal", "crates/browser-engine", "crates/host", "crates/linux-sandbox", "crates/skills", "crates/skill-grader", "crates/unicode", "crates/scale-project", "crates/crash-handler", "crates/cluster-doctor"]
 # Third-party crates patched in below, under their own licences: built as dependencies, never
 # linted or tested as the workspace's own (vendor/tauri-plugin-wdio-webdriver/PURLIS.md).
 exclude = ["vendor"]
@@ -27,6 +27,8 @@ purlis-core = { path = "crates/purlis-core" }
 changelog = { path = "crates/changelog" }
 # Test-only: the one way a test writes a program it is about to run (charter-app#81).
 stand-in = { path = "crates/stand-in" }
+# Test-only: the fake forge the listener's tests put behind the real proxy (spec-verified-forge §3.1).
+fake-forge = { path = "crates/fake-forge" }
 # Whether a socket's peer, a directory or a file is this user's alone (FD-6).
 purlis-same-user = { path = "crates/same-user" }
 # A program in its own pseudo-terminal and the engine that keeps its screen, linked without the
@@ -58,7 +60,8 @@ tempfile = "3"
 portable-pty = "0.9"
 
 [workspace.lints.rust]
-# `deny`, not `forbid`, for exactly five audited blocks, each by the operator's ruling:
+# `deny`, not `forbid`, for exactly six audited blocks and one audited module, each by the
+# operator's ruling:
 # 1. `purlis_core::executor::inherit_nothing_else`, the `pre_exec` that closes every inherited
 #    descriptor in an extension's program (2026-09-23: "Allow one audited block");
 # 2. `purlis_same_user`'s `ancestry::pidinfo::read`, the `proc_pidinfo` call that reads a
@@ -71,8 +74,14 @@ portable-pty = "0.9"
 # 5. `purlis-crash-handler`'s `attach::on_crash`, the one call of crash-handler's `unsafe fn`
 #    `make_crash_event` that attaches the native crash handler (2026-11-10, #5691: the operator's
 #    "go" to own minidumper-child's glue, at the cost of one commented `unsafe` call).
+# 6. `purlis_same_user`'s `win_ffi`, the Windows-only module of Win32 security and process calls
+#    behind "this user's alone" there (D27.4, 2026-11-30, #8278: a sixth audited module), and
+#    the NTFS change time G1's ruling allowed (D27.1, #8346), kept in it.
+# 7. `purlis_same_user`'s `volume::apple::call`, the one `getattrlist(ATTR_VOL_UUID)` call that
+#    names the volume a clone is on, which a clone's key holds in place of `st_dev` (2026-11-30
+#    and 2026-12-01, #8359: a single call behind a safe wrapper, as for `proc_pidinfo`).
 # `forbid` cannot be allowed anywhere, even there.
-# `crates/purlis-core/tests/it/five_unsafe_blocks.rs` fails the build if `unsafe` or an allow of
+# `crates/purlis-core/tests/it/seven_unsafe_blocks.rs` fails the build if `unsafe` or an allow of
 # this lint appears anywhere else.
 unsafe_code = "deny"
 

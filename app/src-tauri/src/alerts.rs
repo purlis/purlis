@@ -342,11 +342,15 @@ pub async fn put_away_left_messages(
     report: String,
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window("putting away undelivered messages", move || {
-        let socket = purlis_core::hookchannel::socket_for(Some(&root)).socket;
-        purlis_core::dispatchqueue::undelivered::put_away(&socket, &report)
-            .map_err(|why| why.to_string())
-    })
+    crate::answer(
+        "put_away_left_messages",
+        "putting away undelivered messages",
+        move || {
+            let socket = purlis_core::hookchannel::socket_for(Some(&root)).socket;
+            purlis_core::dispatchqueue::undelivered::put_away(&socket, &report)
+                .map_err(|why| why.to_string())
+        },
+    )
     .await
 }
 
@@ -380,7 +384,8 @@ pub async fn put_away_arrived_files(
     chat: String,
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    crate::off_the_window(
+    crate::answer(
+        "put_away_arrived_files",
         "putting away what appeared in a chat's folders",
         move || {
             purlis_core::sandbox::arrived::put_away(&root, &chat).map_err(|why| why.to_string())

@@ -153,11 +153,21 @@ pull request the forge says merged; no ignored files beyond the folders only a b
 harness writes, and links; its task, if any, ended (done, failed, blocked, cancelled, stopped or
 ended without a report; working, needs you, asking and idle are not ended); no open chat that
 has declared neither `done` nor `abandoned` holds it; and no other remaining folder links into
-it. `purlis worktree remove` takes one without `--force`, a task's folder too, and `purlis
-worktree prune` removes every one, and deletes each branch purlis cut whose folder is gone
-where that loses nothing (ADR 0110, amended 2026-11-06).
+it. `purlis worktree remove` and the explorer's Remove take one without `--force`, a task's
+folder too; an ended task's folder is taken away by itself once its chat closes, its task merges
+or its project opens; and `purlis worktree prune` removes every one, and deletes each branch
+purlis cut whose folder is gone where that loses nothing. Each reads the same test (ADR 0110,
+amended 2026-11-06 and 2026-11-28).
 _Avoid_: landed (for a branch: that is a change member's word; say *on its base* or *carried*),
 merged (git's `-d` does not find a carried branch merged), clean (that is only its files)
+
+**Dormant branch**:
+A branch whose folder holds commits its base does not have, with no open pull request, no chat
+holding it, and **silent** for more than 7 days. It is not a **finished folder**: its commits may
+be nowhere else. purlis suggests it for the person to review, and never removes it by itself
+(wayfinder map #7990, decision #7991).
+_Avoid_: stale (says nothing of what it holds), abandoned (that is a piece's declaration),
+finished
 
 **Branch** (of a chat):
 What the window shows for a piece: one row per repo a chat works in, reading _`<branch>` in
@@ -343,6 +353,14 @@ not hot. purlis's scale is counted in these per device: a target of 200 open, an
 per **RAM class** (ADR 0082).
 _Avoid_: active chat, live chat (live is a run state's), running chat (in UI text)
 
+**Rested chat**:
+A chat the app may hibernate by itself: a governed, local chat whose run is at a turn boundary
+on a harness that resumes by id and reports its own work, with no **Own work** in flight, no dispatched task of its own running, no parent waiting on
+its report and no report owed, and nobody having looked at it or typed in it for `[chats] hibernate_after` (default
+30 minutes). It is hibernated only while the device is over its hot target (ADR 0082, amended
+2026-11-25). Not a run state: the cause on the run is still `idle` (ADR 0076).
+_Avoid_: idle chat (**Idle** is a Chat state, ADR 0121: finished with work left behind), sleeping chat
+
 **RAM class**:
 A device's physical memory, as the largest of 8, 16, 32 and 64 GB it reaches, which sets how
 many hot chats the device targets; a device under 8 GB targets one. A property of the device, so
@@ -357,6 +375,41 @@ at each release. It is a target, never a promise, and never a cap on the operato
 speed and memory limits are performance budgets too; its open and hot chat counts are targets. It belongs to **Chat** (ADR 0086).
 _Avoid_: budget (unqualified: that is a chat's spend budget), limit (for a row CI checks only
 against earlier runs), SLA
+
+**Release absolute** (a performance budget's kind):
+Judged against its value on the operator's own machine, once per release; a miss is a bug filed
+before the release notes, never a blocked release (ADR 0086 §1).
+
+**CI absolute** (a performance budget's kind):
+Judged exactly in its CI job: a count or a size, or a timing whose budget is many times what it
+measures; a miss fails the job (ADR 0086 §1).
+
+**CI relative** (a performance budget's kind):
+Judged against what `main` last recorded for it; a sustained regression past 20% fails the job
+(ADR 0086 §1).
+
+**Evidence** (a performance budget's kind):
+Measured and recorded, and never fails anything: what a row is until it is steady enough to
+judge, or a run whose setup differs from the one its series holds (ADR 0086, amended 2026-10-04).
+_Avoid_: informational, soft gate
+
+**Benchmark Mac**:
+The one fixed Mac, outside GitHub's shared runners, that measures the window and felt rows of the
+performance budgets, so that one machine's timings make each series. No pull request reaches it
+(ADR 0086, amended 2026-11-27).
+_Avoid_: CI Mac, runner (alone)
+
+**Performance budget run**:
+The job on the **Benchmark Mac** that measures the window and felt rows of the **performance
+budgets** after each push to `main` and nightly, and records each as a point of its series. It judges nothing as it runs: a
+regression is detected from the series, after the merge that caused it.
+_Avoid_: budget run (alone), benchmark (alone), perf job, bench run
+
+**Gating row**:
+A performance budget's row whose series has become steady enough (five consecutive points on
+`main` within about 7%) that a sustained slowdown past 20% alerts or fails. Until then the row is
+**Evidence**.
+_Avoid_: steady row, required row
 
 **Remote chat**:
 A vendor-cloud session purlis lists read-only, with its state, pull request and cost: a chat of
@@ -593,6 +646,15 @@ The runner's container is no longer on its machine, removed outside purlis. Its 
 the window offers "Start again on this pool", which makes a runner again. A part of **Runner**
 (#4149, #7187).
 _Avoid_: removed (that is purlis's own Remove), lost, dead
+
+**Runner left behind** (a runner):
+A runner purlis no longer keeps whose container and home stay on the Docker engine that made
+them: its pool was made again on the engine trusted now (#6270), or a removal found Docker
+answering as another engine. Its chats end and say so: their conversations are still in its
+home, though purlis never links to it again, and `purlis pool left-behind` lists it; removing
+that home deletes them. Never said to be **Runner gone**, and no runner made later takes its name.
+A part of **Runner** (#2587, #8473).
+_Avoid_: gone, lost, orphaned
 
 **Pool forgotten** (a pool):
 The person forgot the pool on this machine, whatever state it was in. Its chats and browsers end,
@@ -1474,9 +1536,9 @@ _Avoid_: notification, news
 An **Ask** that stops one of the person's chats, or a `purlis` command, until they answer: a
 permission, a question, a dispatch grant, a secret, a run grant, a browser site or login, a
 sandbox block or consent, a command's confirmation in the window, a budget reached, a suspected
-loop. It counts on the ✋ whatever its source, every open project's together. A decision that
-stops no chat is a **Notice**, and a chat that cannot tell purlis it waits is never counted
-(ADR 0121).
+loop (not a **Prerequisite**). It counts on the ✋ whatever its source, every open project's
+together. A decision that stops no chat is a **Notice**, and a chat that cannot tell purlis it
+waits is never counted (ADR 0121).
 _Avoid_: urgent, priority, blocker
 
 **Expiring ask**:
@@ -1503,7 +1565,7 @@ _Avoid_: unseen, fresh, unread (that is an update's read state)
 **Chat state**:
 What a chat is doing as the person sees it, the same on its sidebar row, its pane tab, **All
 chats** and Asks: Working, Waiting on you, Waiting on a chat, Stuck?, Done, Failed, Idle (finished
-with work left behind) or Can't tell, each with one icon and colour. Drawn from its current run's
+with work left behind), Hibernated (ADR 0121, amended 2026-11-25) or Can't tell, each with one icon and colour. Drawn from its current run's
 **Run state** (ADR 0076). Stuck? is a question, which "It's fine" clears until the chat changes
 state (ADR 0121): a working chat with no new command or output for a while, the same command
 failing several times in a row, or one turn running long (`stuck-silent-minutes`,
@@ -2003,6 +2065,22 @@ by policy". It never loosens what a project or a person sets. One that forbids t
 requires the sandbox in every project on that machine, which Settings shows as "On, required by
 policy" (ADR 0067 §1, §4 as amended).
 _Avoid_: supervisor, managed tier (in UI text; that is a harness vendor's), org settings
+
+**Prerequisite**:
+A condition a project must meet before its chats can work, which only the person can satisfy, in
+the window. The core defines each one and decides when it is open; the app's process holds each
+project's list and pushes a "prerequisites changed" event with the whole list, which the window
+reads and the CLI and `purlis doctor` ask for. The first is the policy prerequisite: this
+machine's acceptance of the project's `[policy]` is Broken or Waiting. While one is open, a chat
+the person starts there waits, and running chats keep the policy in force: **strict mode** (every
+family enforced at the full sandbox, no cross-persona dispatch; not the `strict` template, which
+leaves the sandbox to `[sandbox]` and denies no dispatch) under Broken, the policy accepted before
+under Waiting. The window raises it as one modal, an alert of the dialog family, with
+**Work in strict mode** (under Broken) or **Keep my current rules** (under Waiting) and **Accept**,
+and keeps its **Notice** up after the first answer. It is never in Asks, adds nothing to the ✋ and
+sends no system notification; a project not in front shows a dot on its tab in the title bar
+(ADR 0130).
+_Avoid_: gate, blocker, barrier
 
 ### Core and extensions
 

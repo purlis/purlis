@@ -1626,10 +1626,12 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
             read_at: 40,
         },
         act: purlis_core::mergehold::LandAs::Merge,
+        pin: None,
         since: 40,
         asked: false,
         look: purlis_core::mergehold::Look::NotViewed { since: None },
         pushed_here: false,
+        performing: false,
     }
 }
 
@@ -4063,6 +4065,29 @@ fn a_clone_with_a_chats_trust_this_clone_is_left_out_of_trust_these_clones() {
         trust_clones_folders(&asks),
         [["workspaces/alpha/repos/web"]],
         "api is asked for once, by the chat's ask"
+    );
+}
+
+/// **Trust these clones says a running chat has to start again** (#8359): a chat's route is made
+/// as it starts, so a press reaches only the chats started after it.
+#[test]
+fn trust_these_clones_says_chats_already_running_must_start_again() {
+    let mut world = World::new();
+    world.unrecorded = Some(trust_these(vec![unvouched("api"), unvouched("web")]));
+
+    let asks = world.asks();
+
+    let ask = asks
+        .iter()
+        .find(|ask| ask.source == AskSource::TrustClones)
+        .expect("Trust these clones");
+    assert!(
+        ask.says.starts_with(
+            "Trust these clones: trust them only if you made them yourself. Chats already \
+             running get GitHub access only once they start again. purlis did not clone"
+        ),
+        "{}",
+        ask.says
     );
 }
 

@@ -164,6 +164,22 @@ pub fn request_page_between(kind: Kind) -> &'static str {
     }
 }
 
+/// **A request's checks, as a page on its forge** (M2, See check): GitHub's
+/// `/pull/<n>/checks`, GitLab's `/-/merge_requests/<n>/pipelines`, on the host the plane
+/// declares for the clone's origin. The host is the plane's; only the path comes from the clone,
+/// and the number from the row.
+pub fn checks_page(forge: &Forge, path: &str, number: u64) -> String {
+    let checks = match forge.kind {
+        Kind::GitHub => "checks",
+        Kind::GitLab => "pipelines",
+    };
+    format!(
+        "https://{}/{path}{}{number}/{checks}",
+        forge.host,
+        request_page_between(forge.kind)
+    )
+}
+
 /// Whether `name` is a picture name browser proof writes: `browser-proof-<digits>.png`.
 pub fn is_proof_name(name: &str) -> bool {
     name.strip_prefix("browser-proof-")
@@ -177,14 +193,19 @@ pub(super) fn is_object_name(sha: &str) -> bool {
     matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// How `charter change land` has its own landing commit made: a merge commit or a squash, with
-/// the subject and body charter writes, which carry the `Charter-Change:` trailer where the
-/// forge lets charter write the message (ADR 0060 §4).
+/// How a landing commit is made: a merge commit or a squash, and its subject and body.
+///
+/// `purlis change land` writes both, carrying the `Charter-Change:` trailer where the forge lets
+/// it write the message (ADR 0060 §4). A merge on the person's press writes neither (#8559): a
+/// `None` is left out of the forge's request, so the forge writes its own default text or the
+/// project's template, as its own Merge button would.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeAs {
     pub squash: bool,
-    pub title: String,
-    pub message: String,
+    /// The commit's subject, or `None` for the forge's own.
+    pub title: Option<String>,
+    /// The commit's body, or `None` for the forge's own.
+    pub message: Option<String>,
 }
 
 /// **Where an open request stands, as a merge ask needs it** ([`super::backend::Requests::head`]):
@@ -438,6 +459,23 @@ pub(super) fn is_ours(head: &str, body: Option<&str>) -> bool {
         || body.is_some_and(|b| SAVE_PR_MARKER.spellings().any(|m| b.contains(m)))
 }
 
+/// **Whether a request landed, or waits in its queue to, at one head** (#9038)
+/// ([`super::backend::Requests::landing_at`]): what lets the merge-hold watch settle an ask whose
+/// request was queued or merged another way. Always of the head and base asked about. A request
+/// at another head, or into another base (#9056), is `Open`, whatever it is doing there, unless
+/// it is closed: nothing is left to merge at any head or into any base (#8659).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    /// Neither merged nor queued at that head.
+    Open,
+    /// In its base branch's merge queue or merge train at that head.
+    Queued,
+    /// Merged, from that head.
+    Merged,
+    /// Closed without merging, at whatever head (#8659).
+    Closed,
+}
+
 /// Where a pull or merge request stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
@@ -465,6 +503,41 @@ pub(super) fn unknown_state(record: &Value, doing: &str) -> ForgeError {
     ForgeError::new(format!("{doing}: the forge answered the state {word:?}"))
 }
 
+/// **Whether an open request can merge as it stands**, as the forge's answer says (M2, R-287).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mergeable {
+    /// It merges with no conflict.
+    Clean,
+    /// Its branch conflicts with its base.
+    Conflicts,
+    /// The forge has not worked it out, or its answer does not say.
+    Unknown,
+}
+
+/// **A whole commit id**, lowercased: 40 hex characters (SHA-1) or 64 (SHA-256), or `None`
+/// (#8855). What a forge or a file names as a commit is taken only as one: a short id, a word,
+/// or anything with a byte that could be drawn, is no commit.
+pub fn whole_commit(said: &str) -> Option<String> {
+    (matches!(said.len(), 40 | 64) && said.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| said.to_ascii_lowercase())
+}
+
+/// **How many open requests one mergeability read lists** (#8855): GitHub's `first`, the
+/// requests updated most lately. One the read does not list is not known to merge, and is not
+/// read again for it until the list changes ([`crate::finished::RequestCache::merging`]).
+pub const OPEN_MERGEABILITY_LISTED: u32 = 100;
+
+/// **How one open request merges, and where its head is**, as one mergeability read said it
+/// (`Requests::open_mergeability`, #8855).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merging {
+    pub number: u64,
+    pub mergeable: Mergeable,
+    /// The commit its head is at, a whole commit id, lowercase; `None` where the read named
+    /// none, or something that is not one.
+    pub head: Option<String>,
+}
+
 /// A pull or merge request found by its head branch: what `charter change show` reads of each
 /// member (ADR 0060).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -475,6 +548,43 @@ pub struct Request {
     /// The commit the request's branch is at, as the forge says. Checks are read at exactly
     /// this commit and at no other.
     pub head: String,
+    /// The branch it asks to merge into, or merged into: GitHub's `base.ref`, GitLab's
+    /// `target_branch` (R-065). `None` where the forge did not name one.
+    pub base: Option<String>,
+    /// How it merges, where the same answer says (M2, D28.32): GitLab's list does; GitHub's
+    /// does not, and `by_head` sends no further request to ask. The merge watch reads it for
+    /// every open request of a GitHub repo in one read a round (`open_mergeability`, #8855).
+    pub mergeable: Mergeable,
+}
+
+/// **What a conditional read answered** (R-211; design §4.1, C21): the list, changed since the
+/// last read, or `Unchanged`, the forge's `304`. A `304` is seen only at the transport, which
+/// hands back the stored answer under `status: Some(304)`, so `Unchanged` is read from the
+/// status and never from the body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Polled<T> {
+    Changed(T),
+    Unchanged,
+}
+
+/// **How a conditional read is sent** (C2): `IfChanged` with the kept ETag, so an unchanged page
+/// is a `304`; `Whole` with none, so the answer is the page whatever was kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asking {
+    IfChanged,
+    Whole,
+}
+
+/// **A request that closed lately**, as a repo's closed list names it (R-211; design §4.1, C21):
+/// merged or closed unmerged, which it does not say, since only `by_head` and the ancestry check
+/// decide a merge (C3.1). `own` is whether its branch is in the repo itself; a fork's request,
+/// and a deleted fork's, is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closed {
+    pub number: u64,
+    pub head_ref: String,
+    pub own: bool,
+    pub updated_at: jiff::Timestamp,
 }
 
 /// GitHub's methods in charter's order of preference: `(setting, GraphQL enum)`. Rebase keeps
@@ -756,5 +866,28 @@ mod gate_tests {
                 "{ci:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod checks_page_tests {
+    use super::*;
+
+    /// **See check opens the request's checks on its own forge** (M2, R-300): the host the
+    /// plane declares, the repository's path, the number, and the forge's own checks tab.
+    #[test]
+    fn the_check_s_page_is_the_request_s_checks_on_its_forge() {
+        let on = |kind, host: &str| Forge {
+            kind,
+            host: host.to_owned(),
+        };
+        assert_eq!(
+            checks_page(&on(Kind::GitHub, "github.com"), "acme/api", 12),
+            "https://github.com/acme/api/pull/12/checks"
+        );
+        assert_eq!(
+            checks_page(&on(Kind::GitLab, "gitlab.example.com"), "group/sub/api", 7),
+            "https://gitlab.example.com/group/sub/api/-/merge_requests/7/pipelines"
+        );
     }
 }

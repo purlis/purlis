@@ -11,6 +11,13 @@ mod ipc_commands;
 /// `tauri::generate_context!`, with its arguments, in the one place that allows it: Tauri's own
 /// expansion prints with `eprintln!`, which `clippy.toml` refuses in this crate (#647). The
 /// allow is for Tauri's code, not charter's. Above every module, so each of them can use it.
+///
+/// **Every input the expansion reads is one rustc is told of** (#7737): Tauri reads the config
+/// `tauri build --config` merges in (the `TAURI_CONFIG` variable) and the capabilities and
+/// permissions tauri-build left in `OUT_DIR` with plain reads, which rustc's dep-info never
+/// names. sccache keys a compile on what dep-info names, so it answered the window bench's build
+/// with an app compiled under the e2e capability before `set_focus` was added to it (run
+/// 46275248229). Included below, they are inputs of this crate like its sources.
 macro_rules! tauri_context {
     ($($arg:tt)*) => {{
         #[allow(clippy::disallowed_macros)]
@@ -18,6 +25,14 @@ macro_rules! tauri_context {
         context
     }};
 }
+
+/// What `tauri_context!`'s expansion reads, included so rustc's dep-info names it (#7737).
+const _: [&[u8]; 4] = [
+    include_bytes!("../tauri.conf.json"),
+    include_bytes!(concat!(env!("OUT_DIR"), "/tauri-config.json")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/capabilities.json")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/acl-manifests.json")),
+];
 
 mod about;
 mod activity;
@@ -35,6 +50,7 @@ mod askoutcome;
 mod askrules;
 mod askwrites;
 mod atlimit;
+mod autohibernate;
 mod autosave;
 mod awayrunners;
 mod blockedsave;
@@ -63,6 +79,7 @@ mod finishedturns;
 // A block's Tell the chat… (T1-33, Q267): purlis's own line, typed through T1-36's way in.
 mod blockways;
 mod heldacts;
+mod heldlost;
 mod layout;
 mod mergeholds;
 mod pane_links;
@@ -162,6 +179,7 @@ mod useskill;
 // Called on Linux alone, where the session bus can be missing; its tests run everywhere.
 #[cfg(all(test, unix))]
 mod behaviour;
+mod detailedlog;
 mod freshkept;
 #[cfg(unix)]
 mod hostedconfinement;
@@ -184,7 +202,10 @@ mod loginasks;
 #[cfg(unix)]
 mod loginitems;
 mod mcpfailed;
+mod measure;
 mod memories;
+mod mergeseen;
+mod mergewatch;
 pub mod nativecrash;
 mod nativewindow;
 mod navguard;
@@ -209,9 +230,12 @@ mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
 mod poolsignin_confirm;
+mod poolstatus;
 mod pooltools;
+mod poolwarm;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod portal;
+mod prerequisites;
 mod projectready;
 mod projectsettings;
 mod proposals;
@@ -225,6 +249,12 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+// Read by tests alone until an act of the Repos view is built (F2.1, #8152).
+#[cfg(test)]
+mod personcommands;
+mod reposacts;
+mod reposevents;
+mod reposmodel;
 mod restored;
 mod restoring;
 #[cfg(unix)]
@@ -248,6 +278,7 @@ mod secretfills;
 #[cfg(unix)]
 mod sessionhost;
 mod sessions;
+mod setaside;
 mod settings;
 mod silence;
 mod slowstart;
@@ -255,12 +286,14 @@ mod smartclose;
 mod specimen;
 mod staleclones;
 mod startkept;
+mod startstep;
 mod starttiming;
 mod statecache;
 mod stopping;
 #[cfg(test)]
 mod storythemes;
 mod stuck;
+mod sweeper;
 mod syscontrast;
 mod tabwindows;
 mod taskblocks;
@@ -508,16 +541,18 @@ fn refresh_installed_plugin(binary: PathBuf, plugin: PathBuf) {
 /// one whose data home is refused, runs without it and says why: every chat still works, and
 /// only the record of its hook calls is missing.
 ///
-/// **Not opened while chats run in the session host** (#2003): the host writes it then, and the
-/// window hands it every write (`where_chats_run`), so the device has one writer.
+/// **Never opened by the window where chats run in the session host** (#2003, #2005): the host
+/// writes it, and the window hands it every write (`where_chats_run`), so the device has one
+/// writer.
 fn events() -> Option<hooks::Events> {
-    #[cfg(unix)]
-    if hostedsessions::chats_run_in_the_host() {
+    // The session host writes it: the window only says where it is.
+    if cfg!(unix) {
         if let Some(dir) = purlis_core::eventlog::Recorder::dir_on_this_machine() {
             let _ = EVENT_LOG.set(Ok(dir));
         }
         return None;
     }
+    // Where there is no session host the window still holds the log, though no chat runs.
     let opened = purlis_core::eventlog::Recorder::open();
     let _ = EVENT_LOG.set(match &opened {
         Ok(recorder) => Ok(recorder.dir().to_path_buf()),
@@ -793,7 +828,7 @@ fn open_planes(planes: tauri::State<'_, Planes>) -> Vec<PlaneId> {
 async fn close_plane(app: tauri::AppHandle, plane: PlaneId) -> Result<(), String> {
     // Off the window's thread (#1949): its record is written and its chats are ended. The close
     // holds the project's turn throughout, so an open of it waits until it has let go.
-    off_the_window("letting go of the project", move || {
+    crate::answer("close_plane", "letting go of the project", move || {
         use tauri::Manager as _;
         let root = app
             .state::<Planes>()
@@ -899,6 +934,17 @@ struct OpenChat {
     /// a shell, a harness that cannot, or a host that would refuse it.
     #[specta(optional)]
     hibernates: Option<bool>,
+    /// Why its row's Hibernate is greyed, where it is (#7877): one of the core's reasons it may
+    /// not be hibernated (SC-4c, #7632), today `on_a_runner` alone, whose link refuses the act.
+    /// `null` for a chat offered Hibernate, and for one offered none.
+    #[specta(optional)]
+    hibernate_greyed: Option<crate::hibernation::Why>,
+    /// **Why it may never be started on its conversation again** (#8486), where it may not:
+    /// its row offers no Restart chat, and its ended band no Resume. `runner_gone_before_this_launch`
+    /// also has no program, so its pane says how it ended in place of a terminal. `null` for
+    /// every other chat.
+    #[specta(optional)]
+    unresumable: Option<chats::Unresumable>,
     /// The persona it adopted.
     persona: Option<String>,
     /// What its harness cannot tell charter, said on the chat — none where it tells all.
@@ -1022,13 +1068,19 @@ fn drawn_of(held: &planes::Held, open: chats::Open) -> OpenChat {
     let browser_sites = browser_sites_of(held, open.session);
     let pool = held.chats().pool_of(open.session);
     let clones_come_back = held.chats().clones_come_back(open.session).then_some(true);
-    let hibernates = crate::hibernation::offered(held, open.session).then_some(true);
+    let (hibernates, hibernate_greyed) = match crate::hibernation::offered(held, open.session) {
+        crate::hibernation::Offer::None => (None, None),
+        crate::hibernation::Offer::Hibernate => (Some(true), None),
+        crate::hibernation::Offer::Greyed(why) => (None, Some(why.into())),
+    };
     OpenChat {
         id,
         browser_sites,
         pool,
         clones_come_back,
         hibernates,
+        hibernate_greyed,
+        unresumable: held.chats().unresumable(open.session),
         ..OpenChat::from(open)
     }
 }
@@ -1128,25 +1180,86 @@ async fn plane_sidebar(
     // Resolved here, so a plane that is not open refuses here; the blocking half carries the
     // plane's own handle, which outlives the registry's lock.
     let held = planes.held(&plane)?;
-    off_the_window("reading the sidebar", move || sidebar_of(&held)).await
+    crate::answer("plane_sidebar", "reading the sidebar", move || {
+        sidebar_of(&held)
+    })
+    .await
 }
 
-/// Runs `read` on a blocking thread, so a command that walks the plane's files never holds the
+/// **The app's one door for a blocking answer**: runs `read`, the work of the window command
+/// `command`, on a blocking thread, so a command that walks the plane's files never holds the
 /// thread that draws the window (SC-2). `what` names it in the one failure this adds: the
-/// thread ending without an answer.
-async fn off_the_window<T: Send + 'static>(
+/// thread ending without an answer. A caller writes it `crate::answer(…)`, in this file too.
+///
+/// Every other way a command hands work off the window's thread comes through here, and so:
+///
+/// - **what it costs is counted** (#7892): the scope the asking thread counts in is carried to
+///   the blocking thread ([`purlis_core::forklock::counting`]), which holds nothing outside a
+///   test build;
+/// - **how long it took is told** (FS-M1a, #7893): an `answer{command, class}` span, its class
+///   [`off_the_main_thread::answer_class`]'s, opened as it is asked and entered on the blocking
+///   thread, where it records how long the work waited for that thread (`queued_ms`) and how
+///   long it took (`work_ms`). The slow log reads it
+///   ([`purlis_core::slowlog::answers`]); never an argument of the command.
+async fn answer<T: Send + 'static>(
+    command: &'static str,
     what: &str,
     read: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
+    let span = tracing::info_span!(
+        "answer",
+        command,
+        class = off_the_main_thread::answer_class(command).name(),
+        queued_ms = tracing::field::Empty,
+        work_ms = tracing::field::Empty,
+    );
+    handed_off(span, what, read).await
+}
+
+/// **The app's one door for blocking work that answers no command** (FS-M1b, #7897): a
+/// watch's or a timer's own look, which no window waits on. It is [`answer`] in all but its
+/// span, `background{job}`, which the slow log's answers never read, so it is not told as a
+/// command's cost. `job` names the work in that span; `what` in the one failure this adds.
+async fn off_the_window_background<T: Send + 'static>(
+    job: &'static str,
+    what: &str,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let span = tracing::info_span!(
+        "background",
+        job,
+        queued_ms = tracing::field::Empty,
+        work_ms = tracing::field::Empty,
+    );
+    handed_off(span, what, work).await
+}
+
+/// What both doors do: `work` on a blocking thread, in `span`, with the counting scope the
+/// asking thread counts in, and the time it waited for its thread and took recorded on `span`.
+async fn handed_off<T: Send + 'static>(
+    span: tracing::Span,
+    what: &str,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     #[cfg(test)]
     let gate = off_the_main_thread::gate::of(what);
+    let counting = purlis_core::forklock::counting::carried();
+    let asked = std::time::Instant::now();
     tauri::async_runtime::spawn_blocking(move || {
-        // A test holds the work here to see what the window can do while it runs (#1949).
-        #[cfg(test)]
-        if let Some(gate) = gate {
-            gate.wait();
-        }
-        read()
+        span.record("queued_ms", mainwatch::millis(asked.elapsed()));
+        let _working = span.enter();
+        let began = std::time::Instant::now();
+        let done = counting.within(|| {
+            purlis_core::forklock::counting::note_a_door();
+            // A test holds the work here to see what the window can do while it runs (#1949).
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                gate.wait();
+            }
+            work()
+        });
+        span.record("work_ms", mainwatch::millis(began.elapsed()));
+        done
     })
     .await
     .map_err(|err| format!("{what} did not finish: {err}"))?
@@ -1245,9 +1358,11 @@ async fn workspace_panels(
     workspace: String,
 ) -> Result<panels::Panels, String> {
     let held = planes.held(&plane)?;
-    off_the_window("reading the workspace's panels", move || {
-        panels::served(&held, &workspace)
-    })
+    crate::answer(
+        "workspace_panels",
+        "reading the workspace's panels",
+        move || panels::served(&held, &workspace),
+    )
     .await
 }
 
@@ -1261,9 +1376,11 @@ async fn plane_root_panels(
     plane: PlaneId,
 ) -> Result<panels::PlaneRootPanels, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    off_the_window("reading the project's sessions", move || {
-        Ok(panels::plane_root(&root))
-    })
+    crate::answer(
+        "plane_root_panels",
+        "reading the project's sessions",
+        move || Ok(panels::plane_root(&root)),
+    )
     .await
 }
 
@@ -1278,7 +1395,7 @@ async fn session_record(
     path: String,
 ) -> Result<Option<panels::SessionRecordView>, String> {
     let held = planes.held(&plane)?;
-    off_the_window("reading the session record", move || {
+    crate::answer("session_record", "reading the session record", move || {
         // Its chat, where it is open here: the record's tab opens its Chat log (R-226).
         let mut view =
             panels::session_record(held.root(), &path, &|id| held.chats().session_of_id(id))?;
@@ -1314,7 +1431,10 @@ async fn resume_session(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("resume_session", STARTING_A_CHAT, move || {
+        // A session the person resumes is a chat they start: it waits while a prerequisite is
+        // open (ADR 0130 §5).
+        prerequisites::hold_a_start(&held, &purlis_core::sandbox::Made::Resume)?;
         let resumed =
             purlis_core::sessionresume::ready(held.root(), &path, &name, instead_of.is_some())?;
         // A new chat, as having resumed the chat the record is of (ADR 0066, #871).
@@ -1369,7 +1489,7 @@ async fn reopen_finished_task(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("reopen_finished_task", STARTING_A_CHAT, move || {
         let session = finished::reopen(&held, &id, Size { columns, rows })?;
         held.chats()
             .open_now()
@@ -1395,11 +1515,18 @@ async fn reopen_closed_chat(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
-        let reopened = chatcard::reopen_closed(&held, &chat, Size { columns, rows })?;
-        drawn(&held, reopened.now).map_err(|_| chatcard::ended_as_it_started(reopened))
+    crate::answer("reopen_closed_chat", STARTING_A_CHAT, move || {
+        reopened_closed(&held, &chat, Size { columns, rows })
     })
     .await
+}
+
+/// [`reopen_closed_chat`]'s work, off the window. The person's Reopen is a chat they start: it
+/// waits while a prerequisite of the project is open, before the record is read (ADR 0130 §5).
+fn reopened_closed(held: &planes::Held, chat: &str, size: Size) -> Result<OpenChat, String> {
+    prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
+    let reopened = chatcard::reopen_closed(held, chat, size)?;
+    drawn(held, reopened.now).map_err(|_| chatcard::ended_as_it_started(reopened))
 }
 
 /// **Resume** on the ended band of a chat the person ended (#5019, spec #4750 story 62): the
@@ -1415,16 +1542,23 @@ async fn resume_ended_chat(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
-        let started = held.chats().resume_ended(session, Size { columns, rows })?;
-        held.chats()
-            .open_now()
-            .into_iter()
-            .find(|open| open.session == started)
-            .map(|open| drawn_of(&held, open))
-            .ok_or_else(|| format!("chat {started} ended as it started"))
+    crate::answer("resume_ended_chat", STARTING_A_CHAT, move || {
+        resumed_ended(&held, session, Size { columns, rows })
     })
     .await
+}
+
+/// [`resume_ended_chat`]'s work, off the window. The person's Resume is a chat they start: it
+/// waits while a prerequisite of the project is open, before the chat is read (ADR 0130 §5).
+fn resumed_ended(held: &planes::Held, session: u32, size: Size) -> Result<OpenChat, String> {
+    prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
+    let started = held.chats().resume_ended(session, size)?;
+    held.chats()
+        .open_now()
+        .into_iter()
+        .find(|open| open.session == started)
+        .map(|open| drawn_of(held, open))
+        .ok_or_else(|| format!("chat {started} ended as it started"))
 }
 
 /// What git says about each of the focused workspace's clones, and what the forge cache
@@ -1445,9 +1579,12 @@ async fn workspace_repos(
     // registry handle — and so a plane that is not open refuses here rather than inside a
     // thread whose failure would read as "reading the repos did not finish".
     let root = planes.held(&plane)?.root().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || panels::repo_states(&root, &workspace))
-        .await
-        .map_err(|err| format!("reading the workspace's repos did not finish: {err}"))?
+    crate::answer(
+        "workspace_repos",
+        "reading the workspace's repos",
+        move || panels::repo_states(&root, &workspace),
+    )
+    .await
 }
 
 /// What is wrong in every project this process holds, project by project, for each project's
@@ -1478,8 +1615,8 @@ async fn alerts_everywhere(
         .collect();
     // Each project on a thread of its own (H6c): one busy project's git standing no longer holds
     // every project after it. Answered in the order the projects were listed.
-    tauri::async_runtime::spawn_blocking(move || {
-        std::thread::scope(|scope| {
+    crate::answer("alerts_everywhere", "reading the alerts", move || {
+        Ok(std::thread::scope(|scope| {
             let reading: Vec<_> = held
                 .iter()
                 .map(|(plane, root)| scope.spawn(move || alerts::of(plane.clone(), root)))
@@ -1491,10 +1628,9 @@ async fn alerts_everywhere(
                         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
                 })
                 .collect()
-        })
+        }))
     })
     .await
-    .map_err(|err| format!("reading the alerts did not finish: {err}"))
 }
 
 /// A harness's capability card at a glance (HP-19, W10, ADR 0072 §3): what the picker says under
@@ -1650,9 +1786,10 @@ async fn start_options(
 ) -> Result<StartOptions, String> {
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
-    let mut options = tauri::async_runtime::spawn_blocking(move || start_options_in(&root))
-        .await
-        .map_err(|err| format!("purlis could not read the profiles: {err}"))??;
+    let mut options = crate::answer("start_options", "reading the profiles", move || {
+        start_options_in(&root)
+    })
+    .await?;
     options.next_number = Some(held.chats().next_number());
     Ok(options)
 }
@@ -1675,7 +1812,7 @@ async fn start_options_first(
     let held = planes.held(&plane)?;
     let kept = std::sync::Arc::clone(&held);
     let asked = std::time::Instant::now();
-    let mut options = tauri::async_runtime::spawn_blocking(move || {
+    let mut options = crate::answer("start_options_first", "reading the profiles", move || {
         // Timed by phase, and written to the slow log where it took a second or more (h19):
         // its time in line for a blocking thread first, then the read's own phases.
         let in_line = u32::try_from(asked.elapsed().as_millis()).unwrap_or(u32::MAX);
@@ -1697,8 +1834,7 @@ async fn start_options_first(
         }
         timed.out
     })
-    .await
-    .map_err(|err| format!("purlis could not read the profiles: {err}"))??;
+    .await?;
     options.next_number = Some(held.chats().next_number());
     Ok(options)
 }
@@ -1740,18 +1876,21 @@ async fn start_details(
     plane: PlaneId,
 ) -> Result<Vec<RowDetails>, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        held.kept_start_details(|| {
-            Ok(start_details_stamped(
-                held.root(),
-                purlis_core::profiles::for_launch,
-                &purlis_core::sandbox::Machine::this(),
-                &purlis_core::sandbox::backend::installed,
-            ))
-        })
-    })
+    crate::answer(
+        "start_details",
+        "reading the profiles' details",
+        move || {
+            held.kept_start_details(|| {
+                Ok(start_details_stamped(
+                    held.root(),
+                    purlis_core::profiles::for_launch,
+                    &purlis_core::sandbox::Machine::this(),
+                    &purlis_core::sandbox::backend::installed,
+                ))
+            })
+        },
+    )
     .await
-    .map_err(|err| format!("purlis could not read the profiles: {err}"))?
 }
 
 /// The profiles a launch surface reads, and the check of the local file they were read with:
@@ -1810,14 +1949,13 @@ async fn harness_cards(
     plane: PlaneId,
 ) -> Result<Vec<HarnessGlance>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || {
-        purlis_core::harness_card::read(&root)
+    crate::answer("harness_cards", "reading the harnesses", move || {
+        Ok(purlis_core::harness_card::read(&root)
             .iter()
             .map(HarnessGlance::from)
-            .collect()
+            .collect())
     })
     .await
-    .map_err(|err| format!("purlis could not read the harnesses: {err}"))
 }
 
 /// What [`start_options`] answers for the project at `root`.
@@ -1994,7 +2132,7 @@ async fn approve_profile(
     shown: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    off_the_window("approving the profile", move || {
+    crate::answer("approve_profile", "approving the profile", move || {
         let root = held.root();
         // Read through the LAUNCH read, so a profile in a file git would carry cannot be
         // approved into existence — the approval would be recorded and the launch would still
@@ -2061,10 +2199,20 @@ async fn start_chat(
     let held = planes.held(&plane)?;
     let config = planes.config().map(std::path::Path::to_path_buf);
     let cancel = hostedsessions::a_cancellable_start(held.root());
-    tauri::async_runtime::spawn_blocking(move || {
+    let named = boxes
+        .start
+        .as_deref()
+        .and_then(purlis_session_protocol::steps::StartId::parse);
+    let start = move || -> Result<Started, poolprofiles::LimitRefused> {
+        // The Start the window named, from its first step (#7865).
+        let _start_named = named.map(purlis_session_protocol::steps::starting);
+        // The person's new chat, a pool's or a runner's too, waits while a prerequisite of the
+        // project is open, until they answer or press Cancel (ADR 0130 §5): before a branch is
+        // cut for it or it is readied, so an Accept that releases it is what it is readied under.
+        prerequisites::hold_start(&held, &purlis_core::sandbox::Made::Window, &cancel)?;
         // Timed by phase, and written to the slow log where it took a second or more (H12).
         let hot = held.chats().open_count();
-        purlis_core::opening::recording(hot, move || {
+        purlis_core::opening::recording(hot, purlis_core::slowlog::Start::New, move || {
             let named = label.clone();
             let show_footer = boxes.show_footer;
             let runs_on = boxes.runs_on.map(RunsOnPick::choice).transpose()?;
@@ -2107,9 +2255,9 @@ async fn start_chat(
             started.notices.splice(0..0, said);
             Ok(started)
         })
-    })
-    .await
-    .map_err(|err| format!("purlis could not start the chat: {err}"))?
+    };
+    // The door answers its own failure as a `String`; a start's refusal rides inside it.
+    crate::answer("start_chat", "starting the chat", move || Ok(start())).await?
 }
 
 /// **The person pressed Cancel while a chat started in this project** (#4264): it stops waiting
@@ -2142,6 +2290,12 @@ struct Boxes {
     /// It never writes a setting.
     #[specta(optional)]
     runs_on: Option<RunsOnPick>,
+    /// The id of this Start, minted by the window as the person pressed Start (session protocol
+    /// 1.98, #7865): every step the start makes names it, and the dialog asks for its step by it
+    /// (`start_chat_step`). One that has not a Start id's shape is none, and one is minted.
+    #[serde(default)]
+    #[specta(optional)]
+    start: Option<String>,
 }
 
 /// The Runs on row's choice for one start (#4536): `pool` names a pool this machine keeps, and
@@ -2312,17 +2466,30 @@ async fn open_session(
     // so its very first hook lands somewhere. Registering it here would be too late.
     let chats = planes.held(&plane)?;
     let size = Size { columns, rows };
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("open_session", STARTING_A_CHAT, move || {
         // **The operator's own shell — no program named — is the one start the kill switch
         // lets through** (OV-1, ADR 0071). A program named here is anything at all, a harness
         // included, so it is refused while agents are stopped like every other chat.
-        if program_named {
-            chats.chats().start(&chat, size)
-        } else {
-            chats.chats().start_operator_shell(&chat, size)
-        }
+        opened_session(&chats, &chat, program_named, size)
     })
     .await
+}
+
+/// [`open_session`]'s work, off the window. A program the person named is a chat they start,
+/// a harness among them: it waits while a prerequisite of the project is open (ADR 0130 §5).
+/// Their own shell, no program named, is no chat, and never waits.
+fn opened_session(
+    held: &planes::Held,
+    chat: &Chat,
+    program_named: bool,
+    size: Size,
+) -> Result<u32, String> {
+    if program_named {
+        prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
+        held.chats().start(chat, size)
+    } else {
+        held.chats().start_operator_shell(chat, size)
+    }
 }
 
 /// What a command that starts a chat names its work, off the window's thread (#1949): a start
@@ -2346,7 +2513,7 @@ async fn open_one_job_shell(
     let chat = unprofiled(None, Vec::new(), cwd.map(PathBuf::from), name);
     let held = planes.held(&plane)?;
     let size = Size { columns, rows };
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("open_one_job_shell", STARTING_A_CHAT, move || {
         held.chats().start_one_job(&chat, size)
     })
     .await
@@ -2370,7 +2537,7 @@ async fn open_shell_in_branch(
     rows: u16,
 ) -> Result<u32, String> {
     let held = planes.held(&plane)?;
-    off_the_window(STARTING_A_CHAT, move || {
+    crate::answer("open_shell_in_branch", STARTING_A_CHAT, move || {
         let cwd = piecefiles::shell_folder(
             held.root(),
             piecefiles::branch(&workspace, &repo, &piece),
@@ -2476,7 +2643,10 @@ async fn opened_chats(
     plane: PlaneId,
 ) -> Result<Vec<OpenChat>, String> {
     let held = planes.held(&plane)?;
-    off_the_window("listing the open chats", move || Ok(opened_chats_of(&held))).await
+    crate::answer("opened_chats", "listing the open chats", move || {
+        Ok(opened_chats_of(&held))
+    })
+    .await
 }
 
 /// [`opened_chats`] of the plane `held`.
@@ -2531,9 +2701,12 @@ async fn end_task_that_did_not_start(
     id: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || unstarted::end(&held, &id))
-        .await
-        .map_err(|err| format!("purlis could not end the task: {err}"))?
+    crate::answer(
+        "end_task_that_did_not_start",
+        "ending the task",
+        move || unstarted::end(&held, &id),
+    )
+    .await
 }
 
 /// The chat `session` as the window draws it, once it has started: the answer of the commands
@@ -2563,22 +2736,29 @@ async fn retry_chat_that_did_not_start(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    let chat = tauri::async_runtime::spawn_blocking(move || {
-        // Reports kept for it while it was not open are handed to it once it starts, and a
-        // task is told to carry on (#1513).
-        let session = restored::retrying(&held, &id, || {
-            held.chats().retry(&id, Size { columns, rows })
-        });
-        // A task drawn under the chat that asked reads from the same list (#1497): its row
-        // goes where it started, and says the new reason where it did not.
-        held.rows_changed();
-        drawn(&held, session?)
-    })
-    .await
-    .map_err(|err| format!("purlis could not start the chat: {err}"))??;
+    let chat = crate::answer(
+        "retry_chat_that_did_not_start",
+        "starting the chat",
+        move || retried(&held, &id, Size { columns, rows }),
+    )
+    .await?;
     // Its project is short of one fewer: the row's "2 of 3 chats back" moves (#5324).
     planes.tell_chats_back(&plane);
     Ok(chat)
+}
+
+/// [`retry_chat_that_did_not_start`]'s work, off the window. The person's Retry now is a chat
+/// they start: it waits while a prerequisite of the project is open, before the chat is read
+/// (ADR 0130 §5). The app's own retry, of a chat restored at a project's open, never waits.
+fn retried(held: &planes::Held, id: &str, size: Size) -> Result<OpenChat, String> {
+    prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
+    // Reports kept for it while it was not open are handed to it once it starts, and a task
+    // is told to carry on (#1513).
+    let session = restored::retrying(held, id, || held.chats().retry(id, size));
+    // A task drawn under the chat that asked reads from the same list (#1497): its row goes
+    // where it started, and says the new reason where it did not.
+    held.rows_changed();
+    drawn(held, session?)
 }
 
 /// Forget this chat (NO-3): drops the chat with id `id` that this launch could not start from
@@ -2613,12 +2793,18 @@ async fn start_chat_fresh(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let started = held.start_chat_fresh(session, Size { columns, rows })?;
-        drawn(&held, started)
+    crate::answer("start_chat_fresh", "starting the chat", move || {
+        started_fresh(&held, session, Size { columns, rows })
     })
     .await
-    .map_err(|err| format!("purlis could not start the chat: {err}"))?
+}
+
+/// [`start_chat_fresh`]'s work, off the window. The person's Start fresh is a chat they start:
+/// it waits while a prerequisite of the project is open, before the chat is read (ADR 0130 §5).
+fn started_fresh(held: &planes::Held, session: u32, size: Size) -> Result<OpenChat, String> {
+    prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
+    let started = held.start_chat_fresh(session, size)?;
+    drawn(held, started)
 }
 
 /// **Restart chat** (#1428): the person asks for chat `session` to be restarted on its
@@ -2653,14 +2839,18 @@ async fn what_a_restart_ends(
     session: u32,
 ) -> Result<Option<RestartEnds>, String> {
     let held = planes.held(&plane)?;
-    off_the_window(READING_WHAT_A_RESTART_ENDS, move || {
-        Ok(held
-            .chats()
-            .sessions()
-            .process_id(session)
-            .and_then(purlis_core::restartends::of)
-            .map(RestartEnds::from))
-    })
+    crate::answer(
+        "what_a_restart_ends",
+        READING_WHAT_A_RESTART_ENDS,
+        move || {
+            Ok(held
+                .chats()
+                .sessions()
+                .process_id(session)
+                .and_then(purlis_core::restartends::of)
+                .map(RestartEnds::from))
+        },
+    )
     .await
 }
 
@@ -2709,6 +2899,11 @@ struct ChatRestart {
     /// runs in it again.
     notices: Vec<String>,
     not_yet: Option<String>,
+    /// **Asked again at the chat's next pause** (#7950): the restart, at a pause, waited on the
+    /// person's answer to what the project needs, while the chat ran on and could start a turn,
+    /// so it was not made. Still owed, and the window asks for it again once the chat is at a
+    /// pause, which may be now.
+    ask_again: bool,
 }
 
 /// **Restarts chat `session`**: the same chat on its conversation, started again with the
@@ -2739,22 +2934,46 @@ async fn restart_chat(
     } else {
         planes::When::AtAPause
     };
-    tauri::async_runtime::spawn_blocking(move || {
-        match held.restart_chat(session, Size { columns, rows }, when)? {
-            planes::Restarted::Started(started) => Ok(ChatRestart {
-                chat: Some(drawn(&held, started)?),
-                notices: held.chats().start_notes(started),
-                not_yet: None,
-            }),
-            planes::Restarted::NotYet(why) => Ok(ChatRestart {
-                chat: None,
-                notices: Vec::new(),
-                not_yet: Some(why.to_owned()),
-            }),
-        }
+    crate::answer("restart_chat", "restarting the chat", move || {
+        restarted(&held, session, Size { columns, rows }, when)
     })
     .await
-    .map_err(|err| format!("purlis could not restart the chat: {err}"))?
+}
+
+/// [`restart_chat`]'s work, off the window. The person's Restart is a chat they start: it waits
+/// while a prerequisite of the project is open, before the chat is read or its pause looked at
+/// (ADR 0130 §5). A restart at a pause that waited is not made (#7950): the chat ran on and
+/// could start a turn meanwhile, and nothing here can tell, so it stays owed and the window asks
+/// again at a pause. Restart now goes ahead.
+fn restarted(
+    held: &planes::Held,
+    session: u32,
+    size: Size,
+    when: planes::When,
+) -> Result<ChatRestart, String> {
+    let passed = prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
+    if when == planes::When::AtAPause && passed == prerequisites::Passed::AfterTheirAnswer {
+        return Ok(ChatRestart {
+            chat: None,
+            notices: Vec::new(),
+            not_yet: Some(planes::WAITS_FOR_ITS_NEXT_PAUSE.to_owned()),
+            ask_again: true,
+        });
+    }
+    match held.restart_chat(session, size, when)? {
+        planes::Restarted::Started(started) => Ok(ChatRestart {
+            chat: Some(drawn(held, started)?),
+            notices: held.chats().start_notes(started),
+            not_yet: None,
+            ask_again: false,
+        }),
+        planes::Restarted::NotYet(why) => Ok(ChatRestart {
+            chat: None,
+            notices: Vec::new(),
+            not_yet: Some(why.to_owned()),
+            ask_again: false,
+        }),
+    }
 }
 
 /// **Moves chat `session` to the runner of pool `to`, or here where `to` is `null`** (#2048):
@@ -2770,9 +2989,10 @@ async fn move_chat(
     to: Option<String>,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || held.move_chat(session, to))
-        .await
-        .map_err(|err| format!("purlis could not move the chat: {err}"))?
+    crate::answer("move_chat", "moving the chat", move || {
+        held.move_chat(session, to)
+    })
+    .await
 }
 
 /// **Switches chat `session`'s prepared move now** (#2048), which the window asks at the chat's
@@ -2788,7 +3008,7 @@ async fn move_chat_now(
     rows: u16,
 ) -> Result<chatmoves::MoveNow, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::answer("move_chat_now", "moving the chat", move || {
         match held.move_chat_now(session, Size { columns, rows })? {
             Some(moved) => Ok(chatmoves::MoveNow {
                 moved: moved
@@ -2810,7 +3030,6 @@ async fn move_chat_now(
         }
     })
     .await
-    .map_err(|err| format!("purlis could not move the chat: {err}"))?
 }
 
 /// **This project's chat moves** (#2048), as the window draws them when it is drawn anew.
@@ -2863,9 +3082,12 @@ async fn chats_on_older_sandbox(
     plane: PlaneId,
 ) -> Result<Option<chats::OlderSandbox>, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || held.chats().on_older_sandbox())
-        .await
-        .map_err(|err| format!("purlis could not read the chats' sandbox: {err}"))
+    crate::answer(
+        "chats_on_older_sandbox",
+        "reading the chats' sandbox",
+        move || Ok(held.chats().on_older_sandbox()),
+    )
+    .await
 }
 
 /// **Why each open chat of the project runs at its level** (#5207): what its sandbox mark and a
@@ -2877,9 +3099,10 @@ async fn chats_level_why(
     plane: PlaneId,
 ) -> Result<Vec<chats::LevelWhy>, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || held.chats().level_whys())
-        .await
-        .map_err(|err| format!("purlis could not read the chats' levels: {err}"))
+    crate::answer("chats_level_why", "reading the chats' levels", move || {
+        Ok(held.chats().level_whys())
+    })
+    .await
 }
 
 /// **Starts chat `session` again without the sandbox** (#1342): the person's choice on a block's
@@ -2896,12 +3119,25 @@ async fn restart_chat_without_sandbox(
     rows: u16,
 ) -> Result<OpenChat, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let started = held.restart_chat_without_sandbox(session, Size { columns, rows })?;
-        drawn(&held, started)
-    })
+    crate::answer(
+        "restart_chat_without_sandbox",
+        "starting the chat again",
+        move || restarted_without_sandbox(&held, session, Size { columns, rows }),
+    )
     .await
-    .map_err(|err| format!("purlis could not start the chat again: {err}"))?
+}
+
+/// [`restart_chat_without_sandbox`]'s work, off the window. The person's restart without the
+/// sandbox is a chat they start: it waits while a prerequisite of the project is open, before
+/// the chat is read (ADR 0130 §5).
+fn restarted_without_sandbox(
+    held: &planes::Held,
+    session: u32,
+    size: Size,
+) -> Result<OpenChat, String> {
+    prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
+    let started = held.restart_chat_without_sandbox(session, size)?;
+    drawn(held, started)
 }
 
 /// Every chat this plane has open that is running on instructions the plane has changed since
@@ -2916,9 +3152,11 @@ async fn chats_plane_updated(
     plane: PlaneId,
 ) -> Result<Vec<planes::PlaneUpdated>, String> {
     let held = planes.held(&plane)?;
-    off_the_window("reading which chats run on older instructions", move || {
-        Ok(held.plane_updated())
-    })
+    crate::answer(
+        "chats_plane_updated",
+        "reading which chats run on older instructions",
+        move || Ok(held.plane_updated()),
+    )
     .await
 }
 
@@ -2969,7 +3207,7 @@ async fn plane_pins(planes: tauri::State<'_, Planes>, plane: PlaneId) -> Result<
     let remembered = planes.remembered_later();
     // Off the window's thread (#1949): this machine's store and the project's workspaces are
     // read from the disk.
-    off_the_window("reading your pins", move || {
+    crate::answer("plane_pins", "reading your pins", move || {
         Ok(pins_in(&remembered().store, &root))
     })
     .await
@@ -3031,7 +3269,10 @@ async fn pin_project(
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     let store = planes.machine_store();
-    off_the_window(WRITING_PINS, move || store.pin(&root, None, pinned)).await
+    crate::answer("pin_project", WRITING_PINS, move || {
+        store.pin(&root, None, pinned)
+    })
+    .await
 }
 
 /// What the commands that write this machine's store name their work, off the window's thread
@@ -3049,7 +3290,7 @@ async fn pin_workspace(
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     let store = planes.machine_store();
-    off_the_window(WRITING_PINS, move || {
+    crate::answer("pin_workspace", WRITING_PINS, move || {
         store.pin(&root, Some(&workspace), pinned)
     })
     .await
@@ -3067,7 +3308,7 @@ async fn arrange_workspace_pins(
 ) -> Result<(), String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     let store = planes.machine_store();
-    off_the_window(WRITING_PINS, move || {
+    crate::answer("arrange_workspace_pins", WRITING_PINS, move || {
         store.arrange_workspaces(&root, &workspaces)
     })
     .await
@@ -3169,6 +3410,7 @@ fn quit_cancelled(quitting: tauri::State<'_, Quitting>) {
 #[specta::specta]
 fn hide_window(window: tauri::Window) {
     let _ = window.hide();
+    crate::measure::windows_changed(window.app_handle());
 }
 
 /// Whether the window is on screen. The scenario tests ask; nothing in the UI does.
@@ -3220,6 +3462,8 @@ impl From<chats::Open> for OpenChat {
             pool: None,
             clones_come_back: None,
             hibernates: None,
+            hibernate_greyed: None,
+            unresumable: None,
             workspace: open.workspace,
             persona: open.persona,
             in_front: open.in_front,
@@ -3403,7 +3647,7 @@ async fn watch_session(
     history: Option<u32>,
 ) -> Result<Watching, String> {
     let held = planes.held(&plane)?;
-    off_the_window("opening a view of a chat", move || {
+    crate::answer("watch_session", "opening a view of a chat", move || {
         let newline = held.chats().newline(session);
         let watching = held.watch_in_turn(
             session,
@@ -3440,11 +3684,7 @@ fn session_drawn(
     view: u32,
     pieces: u32,
 ) -> Result<(), String> {
-    planes
-        .held(&plane)?
-        .chats()
-        .sessions()
-        .drawn(session, view, pieces)
+    planes.held(&plane)?.session_drawn(session, view, pieces)
 }
 
 /// Closes a view, for a pane that has gone off screen, in the chat's lane: it answers at once
@@ -3541,8 +3781,14 @@ fn commands() -> Builder<tauri::Wry> {
         .typ::<smartclose::SmartClosing>()
         // What `chats-reconnecting` carries (#2496).
         .typ::<reconnecting::ChatsReconnecting>()
+        // What `chat-hibernation-changed` carries (SC-4j, #7639): a woken run's unread text rides it.
+        .typ::<hibernation::Changed>()
         // What `fresh-runners-kept` carries (#4569).
         .typ::<freshkept::FreshRunnersKept>()
+        // What `prerequisites-changed` carries, `project_prerequisites` answers and the hook socket
+        // hands a chat's `purlis`, and the event's name (ADR 0130 §2).
+        .typ::<prerequisites::Prerequisites>()
+        .constant("PREREQUISITES_CHANGED", prerequisites::EVENT)
         // What `project-ready` carries, and the event's name (#5322).
         .typ::<projectready::ProjectReady>()
         .constant("PROJECT_READY", projectready::EVENT)
@@ -3550,6 +3796,15 @@ fn commands() -> Builder<tauri::Wry> {
         .typ::<notheld::ProjectNotHeld>()
         // What `chat-stop` carries (#1448).
         .typ::<stopping::ChatStop>()
+        // The Repos view's read model (#8131): core's own types, exported from their one
+        // definition (D28.1) before `repos_model` answers it (V2.4).
+        .typ::<purlis_core::reposmodel::ReposModel>()
+        // What the Repos view's event carries, and its name (V2.5).
+        .typ::<purlis_core::reposmodel::changed::ReposModelChanged>()
+        .constant("REPOS_MODEL_CHANGED", windows::REPOS_MODEL_CHANGED)
+        // What a window without the Repos view is told of the disks, and its name (D3, R-258).
+        .typ::<purlis_core::reposmodel::changed::ReposGlance>()
+        .constant("REPOS_GLANCE", windows::REPOS_GLANCE)
         // What `activity-line` carries (#1495).
         .typ::<activity::ActivityHeard>()
         // The event a launch without the session bus is told the bus answers on (`portal.rs`),
@@ -3571,6 +3826,13 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
+        // Every step of the step contract, by its name in the log (#7865): what the window's
+        // plain words for a step (`stepWords.ts`) are held to.
+        .constant(
+            "STEP_NAMES",
+            purlis_session_protocol::steps::Name::ALL
+                .map(purlis_session_protocol::steps::Name::as_str),
+        )
         // What `theme_specimen` answers while the painter draws another specimen (#2331): the
         // window asks again later, matching it whole.
         .constant("SPECIMEN_BUSY", specimen::BUSY)
@@ -3614,6 +3876,23 @@ fn commands() -> Builder<tauri::Wry> {
             "TASK_SCREENS_KEPT_FOR_DAYS",
             purlis_core::retention::KEEP_FOR.as_secs() / (24 * 60 * 60),
         )
+        // How long a pool sign-in waits on its runner for its page, and then for its next step
+        // (#7939, #7942's review): the strip says each limit from the core's own number.
+        .constant(
+            "POOL_SIGN_IN_PAGE_WITHIN_SECS",
+            purlis_core::profilestore::sign_in::driven::PAGE_WITHIN.as_secs(),
+        )
+        .constant(
+            "POOL_SIGN_IN_NEXT_WITHIN_SECS",
+            purlis_core::profilestore::sign_in::driven::NEXT_WITHIN.as_secs(),
+        )
+        // What helps a pool whose runner runs an older purlis, where the window can't move it
+        // (#5175, #8650): the core's own words, so the step and the sign-in say it once.
+        .constant(
+            "OLDER_RUNNER_OWN_IMAGE",
+            poolsetuptab::OLDER_RUNNER_OWN_IMAGE,
+        )
+        .constant("OLDER_RUNNER_CLUSTER", poolsetuptab::OLDER_RUNNER_CLUSTER)
         // The one rule for a character a reader does not see (SK-51, #3202): the window marks
         // what it draws itself from the core's own tables, never from a list of its own.
         .constant(unicoderule::UNICODE_RULE, unicoderule::rule())
@@ -3636,7 +3915,8 @@ fn typescript() -> specta_typescript::Typescript {
 }
 
 /// Where the UI RPC's typed client lives (FD-26): the same commands, over the link to `charterd`.
-#[cfg(test)]
+/// Not in the `e2e` build's tests, which do not check it (#7872).
+#[cfg(all(test, not(feature = "e2e")))]
 const UI_RPC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/uiRpc.ts");
 
 /// The import every generated command calls through: Tauri's IPC.
@@ -3911,53 +4191,43 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
     }
 }
 
-/// Where every project's chats run, chosen once as the app starts: in the session host the
-/// window started, the default since #2004, or in the window's own process, where the
-/// start-time switch says so (`hostedsessions`, #1998) until #2005 deletes that path. With no
-/// host of the window's own, its chats are refused with the reason, never run in the window
-/// instead (ADR 0068, Ruled 3).
+/// Where every project's chats run: in the session host the window started, and nowhere else
+/// (#2005). With no host of the window's own, its chats are refused with the reason, never run
+/// in the window instead (ADR 0068, Ruled 3); a platform with no session host runs none.
 fn where_chats_run(app: &tauri::App, planes: Planes) -> Planes {
-    // The chats' browsers run in the window's session host, wherever its chats run (#2013).
+    // A way back a person set while there was one is ignored, and said so once (#2005).
+    if purlis_core::envvar::var(hostedsessions::RETIRED_SWITCH).is_some() {
+        tracing::info!(
+            "purlis: {} is no longer read; chats run in the session host",
+            hostedsessions::RETIRED_SWITCH
+        );
+    }
+    // The chats' browsers run in the window's session host too (#2013).
     #[cfg(unix)]
-    let planes = match app.try_state::<std::sync::Arc<browsers::WindowBrowsers>>() {
-        Some(browsers) => planes.driving_browsers_with(
-            std::sync::Arc::clone(&*browsers) as std::sync::Arc<dyn chatbrowsers::Driver>
-        ),
-        None => planes,
-    };
-    #[cfg(unix)]
-    if hostedsessions::chats_run_in_the_host() {
+    {
+        let planes =
+            match app.try_state::<std::sync::Arc<browsers::WindowBrowsers>>() {
+                Some(browsers) => planes
+                    .driving_browsers_with(std::sync::Arc::clone(&*browsers)
+                        as std::sync::Arc<dyn chatbrowsers::Driver>),
+                None => planes,
+            };
+        // The relaunch check reads this line (`tools/relaunch.mjs`).
         tracing::info!("purlis: chats run in the session host on this launch");
         let host = app.state::<sessionhost::SessionHost>();
         let connection = host.connection();
         hold_the_switch_in_the_host(app.handle(), &planes, &connection);
-        return hostedsessions::chats_in_the_host(planes, &connection)
+        hostedsessions::chats_in_the_host(planes, &connection)
             // The host saves the projects too (#2002): a quit it does not answer in time ends
             // it before the save at quit.
-            .ending_the_host_with(host.ender());
+            .ending_the_host_with(host.ender())
     }
-    #[cfg(unix)]
+    #[cfg(not(unix))]
     {
-        tracing::info!(
-            "purlis: chats run in the window's own process on this launch, as {}=0 asks",
-            hostedsessions::SWITCH
-        );
-        // No chat is put back while a host a crashed window left may still run it (#2004).
-        if let Some(host) = app.try_state::<sessionhost::SessionHost>() {
-            return planes.putting_back_chats_after(
-                host.before_chats_are_put_back(PUT_BACK_WAITS_FOR_THE_HOST),
-            );
-        }
+        let _ = app;
+        planes
     }
-    let _ = app;
-    planes
 }
-
-/// How long a window whose chats run in its own process waits for its session host to settle
-/// before it puts chats back (#2004): long enough for a host a crashed window left to end the
-/// chats it kept as a quit, and for this window's own to start.
-#[cfg(unix)]
-const PUT_BACK_WAITS_FOR_THE_HOST: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The kill switch is the session host's too while chats run in it (#2001, ADR 0071): every
 /// stop reaches the host, a re-arm is the host's first, and once the host answers, the two are
@@ -4168,6 +4438,12 @@ pub fn run() {
                         if let Some(watch) = window.try_state::<branchwatch::BranchWatch>() {
                             watch.forget(window.label());
                         }
+                        // Nor is it sent its projects' Repos view any more (V2.5).
+                        // And a project no window holds the view of asks no status (M5).
+                        if let Some(viewers) = window.try_state::<reposevents::Viewers>() {
+                            let planes = window.try_state::<planes::Planes>();
+                            reposmodel::window_gone(planes.as_deref(), &viewers, window.label());
+                        }
                         // Nor the theme folders it draws from (#2324).
                         themewatch::forget(window.label());
                         // And its ⌘⇧F searches stop (FM-8).
@@ -4339,11 +4615,6 @@ pub fn run() {
                     })
                 });
                 app.manage(failing);
-                // With chats in the window's own process, a host a crashed window left is ended,
-                // with the chats it kept, before this window puts any back (#2004).
-                if !hostedsessions::chats_run_in_the_host() {
-                    host.ending_a_host_it_finds();
-                }
                 // While something keeps the host running, its service manager runs it, and the
                 // window connects to that one (FD-17, ADR 0068 §3).
                 if let Some((manager, runs_it)) = loginitems::manager() {
@@ -4566,7 +4837,10 @@ pub fn run() {
                 branchwatch::BranchWatch::new(
                     {
                         let app = app.handle().clone();
-                        std::sync::Arc::new(move |window: &str, branches| {
+                        std::sync::Arc::new(move |window: &str, branches: Vec<_>| {
+                            // The one watch per repo tells the measure workers too: no second
+                            // recursive watch (D2, R-252, C27).
+                            measure::branches_moved(&branches);
                             let _ = app.emit_to(
                                 window,
                                 branchwatch::CHANGED,
@@ -4610,6 +4884,8 @@ pub fn run() {
             // until a window says, and an empty answer means "not looking", so a notification
             // is sent rather than suppressed.
             app.manage(Showing::default());
+            // Which windows hold a project's Repos view open (V2.5, R-305).
+            app.manage(reposevents::Viewers::default());
             app.manage(tabwindows::Places::default());
             // The clipboard a vault's Copy writes to, and what it wrote, for the clear a minute
             // later and the one at exit.
@@ -4743,6 +5019,24 @@ pub fn run() {
                     }
                 });
             app.manage(batches.clone());
+            // The merge watches (C2): one per forge account, on the one clock every project's
+            // sweeper waits on, hidden until a window says what it shows. Each answer is heard
+            // by what a changed list makes due (C3.1), which hands each project's sweeper its
+            // merges and asks the forge for its fresh runs.
+            let app_clock: std::sync::Arc<dyn purlis_core::forge::budget::Time> =
+                std::sync::Arc::new(purlis_core::forge::budget::SystemClock::new());
+            let merges_seen = mergeseen::MergesSeen::for_the_app(
+                std::sync::Arc::clone(&app_clock),
+                purlis_core::sweep::Limits::default(),
+            );
+            let merge_watches = mergewatch::MergeWatches::for_the_app(
+                std::sync::Arc::clone(&app_clock),
+                merges_seen.hears(),
+            );
+            merges_seen.attach(&merge_watches);
+            mergewatch::hold_for_the_app(&merge_watches);
+            app.manage(sweeper::AppClock(std::sync::Arc::clone(&app_clock)));
+            app.manage(std::sync::Arc::clone(&merge_watches));
             // The registry is managed BEFORE a plane is opened, because opening one starts
             // programs, and a program that dies at once tells the board, which tells the
             // window, which asks this registry what the chat is called.
@@ -5013,6 +5307,19 @@ pub fn run() {
                         );
                     })
                 })
+                // A hibernated chat whose unsent text changed: its pane reads it again (SC-4d,
+                // #7633).
+                .telling_hibernation_changes({
+                    let window = app.handle().clone();
+                    std::sync::Arc::new(move |told: hibernation::Changed| {
+                        windows::emit_for_plane(
+                            &window,
+                            &told.plane.clone(),
+                            hibernation::CHANGED,
+                            &told,
+                        );
+                    })
+                })
                 // A chat whose program ended with its session host: the window says so on its
                 // pane, with Resume (#2007).
                 .telling_lost_chats({
@@ -5039,6 +5346,10 @@ pub fn run() {
                         );
                     })
                 })
+                // Each project's whole list of prerequisites, to every window: a project not in
+                // front shows a dot on its tab, and an answer in one window closes the modal in
+                // each (ADR 0130 §2, §8).
+                .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({
@@ -5108,6 +5419,24 @@ pub fn run() {
                         );
                     })
                 })
+                // Each project held reads its folders on a sweeper of its own (V2.3), and what
+                // moves in its Repos view follows to the windows holding the view (V2.5); its
+                // listings tell the merge watches, and its fresh sweeps answer from them (C2).
+                .telling_sweeper(sweeper::every_held_project(
+                    app_clock,
+                    {
+                        let window = app.handle().clone();
+                        std::sync::Arc::new(
+                            move |plane: &PlaneId,
+                                  event: &purlis_core::reposmodel::changed::ReposModelChanged,
+                                  acts: &[reposevents::Acted]| {
+                                windows::emit_repos_model_changed(&window, plane, event, acts);
+                            },
+                        )
+                    },
+                    merge_watches,
+                    merges_seen,
+                ))
                 .telling_activity({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |heard: activity::ActivityHeard| {
@@ -5171,6 +5500,35 @@ pub fn run() {
                     })
                 }),
             ));
+            // **The gate of automatic hibernation** (SC-4g, #7636): it reads that class's hot
+            // target, and nothing while the class is not known, on a thread of its own.
+            {
+                let handle = app.handle().clone();
+                let gate = app.state::<planes::Planes>().gate().clone();
+                // The class read, from `Reading` to `Known`: the gate reads its target now. Told
+                // before the target is, so a read that ends in between is not missed.
+                let poked = std::sync::Arc::downgrade(&gate);
+                app.state::<diagnostics::Device>()
+                    .telling_known(std::sync::Arc::new(move || {
+                        if let Some(gate) = poked.upgrade() {
+                            gate.poke();
+                        }
+                    }));
+                gate.reads_its_target(std::sync::Arc::new(move || {
+                    match handle.state::<diagnostics::Device>().class() {
+                        diagnostics::DeviceClass::Known { hot_target, .. } => Some(hot_target),
+                        diagnostics::DeviceClass::Reading | diagnostics::DeviceClass::NotKnown => {
+                            None
+                        }
+                    }
+                }));
+                if let Err(why) = gate.start() {
+                    tracing::warn!(
+                        "purlis: the gate of automatic hibernation did not start ({why}): \
+                         no chat is hibernated by itself"
+                    );
+                }
+            }
 
             // The working directory, resolved ONCE, to decide which plane the first window
             // opens. Everything after this names its plane; nothing asks the working
@@ -5282,6 +5640,10 @@ fn heard_off_the_main_thread(window: &tauri::Window, heard: Heard) {
             |(window, heard): (tauri::Window, Heard)| match heard {
                 Heard::Focused(focused) => {
                     planewatch::window_focused(window.app_handle(), focused);
+                    // A window shown again after none was reads every watched repo now (R-214).
+                    if let Some(watches) = mergewatch::app() {
+                        watches.window_focused();
+                    }
                     tabwindows::looked_at_again(&window);
                 }
                 Heard::Placed => {
@@ -5325,6 +5687,8 @@ fn run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
         if matches!(event, tauri::RunEvent::Exit) {
             // First, so a restart finds the lock free (`instance.rs`).
             instance::let_go_at_exit(app);
+            // The last hour's answers, as a summary in the slow log (FS-M1a, #7893).
+            purlis_core::slowlog::answers::at_exit();
             // An extension's program still answering is killed with its whole process
             // group, so that nothing an extension was asked to run outlives the window
             // that asked (`purlis_core::executor`).

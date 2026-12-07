@@ -51,13 +51,183 @@ fn committed(dir: &Path, file: &str, text: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
+/// **The bytes of each bundle a runner took** (#7866), by the runner's own count: a send of
+/// nothing the runner lacks takes no bundle at all.
+#[derive(Clone, Default)]
+struct Taken {
+    bundles: Arc<std::sync::Mutex<Vec<u64>>>,
+    /// What the runner says it holds in place of what it does, where a test makes it claim
+    /// wrongly.
+    claimed: Arc<std::sync::Mutex<Option<CodeRefs>>>,
+    /// How many times the runner was asked which heads it holds.
+    heads_asked: Arc<std::sync::atomic::AtomicUsize>,
+    /// How long each take of a bundle took the runner's git (#3070).
+    took: Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
+}
+
+impl Taken {
+    fn bytes(&self) -> u64 {
+        self.bundles.lock().unwrap().iter().sum()
+    }
+
+    fn bundles(&self) -> usize {
+        self.bundles.lock().unwrap().len()
+    }
+}
+
+/// The core's code mover, as `purlis serve` runs it, counting each bundle it is handed.
+struct Counting {
+    moves: purlis_core::codelink::Moves,
+    taken: Taken,
+}
+
+impl Counting {
+    fn count(&self, bundle: Option<&Path>) {
+        if let Some(bundle) = bundle {
+            let bytes = std::fs::metadata(bundle)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            self.taken.bundles.lock().unwrap().push(bytes);
+        }
+    }
+}
+
+type CodeRefs = Vec<purlis_host::protocol::session::CodeRef>;
+type Refusal = purlis_host::protocol::session::Refusal;
+
+impl purlis_host::Code for Counting {
+    fn take(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[purlis_host::protocol::session::CodeRef],
+        checkout: Option<&str>,
+    ) -> Result<CodeRefs, Refusal> {
+        self.count(bundle);
+        let began = std::time::Instant::now();
+        let took = self.moves.take(project, repo, bundle, refs, checkout);
+        self.taken.took.lock().unwrap().push(began.elapsed());
+        took
+    }
+
+    fn give(
+        &self,
+        project: &Path,
+        repo: &str,
+        have: &[String],
+        into: &Path,
+    ) -> Result<(CodeRefs, bool), Refusal> {
+        self.moves.give(project, repo, have, into)
+    }
+
+    fn take_work(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[purlis_host::protocol::session::CodeRef],
+        checkout: &str,
+    ) -> Result<CodeRefs, Refusal> {
+        self.count(bundle);
+        self.moves.take_work(project, repo, bundle, refs, checkout)
+    }
+
+    fn give_work(
+        &self,
+        project: &Path,
+        repo: &str,
+        have: &[String],
+        into: &Path,
+    ) -> Result<(CodeRefs, bool), Refusal> {
+        self.moves.give_work(project, repo, have, into)
+    }
+
+    fn take_conversation(
+        &self,
+        project: &Path,
+        carried: &purlis_host::Carried,
+        from: &Path,
+    ) -> Result<(), Refusal> {
+        self.moves.take_conversation(project, carried, from)
+    }
+
+    fn give_conversation(
+        &self,
+        project: &Path,
+        carried: &purlis_host::Carried,
+        into: &Path,
+    ) -> Result<String, Refusal> {
+        self.moves.give_conversation(project, carried, into)
+    }
+
+    fn give_with_turns(
+        &self,
+        project: &Path,
+        repo: &str,
+        have: &[String],
+        into: &Path,
+    ) -> Result<(CodeRefs, bool), Refusal> {
+        self.moves.give_with_turns(project, repo, have, into)
+    }
+
+    fn clones_of(&self, project: &Path, workspace: &str) -> Result<Vec<String>, Refusal> {
+        self.moves.clones_of(project, workspace)
+    }
+
+    fn heads_held(&self, project: &Path, repo: &str) -> Result<CodeRefs, Refusal> {
+        self.taken
+            .heads_asked
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match self.taken.claimed.lock().unwrap().clone() {
+            Some(claimed) => Ok(claimed),
+            None => self.moves.heads_held(project, repo),
+        }
+    }
+
+    fn program_starting(&self, projects: &Path) -> Result<(), Refusal> {
+        self.moves.program_starting(projects)
+    }
+
+    fn repos_held(
+        &self,
+        projects: &Path,
+    ) -> Result<(Vec<purlis_host::protocol::session::RepoHeld>, Vec<String>), Refusal> {
+        self.moves.repos_held(projects)
+    }
+
+    fn read_file(
+        &self,
+        project: &Path,
+        cwd: Option<&Path>,
+        path: &str,
+        reach: purlis_host::protocol::session::FileReach,
+        at: Option<u64>,
+    ) -> Result<purlis_host::protocol::session::FileRead, Refusal> {
+        self.moves.read_file(project, cwd, path, reach, at)
+    }
+
+    fn origins_of(
+        &self,
+        project: &Path,
+        workspace: &str,
+        repos: &[String],
+    ) -> std::collections::BTreeMap<String, String> {
+        self.moves.origins_of(project, workspace, repos)
+    }
+}
+
 struct World {
     _dir: tempfile::TempDir,
     root: PathBuf,
     projects: PathBuf,
     sessions: HostedSessions,
+    /// Each bundle the pool's runner took, by its bytes.
+    taken: Taken,
     /// The fresh runner's host, where the world has one, for a window that comes to it anew.
     fresh: Option<Hosting>,
+    /// The pool's runner's host, for a window that comes to it anew.
+    pools_runner: Hosting,
     _runtime: tokio::runtime::Runtime,
 }
 
@@ -90,6 +260,7 @@ impl World {
 
         let projects = top.join("runner/projects");
         std::fs::create_dir_all(&projects).unwrap();
+        let taken = Taken::default();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -100,23 +271,44 @@ impl World {
             StandIns::default(),
         )
         .keeping_projects_in(projects.clone())
-        .moving_code_with(purlis_core::codelink::Moves::in_home(top.join("runner")));
+        .moving_code_with(Counting {
+            moves: purlis_core::codelink::Moves::in_home(top.join("runner")),
+            taken: taken.clone(),
+        });
+        let sessions = Self::window_on(&runner, &root, &runtime);
+        World {
+            _dir: dir,
+            root,
+            projects,
+            sessions,
+            taken,
+            fresh: None,
+            pools_runner: runner,
+            _runtime: runtime,
+        }
+    }
+
+    /// A window on the pool's runner `runner`, through a relay of its own, holding nothing yet.
+    fn window_on(
+        runner: &Hosting,
+        root: &Path,
+        runtime: &tokio::runtime::Runtime,
+    ) -> HostedSessions {
+        let runner = runner.clone();
         let relay = runtime.block_on(async move {
             purlis_host::Relay::new(Arc::new(move || {
                 let runner = runner.clone();
                 Box::pin(async move { Ok(crate::behaviour::linked_to(runner).await) })
             }))
         });
-        let (connection, _link) = crate::hostedsessions::tests::in_memory(relay, &runtime);
-        let sessions = HostedSessions::on_a_pools_runner(connection, &root);
-        World {
-            _dir: dir,
-            root,
-            projects,
-            sessions,
-            fresh: None,
-            _runtime: runtime,
-        }
+        let (connection, _link) = crate::hostedsessions::tests::in_memory(relay, runtime);
+        HostedSessions::on_a_pools_runner(connection, root)
+    }
+
+    /// What a chat's start in workspace `app` sends, through `sessions`, as the window makes it:
+    /// a start's harness is no part of what it sends, and these tests declare none.
+    fn starts_in_app(sessions: &HostedSessions) -> Result<(), String> {
+        sessions.sends_of_a_start_in_a_test("app")
     }
 
     /// [`World::new`], held on a chat's fresh runner, [`FRESH`] (#4569): the window's links to it
@@ -377,6 +569,218 @@ fn a_runner_that_lost_a_repository_since_the_last_send_is_sent_it_whole() {
     assert_eq!(
         std::fs::read_to_string(there.join("README")).unwrap(),
         "web\n"
+    );
+}
+
+/// **A reconnect keeps what the runner holds** (#7866, #7186 Q6): the window asks the runner
+/// which commits it holds of each repository, so a start after it sends none of them again.
+#[test]
+fn a_reconnect_followed_by_a_start_sends_nothing_the_runner_already_has() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    // Uncommitted work too: its snapshot is on the runner after the first send.
+    std::fs::write(web.join("login.rs"), "fn log_in() {}\n").unwrap();
+    let sent = Sent::default();
+    let (link, project) = world
+        .sessions
+        .link_of_a_start_in_a_test()
+        .expect("held, its own code sent");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send(&link, &project, &world.root, "", &sent).expect("sent");
+    assert!(world.taken.bytes() > 0, "the first send carries the code");
+
+    // The link goes and comes back: what was sent is forgotten, as a re-hold forgets it.
+    crate::runnercode::forget(&sent);
+    let before = (world.taken.bundles(), world.taken.bytes());
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    crate::runnercode::send(&link, &project, &world.root, "", &sent).expect("sent");
+
+    assert_eq!(
+        (world.taken.bundles(), world.taken.bytes()),
+        before,
+        "nothing the runner holds is sent again"
+    );
+}
+
+/// **A window that holds the project anew sends a start nothing the runner kept** (#7866): a new
+/// link, the project held again over it, as after the app starts again or a link the runner did
+/// not carry over, and the code it sends is asked of the runner first.
+#[test]
+fn a_start_from_a_window_that_holds_the_project_anew_sends_nothing_the_runner_kept() {
+    let world = World::new();
+    std::fs::write(
+        world.root.join("workspaces/app/web/login.rs"),
+        "fn log_in() {}\n",
+    )
+    .unwrap();
+    World::starts_in_app(&world.sessions).expect("the first start");
+    assert!(
+        world.kept().join("workspaces/app/web/login.rs").is_file(),
+        "the first start sent the clone"
+    );
+    let before = (world.taken.bundles(), world.taken.bytes());
+    let asked = world
+        .taken
+        .heads_asked
+        .load(std::sync::atomic::Ordering::SeqCst);
+
+    let again = World::window_on(&world.pools_runner, &world.root, &world._runtime);
+    World::starts_in_app(&again).expect("the start from the window that holds it anew");
+
+    assert!(
+        world
+            .taken
+            .heads_asked
+            .load(std::sync::atomic::Ordering::SeqCst)
+            > asked,
+        "the new window asked the runner what it holds"
+    );
+    assert_eq!(
+        (world.taken.bundles(), world.taken.bytes()),
+        before,
+        "nothing the runner holds is sent again"
+    );
+}
+
+/// **A new commit after a reconnect is all that goes** (#7866): what the runner holds is left out
+/// of the bundle, by its prerequisites.
+#[test]
+fn a_reconnect_followed_by_a_new_commit_sends_only_that_commit() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    // Bytes no compression shrinks, so the bundle's size is the code's.
+    let mut seed: u64 = 7866;
+    let big: String = (0..200_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            char::from(b'a' + (seed >> 59) as u8)
+        })
+        .collect();
+    std::fs::write(web.join("big.txt"), big).unwrap();
+    git(&web, &["add", "big.txt"]);
+    git(&web, &["commit", "-q", "-m", "big"]);
+    let sent = Sent::default();
+    let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+    let whole = world.taken.bytes();
+
+    crate::runnercode::forget(&sent);
+    let here = committed(&web, "login.rs", "fn log_in() {}\n");
+    // Uncommitted on top, so its snapshot, which the runner takes, carries the new commit there.
+    std::fs::write(web.join("login.rs"), "fn log_in() { done() }\n").unwrap();
+    let before = world.taken.bytes();
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+
+    let there = world.kept().join("workspaces/app/web");
+    git(&there, &["cat-file", "-e", &format!("{here}^{{commit}}")]);
+    let again = world.taken.bytes() - before;
+    assert!(
+        again * 10 < whole,
+        "only the new commit went: {again} bytes of a first send of {whole}"
+    );
+}
+
+/// **A wrong claim fails safe** (#7866): a runner that names a commit it does not hold is sent a
+/// bundle whose prerequisite it lacks, which git refuses by hash, and the send is made again
+/// whole.
+#[test]
+fn a_runner_that_claims_a_commit_it_does_not_hold_is_sent_the_code_whole() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    std::fs::write(web.join("login.rs"), "fn log_in() {}\n").unwrap();
+    let sent = Sent::default();
+    let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent).expect("sent");
+
+    let here = committed(&web, "login.rs", "fn log_in() { done() }\n");
+    std::fs::write(web.join("login.rs"), "fn log_in() { done(); }\n").unwrap();
+    *world.taken.claimed.lock().unwrap() = Some(vec![purlis_session_protocol::session::CodeRef {
+        name: "refs/heads/fix-login".into(),
+        oid: here.clone(),
+    }]);
+    crate::runnercode::forget(&sent);
+    let bundles = world.taken.bundles();
+    crate::runnercode::send_workspace(&link, &project, &world.root, "app", &sent)
+        .expect("sent again whole, where the runner refused what left out its claim");
+
+    assert_eq!(
+        world.taken.bundles() - bundles,
+        2,
+        "the send left out, then the send whole"
+    );
+    let there = world.kept().join("workspaces/app/web");
+    git(&there, &["cat-file", "-e", &format!("{here}^{{commit}}")]);
+    let snapshot = git(&there, &["rev-parse", "refs/purlis/snapshots/fix-login"]);
+    assert_eq!(
+        git(&there, &["show", &format!("{snapshot}:login.rs")]),
+        "fn log_in() { done(); }"
+    );
+}
+
+/// [`a_runner_that_claims_a_commit_it_does_not_hold_is_sent_the_code_whole`], for the send ahead
+/// of a move (#2048), which has no work tree's snapshot to carry.
+#[test]
+fn a_send_ahead_to_a_runner_that_claims_a_commit_it_does_not_hold_is_made_again_whole() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    let sent = Sent::default();
+    let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
+    crate::runnercode::send_ahead(&link, &project, &world.root, "app", &sent).expect("sent");
+
+    git(&web, &["checkout", "-q", "-b", "ahead"]);
+    let here = committed(&web, "login.rs", "fn log_in() {}\n");
+    let newer = committed(&web, "login.rs", "fn log_in() { done() }\n");
+    *world.taken.claimed.lock().unwrap() = Some(vec![purlis_session_protocol::session::CodeRef {
+        name: "refs/heads/fix-login".into(),
+        oid: here.clone(),
+    }]);
+    crate::runnercode::forget(&sent);
+    let bundles = world.taken.bundles();
+    crate::runnercode::send_ahead(&link, &project, &world.root, "app", &sent)
+        .expect("sent again whole, where the runner refused what left out its claim");
+
+    assert_eq!(
+        world.taken.bundles() - bundles,
+        2,
+        "the send left out, then the send whole"
+    );
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "refs/heads/ahead"]), newer);
+}
+
+/// [`a_runner_that_claims_a_commit_it_does_not_hold_is_sent_the_code_whole`], for the move of a
+/// chat's work tree to the runner (#2048): its branch, commits and uncommitted work.
+/// Seen red: with the move's whole retry taken out, the runner's refusal ended the move.
+#[test]
+fn a_work_move_to_a_runner_that_claims_a_commit_it_does_not_hold_is_made_again_whole() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    let sent = Sent::default();
+    let (link, project) = world.sessions.link_of_a_start_in_a_test().expect("held");
+    crate::runnercode::send_ahead(&link, &project, &world.root, "app", &sent).expect("sent");
+
+    let here = committed(&web, "login.rs", "fn log_in() {}\n");
+    let newer = committed(&web, "login.rs", "fn log_in() { done() }\n");
+    std::fs::write(web.join("login.rs"), "fn log_in() { done(); }\n").unwrap();
+    *world.taken.claimed.lock().unwrap() = Some(vec![purlis_session_protocol::session::CodeRef {
+        name: "refs/heads/fix-login".into(),
+        oid: here.clone(),
+    }]);
+    crate::runnercode::forget(&sent);
+    let bundles = world.taken.bundles();
+    crate::runnercode::move_workspace_to(&link, &project, &world.root, "app", &sent)
+        .expect("moved again whole, where the runner refused what left out its claim");
+
+    assert_eq!(
+        world.taken.bundles() - bundles,
+        2,
+        "the move left out, then the move whole"
+    );
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "HEAD"]), newer);
+    assert_eq!(
+        std::fs::read_to_string(there.join("login.rs")).unwrap(),
+        "fn log_in() { done(); }\n"
     );
 }
 
@@ -1081,4 +1485,227 @@ fn a_name_held_here_by_no_clone_work_moves_for_is_said_with_why() {
     assert!(docs.contains(".git is a file"), "{docs}");
     assert_eq!(super::held_back_here(&root, "alpha", "api"), None);
     assert_eq!(super::held_back_here(&root, "alpha", "new"), None);
+}
+
+/// **Only the runner's refusal is worth a send made again whole** (#7866): a send that failed
+/// here, or ran out of its time, fails whole the same way, so it is said at once; one the runner
+/// refused goes again with nothing left out, and where that is refused too both are said.
+#[test]
+fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first() {
+    use crate::hostedsessions::NotSent;
+    let have = vec!["953ec40d20f02dbd1883899814e3e72e185f24b7".to_owned()];
+    let refused = |why: &str| NotSent {
+        refused: true,
+        ..NotSent::from(why.to_owned())
+    };
+
+    let mut tries = Vec::new();
+    let here = super::whole_if_refused(&have, |have| {
+        tries.push(have.len());
+        Err::<(), _>(NotSent::from("there is no room on this machine".to_owned()))
+    });
+    assert_eq!(
+        here.map_err(String::from),
+        Err("there is no room on this machine".to_owned())
+    );
+    assert_eq!(tries, [1], "a failure here is not sent again");
+
+    let mut tries = Vec::new();
+    let whole = super::whole_if_refused(&have, |have| {
+        tries.push(have.len());
+        if have.is_empty() {
+            Ok(7)
+        } else {
+            Err(refused("lacks these prerequisite commits"))
+        }
+    });
+    assert_eq!(whole, Ok(7));
+    assert_eq!(tries, [1, 0], "left out, then whole");
+
+    let twice = super::whole_if_refused(&have, |have| {
+        Err::<(), _>(refused(if have.is_empty() {
+            "this runner takes no more code"
+        } else {
+            "lacks these prerequisite commits"
+        }))
+    })
+    .unwrap_err()
+    .why;
+    assert!(
+        twice.starts_with("this runner takes no more code"),
+        "{twice}"
+    );
+    assert!(
+        twice.contains("lacks these prerequisite commits"),
+        "{twice}"
+    );
+
+    let mut tries = 0;
+    let nothing_left_out = super::whole_if_refused(&[], |_| {
+        tries += 1;
+        Err::<(), _>(refused("this runner takes no more code"))
+    });
+    assert_eq!(
+        nothing_left_out.map_err(String::from),
+        Err("this runner takes no more code".to_owned())
+    );
+    assert_eq!(tries, 1, "a send that left nothing out is not made again");
+}
+
+/// **A large first send to a pool's runner, measured** (#3070): a project whose own repository
+/// holds `PURLIS_MEASURE_MIB` MiB (400 unless told) of bytes that do not compress, in 1 MiB files,
+/// sent whole through this machine's host and its relay to the runner's, real git at both ends.
+/// Prints how long the bundle, the bytes and the runner's take each took, and the longest the
+/// start's step line saw no byte move while bytes were still to go: what the stall bound is
+/// held against. Run by hand: `cargo test -p purlis-app --lib -- --ignored
+/// a_large_first_send_is_measured --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand"]
+// Its numbers are what it is run for, read with `--nocapture`.
+#[allow(clippy::disallowed_macros)]
+fn a_large_first_send_is_measured() {
+    use purlis_session_protocol::steps::{self, StartId};
+    let mib: usize = std::env::var("PURLIS_MEASURE_MIB")
+        .ok()
+        .and_then(|said| said.parse().ok())
+        .unwrap_or(400);
+    let world = World::new();
+    // Bytes that do not compress, so the bundle is as large as the repository.
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut chunk = vec![0u8; 1 << 20];
+    std::fs::create_dir_all(world.root.join("large")).unwrap();
+    for at in 0..mib {
+        for word in chunk.chunks_mut(8) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            word.copy_from_slice(&seed.to_le_bytes()[..word.len()]);
+        }
+        std::fs::write(world.root.join(format!("large/{at:04}.bin")), &chunk).unwrap();
+    }
+    git(&world.root, &["add", "large"]);
+    git(&world.root, &["commit", "-q", "-m", "large"]);
+
+    let bundled_at = std::time::Instant::now();
+    let probe = world.root.parent().unwrap().join("probe.bundle");
+    git(
+        &world.root,
+        &["bundle", "create", probe.to_str().unwrap(), "main"],
+    );
+    let bundled = bundled_at.elapsed();
+    let bundle_mib = std::fs::metadata(&probe).unwrap().len() >> 20;
+    std::fs::remove_file(&probe).unwrap();
+
+    let start = StartId::mint();
+    let watching = {
+        let start = start.clone();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = Arc::clone(&done);
+        let watcher = std::thread::spawn(move || {
+            let mut longest = std::time::Duration::ZERO;
+            let mut last = (0u64, std::time::Instant::now());
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Some(now) = steps::now_for(&start)
+                    && let Some((moved, of)) = now.moved
+                {
+                    if moved != last.0 {
+                        last = (moved, std::time::Instant::now());
+                    } else if moved < of {
+                        longest = longest.max(last.1.elapsed());
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            longest
+        });
+        (done, watcher)
+    };
+    // A start's hold sends the project's own code to the runner: the first send.
+    let began = std::time::Instant::now();
+    {
+        let _starting = steps::starting(start.clone());
+        world
+            .sessions
+            .link_of_a_start_in_a_test()
+            .expect("held, its code sent");
+    }
+    let whole = began.elapsed();
+    watching.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    let longest_quiet = watching.1.join().unwrap();
+    let took = world.taken.took.lock().unwrap().clone();
+    let take: std::time::Duration = took.iter().sum();
+
+    eprintln!(
+        "measured #3070: {mib} MiB repository, {bundle_mib} MiB bundle ({} MiB carried), \
+         git bundle {bundled:?}, whole send {whole:?}, runner's take {take:?}, \
+         longest with nothing moving mid-send {longest_quiet:?}",
+        world.taken.bytes() >> 20
+    );
+    assert!(
+        world.taken.bytes() >> 20 >= (mib as u64) * 9 / 10,
+        "it all went"
+    );
+}
+
+/// **A send, a start's or ahead, or a move the runner may have taken is never said as one that
+/// did not reach it** (#8550): its link ended once every byte had gone, so the runner has the
+/// whole of it.
+#[test]
+fn a_send_or_a_move_the_runner_may_have_taken_never_says_it_did_not_reach_it() {
+    use crate::hostedsessions::NotSent;
+    let reached = NotSent {
+        reached: true,
+        ..NotSent::from("the link is closed".to_owned())
+    };
+
+    let ahead = crate::runnercode::not_sent("workspaces/app/web", &reached);
+    let moved = crate::runnercode::not_moved("workspaces/app/web", &reached);
+
+    assert!(!ahead.contains("did not reach"), "{ahead}");
+    assert!(ahead.contains("went to the runner whole"), "{ahead}");
+    assert!(!moved.contains("did not move"), "{moved}");
+    assert!(moved.contains("went to the runner whole"), "{moved}");
+}
+
+/// **A send, a start's or ahead, or a move that came short says it did not reach the runner**
+/// (#8550's guard).
+#[test]
+fn a_send_or_a_move_that_came_short_says_it_did_not_reach_the_runner() {
+    use crate::hostedsessions::NotSent;
+    let short = NotSent::from("the link is closed".to_owned());
+
+    let ahead = crate::runnercode::not_sent("workspaces/app/web", &short);
+    let moved = crate::runnercode::not_moved("workspaces/app/web", &short);
+
+    assert!(ahead.contains("did not reach the runner"), "{ahead}");
+    assert!(moved.contains("did not move to the runner"), "{moved}");
+}
+
+/// **A send made again whole whose link ends once every byte has gone keeps that the runner may
+/// have taken it** (#8550, #8679): the send that left out what the runner held is refused, the
+/// one made whole all goes and its link ends, and it is the second's word that is kept.
+#[test]
+fn a_send_made_again_whole_keeps_that_the_runner_may_have_taken_it() {
+    use crate::hostedsessions::NotSent;
+    let mut sends = 0;
+
+    let answered: Result<(), NotSent> = super::whole_if_refused(&["0123".to_owned()], |have| {
+        sends += 1;
+        Err(if have.is_empty() {
+            NotSent {
+                reached: true,
+                ..NotSent::from("the link is closed".to_owned())
+            }
+        } else {
+            NotSent {
+                refused: true,
+                ..NotSent::from("a prerequisite is missing".to_owned())
+            }
+        })
+    });
+
+    let not_sent = answered.unwrap_err();
+    assert_eq!(sends, 2);
+    assert!(not_sent.reached, "{not_sent:?}");
+    assert!(!not_sent.refused, "{not_sent:?}");
 }

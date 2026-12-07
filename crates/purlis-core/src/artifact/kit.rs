@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn the_kept_types_are_what_the_catalogue_generates() {
         let now = types();
-        if std::env::var_os("ARTIFACT_KIT_BLESS").is_some() {
+        if crate::bless::var("ARTIFACT_KIT_BLESS").is_some() {
             let kept = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("artifact-kit")
                 .join(TYPES_FILE);

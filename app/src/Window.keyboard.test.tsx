@@ -110,6 +110,8 @@ function core({
     // A picked branch's files are drawn in Explorer's Files section (#1677), with its changes.
     if (cmd === "branch_tree") return { entries: [], more: 0 };
     if (cmd === "branch_status") return { changes: [], folders: [], more: 0, base: "main" };
+    // A picked branch is the cockpit's narrowing (N1), so its head asks how far it is.
+    if (cmd === "branch_ahead_behind") return { ahead: 0, behind: 0, base: "main" };
     if (cmd === "opened_chats") return chats;
     // Each chat has its tab on alpha's strip from the stored layout (#4758).
     if (cmd === "reopened_layout") return aTabForEachChat(chats, () => "alpha");
@@ -143,7 +145,16 @@ function core({
       return { workspace: a.workspace, repos: [], cache_refused: null };
     if (cmd === "worktree_list")
       return a.workspace === "alpha"
-        ? [{ piece: "one", path: `${CUT}/one`, branch: "one", wired: true, stale: false }]
+        ? [
+            {
+              piece: "one",
+              path: `${CUT}/one`,
+              branch: "one",
+              name: "one",
+              wired: true,
+              stale: false,
+            },
+          ]
         : [];
     if (cmd === "chat_states")
       return waiting.map((session) => ({ session, state: "waiting", queue: waiting, sequence: 1 }));

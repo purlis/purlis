@@ -30,6 +30,7 @@ on:
       - .github/actions/kind/**
       - .github/actions/cargo-deny/**
       - tools/operator-install*
+      - tools/fixture-images.mjs
       - tools/guide-commands*
       - .github/workflows/operator.yml
       # The desktop's side of a cluster runner, which the kind run checks too (#2056).
@@ -67,6 +68,16 @@ on:
       - crates/cluster-doctor/**
       - crates/purlis-core/src/poolsetup*
       - crates/purlis-core/tests/it/pool_setup_on_a_kind_cluster.rs
+      # Every crate the kind run's tests reach into by name, and each workspace crate it depends
+      # on, whole: one Hosting serves through every module of the host, its relay and routing
+      # too, over session-protocol's link (#8536). purlis-core, purlis-cli and the app are named
+      # file by file above. tools/operator-workflow.test.mjs reads kind.sh's tests and fails on
+      # such a crate missing here.
+      - crates/host/**
+      - crates/session-protocol/**
+      - crates/terminal/**
+      - crates/same-user/**
+      - crates/stand-in/**
   push:
     branches: [main]
     paths:
@@ -79,6 +90,7 @@ on:
       - .github/actions/kind/**
       - .github/actions/cargo-deny/**
       - tools/operator-install*
+      - tools/fixture-images.mjs
       - .github/workflows/operator.yml
       # The desktop's side of a cluster runner, which the kind run checks too (#2056).
       - crates/purlis-core/src/clusterpool*
@@ -115,6 +127,16 @@ on:
       - crates/cluster-doctor/**
       - crates/purlis-core/src/poolsetup*
       - crates/purlis-core/tests/it/pool_setup_on_a_kind_cluster.rs
+      # Every crate the kind run's tests reach into by name, and each workspace crate it depends
+      # on, whole: one Hosting serves through every module of the host, its relay and routing
+      # too, over session-protocol's link (#8536). purlis-core, purlis-cli and the app are named
+      # file by file above. tools/operator-workflow.test.mjs reads kind.sh's tests and fails on
+      # such a crate missing here.
+      - crates/host/**
+      - crates/session-protocol/**
+      - crates/terminal/**
+      - crates/same-user/**
+      - crates/stand-in/**
   # Nightly, so a new advisory against the operator's own lock, or a change elsewhere that
   # breaks the runner image the kind run builds, is reported though nothing here changed.
   schedule:
@@ -229,20 +251,32 @@ jobs:
           package-manager-cache: false
       # The runner image of this commit, from runner-image/Dockerfile, as `runner-image.yml`
       # builds it (the binary and purlis's plugin) but in a debug build: the operator is under
-      # test here, not the binary.
+      # test here, not the binary. Loaded into Docker, where kind.sh finds it. It is built on the
+      # base `runner-image/base.json` pins, pulled by digest, so Ubuntu's archive is not asked: a
+      # slow mirror ran the image's apt for 22 min and failed main on 2026-11-19 (#7781, #8248).
+      # Only a change to the base's own stage builds it here (`runner-image/build-here.sh`).
       - name: The runner image
+        env:
+          # runner-image/fetch-forge-programs.sh fetches gh's package through the API with it,
+          # when the base is built here.
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           cargo build --locked -p purlis-cli
           mkdir -p "$RUNNER_TEMP/runner"
           cp target/debug/purlis "$RUNNER_TEMP/runner/purlis"
           cp -R app/src-tauri/plugin "$RUNNER_TEMP/runner/plugin"
-          docker build -t purlis-runner:e2e -f runner-image/Dockerfile "$RUNNER_TEMP/runner"
+          runner-image/build-here.sh "$RUNNER_TEMP/runner" purlis-runner:e2e
+      # The operator's image of this commit, its CA bundle copied out of the runner base
+      # `runner-image/base.json` pins, so Ubuntu's archive is not asked here either
+      # (`operator/build-here.sh`, ADR 0078 as amended 2026-11-30).
       - name: The operator's image
         run: |
+          set -euo pipefail
           cargo build --locked --manifest-path operator/Cargo.toml
           mkdir -p "$RUNNER_TEMP/operator"
           cp operator/target/debug/purlis-cluster-operator "$RUNNER_TEMP/operator/"
-          docker build -t purlis-cluster-operator:e2e -f operator/Dockerfile "$RUNNER_TEMP/operator"
+          operator/build-here.sh "$RUNNER_TEMP/operator" purlis-cluster-operator:e2e
       - name: A Pool and a Claim on kind, with the pinned agent-sandbox
         run: operator/e2e/kind.sh purlis-runner:e2e purlis-cluster-operator:e2e
 

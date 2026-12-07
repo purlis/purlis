@@ -8,13 +8,20 @@ import { test } from "node:test";
 
 import {
   CANARY,
+  NEVER_SHIPPED,
   SHIPPING_WORKFLOWS,
   TAURI_PROJECT,
   TEST_ONLY,
+  TEST_ONLY_CRATES,
   annotations,
   builds,
+  canarySees,
+  crateAnnotations,
+  dependents,
   enablers,
   listErrors,
+  notInTheGraph,
+  testOnlyCrateErrors,
   tauriConfigFeatures,
   NOT_SHIPPING,
   workflowErrors,
@@ -51,6 +58,20 @@ const fromADependencyLine = [
 ].join("\n");
 
 const FEATURE = { crate: "purlis-session-protocol", feature: "any-stream" };
+
+// `purlis-core`'s `specta` ships: the app's release build turns it on to export the Repos
+// view's model from core's own types (D28.1, #8131). So it is in neither list, and a build that
+// leaves it out (the `purlis` CLI's) is not refused for it either.
+test("purlis-core's specta feature ships, so it is neither test-only nor never shipped", () => {
+  const listed = [...TEST_ONLY, ...NEVER_SHIPPED].filter(
+    ({ crate, feature }) => crate === "purlis-core" && feature === "specta",
+  );
+  assert.deepEqual(listed, []);
+  const manifest = readFileSync(new URL("../crates/purlis-core/Cargo.toml", import.meta.url), "utf8");
+  assert.match(manifest, /^specta = \["dep:specta"\]$/m, "the feature is declared, so this pins a real one");
+  const app = readFileSync(new URL("../app/src-tauri/Cargo.toml", import.meta.url), "utf8");
+  assert.match(app, /^purlis-core = \{ workspace = true, features = \["specta"\] \}$/m);
+});
 
 test("a release build without the feature has nothing to name", () => {
   assert.deepEqual(enablers(clean, FEATURE), []);
@@ -307,6 +328,41 @@ test("a push to a registry on the job's own loopback publishes nothing", () => {
   }
 });
 
+test("a build whose only output is a cache in the Actions cache publishes nothing, and any other output or cache does", () => {
+  const listed = Object.keys(NOT_SHIPPING)[0];
+  const step = (...inputs) =>
+    [
+      "      - name: The apt layer",
+      "        uses: docker/build-push-action@0123456789abcdef0123456789abcdef01234567 # v7",
+      "        with:",
+      "          file: runner-image/Dockerfile",
+      ...inputs.map((i) => `          ${i}`),
+      "      - run: cargo build -p a",
+    ].join("\n");
+  const gha = "cache-to: type=gha,mode=min,scope=x,ignore-error=true";
+  const onMain = "cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope=x-{0}', runner.arch) || '' }}";
+  for (const text of [
+    step("outputs: type=cacheonly", "cache-from: type=gha,scope=x", gha),
+    step("outputs: type=cacheonly", onMain),
+    step("outputs: type=cacheonly"),
+  ]) {
+    assert.deepEqual(workflowErrors([{ name: listed, text }]), [], text);
+  }
+  for (const text of [
+    step("outputs: type=cacheonly", "cache-to: type=registry,ref=ghcr.io/purlis/cache"),
+    step("outputs: type=cacheonly", "cache-to: |\n            type=gha"),
+    step("outputs: type=cacheonly", "cache-to: type=gha,url=https://cache.example.com/,mode=max"),
+    step("outputs: type=cacheonly", "cache-to: type=gha,scope=x,${{ vars.EXTRA_CACHE }}"),
+    step("outputs: type=cacheonly", "cache-to: ${{ format('type=gha,{0}', vars.MORE) }}"),
+    step("outputs: type=cacheonly", gha, "push: true"),
+    step("outputs: type=registry", gha),
+    step(gha),
+    `${step("outputs: type=cacheonly", gha)}\n      - run: docker push ghcr.io/purlis/x:y`,
+  ]) {
+    assert.match(workflowErrors([{ name: listed, text }])[0]?.error ?? "", /publishes/, text);
+  }
+});
+
 test("cargo run or test with a release profile is a build, never skipped", () => {
   assert.deepEqual(one("cargo run --locked --release -p release-manifest -- --out x"), {
     line: 1, manifest: "Cargo.toml", packages: ["release-manifest"],
@@ -349,7 +405,7 @@ test("every workflow today that ships a build is listed", () => {
 // reads: each package's name and its features.
 const workspace = [
   { name: "purlis-session-protocol", features: { "any-stream": [], bench: ["tokio/rt-multi-thread"] } },
-  { name: "purlis-core", features: { fenced: [], "test-support": [] } },
+  { name: "purlis-core", features: { fenced: [], "test-support": ["e2e-clock"], "e2e-clock": [] } },
   { name: "purlis-host", features: { "test-support": [] } },
   { name: "purlis-skills", features: { "test-support": [] } },
   { name: "purlis-terminal", features: { "test-support": [] } },
@@ -379,6 +435,45 @@ test("a listed feature no package has any more, or one with no canary, is an err
   assert.deepEqual(listErrors(withIt, unwatched), ["TEST_ONLY lists purlis-cli/test-support with no CANARY to show this check still sees it"]);
 });
 
+test("a build whose graph has no crate of the list is told apart from cargo failing", () => {
+  // As cargo 1.100 printed it for `cargo tree -i tauri -p release-manifest`, on 2026-11-29.
+  const absent = "error: package ID specification `tauri` did not match any packages\n\nhelp: a package with a similar name exists: `tar`\n";
+  assert.equal(notInTheGraph(absent, "tauri"), true);
+  assert.equal(notInTheGraph(absent, "purlis-core"), false);
+  assert.equal(notInTheGraph("error: failed to parse lock file\n", "tauri"), false);
+});
+
+test("a release build that turns on Tauri's Web Inspector is an error on the manifest that did, directly or through a feature", () => {
+  const [devtools] = NEVER_SHIPPED;
+  assert.deepEqual([devtools.crate, devtools.feature], ["tauri", "devtools"]);
+  assert.deepEqual(devtools.canary, { package: "purlis-app", features: ["inspect"] });
+  const manifests = new Map([["purlis-app", "/w/app/src-tauri/Cargo.toml"]]);
+  // `purlis-app`'s [dependencies] asking Tauri for it, and a default feature that does.
+  const direct = [
+    "0tauri v2.9.0",
+    '1tauri feature "devtools"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri)",
+    '1tauri feature "default"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri) (*)",
+  ].join("\n");
+  const byDefault = [
+    "0tauri v2.9.0",
+    '1tauri feature "devtools"',
+    '2purlis-app feature "x"',
+    '3purlis-app feature "default" (command-line)',
+    '1tauri feature "default"',
+    "2purlis-app v0.4.2 (/w/app/src-tauri)",
+  ].join("\n");
+  const said = (tree) =>
+    annotations({ found: enablers(tree, devtools), test: devtools, build: "the build at release.yml:9 (purlis-app)", manifests, root: "/w" });
+  assert.deepEqual(said(direct), [
+    "::error file=app/src-tauri/Cargo.toml,title=a feature that never ships in a release build::" +
+      "purlis-app turns on tauri's `devtools` in its [dependencies], so the build at release.yml:9 (purlis-app) carries it. " +
+      "Turn it on only from a feature no release build names, as purlis-app's `inspect` does.",
+  ]);
+  assert.match(said(byDefault)[0], /purlis-app turns on tauri's `devtools` from its feature `x` \(asked for by purlis-app feature `default`\)/);
+});
+
 test("a release build that turns on any listed test-only feature is an error on the manifest that did", () => {
   const manifests = new Map([["purlis-cli", "/w/crates/purlis-cli/Cargo.toml"]]);
   for (const test of TEST_ONLY) {
@@ -399,4 +494,77 @@ test("a release build that turns on any listed test-only feature is an error on 
         "so the build at release.yml:9 (purlis-cli) carries it. Ask for it from [dev-dependencies] only.",
     ]);
   }
+});
+
+test("a canary sees a feature its tests turn on through another feature of the same crate", () => {
+  // `purlis-core/e2e-clock`, which `purlis-core/test-support` implies, as `cargo tree` inverts it
+  // for purlis-cli's build with its dev-dependencies.
+  const tree = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-core feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli) (*)",
+    '1purlis-core feature "default"',
+  ].join("\n");
+  const seen = enablers(tree, { crate: "purlis-core", feature: "e2e-clock" });
+  assert.equal(canarySees(seen, "purlis-cli", "purlis-core"), true);
+  assert.equal(canarySees(seen, "purlis-app", "purlis-core"), false);
+  assert.equal(canarySees(enablers(tree, { crate: "purlis-core", feature: "default" }), "purlis-cli", "purlis-core"), false);
+  // Through another crate's feature, it is not the canary's tests that turn it on.
+  const viaAnother = [
+    "0purlis-core v0.5.2 (/w/crates/purlis-core)",
+    '1purlis-core feature "e2e-clock"',
+    '2purlis-skills feature "test-support"',
+    "3purlis-cli v0.5.2 (/w/crates/purlis-cli)",
+  ].join("\n");
+  assert.equal(canarySees(enablers(viaAnother, { crate: "purlis-core", feature: "e2e-clock" }), "purlis-cli", "purlis-core"), false);
+});
+
+// `cargo tree --prefix depth -i fake-forge -e normal,build,dev -p purlis-core`, as it printed on
+// 2026-12-03 (paths shortened to `/w`): purlis-core's tests ask for the fake forge, and the fake
+// forge builds on purlis-core.
+const fakeForgeForCoresTests = [
+  "0fake-forge v0.5.2 (/w/crates/fake-forge)",
+  "1purlis-core v0.5.2 (/w/crates/purlis-core)",
+  "2fake-forge v0.5.2 (/w/crates/fake-forge) (*)",
+  "2purlis-core v0.5.2 (/w/crates/purlis-core) (*)",
+].join("\n");
+
+test("the fake forge is a test-only crate, its canary the core's tests, and publish = false", () => {
+  assert.deepEqual(TEST_ONLY_CRATES, [{ crate: "fake-forge", canary: "purlis-core" }]);
+  assert.deepEqual(dependents(fakeForgeForCoresTests, "fake-forge"), ["purlis-core"]);
+  const packages = [{ name: "purlis-core", publish: [] }, { name: "fake-forge", publish: [] }];
+  assert.deepEqual(testOnlyCrateErrors(packages), []);
+  assert.deepEqual(testOnlyCrateErrors(packages.map((p) => ({ ...p, publish: null }))), [
+    "fake-forge is a test-only crate and could be published: give it publish = false",
+  ]);
+  assert.deepEqual(testOnlyCrateErrors(packages.filter((p) => p.name !== "fake-forge")), [
+    "TEST_ONLY_CRATES lists fake-forge, and no package of the workspace is it",
+  ]);
+});
+
+test("a release build that depends on the fake forge is an error on the manifest that asks for it", () => {
+  // Seeded: `purlis-cli`'s `[dependencies]` names the fake forge, and the CLI's release build is read.
+  const seeded = ["0fake-forge v0.5.2 (/w/crates/fake-forge)", "1purlis-cli v0.5.2 (/w/crates/purlis-cli)"].join("\n");
+  const found = dependents(seeded, "fake-forge");
+  assert.deepEqual(found, ["purlis-cli"]);
+  assert.deepEqual(
+    crateAnnotations({
+      found,
+      crate: "fake-forge",
+      build: "the build at .github/workflows/release.yml:9 (purlis-cli)",
+      manifests: new Map([["purlis-cli", "/w/crates/purlis-cli/Cargo.toml"]]),
+      root: "/w",
+    }),
+    [
+      "::error file=crates/purlis-cli/Cargo.toml,title=a test-only crate in a release build::purlis-cli depends on fake-forge, " +
+        "a crate only tests may build, so the build at .github/workflows/release.yml:9 (purlis-cli) carries it. " +
+        "Ask for it from [dev-dependencies] only.",
+    ],
+  );
+});
+
+test("a build that holds the fake forge only on a dev edge prints nothing and depends on none; a tree of another root throws", () => {
+  assert.deepEqual(dependents("", "fake-forge"), []);
+  assert.throws(() => dependents("0purlis-core v0.5.2 (/w/crates/purlis-core)", "fake-forge"), /not rooted at fake-forge/);
 });

@@ -6,8 +6,12 @@
  * Each asserts what a person sees, from the page, never a component's internals.
  */
 
+import type { Decorator } from "@storybook/react-vite";
+import { createElement, useEffect, useRef, type ReactNode } from "react";
 import { expect, userEvent, waitFor } from "storybook/test";
 import { cellInTest } from "../.storybook/matrix";
+import { clockNow, clockPinned, pinClock } from "./rowClock";
+import { DEFAULT_TEXT, drawWindowText } from "./textDefaults";
 
 /** The global the screenshot gate puts its picture-taker on (`.storybook/screenshots.setup.ts`),
  *  only where pictures are taken. */
@@ -338,6 +342,93 @@ export function expectFocusInSight(): void {
   );
 }
 
+/**
+ * **A menu or a tooltip is drawn whole** (R-392, #8117): its box has a size, and at each of its
+ * four corners and its centre what is drawn is the surface itself, so nothing clips it (a Panel
+ * isolated with `overflow: hidden`, say) and nothing is drawn over it. A tooltip under the
+ * keyboard takes no pointer (`tooltip.css`), and nothing that takes none is found at a point,
+ * so it takes one while it is measured. `step` names where in the story; `over`, the parts that
+ * might be drawn over it (a sticky line, a bar), each probed where it crosses the surface.
+ *
+ * **Call it once the surface has settled** (`untilSettled`), never inside `waitFor`: a tooltip's
+ * pointer is set and put back on its element, and `waitFor` runs its check again on every
+ * change in the document, so a check that fails would run for ever and the story never end.
+ */
+export function expectDrawnWhole(
+  surface: HTMLElement,
+  step: string,
+  over: readonly Element[] = [],
+): void {
+  const box = surface.getBoundingClientRect();
+  if (box.width === 0 || box.height === 0) throw new Error(`${step}: it is not drawn`);
+  // A rounded corner's point is taken inside its curve: a corner of radius r leaves r(1 - 1/√2)
+  // of its square outside the shape, and a point there is the page behind it.
+  const drawn = getComputedStyle(surface);
+  // A corner is read as the length it is drawn at; one a stylesheet writes as an expression the
+  // browser does not resolve here (`min(8px, 50%)`, the Purlis themes' `--radius-lg`) is taken
+  // at the most it can be, half the box's shorter side.
+  const most = Math.min(box.width, box.height) / 2;
+  const inset = (radius: string) => {
+    const px = /^\d+(\.\d+)?px$/.test(radius.trim()) ? parseFloat(radius) : most;
+    return Math.ceil(Math.min(px, most) * 0.3) + 2;
+  };
+  const [tl, tr, bl, br] = [
+    drawn.borderTopLeftRadius,
+    drawn.borderTopRightRadius,
+    drawn.borderBottomLeftRadius,
+    drawn.borderBottomRightRadius,
+  ].map(inset);
+  const points: [string, number, number][] = [
+    ["its top left corner", box.left + tl, box.top + tl],
+    ["its top right corner", box.right - tr, box.top + tr],
+    ["its bottom left corner", box.left + bl, box.bottom - bl],
+    ["its bottom right corner", box.right - br, box.bottom - br],
+    ["its centre", (box.left + box.right) / 2, (box.top + box.bottom) / 2],
+    // Where a part that might be drawn over it (`over`) crosses it, the middle of that crossing.
+    ...over.flatMap((part): [string, number, number][] => {
+      const at = part.getBoundingClientRect();
+      const left = Math.max(at.left, box.left);
+      const right = Math.min(at.right, box.right);
+      const top = Math.max(at.top, box.top);
+      const bottom = Math.min(at.bottom, box.bottom);
+      return left < right && top < bottom
+        ? [[`where ${describe(part)} crosses it`, (left + right) / 2, (top + bottom) / 2]]
+        : [];
+    }),
+  ];
+  // Only a surface that takes no pointer is changed while it is measured.
+  const takesNone = getComputedStyle(surface).pointerEvents === "none";
+  const was = surface.style.pointerEvents;
+  if (takesNone) surface.style.pointerEvents = "auto";
+  // Under a modal, React Aria makes the rest of the window inert, and an inert element is never
+  // found at a point: a part drawn over a dialog would go unseen. While measured, nothing is.
+  const inert = [...document.querySelectorAll<HTMLElement>("[inert]")];
+  for (const element of inert) element.inert = false;
+  try {
+    const cut = points.flatMap(([where, x, y]) => {
+      const there = document.elementFromPoint(x, y);
+      return there !== null && (there === surface || surface.contains(there))
+        ? []
+        : [
+            `${where} is ${there === null ? "outside the window" : `under ${describe(there)}`}` +
+              // What is drawn there, top first, so a failure says what lies over what.
+              ` (at ${Math.round(x)},${Math.round(y)}: ${document
+                .elementsFromPoint(x, y)
+                .slice(0, 3)
+                .map(describe)
+                .join(" over ")})`,
+          ];
+    });
+    if (cut.length > 0)
+      throw new Error(
+        `${step}: ${cut.join("; ")} (${boxSaid(box)}, corners ${drawn.borderRadius})`,
+      );
+  } finally {
+    for (const element of inert) element.inert = true;
+    if (takesNone) surface.style.pointerEvents = was;
+  }
+}
+
 /** A box, rounded, as `x,y wxh`. */
 function boxSaid(box: DOMRect): string {
   const r = Math.round;
@@ -489,4 +580,119 @@ export async function tabInto(target: () => Element | null, steps = 60): Promise
     await userEvent.tab();
   }
   await untilFocusWithin(target, "the keyboard reaches it by Tab");
+}
+
+/**
+ * **Holds a story's pin, or its root's size, for as long as the story is drawn**: `hold` runs
+ * before the story's first render, and the function it gives back when the story is torn down,
+ * so nothing it set leaks into the next story on the page. A strict mount's second effect holds
+ * it again.
+ */
+function ForItsStory({ hold, children }: { hold: () => () => void; children: ReactNode }) {
+  const release = useRef<(() => void) | undefined>(undefined);
+  release.current ??= hold();
+  useEffect(() => {
+    release.current ??= hold();
+    return () => {
+      release.current?.();
+      release.current = undefined;
+    };
+    // Held once for the story's life: a redraw of the decorator makes a new `hold`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return children;
+}
+
+/**
+ * **What the story kit undoes after every story test** (`.storybook/cell.setup.ts`): the pin and
+ * the doubled root. A decorator undoes its own when its story is torn down, but a story whose
+ * first render throws is never mounted, so its decorator's effect never runs to undo them.
+ */
+export function unpinAfterAStory(): void {
+  pinClock(undefined, false);
+  document.documentElement.style.removeProperty("font-size");
+}
+
+/**
+ * **The story reads `iso` as now** (#8114, R-607): a decorator that pins the time the window's
+ * clock reads (`rowClock.ts`'s `clockNow`, behind `useNow` and every age the window draws), so the
+ * story says the same age, and its picture is the same, on any day the run happens. The pin is
+ * cleared when the story is torn down. Every story that draws an age pins a now with it. The pin
+ * is the window's one clock, so it holds every story drawn beside it on a page (Storybook's docs
+ * page): only the story tests, one story at a time, rely on it.
+ */
+export function pinnedNow(iso: string): Decorator {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) throw new Error(`pinnedNow: ${iso} is not a time`);
+  return (Story) =>
+    createElement(ForItsStory, {
+      hold: () => {
+        // Held during the story's first render: nothing else is drawn again for it.
+        pinClock(at, false);
+        return () => pinClock(undefined);
+      },
+      children: createElement(Story),
+    });
+}
+
+/** **Moves the pinned now on by `ms`** and redraws what reads it: a play's way to see an age
+ *  grow. Only inside a story `pinnedNow` holds. */
+export function advance(ms: number): void {
+  // Pinned from the real clock, nothing would ever clear it.
+  if (!clockPinned()) throw new Error("advance: no pinnedNow holds this story");
+  pinClock(clockNow() + ms);
+}
+
+/**
+ * **The story at 200% text** (R-464's stand-in, G-6): a decorator that draws the root's text at
+ * 28 px, twice the window's 14 px (`textDefaults.ts`), for its story, and puts back what it was
+ * after. The window's sizes are rem on that root (`theme/geometry.css`), so text and controls
+ * double together. Check it with `expectReadableAtTwiceTheText`.
+ */
+export const atTwiceTheText: Decorator = (Story) =>
+  createElement(ForItsStory, {
+    hold: () => {
+      const root = document.documentElement;
+      const was = parseFloat(root.style.fontSize);
+      drawWindowText(DEFAULT_TEXT.window * 2, root);
+      return () => {
+        if (Number.isNaN(was)) root.style.removeProperty("font-size");
+        else drawWindowText(was, root);
+      };
+    },
+    children: createElement(Story),
+  });
+
+const scrollsSideways = (element: Element): boolean => {
+  const { overflowX } = getComputedStyle(element);
+  return (
+    (overflowX === "auto" || overflowX === "scroll") && element.scrollWidth > element.clientWidth
+  );
+};
+
+/**
+ * **At twice the text, nothing scrolls sideways and no row lies over another** (R-464's
+ * stand-in): neither the page nor anything in it that scrolls has more width than it shows, and
+ * no two of `rows`' boxes intersect. Throws naming each fault.
+ */
+export function expectReadableAtTwiceTheText(rows: readonly Element[]): void {
+  const faults: string[] = [];
+  const page = document.scrollingElement ?? document.documentElement;
+  if (page.scrollWidth > page.clientWidth)
+    faults.push(`the page scrolls sideways (${page.scrollWidth} px in ${page.clientWidth} px)`);
+  for (const element of document.body.querySelectorAll("*")) {
+    if (scrollsSideways(element)) faults.push(`${element.tagName.toLowerCase()} scrolls sideways`);
+  }
+  const boxes = rows.map((row) => row.getBoundingClientRect());
+  boxes.forEach((one, i) => {
+    boxes.slice(i + 1).forEach((other, j) => {
+      const apart =
+        one.right <= other.left ||
+        other.right <= one.left ||
+        one.bottom <= other.top ||
+        other.bottom <= one.top;
+      if (!apart) faults.push(`row ${i + 1} lies over row ${i + j + 2}`);
+    });
+  });
+  if (faults.length > 0) throw new Error(`at twice the text: ${faults.join("; ")}`);
 }

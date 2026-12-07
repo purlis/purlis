@@ -34,6 +34,10 @@ id = "stale-group"
 p50 = 42  # waits for the group it guards; 4 runs
 
 [[job]]
+id = "queue-verdict"
+p50 = 1  # two API reads on a push to main (#9069); not measured yet
+
+[[job]]
 id = "rust-build"
 p50 = 9  # an estimate, not yet measured: everything but the app, which ended its compile four minutes in, plus the probes and the archive
 
@@ -48,6 +52,18 @@ p50 = 16  # pools its four parts, which no longer wait for the app's build; an e
 [[job]]
 id = "rust-app"
 p50 = 9  # pools its two parts; an estimate, not yet measured
+
+[[job]]
+id = "rust-build-app-e2e"
+p50 = 22  # #8786, an estimate, not yet measured: the probes 3, the CLI about 3, then the app's e2e test build with its binary in one compile (the plain `rust-build-app`'s took 12.9 to 14.7 on main, 2026-12-03), plus setup
+
+[[job]]
+id = "rust-app-e2e-parts"
+p50 = 10  # #8786, pools its two parts; an estimate: `rust-app`'s parts took 8.6 to 10.7 on main for a suite of the same size
+
+[[job]]
+id = "rust-app-e2e"
+p50 = 1  # #8786: the check's old name, now only reading its build's and parts' results; it was 40, one job that built and ran everything
 
 [[job]]
 id = "git-lfs"
@@ -70,8 +86,20 @@ id = "parity"
 p50 = 26
 
 [[job]]
+id = "remote-parity-build"
+p50 = 22  # #8822 split the one job: its build was 19.6 min at the median of 15 full runs on 2026-12-02 and 03, plus the archives' upload; estimated, not measured, until a week of runs
+
+[[job]]
+id = "remote-parity-routes"
+p50 = 20  # #8822: the SSH, TLS, context, doctor, Podman, install and host steps (~12.4 min in the one job) with its own setup, images and machines (~6); estimated until a week of runs
+
+[[job]]
+id = "remote-parity-faults"
+p50 = 22  # #8822: the fault suite (8.6 min) and the behaviour suite (3.9) with its own setup, images and machines (~7); estimated until a week of runs
+
+[[job]]
 id = "remote-parity"
-p50 = 33
+p50 = 1  # lowered from 52 by #8822: the job is now the check that reads the build and both halves, one shell test on a bare runner
 
 [[job]]
 id = "remote-faults-notice"

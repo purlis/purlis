@@ -19,7 +19,7 @@
 
 use super::TagName;
 use crate::forge::Kind;
-use crate::mergehold::{LandAs, Repo, Request};
+use crate::mergehold::{HeadSha, LandAs, Repo, Request};
 
 /// **What a chat asked for**, in the words the request used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,20 +55,27 @@ pub enum Requested {
 }
 
 impl Requested {
-    /// The merge of request `number` of `repo`: what the GraphQL reading hands over for a
-    /// `mergePullRequest` it resolved to a recorded repository.
+    /// The merge of request `number` of `repo`: what a REST merge the proxy read hands over.
     pub fn merge_of(repo: Repo, number: u64) -> Requested {
-        Requested::land_of(repo, number, LandAs::Merge)
+        Requested::Merge(Request {
+            repo: Some(repo),
+            number,
+            act: LandAs::Merge,
+            pin: None,
+        })
     }
 
-    /// Request `number` of `repo` to be landed by `act`: what the GraphQL reading hands over for
-    /// a `mergePullRequest` ([`LandAs::Merge`]) or an `enqueuePullRequest` ([`LandAs::Enqueue`])
-    /// it resolved to a recorded repository. The person's press performs that act and no other (#7543).
-    pub fn land_of(repo: Repo, number: u64, act: LandAs) -> Requested {
+    /// Request `number` of `repo` to be landed by `act` at head `pin`: what the GraphQL reading
+    /// hands over for a `mergePullRequest` ([`LandAs::Merge`]) or an `enqueuePullRequest`
+    /// ([`LandAs::Enqueue`]) it resolved to a recorded repository. The person's press performs
+    /// that act and no other (#7543), and is asked only while the request is at the head the
+    /// chat pinned (#9070).
+    pub fn land_of(repo: Repo, number: u64, act: LandAs, pin: HeadSha) -> Requested {
         Requested::Merge(Request {
             repo: Some(repo),
             number,
             act,
+            pin: Some(pin),
         })
     }
 
@@ -124,8 +131,9 @@ pub enum Recognised {
 
 /// **The repos the person recorded for a chat** (D4), as the recogniser asks it.
 pub trait Recorded: Send + Sync {
-    /// The recorded repo `id` names on a forge of `kind`: GitHub's `owner/name`, and on GitLab a
-    /// project's path or its numeric id. `None` where `id` is not a recorded repo.
+    /// The recorded repo `id` names on a forge of `kind`: on GitHub its `owner/name` or the
+    /// numeric id the forge's read recorded for it, and on GitLab a project's path or its numeric
+    /// id. `None` where `id` is not a recorded repo.
     fn resolve(&self, kind: Kind, id: &str) -> Option<Repo>;
     /// Whether `repo` is a recorded repo.
     fn holds(&self, repo: &Repo) -> bool;
@@ -162,48 +170,55 @@ impl Call<'_> {
         self.param(name).as_deref() == Some("true")
     }
 
-    /// Whether the request sets one of the keys that ask the forge to merge later to true: in the
-    /// query, or in the body at any depth, as a bool or as the text a form sends.
+    /// Whether the request sets one of the keys that ask the forge to merge later to true
+    /// ([`asks_to_merge_later`]).
     fn sets_auto_merge(&self) -> bool {
-        const KEYS: [&str; 3] = [
-            "merge_when_pipeline_succeeds",
-            "auto_merge",
-            // The merge trains route's older name for the same ask.
-            "when_pipeline_succeeds",
-        ];
-        // GitLab coerces its booleans loosely (`1`, `t`, `yes`, `on`, ...): only these are off.
-        fn off_text(text: &str) -> bool {
-            matches!(text.to_ascii_lowercase().as_str(), "false" | "0" | "f")
-        }
-        fn on(value: &serde_json::Value) -> bool {
-            match value {
-                serde_json::Value::Null => false,
-                serde_json::Value::Bool(flag) => *flag,
-                serde_json::Value::String(text) => !off_text(text),
-                serde_json::Value::Number(number) => number.as_f64() != Some(0.0),
-                _ => true,
-            }
-        }
-        fn within(value: &serde_json::Value) -> bool {
-            match value {
-                serde_json::Value::Object(map) => map.iter().any(|(key, value)| {
-                    (KEYS.contains(&key.as_str()) && on(value)) || within(value)
-                }),
-                serde_json::Value::Array(items) => items.iter().any(within),
-                _ => false,
-            }
-        }
-        within(self.body)
-            || self
-                .query
-                .iter()
-                .any(|(key, value)| KEYS.contains(&key.as_str()) && !off_text(value))
+        asks_to_merge_later(self.body, self.query)
     }
 
     fn named(&self, name: &str) -> bool {
         self.body.get(name).is_some_and(|value| !value.is_null())
             || self.query.iter().any(|(key, _)| key == name)
     }
+}
+
+/// **Whether a request sets one of the keys that ask the forge to merge later to true**: in
+/// `pairs` (a query's, or a form's), or in `body` at any depth, as a bool or as the text a form
+/// sends. The hold refuses such a merge ([`Why::AutoMerge`]), and the merge routes never carry
+/// one (#8766).
+pub(crate) fn asks_to_merge_later(body: &serde_json::Value, pairs: &[(String, String)]) -> bool {
+    const KEYS: [&str; 3] = [
+        "merge_when_pipeline_succeeds",
+        "auto_merge",
+        // The merge trains route's older name for the same ask.
+        "when_pipeline_succeeds",
+    ];
+    // GitLab coerces its booleans loosely (`1`, `t`, `yes`, `on`, ...): only these are off.
+    fn off_text(text: &str) -> bool {
+        matches!(text.to_ascii_lowercase().as_str(), "false" | "0" | "f")
+    }
+    fn on(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Null => false,
+            serde_json::Value::Bool(flag) => *flag,
+            serde_json::Value::String(text) => !off_text(text),
+            serde_json::Value::Number(number) => number.as_f64() != Some(0.0),
+            _ => true,
+        }
+    }
+    fn within(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(map) => map
+                .iter()
+                .any(|(key, value)| (KEYS.contains(&key.as_str()) && on(value)) || within(value)),
+            serde_json::Value::Array(items) => items.iter().any(within),
+            _ => false,
+        }
+    }
+    within(body)
+        || pairs
+            .iter()
+            .any(|(key, value)| KEYS.contains(&key.as_str()) && !off_text(value))
 }
 
 /// **Reads one request**: a held act, a refusal, or none of them.
@@ -225,6 +240,12 @@ pub fn recognise(kind: Kind, call: &Call<'_>, recorded: &dyn Recorded) -> Recogn
                 ["api", "v3", "repos", owner, name, rest @ ..]
                 | ["repos", owner, name, rest @ ..] => (
                     format!("{owner}/{name}"),
+                    rest.iter().map(|part| (*part).to_owned()).collect(),
+                ),
+                // The same repo by its numeric id, as GitHub's `Link` header names it (#7958):
+                // the recorded repo whose id the forge's read gave, and no other ([`Recorded`]).
+                ["api", "v3", "repositories", id, rest @ ..] | ["repositories", id, rest @ ..] => (
+                    (*id).to_owned(),
                     rest.iter().map(|part| (*part).to_owned()).collect(),
                 ),
                 _ => return Recognised::Other,

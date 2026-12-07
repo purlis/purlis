@@ -101,6 +101,7 @@ fn the_app_merges_on_the_persons_press_and_the_chat_never_merges() {
         repo: None,
         number: 12,
         act: Default::default(),
+        pin: None,
     };
     let (asked, raised) = mergehold::asked(&holds, 4, &request, &|_| Ok((key(12), facts())), 1_000)
         .expect("the request is found");
@@ -138,7 +139,7 @@ fn a_merge_the_forge_refuses_waits_again_and_dont_merge_merges_nothing() {
     assert_eq!(holds.every().len(), 1);
 
     let forge = Forge::default();
-    assert!(holds.dont_merge(4, &key(12), the_window()));
+    assert_eq!(holds.dont_merge(4, &key(12), the_window()), Ok(()));
     assert_eq!(
         holds.press(4, &key(12), Seen::None, the_window(), &forge),
         Err(NotMerged::NotHeld)

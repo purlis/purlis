@@ -89,7 +89,9 @@ pub enum ChatLogRow {
     },
     /// The chat raised an ask, by its group's word.
     AskRaised { at: Option<String>, ask: String },
-    /// The chat's ask was answered: `allowed` or `refused`, and by whom: `window` or `inbox`.
+    /// The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
+    /// settled, `already_queued`, `already_merged` or `already_closed`; and by whom: `window`,
+    /// `inbox` or `forge`.
     AskAnswered {
         at: Option<String>,
         ask: String,
@@ -423,7 +425,7 @@ pub(crate) async fn chat_log(
         }
         None => return Err("purlis keeps no event log on this machine.".to_owned()),
     };
-    crate::off_the_window("reading a chat's log", move || {
+    crate::answer("chat_log", "reading a chat's log", move || {
         let events = purlis_core::eventlog::read(&dir).map_err(|why| why.to_string())?;
         let root = plane.root();
         let log = chat_log_with(&events, chat.as_deref(), &|call| {
@@ -588,7 +590,10 @@ pub(crate) async fn chat_blocks(
         // No log on this machine: no block is counted, and no marker is drawn.
         _ => return Ok(Vec::new()),
     };
-    crate::off_the_window("counting a chat's blocks", move || blocks_of(&dir, &asked)).await
+    crate::answer("chat_blocks", "counting a chat's blocks", move || {
+        blocks_of(&dir, &asked)
+    })
+    .await
 }
 
 #[cfg(test)]

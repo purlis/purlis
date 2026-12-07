@@ -1099,6 +1099,7 @@ fn a_worktree_task(piece: &str) -> Opening {
                 piece: piece.to_owned(),
                 branch: Some(piece.to_owned()),
                 removed: None,
+                kept: Vec::new(),
             }),
         },
         ..a_handoff()
@@ -3473,6 +3474,7 @@ fn a_task_as_lineage_wants_it() -> Opening {
             piece: "work-1".to_owned(),
             branch: Some(CUT.to_owned()),
             removed: None,
+            kept: Vec::new(),
         }),
     };
     opening

@@ -46,6 +46,75 @@ use crate::clusterpool::{self, Claimed, Kubectl, OperatorKey, PoolPin};
 use crate::dockerpool::{ContainerId, Docker, Image, Limits, Made, Runner, User};
 use crate::machine::{RUNNERS_FILE, RUNNERS_LOCK};
 
+/// **The pools this machine does not warm as a project opens** (#7866): beside
+/// [`RUNNERS_FILE`], never in it. Every key of that file is one a purlis before #7866 must know,
+/// and it refuses the whole file on one it does not; this file it never reads.
+pub const NOT_WARMED_FILE: &str = "pools-not-warmed.json";
+
+/// The pools named in [`NOT_WARMED_FILE`]: none where there is no file, `None` where it cannot be
+/// read, which warms no pool, since which the person turned off is not known.
+fn not_warmed(config_root: &Path) -> Option<std::collections::BTreeSet<String>> {
+    let path = crate::machine::dir(config_root).join(NOT_WARMED_FILE);
+    let text = match purlis_same_user::read_private_file(&path) {
+        Ok(text) => text,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Some(Default::default()),
+        Err(why) => {
+            tracing::warn!(
+                "purlis: {} could not be read, so no pool warms: {why}",
+                path.display()
+            );
+            return None;
+        }
+    };
+    let read = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .filter(|value| {
+            value.as_object().is_some_and(|fields| {
+                fields.len() == 2
+                    && fields.get("version").and_then(serde_json::Value::as_u64) == Some(1)
+            })
+        })
+        .and_then(|value| {
+            value
+                .get("pools")?
+                .as_array()?
+                .iter()
+                .map(|name| name.as_str().map(str::to_owned))
+                .collect::<Option<std::collections::BTreeSet<String>>>()
+        });
+    if read.is_none() {
+        tracing::warn!(
+            "purlis: {} is not as purlis writes it, so no pool warms",
+            path.display()
+        );
+    }
+    read
+}
+
+/// Writes `names` as [`NOT_WARMED_FILE`], or takes the file away where it names none.
+fn write_not_warmed(
+    config_root: &Path,
+    names: &std::collections::BTreeSet<String>,
+) -> Result<(), Refused> {
+    let said = |why: std::io::Error| {
+        Refused::Other(format!(
+            "which pools warm as a project opens could not be kept: {why}"
+        ))
+    };
+    let folder = purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))
+        .map_err(said)?;
+    if names.is_empty() {
+        return match std::fs::remove_file(crate::machine::dir(config_root).join(NOT_WARMED_FILE)) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(said(why)),
+            _ => Ok(()),
+        };
+    }
+    let text = serde_json::json!({ "version": 1, "pools": names });
+    folder
+        .replace_file(NOT_WARMED_FILE, format!("{text:#}\n").as_bytes())
+        .map_err(said)
+}
+
 pub mod left;
 
 /// Why a runner was not kept, or the runners could not be read.
@@ -119,6 +188,10 @@ pub struct Pool {
     /// a pool on another machine has one, and only for the pin it was given for. A pin kept again
     /// that differs takes it away ([`Pool::on_engine`]).
     owned: bool,
+    /// **Whether it warms as a project that uses it opens** (#7866, #7186 Q5): on unless the
+    /// person turned it off, which [`NOT_WARMED_FILE`] keeps, never its row; only of use to a pool
+    /// reached over SSH ([`Pool::warms_on_open`]).
+    warm_on_open: bool,
 }
 
 /// **The engine of a pool on another machine** (#6266, ADR 0123 §2–§3): the SSH route to it, and
@@ -289,6 +362,7 @@ impl Pool {
             remote: None,
             docker_context: None,
             owned: false,
+            warm_on_open: true,
         })
     }
 
@@ -329,6 +403,27 @@ impl Pool {
     /// 0123 §5): never for a pool on this machine's own engine, which needs no mark.
     pub fn owned(&self) -> bool {
         self.owned && self.remote.is_some()
+    }
+
+    /// **Whether a workspace that uses it opening warms it** (#7866, #7186 Q5): its forward opened
+    /// and its engine's pin checked, so the first start skips both. Only a pool reached over SSH,
+    /// which has a forward, and on unless the person turned it off.
+    pub fn warms_on_open(&self) -> bool {
+        self.warm_on_open && self.over_ssh()
+    }
+
+    /// **Whether its engine is on another machine reached over SSH** (#6266), which has a forward.
+    pub fn over_ssh(&self) -> bool {
+        matches!(self.remote, Some(RemoteEngine::Ssh(_)))
+    }
+
+    /// **This pool, warming on open or not** (#7866): what the person set in its settings.
+    #[must_use]
+    pub fn warming_on_open(self, on: bool) -> Pool {
+        Pool {
+            warm_on_open: on,
+            ..self
+        }
     }
 
     /// **This pool, its route read from the Docker context `name`** (#6268), or from none.
@@ -463,6 +558,7 @@ impl Pool {
             remote: self.remote.clone(),
             docker_context: self.docker_context.clone(),
             owned: self.owned,
+            warm_on_open: self.warm_on_open,
             ..Pool::new(&self.name, self.image.clone(), set)?
         })
     }
@@ -566,6 +662,22 @@ impl Kept {
     pub fn pool(&self) -> &str {
         self.of.as_deref().unwrap_or(self.name())
     }
+
+    /// **The name a link to this runner reports** (`relay_to`'s answer, #4071, #8734):
+    /// `<pool>/<runner>` with the link key it was pinned with, as a cluster's runner reports
+    /// ([`ClusterKept::reached`]): a link is bound to the key it was proved with.
+    pub fn reached(&self) -> String {
+        reached_name(self.pool(), self.name(), &self.pinned)
+    }
+}
+
+/// `<pool>/<runner>@<key>`: what a link to a runner reports, with the key it was pinned with
+/// ([`Kept::reached`], [`ClusterKept::reached`]).
+fn reached_name(pool: &str, runner: &str, pinned: &Pinned) -> String {
+    format!(
+        "{pool}/{runner}@{key}",
+        key = crate::runnerlink::hex_of(pinned.key.as_bytes())
+    )
 }
 
 /// What the file holds: the pools, then the runners, each in the order they were kept.
@@ -684,6 +796,13 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let mut pools = pools;
+    let cold = not_warmed(config_root);
+    for pool in &mut pools {
+        pool.warm_on_open = cold
+            .as_ref()
+            .is_some_and(|cold| !cold.contains(pool.name()));
+    }
     as_made(&mut runners, &runner_rows, &pools).ok_or_else(unreadable)?;
     let mut names: Vec<&str> = pools
         .iter()
@@ -722,6 +841,117 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
 pub fn read(config_root: &Path) -> Result<Vec<Kept>, Refused> {
     Ok(load(config_root)?.runners)
 }
+
+/// **Where a runner this machine paired is now, as the gone-runner rules read it** (#8473).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whereabouts {
+    /// `runners.json` keeps it.
+    Kept,
+    /// It is kept no more, and is left behind on the Docker engine that made it
+    /// ([`left`], #2587): a pool made again on the engine trusted now (#6270), or a removal
+    /// that found Docker answering as another engine. Its home, with its chats' conversations,
+    /// is still there, though purlis never links to it again.
+    LeftBehind {
+        /// Its home volume, where its chats' conversations are, on that engine.
+        home: String,
+        /// Its container's id, which no runner made later has, whatever its name (#8581).
+        container: String,
+    },
+    /// It is in neither list: gone for good, its home with it (#4168, #4350).
+    Gone,
+}
+
+/// **The runners this machine keeps and those it left behind**, read once, so each runner a
+/// gone-runner rule asks about is judged by one reading ([`Self::of`]).
+#[derive(Debug, Clone, Default)]
+pub struct Roster {
+    kept: std::collections::BTreeSet<String>,
+    /// Each runner left behind, by name, with its home volume and its container's id.
+    left: std::collections::BTreeMap<String, (String, String)>,
+}
+
+impl Roster {
+    /// The roster under `config_root`. None where it says nothing: `runners.json` can't be read
+    /// or keeps no runner, or `runners-left.json` can't be read, which may hold any runner
+    /// `runners.json` no longer lists.
+    pub fn read(config_root: &Path) -> Option<Roster> {
+        let kept: std::collections::BTreeSet<String> = read(config_root)
+            .ok()?
+            .iter()
+            .map(|kept| kept.name().to_owned())
+            .collect();
+        if kept.is_empty() {
+            return None;
+        }
+        let left = left::read(config_root)
+            .ok()?
+            .iter()
+            .map(Roster::row)
+            .collect();
+        Some(Roster { kept, left })
+    }
+
+    /// **The roster after a removal** (#8473): every runner of the removed pool is kept no more,
+    /// so each is gone, unless the removal left it behind on another engine, as one does where
+    /// Docker answered as another engine (#2587). A list left behind that can't be read leaves
+    /// each gone, as before it was read.
+    pub fn after_a_removal(config_root: &Path) -> Roster {
+        let left = left::read(config_root)
+            .unwrap_or_default()
+            .iter()
+            .map(Roster::row)
+            .collect();
+        Roster {
+            kept: std::collections::BTreeSet::new(),
+            left,
+        }
+    }
+
+    /// One runner left behind as the roster keeps it: by name, its home and its container.
+    fn row(left: &left::Left) -> (String, (String, String)) {
+        (
+            left.name().to_owned(),
+            (left.volume(), left.container().to_owned()),
+        )
+    }
+
+    /// Where the runner `name` is.
+    pub fn of(&self, name: &str) -> Whereabouts {
+        if self.kept.contains(name) {
+            Whereabouts::Kept
+        } else if let Some((home, container)) = self.left.get(name) {
+            Whereabouts::LeftBehind {
+                home: home.clone(),
+                container: container.clone(),
+            }
+        } else {
+            Whereabouts::Gone
+        }
+    }
+}
+
+/// **The name a new runner of `pool` is made under** (#8473): `wanted`, unless a runner left
+/// behind on another engine ([`left`]) has that name, when it is one `draw` draws for the pool
+/// ([`crate::dockerpool::remade_name`]). One name is one runner across `runners.json` and
+/// `runners-left.json`, so [`Roster::of`] never reads one runner for another. Where the runners
+/// left behind can't be read, a drawn name is used, as nothing says `wanted` is free. A name
+/// `purlis pool left-behind --remove` forgot is free again, though a chat's mark may still name
+/// its home: the mark names its container too, which no new runner has, and is judged by it
+/// ([`left::holds_home`], #8581).
+pub fn name_for_a_new_runner(
+    config_root: &Path,
+    pool: &str,
+    wanted: &str,
+    draw: &Draw<'_>,
+) -> Result<String, Refused> {
+    match left::read(config_root) {
+        Ok(left) if !left.iter().any(|one| one.name() == wanted) => Ok(wanted.to_owned()),
+        _ => draw(pool).map_err(|why| Refused::Other(why.0)),
+    }
+}
+
+/// What draws a name for a runner of a pool ([`crate::dockerpool::remade_name`]).
+pub type Draw<'a> = dyn Fn(&str) -> Result<String, crate::dockerpool::Refused> + 'a;
 
 /// The pools added under `config_root`, in the order they were added (#2679).
 pub fn pools(config_root: &Path) -> Result<Vec<Pool>, Refused> {
@@ -1143,6 +1373,23 @@ pub fn longest_login_of(config_root: &Path, name: &str) -> std::time::Duration {
         .unwrap_or(crate::profilestore::sign_in::driven::LONGEST)
 }
 
+/// **How long a link to pool `name`'s runner waits for one answer**: its "Longest wait for a
+/// runner's answer" as it stands (#4470, spec #4275), or that limit's default where no pool's
+/// limit can be read, so raising the limit moves every wait a link holds to it.
+#[must_use]
+pub fn longest_answer_of(config_root: &Path, name: &str) -> std::time::Duration {
+    answer_wait_in(&chosen_limits_of(config_root, name).unwrap_or_default())
+}
+
+/// [`longest_answer_of`], from a pool's limits already read: a link reads them once, for its
+/// wait and for what that wait running out offers (#8494).
+#[must_use]
+pub fn answer_wait_in(chosen: &crate::poollimits::Chosen) -> std::time::Duration {
+    chosen
+        .wait(crate::poollimits::LimitId::AnswerWait)
+        .unwrap_or(crate::poollimits::ANSWER_WAIT)
+}
+
 /// **Sets pool `name`'s limit `id` to `value`**, or, `None`, back to purlis's default (spec
 /// #4275), of either kind, under the file's lock. It applies as the limit says
 /// ([`crate::poollimits::TakesEffect`]). A value [`crate::poollimits::Limit::check`] refuses, or no such pool, is
@@ -1360,6 +1607,14 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     if held.pools.len() + held.clusters.len() != before {
         write(config_root, &held)?;
     }
+    // A pool added again under the name warms, as a new one does (#7866). Kept, the name warms
+    // nothing: never a reason to stop a removal that has changed the record.
+    if let Some(mut cold) = not_warmed(config_root).filter(|cold| cold.contains(name)) {
+        cold.remove(name);
+        if let Err(why) = write_not_warmed(config_root, &cold) {
+            tracing::warn!("purlis: pool {name} is still named as not warmed: {why}");
+        }
+    }
     // A pin change found of it goes with it (#6270).
     crate::poolsetup::pinchange::holds(name);
     // A choice left behind must never stop a removal, which has already changed the record.
@@ -1395,13 +1650,16 @@ pub fn keep(
 /// ([`crate::pools::add`]).
 pub fn keep_for_its_pool(
     config_root: &Path,
+    pool: &str,
     made: &Made,
     answered: &Pinned,
     ours: &Pinned,
     _locked: &Locked,
 ) -> Result<Kept, Refused> {
     let mut held = load(config_root)?;
-    let kept = keep_in(&mut held, made, answered, ours, true, None)?;
+    // Made under a name of its own (#8473): kept `of` the pool, as a runner made again is.
+    let of = (made.runner.name() != pool).then_some(pool);
+    let kept = keep_in(&mut held, made, answered, ours, true, of)?;
     write(config_root, &held)?;
     Ok(kept)
 }
@@ -1949,6 +2207,33 @@ fn to_row(kept: &Kept) -> serde_json::Value {
     row
 }
 
+/// **The desktop tag a runner's names carry, and the home volume where that keeps its earlier
+/// name** (#7192), from a row of `runners.json` or `runners-left.json` (#8473): each `None`
+/// where left out, as for a runner made before names carried one. `None` for a row whose either
+/// is not as purlis writes it: both end up in names handed to Docker.
+pub(crate) fn names_as_kept(
+    fields: &serde_json::Map<String, serde_json::Value>,
+) -> Option<(Option<String>, Option<String>)> {
+    let noted = |key: &str| match fields.get(key) {
+        None => Some(None),
+        Some(value) => value
+            .as_str()
+            .filter(|text| usable_noted(text))
+            .map(|text| Some(text.to_owned())),
+    };
+    let tag = noted("desktop")?;
+    let home_volume = noted("home_volume")?;
+    if tag.as_deref().is_some_and(|tag| {
+        tag.len() != 8 || !tag.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }) || home_volume
+        .as_deref()
+        .is_some_and(|volume| !crate::dockerpool::is_runner_volume_name(volume))
+    {
+        return None;
+    }
+    Some((tag, home_volume))
+}
+
 /// Whether `text`, an engine's id or a volume's `CreatedAt` as Docker printed it, can be kept
 /// (#4166, #4167): one short line of printable words. It is only ever compared.
 pub(crate) fn usable_noted(text: &str) -> bool {
@@ -2048,19 +2333,7 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
     };
     let engine = noted("engine")?;
     let home_created = noted("home_created")?;
-    // The desktop tag its names carry, and the home volume where that keeps its earlier name
-    // (#7192): left out for a runner made before names carried one.
-    let tag = noted("desktop")?;
-    let home_volume = noted("home_volume")?;
-    // Both end up in names handed to Docker: only what purlis writes is read (#7192).
-    if tag.as_deref().is_some_and(|tag| {
-        tag.len() != 8 || !tag.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    }) || home_volume
-        .as_deref()
-        .is_some_and(|volume| !crate::dockerpool::is_runner_volume_name(volume))
-    {
-        return None;
-    }
+    let (tag, home_volume) = names_as_kept(fields)?;
     if text("pool")? != "docker" {
         return None;
     }
@@ -2302,6 +2575,8 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
             Some(owned) == fields.get("pin")
         }
     };
+    // Read beside the file, never in its row (#7866, [`NOT_WARMED_FILE`]).
+    let warm_on_open = true;
     // A key that is there must be a number of its kind; one left out is the default.
     fn count<T: TryFrom<u64>>(value: Option<&serde_json::Value>) -> Option<Option<T>> {
         match value {
@@ -2358,6 +2633,7 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
             remote,
             docker_context,
             owned,
+            warm_on_open,
             ..pool
         })
 }
@@ -2849,12 +3125,7 @@ impl ClusterKept {
     /// with the link key it was pinned with, so a link made to a runner since forgotten never
     /// reads as the one kept under its name now.
     pub fn reached(&self) -> String {
-        format!(
-            "{name}/{runner}@{key}",
-            name = self.name,
-            runner = self.runner_name(),
-            key = crate::runnerlink::hex_of(self.pinned.key.as_bytes())
-        )
+        reached_name(&self.name, &self.runner_name(), &self.pinned)
     }
 }
 
@@ -3025,6 +3296,41 @@ pub fn set_remote_owned(
     }
     held.pools[at].owned = owned;
     write(config_root, &held)
+}
+
+/// **Has pool `name` warm when a workspace that uses it opens, or not** (#7866, #7186 Q5): the
+/// person's setting. Refused where no pool reached over SSH is kept by that name, and what is
+/// kept stays.
+pub fn set_pool_warms_on_open(config_root: &Path, name: &str, on: bool) -> Result<(), Refused> {
+    let _locked = lock(config_root);
+    let held = load(config_root)?;
+    let Some(at) = held
+        .pools
+        .iter()
+        .position(|pool| pool.name() == name && pool.over_ssh())
+    else {
+        return Err(Refused::Other(format!(
+            "no pool reached over SSH named {name} is on this machine, so there is nothing to warm"
+        )));
+    };
+    if held.pools[at].warm_on_open == on {
+        return Ok(());
+    }
+    let Some(mut cold) = not_warmed(config_root) else {
+        return Err(Refused::Other(format!(
+            "{} is not as purlis writes it, so which pools warm as a project opens is not known; \
+             remove it, and every pool warms again",
+            crate::machine::dir(config_root)
+                .join(NOT_WARMED_FILE)
+                .display()
+        )));
+    };
+    if on {
+        cold.remove(name);
+    } else {
+        cold.insert(name.to_owned());
+    }
+    write_not_warmed(config_root, &cold)
 }
 
 /// **Records the cluster pool `pool`, once** (#3292), under `_locked`: refused where a pool or

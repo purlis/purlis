@@ -110,6 +110,31 @@ pub struct Call {
     /// How long the transport waits. Not part of what a recording matches.
     #[serde(skip, default = "list_timeout")]
     pub timeout: Duration,
+    /// How the native transport's ETag store treats it, a `GET` alone ([`Conditional`]). Not
+    /// part of what a recording matches.
+    #[serde(skip, default)]
+    pub conditional: Conditional,
+}
+
+/// **How a `GET` uses the native transport's ETag store** (ADR 0070 §3; design §4.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Conditional {
+    /// Send the stored ETag as `If-None-Match`. A read that must see the page whatever was
+    /// stored, as a merge watch's first in its life, sends none.
+    pub ask: bool,
+    /// Keep the body beside the ETag, so a `304` hands it back. A read that tells a `304` by
+    /// its status alone, as the closed list does, keeps the tag only: a changed page of it can
+    /// be megabytes.
+    pub keep_body: bool,
+}
+
+impl Default for Conditional {
+    fn default() -> Self {
+        Self {
+            ask: true,
+            keep_body: true,
+        }
+    }
 }
 
 /// The timeout a deserialized `Call` (a recording) is given: the strict budget. A recording
@@ -128,6 +153,7 @@ impl Call {
             },
             fields: Vec::new(),
             timeout,
+            conditional: Conditional::default(),
         }
     }
 
@@ -140,6 +166,7 @@ impl Call {
             },
             fields,
             timeout: super::LIST_TIMEOUT,
+            conditional: Conditional::default(),
         }
     }
 
@@ -151,7 +178,20 @@ impl Call {
             endpoint: Endpoint::Graphql,
             fields,
             timeout,
+            conditional: Conditional::default(),
         }
+    }
+
+    /// The same call, its ETag kept without the body ([`Conditional::keep_body`]).
+    pub fn tag_only(mut self) -> Call {
+        self.conditional.keep_body = false;
+        self
+    }
+
+    /// The same call, sent with no `If-None-Match` ([`Conditional::ask`]).
+    pub fn unconditional(mut self) -> Call {
+        self.conditional.ask = false;
+        self
     }
 
     /// The REST path, or `graphql`: what an error message names.
@@ -256,7 +296,8 @@ impl Reply {
 pub enum NoAnswer {
     /// The deadline passed. Carries Python's `ProcTimeout` sentence.
     Timeout(String),
-    /// It could not be sent: the CLI is missing, or nothing recorded this request.
+    /// No answer came: the CLI is missing, nothing recorded this request, or, over HTTPS, the
+    /// request failed before any status came back (a timeout, a reset, a DNS or TLS error).
     Missing(String),
     /// The caller may not ask at all: [`super::route`] refused it any forge credential.
     Refused(String),

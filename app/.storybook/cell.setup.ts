@@ -12,7 +12,7 @@
  */
 import { afterEach, beforeEach, inject } from "vitest";
 import { page } from "vitest/browser";
-import { WINDOW_GLOBAL } from "../src/stories.testkit";
+import { WINDOW_GLOBAL, unpinAfterAStory } from "../src/stories.testkit";
 import { CELL_GLOBAL, type Cell } from "./matrix";
 
 declare module "vitest" {
@@ -32,6 +32,9 @@ const cell = inject("storyCell");
 
 beforeEach(({ task }) => {
   task.meta.cell = cell.name;
+  // No story starts with the clock a story before it pinned, or with its doubled text, even one
+  // whose first render threw before its decorator could undo them (#8114).
+  unpinAfterAStory();
 });
 
 /** The window's own size, while a story has resized it. */

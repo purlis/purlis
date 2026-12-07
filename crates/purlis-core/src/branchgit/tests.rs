@@ -509,6 +509,32 @@ fn a_wrappers_own_move_to_a_literal_folder_places_that_one_command() {
     assert!(l.ask(&cmd, &l.clone).is_some(), "{cmd}");
 }
 
+/// #7709, round 6: a line read both ways, where a `${…}` holds a blank or an operator, names
+/// every write either reading finds, each with its own folder, not only the first reading's.
+#[test]
+fn a_line_read_both_ways_names_the_writes_of_both_readings() {
+    use crate::piececlaim::Act;
+    let l = Layout::new();
+    let (a, b) = (l.folder.display(), l.second.display());
+    let both = vec![
+        ("commit".to_owned(), Act::Commit, l.folder.clone()),
+        ("commit".to_owned(), Act::Commit, l.second.clone()),
+    ];
+    for cmd in [
+        format!("git -C {a} commit -m x; eval true ${{y:-; git -C {b} commit -m y}}"),
+        format!("git -C {a} commit -m x; env ${{y:-A=1 git -C {b} commit -m y}}"),
+        format!("git -C {a} commit -m x; timeout ${{y:-5 git -C {b} commit -m y}}"),
+        format!("git -C {a} commit -m x; eval ${{y:-:;git -C {b} commit -m y}}"),
+    ] {
+        assert_eq!(l.writes(&cmd, &l.clone), both, "{cmd}");
+    }
+    // A write only the old reading finds that cannot be placed is named unplaced as well.
+    let cmd = format!("git -C {a} commit -m x; eval true ${{y:-; cd $U && git commit -m y}}");
+    let read = l.read_where(&cmd, &l.clone, false);
+    assert_eq!(read.found.len(), 1, "{cmd}: {read:?}");
+    assert!(read.unplaced.is_some(), "{cmd}: {read:?}");
+}
+
 /// #3931: what an unsandboxed chat's guard holds to the folder's one live writer.
 #[test]
 fn plain_git_that_commits_updates_or_pushes_in_a_branch_folder_is_named_with_its_folder() {
@@ -1452,4 +1478,83 @@ fn git_after_a_heredoc_or_run_from_one_is_still_read() {
         l.ask(cmd, &l.folder).map(|(sub, _)| sub).as_deref(),
         Some("add")
     );
+}
+
+/// A line the reader cannot split into commands is not read: in a project with a branch
+/// folder, a sandboxed chat's guard refuses it unread where it may name git.
+#[test]
+fn a_line_that_does_not_lex_and_may_name_git_is_refused_unread() {
+    let l = Layout::new();
+    for cmd in [
+        "git commit -m \"never closed",
+        "git add 'never closed",
+        "echo ok && git add -A \\",
+    ] {
+        for cwd in [&l.folder, &l.clone, &l.root] {
+            let (sub, why) = l
+                .ask(cmd, cwd)
+                .unwrap_or_else(|| panic!("{cmd:?} in {} was let through", cwd.display()));
+            assert_eq!(sub, "<subcommand>", "{cmd:?}");
+            assert!(why.contains("cannot read this command"), "{why}");
+        }
+    }
+    assert_eq!(l.ask("ls \"never closed", &l.folder), None);
+}
+
+/// Everyday lines are read and judged as before: a commit or pull request body with
+/// apostrophes, quotes and parentheses, whichever way its heredoc is quoted, and a comment
+/// holding an apostrophe.
+#[test]
+fn everyday_messages_with_apostrophes_quotes_and_parentheses_are_read() {
+    let l = Layout::new();
+    for cmd in [
+        "x=$(cat <<'EOF'\ndon't merge yet\nEOF\n)",
+        "git status # it's clean",
+        "ls # don't",
+        "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- git's reading (it's closed) doesn't move\nEOF\n)\"",
+        "gh pr create --title t --body \"$(cat <<EOF\n- git's reading (it's closed)\nEOF\n)\"",
+    ] {
+        assert_eq!(l.ask(cmd, &l.folder), None, "{cmd}");
+        assert_eq!(l.unplaced(cmd, &l.folder), None, "{cmd}");
+    }
+    for cmd in [
+        "git commit -m \"it's done\"",
+        "MSG=$(cat <<EOF\nit's (now) fixed\nEOF\n)\ngit commit -m \"$MSG\"",
+        "MSG=$(cat <<'EOF'\nFix the parser's handling of (nested) quotes\nEOF\n)\ngit commit -m \"$MSG\"",
+        "MSG=$(cat <<EOF\ndon't merge yet\nEOF\n)\ngit commit -m \"$MSG\"",
+        "git commit -F - <<'EOF'\nIt's read (as \"it is\") and closed.\nEOF",
+        "git commit -F - <<EOF\nIt's read (as \"it is\") and closed.\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nThe guard's reading (the layout's) holds.\n\nIt doesn't move \"quoted\" text.\nEOF\n)\"",
+        "git commit -m \"$(cat <<EOF\nThe guard's reading (the layout's) holds.\nEOF\n)\"",
+    ] {
+        let (sub, why) = l
+            .ask(cmd, &l.folder)
+            .unwrap_or_else(|| panic!("{cmd:?} was let through"));
+        assert_eq!(sub, "commit", "{cmd:?}");
+        assert!(!why.contains("cannot read this command"), "{why}");
+        assert_eq!(l.ask(cmd, &l.clone), None, "{cmd}");
+        if !cmd.starts_with("MSG=") {
+            assert_eq!(l.unplaced(cmd, &l.folder), None, "{cmd}");
+        }
+    }
+    // A body only another language runs is no shell's: the sandboxed chat's guard lets it
+    // through, as it did before it read lines it cannot split.
+    let js = "node <<'JS'\nconst s = `it's ${1}`;\nconsole.log(s, 'git');\nJS";
+    assert_eq!(l.ask(js, &l.folder), None, "{js}");
+}
+
+/// A line that does not lex is read body line by body line where the layout cannot say which
+/// bodies a shell runs: one whose body holds an index write, in any reading, is refused.
+#[test]
+fn a_line_that_does_not_lex_is_read_body_line_by_body_line() {
+    let l = Layout::new();
+    for cmd in [
+        "echo \"$(cat <<-'E' # )\n)\nstray \" ; git add -A ;\nE\ncat <<'F'\n\"\nF\n)",
+        "echo \"$(cat <<-'E' # )\ngit add -A\ntrue\nE\ncat <<'F'\n\"\nF\n)\" |\nbash",
+        "echo `cat <<'E'\n`\ncat <<F\n(\nF\ngit \\\nadd -A\nE\n\"\n) | bash",
+        "echo `cat <<'E'\n`\ngit \\\nadd -A\n$(\n`\nE\n`\n\\",
+        "echo \"$(cat <<E\n)\n(now)\na \" b\ngit push # it's\nE\ny=$(true\n$P add -A\n)\"",
+    ] {
+        assert!(l.ask(cmd, &l.folder).is_some(), "{cmd:?}");
+    }
 }

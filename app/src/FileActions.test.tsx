@@ -96,10 +96,13 @@ function core({ refuse, chat = false }: { refuse?: string; chat?: boolean } = {}
           piece: "one",
           path: `${ALPHA}/.worktrees/svc/one`,
           branch: "one",
+          name: "one",
           wired: true,
           stale: false,
         },
       ];
+    // A picked branch is the cockpit's narrowing (N1), so its head asks how far it is.
+    if (cmd === "branch_ahead_behind") return { ahead: 0, behind: 0, base: "main" };
     if (cmd === "branch_tree")
       return a.folder === "" && a.piece === "one"
         ? {

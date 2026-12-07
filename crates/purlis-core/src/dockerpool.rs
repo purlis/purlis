@@ -2753,8 +2753,12 @@ pub struct Docker {
     settings_in: Option<std::path::PathBuf>,
     /// How long each run that only reads may take (an inspect, a version, a list): [`READS_WITHIN`]
     /// unless a caller holds it to another time ([`Docker::within`]). A run that changes
-    /// something (a pull, a make, a start, a removal) takes as long as it takes.
-    reads_within: std::time::Duration,
+    /// something (a make, a start, a removal) takes as long as it takes; a pull is held to
+    /// `pulls_within`.
+    reads_within: crate::boundedrun::Within,
+    /// How long a download of a runner image may take: [`PULL_WITHIN`] unless a caller holds it
+    /// to another time ([`Docker::pulls_within`]).
+    pulls_within: crate::boundedrun::Within,
     /// The socket of a pool's forward to an engine on another machine (#6266), where this
     /// `docker` is that pool's: each run's engine.
     forwarded: Option<std::path::PathBuf>,
@@ -2764,6 +2768,131 @@ pub struct Docker {
     /// **The engine of a pool on another machine reached over Docker's TLS API** (#6267), where
     /// this `docker` is that pool's: each run's engine, with the files it is handed checked first.
     tls: Option<Box<crate::tlsroute::Through>>,
+    /// **What the pin's own `docker info` said of the engine**, kept for the container check
+    /// that comes after it on the same link (#7862, T6 Q2).
+    pin_said: PinSaid,
+}
+
+/// **What a pool's pin check read of its engine, handed on once** (#7862, T6 Q2): the engine's
+/// check before a link reads all of `docker info` (ADR 0123 §3), the daemon's security options
+/// with it, and the daemon's check that follows on the same link takes those from it rather
+/// than asking the engine again. It is kept only once the engine is found to be the pinned one
+/// ([`Docker::keep_for_the_daemon_check`], #7922).
+///
+/// It is not a cache: only the first daemon check after the pin check takes it, only within
+/// [`PIN_SAID_FOR`], and every check after that reads the daemon again. Whichever check of the
+/// `docker` that [`crate::sshroute::pool::docker_of`] gave comes first takes it: the container
+/// check of a link ([`Docker::check`], [`Docker::resumed`]), the daemon check before a runner is
+/// made ([`Docker::make_for`]), or one of the drain's checks of several runners on one docker,
+/// made at once (`draining_to_ask_on` in the app's `runnerlinks.rs`), where the others read the
+/// daemon themselves.
+///
+/// Held only by a `docker` pointed at a pool's SSH forward ([`Docker::keeping_what_its_pin_said`]),
+/// each made so with a slot of its own: two `docker_of` results never share it. Clones of one
+/// share it, so one check takes it whichever of them makes it.
+///
+/// It is not part of what a `docker` is: two that differ only in it are equal.
+#[derive(Clone, Default)]
+struct PinSaid {
+    slot: Option<std::sync::Arc<std::sync::Mutex<Option<Said>>>>,
+    /// A test's stopped clock, read by keeping and taking in place of the machine's
+    /// ([`Docker::with_pin_clock_stopped_at`]), so no test of the hand-off waits on the
+    /// machine's speed. Not in a build that ships.
+    #[cfg(test)]
+    stopped_at: Option<std::time::Instant>,
+}
+
+/// What a pin check read, and when.
+type Said = (std::time::Instant, serde_json::Value);
+
+/// **An engine as a pin check read it** ([`Docker::engine_id_read`], [`Docker::engine_pin_read`]),
+/// with what its `docker info` said to hand on: only [`Docker::keep_for_the_daemon_check`] keeps
+/// that, once the engine is found to be the pinned one (#7922).
+pub(crate) struct PinRead<T> {
+    pub(crate) engine: T,
+    info: Option<serde_json::Value>,
+}
+
+impl<T> PinRead<T> {
+    /// What was read, said another way, with the same `docker info` to hand on.
+    pub(crate) fn map<U>(self, f: impl FnOnce(T) -> U) -> PinRead<U> {
+        PinRead {
+            engine: f(self.engine),
+            info: self.info,
+        }
+    }
+
+    /// [`PinRead::map`], where saying it another way can fail.
+    pub(crate) fn try_map<U, E>(self, f: impl FnOnce(T) -> Result<U, E>) -> Result<PinRead<U>, E> {
+        Ok(PinRead {
+            engine: f(self.engine)?,
+            info: self.info,
+        })
+    }
+}
+
+/// **How long what a pin check read is handed on for** (#7922): a few seconds. On a link the
+/// daemon's check follows the pin's `docker info` within milliseconds; a check later than this
+/// reads the daemon itself, so a `docker_of` result held a while never checks against old
+/// options.
+const PIN_SAID_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
+impl PinSaid {
+    #[cfg(test)]
+    fn now(&self) -> std::time::Instant {
+        self.stopped_at.unwrap_or_else(std::time::Instant::now)
+    }
+
+    #[cfg(not(test))]
+    fn now(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
+
+    fn slot(&self) -> Option<std::sync::MutexGuard<'_, Option<Said>>> {
+        self.slot.as_ref().map(|slot| {
+            slot.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
+    }
+
+    /// Keeps `info`, what `docker info --format '{{json .}}'` printed, where this is kept at all.
+    fn keep(&self, info: serde_json::Value) {
+        if let Some(mut slot) = self.slot() {
+            *slot = Some((self.now(), info));
+        }
+    }
+
+    /// **The daemon's security options the pin's `docker info` printed**, taken: `None` where
+    /// none was kept, it is older than [`PIN_SAID_FOR`], or it prints no list of them (a
+    /// Podman's), and the check reads the daemon as it always did.
+    fn take_security_options(&self) -> Option<serde_json::Value> {
+        self.take_security_options_at(self.now())
+    }
+
+    /// [`PinSaid::take_security_options`], taken at `now`: a test's clock, or the machine's.
+    fn take_security_options_at(&self, now: std::time::Instant) -> Option<serde_json::Value> {
+        let (at, info) = self.slot()?.take()?;
+        if now.saturating_duration_since(at) > PIN_SAID_FOR {
+            return None;
+        }
+        info.get("SecurityOptions")
+            .filter(|options| options.is_array())
+            .cloned()
+    }
+}
+
+impl PartialEq for PinSaid {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PinSaid {}
+
+impl std::fmt::Debug for PinSaid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PinSaid")
+    }
 }
 
 /// Where the verb of a `docker` run's arguments is, past the global flags that come before it: `-H`,
@@ -2842,6 +2971,20 @@ fn docker_step(args: &[String]) -> &'static str {
     }
 }
 
+/// **How long a download of a runner image may take** (#8489): it is hundreds of megabytes, and
+/// the registry is reached from the engine's machine. One still going then is ended and refused,
+/// so a registry that stalls holds up no Add pool, Make it again, follow or doctor's fix for ever.
+///
+/// **An hour, to end a hang, not to judge a link.** purlis's own image is about 530 MB: at the
+/// half a MiB a second measured through CI's Docker, about 18 minutes. Its right value depends on
+/// the person's link and the image's size, so it is a candidate for a pool's limit (#4288).
+///
+/// A fixed time, not a stall bound like a code send's (`STALLS_AFTER`, #3070): `docker pull`
+/// says nothing of the bytes it has moved where its output is not a terminal, and they are read
+/// only from the engine's own API, which purlis does not speak (ADR 0123, amended 2026-11-14).
+/// #8489 keeps that open.
+pub const PULL_WITHIN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 /// **How long each `docker` run that only reads may take** (#3546): an inspect, an `info`, a
 /// list, a runner's version. One still running then is ended and refused, saying it did not
 /// answer, so a wedged engine holds up no pool surface that asks it.
@@ -2862,6 +3005,14 @@ pub mod settings;
 /// follow a refusal (a pull after an inspect, a Podman's `info` after Docker's) is run then.
 enum Failed {
     Late(Refused),
+    Refused(Refused),
+}
+
+/// **Why a runner image's download gave no image** (#8489): it did not finish in its time, the
+/// time it had, or it was refused otherwise.
+#[derive(Debug)]
+pub enum Pulled {
+    Late(std::time::Duration),
     Refused(Refused),
 }
 
@@ -2988,16 +3139,51 @@ fn check_by_login(
 /// A runner container: its whole id, its name, and its desktop and device tag labels.
 type RunnerContainer = (String, String, Option<String>, Option<String>);
 
+/// **What a container's check read of the engine** ([`Docker::read_for_check`]), each answer
+/// as it came.
+struct ReadForCheck {
+    /// The daemon, held to [`check_daemon`] or [`check_podman`].
+    engine: Result<Engine, Refused>,
+    /// What `docker container inspect` printed of the container.
+    container: Result<serde_json::Value, Refused>,
+    /// What `docker volume inspect` printed of its home volume.
+    volume: Result<serde_json::Value, Refused>,
+}
+
+/// **`read`, on a thread of its own in `scope`**, inside the steps and the log of the thread that
+/// asks: each `docker` run it makes is a line where that thread's would be, and counts where
+/// that thread's does ([`crate::forklock::counting`]).
+fn alongside<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    read: impl FnOnce() -> T + Send + 'scope,
+) -> std::thread::ScopedJoinHandle<'scope, T> {
+    let steps = purlis_session_protocol::steps::current();
+    let log = tracing::dispatcher::get_default(Clone::clone);
+    // And what it starts counts where that thread's does (#7892).
+    let counting = crate::forklock::counting::carried();
+    scope.spawn(move || {
+        tracing::dispatcher::with_default(&log, || counting.within(|| steps.run(read)))
+    })
+}
+
+/// What a read on a thread of its own answered; a read that panicked panics here too.
+fn joined<T>(read: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    read.join()
+        .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
+}
+
 impl Docker {
     /// The `docker` command at `program`.
     pub fn at(program: impl Into<std::path::PathBuf>) -> Docker {
         Docker {
             program: program.into(),
             settings_in: None,
-            reads_within: READS_WITHIN,
+            reads_within: READS_WITHIN.into(),
+            pulls_within: PULL_WITHIN.into(),
             forwarded: None,
             reach: None,
             tls: None,
+            pin_said: PinSaid::default(),
         }
     }
 
@@ -3021,8 +3207,16 @@ impl Docker {
     /// [`READS_WITHIN`] (#2052, #3546): a read still going when it is up is ended and refused.
     /// A pull or a make takes as long as it takes.
     #[must_use]
-    pub fn within(mut self, within: std::time::Duration) -> Docker {
-        self.reads_within = within;
+    pub fn within(mut self, within: impl Into<crate::boundedrun::Within>) -> Docker {
+        self.reads_within = within.into();
+        self
+    }
+
+    /// **This `docker`, each download of a runner image held to `within`** rather than
+    /// [`PULL_WITHIN`] (#8489): one still going when it is up is ended and refused.
+    #[must_use]
+    pub fn pulls_within(mut self, within: impl Into<crate::boundedrun::Within>) -> Docker {
+        self.pulls_within = within.into();
         self
     }
 
@@ -3030,6 +3224,28 @@ impl Docker {
     #[must_use]
     pub fn with_settings_in(mut self, folder: impl Into<std::path::PathBuf>) -> Docker {
         self.settings_in = Some(folder.into());
+        self
+    }
+
+    /// **This `docker`, keeping what its pin check reads of the engine for the container check
+    /// after it** (#7862, [`PinSaid`]): a pool's on another machine, pointed at its forward, whose
+    /// link checks the pin and then the container.
+    #[must_use]
+    pub(crate) fn keeping_what_its_pin_said(mut self) -> Docker {
+        self.pin_said = PinSaid {
+            slot: Some(std::sync::Arc::default()),
+            #[cfg(test)]
+            stopped_at: self.pin_said.stopped_at,
+        };
+        self
+    }
+
+    /// This `docker`, its hand-off's clock stopped at `now` ([`PinSaid`]), so a test's check
+    /// after its pin check takes what the pin read however slowly the machine runs.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_pin_clock_stopped_at(mut self, now: std::time::Instant) -> Docker {
+        self.pin_said.stopped_at = Some(now);
         self
     }
 
@@ -3271,7 +3487,7 @@ impl Docker {
             args,
             None,
             most,
-            Some(self.reads_within),
+            Some(&self.reads_within),
         )
     }
 
@@ -3283,7 +3499,7 @@ impl Docker {
         args: &[String],
         input: Option<&str>,
         most: u64,
-        within: Option<std::time::Duration>,
+        within: Option<&crate::boundedrun::Within>,
     ) -> Result<String, Refused> {
         self.ran_prepared(prepared, args, input, most, within)
             .map_err(Refused::from)
@@ -3296,7 +3512,7 @@ impl Docker {
         args: &[String],
         input: Option<&str>,
         most: u64,
-        within: Option<std::time::Duration>,
+        within: Option<&crate::boundedrun::Within>,
     ) -> Result<String, Failed> {
         let ran = self.spawned(prepared, args, input, most, within)?;
         let first = || args.first().map(String::as_str).unwrap_or_default();
@@ -3321,7 +3537,7 @@ impl Docker {
         args: &[String],
         input: Option<&str>,
         most: u64,
-        within: Option<std::time::Duration>,
+        within: Option<&crate::boundedrun::Within>,
     ) -> Result<crate::boundedrun::Ran, Failed> {
         // A start makes many of these: at `debug`, so the log's `info` is the start's own steps.
         let step = purlis_session_protocol::steps::begin_debug(docker_step(args));
@@ -3334,7 +3550,7 @@ impl Docker {
         args: &[String],
         input: Option<&str>,
         most: u64,
-        within: Option<std::time::Duration>,
+        within: Option<&crate::boundedrun::Within>,
     ) -> Result<crate::boundedrun::Ran, Failed> {
         let mut command = std::process::Command::new(&self.program);
         command.envs(prepared.env.iter().map(|(name, value)| (name, value)));
@@ -3343,13 +3559,17 @@ impl Docker {
         }
         command.args(args);
         let first = || args.first().map(String::as_str).unwrap_or_default();
-        let ran = crate::boundedrun::run_within(&mut command, input, most, MOST_SAID, within)
+        let ran = crate::boundedrun::run_until(&mut command, input, most, MOST_SAID, within)
             .map_err(|why| {
             use crate::boundedrun::Unanswered;
             if let Unanswered::NotFinished(why) = &why
                 && why.kind() == std::io::ErrorKind::TimedOut
             {
-                let secs = within.unwrap_or_default().as_secs().max(1);
+                let secs = within
+                    .map(crate::boundedrun::Within::said)
+                    .unwrap_or_default()
+                    .as_secs()
+                    .max(1);
                 return Failed::Late(refused(format!(
                     "docker {} did not answer within {}, so purlis ended it: the Docker engine \
                      may be stuck",
@@ -3373,6 +3593,44 @@ impl Docker {
             }))
         })?;
         Ok(ran)
+    }
+
+    /// **Downloads `image` by its digest, held to its time** ([`PULL_WITHIN`], #8489), as the
+    /// contract's `image_pull` step: what a Start or Pool setup's Create reads while it waits.
+    fn pulled(&self, image: &Image) -> Result<(), Refused> {
+        self.pulled_or_late(image).map_err(|failed| match failed {
+            Pulled::Late(within) => refused(format!(
+                "the runner image's download did not finish within {}, so purlis ended it: it \
+                 may be slow or stuck. Create it again to carry on: the parts already downloaded \
+                 are kept",
+                crate::askwait::how_long(within)
+            )),
+            Pulled::Refused(why) => why,
+        })
+    }
+
+    /// [`Docker::pulled`], saying apart a download that did not finish in its time.
+    fn pulled_or_late(&self, image: &Image) -> Result<(), Pulled> {
+        let mut step =
+            purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::ImagePull);
+        let ran = self.ran_prepared(
+            &self.prepared().map_err(Pulled::Refused)?,
+            &["pull".into(), "--quiet".into(), image.as_str().into()],
+            None,
+            MOST_INSPECTED,
+            Some(&self.pulls_within),
+        );
+        match ran {
+            Ok(_) => {
+                step.done();
+                Ok(())
+            }
+            Err(Failed::Late(_)) => {
+                step.found(purlis_session_protocol::steps::Cause::TimedOut);
+                Err(Pulled::Late(self.pulls_within.said()))
+            }
+            Err(Failed::Refused(why)) => Err(Pulled::Refused(why)),
+        }
     }
 
     fn json(&self, args: &[&str], what: &str) -> Result<serde_json::Value, Refused> {
@@ -3422,7 +3680,13 @@ impl Docker {
 
     /// The daemon's security options, held to [`check_daemon`]; or, for a Podman, which has no
     /// such field, its host's security, held to [`check_podman`] (#2680).
+    ///
+    /// **On a cold link, the options are the pin's own `docker info`'s** (#7862, [`PinSaid`]),
+    /// held to the same [`check_daemon`].
     fn check_daemon(&self) -> Result<Engine, Refused> {
+        if let Some(options) = self.pin_said.take_security_options() {
+            return check_daemon(&options).map(|()| Engine::default());
+        }
         let docker = self.json_or_late(
             &["info", "--format", "{{json .SecurityOptions}}"],
             "docker info",
@@ -3613,7 +3877,7 @@ impl Docker {
                 &args,
                 None,
                 MOST_SAID,
-                Some(self.reads_within),
+                Some(&self.reads_within),
             )
             .map_err(Refused::from)?;
         if !ran.status.success() {
@@ -3674,7 +3938,13 @@ impl Docker {
         let Ok(prepared) = self.prepared() else {
             return Room::Unknown;
         };
-        let Ok(ran) = self.spawned(&prepared, &args, None, MOST_SAID, Some(PROBE_WITHIN)) else {
+        let Ok(ran) = self.spawned(
+            &prepared,
+            &args,
+            None,
+            MOST_SAID,
+            Some(&PROBE_WITHIN.into()),
+        ) else {
             return Room::Unknown;
         };
         let said = String::from_utf8_lossy(&ran.said);
@@ -4089,11 +4359,57 @@ impl Docker {
 
     /// [`Docker::check`]: the seccomp profile the container runs, where it passes.
     fn checked(&self, made: &Made) -> Result<Seccomp, Refused> {
-        let engine = self.check_daemon()?;
-        let inspected = self.json(
-            &["container", "inspect", made.container.as_str()],
-            "docker container inspect",
-        )?;
+        let read = self.read_for_check(made, None, None);
+        self.checked_from(made, read)
+    }
+
+    /// **What a container's check reads of the engine, read at once** (#7862, T6 Q2): the
+    /// daemon's options, the container and its home volume, each one `docker` run on a thread of
+    /// its own. A daemon already checked (`engine`) or a volume already read (`volume`) on the
+    /// same link is not read again. Each answer is held to the check in the order it always was
+    /// ([`Docker::checked_from`]), so a refusal is the one it always was.
+    fn read_for_check(
+        &self,
+        made: &Made,
+        engine: Option<Engine>,
+        volume: Option<Result<serde_json::Value, Refused>>,
+    ) -> ReadForCheck {
+        let name = made.runner.volume();
+        std::thread::scope(|scope| {
+            let daemon = engine
+                .is_none()
+                .then(|| alongside(scope, || self.check_daemon()));
+            let home = volume.is_none().then(|| {
+                alongside(scope, || {
+                    self.json(&["volume", "inspect", &name], "docker volume inspect")
+                })
+            });
+            let container = self.json(
+                &["container", "inspect", made.container.as_str()],
+                "docker container inspect",
+            );
+            ReadForCheck {
+                engine: match (engine, daemon) {
+                    (Some(engine), _) => Ok(engine),
+                    (None, Some(daemon)) => joined(daemon),
+                    (None, None) => unreachable!("the daemon is read where it was not given"),
+                },
+                container,
+                volume: match (volume, home) {
+                    (Some(volume), _) => volume,
+                    (None, Some(home)) => joined(home),
+                    (None, None) => unreachable!("the volume is read where it was not given"),
+                },
+            }
+        })
+    }
+
+    /// [`Docker::checked`], from what [`Docker::read_for_check`] read, each answer held to the
+    /// check in the order it always was: the daemon, the container, a rootless Podman's runtime
+    /// config, the volume, and the runner's own `purlis`.
+    fn checked_from(&self, made: &Made, read: ReadForCheck) -> Result<Seccomp, Refused> {
+        let engine = read.engine?;
+        let inspected = read.container?;
         let seccomp = check_on(&inspected, made, engine)?;
         // Rootless Podman writes some of what it was asked for only in what it asked its
         // runtime for (#2895), which this user can read.
@@ -4126,9 +4442,7 @@ impl Docker {
                 )?,
             }
         }
-        let volume = made.runner.volume();
-        let inspected = self.json(&["volume", "inspect", &volume], "docker volume inspect")?;
-        check_volume(&inspected, made)?;
+        check_volume(&read.volume?, made)?;
         // A runner whose profile lets the browser engine make namespaces runs a `purlis` that
         // holds everything else it starts from them (D-2050-26), or it is not linked.
         if seccomp == Seccomp::Runners
@@ -4410,11 +4724,21 @@ impl Docker {
     /// prints its client's half and exits 0 when the server half fails, so an empty id is read
     /// with the server's own errors, never taken as an engine.
     pub fn engine_id_said(&self) -> Result<String, Refused> {
+        self.engine_id_read().map(|read| read.engine)
+    }
+
+    /// [`Docker::engine_id_said`], with what its `docker info` said, for
+    /// [`Docker::keep_for_the_daemon_check`].
+    pub(crate) fn engine_id_read(&self) -> Result<PinRead<String>, Refused> {
         let printed = self.read(
             &["info".into(), "--format".into(), "{{json .}}".into()],
             MOST_INSPECTED,
         )?;
-        engine_id_in(&printed)
+        let id = engine_id_in(&printed)?;
+        Ok(PinRead {
+            engine: id,
+            info: serde_json::from_str(printed.trim()).ok(),
+        })
     }
 
     /// **Which engine this `docker` reaches, for a pin** (#6269, ADR 0123 §3): a Podman (this
@@ -4422,14 +4746,38 @@ impl Docker {
     /// Podman reached by Docker's client said as such, since its id is drawn anew at every ask
     /// and its containers are not written as the check measured Podman's.
     pub fn engine_pin_said(&self) -> Result<EngineSaid, Refused> {
+        self.engine_pin_read().map(|read| read.engine)
+    }
+
+    /// **`read`'s engine, found to be the pinned one, handing on what its `docker info` said**
+    /// (#7862, #7922, [`PinSaid`]): called only once the pin is found to hold, so what an engine
+    /// that is not the pinned one said is never kept. It keeps nothing where this `docker` keeps
+    /// nothing ([`Docker::keeping_what_its_pin_said`]).
+    pub(crate) fn keep_for_the_daemon_check<T>(&self, read: PinRead<T>) -> T {
+        if let Some(info) = read.info {
+            self.pin_said.keep(info);
+        }
+        read.engine
+    }
+
+    /// [`Docker::engine_pin_said`], with what its `docker info` said of a Docker, for
+    /// [`Docker::keep_for_the_daemon_check`]. A Podman's says nothing to hand on.
+    pub(crate) fn engine_pin_read(&self) -> Result<PinRead<EngineSaid>, Refused> {
         let printed = self.read(
             &["info".into(), "--format".into(), "{{json .}}".into()],
             MOST_INSPECTED,
         )?;
         let info: serde_json::Value = serde_json::from_str(printed.trim())
             .map_err(|_| refused("docker info did not answer JSON"))?;
+        let nothing_kept = |said| PinRead {
+            engine: said,
+            info: None,
+        };
         if let Some(podman) = crate::sshroute::EnginePin::podman_in(&info) {
-            return podman.map(EngineSaid::Pin).map_err(refused);
+            return podman
+                .map(EngineSaid::Pin)
+                .map(nothing_kept)
+                .map_err(refused);
         }
         let id = engine_id_in(&printed)?;
         // Asked, not guessed: a Docker pin taken from a Podman would hold for no ask after.
@@ -4442,9 +4790,12 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if is_podman_engine(&components) {
-            return Ok(EngineSaid::PodmanOverDocker);
+            return Ok(nothing_kept(EngineSaid::PodmanOverDocker));
         }
-        Ok(EngineSaid::Pin(crate::sshroute::EnginePin::Docker(id)))
+        Ok(PinRead {
+            engine: EngineSaid::Pin(crate::sshroute::EnginePin::Docker(id)),
+            info: Some(info),
+        })
     }
 
     /// **`made`'s home volume's `CreatedAt`, exactly as Docker printed it** (#4167): the same
@@ -4493,29 +4844,42 @@ impl Docker {
     ///
     /// It answers what it read of the container before anything was started ([`Ran`]), and
     /// whether it started it, so the runner hours record has both (#3492).
+    ///
+    /// **Each fact is read once** (#7862, T6 Q2): what this reads before anything is started is
+    /// the check's own, the daemon, the container and its home volume read at once. A container
+    /// started here is inspected again once it runs; the daemon and the volume are not read again.
+    /// Nothing is checked differently, and the check runs whole on every link.
     pub fn resumed(&self, made: &Made) -> Result<Resumed, Refused> {
-        let step = purlis_session_protocol::steps::begin("container_check");
-        let engine = self.check_daemon()?;
-        let inspected = self.json(
-            &["container", "inspect", made.container.as_str()],
-            "docker container inspect",
-        )?;
-        let before = ran(&inspected);
+        let step = purlis_session_protocol::steps::begin(
+            purlis_session_protocol::steps::Name::ContainerCheck,
+        );
+        let read = self.read_for_check(made, None, None);
+        let inspected = match &read.container {
+            Ok(inspected) => inspected,
+            // The daemon's refusal comes first, as it always did.
+            Err(why) => return Err(read.engine.err().unwrap_or_else(|| why.clone())),
+        };
+        let before = ran(inspected);
         if before.running {
-            return step.ended(self.check(made).map(|()| Resumed {
+            return step.ended(self.checked_from(made, read).map(|_| Resumed {
                 before,
                 started: false,
             }));
         }
-        checked_on(&inspected, made, engine, false)?;
+        let engine = read.engine?;
+        checked_on(inspected, made, engine, false)?;
+        let volume = read.volume;
         let id = made.container.as_str().to_owned();
         {
-            let started =
-                purlis_session_protocol::steps::begin("runner_start").under("container_check");
+            let started = purlis_session_protocol::steps::begin(
+                purlis_session_protocol::steps::Name::RunnerStart,
+            )
+            .under(purlis_session_protocol::steps::Name::ContainerCheck);
             started.ended(self.run(&["start".to_owned(), id.clone()], None, MOST_INSPECTED))?;
         }
         // Started here and not as it was made once it runs: it is stopped again, and not linked.
-        step.ended(self.check(made).map(|()| Resumed {
+        let after = self.read_for_check(made, Some(engine), Some(volume));
+        step.ended(self.checked_from(made, after).map(|_| Resumed {
             before,
             started: true,
         }))
@@ -4774,7 +5138,7 @@ impl Docker {
                 &to.copy_profiles_args(from, desktop, skip),
                 None,
                 MOST_INSPECTED,
-                Some(CARRIED_WITHIN),
+                Some(&CARRIED_WITHIN.into()),
             )
             .map(|_| ());
         if let Err(Failed::Late(_)) = &ran {
@@ -4844,7 +5208,7 @@ impl Docker {
             args,
             None,
             MOST_INSPECTED,
-            Some(CONVERSATIONS_WITHIN),
+            Some(&CONVERSATIONS_WITHIN.into()),
         );
         if let Err(Failed::Late(_)) = &ran {
             let _ = self.run(

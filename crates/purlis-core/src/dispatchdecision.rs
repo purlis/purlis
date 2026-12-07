@@ -472,7 +472,7 @@ pub fn asked_by_a_chat(
     // **How the asking chat runs** (Q308a, Q308b): the project's policy now, never looser than
     // the chain that dispatched it. What the new chat inherits.
     let policy = crate::enforcement::in_force(root)
-        .for_chat(asking.from.as_ref().and_then(|from| from.policy.as_deref()));
+        .for_chat(crate::reopen::chain_floor(asking.from.as_ref()));
     // **Where the task works** (#1505): the workspace the dispatch names or moves into, else
     // the asking chat's own. Said here, from the app's record of both, so a grant limited to
     // one workspace is judged against where the new chat will run whatever the caller read.
@@ -742,6 +742,11 @@ pub fn decide(request: &Request<'_>) -> Decision {
         // The project's policy denies it: no grant lifts it, so nobody is asked.
         (Some(to), Covers::Denied(deny)) => refused(Refused::Denied(
             crate::dispatchgrant::denied_said(to, *deny),
+        )),
+        // The nevers do not read only while the policy isn't accepted: refused in every mode,
+        // as the unaccepted policy's, and nobody is asked (ADR 0130 §7).
+        (Some(to), Covers::NeversUnaccepted) => refused(Refused::Denied(
+            crate::dispatchgrant::unread_unaccepted_said(to),
         )),
         // No grant, or none that counts while the record of nevers does not read: the person
         // is asked. Policy was answered at step 4.

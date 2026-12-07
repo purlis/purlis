@@ -181,7 +181,7 @@ impl Docker {
             &words,
             Some(&script),
             MOST_SAID,
-            Some(INSIDE_WITHIN),
+            Some(&INSIDE_WITHIN.into()),
         );
         // Whatever it answered: a run that ran out of time leaves its container behind.
         if ran.is_err() {
@@ -216,11 +216,7 @@ impl Docker {
             Ok(inspected) => Ok(inspected),
             Err(Failed::Late(why)) => Err(why),
             Err(Failed::Refused(_)) => {
-                self.run(
-                    &["pull".into(), "--quiet".into(), image.as_str().into()],
-                    None,
-                    super::MOST_INSPECTED,
-                )?;
+                self.pulled(image)?;
                 inspect().map_err(Refused::from)
             }
         }

@@ -26,6 +26,7 @@ export const TAG: HeldActShown = {
   ],
   body: null,
   digest: "digest-tag",
+  ci_sign_in: null,
 };
 
 export const RELEASE: HeldActShown = {
@@ -44,6 +45,7 @@ export const RELEASE: HeldActShown = {
   ],
   body: { label: "Notes", text: "Faster startup.\nFixes the crash on first launch." },
   digest: "digest-release",
+  ci_sign_in: null,
 };
 
 export const CI_PUSH: HeldActShown = {
@@ -69,6 +71,7 @@ export const CI_PUSH: HeldActShown = {
     ].join("\n"),
   },
   digest: "digest-ci",
+  ci_sign_in: null,
 };
 
 export const FORK: HeldActShown = {
@@ -83,6 +86,20 @@ export const FORK: HeldActShown = {
   ],
   body: null,
   digest: "digest-fork",
+  ci_sign_in: null,
+};
+
+/** A CI-file push that waits on the second sign-in, which the person has not made (#8265). */
+export const CI_PUSH_NEEDS_SIGN_IN: HeldActShown = {
+  ...CI_PUSH,
+  ask: 5,
+  digest: "digest-ci-needs",
+  ci_sign_in: {
+    account_id: "01ACCOUNT",
+    login: "octocat",
+    host: "github.com",
+    said: "pushing a CI file needs a second sign-in that grants the workflow permission; press Allow CI files on this ask, or in Settings › You › Accounts, then press again",
+  },
 };
 
 /** Every kind, in the order Asks lists them. */

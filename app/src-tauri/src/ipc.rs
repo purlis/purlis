@@ -246,14 +246,17 @@ mod tests {
     #[test]
     fn the_window_s_native_read_back_is_a_scenario_test_s_and_on_no_class_of_the_window_s() {
         // #2836: nothing in the UI asks them, so they are in the `e2e` build only: the window's
-        // native read-back, and an artifact link's stand-ins for the page and the browser (#5956).
+        // native read-back, an artifact link's stand-ins for the page and the browser (#5956),
+        // the device's RAM class stood in (#7635), and the core's answer summary taken over a
+        // bench's phases (FS-G3, #7896).
         assert_eq!(
             e2e_only(),
             [
                 "native_window_drawn",
                 "artifact_link_follow",
                 "artifact_links_opened",
-                "ram_class_stand_in"
+                "ram_class_stand_in",
+                "answer_summary_take"
             ]
         );
         let (free, values) = listed();
@@ -430,6 +433,16 @@ mod tests {
                 allowed.is_empty(),
                 "an artifact in {host} may invoke {allowed:?}"
             );
+            // F2.1, R-319 (a): the person's Repos view commands, by the registry's flag, built
+            // or not yet: no child webview reaches one.
+            let person: Vec<_> = crate::personcommands::person_only()
+                .into_iter()
+                .filter(|command| invoke_from(&child, command).is_ok())
+                .collect();
+            assert!(
+                person.is_empty(),
+                "an artifact in {host} may invoke {person:?}"
+            );
             for core in [
                 "plugin:event|listen",
                 "plugin:event|emit",
@@ -600,6 +613,50 @@ mod tests {
             let refused = invoke(&main, command).expect_err(command);
             assert!(refused.contains("not allowed"), "{command}: {refused}");
         }
+    }
+
+    #[test]
+    fn the_shipped_windows_cannot_bring_themselves_forward_from_the_page() {
+        // `set_focus` is the window bench's alone (`tauri.e2e.conf.json`'s `e2e` capability,
+        // #8283): a page that could raise its window could steal the person's focus. The app
+        // raises its window from Rust where it means to (`lifecycle.rs`, `windows.rs`).
+        let app = app();
+        for label in [WINDOW, split_label(1).as_str()] {
+            let refused = invoke(&window(&app, label), "plugin:window|set_focus")
+                .expect_err("the page brought its window forward");
+            assert!(refused.contains("not allowed"), "{label}: {refused}");
+        }
+    }
+
+    #[test]
+    fn rustc_is_told_of_every_input_tauris_context_reads_so_a_compile_cache_keys_on_the_acl() {
+        // sccache keys a crate's compile on the files and variables its dep-info names (#7737).
+        // `generate_context!` reads the config handed to `tauri build --config` (TAURI_CONFIG)
+        // and the capabilities and permissions in OUT_DIR without telling rustc, so a cache
+        // answered a build whose e2e capability had changed with the ACL before it (run
+        // 46275248229: `set_focus not allowed by ACL`). `lib.rs` includes each of them with
+        // `include_bytes!`, and rustc names every file a crate includes in its dep-info. The
+        // test reads the source rather than the dep-info itself: a test run from a nextest
+        // archive has no `.d` beside its binary (#8296's first CI run).
+        let lib = std::fs::read_to_string(src_tauri().join("src/lib.rs")).expect("lib.rs");
+        for include in [
+            r#"include_bytes!("../tauri.conf.json")"#,
+            r#"include_bytes!(concat!(env!("OUT_DIR"), "/tauri-config.json"))"#,
+            r#"include_bytes!(concat!(env!("OUT_DIR"), "/capabilities.json"))"#,
+            r#"include_bytes!(concat!(env!("OUT_DIR"), "/acl-manifests.json"))"#,
+        ] {
+            assert!(
+                lib.contains(include),
+                "lib.rs no longer has {include}, so rustc is not told of an input \
+                 tauri::generate_context! reads"
+            );
+        }
+        // And the merged config the second one includes is the one build.rs writes.
+        let out = PathBuf::from(env!("OUT_DIR"));
+        assert!(
+            out.join("tauri-config.json").is_file(),
+            "build.rs wrote no tauri-config.json to OUT_DIR"
+        );
     }
 
     /// The directives of `tauri.conf.json`'s Content-Security-Policy, by name.

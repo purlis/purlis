@@ -85,6 +85,19 @@ npm run e2e:relaunch          # in app/, with the app already built with the `e2
 CI also runs clippy on the app crate (`--workspace`), after creating an empty `app/dist` so it
 compiles without a frontend build.
 
+CI also runs the app's whole lib suite with the `e2e` feature on, built once and run in two
+parts (`rust-build-app-e2e` and `rust-app-e2e-parts`, #7872, #8786; `rust-app-e2e` is their
+check). That covers a test only the `e2e` build compiles
+(`#[cfg(feature = "e2e")]`, or a module gated so), and a test of code whose `e2e` branch
+differs. To run it yourself, first building the binaries its host tests start, as the job does
+(a test builds a missing one itself, but then waits out its host's 20 s over that build):
+
+```bash
+cargo build -p purlis-app --features e2e --bin purlis-app
+cargo build -p purlis-cli --bin purlis
+cargo test -p purlis-app --lib --features e2e
+```
+
 On Linux, CI also holds the built app's cold start to the spec's 2 s limit on the desktops
 purlis#24 is about. Each case launches the debug build once, discarded, then five times on
 a fresh HOME and XDG profile each. The median of the five must be inside the limit and no one
@@ -198,11 +211,47 @@ A test that needs a rig (an sshd, a dind, a systemd machine: `tests/remote-docke
 jobs set, a missing fixture fails the test. Never write `let Some(fixture) = fixture() else { return }`
 around an `std::env::var(...).ok()?`: put the lookup behind `fixture_or_skip`.
 
+The rigs' machine images are pulled by digest, not built in the job (#7983):
+`tests/parity/fixture-images.json` pins each one beside the source it was built from, and
+`node tools/fixture-images.mjs prepare-all` pulls them (or builds one whose files your change moved
+past its pin, with a warning) before any `up.sh` runs. A change to a fixture's Dockerfile or the
+files it copies is published by `.github/workflows/parity-fixture-images.yml` once it is on main,
+which then pushes the new pins to the branch `parity-fixture-images/pins` and names its compare
+link in the run's notices: open its pull request from there, so its checks run, and merge it. Never write a digest into the manifest by hand: `fixture-images.mjs pin` records the source
+with it.
+
+The runner image's OS and apt layer is pinned the same way (#8248): `runner-image/base.json`
+pins `ghcr.io/purlis/purlis-runner-base`, the `base` stage of `runner-image/Dockerfile`, and every
+CI build of the image (`runner-image/build-here.sh`, and `runner-image.yml`'s build of a pull
+request) adds only purlis's own layers to it. A release does not use the pin: it builds the base
+from Ubuntu's archive, with that day's packages. A change to the Dockerfile up to and including
+its `base` stage, comments included, makes the pin stale, and your pull
+request's builds then make the base themselves, from the archive, with a warning. Once it is on
+main, `.github/workflows/runner-image-base.yml` builds the base, attests it, and pushes the new pin
+to the branch `runner-image-base/pins`; it does so each Monday too. Open that branch's pull
+request from the compare link in the run's notices, so its checks run, and merge it: until then
+CI stays on the old pin, or builds the base itself. `fixture-images.mjs --manifest
+runner-image/base.json pin runner-base <ref>` is what writes the pin, never a hand edit.
+
+The cluster operator's image takes its CA bundle from the same pin (ADR 0078 as amended
+2026-11-30). `operator/Dockerfile`'s `CERTIFICATES` names the stage the image is built on:
+`archive`, the default and what a publish builds, installs `ca-certificates` from Ubuntu's archive;
+`pinned`, with `RUNNER_BASE` set to the pin, copies only `/etc/ssl/certs/ca-certificates.crt` out of
+it and asks the archive for nothing. Every CI build is pinned: `operator.yml`'s kind run and Pool
+setup's (through `tests/kind-cluster/up.sh`) build with `operator/build-here.sh <context> <tag>`,
+which you can run on your own machine too, and `operator-image.yml`'s run of a pull request takes
+the pin once its provenance verifies. A pinned image lists no `ca-certificates` package in its
+SBOM, so only an archive build is asked for one. With a stale or missing pin, a build installs from
+the archive and warns that it did.
+
 The fault suite is `crates/purlis-core/tests/it/a_live_remote_chat_survives_the_faults_that_define_trust.rs`:
 fifteen cases, one test each, each putting a fault under a live chat with
 `tests/remote-faults/faults.sh` (`drop`, `blackhole`, `slow`, `restart-sshd`, `rotate-hostkey`,
 `kill-runner`, `break-registry`, and `restore`, which undoes them all; every verb can be said twice)
-and checking the outage rules. It runs in `remote-parity`, which is a required check, and nightly,
+and checking the outage rules. It runs in `remote-parity-faults`, beside the behaviour suite, while
+`remote-parity-routes` runs the route, install and host tests on a runner of its own; both run on
+`remote-parity-build`'s archives (#8822), and `remote-parity`, which reads all three, is a required
+check. It also runs nightly,
 where a red run files the issue "the remote fault suite nightly is not clean". There are no retries.
 A case that waits on an unmerged train is `#[ignore = "needs #7187 train A"]` (or `#7190 train D`);
 list them with `cargo nextest list -p purlis-core --test it --run-ignored only -E 'test(/^a_live_remote_chat/)'`.
@@ -337,4 +386,10 @@ The bundles carry the `purlis` binary beside the app's own executable, because t
 that one for hooks and deliberately does not look at `PATH`. It is staged as a Tauri sidecar by
 the workflow and declared in `app/src-tauri/tauri.release.conf.json`, which exists only so that
 a plain checkout — where the sidecar has not been built — still builds in CI.
+
+**A build with Web Inspector** (FS-W9, #7899): `cd app && npx tauri build --no-bundle --features
+inspect` turns on Tauri's `devtools`, so Safari's Develop menu can record a timeline of the window
+for `tools/stall-causes.mjs`. It is for a build measured on your own machine and never ships: on
+macOS it uses a private API, and `no_release_build_turns_on_the_test_fence` and
+`tools/release-features.mjs` fail a release build that carries it.
 

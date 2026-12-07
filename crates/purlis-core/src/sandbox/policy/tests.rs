@@ -1638,3 +1638,20 @@ fn a_chat_held_from_clusters_is_granted_no_host_and_only_while_it_is() {
         "held only while it is decided"
     );
 }
+
+/// **A Locks stamp moves when the locks do, and only then** (#8066): what a finish row's Allow
+/// next time offers is read from the locks, so the window asks again only once their stamp
+/// moved.
+#[test]
+fn a_locks_stamp_moves_with_the_locks_and_only_with_them() {
+    let chat_only = r#"{"sandbox": {"allow-scopes": ["chat"]}}"#;
+    let you_only = r#"{"sandbox": {"allow-scopes": ["you"]}}"#;
+    assert_eq!(locks(chat_only).stamp(), locks(chat_only).stamp());
+    assert_eq!(Locks::none().stamp(), Locks::none().stamp());
+    assert_ne!(locks(chat_only).stamp(), locks(you_only).stamp());
+    assert_ne!(locks(chat_only).stamp(), Locks::none().stamp());
+    assert_ne!(
+        locks(r#"{"sandbox": {"never-hosts": ["a.example.com"]}}"#).stamp(),
+        locks(r#"{"sandbox": {"never-hosts": ["b.example.com"]}}"#).stamp(),
+    );
+}

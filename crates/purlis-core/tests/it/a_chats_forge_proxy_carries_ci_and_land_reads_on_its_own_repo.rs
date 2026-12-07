@@ -8,7 +8,9 @@
 
 use purlis_core::forge::proxy::{Class, Outcome, Refusal, TokenKind};
 
-use crate::support::forge_proxy::{Objects, Scene, graphql, is_refused};
+use crate::support::forge_proxy::{
+    Objects, Scene, graphql, is_refused, is_refused_for_its_document,
+};
 
 fn class(out: Outcome) -> Class {
     match out {
@@ -205,7 +207,7 @@ fn a_merge_queue_of_another_repo_its_settings_and_its_enqueue_are_refused() {
         "query{ repository(owner:\"acme\", name:\"app\"){ pullRequest(number:7){ mergeQueueEntry{ somethingNew } } } }",
     ] {
         let out = query(&s, q);
-        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+        assert!(is_refused_for_its_document(&out), "{q}: {out:?}");
     }
     for q in [
         "mutation{ enqueuePullRequest(input:{pullRequestId:\"PR_other\"}){ clientMutationId } }",
@@ -220,7 +222,10 @@ fn a_merge_queue_of_another_repo_its_settings_and_its_enqueue_are_refused() {
 #[test]
 fn opening_a_pull_request_and_an_issue_through_graphql_is_answered_on_the_chats_repo_only() {
     purlis_core::unsteered!();
-    let s = Scene::single();
+    // `work` is a branch the chat pushed (#7848).
+    let s = Scene::tuned_owning(Objects::default(), &[("work", &"1".repeat(40))], |proxy| {
+        proxy
+    });
     for q in [
         "mutation{ createPullRequest(input:{repositoryId:\"R_acme_app\", baseRefName:\"main\", headRefName:\"work\", title:\"t\"}){ pullRequest{ url } } }",
         "mutation{ createIssue(input:{repositoryId:\"R_acme_app\", title:\"t\"}){ issue{ url } } }",

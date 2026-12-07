@@ -181,7 +181,7 @@ const MOST_REFUSAL_CHARS: usize = 240;
 const NOBODY_NAMED: &str = "this machine's administrator";
 
 /// Where a policy came from, and who set it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Source {
     file: PathBuf,
     /// The policy's `owner`, one line.
@@ -193,7 +193,7 @@ struct Source {
 /// **An administrator's locks** (ADR 0067 §1 and §4): asked of every preset, host, grant and
 /// opt-out before it is allowed, and the strictest answer wins. [`Locks::none`] where there is
 /// no policy.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Locks {
     source: Option<Source>,
     /// The presets a project may turn on, where the policy fixes them.
@@ -271,6 +271,18 @@ impl Locks {
         Self::default()
     }
 
+    /// **A stamp of these locks** (#8066): equal locks stamp alike, and locks that differ almost
+    /// surely stamp apart, so a reader can tell that what it derived from them may have moved
+    /// without being told. A collision only leaves what was derived stale until it is next read
+    /// for another reason. It holds within one process: it is a hash, never stored or compared
+    /// across builds.
+    pub fn stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// **The locks in force for the project at `root` on this machine**: this machine's policy
     /// file's ([`MACHINE_FILE`]). No project setting moves where it is read from, and nothing
     /// in the environment does either: one a chat could set would be one a chat could point at
@@ -279,8 +291,16 @@ impl Locks {
     /// With the project's own `[sandbox] policy = "never"` beside them (#2071 PR C), which
     /// requires the full sandbox as [`Self::forbids_opt_out`] does, said as the project's.
     pub fn of(root: &Path) -> Self {
+        Self::of_plane(&super::Plane::read(root))
+    }
+
+    /// [`Self::of`] beside `plane`, the project's manifest as a caller already read it, which
+    /// is read for nothing but its `[sandbox] policy` (#7900): an answer that reads the manifest
+    /// once passes it down here rather than have it read again.
+    pub fn of_plane(plane: &super::Plane) -> Self {
+        crate::forklock::counting::note_a_locks_read();
         let held = Self {
-            team_never: super::team::Team::of(root).policy == super::team::Policy::Never,
+            team_never: plane.team().policy == super::team::Policy::Never,
             ..Self::of_this_machine()
         };
         // An outcome eval's shell reaches no host and writes no cache (#4476,

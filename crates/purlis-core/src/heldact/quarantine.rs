@@ -759,7 +759,7 @@ impl Quarantine {
 
     /// `Ok` where `commit` is here; `Err(None)` where it is not, `Err(Some(why))` where git could
     /// not be asked.
-    fn has(&self, commit: &HeadSha) -> Result<(), Option<String>> {
+    pub(super) fn has(&self, commit: &HeadSha) -> Result<(), Option<String>> {
         let found = git::run(
             &self.path,
             &["cat-file", "-e", &format!("{}^{{commit}}", commit.as_str())],
@@ -767,6 +767,141 @@ impl Quarantine {
         )
         .map_err(|why| Some(why.to_string()))?;
         if found.ok() { Ok(()) } else { Err(None) }
+    }
+
+    /// **Which of `protected` `tip` merged and `against` lacks** (#8588, #8715): the tips of the
+    /// branches whose rules stop a direct push ([`super::HeldForge::protected_tips`], #8728), never
+    /// one a chat named or could make by pushing, that are in `tip`'s history: an integration
+    /// branch a merge of the default branch was made into, as the forge has it now. What
+    /// [`super::check_push_merged`] lets one of vouch for the CI files of a push. A tip already in
+    /// `against` (an older default branch) is not one: its CI files are what #8377 holds. A
+    /// protected branch that has moved on since it was merged is not in the history, so it vouches
+    /// for nothing. Empty where git could not answer, so nothing is vouched for. One `git
+    /// rev-list`, whatever the number of branches.
+    pub fn merged_tips(
+        &self,
+        protected: &[HeadSha],
+        against: &HeadSha,
+        tip: &HeadSha,
+    ) -> Vec<HeadSha> {
+        if protected.is_empty() {
+            return Vec::new();
+        }
+        let Ok(listed) = git::run(
+            &self.path,
+            &["rev-list", tip.as_str(), "--not", against.as_str()],
+            git::READ,
+        ) else {
+            return Vec::new();
+        };
+        if !listed.ok() {
+            return Vec::new();
+        }
+        let mine: std::collections::HashSet<String> =
+            listed.out.lines().map(str::to_ascii_lowercase).collect();
+        let mut seen = std::collections::HashSet::new();
+        protected
+            .iter()
+            .filter(|branch| *branch != tip)
+            .filter(|branch| {
+                let id = branch.as_str().to_ascii_lowercase();
+                mine.contains(&id) && seen.insert(id)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// **Whether commit `descendant` descends from `ancestor`** (or is it), by git's own
+    /// `merge-base --is-ancestor` over the objects here: the base fetched from the forge and the
+    /// pack the chat pushed. `Err` where git could not answer, which is no answer at all.
+    pub fn descends(&self, ancestor: &HeadSha, descendant: &HeadSha) -> Result<bool, String> {
+        let asked = git::run(
+            &self.path,
+            &[
+                "merge-base",
+                "--is-ancestor",
+                ancestor.as_str(),
+                descendant.as_str(),
+            ],
+            git::READ,
+        )
+        .map_err(|why| why.to_string())?;
+        match asked.code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(first_line(&asked.err, "git could not compare the commits")),
+        }
+    }
+
+    /// **The tree of commit `commit`**, as the objects here have it (#8273): what a published
+    /// commit is compared by with the tip the person approved. Replace refs are not followed.
+    pub(super) fn tree_of(&self, commit: &HeadSha) -> Result<String, String> {
+        let asked = git::run(
+            &self.path,
+            &[
+                "--no-replace-objects",
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{}^{{tree}}", commit.as_str()),
+            ],
+            git::READ,
+        )
+        .map_err(|why| why.to_string())?;
+        let tree = asked.out.trim();
+        if asked.ok() && matches!(tree.len(), 40 | 64) {
+            Ok(tree.to_ascii_lowercase())
+        } else {
+            Err(format!("the quarantine has no tree for {}", short(commit)))
+        }
+    }
+
+    /// **The parents of commit `commit`**, as the objects here have it.
+    pub(super) fn parents_of(&self, commit: &HeadSha) -> Result<Vec<HeadSha>, String> {
+        let asked = git::run(
+            &self.path,
+            &[
+                "--no-replace-objects",
+                "show",
+                "--no-patch",
+                "--format=%P",
+                commit.as_str(),
+            ],
+            git::READ,
+        )
+        .map_err(|why| why.to_string())?;
+        if !asked.ok() {
+            return Err(format!("the quarantine has no commit {}", short(commit)));
+        }
+        asked
+            .out
+            .split_whitespace()
+            .map(|parent| {
+                HeadSha::try_from(parent)
+                    .map_err(|_| format!("git named a parent of {} oddly", short(commit)))
+            })
+            .collect()
+    }
+
+    /// **Commit `commit`'s object, byte for byte**, as the objects here hold it: what a chat's
+    /// clone is given of a commit it lacks, and that it hashes again itself.
+    pub(super) fn commit_object(&self, commit: &HeadSha) -> Result<Vec<u8>, String> {
+        let read = git::run_raw(
+            &self.path,
+            &[
+                "--no-replace-objects",
+                "cat-file",
+                "commit",
+                commit.as_str(),
+            ],
+            git::READ,
+        )
+        .map_err(|why| why.to_string())?;
+        if read.code == Some(0) && !read.out.is_empty() {
+            Ok(read.out)
+        } else {
+            Err(format!("the quarantine has no commit {}", short(commit)))
+        }
     }
 
     /// **The trees of the quarantine**, and no other repository's.

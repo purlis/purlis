@@ -179,8 +179,13 @@ entry per code with the time it lapses) and a sign-in made while any code is une
 scopes as not known too (a record that cannot be read counts as unexpired). A code GitHub says is
 dead (it expired, was refused, or was used) ends **its own entry only**: while another is live, a
 second token's clean read-back, a refusal or a sign-in leaves the scopes unknown, and the words say
-to wait for the earlier code to expire (about how long, from the record) and then sign in again.
-Once none is live, the scopes stay unknown until a retry or a new sign-in reads them.
+to wait for the earlier code to expire (about how long, from the record).
+**Once none is live, the app reads the scopes back itself** (ADR 0128, amendment 2026-12-02): the
+renewal thread asks the forge what a browser sign-in's everyday token holds, every minute while its
+scopes are unknown, and records the answer, so chats are served again without a new sign-in (#8664).
+While a press is asking the forge for a code, an entry `starting` stands for it, so a read-back then
+records nothing. A press while the account's code is still live shows that code again: the app never
+asks GitHub for a second while one can be approved.
 
 **A chat's sandbox keeps a forge's addresses from the chat** (`sandbox::forgedeny`): a name it resolves
 to, and the ranges a forge publishes (GitHub's, vendored). **A forge with no published ranges** (GitLab,
@@ -193,7 +198,7 @@ push a CI file on GitHub. The everyday sign-in never asks for `workflow`. On the
 first time a held CI-file push needs it, a second device sign-in asks for what the account holds and
 `workflow`, and the result is its own keyring item (`purlis/@forge/<host>/<id>`, account
 `workflow`). It is read only by `workflow::for_ci_push`, for a push the person approved, in the
-app's own process; no chat's route reads it. **Its caller is slice F2's held push** (the seam is the
+app's own process; no chat's route reads it. It is kept as the pair GitHub's reply gives, and renewed before a held push when it is about to expire, as the everyday sign-in is (#8543); a renewal GitHub refuses ends it, and the ask says so. **Its caller is slice F2's held push** (the seam is the
 ask's approval, which is not built yet): `for_ci_push` has no caller until then, and a scan
 (`tests/it/provisioning_is_the_persons_press_in_the_window_only.rs`) fails if any source but the app
 names it. If GitHub folds the scope into the everyday token, the

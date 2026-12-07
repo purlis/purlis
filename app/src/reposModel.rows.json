@@ -1,0 +1,1126 @@
+[
+  {
+    "id": "branch 6:purlis/fix-0",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-0-00000000",
+    "branch": "fix-0",
+    "path": "/plane/.worktrees/purlis/fix-0",
+    "title": null,
+    "state": {
+      "kind": "not_read"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 0",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-0"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-1",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-1-00000001",
+    "branch": "fix-1",
+    "path": "/plane/.worktrees/purlis/fix-1",
+    "title": null,
+    "state": {
+      "kind": "needs_you",
+      "of": [
+        {
+          "kind": "conflict",
+          "request": 8015
+        },
+        {
+          "kind": "check_failed",
+          "request": 8016,
+          "check": "rust",
+          "at": "2025-11-24T16:00:00Z"
+        },
+        {
+          "kind": "behind_dirty",
+          "behind": 3,
+          "changed": 2
+        },
+        {
+          "kind": "unwired",
+          "layer": "skills"
+        },
+        {
+          "kind": "merge_waiting",
+          "request": 8017
+        }
+      ]
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 1",
+      "short": null,
+      "second": "#8015 conflicts with main. Resolve it, or ask its chat to.",
+      "clamp": 2,
+      "trail": null,
+      "act": {
+        "kind": "offer",
+        "of": "resolve:branch 6:purlis/fix-1"
+      },
+      "tip": [
+        "fix-1"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-2",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-2-00000002",
+    "branch": "fix-2",
+    "path": "/plane/.worktrees/purlis/fix-2",
+    "title": null,
+    "state": {
+      "kind": "working"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 2",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-2"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-3",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-3-00000003",
+    "branch": "fix-3",
+    "path": "/plane/.worktrees/purlis/fix-3",
+    "title": null,
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 3",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-3"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-4",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-4-00000004",
+    "branch": "fix-4",
+    "path": "/plane/.worktrees/purlis/fix-4",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "due"
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 4",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-4"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-5",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-5-00000005",
+    "branch": "fix-5",
+    "path": "/plane/.worktrees/purlis/fix-5",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "proposed",
+        "of": {
+          "kind": "turned_off",
+          "of": {
+            "by": "local"
+          }
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 5",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-5"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-6",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-6-00000006",
+    "branch": "fix-6",
+    "path": "/plane/.worktrees/purlis/fix-6",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "proposed",
+        "of": {
+          "kind": "setting_unsaved",
+          "of": "full"
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 6",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-6"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-7",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-7-00000007",
+    "branch": "fix-7",
+    "path": "/plane/.worktrees/purlis/fix-7",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "proposed",
+        "of": {
+          "kind": "not_chosen_yet"
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 7",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-7"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-8",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-8-00000008",
+    "branch": "fix-8",
+    "path": "/plane/.worktrees/purlis/fix-8",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "not_worked_in",
+        "of": {
+          "restored": true
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 8",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-8"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-9",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-9-00000009",
+    "branch": "fix-9",
+    "path": "/plane/.worktrees/purlis/fix-9",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "young",
+        "of": {
+          "until": "2025-11-25T16:00:00Z",
+          "restored": false
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 9",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-9"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-10",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-10-0000000a",
+    "branch": "fix-10",
+    "path": "/plane/.worktrees/purlis/fix-10",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "held",
+        "of": {
+          "by": "Fix the merge queue"
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 10",
+      "short": "Held by “Fix the merge queue”",
+      "second": "“Fix the merge queue” holds it. Close that chat, or mark the branch done.",
+      "clamp": 2,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-10"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-11",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-11-0000000b",
+    "branch": "fix-11",
+    "path": "/plane/.worktrees/purlis/fix-11",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "other_disk"
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 11",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-11"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-12",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-12-0000000c",
+    "branch": "fix-12",
+    "path": "/plane/.worktrees/purlis/fix-12",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "retrying",
+        "of": 2
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 12",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-12"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-13",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-13-0000000d",
+    "branch": "fix-13",
+    "path": "/plane/.worktrees/purlis/fix-13",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "failed",
+        "of": {
+          "kind": "no_permission",
+          "of": "/x"
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 13",
+      "short": null,
+      "second": null,
+      "clamp": 2,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-13"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-14",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-14-0000000e",
+    "branch": "fix-14",
+    "path": "/plane/.worktrees/purlis/fix-14",
+    "title": null,
+    "state": {
+      "kind": "finished",
+      "of": {
+        "kind": "set_aside",
+        "of": {
+          "why": {
+            "kind": "could_not_finish",
+            "of": {
+              "kind": "disk_full"
+            }
+          },
+          "path": "/trash/01J"
+        }
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 14",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-14"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-15",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-15-0000000f",
+    "branch": "fix-15",
+    "path": "/plane/.worktrees/purlis/fix-15",
+    "title": null,
+    "state": {
+      "kind": "removing",
+      "of": {
+        "by_you": true
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 15",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-15"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-16",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-16-00000010",
+    "branch": "fix-16",
+    "path": "/plane/.worktrees/purlis/fix-16",
+    "title": null,
+    "state": {
+      "kind": "dormant",
+      "of": {
+        "has_folder": false
+      }
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 16",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": "no folder",
+      "act": null,
+      "tip": [
+        "fix-16"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 6:purlis/fix-17",
+    "kind": "branch",
+    "repo": "purlis",
+    "piece": "fix-17-00000011",
+    "branch": "fix-17",
+    "path": "/plane/.worktrees/purlis/fix-17",
+    "title": null,
+    "state": {
+      "kind": "gone"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": null,
+    "words": {
+      "name": "Fix 17",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-17"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 3:web/fix-0",
+    "kind": "branch",
+    "repo": "web",
+    "piece": "fix-0-00000000",
+    "branch": "fix-0",
+    "path": "/plane/.worktrees/web/fix-0",
+    "title": null,
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": "restoring",
+    "words": {
+      "name": "Fix 0",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-0"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 3:web/fix-1",
+    "kind": "branch",
+    "repo": "web",
+    "piece": "fix-1-00000001",
+    "branch": "fix-1",
+    "path": "/plane/.worktrees/web/fix-1",
+    "title": null,
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": "clearing",
+    "words": {
+      "name": "Fix 1",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-1"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 3:web/fix-2",
+    "kind": "branch",
+    "repo": "web",
+    "piece": "fix-2-00000002",
+    "branch": "fix-2",
+    "path": "/plane/.worktrees/web/fix-2",
+    "title": null,
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": "forgetting",
+    "words": {
+      "name": "Fix 2",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-2"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 3:web/fix-3",
+    "kind": "branch",
+    "repo": "web",
+    "piece": "fix-3-00000003",
+    "branch": "fix-3",
+    "path": "/plane/.worktrees/web/fix-3",
+    "title": null,
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": "putting_back",
+    "words": {
+      "name": "Fix 3",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-3"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 3:web/fix-4",
+    "kind": "branch",
+    "repo": "web",
+    "piece": "fix-4-00000004",
+    "branch": "fix-4",
+    "path": "/plane/.worktrees/web/fix-4",
+    "title": null,
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": "cutting",
+    "words": {
+      "name": "Fix 4",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-4"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 3:web/fix-5",
+    "kind": "branch",
+    "repo": "web",
+    "piece": "fix-5-00000005",
+    "branch": "fix-5",
+    "path": "/plane/.worktrees/web/fix-5",
+    "title": null,
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": "cloning",
+    "words": {
+      "name": "Fix 5",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-5"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "branch 3:web/fix-6",
+    "kind": "branch",
+    "repo": "web",
+    "piece": "fix-6-00000006",
+    "branch": "fix-6",
+    "path": "/plane/.worktrees/web/fix-6",
+    "title": null,
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [],
+    "size": {
+      "kind": "not_measured"
+    },
+    "untouched_since": null,
+    "owner": null,
+    "last_commit": null,
+    "request": null,
+    "ahead": null,
+    "behind": null,
+    "changed": null,
+    "settling": null,
+    "busy": "starting",
+    "words": {
+      "name": "Fix 6",
+      "short": null,
+      "second": null,
+      "clamp": 1,
+      "trail": null,
+      "act": null,
+      "tip": [
+        "fix-6"
+      ]
+    },
+    "working": null,
+    "stale": false
+  },
+  {
+    "id": "detached 3:web/probe-1a2b",
+    "kind": "detached",
+    "repo": "web",
+    "piece": "probe-1a2b",
+    "branch": null,
+    "path": "/plane/.worktrees/web/probe-1a2b",
+    "title": "Probe the cache",
+    "state": {
+      "kind": "unfinished"
+    },
+    "reasons": [
+      {
+        "kind": "uncommitted",
+        "in_window": "Has uncommitted changes (`a.md`). Commit or discard them.",
+        "next_step": null,
+        "act": {
+          "kind": "offer",
+          "of": "commit"
+        }
+      }
+    ],
+    "size": {
+      "kind": "known",
+      "total": 1400000000.0,
+      "build_outputs": 900000000.0,
+      "measured_at": "2025-11-24T16:00:10Z",
+      "stale": false
+    },
+    "untouched_since": "2025-11-23T16:00:00Z",
+    "owner": {
+      "kind": "request",
+      "of": 8015
+    },
+    "last_commit": {
+      "sha": "9f31e19d",
+      "subject": "Retry once",
+      "at": "2025-11-24T15:00:00Z"
+    },
+    "request": {
+      "number": 8015,
+      "open": true
+    },
+    "ahead": 2,
+    "behind": 3,
+    "changed": 1,
+    "settling": "2025-11-24T16:00:30Z",
+    "busy": null,
+    "words": {
+      "name": "Probe the cache",
+      "short": "Held by “Probe”",
+      "second": "Has uncommitted changes.",
+      "clamp": 2,
+      "trail": "3 behind",
+      "act": {
+        "kind": "start_anyway",
+        "of": {
+          "task": 12
+        }
+      },
+      "tip": [
+        "↑2 ↓3 on main"
+      ]
+    },
+    "working": {
+      "kind": "idle",
+      "dormant_in_days": 4
+    },
+    "stale": false
+  }
+]

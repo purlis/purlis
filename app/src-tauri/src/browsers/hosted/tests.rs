@@ -2158,3 +2158,342 @@ fn a_start_waiting_for_the_turn_says_so() {
 
     assert!(waiting.join().unwrap(), "it said it was waiting");
 }
+
+/// **B1's view counts the redraw that says it is back** (#7955): a stream drawn again after a
+/// drop says Reconnected with its first frame, before that frame is handed over, and a page
+/// that does not change draws nothing after it. The fault suite's view, as B1 waits on it,
+/// counts that frame.
+#[test]
+fn a_browser_views_redraw_counts_the_frame_that_said_it_is_back() {
+    use crate::behaviour::a_view_of;
+
+    let (window, pushes) = window_on_a_runner();
+    let program = window.browsers.open(&window.root).unwrap();
+    let screen = window.started.started()[0].clone();
+    let view = a_view_of(&window.browsers, &program);
+    pushes
+        .send(Pushed::LinkDown {
+            why: "the link to it ended".into(),
+            key_changed: false,
+            gone: false,
+            refused: false,
+            host_key_changed: false,
+        })
+        .unwrap();
+    until("the view is said to be reconnecting", || {
+        view.told_since_opened() == [Reconnection::Reconnecting]
+    });
+
+    // Its stream's first frame, the host's snapshot, and the page stays as it is.
+    screen.makes(b"\xff\xd8 a page");
+    // As B1 waits: every 20 ms, until the view is back.
+    crate::behaviour::until_within(Duration::from_secs(10), "the view is back", || {
+        view.told_since_opened()
+            .ends_with(&[Reconnection::Reconnected])
+    });
+
+    until("the same browser draws again", || view.drew_again());
+}
+
+/// **B1's view does not count a frame from before the drop as the redraw** (#7979): a browser
+/// that drew, lost its link and was told it is back, with no frame since, has not drawn again.
+/// Without this, B1 would pass for a browser that never draws again.
+#[test]
+fn a_browser_view_told_it_is_back_with_no_frame_since_has_not_drawn_again() {
+    use crate::behaviour::a_view_of;
+
+    let (window, pushes) = window_on_a_runner();
+    let program = window.browsers.open(&window.root).unwrap();
+    let screen = window.started.started()[0].clone();
+    let view = a_view_of(&window.browsers, &program);
+    screen.makes(b"\xff\xd8 a page");
+    until("the browser draws its page", || view.drew_a_frame());
+    pushes
+        .send(Pushed::LinkDown {
+            why: "the link to it ended".into(),
+            key_changed: false,
+            gone: false,
+            refused: false,
+            host_key_changed: false,
+        })
+        .unwrap();
+    until("the view is said to be reconnecting", || {
+        view.told_since_opened() == [Reconnection::Reconnecting]
+    });
+
+    pushes.send(Pushed::LinkBack {}).unwrap();
+    until("the view is back", || {
+        view.told_since_opened() == [Reconnection::Reconnecting, Reconnection::Reconnected]
+    });
+
+    assert!(
+        !view.drew_again(),
+        "no frame came since it was told it is back"
+    );
+}
+
+/// **A desktop host that routes every window link as its socket does** (`Routed`), relaying one
+/// that asks `relay_to` to pool `builds`'s runner, whose browsers are stand-ins (#3380): each
+/// window link gets a relay of its own, as in the app. Each [`Self::window`] is a window of its
+/// own, named as the window keeps its name across restarts.
+struct RelayedRunner {
+    desktop: Hosting,
+    on_the_runner: StandInBrowsers,
+    config: tempfile::TempDir,
+    root: std::path::PathBuf,
+    _dirs: (tempfile::TempDir, tempfile::TempDir),
+    runtime: tokio::runtime::Runtime,
+}
+
+/// A window on [`RelayedRunner`]'s desktop: its browsers, and what cuts each of its links.
+struct RelayedWindow {
+    browsers: WindowBrowsers,
+    cuts: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
+}
+
+impl RelayedWindow {
+    /// The window crashes: every link of its is cut, and nothing of it says goodbye.
+    fn crashes(self) {
+        for cut in self.cuts.lock().unwrap().iter() {
+            cut.abort();
+        }
+        std::mem::forget(self.browsers);
+    }
+}
+
+fn a_relayed_runner() -> RelayedRunner {
+    let store = tempfile::tempdir().unwrap();
+    let on_the_runner = StandInBrowsers::in_folder(store.path().join("runner-browsers"));
+    let runner = Hosting::running_with(ComposesNothing, StandIns::default())
+        .with_browsers(on_the_runner.clone())
+        .keeping_projects_in(store.path().join("projects"));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let desktop = runtime
+        .block_on(async move { crate::hostedsessions::tests::a_desktop_relaying_to(runner) });
+    let project = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::write(root.join(purlis_core::plane::MANIFEST), "").unwrap();
+    RelayedRunner {
+        desktop,
+        on_the_runner,
+        config: tempfile::tempdir().unwrap(),
+        root,
+        _dirs: (store, project),
+        runtime,
+    }
+}
+
+/// A link to `desktop` routed as its socket routes it, over a line `cuts` can cut.
+async fn a_cuttable_routed_link(
+    desktop: Hosting,
+    cuts: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
+) -> Result<purlis_session_protocol::link::Link, String> {
+    let (windows_end, near) = tokio::io::duplex(1 << 20);
+    let (far, hosts_end) = tokio::io::duplex(1 << 20);
+    let cut = tokio::spawn(async move {
+        let (mut near, mut far) = (near, far);
+        let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
+    })
+    .abort_handle();
+    cuts.lock().unwrap().push(cut);
+    crate::hostedsessions::tests::a_bare_link_over(
+        windows_end,
+        hosts_end,
+        purlis_host::Routed::new(desktop),
+    )
+    .await
+}
+
+impl RelayedRunner {
+    /// A window of its own on the desktop, named as every window of this config is named.
+    fn window(&self) -> RelayedWindow {
+        use crate::hostedsessions::{Connection, HostLink};
+        let cuts: Arc<Mutex<Vec<tokio::task::AbortHandle>>> = Arc::default();
+        let handle = self.runtime.handle().clone();
+        let link = {
+            let (desktop, cuts) = (self.desktop.clone(), Arc::clone(&cuts));
+            self.runtime
+                .block_on(async move {
+                    let link = a_cuttable_routed_link(desktop, cuts).await?;
+                    HostLink::over(link, tokio::runtime::Handle::current(), || {}).await
+                })
+                .unwrap()
+        };
+        let dial: crate::hostedsessions::Dial = {
+            let (desktop, cuts, handle) = (self.desktop.clone(), Arc::clone(&cuts), handle.clone());
+            Arc::new(move |within, naming| {
+                let (desktop, cuts) = (desktop.clone(), Arc::clone(&cuts));
+                crate::hostedsessions::open_within(&handle, within, async move {
+                    let link = a_cuttable_routed_link(desktop, cuts).await?;
+                    HostLink::over_named(link, tokio::runtime::Handle::current(), || {}, naming)
+                        .await
+                })
+            })
+        };
+        let relayed: crate::hostedsessions::RelayedDial = {
+            let (desktop, cuts) = (self.desktop.clone(), Arc::clone(&cuts));
+            Arc::new(move |within, naming, pool: &str| {
+                let (desktop, cuts, pool) = (desktop.clone(), Arc::clone(&cuts), pool.to_owned());
+                crate::hostedsessions::open_within(&handle, within, async move {
+                    let link = a_cuttable_routed_link(desktop, cuts).await?;
+                    HostLink::over_relayed(
+                        link,
+                        tokio::runtime::Handle::current(),
+                        || {},
+                        naming,
+                        Some(&pool),
+                    )
+                    .await
+                })
+            })
+        };
+        let connection = Arc::new(Connection::default());
+        connection.naming_in(self.config.path().to_path_buf());
+        connection.ready_relaying(Arc::new(link), dial, relayed);
+        RelayedWindow {
+            browsers: WindowBrowsers::new(connection),
+            cuts,
+        }
+    }
+
+    /// A browser of the project's on pool `builds`'s runner, started by `window`.
+    fn a_runner_browser(&self, window: &RelayedWindow) -> String {
+        use crate::chatbrowsers::Driver;
+        window
+            .browsers
+            .start(
+                &self.root,
+                Some("builds"),
+                purlis_session_protocol::browsing::BrowserReach::default(),
+                None,
+            )
+            .expect("it starts on the runner")
+    }
+
+    /// The browsers the runner answers `window`'s link of the project there, as its host
+    /// relays them.
+    fn on_the_runner_now(
+        &self,
+        window: &RelayedWindow,
+    ) -> Vec<purlis_session_protocol::session::HeldProgram> {
+        use purlis_session_protocol::session::{Answer, Command, ProgramKind};
+        let project = purlis_core::scaffold::planefile::id_to_hold_by(&self.root).unwrap();
+        let link = window
+            .browsers
+            .connection
+            .to_a_pool("builds")
+            .of_project(&self.root, Duration::from_secs(5))
+            .unwrap();
+        let _ = link.call(Command::HoldProject {
+            project: project.clone(),
+            project_path: String::new(),
+        });
+        match link.call(Command::ProgramsOf { project }).unwrap() {
+            Answer::Programs(programs) => programs
+                .into_iter()
+                .filter(|program| program.kind == ProgramKind::Browser)
+                .collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// #3380: a runner browser's note goes to the desktop's host, which relays it, and the window
+/// that comes back after a crash reads it there, on a link a new relay carries.
+#[test]
+fn a_runner_browsers_note_is_read_back_by_the_window_that_comes_back_after_a_crash() {
+    use crate::chatbrowsers::{Note, Owner};
+    let hosts = a_relayed_runner();
+    let first = hosts.window();
+    let program = hosts.a_runner_browser(&first);
+    let note = Note::of(Owner::Theirs);
+    first.browsers.note(&hosts.root, &program, &note);
+    until("the first window's link reads the note back", || {
+        hosts
+            .on_the_runner_now(&first)
+            .iter()
+            .any(|left| Note::read(left.note.as_ref()) == Some(note.clone()))
+    });
+
+    first.crashes();
+    let back = hosts.window();
+
+    let left = hosts.on_the_runner_now(&back);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].program, program);
+    assert_eq!(Note::read(left[0].note.as_ref()), Some(note));
+}
+
+/// #3380: a browser on a runner, left by the window before a crash, is taken back on its pool
+/// and driven there.
+#[test]
+fn a_runner_browser_left_from_before_a_crash_is_taken_back_on_its_pool() {
+    use crate::chatbrowsers::Driver;
+    let hosts = a_relayed_runner();
+    let first = hosts.window();
+    let program = hosts.a_runner_browser(&first);
+    first.crashes();
+    let back = hosts.window();
+    let _ = hosts.on_the_runner_now(&back);
+
+    back.browsers
+        .taken_back(&hosts.root, Some("builds"), None, &program);
+    let browsed = back.browsers.act(
+        &program,
+        "c-2",
+        purlis_session_protocol::browsing::Act::Pages,
+        purlis_session_protocol::browsing::BrowserReach::default(),
+    );
+
+    assert_eq!(back.browsers.pool_of(&program).as_deref(), Some("builds"));
+    assert!(browsed.expect("its act reaches it on the runner").settled);
+    assert_eq!(hosts.on_the_runner.started()[0].shown().acts.len(), 1);
+}
+
+/// #4434: after a crash, a browser on a runner that nothing takes back is ended there: none
+/// runs on with no row or tab.
+#[test]
+fn a_runner_browser_nothing_takes_back_after_a_crash_is_ended_on_its_runner() {
+    use crate::chatbrowsers::{AsPersona, Back, ChatBrowsers, Driver};
+    let hosts = a_relayed_runner();
+    let first = hosts.window();
+    hosts.a_runner_browser(&first);
+    first.crashes();
+    let back = hosts.window();
+    let left = hosts.on_the_runner_now(&back);
+    assert_eq!(left.len(), 1);
+    let browsers = Arc::new(back.browsers);
+    let driver: Arc<dyn Driver> = browsers.clone();
+
+    crate::chatbrowsers::take_back_from(
+        left.into_iter()
+            .map(|browser| crate::host::LeftBrowser {
+                pool: Some("builds".into()),
+                runner: None,
+                listed_on: None,
+                browser,
+            })
+            .collect(),
+        &Back {
+            open: &|_| None,
+            as_persona: &|_| AsPersona::default(),
+            may_log_in: &|_, _| Ok(()),
+        },
+        &ChatBrowsers::default(),
+        Some(&driver),
+        &hosts.root,
+    );
+
+    let again = RelayedWindow {
+        browsers: WindowBrowsers::new(Arc::clone(&browsers.connection)),
+        cuts: Arc::default(),
+    };
+    assert!(
+        hosts.on_the_runner_now(&again).is_empty(),
+        "it no longer runs on the runner"
+    );
+}

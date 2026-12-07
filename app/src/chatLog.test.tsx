@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ChatLogRow } from "./bindings";
 import { ChatLogRows } from "./ChatLogTab";
-import { endSaid, startSaid } from "./chatLog";
+import { type AskRow, askSaid, endSaid, startSaid } from "./chatLog";
 
 /**
  * **The Chat log's rows in words** (R-227's row, R-233, R-310; T1-27), as its stories draw
@@ -132,5 +132,50 @@ describe("the Chat log lists the chat end and its result", () => {
     ]);
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("log")).toBeNull();
+  });
+});
+
+describe("a held merge the forge settled says why it was put away (#9038)", () => {
+  const settled = (answer: string): AskRow => ({
+    kind: "ask",
+    at: "2026-12-05T03:00:00Z",
+    ask: "hold",
+    answered: {
+      kind: "ask_answered",
+      at: "2026-12-05T03:10:00Z",
+      ask: "hold",
+      answer,
+      by: "forge",
+    },
+  });
+
+  it("says the forge already had it in the merge queue", () => {
+    expect(askSaid(settled("already_queued"))).toBe(
+      "Asked you about an action purlis held · Put away: the forge already had it in the merge queue",
+    );
+  });
+
+  it("says the forge had already merged it", () => {
+    expect(askSaid(settled("already_merged"))).toBe(
+      "Asked you about an action purlis held · Put away: the forge had already merged it",
+    );
+  });
+
+  it("says it was closed without merging (#8659)", () => {
+    expect(askSaid(settled("already_closed"))).toBe(
+      "Asked you about an action purlis held · Put away: it was closed without merging",
+    );
+  });
+
+  it("says a push moved it past the head the chat pinned (#9070)", () => {
+    expect(askSaid(settled("head_moved"))).toBe(
+      "Asked you about an action purlis held · Put away: a push moved it past the head the chat pinned",
+    );
+  });
+
+  it("never says a person answered it", () => {
+    for (const answer of ["already_queued", "already_merged", "already_closed", "head_moved"]) {
+      expect(askSaid(settled(answer))).not.toMatch(/by you/);
+    }
   });
 });

@@ -19,7 +19,10 @@ afterEach(() => {
 });
 
 const PLANE = "/home/dev/plane";
-const SAID = "task 'check prod' (chat 7) has shown no activity for 15 minutes";
+const SAID =
+  "purlis notes that task 'check prod' (chat 7) has shown no activity for 15 minutes. It is still running: purlis ends nothing for it, and the chat that asked was told too.";
+const NO_OUTPUT =
+  "This task has printed nothing for 20 minutes while waiting on a background command. The command may have ended without waking it. Send it a message to wake it.";
 
 /** A core holding `said` for chat 7. */
 function core(said: string | null) {
@@ -54,6 +57,14 @@ describe("a task's quiet Notice", () => {
     expect(await notice()).toHaveTextContent(
       "purlis notes that task 'check prod' (chat 7) has shown no activity for 15 minutes. It is still running: purlis ends nothing for it, and the chat that asked was told too.",
     );
+  });
+
+  it("says a task quiet on a background command in the core's own plain line, and nothing more", async () => {
+    core(NO_OUTPUT);
+    render(<TaskQuietNotice plane={PLANE} session={7} />);
+    const shown = await notice();
+    expect(shown).toHaveTextContent(NO_OUTPUT);
+    expect(shown).not.toHaveTextContent(/still running/);
   });
 
   it("shows nothing for a task that has not gone quiet", async () => {

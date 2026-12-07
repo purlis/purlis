@@ -77,15 +77,19 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
         return;
     }
     let looked_in = config.to_path_buf();
-    let done = crate::off_the_window("removing runners that have drained", move || {
-        let machine = Machine::here(&looked_in)?;
-        Ok::<_, String>(follow_and_drain(
-            &machine,
-            None,
-            &|to| crate::runnerlinks::chats_on(to),
-            &|to| crate::runnerlinks::left_on(to, &machine.config),
-        ))
-    })
+    let done = crate::off_the_window_background(
+        "drained_runners_removed",
+        "removing runners that have drained",
+        move || {
+            let machine = Machine::here(&looked_in)?;
+            Ok::<_, String>(follow_and_drain(
+                &machine,
+                None,
+                &|to| crate::runnerlinks::chats_on(to),
+                &|to| crate::runnerlinks::left_on(to, &machine.config),
+            ))
+        },
+    )
     .await;
     links_to_gone_runners_end(app, config);
     match done {
@@ -118,15 +122,19 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
         }
     };
     let looked_in = config.to_path_buf();
-    let done = crate::off_the_window("moving pools to this version", move || {
-        let machine = Machine::here(&looked_in)?;
-        Ok::<_, String>(follow_and_drain(
-            &machine,
-            image.as_ref(),
-            &|to| crate::runnerlinks::chats_on(to),
-            &|to| crate::runnerlinks::left_on(to, &machine.config),
-        ))
-    })
+    let done = crate::off_the_window_background(
+        "pools_moved_to_this_version",
+        "moving pools to this version",
+        move || {
+            let machine = Machine::here(&looked_in)?;
+            Ok::<_, String>(follow_and_drain(
+                &machine,
+                image.as_ref(),
+                &|to| crate::runnerlinks::chats_on(to),
+                &|to| crate::runnerlinks::left_on(to, &machine.config),
+            ))
+        },
+    )
     .await;
     match done {
         Ok(said) => {
@@ -246,19 +254,49 @@ pub fn said(
     })
 }
 
+/// The variable that names the runner image a new pool is offered, as the `e2e` build reads it:
+/// the remote Docker pool's scenario run names the image it pushed into its fixture
+/// (`tests/remote-docker/up.sh`), so the one press of **Trust and create the pool** can be walked
+/// in a build whose release names no image (#7780).
+#[cfg(all(unix, feature = "e2e"))]
+pub const SCENARIO_IMAGE_VARIABLE: &str = "PURLIS_E2E_REMOTE_POOL_IMAGE";
+
+/// **The image the scenario run names for a new pool** (#7780): in the `e2e` build alone, the
+/// one `PURLIS_E2E_REMOTE_POOL_IMAGE` names (`var` reads the environment), where it names an
+/// image by digest; a value that is not one is passed over, as no image named.
+/// **Every other build reads nothing**: the variable is never looked up, so a build anyone is
+/// given offers only its own release's image whatever its environment holds.
+#[cfg(unix)]
+pub fn scenario_image(var: impl FnOnce(&str) -> Option<String>) -> Option<RunnerImageOffered> {
+    #[cfg(feature = "e2e")]
+    {
+        var(SCENARIO_IMAGE_VARIABLE)
+            .and_then(|image| Image::pinned(image.trim()).ok())
+            .map(|image| RunnerImageOffered::Ours {
+                image: image.as_str().to_owned(),
+            })
+    }
+    #[cfg(not(feature = "e2e"))]
+    {
+        let _ = var;
+        None
+    }
+}
+
 /// **The runner image a new pool is offered** (the person's ruling of 2026-10-30): what the Add
 /// a pool dialog's Image box shows as its default.
 ///
+/// - The `e2e` build alone is offered the image its scenario run names, where it names one
+///   ([`scenario_image`], #7780).
 /// - A build that never looks for updates, a local build with no update channel, is offered
 ///   none, and nothing is read.
 /// - The image a look found named for this version is not read again.
-/// - On the stable channel, this version's own release's manifest is read
-///   ([`purlis_core::updates::Channel::release_endpoint`]), so a machine with an update waiting
-///   is still offered its own version's image. Where that release has no manifest, or it
-///   cannot be read, the channel's is.
-/// - On the dev channel, whose one manifest is always its newest build's, the channel's is
-///   read: of this version, its image; of a newer one, that version's, said to be so, with an
-///   update of purlis to it waiting.
+/// - This version's own release's manifest is read
+///   ([`purlis_core::updates::Channel::release_endpoint`]), on the dev channel too (#8650), so a
+///   machine with an update waiting is still offered its own version's image, and a pool made
+///   in setup starts on this desktop's version. Where that release has no manifest, or it cannot
+///   be read, the channel's is: of this version, its image; of a newer one, that version's, said
+///   to be so, with an update of purlis to it waiting.
 ///
 /// Every image offered is checked as a look checks this version's
 /// ([`purlis_core::runnerimage::offered`]): signed by the updater's key over its line, for the
@@ -267,6 +305,9 @@ pub fn said(
 pub async fn image_offered<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<RunnerImageOffered, String> {
+    if let Some(image) = scenario_image(purlis_core::envvar::var) {
+        return Ok(image);
+    }
     if !purlis_core::updates::checks_on_its_own(purlis_core::fence::FENCED, cfg!(debug_assertions))
     {
         return Ok(RunnerImageOffered::LocalBuild);
@@ -289,8 +330,8 @@ pub async fn image_offered<R: Runtime>(
     said(offered)
 }
 
-/// **The runner image the update manifest names for this version**, or none where the
-/// channel's manifest is of another version or names none (a release from before #2749).
+/// **The runner image the update manifest names for this version**, or none where this
+/// version's manifest cannot be found or names none (a release from before #2749).
 /// One updater read ([`crate::updates::this_versions_manifest`]).
 #[cfg(unix)]
 async fn runner_image<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<Found, String> {

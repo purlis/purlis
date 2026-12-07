@@ -1,0 +1,51 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# J4's push, then its re-push, of a branch under `live/<run_id>/` on `api` (spec-verified-forge
+# §4.1, A7a): a first push makes the branch, a second moves it on. It needs no CI, queue or merge.
+# The branch is read back after each push, by the routes purlis's own proxy lets a chat read and
+# the fake carries (`git/ref/heads/<branch>`, and the branch's two newest commits), so the forge's
+# answer for what the push did is compared, not only that git exited 0.
+
+name = "j4-push-and-repush"
+forge = "github"
+
+[[steps]]
+name = "first push makes the branch"
+do = "git-push"
+to = "{{run_branch}}"
+commit = "first"
+
+[[steps]]
+name = "the branch is at the first commit"
+do = "rest"
+method = "GET"
+path = "repos/{{owner}}/{{repo}}/git/ref/heads/{{run_branch}}"
+projection = ["ref", "object.sha", "object.type"]
+
+[[steps]]
+name = "the branch's newest commit is the first"
+do = "rest"
+method = "GET"
+path = "repos/{{owner}}/{{repo}}/commits?sha={{run_branch}}&per_page=2"
+projection = ["[].sha", "[].commit.message", "[].parents[].sha"]
+
+[[steps]]
+name = "second push moves the branch on"
+do = "git-push"
+to = "{{run_branch}}"
+commit = "second"
+
+[[steps]]
+name = "the branch is at the second commit, on the first"
+do = "rest"
+method = "GET"
+path = "repos/{{owner}}/{{repo}}/git/ref/heads/{{run_branch}}"
+projection = ["ref", "object.sha", "object.type"]
+
+[[steps]]
+name = "the branch's newest two commits are the second, then the first"
+do = "rest"
+method = "GET"
+path = "repos/{{owner}}/{{repo}}/commits?sha={{run_branch}}&per_page=2"
+projection = ["[].sha", "[].commit.message", "[].parents[].sha"]

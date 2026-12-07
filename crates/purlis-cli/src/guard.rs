@@ -146,7 +146,9 @@ pub fn pretooluse(payload: &str, now: Option<&str>) -> crate::hooks::Answered {
     // project's `[policy]`, made stricter by what the project says now.
     let policy = purlis_core::enforcement::in_force(&root);
     let chat = purlis_core::enforcement::this_chat();
-    let judged = toolgate::judged(&call, plane.as_ref(), &|family| policy.mode(family));
+    // A refusal an unaccepted policy causes names it, and this machine's window (ADR 0130 §7).
+    let on = purlis_core::enforcement::AcceptedOn::ThisMachine;
+    let judged = toolgate::judged_under(&call, plane.as_ref(), &policy, on);
     for logged in &judged.logged {
         if let Some(family) = logged.arm.and_then(toolgate::Arm::family) {
             log_verdict(&root, chat.as_deref(), family, logged);
@@ -164,7 +166,11 @@ pub fn pretooluse(payload: &str, now: Option<&str>) -> crate::hooks::Answered {
         && let Some(verdict) = held_merge(&command, &cwd, merges == Mode::Enforce)
     {
         if merges == Mode::Enforce {
-            return crate::hooks::Answered::of(Answer::Deny(verdict));
+            return crate::hooks::Answered::of(Answer::Deny(verdict.caused_by(
+                &policy,
+                Family::GuardsMerge,
+                on,
+            )));
         }
         log_verdict(&root, chat.as_deref(), Family::GuardsMerge, &verdict);
     }
@@ -178,7 +184,11 @@ pub fn pretooluse(payload: &str, now: Option<&str>) -> crate::hooks::Answered {
         && let Some(verdict) = held_branch_folder(Path::new(&found.root), &command, &cwd)
     {
         if git == Mode::Enforce {
-            return crate::hooks::Answered::of(Answer::Deny(verdict));
+            return crate::hooks::Answered::of(Answer::Deny(verdict.caused_by(
+                &policy,
+                Family::GuardsGit,
+                on,
+            )));
         }
         log_verdict(&root, chat.as_deref(), Family::GuardsGit, &verdict);
     }
@@ -321,6 +331,7 @@ fn held_merge(command: &str, cwd: &str, asks_the_app: bool) -> Option<toolgate::
         denial: purlis_core::floorguard::in_directory(cwd, || {
             mergehold::refusal_for(command, &held, &app)
         }),
+        unaccepted: None,
     })
 }
 
@@ -381,6 +392,7 @@ fn held_branch_folder(root: &Path, command: &str, cwd: &str) -> Option<toolgate:
             reason: purlis_core::piececlaim::REASON.to_owned(),
             denial: purlis_core::branchgit::unplaced_said(&sub),
             shape: Some(sub),
+            unaccepted: None,
         });
     }
     for write in writes.found {
@@ -416,10 +428,13 @@ fn held_branch_folder(root: &Path, command: &str, cwd: &str) -> Option<toolgate:
                 reason: purlis_core::piececlaim::REASON.to_owned(),
                 shape: Some(write.sub),
                 denial: why.clone(),
+                unaccepted: None,
             });
         }
+        // Refused, too, where purlis is removing the folder (A2.3, R-128), in the chat's words.
         if let crate::gitask::Forwarded::Said { code, lines } = forwarded
-            && code == purlis_core::hookwire::CLAIM_HELD
+            && (code == purlis_core::hookwire::CLAIM_HELD
+                || code == purlis_core::hookwire::BEING_REMOVED)
         {
             use purlis_core::repocmd::Say;
             let why: Vec<String> = lines
@@ -431,11 +446,17 @@ fn held_branch_folder(root: &Path, command: &str, cwd: &str) -> Option<toolgate:
                     Say::Out(s) => s.clone(),
                 })
                 .collect();
+            let reason = if code == purlis_core::hookwire::BEING_REMOVED {
+                purlis_core::piececlaim::BEING_REMOVED_REASON
+            } else {
+                purlis_core::piececlaim::REASON
+            };
             return Some(toolgate::Verdict {
                 arm: None,
-                reason: purlis_core::piececlaim::REASON.to_owned(),
+                reason: reason.to_owned(),
                 shape: Some(write.sub),
                 denial: why.join(" "),
+                unaccepted: None,
             });
         }
     }
@@ -462,7 +483,8 @@ const GUARD_STACK: usize = 256 * 1024 * 1024;
 /// and far more than an ordinary command takes. The caps in front of the guards
 /// ([`purlis_core::guardcaps`]) bound how slow a command inside them can be, and purlis-core's
 /// `the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget` holds
-/// the slowest shapes known under this; the budget is the backstop for one nobody has found.
+/// the slowest shapes known under this each night, in an optimised build, and names those still
+/// over it; the budget is the backstop for one nobody has found.
 ///
 /// It starts in `hook`, not when the process does: the time to start the process is outside it
 /// (`docs/hooks.md` → When a hook runs out of time).

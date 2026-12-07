@@ -44,11 +44,16 @@ pub fn asked(requested: &Requested) -> String {
 /// **The ask, named**, so the chat can say which one it waits on: its number, what it is of and
 /// what it names, in the words the window draws.
 pub fn naming(id: u64, shown: &Shown) -> String {
-    let named = ["Tag", "Branch", "Source"]
+    let named = named(shown).map_or(String::new(), |named| format!(" {named}"));
+    format!("Ask {id}: {}{named} in {}.", shown.kind, shown.repo)
+}
+
+/// **What an ask names**, as its row draws it: the tag, the branch or the source.
+pub fn named(shown: &Shown) -> Option<&str> {
+    ["Tag", "Branch", "Source"]
         .iter()
         .find_map(|label| shown.rows.iter().find(|row| row.label == *label))
-        .map_or(String::new(), |row| format!(" {}", row.value));
-    format!("Ask {id}: {}{named} in {}.", shown.kind, shown.repo)
+        .map(|row| row.value.as_str())
 }
 
 /// **The 403's sentence where nobody was asked**, because `why`.
@@ -112,14 +117,15 @@ pub fn refused(why: &Refused) -> String {
             format!("purlis could not find the commit {rev} on the forge: {why}.")
         }
         Refused::NoCiFiles => "This push changes no CI file, so no press is needed.".to_owned(),
-        Refused::NoWorkflowCredential(why) => format!(
-            "A push that changes CI files is not offered: {why}. The person can make that \
-             sign-in in the window."
-        ),
+        // No sign-in can help (#8265): the reason says what the person does instead.
+        Refused::NoWorkflowCredential(why) => {
+            format!("A push that changes CI files is not offered: {why}.")
+        }
         Refused::CiDiff(why) => format!(
             "A push that may change CI files is refused, because its changes could not be \
              shown: {why}"
         ),
+        Refused::CannotCheck(why) => super::cannot_check_said(why),
         Refused::Behind(base) => format!("Not offered: {}.", super::behind(base)),
         Refused::ForkNotAllowed(repo) => format!(
             "The host does not let the person fork {}. Ask an owner to allow forks.",

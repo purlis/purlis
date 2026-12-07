@@ -10,9 +10,9 @@ use std::sync::Mutex;
 
 use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
-use purlis_core::forge::pr::{Changes, HeadAt, Repo as OnForge};
+use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
 use purlis_core::hookwire::{Answer, MergeAsk};
-use purlis_core::mergehold::{self, HeadSha, Request, Reread, Seen};
+use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen};
 
 use super::{MergeHolds, Project, answer};
 
@@ -35,6 +35,8 @@ struct Fake {
     redrawn: Mutex<usize>,
     /// Every count of commits asked of the forge: from, to.
     counted: Mutex<Vec<(String, String)>>,
+    /// Whether the forge has the request queued or merged at the head asked about (#9038).
+    landing: Mutex<Option<Landing>>,
 }
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
@@ -98,6 +100,7 @@ impl Fake {
             })),
             redrawn: Mutex::new(0),
             counted: Mutex::new(Vec::new()),
+            landing: Mutex::new(Some(Landing::Open)),
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -119,6 +122,7 @@ impl Fake {
                 repo: None,
                 number,
                 act: Default::default(),
+                pin: None,
             },
             cwd: self.clone.display().to_string(),
         }
@@ -177,6 +181,11 @@ impl Project for Fake {
             .unwrap()
             .push((from.as_str().to_owned(), to.as_str().to_owned()));
         Some(2)
+    }
+    fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
+        assert_eq!(on.path, "o/r");
+        assert_eq!(key.head.as_str(), HEAD, "read at the ask's own head");
+        *self.landing.lock().unwrap()
     }
 }
 
@@ -354,6 +363,7 @@ fn a_project_closed_before_the_merge_is_asked_about_answers_no() {
             repo: None,
             number: 12,
             act: Default::default(),
+            pin: None,
         },
         cwd: "/".to_owned(),
     };
@@ -409,8 +419,6 @@ fn a_github_merge_at_head() -> Vec<serde_json::Value> {
         Some("PUT"),
         "repos/o/r/pulls/12/merge",
         json!([{"text": ["merge_method", "merge"]},
-               {"text": ["commit_title", "Merge request 12 of o/r"]},
-               {"text": ["commit_message", "Merged in purlis on the person's press."]},
                {"text": ["sha", HEAD]}]),
         json!({"merged": true, "message": "Pull Request successfully merged"}),
     ));
@@ -1012,4 +1020,199 @@ fn a_held_merges_refusals_end_with_a_period() {
     ] {
         assert!(said.ends_with('.'), "{said}");
     }
+}
+
+/// #9038: a request the forge already has in its merge queue at the ask's head, put there
+/// another way, settles the ask at the watch's next reading. The ask goes, the window is told,
+/// and the chat's Chat log says why, as the forge's answer and never the person's. Kills: an
+/// ask that lingers offering Enqueue for a request already queued.
+#[test]
+fn the_watch_settles_an_ask_whose_request_is_already_queued_and_says_why() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let before = *project.redrawn.lock().unwrap();
+
+    *project.landing.lock().unwrap() = Some(Landing::Queued);
+    assert!(super::watched_once(&project));
+    assert!(project.holds.every().is_empty(), "the ask went");
+    assert_eq!(
+        *project.redrawn.lock().unwrap(),
+        before + 1,
+        "the window is told"
+    );
+    let said: Vec<_> = project
+        .recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(chat, stop)| match stop {
+            Stop::AskAnswered(answered) => Some((*chat, *answered)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [(
+            4,
+            purlis_core::eventlog::stops::AskAnswered::settled_by_the_forge(Landing::Queued)
+                .unwrap()
+        )]
+    );
+}
+
+/// #9038: a request the forge says is open at the ask's head keeps its ask, as before.
+#[test]
+fn the_watch_keeps_an_ask_whose_request_is_neither_queued_nor_merged() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    assert!(super::watched_once(&project));
+    assert_eq!(project.holds.every().len(), 1);
+    assert!(
+        !project
+            .recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, stop)| matches!(stop, Stop::AskAnswered(_)))
+    );
+}
+
+/// Chat 4's ask for request 12, pinned to [`HEAD`], waiting, and a push since that moved the
+/// request to [`MOVED`].
+fn pinned_and_pushed_past() -> Fake {
+    let project = Fake::new();
+    let mut ask = project.ask(12);
+    ask.request.pin = Some(HeadSha::try_from(HEAD).expect("a head"));
+    assert!(matches!(answer(&project, &ask), Answer::MergeHeld { .. }));
+    assert_eq!(project.holds.every().len(), 1);
+    *project.read.lock().unwrap() = Ok(at(MOVED));
+    project
+}
+
+/// How often chat 4's Chat log says its ask went because a push moved its pinned head.
+fn retired_by_a_push(project: &Fake) -> usize {
+    project
+        .recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(chat, stop)| {
+            *chat == 4
+                && *stop
+                    == Stop::AskAnswered(
+                        purlis_core::eventlog::stops::AskAnswered::retired_by_a_push(),
+                    )
+        })
+        .count()
+}
+
+/// What every path that retires a pinned ask leaves (#9070): no ask, and its Chat log saying
+/// once that a push retired it, which the watch's next reading does not say again.
+fn retired_once(project: &Fake, said: Result<(), String>) {
+    assert_eq!(said, Err(super::RETIRED.to_owned()));
+    assert!(project.holds.every().is_empty(), "the ask went");
+    assert_eq!(retired_by_a_push(project), 1, "its Chat log says so once");
+    super::watched_once(project);
+    assert_eq!(
+        retired_by_a_push(project),
+        1,
+        "and the watch does not say it again"
+    );
+}
+
+/// #9070: a press on a pinned ask whose head a push moved merges nothing, puts the ask away,
+/// and its Chat log answers the ask raised, as a push's. Kills: a retirement recorded only on
+/// the watch's path, which leaves the press's `ask_raised` with no `ask_answered`.
+#[test]
+fn a_press_on_a_pinned_ask_a_push_moved_retires_it_and_its_chat_log_says_so() {
+    purlis_core::unsteered!();
+    let project = pinned_and_pushed_past();
+    let backend_of = |on: &OnForge| on.forge.backend_over(recorded(Vec::new()));
+    let said = super::pressed_in(
+        &project,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &facts().digest(purlis_core::mergehold::LandAs::Merge),
+        &backend_of,
+    );
+    retired_once(&project, said);
+}
+
+/// #9070: the window's re-read of a pinned ask whose head a push moved says it was retired, and
+/// its Chat log says so once.
+#[test]
+fn a_reread_of_a_pinned_ask_a_push_moved_retires_it_and_its_chat_log_says_so() {
+    purlis_core::unsteered!();
+    let project = pinned_and_pushed_past();
+    let said = super::reread_shown(&project, 4, "o/r", 12, HEAD).map(|_| ());
+    retired_once(&project, said);
+}
+
+/// #9070: View changes on a pinned ask whose head a push moved says it was retired, never that
+/// it is asked again where the request is now, and its Chat log says so once.
+#[test]
+fn view_changes_on_a_pinned_ask_a_push_moved_says_it_was_retired_and_its_chat_log_says_so() {
+    purlis_core::unsteered!();
+    let project = pinned_and_pushed_past();
+    let said = super::viewed(&project, 4, "o/r", 12, HEAD).map(|_| ());
+    retired_once(&project, said);
+}
+
+/// #9070: the watch's reading of a pinned ask whose head a push moved records the retirement
+/// once, and a reading after it records nothing more.
+#[test]
+fn the_watch_retires_a_pinned_ask_a_push_moved_and_says_so_once() {
+    purlis_core::unsteered!();
+    let project = pinned_and_pushed_past();
+    assert!(super::watched_once(&project));
+    assert!(project.holds.every().is_empty(), "the ask went");
+    assert_eq!(retired_by_a_push(&project), 1);
+    super::watched_once(&project);
+    assert_eq!(retired_by_a_push(&project), 1);
+}
+
+/// #9023: a press the forge refuses answers the forge's own words to the window, never "not
+/// waiting any more", and the ask is still there to press again.
+#[test]
+fn a_press_the_forge_refuses_shows_the_forges_words_and_the_ask_still_waits() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let mut exchanges = a_github_merge_at_head();
+    let last = exchanges.last_mut().expect("the merge call");
+    last["reply"] = serde_json::json!({"code": 1, "status": 405,
+        "out": "{\"message\": \"Pull Request is not mergeable\"}",
+        "err": "gh: Pull Request is not mergeable (HTTP 405)"});
+    let transport = recorded(exchanges);
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+
+    let said = super::press(
+        &project.holds,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &backend_of,
+    )
+    .expect_err("the forge refused");
+
+    assert!(said.contains("not mergeable"), "{said}");
+    assert!(!said.contains("not waiting any more"), "{said}");
+    assert_eq!(project.holds.every().len(), 1, "the ask still waits");
 }

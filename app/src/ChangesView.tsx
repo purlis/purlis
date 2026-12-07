@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import {
   CircleCheck,
   CircleDashed,
@@ -30,6 +30,7 @@ import { CloneBar, notClonedRows, type Cloning } from "./NotCloned";
 import { cloningWords, type CloneState } from "./repoClones";
 import { useArrived } from "./lib/arrived";
 import { Tree, TreeRow } from "./ui/tree/Tree";
+import { Pending } from "./ui/pending/Pending";
 
 /**
  * The Changes view: what the focused workspace's repos are doing (ADR 0038 as amended
@@ -104,8 +105,12 @@ import { Tree, TreeRow } from "./ui/tree/Tree";
  * are in two regions — ADR 0038 names that as the visible crack in its own rule — and the
  * least dishonest way to have them in both is to make each answer its own question: on the
  * left a piece is a thing you pick, here it is a branch that exists and may be unwired.
+ *
+ * **Drawn only when a prop moves** (`memo`, FS-W2 #7910): a press on a tab moves none, since
+ * the catalogue's rows it reads are held while they say the same (`besideRows`, `PlaneView.tsx`)
+ * and the presses are the view's own for its life.
  */
-export function ChangesView({
+export const ChangesView = memo(function ChangesView({
   workspace,
   state,
   offers,
@@ -235,7 +240,7 @@ export function ChangesView({
       </p>
     </section>
   );
-}
+});
 
 /** What every row is drawn with: the clone menu's catalogue. */
 type At = {
@@ -305,16 +310,6 @@ function Trouble({
         <span>{children}</span>
       </p>
     </Menued>
-  );
-}
-
-/** Something charter is still reading, which is a state no colour tells from a stopped one. */
-function Pending({ children }: { children: ReactNode }) {
-  return (
-    <p className="pending">
-      <LoaderCircle className="node-icon spinning" />
-      <span>{children}</span>
-    </p>
   );
 }
 

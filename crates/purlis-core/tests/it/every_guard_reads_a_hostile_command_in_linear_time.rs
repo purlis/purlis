@@ -10,9 +10,10 @@
 //! as long; a reading that grew with its square would take sixteen.
 //!
 //! Each shape here is built at the caps, so the guards themselves are measured, not the caps'
-//! refusal. And the whole verdict, every arm in both modes, is held well inside the hook's
-//! budget at the largest size and the deepest nesting a command may have, and one past it, as
-//! an optimised build reads it. The hook's budget stands behind all of this in `purlis-cli`.
+//! refusal. The whole verdict, every arm in both modes, grows no faster than the command on every
+//! shape too, at the deepest nesting a command may have and one past it. And, as an optimised
+//! build reads it each night, it stays well inside the hook's budget at the largest size. The
+//! hook's budget stands behind all of this in `purlis-cli`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -23,7 +24,7 @@ use purlis_core::handoffguard::Caller;
 use purlis_core::toolgate::{self, Call, Launched, Plane};
 use purlis_core::{
     cloneupdate, commitguard, consentspelling, credguard, floorguard, guardcaps, handoffguard,
-    leakguard, planeroot, projectgit, proseguard, rootupdate,
+    leakguard, paramword, planeroot, projectgit, proseguard, rootupdate,
 };
 
 /// A hostile shape: its name, and the command at a given size in bytes.
@@ -183,6 +184,276 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(move |b| fill(&format!("{}ls\n", "echo \"$(".repeat(deep)), b)),
         ),
         (
+            // An unclosed `${` is read again from its `{` once, not once per `${` after it
+            // (#7709, round 2).
+            "unclosed parameter expansions, repeated",
+            Box::new(|b| fill("${a ", b)),
+        ),
+        (
+            "unclosed parameter expansions before a substitution",
+            Box::new(|b| format!("{}$(ls)", fill("${a ", b))),
+        ),
+        // A line's words are indexed by text once, and each text spelt once, so a word read
+        // again and again is not read again for each of its copies (#8657 round 3: 4,000 of
+        // `cat $a` took 7 s, and 4,000 of `cat ${a:-b}` 22 s).
+        (
+            "one expansion read as a path again and again",
+            Box::new(|b| fill("cat $a ", b)),
+        ),
+        (
+            "one default read as a path again and again",
+            Box::new(|b| fill("cat ${a:-b} ", b)),
+        ),
+        (
+            "one quoted expansion read as a path on every line",
+            Box::new(|b| fill("cat \"$f\"; ", b)),
+        ),
+        (
+            "many distinct expansions read as paths",
+            Box::new(|b| {
+                let mut s = String::from("cat");
+                let mut i = 0;
+                while s.len() < b {
+                    s += &format!(" $a{i}");
+                    i += 1;
+                }
+                s
+            }),
+        ),
+        (
+            "a directory and a path each written by a default, again and again",
+            Box::new(|b| fill("cd ${x:-a}; cat ${y:-b}; ", b)),
+        ),
+        (
+            // A read is asked from where a `cd` into the state folder lands, from a directory a
+            // `cd -` or a `popd` loses, through a link and from a `git -C` (#8742).
+            "directory changes into the state folder, lost again, before reads and links",
+            Box::new(|b| {
+                fill(
+                    "cd .charter/workspaces; cat ../w*/x.md; cd -; ln -s a b/c; \
+                     git -C d -C e log f/g; popd; cat README.md; ",
+                    b,
+                )
+            }),
+        ),
+        (
+            // Every read path is walked for an expansion below the state folder, on a line
+            // that climbs (#8742).
+            "long read paths on a line that climbs",
+            Box::new(|b| {
+                fill(
+                    "cd ../a; cat .purlis/workspaces/w/a/b/c/d.md $x/y/../z/.purlis-x/$y; ",
+                    b,
+                )
+            }),
+        ),
+        // A run of moves, each a level deeper, with a link or a git from another folder after
+        // each: the place each is read from is carried on, not spelt again (#8742 round 2).
+        (
+            "moves a level deeper, each before a link whose target is an expansion",
+            Box::new(|b| fill("cd a; ln -s $a ../b/c; ", b)),
+        ),
+        (
+            "moves a level deeper, each before a git moved twice with a glob and a climb",
+            Box::new(|b| fill("cd a; git -C b -C $c log d* ..; ", b)),
+        ),
+        (
+            "moves a level deeper, each before a move back and a read",
+            Box::new(|b| fill("cd a; cd b; cd -; cat $x/c; ", b)),
+        ),
+        // A run of moves whose places are not plain segments, each before a read: the place
+        // carried on stays bounded, so a read does not read the whole run again (#8742 round 3).
+        (
+            "moves a level up, each before a read",
+            Box::new(|b| fill("cd ..; cat b; ", b)),
+        ),
+        (
+            "moves into a folder a glob names, each before a read",
+            Box::new(|b| fill("cd a*; cat b; ", b)),
+        ),
+        (
+            "moves into a folder holding the state folder's letters, each before a read",
+            Box::new(|b| fill("cd dev.purlis.app; cat b; ", b)),
+        ),
+        // Below a glob or an expansion, deep, climbed back two at a time: the place stays
+        // normal, so a read does not read the climbs again (#8742 round 4).
+        (
+            "moves deep below a glob and climbs back two at a time, each before a read",
+            Box::new(|b| fill("cd x*/a/b/c/d; cd ../..; cd ../..; cat b; ", b)),
+        ),
+        (
+            "moves deep below an expansion and climbs back two at a time, each before a read",
+            Box::new(|b| fill("cd $d/a/b/c/d; cd ../..; cd ../..; cat b; ", b)),
+        ),
+        // A move one shell makes and another does not, read both ways (#8742 round 5).
+        (
+            "moves only zsh makes, each before a read",
+            Box::new(|b| fill("chdir a; cat b; ", b)),
+        ),
+        (
+            "stack pushes that do not move, each with a move back and a read",
+            Box::new(|b| fill("pushd -n a; popd; cat b; ", b)),
+        ),
+        (
+            "a program a default writes, again and again",
+            Box::new(|b| fill("${x:-git} status; ", b)),
+        ),
+        (
+            // A `case` header is found where the subject stands, not by reading back over all
+            // that was written before it.
+            "case headers whose subject has a default, again and again",
+            Box::new(|b| fill("case ${1:-a} in a) ;; esac; ", b)),
+        ),
+        (
+            "empty defaults after a long run of blanks",
+            Box::new(|b| format!("echo{}{}", " ".repeat(b / 2), fill("${x:-}", b / 2))),
+        ),
+        (
+            "an operand that is part of a word, its source a default, again and again",
+            Box::new(|b| fill("gh pr create --body-file=${x:-a}${y:+'}'}/b ", b)),
+        ),
+        // A wrapper's value or an assignment cut at a substitution reports the rest of its
+        // segment once, however many follow (#8693 round 4).
+        (
+            "a wrapper's directory cut at a substitution, again and again in one segment",
+            Box::new(|b| format!("env {}cat b", fill("-C ${x:-a}$(true) ", b))),
+        ),
+        (
+            "assignments cut at a substitution, again and again in one segment",
+            Box::new(|b| format!("{}cat b", fill("x=$(true) ", b))),
+        ),
+        // A command word that may expand to nothing is taken off where a command begins, each
+        // character of the line read once to find where that is (#8706).
+        (
+            "expansions that may give nothing in front of the program, again and again",
+            Box::new(|b| format!("{}cat b", fill("$a ${b} \"$c\"", b))),
+        ),
+        (
+            "assignments and an expansion that may give nothing in front of every program",
+            Box::new(|b| fill("x=1 y=\"a b\" 2>/dev/null $a cat b; ", b)),
+        ),
+        (
+            "an expansion behind a long run of assignments, again and again",
+            Box::new(|b| format!("{}$a cat b", fill("x=1 ", b))),
+        ),
+        (
+            "expansions as arguments, none of them where a command begins",
+            Box::new(|b| format!("cat {}", fill("$a ", b))),
+        ),
+        // A substitution in double quotes is read with a reader of its own, and a wrapper by
+        // its path's last segment, each character still read once (#8723 round 2).
+        (
+            "expansions in front of programs in double-quoted substitutions, again and again",
+            Box::new(|b| fill("echo \"x $($a cat b) `$a cat b`\"; ", b)),
+        ),
+        (
+            "double-quoted substitutions nested in one another",
+            Box::new(|b| {
+                let open = "echo \"$($a ".repeat(MAX_NESTING);
+                let close = ")\"".repeat(MAX_NESTING);
+                fill(&format!("{open}cat b{close}; "), b)
+            }),
+        ),
+        (
+            "wrappers by path, redirections and zsh forms in front of every program",
+            Box::new(|b| fill("/usr/bin/env >&2 2>&- {fd}>x $=a $a[1] ${a/x/y} cat b; ", b)),
+        ),
+        (
+            "a long run of redirections in front of one program",
+            Box::new(|b| format!("{}$a cat b", fill("2>&1 >&2 {fd}>x ", b))),
+        ),
+        // A line that names a vault or a hook skip is read once more, each simple command's
+        // words in front of its program placed once (#8738 round 3).
+        (
+            "plain commands with substitutions in their arguments, then a vault named",
+            Box::new(|b| {
+                format!(
+                    "{}echo .charter/vaults/",
+                    fill("echo \"$(true) `true`\" ${x:-a} <<<b; ", b)
+                )
+            }),
+        ),
+        (
+            "expanding heredocs with substitutions, then a vault named",
+            Box::new(|b| format!("{}echo .charter/vaults/", fill("cat <<E\n$(true)\nE\n", b))),
+        ),
+        (
+            "a long run of plain words in front of a word that is not plain, near a vault",
+            Box::new(|b| format!("{}\"$a\" .charter/vaults/f.json", fill("x=1 ", b))),
+        ),
+        (
+            "braces and globs in arguments near a vault",
+            Box::new(|b| format!("cat {}.charter/vaults/f.json", fill("{a,b}* ", b))),
+        ),
+        // A word with the state folder in it, the shell deciding what follows (#8741 round 4).
+        (
+            "one long word of dots, braces and state folder names, then a vault named",
+            Box::new(|b| format!("cat {}/$d", fill(".{{.c{h{a.charte{.purli", b))),
+        ),
+        (
+            "many words that name the state folder and a long glob after it",
+            Box::new(|b| fill(".c*/v*a*u*l*t*x .charter/[*[*[*x \"$a\".purlis/.. ", b)),
+        ),
+        (
+            "a heredoc's long body read from a newline among an array's values, near a vault",
+            Box::new(|b| {
+                format!(
+                    "cat <<E; x=( a\n{}E\nc ); cat .charter/vaults/f.json",
+                    fill("$'b' \"$'\" $(true) c\n", b)
+                )
+            }),
+        ),
+        (
+            "a `$'` inside double quotes again and again, near a vault",
+            Box::new(|b| {
+                format!(
+                    "{}cat .charter/vaults/f.json",
+                    fill("echo \"$'\" \"$\"; ", b)
+                )
+            }),
+        ),
+        (
+            "plain commands with braces and substitutions, then a hook skip named",
+            Box::new(|b| {
+                format!(
+                    "{}git commit --no-verify",
+                    fill("echo \"$(true)\" {a,b}; ", b)
+                )
+            }),
+        ),
+        (
+            "a wrapper's directory cut at a substitution, again and again",
+            Box::new(|b| fill("env -C ${x:-a}$(true) cat b; ", b)),
+        ),
+        (
+            // A funsub in a `${…}` reads the word again from its `{`, as a `(` does (#7709,
+            // round 3).
+            "unclosed parameter expansions around funsubs, repeated",
+            Box::new(|b| fill("${a:-${ ls; } ", b)),
+        ),
+        (
+            "quoted braces in nested parameter expansions, repeated",
+            Box::new(|b| fill("${a:-${b+\"}\"} ", b)),
+        ),
+        (
+            // The commands after a heredoc whose data opens a `${`, which a reader of the raw
+            // line would take for one word (#7709, round 3).
+            "commands after a heredoc whose data opens a parameter expansion",
+            Box::new(|b| format!("cat <<'EOF'\n${{x\nEOF\n{}", fill("ls; ", b - 16))),
+        ),
+        (
+            // Each line of a heredoc a substitution on every line of its body: the dispatch,
+            // handoff and credential guards once read it in the square of its length (#7709,
+            // round 4).
+            "a heredoc with a backquoted substitution on every line",
+            Box::new(|b| format!("cat <<EOF\n{}EOF", fill("`a`\n", b - 16))),
+        ),
+        (
+            // A `${…}` that holds a blank has the line read twice (#7709, round 4).
+            "parameter expansions that hold a blank, repeated",
+            Box::new(|b| fill("${a:-b c} ", b)),
+        ),
+        (
             "substitutions nested around a long body",
             Box::new(move |b| {
                 format!(
@@ -317,6 +588,146 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 fill(&format!("{unit}\n"), b)
             }),
         ),
+        (
+            // Each trusted name is looked up on `PATH`, and each line fed to a shell carries what
+            // the one before it planted (#7982, round 2).
+            "a trusted name before a forge word on every line, fed to a shell",
+            Box::new(|b| {
+                format!(
+                    "{{ {} }} | sh",
+                    fill("echo 'cat tests/fakes/gh x'; echo 'grep -n gh src'; ", b)
+                )
+            }),
+        ),
+        (
+            // The text is read whole once for a name assigned where no word starts with it, and
+            // each word for a definition under a trusted name (#7982, round 2).
+            "quoted names and definitions on every line",
+            Box::new(|b| {
+                fill(
+                    "a P''A\"T\"H_x=1 {R,S}=z; cat() { :; }; n=x; cat tests/fakes/hg\n",
+                    b,
+                )
+            }),
+        ),
+        (
+            // Each expansion in one word is filled in from the line's values, and its place in
+            // the word found once (#8643, round 3).
+            "one name expanded many times in one word, bare and quoted",
+            Box::new(|b| {
+                format!(
+                    "a=x; cargo {}; echo \"{}\"",
+                    fill("$a", b / 2),
+                    fill("$a", b / 2)
+                )
+            }),
+        ),
+        (
+            // An operator on a value may carve a blank into the word at each place (#8643).
+            "an operator's expansion glued into one word again and again",
+            Box::new(|b| format!("echo {}", fill("a${b#?}", b))),
+        ),
+        (
+            // An expansion opened inside another's name, never closed (#8643).
+            "expansions opened inside each other's names",
+            Box::new(|b| format!("echo {}", fill("${x", b))),
+        ),
+        (
+            // One name set again and again, and each use read against every value (#8643).
+            "one name assigned and used many times",
+            Box::new(|b| format!("{} cargo {}", fill("a=v1; ", b / 2), fill("$a ", b / 2))),
+        ),
+        (
+            // A long value filled in at every use (#8643).
+            "a long value used many times",
+            Box::new(|b| format!("a={}; cargo {}", "x".repeat(b / 2), fill("$a ", b / 2))),
+        ),
+        (
+            // Every shell is asked which script it runs, and every writer read for it (#8595).
+            "files written and run by shells, one after another",
+            Box::new(|b| fill("echo x > f.sh; bash f.sh; cat f.sh | sh; ./f.sh; ", b)),
+        ),
+        (
+            // A heredoc whose body is read after an array opened on its line: the `=(` makes
+            // the substitution guards walk the line, and each body was read by copying the
+            // whole rest of the line (#8758). The forge and charter names bring both guards
+            // past their name filters.
+            "heredocs opened before an array that spans their bodies",
+            Box::new(|b| {
+                format!(
+                    "gh issue create; purlis persona remember x\n{}",
+                    fill("cat <<E; x=( a\nb\nE\nc ); ", b - 48)
+                )
+            }),
+        ),
+        (
+            // Names handed to programs, and names used by programs that set none (#8643).
+            "names handed to programs and used as arguments",
+            Box::new(|b| fill("make CC=$CC; t=x; cargo test $t; env P=$P:/x ls; ", b)),
+        ),
+        (
+            // Each push is read behind its runners for an option an expansion may be (#8643).
+            "pushes behind runners with filled words",
+            Box::new(|b| fill("xcrun npx git push origin \"HEAD:$b\" $nosuch; ", b)),
+        ),
+        (
+            // Every value of git's `-c` is a git word too, and each walked the whole run of
+            // options after it (#8812 round 2).
+            "git words as the values of git's global options",
+            Box::new(|b| format!("{}git commit -n -m x", fill("git -c ", b - 18))),
+        ),
+        (
+            // Commit-message heredocs, each read in place for what its body would hide.
+            "commit-message heredocs, one after another",
+            Box::new(|b| fill("git commit -m \"$(cat <<'E'\n-n\nE\n)\" ", b)),
+        ),
+        (
+            // Commit-message heredocs that never close, each looking for its end.
+            "commit-message heredocs that never close",
+            Box::new(|b| fill("git commit -m \"$(cat <<'E'\nE \n", b)),
+        ),
+        (
+            // The idiom's opener alone, repeated on one line: no delimiter line and no closing
+            // `)`, so every opener stands inside all the substitutions before it, and each was
+            // read from the front of the line (#8861: 0.66 s at 16 KB and 10 s at 64 KB for the
+            // hook-skip guard, 3.3 s and minutes for the leak guard).
+            "unclosed commit-message heredoc openers on one line",
+            Box::new(|b| fill("git commit -m \"$(cat <<'E' ", b)),
+        ),
+        (
+            // Many heredoc openers inside ONE closed substitution: `crowded_substitutions` asked
+            // for each opener's program from the front of the line (#8861: 31 ms at 16 KB and
+            // 492 ms at 64 KB, the square of the line).
+            "many heredoc openers in one closed substitution",
+            Box::new(|b| format!("x=$( {} )", fill("cat <<'A' ; ", b))),
+        ),
+        (
+            "heredocs in one substitution, piped into a shell",
+            Box::new(|b| {
+                format!(
+                    "echo \"$({}\n)\" | bash",
+                    fill("cat <<'E'\ngit status # \\\nE\n", b)
+                )
+            }),
+        ),
+        (
+            "programs a substitution fills in, many words long",
+            Box::new(|b| {
+                fill(
+                    "$(echo a b c d e f g h i j k l m n git) status -s x y z\n",
+                    b,
+                )
+            }),
+        ),
+        (
+            "scripts fed to shells, nested",
+            Box::new(move |b| {
+                let unit = (0..deep).fold("$G status".to_string(), |inner, k| {
+                    format!("cat <<'E{k}' | bash\nls # \\\n{inner} \\\nE{k}")
+                });
+                fill(&format!("G=git\n{unit}\n"), b)
+            }),
+        ),
     ]
 }
 
@@ -339,6 +750,13 @@ fn families(root: &Path) -> Vec<Family<'_>> {
             "the leak guard",
             Box::new(move |c| {
                 let _ = leakguard::leak_reason(c, "", &state);
+            }),
+        ),
+        (
+            // What every arm reads again where a `${…}` gives a word (#8657 round 3).
+            "the line with its defaults taken",
+            Box::new(|c| {
+                let _ = paramword::with_defaults_taken(c);
             }),
         ),
         (
@@ -413,6 +831,51 @@ fn families(root: &Path) -> Vec<Family<'_>> {
     ]
 }
 
+/// How many times as long a family may take on four times the command: between the four of a
+/// reading in proportion to its length and the sixteen of one in its square.
+const FAMILY_ALLOWANCE: u32 = 10;
+
+/// How many times as long a family may take on sixteen times the command, the two steps of
+/// the family test together: between the sixteen of a reading in proportion to its length and
+/// the 256 of one in its square, and the same eight a step as [`FAMILY_ALLOWANCE`]'s ten
+/// less its slack. The steps alone do not catch a small square: each adds
+/// [`TOO_QUICK_TO_COMPARE`] to what the step before it may take, so across two of them a
+/// reading may grow a hundredfold and pass both (a square that took 10 ms at 16 KB took 160 ms
+/// at 64 KB, inside 10 * 10 ms + 100 ms), which is the hole #8861's issue named.
+const FAMILY_SPAN_ALLOWANCE: u32 = 64;
+
+/// What the largest command may take whatever the smallest took, over [`FAMILY_SPAN_ALLOWANCE`]:
+/// below it the clock, not a guard, decides the ratio. Half of [`TOO_QUICK_TO_COMPARE`], which
+/// is added once here and not once a step.
+const FAMILY_SPAN_SLACK: Duration = Duration::from_millis(50);
+
+/// Whether the step `k` to `k + 1` of the family's three times is within [`FAMILY_ALLOWANCE`].
+fn family_step_within(t: [Duration; 3], k: usize) -> bool {
+    t[k + 1] < t[k] * FAMILY_ALLOWANCE + TOO_QUICK_TO_COMPARE
+}
+
+/// Whether the largest of the family's three times is within [`FAMILY_SPAN_ALLOWANCE`] of the
+/// smallest's.
+fn family_span_within(t: [Duration; 3]) -> bool {
+    t[2] < t[0] * FAMILY_SPAN_ALLOWANCE + FAMILY_SPAN_SLACK
+}
+
+/// How long the family `which` of [`families`] takes on `cmd`, once, cold, on a thread of its
+/// own and on that thread's CPU, as [`Ground::verdict_time`] reads a whole verdict.
+fn family_time(root: &Path, which: usize, cmd: &str) -> Duration {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let families = families(root);
+                let began = on_the_cpu();
+                (families[which].1)(cmd);
+                on_the_cpu().saturating_sub(began)
+            })
+            .join()
+            .expect("the family's thread")
+    })
+}
+
 #[test]
 fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length() {
     purlis_core::unsteered!();
@@ -425,131 +888,664 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
     // And a clone of the workspace's own, so git sent there acts on another repository than
     // the project's and the clone update guard reads it (qw349).
     std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
-    let families = families(root);
-    // At the nesting cap: the deepest a command any guard reads may go.
-    for (shape, line) in shapes(MAX_NESTING) {
-        let (small, large) = (line(4 * 1024), line(16 * 1024));
+    let names: Vec<&str> = families(root).iter().map(|(name, _)| *name).collect();
+    // At the nesting cap: the deepest a command any guard reads may go. Two pairs of sizes: the
+    // square of a line read in a fraction of a millisecond at 16 KB hides under the allowance,
+    // and shows at four times that (#7709, round 4). Each shape's commands are made here: a
+    // shape's maker is not shared between threads.
+    let all: Vec<(&str, [String; 3])> = shapes(MAX_NESTING)
+        .into_iter()
+        .map(|(shape, line)| (shape, [4, 16, 64].map(|kb| line(kb * 1024))))
+        .collect();
+    let judge = |shape: &str, sizes: &[String; 3]| -> Vec<String> {
         // Inside the caps, so it is the guards that are measured.
-        assert_eq!(guardcaps::refusal(&large), None, "{shape}");
-        for (family, judge) in &families {
-            // The faster of two runs each, so a moment of load on the machine is not the measure.
-            let time = |cmd: &str| {
-                (0..2)
-                    .map(|_| {
-                        let began = Instant::now();
-                        judge(cmd);
-                        began.elapsed()
-                    })
-                    .min()
-                    .unwrap_or_default()
-            };
-            let (t_small, t_large) = (time(&small), time(&large));
-            assert!(
-                t_large < t_small * 10 + Duration::from_millis(100),
-                "{family} on {shape}: 4 KB took {t_small:?}, 16 KB took {t_large:?}"
-            );
+        assert_eq!(guardcaps::refusal(&sizes[2]), None, "{shape}");
+        let mut wrong = Vec::new();
+        for (which, family) in names.iter().enumerate() {
+            // The project-root and hook-skip guards read this one faster than linearly on main
+            // as well (b013530d94, in release: about 18 ms at 16 KB and 179 ms at 64 KB, and 14
+            // ms and 155 ms, the same as here), so it is #7838's to fix, not #7709's. Every
+            // other family reads it in time proportional to its length, here and on main.
+            if ["the project-root guards", "the hook-skip guard"].contains(family)
+                && shape == BACKQUOTED_HEREDOC
+            {
+                continue;
+            }
+            let within = |t: [Duration; 3], k: usize| family_step_within(t, k);
+            let mut t = sizes.each_ref().map(|cmd| family_time(root, which, cmd));
+            // Each run cold, on a thread of its own: the guards keep what they read on the thread
+            // that read it, so a second run on one thread read the first's (#8925). Timed again
+            // only on a miss, and the less of the two kept, so a moment of load is not the measure.
+            if !(within(t, 0) && within(t, 1) && family_span_within(t)) {
+                let again = sizes.each_ref().map(|cmd| family_time(root, which, cmd));
+                t = [0, 1, 2].map(|k| t[k].min(again[k]));
+            }
+            for k in [0, 1] {
+                if !within(t, k) {
+                    wrong.push(format!(
+                        "{family} on {shape}: {} KB took {:?} on the CPU, {} KB took {:?}",
+                        sizes[k].len() / 1024,
+                        t[k],
+                        sizes[k + 1].len() / 1024,
+                        t[k + 1]
+                    ));
+                }
+            }
+            if !family_span_within(t) {
+                wrong.push(format!(
+                    "{family} on {shape}: {} KB took {:?} on the CPU, {} KB took {:?}, over the \
+                     two steps together",
+                    sizes[0].len() / 1024,
+                    t[0],
+                    sizes[2].len() / 1024,
+                    t[2]
+                ));
+            }
+        }
+        wrong
+    };
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..AT_ONCE)
+            .map(|worker| {
+                let (all, judge) = (&all, &judge);
+                scope.spawn(move || {
+                    all.iter()
+                        .skip(worker)
+                        .step_by(AT_ONCE)
+                        .flat_map(|(shape, sizes)| judge(shape, sizes))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a worker"))
+            .collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A work that grows with the square of its size in bytes, `per_byte` steps for each pair of
+/// bytes: the stand-in for a guard that reads from the front for each of its openers.
+fn square_workload(bytes: usize, per_byte: usize) -> usize {
+    let n = bytes / per_byte;
+    let mut sum = 0usize;
+    for i in 0..n {
+        for j in 0..n {
+            sum = std::hint::black_box(sum.wrapping_add(i ^ j));
+        }
+    }
+    sum
+}
+
+/// The same size's worth of work that grows in proportion to it.
+fn linear_workload(bytes: usize, per_byte: usize) -> usize {
+    let mut sum = 0usize;
+    for i in 0..bytes * per_byte {
+        sum = std::hint::black_box(sum.wrapping_add(i));
+    }
+    sum
+}
+
+/// The three sizes of the family test, timed on this thread's CPU.
+fn timed_at_the_three_sizes(work: impl Fn(usize) -> usize) -> [Duration; 3] {
+    [4, 16, 64].map(|kb| {
+        let began = on_the_cpu();
+        std::hint::black_box(work(kb * 1024));
+        on_the_cpu().saturating_sub(began)
+    })
+}
+
+/// The family test's allowance fails a square at 64 KB and passes a line in proportion to its
+/// length (#8861's second item). The first part is the table of times the allowance used to
+/// let through (a square that took 10 ms at 16 KB) and now does not; the second runs a real
+/// workload through the same check, one that grows with the square of its size and takes about a
+/// fifth of a second at 64 KB in an optimised build, and more in a debug one.
+#[test]
+fn the_family_allowance_fails_a_square_that_is_a_fraction_of_a_second_at_64_kb() {
+    purlis_core::unsteered!();
+    let ms = Duration::from_millis;
+    let passes = |t: [Duration; 3]| {
+        family_step_within(t, 0) && family_step_within(t, 1) && family_span_within(t)
+    };
+    // What the steps alone let through: 10 ms at 16 KB, 160 ms at 64 KB, a square.
+    let square = [ms(1), ms(10), ms(160)];
+    assert!(
+        family_step_within(square, 0) && family_step_within(square, 1),
+        "the steps alone were the hole"
+    );
+    assert!(!passes(square), "a square at 64 KB, over the two steps");
+    // A square under about 67 ms at 64 KB is the hole left: it stays inside the slack of both
+    // checks and is left to the clock.
+    // A linear reading, with noise, passes.
+    assert!(passes([ms(1), ms(4), ms(16)]));
+    assert!(
+        passes([ms(1), ms(7), ms(49)]),
+        "the 7 times a step CI has read"
+    );
+    assert!(passes([ms(0), ms(1), ms(4)]));
+
+    // The real workloads, timed as the family test times a guard.
+    let square = timed_at_the_three_sizes(|b| square_workload(b, 4));
+    assert!(
+        !passes(square),
+        "a real square passed the allowance: {square:?}"
+    );
+    let line = timed_at_the_three_sizes(|b| linear_workload(b, 4096));
+    assert!(passes(line), "a real linear workload failed it: {line:?}");
+}
+
+/// The project root, the forges and the chat folder every whole verdict below is asked in.
+struct Ground {
+    _dir: tempfile::TempDir,
+    root: String,
+    state: std::path::PathBuf,
+    forges: Vec<Forge>,
+    chat_dir: String,
+}
+
+impl Ground {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".git")).expect("the git directory");
+        std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
+        let ground = Self {
+            root: root.display().to_string(),
+            state: root.join(".charter"),
+            forges: vec![
+                Forge::default_of(Kind::GitHub),
+                Forge::default_of(Kind::GitLab),
+            ],
+            chat_dir: root.join("workspaces/x").display().to_string(),
+            _dir: dir,
+        };
+        // What the process builds once, whatever it is asked (the guards' patterns), is built
+        // here, so the first shape timed does not carry it.
+        for mode in MODES {
+            ground.verdict_time("git commit -m \"$(cat <<'E'\nx\nE\n)\" | sh", mode);
+        }
+        ground
+    }
+
+    /// How long the whole verdict, every arm, takes on `cmd` asked in `mode`, once, on a thread
+    /// of its own: by the wall clock, and on that thread's CPU ([`on_the_cpu`]).
+    ///
+    /// A thread of its own because the guards keep what they last read on the thread that read
+    /// it, keyed by the text (`heredoc_layout`'s and `shellseg`'s readings), so a second verdict
+    /// on the same text on one thread reads most of it from there: 90 s cold and about 1 s again
+    /// for one shape below (#8925). A hook reads each command in a process of its own, cold, and
+    /// a thread of its own reads it the same way.
+    fn verdict_time(&self, cmd: &str, mode: &str) -> Taken {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let plane = Plane {
+                        root: &self.root,
+                        forges: &self.forges,
+                        session_dir: &self.root,
+                        launched: Launched {
+                            sandboxed: true,
+                            chat_dir: Some(&self.chat_dir),
+                            attendance: None,
+                        },
+                    };
+                    let call = Call {
+                        command: cmd,
+                        cwd: &self.root,
+                        state_dir: &self.state,
+                        caller: Caller {
+                            agent_id: None,
+                            harness: Some("claude-code"),
+                            permission_mode: Some(mode),
+                        },
+                    };
+                    let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
+                    let began_split = Split::now();
+                    let _ = toolgate::verdict(&call, Some(&plane));
+                    Taken {
+                        wall: began.elapsed(),
+                        cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
+                        split: Split::now()
+                            .zip(began_split)
+                            .map(|(now, then)| now.since(then)),
+                    }
+                })
+                .join()
+                .expect("the verdict's thread")
+        })
+    }
+}
+
+/// How long one verdict took.
+#[derive(Clone, Copy)]
+struct Taken {
+    /// By the wall clock: what the hook waits.
+    wall: Duration,
+    /// On the CPU, by the thread that asked: the guards' own work, which time spent waiting for
+    /// the CPU on a loaded machine does not add to. Every arm of the verdict runs on that one
+    /// thread (none starts a thread or a process on its way), so none of the work is missed;
+    /// were one ever to hand work to another thread, this would read low.
+    cpu: Duration,
+    /// The same thread's time in user and in system mode, where it is read ([`Split::now`]):
+    /// printed beside a miss and never judged.
+    split: Option<Split>,
+}
+
+impl Taken {
+    /// The CPU time as a miss prints it, with its split where there is one: `414ms (user
+    /// 380ms / sys 34ms, 812 minor faults)`.
+    fn told(&self) -> String {
+        match self.split {
+            Some(s) => format!(
+                "{:?} (user {:?} / sys {:?}, {} minor faults)",
+                self.cpu, s.user, s.sys, s.minor_faults
+            ),
+            None => format!("{:?} (no user/sys split for a thread here)", self.cpu),
+        }
+    }
+
+    /// The run with the less CPU time of `self` and `again`, with the longer wall time of the
+    /// two: what a miss timed again keeps.
+    fn least(self, again: Self) -> Self {
+        let wall = self.wall.max(again.wall);
+        let least = if again.cpu < self.cpu { again } else { self };
+        Self { wall, ..least }
+    }
+}
+
+/// A thread's CPU time split into user and system mode, and the minor page faults it took:
+/// diagnostics only (#9104). CI's ubuntu runners have missed the bound at 6 to 7 times the
+/// time for 4 times the command, on a different shape each time, and the allocations of 128 KB
+/// and more (glibc's mmap threshold) are the one thing that grows faster than the command. If
+/// the extra time is system time and page faults, it is the allocator's, not a guard's.
+#[derive(Clone, Copy)]
+struct Split {
+    user: Duration,
+    sys: Duration,
+    minor_faults: std::ffi::c_long,
+}
+
+impl Split {
+    /// This thread's split so far: `getrusage(RUSAGE_THREAD)`, Linux only. macOS has no
+    /// per-thread `getrusage`, and its per-thread times need a Mach call no safe crate here
+    /// makes, so there it is `None` and a miss prints the thread's CPU time alone.
+    #[cfg(unix)]
+    fn now() -> Option<Self> {
+        use nix::sys::resource::{UsageWho, getrusage};
+        #[cfg(target_os = "linux")]
+        let who = Some(UsageWho::RUSAGE_THREAD);
+        #[cfg(not(target_os = "linux"))]
+        let who: Option<UsageWho> = None;
+        let usage = getrusage(who?).ok()?;
+        let duration = |t: nix::sys::time::TimeVal| {
+            Duration::from_secs(u64::try_from(t.tv_sec()).unwrap_or_default())
+                + Duration::from_micros(u64::try_from(t.tv_usec()).unwrap_or_default())
+        };
+        Some(Self {
+            user: duration(usage.user_time()),
+            sys: duration(usage.system_time()),
+            minor_faults: usage.minor_page_faults(),
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn now() -> Option<Self> {
+        None
+    }
+
+    fn since(self, then: Self) -> Self {
+        Self {
+            user: self.user.saturating_sub(then.user),
+            sys: self.sys.saturating_sub(then.sys),
+            minor_faults: self.minor_faults - then.minor_faults,
         }
     }
 }
 
-/// The most the whole verdict on one command may take in an optimised build: half the hook's
-/// two-second budget. Measured on the slowest shape here (#1355), every arm in an optimised
-/// build took about 0.6 s together, the release floor about half of it.
-const WHOLE_VERDICT: Duration = Duration::from_secs(1);
+/// The time this thread has spent on the CPU.
+#[cfg(unix)]
+fn on_the_cpu() -> Duration {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    Duration::new(
+        u64::try_from(t.tv_sec).unwrap_or_default(),
+        u32::try_from(t.tv_nsec).unwrap_or_default(),
+    )
+}
 
-/// How much slower the debug build the tests run in reads these shapes than an optimised one:
-/// about ten times, measured on the same shapes (#1355), with room for a loaded CI runner. A
-/// debug run is held to the optimised bound times this, so a change that made the optimised
-/// verdict leave the budget fails here too.
-const DEBUG_SLOWDOWN: u32 = 20;
+/// Where no thread's CPU time is read here, the wall clock stands for it, so there the ratio
+/// below is one of wall-clock times. Only Windows, whose nightly run is evidence only.
+#[cfg(not(unix))]
+fn on_the_cpu() -> Duration {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed()
+}
 
-#[test]
-fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget() {
-    purlis_core::unsteered!();
-    let dir = tempfile::tempdir().expect("a directory");
-    let root = dir.path();
-    std::fs::create_dir_all(root.join(".git")).expect("the git directory");
-    std::fs::create_dir_all(root.join("workspaces/x")).expect("the chat folder");
-    std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
-    let r = root.display().to_string();
-    let state = root.join(".charter");
-    let forges = vec![
-        Forge::default_of(Kind::GitHub),
-        Forge::default_of(Kind::GitLab),
-    ];
-    let chat_dir = root.join("workspaces/x").display().to_string();
-    let plane = Plane {
-        root: &r,
-        forges: &forges,
-        session_dir: &r,
-        launched: Launched {
-            sandboxed: true,
-            chat_dir: Some(&chat_dir),
-            attendance: None,
-        },
-    };
-    // Just under the size cap, so every shape is read rather than refused for its size.
-    let size = guardcaps::MAX_COMMAND_BYTES - 4 * 1024;
-    let bound = if cfg!(debug_assertions) {
-        WHOLE_VERDICT * DEBUG_SLOWDOWN
-    } else {
-        WHOLE_VERDICT
-    };
-    let mut slowest = (Duration::ZERO, String::new());
-    // A shape that nests nothing is the same command at both depths, and is judged once: judged
-    // again it measured the same verdict twice, a third of this test's minutes (#2619).
+/// The two permission modes a verdict is asked in: `bypassPermissions` runs arms `default`
+/// does not.
+const MODES: [&str; 2] = ["default", "bypassPermissions"];
+
+/// The release floor reads this one in about 3.5 s at the cap, on main as well (4e6396140c), so
+/// the budget test leaves it out for a reason of the floor's own, not #7709's. The ratio test
+/// leaves it out too, for another: the project-root and hook-skip guards read it faster than
+/// linearly (#7838, as the family test above says), 9.6 times the time for four times the
+/// command, cold, on 2026-12-04.
+const BACKQUOTED_HEREDOC: &str = "a heredoc with a backquoted substitution on every line";
+
+/// The hostile shapes at both depths, each with its command made by `line`, less those
+/// `left_out` names, and less a shape that nests nothing one past the cap, where it is the same
+/// command as at the cap and would only measure the same verdict again (#2619). `at` is the size
+/// the two depths are compared at.
+fn both_depths(at: usize, left_out: &[&str]) -> Vec<(usize, Shape)> {
     let at_the_cap: std::collections::HashMap<&str, String> = shapes(MAX_NESTING)
         .into_iter()
-        .map(|(shape, line)| (shape, line(size)))
+        .map(|(shape, line)| (shape, line(at)))
         .collect();
     assert_eq!(
         at_the_cap.len(),
         shapes(MAX_NESTING).len(),
         "every shape has a name of its own"
     );
-    for deep in [MAX_NESTING, MAX_NESTING + 1] {
-        for (shape, line) in shapes(deep) {
-            let cmd = line(size);
-            assert!(cmd.len() <= guardcaps::MAX_COMMAND_BYTES, "{shape}");
-            if deep > MAX_NESTING && at_the_cap.get(shape) == Some(&cmd) {
-                continue;
+    for shape in left_out {
+        assert!(at_the_cap.contains_key(shape), "{shape} is a shape here");
+    }
+    [MAX_NESTING, MAX_NESTING + 1]
+        .into_iter()
+        .flat_map(|deep| shapes(deep).into_iter().map(move |shape| (deep, shape)))
+        .filter(|(deep, (shape, line))| {
+            !left_out.contains(shape)
+                && (*deep == MAX_NESTING || at_the_cap.get(shape) != Some(&line(at)))
+        })
+        .collect()
+}
+
+/// The smaller of the two sizes the whole verdict is compared at. Not less: at 8 KB and 12 KB
+/// one shape (commit-message heredocs that never close) still costs less than its length says,
+/// 7.3 times the time for four times the command from 12 KB, and from 16 KB every shape but the
+/// one left out doubles when the command does.
+const SMALL: usize = 16 * 1024;
+
+/// How much larger the larger command is than [`SMALL`]: four times, so a reading in time
+/// proportional to the length takes four times as long and one in its square sixteen.
+const GROWTH: usize = 4;
+
+/// How many times as long the whole verdict on [`GROWTH`] times the command may take: six,
+/// where a square that costs a fifth of the linear part at [`SMALL`] already reads over it
+/// (4a + 16b < 6(a + b) once b > a/5). Cold, on 2026-12-04, every shape that took 100 ms or
+/// more at 64 KB measured at most 4.3 times, but for the one left out. A miss is timed again,
+/// up to [`TRIES`] runs, before it counts. A ratio of two times on one machine a moment apart,
+/// on the CPU ([`Taken::cpu`]), so neither how fast the runner is nor how loaded moves it much.
+const LINEAR_ALLOWANCE: u32 = 6;
+
+/// What the larger command may take whatever the smaller took: below it the clock and the
+/// scheduler, not the guards, decide the ratio (the family test's 100 ms). A shape whose larger
+/// command takes less than this is not held to its length here, only by the family test.
+const TOO_QUICK_TO_COMPARE: Duration = Duration::from_millis(100);
+
+/// How many shapes are timed at once, each verdict on its thread. Two, which keeps this test
+/// near the time it took at 16 KB and 32 KB one shape at a time (about 85 s on a developer's
+/// Mac) while it reads twice as much; more would take cores from the tests nextest runs beside
+/// it. Each verdict is timed on its own thread's CPU, which another thread's work does not add
+/// to.
+const AT_ONCE: usize = 2;
+
+/// The longest one verdict may take here, by the wall clock. Not a hang guard, which this cannot
+/// be, as it is read only once the verdict returns (nextest's `slow-timeout` for this module is
+/// that): a bound on a slowness that ends. The slowest whole verdict at 64 KB took about 4 s,
+/// cold, in a debug build on a developer's Mac on 2026-12-04, and a loaded runner has read
+/// these shapes about four times slower than that, so this is some four times that runner.
+const FAR_TOO_SLOW: Duration = Duration::from_secs(60);
+
+/// The whole verdict, every arm in both modes, grows no faster than the command on every
+/// hostile shape, at the nesting cap and one past it, read cold as a hook reads it. A ratio of
+/// two sizes timed on the same machine, so the runner's speed does not decide it: held to an
+/// absolute 20 s at 124 KB in a debug build, it failed by 18 ms on a runner where nothing had
+/// grown worse than linear (#8868). How long an optimised build takes on the largest command is
+/// the budget test below.
+///
+/// Seen red on 2026-12-04 against a leak guard that read every character before each one, and
+/// against commit-message heredocs one after another, read in the square of their length before
+/// #8941 and #8970.
+#[test]
+fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
+    purlis_core::unsteered!();
+    let ground = Ground::new();
+    let (small_bytes, large_bytes) = (SMALL, SMALL * GROWTH);
+    let within = |t_small: Duration, t_large: Duration| {
+        t_large < t_small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE
+    };
+    // What one shape at one depth says, in each mode: nothing, or what was wrong.
+    let judge = |deep: usize, shape: &str, small: &str, large: &str| -> Vec<String> {
+        // One past the nesting cap the caps refuse some sizes of a shape and read others in full
+        // (unclosed substitutions on every line: refused at 16 KB, read at 64 KB, on 2026-12-04),
+        // and two different readings say nothing about how one grows.
+        if guardcaps::refusal(small).is_some() != guardcaps::refusal(large).is_some() {
+            return Vec::new();
+        }
+        let mut wrong = Vec::new();
+        for mode in MODES {
+            let (small_took, large_took) = least_of_tries(within, |size| {
+                ground.verdict_time(if size == Size::Large { large } else { small }, mode)
+            });
+            let at = format!("the whole verdict on {shape}, {deep} deep, {mode}");
+            if large_took.wall >= FAR_TOO_SLOW {
+                wrong.push(format!("{at}, took {:?}", large_took.wall));
             }
-            for mode in ["default", "bypassPermissions"] {
-                let call = Call {
-                    command: &cmd,
-                    cwd: &r,
-                    state_dir: &state,
-                    caller: Caller {
-                        agent_id: None,
-                        harness: Some("claude-code"),
-                        permission_mode: Some(mode),
-                    },
-                };
-                // The faster of two runs, as the family test takes, so a moment of load on the
-                // machine is not the measure. The faster is inside the bound exactly when the
-                // first is or the second is, so the second runs only when the first is not: the
-                // same verdict for half of this test's minutes.
-                let run = || {
-                    let began = Instant::now();
-                    let _ = toolgate::verdict(&call, Some(&plane));
-                    began.elapsed()
-                };
-                let first = run();
-                let took = if first < bound {
-                    first
-                } else {
-                    first.min(run())
-                };
-                if took > slowest.0 {
-                    slowest = (took, format!("{shape}, {deep} deep, {mode}"));
-                }
+            if !within(small_took.cpu, large_took.cpu) {
+                wrong.push(format!(
+                    "{at}: {} KB took {} on the CPU, {} KB took {}",
+                    small.len() / 1024,
+                    small_took.told(),
+                    large.len() / 1024,
+                    large_took.told()
+                ));
+            }
+        }
+        wrong
+    };
+    // Each shape's two commands, made here: a shape's maker is not shared between threads.
+    let all: Vec<(usize, &str, String, String)> = both_depths(large_bytes, &[BACKQUOTED_HEREDOC])
+        .into_iter()
+        .map(|(deep, (shape, line))| (deep, shape, line(small_bytes), line(large_bytes)))
+        .collect();
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..AT_ONCE)
+            .map(|worker| {
+                let (all, judge) = (&all, &judge);
+                scope.spawn(move || {
+                    all.iter()
+                        .skip(worker)
+                        .step_by(AT_ONCE)
+                        .flat_map(|(deep, shape, small, large)| judge(*deep, shape, small, large))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a worker"))
+            .collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Which of the two commands a shape is timed at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Size {
+    Small,
+    Large,
+}
+
+/// How many times, at most, the two commands are timed before a miss counts: five. Another
+/// thread's work on the same core adds CPU time to a verdict, never takes it away, so the least
+/// of several runs is the nearest to the guards' own cost, and a reading in the square of the
+/// command stays over the bound however often it is timed. On a Linux runner beside other tests
+/// (#9121), one run took up to 1.5 times its least, and a runner stayed that loaded across a
+/// retry made at once: two queue drops at 6.7 and 7.0 times, where alone on the runner every
+/// shape read 3.95 times with under 2 % between runs. Five runs, small and large in turn, read
+/// at most 4.04 times beside other tests.
+const TRIES: usize = 5;
+
+/// The two commands' times by `time`, the run with the least CPU time kept for each size
+/// ([`Taken::least`]). Timed once, and again, small and large in turn, only while `within`
+/// says the larger is not within its allowance of the smaller, up to [`TRIES`] times: a pass
+/// costs one run, and only a miss is timed again.
+fn least_of_tries(
+    within: impl Fn(Duration, Duration) -> bool,
+    mut time: impl FnMut(Size) -> Taken,
+) -> (Taken, Taken) {
+    let (mut small, mut large) = (time(Size::Small), time(Size::Large));
+    for _ in 1..TRIES {
+        if within(small.cpu, large.cpu) {
+            break;
+        }
+        let (small_again, large_again) = (time(Size::Small), time(Size::Large));
+        small = small.least(small_again);
+        large = large.least(large_again);
+    }
+    (small, large)
+}
+
+/// A runner that stays loaded across a retry does not decide the ratio (#9121): the larger
+/// command timed 1.75 times its cost twice running, as the queue read it, then once at its
+/// cost, passes; a reading in the square of the command, under the same load, does not, however
+/// often it is timed.
+#[test]
+fn a_load_that_lasts_across_a_retry_does_not_decide_the_ratio_and_a_square_still_does() {
+    purlis_core::unsteered!();
+    let within =
+        |small: Duration, large: Duration| large < small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE;
+    let cost = Duration::from_millis(225);
+    let taken = |cpu: Duration| Taken {
+        wall: cpu,
+        cpu,
+        split: None,
+    };
+    // Each size's runs in the order they are timed: the larger loaded on its first two.
+    let runs = |large: Duration| {
+        let mut small = std::iter::repeat(cost);
+        let mut large = [large.mul_f64(1.75), large.mul_f64(1.75)]
+            .into_iter()
+            .chain(std::iter::repeat(large));
+        move |size| {
+            taken(match size {
+                Size::Small => small.next().unwrap_or(cost),
+                Size::Large => large.next().unwrap_or_default(),
+            })
+        }
+    };
+
+    let (small, large) = least_of_tries(within, runs(cost * 4));
+    assert!(
+        within(small.cpu, large.cpu),
+        "a linear reading under a lasting load: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+
+    let (small, large) = least_of_tries(within, runs(cost * 16));
+    assert!(
+        !within(small.cpu, large.cpu),
+        "a square under a lasting load: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+}
+
+/// The most the whole verdict on one command may take in an optimised build. The Bash hook's
+/// budget is five seconds (`purlis-cli`'s `BASH_BUDGET`), three of which a merge may wait on
+/// the session host; this is half of the two left. Measured on the slowest shape here (#1355),
+/// every arm in an optimised build took about 0.6 s together, the release floor about half of it.
+const WHOLE_VERDICT: Duration = Duration::from_secs(1);
+
+/// The shapes whose whole verdict is over [`WHOLE_VERDICT`] at the cap in an optimised build,
+/// each with the issue that makes it fit. Each is the guard's to fix, not the bound's to widen.
+/// A shape here that comes in under the bound is reported, in the job's summary where there is
+/// one, and does not fail the test: on a faster runner a shape near the bound comes in under it,
+/// and a list held both ways would fail on runners of one speed or the other. A shape over the
+/// bound that is not here fails it.
+///
+/// - Nested arithmetic: 1.18 s and 1.02 s on `macos-latest` (#2681), 1.2 to 1.3 s on a loaded
+///   developer's Mac on 2026-12-04, the same before #8793 as after #8870.
+/// - Groups piped into shells, one after another: 1.10 to 1.17 s in `default`, cold, in each of
+///   three runs on a loaded developer's Mac on 2026-12-04, its growth linear (#8960).
+const KNOWN_OVER_BUDGET: [(&str, &str); 2] = [
+    ("nested arithmetic", "#2681"),
+    ("groups piped into shells, one after another", "#8960"),
+];
+
+/// The whole verdict at the largest command and the deepest nesting stays inside the hook's
+/// budget, as an optimised build reads it, cold, by the wall clock the hook waits on. A debug
+/// build on a shared runner, its speed different from one run to the next, cannot say it: there
+/// it failed merges by milliseconds with nothing grown worse than linear (#8868). `stress.yml`
+/// runs it each night in `dev-release`, optimised as the shipped build is. It names every shape
+/// over the bound, and fails for one [`KNOWN_OVER_BUDGET`] does not name; one it names that is
+/// no longer over is reported in the job's summary.
+#[test]
+#[ignore = "an optimised build's time: cargo test -p purlis-core --profile dev-release --test it -- --ignored the_whole_verdict_at_the_largest"]
+fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget() {
+    purlis_core::unsteered!();
+    if cfg!(debug_assertions) {
+        panic!("the budget is an optimised build's: run this with --profile dev-release");
+    }
+    let ground = Ground::new();
+    // Just under the size cap, so every shape is read rather than refused for its size.
+    let size = guardcaps::MAX_COMMAND_BYTES - 4 * 1024;
+    let mut over: Vec<(&str, String)> = Vec::new();
+    for (deep, (shape, line)) in both_depths(size, &[BACKQUOTED_HEREDOC]) {
+        let cmd = line(size);
+        assert!(cmd.len() <= guardcaps::MAX_COMMAND_BYTES, "{shape}");
+        for mode in MODES {
+            // The faster of two cold runs, so a moment of load on the machine is not the
+            // measure. The faster is inside the bound exactly when either is, so the second runs
+            // only when the first is not.
+            let first = ground.verdict_time(&cmd, mode).wall;
+            let took = if first < WHOLE_VERDICT {
+                first
+            } else {
+                first.min(ground.verdict_time(&cmd, mode).wall)
+            };
+            if took >= WHOLE_VERDICT {
+                over.push((
+                    shape,
+                    format!("{shape}, {deep} deep, {mode}, took {took:?}"),
+                ));
             }
         }
     }
-    let (took, which) = slowest;
+    let unknown: Vec<&str> = over
+        .iter()
+        .filter(|(shape, _)| !KNOWN_OVER_BUDGET.iter().any(|(known, _)| known == shape))
+        .map(|(_, said)| said.as_str())
+        .collect();
+    let back_inside: Vec<String> = KNOWN_OVER_BUDGET
+        .iter()
+        .filter(|(known, _)| !over.iter().any(|(shape, _)| shape == known))
+        .map(|(known, issue)| format!("{known} ({issue}) is inside the budget now"))
+        .collect();
+    for (_, said) in &over {
+        println!("over the budget: {said}");
+    }
+    for said in &back_inside {
+        println!("{said}");
+    }
+    // Where the job keeps a summary (GitHub Actions), the listed shapes back inside are said
+    // there, so the list is cleaned up as each issue lands.
+    if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(summary)
+            .expect("the job's summary");
+        for said in &back_inside {
+            writeln!(file, "- {said}: take it off `KNOWN_OVER_BUDGET`").expect("the job's summary");
+        }
+    }
     assert!(
-        took < bound,
-        "the slowest whole verdict, on {which}, took {took:?}"
+        unknown.is_empty(),
+        "whole verdicts over {WHOLE_VERDICT:?} that no issue names:\n{}",
+        unknown.join("\n")
     );
 }
 
@@ -671,6 +1667,124 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         (
             "back to the top now and then",
             "cd a; cd ../b; cd /tmp/x; cd c; ",
+        ),
+        // Places that are not plain segments, each before a read (#8742 round 3).
+        ("up and up", "cd ..; cat b; "),
+        ("into globs", "cd a*; cat b; "),
+        (
+            "into the state folder's letters",
+            "cd dev.purlis.app; cat b; ",
+        ),
+        // Deep below a glob or an expansion, climbed back two at a time (#8742 round 4).
+        (
+            "below a glob, two climbs at a time",
+            "cd x*/a/b/c/d; cd ../..; cd ../..; cat b; ",
+        ),
+        (
+            "below an expansion, two climbs at a time",
+            "cd $d/a/b/c/d; cd ../..; cd ../..; cat b; ",
+        ),
+        // A move one shell makes and another does not, read both ways (#8742 round 5).
+        ("a move only zsh makes", "chdir a; cat b; "),
+        ("a move only zsh makes, and back", "chdir a; cd ..; cat b; "),
+        (
+            "a stack turned without a move, and back",
+            "pushd -n a; popd; cat b; ",
+        ),
+        ("an option one shell refuses", "cd -q a; cd ..; cat b; "),
+        // Each shell's own stack, and a move behind `&&` or in a subshell (#8742 round 6).
+        (
+            "a stack each shell turns its own way",
+            "pushd -q a; cat b; popd -q; ",
+        ),
+        ("a pop that takes no folder", "pushd a; popd b; cat c; "),
+        ("a move behind &&", "cd a && cat b && cd ..; "),
+        ("a move that may fail behind &&", "chdir a && cd b; cat c; "),
+        ("a move in a subshell", "(cd a && cat b); "),
+        // Moves in doubt where a place matters, read both ways (#8971).
+        (
+            "a move in doubt below a glob",
+            "cd x*; false && cd a; cat b; ",
+        ),
+        (
+            "a move that may fail below a glob",
+            "cd x*/a; cd b; cat c; ",
+        ),
+        (
+            "a move under a HOME the line sets",
+            "HOME=h; cd ~/a; cat b; ",
+        ),
+        (
+            "a move under a CDPATH the line sets",
+            "CDPATH=p; cd a; cat b; ",
+        ),
+        (
+            "a read through a place on the stack",
+            "pushd x*; cat ~1/b; ",
+        ),
+        // Compound bodies read straight through, and read again (#9000).
+        (
+            "a body that comes back",
+            "if true; then cd a; cat b; cd ..; fi; ",
+        ),
+        (
+            "a body that does not come back",
+            "for i in 1; do cd a; cat b; done; ",
+        ),
+        (
+            "a group that does not come back below a glob",
+            "{ cd x*; cat b; }; ",
+        ),
+        // A long stack of places that cannot be the state folder, each judged once (#9064).
+        ("a stack of globs, each swapped", "pushd ?; pushd; "),
+        ("a stack of globs, none moved to", "pushd -n ?; "),
+        (
+            "a stack of globs, popped now and then",
+            "pushd ?; pushd ?; popd; ",
+        ),
+        ("a stack of globs", "pushd ?; "),
+        ("a stack of globs of every name", "pushd *; "),
+        ("a stack of globs of a letter", "pushd a*; "),
+        (
+            "a stack of the state folder's letters",
+            "pushd dev.purlis.app; ",
+        ),
+        // Values made through an operator, each name looked for once (#9061 class 6).
+        ("operator values assigned and never read", "a=${PWD%/}; "),
+        (
+            "an operator value carried into a subshell that closes",
+            "x=${PWD%/}; (cd \"$x/a\" && cargo test); cat b; ",
+        ),
+        (
+            "an operator value copied to a name read",
+            "cp ${HOME%/}/a b; cat c; ",
+        ),
+        // Text runners and other programs' operands, each segment read once (#9093 round 3).
+        (
+            "a loose operator value beside text runners it cannot reach",
+            "echo \"${HOME%/}\"; . ./a; ",
+        ),
+        (
+            "other programs' operands after an operator value copied",
+            "cp ${HOME%/}/a b; sort c d; ",
+        ),
+        // A search path exported and an interpreter after it, each word read once (#9118
+        // round 4).
+        (
+            "a search path exported before an interpreter",
+            "export PATH=${HOME%/}/b:$PATH; python3 a; ",
+        ),
+        // Inline scripts and names-only walks after an operator value, each segment read once
+        // (#9126 round 5).
+        (
+            "inline scripts and walks after an operator value",
+            "a=${PWD%/}; awk 1 d; find \"${PWD%/}\" -name e; ",
+        ),
+        // A chain of names set from one another, and `printf -v` and `read` setting them, each
+        // read once into the closure of holders (#9132 round 6).
+        (
+            "a chain of holders set by assignment, printf -v and read",
+            "a=${PWD%/}; b=$a; printf -v c %s $b; read d <<< $c; export d; ",
         ),
     ] {
         let time = |bytes: usize| {

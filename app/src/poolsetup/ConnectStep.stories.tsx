@@ -65,6 +65,7 @@ const connect = (more: Partial<PoolSetupStep>): PoolSetupStep => ({
   undo: null,
   admin: null,
   prefill: null,
+  forge: null,
   ...more,
 });
 
@@ -1365,6 +1366,9 @@ export const SendToYourAdmin: Story = {
   },
 };
 
+/** How long a press may take to settle: WebKit draws the next frame late in a busy run (as Select's own stories). */
+const SETTLES = { timeout: 3_000 };
+
 /** What the Connect page of a new pool is given: the pool's name and Options, kept by the tab. */
 const ADDING = {
   making: false,
@@ -1392,12 +1396,12 @@ export const NameThePoolBesideTheKey: Story = {
     await userEvent.tab();
     await expect(canvas.getByRole("radio", { name: /Others might/ })).toHaveFocus();
     await expectFocusInSight();
-    await expect(canvas.getByRole("button", { name: "Trust and create the pool" })).toBeVisible();
+    const add = canvas.getByRole("button", { name: "Trust and create the pool" });
+    await expect(add).toBeVisible();
+    // It waits for the runner image this build offers, then is there to press (#7871).
+    await waitFor(() => expect(add).toBeEnabled(), SETTLES);
   },
 };
-
-/** How long a press may take to settle: WebKit draws the next frame late in a busy run (as Select's own stories). */
-const SETTLES = { timeout: 3_000 };
 
 /** The add was not taken: the page says why, and never says the machine is connected. */
 export const TheAddWasNotTaken: Story = {
@@ -1417,17 +1421,29 @@ export const TheAddWasNotTaken: Story = {
   args: { step: MET, shown: shown(MET), adding: ADDING },
   play: async ({ canvasElement, userEvent }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "Trust and create the pool" }));
+    const add = canvas.getByRole("button", { name: "Trust and create the pool" });
+    // It waits for the runner image, unavailable until then (#7871).
+    await waitFor(() => expect(add).toBeEnabled(), SETTLES);
+    // Pressed from the keyboard, not with `userEvent.click`: that one draws the button under a
+    // pointer that is not there, until the engine's own pointer moves, which WebKit does when it
+    // will (#7853).
+    add.focus();
+    await expect(add).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     await expect(
       await canvas.findByText("the disk on build-box is full", undefined, SETTLES),
     ).toBeVisible();
-    // The press is over: the button is back (it is disabled and `aria-busy` while the add runs),
-    // so the picture is not of a frame WebKit drew before it (#7238).
-    await waitFor(
-      () => expect(canvas.getByRole("button", { name: "Trust and create the pool" })).toBeEnabled(),
-      SETTLES,
-    );
+    // The press is over: the button is back (it is unavailable and `aria-busy` while the add
+    // runs), so the picture is not of a frame WebKit drew before it (#7238).
+    await waitFor(() => expect(add).toHaveAttribute("aria-busy", "false"), SETTLES);
+    await expect(add).not.toHaveAttribute("aria-disabled");
     await expect(canvas.queryByText("Connected")).toBeNull();
     await expect(canvas.queryByText(/is ready to run your chats/)).toBeNull();
+    // The focus stays on the button pressed, its ring drawn, and nothing is drawn under a pointer.
+    // Natively disabled while the add ran, WebKit took the focus from it or not, so the picture
+    // had the ring or not (#7853's run 45934794896).
+    await expect(add).toHaveFocus();
+    await expect(add).toHaveAttribute("data-focus-visible");
+    await expect(canvasElement.querySelector("[data-hovered]")).toBeNull();
   },
 };

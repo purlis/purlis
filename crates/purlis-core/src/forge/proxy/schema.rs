@@ -17,7 +17,9 @@
 //! `user(login:)`, `topic`, `enterprise`, a fork's `forks`, GitLab's `group` and `namespace`), a
 //! type that holds the repo's administration (collaborators, rulesets, webhooks, keys, secrets,
 //! variables, protection rules, environments, a merge queue's configuration), and any field this list was not
-//! told of. A field GitHub or GitLab adds tomorrow is refused until someone reads it and adds it.
+//! told of. One protection field is carried, by the person's ruling (#9041): whether a pull
+//! request's base requires its checks to be up to date, which `gh pr status` reads. A field
+//! GitHub or GitLab adds tomorrow is refused until someone reads it and adds it.
 //!
 //! **A repo reached from an object** (a pull request's head repository, a fork's parent, an
 //! issue's repository) is [`REPO_REF`]: its name, its owner's login and nothing it holds.
@@ -45,11 +47,31 @@ use Ty::{Conn, Obj};
 /// The type a repo reached from another object has.
 pub(crate) const REPO_REF: &str = "RepoRef";
 
+/// The type a pull request's head ref has: it may be a fork's.
+pub(crate) const HEAD_REF: &str = "HeadRef";
+
 type Table = &'static [(
     &'static str,
     &'static [&'static str],
     &'static [(&'static str, Ty)],
 )];
+
+/// **Whether `type_name` stands for an object that may be another repo's**, shown by what names
+/// it alone: a repo reached from an object, a fork's parent, a pull request's head ref, and the
+/// issues and pull requests a reference or a relation names. A field or a fragment that is not on
+/// such a type's table reaches into that other repo.
+pub(crate) fn is_reference(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        REPO_REF
+            | HEAD_REF
+            | "RepoName"
+            | "RepoParent"
+            | "IssueRef"
+            | "RelatedIssue"
+            | "PullRequestRef"
+    )
+}
 
 /// What a type's table says of one field: its type, or `None` for a field not on the list.
 pub(crate) fn field(kind: Kind, parent: &Ty, name: &str) -> Option<Ty> {
@@ -63,6 +85,15 @@ pub(crate) fn field(kind: Kind, parent: &Ty, name: &str) -> Option<Ty> {
             "edges" => Some(Ty::Edge(node)),
             "pageInfo" => Some(Obj("PageInfo")),
             "totalCount" | "count" | "totalSize" | "issueCount" => Some(Ty::Leaf),
+            // A status rollup's contexts are counted by kind and by state, which `gh pr status`
+            // reads in place of the contexts themselves (#9041): counts of what the commit's own
+            // checks already show, nothing more.
+            _ if kind == Kind::GitHub && node == "StatusCheckRollupContext" => match name {
+                "checkRunCount" | "statusContextCount" => Some(Ty::Leaf),
+                "checkRunCountsByState" => Some(Obj("CheckRunStateCount")),
+                "statusContextCountsByState" => Some(Obj("StatusContextStateCount")),
+                _ => None,
+            },
             _ => None,
         },
         Ty::Edge(node) => match name {
@@ -150,6 +181,10 @@ pub(crate) fn narrow(kind: Kind, parent: &Ty, cond: &str) -> Option<Ty> {
     if *parent == "RepoParent" && cond == "Repository" {
         return Some(Obj("RepoParent"));
     }
+    // So does a fragment on `Ref` spread on a pull request's head: never a `compare` there.
+    if *parent == HEAD_REF && cond == "Ref" {
+        return Some(Obj(HEAD_REF));
+    }
     let cond = type_named(kind, cond)?;
     let same = *parent == cond;
     let possible = POSSIBLE
@@ -173,6 +208,10 @@ const POSSIBLE: &[(&str, &[&str])] = &[
     ("GitObject", &["Commit", "Blob"]),
     ("IssueOrPullRequest", &["Issue", "PullRequest"]),
     ("StatusCheckRollupContext", &["CheckRun", "StatusContext"]),
+    (
+        "PullRequestTimelineItems",
+        &["AddedToMergeQueueEvent", "RemovedFromMergeQueueEvent"],
+    ),
     (
         "ProjectV2ItemFieldValue",
         &["ProjectV2ItemFieldSingleSelectValue"],
@@ -326,6 +365,20 @@ const GITHUB: Table = &[
         ("pullRequest", Obj("PullRequest")),
         ("headCommit", Obj("Commit")),
     ]),
+    ("PullRequestTimelineItems", &[], &[]),
+    ("AddedToMergeQueueEvent", &["id", "createdAt"], &[
+        ("actor", Obj("Actor")),
+        ("enqueuer", Obj("Actor")),
+        ("mergeQueue", Obj("MergeQueue")),
+        ("pullRequest", Obj("PullRequest")),
+    ]),
+    ("RemovedFromMergeQueueEvent", &["id", "createdAt", "reason"], &[
+        ("actor", Obj("Actor")),
+        ("enqueuer", Obj("Actor")),
+        ("beforeCommit", Obj("Commit")),
+        ("mergeQueue", Obj("MergeQueue")),
+        ("pullRequest", Obj("PullRequest")),
+    ]),
     ("IssueOrPullRequest", &["id", "number", "title", "url", "state", "body"], &[]),
     ("SearchResultItem", &[], &[]),
     ("PullRequestTemplate", &["body", "filename", "isDefault", "repository"], &[]),
@@ -336,7 +389,24 @@ const GITHUB: Table = &[
     ("Ref", &["id", "name", "prefix"], &[
         ("target", Obj("GitObject")),
         ("associatedPullRequests", Conn("PullRequestRef")),
+        // `gh pr update-branch` asks how far the head is behind its base first (#7957): the
+        // counts and the status alone, never the commits or either side's target.
+        ("compare", Obj("Comparison")),
+        // `gh pr status` asks whether its base requires checks to be up to date (#9041, the
+        // person's ruling of 2026-12-05): the rule is reached for that one boolean alone.
+        ("branchProtectionRule", Obj("BranchProtectionRule")),
     ]),
+    // A protection rule is the repo's administration and stays out, but for one field: whether
+    // the branch requires its checks to have run on the latest base (#9041). Its pattern, its
+    // other requirements, who may push or bypass it and its id are not carried.
+    ("BranchProtectionRule", &["requiresStrictStatusChecks"], &[]),
+    // A pull request's head, which may be a ref in a fork: a Ref's table without `compare`, so
+    // nothing compares in a repo that is not the chat's (ADR 0128 D3d).
+    (HEAD_REF, &["id", "name", "prefix"], &[
+        ("target", Obj("GitObject")),
+        ("associatedPullRequests", Conn("PullRequestRef")),
+    ]),
+    ("Comparison", &["aheadBy", "behindBy", "status"], &[]),
     ("GitObject", &["id", "oid", "abbreviatedOid"], &[]),
     ("Commit", &[
         "id", "oid", "abbreviatedOid", "message", "messageHeadline", "messageBody",
@@ -355,6 +425,9 @@ const GITHUB: Table = &[
         ("commit", Obj("Commit")),
     ]),
     ("StatusCheckRollupContext", &[], &[]),
+    // A row of the rollup's counts by state (#9041).
+    ("CheckRunStateCount", &["state", "count"], &[]),
+    ("StatusContextStateCount", &["state", "count"], &[]),
     ("CheckRun", &[
         "id", "databaseId", "name", "status", "conclusion", "startedAt", "completedAt",
         "detailsUrl", "url", "permalink", "title", "summary", "text", "isRequired",
@@ -379,10 +452,16 @@ const GITHUB: Table = &[
         "isInMergeQueue", "isMergeQueueEnabled",
     ], &[
         ("mergeQueueEntry", Obj("MergeQueueEntry")),
+        // Why a pull request left the merge queue (#8624): only the merge-queue items of its
+        // timeline ([`POSSIBLE`]); any other item is refused where a fragment names it.
+        ("timelineItems", Conn("PullRequestTimelineItems")),
         ("author", Obj("Actor")),
         ("editor", Obj("Actor")),
         ("mergedBy", Obj("Actor")),
         ("assignees", Conn("Actor")),
+        // The same assignees, users and bots alike, as gh 2.106's `gh pr edit` reads them
+        // (#8023): who they are and nothing they own, as `assignees` already shows.
+        ("assignedActors", Conn("Actor")),
         ("labels", Conn("Label")),
         ("milestone", Obj("Milestone")),
         ("comments", Conn("IssueComment")),
@@ -400,7 +479,7 @@ const GITHUB: Table = &[
         ("repository", Obj("RepoRef")),
         ("mergeCommit", Obj("Commit")),
         ("potentialMergeCommit", Obj("Commit")),
-        ("headRef", Obj("Ref")),
+        ("headRef", Obj(HEAD_REF)),
         ("baseRef", Obj("Ref")),
         ("autoMergeRequest", Obj("AutoMergeRequest")),
         ("projectCards", Conn("ProjectCard")),
@@ -632,3 +711,6 @@ const GITLAB: Table = &[
     ("CiJob", &["id", "name", "status", "duration", "startedAt", "finishedAt", "webPath", "allowFailure"], &[]),
     ("CiStage", &["id", "name", "status"], &[]),
 ];
+
+#[cfg(test)]
+mod tests;
