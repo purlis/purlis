@@ -2638,6 +2638,8 @@ fn try_on(
         Some(NotStarted::Cancelled) if backstop.ran_out() => return Ok(ran_out()),
         Some(NotStarted::Cancelled) => return Ok(CANCELLED),
         Some(NotStarted::Failed(why)) => return Ok(failed(why, None)),
+        // The limit ran out as the chat closed: said, not read as the person's Cancel.
+        None if backstop.ran_out() => return Ok(ran_out()),
         None => {}
     }
     // The chat's own limit is spent with the chat: the forge check keeps one of its own, so that
@@ -2872,12 +2874,13 @@ fn proved_within(
         drop(done);
         probed
     });
-    match forge_lines_of(&probed) {
-        None if ran_out.load(Ordering::SeqCst) && !person.load(Ordering::SeqCst) => {
-            Some(forge_lines_unchecked(THE_CHECK_DID_NOT_FINISH))
-        }
-        lines => lines,
+    // Out of time with nothing read, whatever the wait it ran out in came back as: that answer is
+    // of the cancel this set, not of anything the person or the runner said.
+    let out_of_time = ran_out.load(Ordering::SeqCst) && !person.load(Ordering::SeqCst);
+    if out_of_time && !matches!(probed, crate::forgeroute::probe::Probed::Read { .. }) {
+        return Some(forge_lines_unchecked(THE_CHECK_DID_NOT_FINISH));
     }
+    forge_lines_of(&probed)
 }
 
 /// What Try it says where the forge check did not finish on the runner (#8288).
@@ -3319,6 +3322,32 @@ mod tests {
             "{kept:?}"
         );
         assert!(!trying.cancelled(), "the person pressed nothing");
+    }
+
+    /// **Out of time in a wait before the Probe's start, it says the same** (#8288): that wait
+    /// comes back as a refusal in the cancel's words, which neither the person nor the runner said.
+    #[cfg(feature = "forge-wiring")]
+    #[test]
+    fn a_forge_check_out_of_time_with_a_refusal_says_it_did_not_finish() {
+        use crate::forgeroute::probe::{NotChecked, Probed};
+        let trying = super::Trying::on("forge-check-refused-late").unwrap();
+
+        let lines = super::proved_within(Duration::from_millis(200), &trying.1, |cancel| {
+            stalls(cancel);
+            Probed::NotChecked(NotChecked::Refused(
+                "the person cancelled this start".to_owned(),
+            ))
+        })
+        .expect("not read as cancelled");
+
+        for line in &lines {
+            assert!(
+                line.more
+                    .as_deref()
+                    .is_some_and(|why| why.contains("didn't finish")),
+                "{lines:?}"
+            );
+        }
     }
 
     /// And the person's Cancel during a stalled check still keeps nothing.
