@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796609886042,
+  "lastUpdate": 1796613956628,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71316,6 +71316,48 @@ window.BENCHMARK_DATA = {
             "value": 101.112054,
             "unit": "ms",
             "extra": "median of 5 runs: 99.744, 100.660, 101.112, 102.219, 102.730 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d307ddc8fbc90ece3b7d0ad7dc2a1cf29d4d8b6f",
+          "message": "The composition observer promotes a task later, as leave does (Closes #9151) (#9157)\n\n* Raised alerts: two red tests for the composition observer's synchronous promote (#9151)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96WHDYT4PKEXMYRZAHYHA9J\nPurlis-Persona: steward\n\n* The composition observer promotes a task later, as leave does (Closes #9151)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96WHDYT4PKEXMYRZAHYHA9J\nPurlis-Persona: steward",
+          "timestamp": "2026-12-07T02:40:44Z",
+          "tree_id": "3b18bcf2e00b292989e232a462323b11aca44faa",
+          "url": "https://github.com/purlis/purlis/commit/d307ddc8fbc90ece3b7d0ad7dc2a1cf29d4d8b6f"
+        },
+        "date": 1796613946439,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6842305000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.651, 0.673, 0.684, 0.695, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.583407,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.335, 16.548, 16.583, 16.702, 16.721 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5589805,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.894, 101.021, 101.559, 102.191, 102.400 ms"
           }
         ]
       }
