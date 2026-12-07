@@ -446,3 +446,167 @@ fn a_second_press_while_the_first_is_running_is_told_so_and_the_first_press_refu
     assert_eq!(now.len(), 1, "exactly one ask is held after the refusal");
     assert!(!now[0].performing, "and it is pressable again");
 }
+
+/// A forge whose enqueue panics.
+struct Panics;
+
+impl MergeForge for Panics {
+    fn at(&self, _: &MergeKey) -> Result<At, String> {
+        Ok(At {
+            base: "main".try_into().unwrap(),
+            squash: false,
+        })
+    }
+
+    fn merge_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        Err("an enqueue never merges".to_owned())
+    }
+
+    fn enqueue_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        panic!("the forge call panicked");
+    }
+}
+
+/// A panic in the forge call must not leave the ask performing for good.
+#[test]
+fn a_panic_in_the_forge_call_leaves_the_ask_pressable_and_dismissable() {
+    purlis_core::unsteered!();
+    let holds = Holds::default();
+    raised_as(&holds, LandAs::Enqueue, HEAD);
+    asked_once_more(&holds, &key_at(HEAD));
+    let pressed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        holds.press(4, &key_at(HEAD), Seen::None, the_window(), &Panics)
+    }));
+    assert!(pressed.is_err(), "the panic propagates");
+    let now = holds.every();
+    assert_eq!(now.len(), 1, "the ask is still listed");
+    assert!(!now[0].performing, "and is not stuck performing");
+    let again = holds.press(4, &key_at(HEAD), Seen::None, the_window(), &Blocked);
+    assert_ne!(again, Err(NotMerged::Performing), "it can be pressed again");
+}
+
+/// A forge that refuses at once.
+struct Blocked;
+
+impl MergeForge for Blocked {
+    fn at(&self, _: &MergeKey) -> Result<At, String> {
+        Ok(At {
+            base: "main".try_into().unwrap(),
+            squash: false,
+        })
+    }
+
+    fn merge_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        Err("no".to_owned())
+    }
+
+    fn enqueue_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        Err("no".to_owned())
+    }
+}
+
+/// Runs `during` while a press of the enqueue ask for [`HEAD`] is at the forge, then lets the
+/// press fail, and returns what the press answered and what is listed afterwards.
+fn failing_press_with(
+    holds: &Holds,
+    during: impl FnOnce(&Holds),
+) -> (Result<(), NotMerged>, usize) {
+    let (entered, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release) = std::sync::mpsc::channel();
+    let forge = Blocks {
+        entered: Mutex::new(entered),
+        release: Mutex::new(release),
+    };
+    let first = std::thread::scope(|scope| {
+        let first = scope.spawn(|| holds.press(4, &key_at(HEAD), Seen::None, the_window(), &forge));
+        entered_rx.recv().expect("the press reached the forge");
+        during(holds);
+        release_tx.send(()).unwrap();
+        first.join().unwrap()
+    });
+    (first.map(|_| ()), holds.every().len())
+}
+
+/// The chat closes while its press is at the forge: the refusal does not bring the ask back.
+#[test]
+fn a_chat_that_closes_mid_press_gets_no_ask_back_when_the_press_fails() {
+    purlis_core::unsteered!();
+    let holds = Holds::default();
+    raised_as(&holds, LandAs::Enqueue, HEAD);
+    asked_once_more(&holds, &key_at(HEAD));
+    let (first, listed) = failing_press_with(&holds, |holds| holds.forget(4));
+    assert!(matches!(first, Err(NotMerged::Forge(_))), "{first:?}");
+    assert_eq!(listed, 0, "no row came back");
+}
+
+/// A pinned ask whose head moves mid-press is retired, and the press's refusal brings nothing back.
+#[test]
+fn a_pinned_ask_whose_head_moves_mid_press_gets_no_row_back_when_the_press_fails() {
+    purlis_core::unsteered!();
+    let holds = Holds::default();
+    assert_eq!(
+        holds.raise_pinned(
+            4,
+            key_at(HEAD),
+            facts(),
+            LandAs::Enqueue,
+            HEAD.try_into().ok(),
+            1_000
+        ),
+        Raised::New
+    );
+    asked_once_more(&holds, &key_at(HEAD));
+    let (first, listed) = failing_press_with(&holds, |holds| {
+        let refreshed = holds
+            .refresh(4, &key_at(HEAD), key_at(MOVED), facts(), Reread::Watches)
+            .expect("refreshed");
+        assert_eq!(refreshed, Refreshed::Retired);
+    });
+    assert!(matches!(first, Err(NotMerged::Forge(_))), "{first:?}");
+    assert_eq!(listed, 0, "no row came back");
+}
+
+/// The watch leaves a performing row alone: a request the forge shows landed is not settled
+/// (and the row not removed) while its own press is at the forge.
+#[test]
+fn the_watch_skips_a_row_whose_press_is_at_the_forge() {
+    purlis_core::unsteered!();
+    let holds = Holds::default();
+    raised_as(&holds, LandAs::Enqueue, HEAD);
+    asked_once_more(&holds, &key_at(HEAD));
+    let mut watched = None;
+    let (first, listed) = failing_press_with(&holds, |holds| {
+        watched = Some(
+            holds.watch(&|_| Some(purlis_core::forge::pr::Landing::Merged), &|_| {
+                panic!("a performing row is not read")
+            }),
+        );
+    });
+    assert_eq!(watched, Some(Vec::new()), "the watch said nothing of it");
+    assert!(matches!(first, Err(NotMerged::Forge(_))), "{first:?}");
+    assert_eq!(listed, 1, "the ask waits again");
+}
+
+/// Don't merge on an ask whose press is at the forge says so, never "not waiting any more".
+#[test]
+fn dont_merge_on_a_performing_ask_says_the_press_is_still_running() {
+    purlis_core::unsteered!();
+    let holds = Holds::default();
+    raised_as(&holds, LandAs::Enqueue, HEAD);
+    asked_once_more(&holds, &key_at(HEAD));
+    let mut dismissed = None;
+    let (_, listed) = failing_press_with(&holds, |holds| {
+        dismissed = Some(holds.dont_merge(4, &key_at(HEAD), the_window()));
+    });
+    assert_eq!(dismissed, Some(Err(NotMerged::Performing)));
+    assert_eq!(listed, 1, "the ask still waits");
+    assert_eq!(
+        holds.dont_merge(4, &key_at(HEAD), the_window()),
+        Ok(()),
+        "and is dismissed once the press is over"
+    );
+    assert_eq!(
+        holds.dont_merge(4, &key_at(HEAD), the_window()),
+        Err(NotMerged::NotHeld)
+    );
+}

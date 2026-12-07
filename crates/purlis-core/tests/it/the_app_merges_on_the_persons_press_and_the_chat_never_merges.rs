@@ -139,7 +139,7 @@ fn a_merge_the_forge_refuses_waits_again_and_dont_merge_merges_nothing() {
     assert_eq!(holds.every().len(), 1);
 
     let forge = Forge::default();
-    assert!(holds.dont_merge(4, &key(12), the_window()));
+    assert_eq!(holds.dont_merge(4, &key(12), the_window()), Ok(()));
     assert_eq!(
         holds.press(4, &key(12), Seen::None, the_window(), &forge),
         Err(NotMerged::NotHeld)
