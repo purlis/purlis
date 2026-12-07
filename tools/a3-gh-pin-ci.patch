@@ -1,0 +1,215 @@
+diff -ruN a/.github/actions/pinned-gh/action.yml b/.github/actions/pinned-gh/action.yml
+--- a/.github/actions/pinned-gh/action.yml	1970-01-01 04:00:00
++++ b/.github/actions/pinned-gh/action.yml	2026-12-07 10:53:19
+@@ -0,0 +1,88 @@
++# Copyright 2026 Purlis
++# SPDX-License-Identifier: Apache-2.0
++
++# The `gh` journey J1 and the usage smoke run (spec-verified-forge §4.2, #8834): the version
++# `tools/forge-clients.toml` pins, installed from its release archive, never `go install`. It goes
++# first on PATH, ahead of the image's own gh, and `PURLIS_FORGE_CLIENTS_PINNED` tells the tests
++# that run `gh` it must be the pinned one (as `CI=true` does): one that finds another fails.
++#
++# The archive is cached, never what was unpacked from it, and its sha256 is checked against the
++# file's line for this runner's platform on every run, a cache hit too. Only `main` saves the
++# cache, as `.github/actions/npm-ci` does (#5858).
++name: The pinned gh
++description: Installs the gh tools/forge-clients.toml pins, from its release archive, its sha256 checked.
++runs:
++  using: composite
++  steps:
++    - id: pin
++      shell: bash
++      run: |
++        # `tomllib` is Python 3.11's: a Mac's first `python3` may be an older one.
++        python=
++        for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
++          if "$candidate" -c 'import tomllib' > /dev/null 2>&1; then python=$candidate; break; fi
++        done
++        if [ -z "$python" ]; then
++          echo "::error::no Python 3.11 or newer on PATH to read tools/forge-clients.toml"
++          exit 1
++        fi
++        "$python" - <<'PY' >> "$GITHUB_OUTPUT"
++        import os, re, sys, tomllib
++        gh = tomllib.load(open("tools/forge-clients.toml", "rb"))["gh"]
++        system = {"Linux": "linux", "macOS": "macOS"}[os.environ["RUNNER_OS"]]
++        arch = {"X64": "amd64", "ARM64": "arm64"}[os.environ["RUNNER_ARCH"]]
++        platform = f"{system}_{arch}"
++        sha256 = gh.get("sha256", {}).get(platform, "")
++        # Anything but a sha256 stops the install here, rather than run an unchecked gh.
++        if not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
++            print(f"::error file=tools/forge-clients.toml::[gh.sha256] {platform} is {sha256!r}, not a sha256", file=sys.stderr)
++            sys.exit(1)
++        extension = "tar.gz" if system == "linux" else "zip"
++        # The folder the runner's own shell sees: in a container job (fedora) `runner.temp` and
++        # `$RUNNER_TEMP` need not name it the same way.
++        print(f"dir={os.environ['RUNNER_TEMP']}/pinned-gh")
++        print(f"version={gh['version']}")
++        print(f"asset=gh_{gh['version']}_{platform}.{extension}")
++        print(f"sha256={sha256}")
++        PY
++    - id: restore
++      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
++      with:
++        path: ${{ steps.pin.outputs.dir }}/archive
++        key: pinned-gh-archive-${{ steps.pin.outputs.asset }}-${{ steps.pin.outputs.sha256 }}
++    - name: The pinned gh, checked and first on PATH
++      shell: bash
++      env:
++        VERSION: ${{ steps.pin.outputs.version }}
++        ASSET: ${{ steps.pin.outputs.asset }}
++        SHA256: ${{ steps.pin.outputs.sha256 }}
++      run: |
++        archive="$RUNNER_TEMP/pinned-gh/archive"
++        unpacked="$RUNNER_TEMP/pinned-gh/unpacked"
++        mkdir -p "$archive"
++        rm -rf "$unpacked"
++        mkdir -p "$unpacked"
++        if [ ! -f "$archive/$ASSET" ]; then
++          curl --fail --silent --show-error --location --retry 3 \
++            --output "$archive/$ASSET" "https://github.com/cli/cli/releases/download/v$VERSION/$ASSET"
++        fi
++        # Fedora has `sha256sum` and no `shasum`; macOS the other way round.
++        if command -v sha256sum > /dev/null; then check=(sha256sum); else check=(shasum -a 256); fi
++        echo "$SHA256  $archive/$ASSET" | "${check[@]}" --check
++        case "$ASSET" in
++          *.tar.gz) tar -xzf "$archive/$ASSET" -C "$unpacked" ;;
++          *.zip) unzip -q "$archive/$ASSET" -d "$unpacked" ;;
++        esac
++        bin="$unpacked/${ASSET%.tar.gz}"
++        bin="${bin%.zip}/bin"
++        "$bin/gh" --version | head -1 | grep -q "gh version $VERSION " || {
++          echo "::error::$bin/gh is not gh $VERSION"
++          exit 1
++        }
++        echo "$bin" >> "$GITHUB_PATH"
++        echo "PURLIS_FORGE_CLIENTS_PINNED=1" >> "$GITHUB_ENV"
++    - if: github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
++      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
++      with:
++        path: ${{ steps.pin.outputs.dir }}/archive
++        key: ${{ steps.restore.outputs.cache-primary-key }}
+diff -ruN a/.github/dependabot.yml b/.github/dependabot.yml
+--- a/.github/dependabot.yml	2026-12-07 10:53:05
++++ b/.github/dependabot.yml	2026-12-07 10:53:28
+@@ -144,9 +144,9 @@
+   # for Dependabot to follow, so its pin, in `.github/actions/rust-toolchain`, is moved by hand.
+   # `/` reads `.github/workflows` only; `.github/actions/linux-packages` pins `actions/cache`
+   # too, and is named so its pin moves in the same PR as the workflows' (#1477), as are
+-  # `.github/actions/cargo-deny` (#5936) and `.github/actions/npm-ci`.
++  # `.github/actions/cargo-deny` (#5936), `.github/actions/npm-ci` and `.github/actions/pinned-gh`.
+   - package-ecosystem: github-actions
+-    directories: ["/", "/.github/actions/linux-packages", "/.github/actions/cargo-deny", "/.github/actions/npm-ci"]
++    directories: ["/", "/.github/actions/linux-packages", "/.github/actions/cargo-deny", "/.github/actions/npm-ci", "/.github/actions/pinned-gh"]
+     schedule: { interval: weekly }
+     groups:
+       actions: { patterns: ["*"] }
+diff -ruN a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml	2026-12-07 10:53:05
++++ b/.github/workflows/ci.yml	2026-12-07 10:53:05
+@@ -543,6 +543,11 @@
+           tauri: true
+           packages: bubblewrap socat mold
+       - uses: ./.github/actions/rust-toolchain
++      # The `gh` journey J1 and the usage smoke run (spec-verified-forge §6.3, §6.4, #8834): the
++      # version `tools/forge-clients.toml` pins, from its release tarball. They are core `it`
++      # tests, so they run in whichever part the partition puts them, and fail there, rather than
++      # skip, on any other `gh`.
++      - uses: ./.github/actions/pinned-gh
+       # `rust-build` saves the Rust cache (on `main`) and a part only restores it, so what a test
+       # builds for itself (a program that is not in the archive, `cargo metadata`'s registry)
+       # starts warm, as it did when each part built the workspace. The tests' own binaries come
+@@ -2408,7 +2413,7 @@
+             curl wget file openssl openssl-devel webkit2gtk4.1-devel libxdo-devel \
+             libappindicator-gtk3-devel librsvg2-devel \
+             xorg-x11-server-Xvfb xauth dbus-daemon dbus-x11 mesa-dri-drivers bubblewrap socat \
+-            nmap-ncat openssh-clients
++            nmap-ncat openssh-clients python3
+           test -x /usr/bin/nc
+           test -x /usr/bin/ssh
+           openssl version
+@@ -2422,6 +2427,8 @@
+         with:
+           package-manager-cache: false
+           node-version-file: .nvmrc
++      # The core's tests below hold J1 and the usage smoke, which fail on CI on any other gh.
++      - uses: ./.github/actions/pinned-gh
+       # A user to build and test as, owning the checkout, with its own rustup.
+       - name: A normal user, with Rust
+         run: |
+@@ -2518,6 +2525,8 @@
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - uses: ./.github/actions/rust-toolchain
++      # J1 and the usage smoke, in whichever part holds them, fail on CI on any other gh.
++      - uses: ./.github/actions/pinned-gh
+       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+         with:
+           save-if: false
+diff -ruN a/.github/workflows/mutants.yml b/.github/workflows/mutants.yml
+--- a/.github/workflows/mutants.yml	2026-12-07 10:53:05
++++ b/.github/workflows/mutants.yml	2026-12-07 10:53:05
+@@ -301,6 +301,8 @@
+         with:
+           packages: bubblewrap socat
+       - uses: ./.github/actions/rust-toolchain
++      # purlis-core's tests hold J1 and the usage smoke, which fail on CI on any other gh.
++      - uses: ./.github/actions/pinned-gh
+       # Saved by a run on `main` alone (#5858): a run dispatched on a branch restores and saves none.
+       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+         with:
+@@ -362,6 +364,8 @@
+         with:
+           packages: bubblewrap socat
+       - uses: ./.github/actions/rust-toolchain
++      # purlis-core's tests hold J1 and the usage smoke, which fail on CI on any other gh.
++      - uses: ./.github/actions/pinned-gh
+       # Saved by a run on `main` alone (#5858): a run dispatched on a branch restores and saves none.
+       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+         with:
+diff -ruN a/.github/workflows/one-login-proxy-listener.yml b/.github/workflows/one-login-proxy-listener.yml
+--- a/.github/workflows/one-login-proxy-listener.yml	2026-12-07 10:53:05
++++ b/.github/workflows/one-login-proxy-listener.yml	2026-12-07 10:53:28
+@@ -25,12 +25,16 @@
+       - crates/purlis-core/src/sandbox.rs
+       - crates/purlis-core/src/sandbox/**
+       - crates/purlis-core/tests/it/a_chats_forge_*
++      - crates/purlis-core/tests/it/journey_j1_*
++      - crates/purlis-core/tests/it/forge_smoke.rs
+       - crates/purlis-core/tests/it/main.rs
+       - crates/purlis-core/tests/support/**
+       - crates/purlis-core/Cargo.toml
+       - crates/fake-forge/**
+       - tests/fixtures/one-login-graphql/**
+       - .github/workflows/one-login-proxy-listener.yml
++      - .github/actions/pinned-gh/**
++      - tools/forge-clients.toml
+   # The merge queue's run, on the paths of the filter above (`workflow-scope`, #7420).
+   merge_group:
+     types: [checks_requested]
+@@ -107,6 +111,8 @@
+       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+         with:
+           save-if: ${{ github.ref == 'refs/heads/main' }}
++      # The `gh` J1 and the usage smoke run (#8834), first on PATH for every step below.
++      - uses: ./.github/actions/pinned-gh
+       - name: tools
+         shell: bash
+         run: |
+@@ -140,6 +146,15 @@
+             ' "$RUNNER_TEMP/real-clients.log"
+           fi
+           exit "$status"
++      # **Journey J1 and the usage smoke** (spec-verified-forge §6.1, #8834): core-only, so they
++      # run on this workflow's macOS leg too, where Go's trust and git's TLS differ from Linux.
++      # The macOS leg does not gate: a red there is read, not a stop. On Linux they gate in
++      # ci.yml's rust tests.
++      - name: journey J1 and the usage smoke
++        timeout-minutes: 15
++        continue-on-error: ${{ runner.os == 'macOS' }}
++        shell: bash
++        run: tools/tests-ran.sh -- cargo test -p purlis-core --locked --test it -- journey_j1 forge_smoke --nocapture --test-threads=1
+       # **K2:** `gh` and `git` run under the profile the sandbox generates for a chat with a route,
+       # and another run's socket is refused. The sandbox is applied by `sandbox-exec`, so it runs
+       # on the macOS runner and says it skips on Linux (purlis applies its own sandbox there).

@@ -4,6 +4,7 @@
 //! GitHub's GraphQL as the fake executes it, each test driven through [`Upstream::send`] as the
 //! listener drives the fake. Time is the fake's own clock: no test reads or waits on the wall.
 
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::super::tests::Fx;
@@ -890,13 +891,113 @@ fn update_pull_request_branch_merges_the_base_into_the_head() {
     );
 }
 
+/// What `gh pr update-branch` of gh 2.106 asks first, as journey J1 captured it.
+#[test]
+fn a_pull_requests_base_ref_is_compared_with_its_head_by_how_far_each_is_ahead() {
+    let fx = Fx::new();
+    fx.branch("feature/a/b", "fix.txt", "fixed\n");
+    fx.open_pull("feature/a/b");
+    let compare = |head: &str| {
+        fx.data(
+            "query($head: String!) { repository(owner: \"acme\", name: \"app\") { pullRequest(number: 1) { baseRef { compare(headRef: $head) { aheadBy, behindBy, status } } } } }",
+            &json!({ "head": head }),
+        )["repository"]["pullRequest"]["baseRef"]["compare"]
+            .clone()
+    };
+    assert_eq!(
+        compare("feature/a/b"),
+        json!({"aheadBy": 1, "behindBy": 0, "status": "AHEAD"})
+    );
+    let main = fx.forge.tip("main").unwrap();
+    let moved = fx.commit(&main, "other.txt", "other\n");
+    fx.set("main", &moved);
+    assert_eq!(
+        compare("feature/a/b"),
+        json!({"aheadBy": 1, "behindBy": 1, "status": "DIVERGED"})
+    );
+    assert_eq!(
+        compare("main"),
+        json!({"aheadBy": 0, "behindBy": 0, "status": "IDENTICAL"})
+    );
+    assert_eq!(compare("nowhere"), Value::Null);
+    fx.no_unknown();
+}
+
+/// Why a pull request left the merge queue, as ADR 0128 (amended 2026-12-02) has a chat read it
+/// (#8624).
+#[test]
+fn a_pull_requests_timeline_items_say_why_it_left_the_merge_queue() {
+    let fx = Fx::new();
+    fx.branch("fix", "fix.txt", "fixed\n");
+    fx.open_pull("fix");
+    let queue = fx.forge.merge_queue();
+    queue.require("main");
+    queue.enqueue(1).unwrap();
+    queue.dequeue(1).unwrap();
+    queue.lift("main");
+    assert_eq!(
+        queue.enqueue(1),
+        Err("Merge queue is not enabled for this branch".to_owned())
+    );
+    let items = |types: &str| {
+        fx.graphql(
+            &format!(
+                "{{ repository(owner: \"acme\", name: \"app\") {{ pullRequest(number: 1) {{ timelineItems(itemTypes: [{types}], last: 5) {{ totalCount nodes {{ __typename ... on RemovedFromMergeQueueEvent {{ reason actor {{ login }} }} }} }} }} }} }}"
+            ),
+            &json!({}),
+        )
+    };
+    let removed = items("REMOVED_FROM_MERGE_QUEUE_EVENT");
+    assert_eq!(
+        removed["data"]["repository"]["pullRequest"]["timelineItems"],
+        json!({"totalCount": 1, "nodes": [{
+            "__typename": "RemovedFromMergeQueueEvent",
+            "reason": "REMOVED_BY_USER",
+            "actor": {"login": "octocat"},
+        }]}),
+        "{removed:#}"
+    );
+    let both = items("ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT");
+    assert_eq!(
+        both["data"]["repository"]["pullRequest"]["timelineItems"]["totalCount"], 2,
+        "{both:#}"
+    );
+    fx.no_unknown();
+    let other = items("RENAMED_TITLE_EVENT");
+    assert!(
+        first_error(&other)["message"]
+            .as_str()
+            .unwrap()
+            .contains("timelineItems"),
+        "{other:#}"
+    );
+}
+
+/// The forge proxy places a REST relation's numeric issue id by GitHub's first form of node id,
+/// `05:Issue<id>` in base64 (ADR 0128).
+#[test]
+fn an_issue_is_a_node_by_the_first_form_of_its_numeric_ids_node_id() {
+    let fx = Fx::new();
+    let id = fx.open_issue("one")["id"].as_u64().unwrap();
+    let node = |id: u64| {
+        fx.graphql(
+            "query($id: ID!) { node(id: $id) { __typename ... on Issue { number repository { nameWithOwner } } } }",
+            &json!({ "id": base64::engine::general_purpose::STANDARD.encode(format!("05:Issue{id}")) }),
+        )
+    };
+    assert_eq!(
+        node(id)["data"]["node"],
+        json!({"__typename": "Issue", "number": 1, "repository": {"nameWithOwner": "acme/app"}})
+    );
+    assert_eq!(first_error(&node(1))["type"], "NOT_FOUND");
+}
+
 /// The documents transcribed from `gh`'s source (`gh.json`, `gh-detect-status-create.json`):
 /// each executes, answering GitHub's own `NOT_FOUND` or `UNPROCESSABLE` where the seeded repo
-/// makes it, and the census of what the fake does not model is this one search term, a free word,
-/// which A2a2's matcher leaves to a later ticket (REST's `search/issues` answers it the same way).
-/// `review-requested:` is modelled since #9041.
+/// makes it, and the census of what the fake does not model is empty: a free word is searched for
+/// since #8834, and `review-requested:` since #9041.
 #[test]
-fn the_transcribed_documents_execute_and_leave_only_one_search_term_unmodelled() {
+fn the_transcribed_documents_execute_and_leave_nothing_unmodelled() {
     let mut unknown = Vec::new();
     for file in ["gh.json", "gh-detect-status-create.json"] {
         let fx = Fx::new();
@@ -925,10 +1026,7 @@ fn the_transcribed_documents_execute_and_leave_only_one_search_term_unmodelled()
         }
         unknown.extend(fx.forge.unknown());
     }
-    assert_eq!(
-        unknown,
-        ["POST api.github.com/graphql Query.search: the search terms fix"]
-    );
+    assert_eq!(unknown, [""; 0]);
 }
 
 // ---- round 2 (the Fable review of #8998) ----

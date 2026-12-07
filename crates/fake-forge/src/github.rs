@@ -259,6 +259,7 @@ const SUB_ISSUES: &str = "issues/sub-issues#list-sub-issues";
 const SUB_ISSUE_ADD: &str = "issues/sub-issues#add-sub-issue";
 const SUB_ISSUE_REMOVE: &str = "issues/sub-issues#remove-sub-issue";
 const BLOCKED_BY: &str = "issues/issue-dependencies#list-dependencies-an-issue-is-blocked-by";
+const PROTECTION: &str = "branches/branch-protection#get-branch-protection";
 const BLOCKING: &str = "issues/issue-dependencies#list-dependencies-an-issue-is-blocking";
 const BLOCKED_BY_ADD: &str = "issues/issue-dependencies#add-a-dependency-an-issue-is-blocked-by";
 const BLOCKED_BY_REMOVE: &str =
@@ -451,6 +452,13 @@ impl FakeForge {
                 ("DELETE", ["issues", n, "dependencies", "blocked_by", id]) => {
                     self.blocked_by_remove(number(n)?, number(id)?)
                 }
+                ("GET", ["branches"]) => self.branch_list(&req),
+                ("GET", ["branches", .., "protection"]) => {
+                    error(404, "Branch not protected", PROTECTION, None)
+                }
+                ("GET", ["rules", "branches", branch @ ..]) => {
+                    self.branch_rules(&decode(&branch.join("/")), &req)
+                }
                 ("GET", ["labels"]) => self.labels(&req),
                 ("POST", ["labels"]) => self.label_create(&req),
                 ("GET", ["milestones"]) => self.milestones(&req),
@@ -465,6 +473,42 @@ impl FakeForge {
             return Some(self.unknown_path(method, &format!("{path}?{keys}")));
         }
         Some(reply)
+    }
+
+    /// Whether a rule of [`FakeForge::refuse`] names `branch`: what the fake calls protected, by
+    /// a ruleset that restricts updates and no classic protection.
+    fn is_protected(&self, branch: &str) -> bool {
+        self.model()
+            .refusals
+            .iter()
+            .any(|(rule, _)| receive::names(rule, branch))
+    }
+
+    /// `GET branches`, all of them or those `protected` asks for.
+    fn branch_list(&self, req: &Req<'_>) -> Reply {
+        let protected = req.query.one_of("protected", &["true", "false"]);
+        let listed = self
+            .tips()
+            .into_iter()
+            .map(|(name, sha)| (self.is_protected(&name), name, sha))
+            .filter(|(is, ..)| {
+                protected
+                    .as_deref()
+                    .is_none_or(|want| is.to_string() == want)
+            })
+            .map(|(is, name, sha)| json!({"name": name, "commit": {"sha": sha}, "protected": is}))
+            .collect();
+        req.page(listed)
+    }
+
+    /// `GET rules/branches/{branch}`: the rules of the rulesets that match it.
+    fn branch_rules(&self, branch: &str, req: &Req<'_>) -> Reply {
+        let rules = if self.is_protected(branch) {
+            vec![json!({"type": "update"})]
+        } else {
+            Vec::new()
+        };
+        req.page(rules)
     }
 
     /// **The default merge commit text** of pull request `number`, as GitHub writes it for a
@@ -764,6 +808,17 @@ impl FakeForge {
         let model = self.model();
         let pull = model.github.items.get(&number)?.pull.as_ref()?;
         Some((pull.base_sha(&tips), pull.head_sha.clone()))
+    }
+
+    /// `GET pulls/{n}` with a diff media type in `Accept` (`gh pr diff`): the pull request's
+    /// unified diff, as `text/plain`, where GitHub answers `application/vnd.github.diff`.
+    pub(crate) fn pull_diff(&self, number: u64) -> Option<Reply> {
+        let (base, head) = self.pull_tips(number)?;
+        Some(Reply::new(
+            200,
+            "application/vnd.github.diff; charset=utf-8",
+            git::unified_diff(&self.bare, &base, &head),
+        ))
     }
 
     fn pull_files(&self, number: u64, req: &Req) -> Reply {

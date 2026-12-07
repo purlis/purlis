@@ -304,6 +304,8 @@ const GITHUB: Table = &[
     ("RepoParent", &[
         "id", "name", "nameWithOwner", "url", "isPrivate", "viewerPermission", "databaseId",
         "description", "hasIssuesEnabled", "hasWikiEnabled",
+        // gh 2.106's one `repo` fragment asks it of the parent too: another name for it.
+        "sshUrl",
     ], &[
         ("owner", Obj("Actor")),
         ("defaultBranchRef", Obj("RefName")),
