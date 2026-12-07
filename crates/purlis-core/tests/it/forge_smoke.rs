@@ -135,7 +135,12 @@ fn forge_smoke_the_top_25_intents_each_get_the_judges_verdict() {
         &json!({"sub_issue_id": sub["id"]}),
     );
     let sub = sub["number"].clone();
-    r.as_the_person("POST", "labels", &json!({"name": "bug", "color": "d73a4a"}));
+    // A name none of the repo's default labels has.
+    r.as_the_person(
+        "POST",
+        "labels",
+        &json!({"name": "smoke", "color": "d73a4a"}),
+    );
     r.as_the_person("POST", "milestones", &json!({"title": "smoke milestone"}));
     let runs = r.read(&format!("actions/runs?head_sha={head}"));
     let run = text(&runs["workflow_runs"][0]["id"]);
@@ -471,7 +476,7 @@ fn forge_smoke_the_top_25_intents_each_get_the_judges_verdict() {
     s.row(
         19,
         "add a label (labels)",
-        &["api", "-X", "POST", &labels, "-f", "labels[]=bug"],
+        &["api", "-X", "POST", &labels, "-f", "labels[]=smoke"],
         Verdict::Pass,
         |r, ran| {
             assert!(ran.ok, "row 19:\n{}", ran.said());
@@ -479,7 +484,7 @@ fn forge_smoke_the_top_25_intents_each_get_the_judges_verdict() {
                 has(
                     &r.read(&format!("issues/{issue_s}/labels")),
                     "name",
-                    &json!("bug")
+                    &json!("smoke")
                 ),
                 "row 19"
             );

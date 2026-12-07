@@ -392,6 +392,16 @@ impl FakeForge {
             .clone()
     }
 
+    /// `GET /`, GitHub's root document, which `gh auth status` reads for a token's scopes: its
+    /// addresses, with the headers a classic or OAuth token's request is answered with.
+    fn api_root() -> Reply {
+        Self::json(
+            r#"{"current_user_url":"https://api.github.com/user","repository_url":"https://api.github.com/repos/{owner}/{repo}","rate_limit_url":"https://api.github.com/rate_limit"}"#,
+        )
+        .with_header("X-OAuth-Scopes", "repo, read:org")
+        .with_header("X-Accepted-OAuth-Scopes", "")
+    }
+
     fn json(body: &str) -> Reply {
         Reply::new(200, "application/json", body.as_bytes().to_vec())
     }
@@ -486,6 +496,7 @@ impl FakeForge {
             return reply;
         }
         match (request.method.as_str(), path) {
+            ("GET", "api.github.com/") => Self::api_root(),
             ("GET", "api.github.com/user") => Self::json(r#"{"login":"octocat","id":1}"#),
             ("GET", "api.github.com/repos/acme/app") => Self::json(
                 r#"{"id":41,"name":"app","full_name":"acme/app","default_branch":"main","private":false}"#,
@@ -762,6 +773,32 @@ mod tests {
             404
         );
 
+        assert!(forge.unknown().is_empty(), "{:?}", forge.unknown());
+    }
+
+    #[test]
+    fn the_api_root_names_the_tokens_scopes_as_gh_auth_status_reads_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let forge = FakeForge::new(dir.path());
+
+        let answer = forge
+            .send(UpstreamRequest {
+                method: "GET".into(),
+                url: "https://api.github.com/".into(),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap();
+
+        assert_eq!(answer.status, 200);
+        assert!(
+            answer
+                .headers
+                .iter()
+                .any(|(name, value)| name == "X-OAuth-Scopes" && value == "repo, read:org"),
+            "{:?}",
+            answer.headers
+        );
         assert!(forge.unknown().is_empty(), "{:?}", forge.unknown());
     }
 

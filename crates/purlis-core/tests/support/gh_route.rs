@@ -201,6 +201,25 @@ impl HeldSink for AsksSink {
 pub struct FakeObjects(pub Arc<FakeForge>);
 
 impl FakeObjects {
+    /// The node `node_id` is, with [`Unanswered`] where the forge did not answer, as the app's
+    /// `RunObjects` tells the two apart (#8685).
+    fn node(&self, node_id: &str) -> Result<Option<Node>, Unanswered> {
+        let answer = self
+            .graphql(
+                "query($id: ID!) { node(id: $id) { __typename \
+                 ... on PullRequest { repository { nameWithOwner } } \
+                 ... on Issue { repository { nameWithOwner } } \
+                 ... on Milestone { repository { nameWithOwner } } } }",
+                json!({ "id": node_id }),
+            )
+            .ok_or(Unanswered)?;
+        let node = &answer["data"]["node"];
+        Ok(node["repository"]["nameWithOwner"]
+            .as_str()
+            .zip(node["__typename"].as_str())
+            .map(|(repo, typename)| Node::new(repo.to_ascii_lowercase(), typename)))
+    }
+
     fn graphql(&self, query: &str, variables: Value) -> Option<Value> {
         use std::io::Read as _;
         let mut answer = self
@@ -236,31 +255,18 @@ impl FakeObjects {
 
 impl ObjectRepo for FakeObjects {
     fn repo_of(&self, _: Kind, _: &str, node_id: &str) -> Option<Node> {
-        let answer = self.graphql(
-            "query($id: ID!) { node(id: $id) { __typename \
-             ... on PullRequest { repository { nameWithOwner } } \
-             ... on Issue { repository { nameWithOwner } } \
-             ... on Milestone { repository { nameWithOwner } } } }",
-            json!({ "id": node_id }),
-        )?;
-        let node = &answer["data"]["node"];
-        Some(Node::new(
-            node["repository"]["nameWithOwner"]
-                .as_str()?
-                .to_ascii_lowercase(),
-            node["__typename"].as_str()?,
-        ))
+        self.node(node_id).ok().flatten()
     }
 
     fn pull_of(
         &self,
-        kind: Kind,
-        host: &str,
+        _: Kind,
+        _: &str,
         node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         // Only a pull request has a number: another node costs no second read.
         let Some(Node { repo, .. }) = self
-            .repo_of(kind, host, node_id)
+            .node(node_id)?
             .filter(|node| node.typename == "PullRequest")
         else {
             return Ok(None);

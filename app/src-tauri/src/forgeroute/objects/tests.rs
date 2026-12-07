@@ -964,6 +964,39 @@ fn a_forge_that_does_not_answer_either_read_is_unanswered_not_no_pull_request() 
     assert_eq!(pull_of(Err("timed out"), Ok(Some(7))), Err(Unanswered));
 }
 
+/// **A `401` the proxy hears reaches the source it shares** (#8025): the app's proxy reads its
+/// credential through [`Shared`], so a wrapper that kept the trait's own answer would tell every
+/// chat it has no sign-in where its token only needed renewing.
+#[test]
+fn a_shared_credential_source_hears_of_a_refused_credential_as_the_one_it_shares() {
+    #[derive(Default)]
+    struct Renews(Mutex<Vec<Vec<u8>>>);
+    impl CredentialSource for Renews {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Err(CredentialError::Unavailable)
+        }
+        fn refused(&self, _: &CredentialRequest, refused: &[u8]) -> CredentialRefused {
+            self.0.lock().unwrap().push(refused.to_vec());
+            CredentialRefused::Renewed
+        }
+    }
+
+    let source = Arc::new(Renews::default());
+    let request = CredentialRequest {
+        kind: Kind::GitHub,
+        host: "github.com".to_owned(),
+        port: 443,
+        repo_id: None,
+        chat: ChatId::new("run-1"),
+        repo: "acme/widgets".to_owned(),
+    };
+    assert_eq!(
+        Shared(source.clone()).refused(&request, b"the-refused-one"),
+        CredentialRefused::Renewed
+    );
+    assert_eq!(*source.0.lock().unwrap(), [b"the-refused-one".to_vec()]);
+}
+
 /// **J1's stand-in asks the fake forge what this module asks GitHub** (#8834): core's
 /// `tests/support/gh_route.rs` cannot reach these queries, so its `FakeObjects` copies them by
 /// hand, and this holds the copy to the source. A query changed here and not there fails.
