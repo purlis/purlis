@@ -1181,3 +1181,38 @@ fn the_watch_retires_a_pinned_ask_a_push_moved_and_says_so_once() {
     super::watched_once(&project);
     assert_eq!(retired_by_a_push(&project), 1);
 }
+
+/// #9023: a press the forge refuses answers the forge's own words to the window, never "not
+/// waiting any more", and the ask is still there to press again.
+#[test]
+fn a_press_the_forge_refuses_shows_the_forges_words_and_the_ask_still_waits() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let mut exchanges = a_github_merge_at_head();
+    let last = exchanges.last_mut().expect("the merge call");
+    last["reply"] = serde_json::json!({"code": 1, "status": 405,
+        "out": "{\"message\": \"Pull Request is not mergeable\"}",
+        "err": "gh: Pull Request is not mergeable (HTTP 405)"});
+    let transport = recorded(exchanges);
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+
+    let said = super::press(
+        &project.holds,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &backend_of,
+    )
+    .expect_err("the forge refused");
+
+    assert!(said.contains("not mergeable"), "{said}");
+    assert!(!said.contains("not waiting any more"), "{said}");
+    assert_eq!(project.holds.every().len(), 1, "the ask still waits");
+}
