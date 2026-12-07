@@ -2162,6 +2162,120 @@ fn a_held_push_of_an_explicit_sha_to_a_branch_says_why_whatever_its_size() {
     );
 }
 
+/// A gate that lets every push through, and keeps what it was asked about: each push's refs and
+/// the size of its pack.
+#[derive(Default)]
+struct KeepsAndForwards(Mutex<Vec<(Vec<String>, usize)>>);
+
+impl PushGate for KeepsAndForwards {
+    fn check(&self, _: &purlis_core::forge::proxy::ChatId, push: &PushRead) -> PushVerdict {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push((
+            push.updates.iter().map(|u| u.name.clone()).collect(),
+            push.pack.len(),
+        ));
+        PushVerdict::Forward
+    }
+}
+
+/// #7888: a push larger than git's post buffer (1 MiB unless set) is announced by a probe, then
+/// sent chunked. The gate reads all of it, the forge takes it, and the branch is the chat's: it
+/// may move it again.
+#[test]
+fn a_push_over_gits_post_buffer_is_probed_read_by_the_gate_taken_and_owned_by_the_chat() {
+    purlis_core::unsteered!();
+    if !tool("git") {
+        return;
+    }
+    use crate::support::forge_listener::{ACME_APP_ID, PROJECT_ID};
+    use purlis_core::forge::createdbranches;
+    use purlis_core::worktree::git::{Isolated, isolated, run_network};
+    const SIZE: usize = 3 * 1024 * 1024;
+    let config = tempfile::tempdir().unwrap();
+    let gate = Arc::new(KeepsAndForwards::default());
+    let s = setup_in(
+        Some(gate.clone()),
+        World::recording_to(config.path().to_owned()),
+    );
+    let work = s.dir.path().join("clone");
+    let (ok, text) = s.git(
+        s.dir.path(),
+        &[
+            "clone",
+            "https://github.com/acme/app.git",
+            work.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    let route = production_route(&s, s.app_port(), &s.ca_file);
+    let isolation = Isolated::default().through_route(route);
+    let commit_and_push = |file: &str, bytes: &[u8]| {
+        std::fs::write(work.join(file), bytes).unwrap();
+        git_ok(&work, &["add", "-A"]);
+        git_ok(&work, &["commit", "-q", "-m", file]);
+        let pushed = isolated(&isolation, || {
+            run_network(
+                &work,
+                Some("!'/nonexistent/gh' auth git-credential"),
+                &["push", "origin", "HEAD:refs/heads/big"],
+            )
+        })
+        .expect("git ran");
+        assert!(pushed.ok(), "{file}: {}", pushed.err);
+        let tip_in = |dir: &Path, name: &str| {
+            let out = purlis_core::forklock::output(
+                Command::new("git")
+                    .args(["rev-parse", name])
+                    .current_dir(dir),
+            )
+            .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let sent = tip_in(&work, "HEAD");
+        assert_eq!(tip_in(s.forge.bare(), "refs/heads/big"), sent, "{file}");
+        sent
+    };
+    let owned = || {
+        createdbranches::owned_tip_for(
+            config.path(),
+            PROJECT_ID,
+            "chat-listener",
+            "github.com",
+            ACME_APP_ID,
+            "big",
+            &|_| false,
+        )
+        .map(|owned| owned.tip)
+    };
+
+    let first = commit_and_push("big.bin", &incompressible(SIZE));
+
+    // The probe, then the push itself.
+    let posts: Vec<usize> = s
+        .seen
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(method, target, _)| method == "POST" && target.ends_with("/git-receive-pack"))
+        .map(|(_, _, body)| body.len())
+        .collect();
+    assert_eq!(posts.len(), 2, "{posts:?}");
+    assert_eq!(posts[0], 4, "{posts:?}");
+    assert!(posts[1] > 1024 * 1024, "{posts:?}");
+    {
+        let asked = gate.0.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].0, ["refs/heads/big"]);
+        assert!(asked[0].1 > 1024 * 1024, "{asked:?}");
+    }
+    assert_eq!(owned().as_deref(), Some(first.as_str()));
+
+    // The forge confirmed it made the branch, so the chat may move it.
+    let second = commit_and_push("small.txt", b"more\n");
+    assert_eq!(owned().as_deref(), Some(second.as_str()));
+    s.assert_clean_after_git_challenges();
+}
+
 /// A pin on `github.com`, as policy would set it.
 struct PinsGithub;
 
