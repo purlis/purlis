@@ -1619,10 +1619,9 @@ fn git_in(dir: &std::path::Path, args: &[&str]) {
 }
 
 /// **#8288: a Probe pushes to the repository its route records, whatever its clone says**: the
-/// clone's own remote, its rewrites of addresses and its hooks play no part, so a clone that
-/// sends its pushes to a repository on the runner cannot make the check pass, and its hook never
-/// runs. The same script passes where the repository it is given takes the push. Binds its
-/// doors, so it runs where a test may bind.
+/// clone's own remote, settings and hooks play no part, and its hook never runs. The probe
+/// ignores every git config but its own. The same script passes where the repository it is given
+/// takes the push. Binds its doors, so it runs where a test may bind.
 #[cfg(unix)]
 #[test]
 fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
@@ -1676,9 +1675,8 @@ fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
     .unwrap();
-    // The runner user's own git config, as a push on a runner would read it: it sends the address
-    // the route names to the repository on the runner. The probe ignores every git config but
-    // its own, so that cannot make it pass.
+    // The probe ignores every git config but its own: a user's config and a template are in
+    // place here, and neither may change what it reads.
     let home = elsewhere.path().join("home");
     std::fs::create_dir(&home).unwrap();
     // A template that git copies into every repository it makes, a `config` included.
@@ -1711,6 +1709,7 @@ fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
                 .env("PATH", &path)
                 // Its own git config is the only isolation: nothing here sets one.
                 .env("HOME", &home)
+                .env("GIT_TEMPLATE_DIR", &template)
                 .env("TMPDIR", tmpdir)
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .env(

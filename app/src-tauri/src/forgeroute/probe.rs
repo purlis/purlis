@@ -78,11 +78,13 @@ impl ForgeRoutes {
         ask: &ProbeAsk<'_>,
         run: impl FnOnce(&ProbeRun) -> Result<ProbeOutcome, String>,
     ) -> Probed {
-        let Some(target) = self.probe_target(ask.project, ask.workspace_dir) else {
-            return Probed::NotChecked(NotChecked::NoClone);
-        };
+        // A pool on a token connection says so before it says what its workspace lacks: the
+        // person cannot mend the second until the first is paired.
         let Some(peer) = peer else {
             return Probed::NotChecked(NotChecked::TokenConnection);
+        };
+        let Some(target) = self.probe_target(ask.project, ask.workspace_dir) else {
+            return Probed::NotChecked(NotChecked::NoClone);
         };
         let (chat, run_id) = (purlis_core::reopen::mint(), purlis_core::reopen::mint());
         let route =

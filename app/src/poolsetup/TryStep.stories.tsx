@@ -193,7 +193,7 @@ export const WorksExceptForThis: Story = {
       checks: [
         check("ok", "A chat started on dev-box"),
         check("ok", "work is signed in"),
-        check("skip", "Forge sign-in was skipped", "Try it doesn't check gh or git push."),
+        check("skip", "Forge sign-in was skipped", "Try it can't check gh or git push without it."),
       ],
     },
   },

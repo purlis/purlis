@@ -3642,6 +3642,14 @@ impl Hosting {
                 .remove(program)
                 .ok_or_else(|| no_such_program(program))?;
             stopping_by(&hosted.stopping, Stopped::Closed);
+            // A Probe is no chat of any window's, so the number it took is given back where no
+            // chat has taken a later one: the next chat is not numbered past it (#8288).
+            if is_a_probe(hosted.kind)
+                && let Some(dealt) = state.dealt.get_mut(&hosted.at)
+                && *dealt == hosted.number
+            {
+                *dealt = hosted.number.saturating_sub(1);
+            }
             state.closed.extend(hosted.process);
             let confinements = take_confinements(&mut state, |owner| {
                 *owner == Owner::Program(program.to_owned())

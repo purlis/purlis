@@ -435,13 +435,14 @@ pub trait SessionHost: Send + Sync {
     /// **Starts a Probe on pool `probe.pool`'s runner and waits for it to end** (#8288, PR 2): its
     /// program is no chat, so it is on no board, in no listing and under no number of the
     /// window's. Its exit is read ([`purlis_session_protocol::probe::read`]), and nothing it
-    /// prints. A start the runner refuses is an `Err` in the runner's words. `cancelled` is asked
-    /// as it waits, and a cancel stops its program. Only a host that reaches a pool's runner runs
-    /// one.
+    /// prints. A start the runner refuses is an `Err` in the runner's words. `cancel` is the
+    /// person's Cancel: it ends the wait for the runner to start the Probe as it does a chat's
+    /// start, and stops the program once it runs. An ended Probe is closed on the runner, so it
+    /// keeps no record there. Only a host that reaches a pool's runner runs one.
     fn run_probe(
         &self,
         _probe: &ProbeRun,
-        _cancelled: &dyn Fn() -> bool,
+        _cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<ProbeOutcome, String> {
         Err(NOT_COMPOSED_HERE.to_owned())
     }

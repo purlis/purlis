@@ -5570,15 +5570,23 @@ struct ProbeWorld {
 }
 
 fn a_probe_world(refuses: Option<&str>) -> ProbeWorld {
-    let runtime = a_runtime();
-    let (runs, starts) = (StandIns::default(), Arc::new(Mutex::new(Vec::new())));
-    let hosting = Hosting::running_with(
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    a_probe_world_composing(
         RecordsStarts {
             starts: Arc::clone(&starts),
             refuses: refuses.map(str::to_owned),
         },
-        runs.clone(),
-    );
+        starts,
+    )
+}
+
+fn a_probe_world_composing(
+    composes: impl purlis_host::Compose + 'static,
+    starts: Arc<Mutex<Vec<session::StartProgram>>>,
+) -> ProbeWorld {
+    let runtime = a_runtime();
+    let runs = StandIns::default();
+    let hosting = Hosting::running_with(composes, runs.clone());
     let (connection, _link) = in_memory(hosting, &runtime);
     let (dir, root) = a_project();
     ProbeWorld {
@@ -5619,7 +5627,7 @@ fn run_a_probe_that_ends(
     exit: Exit,
 ) -> Result<crate::host::ProbeOutcome, String> {
     std::thread::scope(|scope| {
-        let running = scope.spawn(|| world.sessions.run_probe(probe, &|| false));
+        let running = scope.spawn(|| world.sessions.run_probe(probe, &Arc::default()));
         until("the probe starts", || !world.runs.ran().is_empty());
         world.runs.last().ends(exit);
         running.join().expect("it ran")
@@ -5670,7 +5678,7 @@ fn a_probe_the_runner_refuses_says_why_and_nothing_runs() {
         "a forge check proves the forge sign-in of the desktop",
     ));
 
-    let outcome = world.sessions.run_probe(&a_probe_to_run(), &|| false);
+    let outcome = world.sessions.run_probe(&a_probe_to_run(), &Arc::default());
 
     let why = outcome.expect_err("refused");
     assert!(why.contains("proves the forge sign-in"), "{why}");
@@ -5681,14 +5689,10 @@ fn a_probe_the_runner_refuses_says_why_and_nothing_runs() {
 #[test]
 fn a_cancel_stops_a_running_probe_and_reads_as_cancelled() {
     let world = a_probe_world(None);
-    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     let outcome = std::thread::scope(|scope| {
-        let running = scope.spawn(|| {
-            world
-                .sessions
-                .run_probe(&a_probe_to_run(), &|| cancel.load(Ordering::SeqCst))
-        });
+        let running = scope.spawn(|| world.sessions.run_probe(&a_probe_to_run(), &cancel));
         until("the probe starts", || !world.runs.ran().is_empty());
         cancel.store(true, Ordering::SeqCst);
         running.join().expect("it ran")
@@ -5713,4 +5717,99 @@ fn a_probe_is_sent_only_to_a_host_of_1_108_or_later() {
     assert!(!takes_a_probe(before));
     assert!(takes_a_probe(purlis_session_protocol::probe::PROBES_FORGE));
     assert!(takes_a_probe(session::VERSION));
+}
+
+/// Composes a start only once it is let go, as a runner that keeps its link and answers late.
+struct StallsStarts {
+    asked: Arc<std::sync::atomic::AtomicBool>,
+    let_go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl purlis_host::Compose for StallsStarts {
+    fn compose(
+        &self,
+        starting: &purlis_host::ToCompose<'_>,
+    ) -> Result<purlis_core::session::Spec, String> {
+        self.asked.store(true, Ordering::SeqCst);
+        let _ = self.let_go.lock().unwrap().recv();
+        Ok(purlis_core::session::Spec::new("/bin/true", starting.size))
+    }
+}
+
+/// **Cancel ends a Probe's start the runner has not answered** (#8288, PR 2): the wait for the
+/// runner ends at once as a chat's does, and a Probe that comes up after is stopped.
+#[test]
+fn a_cancel_ends_the_wait_for_a_probe_the_runner_has_not_started() {
+    let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (let_go, waits) = std::sync::mpsc::channel();
+    let world = a_probe_world_composing(
+        StallsStarts {
+            asked: Arc::clone(&asked),
+            let_go: Mutex::new(waits),
+        },
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let began = Instant::now();
+    let outcome = std::thread::scope(|scope| {
+        let running = scope.spawn(|| world.sessions.run_probe(&a_probe_to_run(), &cancel));
+        until("the runner is asked to start it", || {
+            asked.load(Ordering::SeqCst)
+        });
+        cancel.store(true, Ordering::SeqCst);
+        running.join().expect("it ran")
+    });
+
+    assert_eq!(outcome, Ok(crate::host::ProbeOutcome::Cancelled));
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "it waited for the runner"
+    );
+    // The runner answers after: what came up is stopped, and no chat holds it.
+    drop(let_go);
+    until("its program is stopped", || {
+        !world.runs.ran().is_empty() && world.runs.last().seen().stopped
+    });
+}
+
+/// **A Probe that ended is closed on the runner** (#8288, PR 2): it is no chat, so nothing else
+/// takes it off the runner, and its record and its number would stay.
+#[test]
+fn a_probe_that_ended_is_closed_on_the_runner() {
+    let world = a_probe_world(None);
+
+    let outcome = run_a_probe_that_ends(&world, &a_probe_to_run(), Exit::Code(0));
+
+    assert_eq!(
+        outcome,
+        Ok(crate::host::ProbeOutcome::Ended(
+            purlis_session_protocol::probe::Reading::Passed
+        ))
+    );
+    until("it is closed on the runner", || {
+        world.runs.last().seen().stopped
+    });
+}
+
+/// **A Probe that runs past its limit is stopped and read as not finished** (#8288, PR 2).
+#[test]
+fn a_probe_that_runs_past_its_limit_is_stopped_and_did_not_finish() {
+    let world = a_probe_world(None);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let outcome =
+        world
+            .sessions
+            .a_probe_run(&a_probe_to_run(), &cancel, Duration::from_millis(300));
+
+    assert_eq!(
+        outcome,
+        Ok(crate::host::ProbeOutcome::Ended(
+            purlis_session_protocol::probe::Reading::DidNotFinish
+        ))
+    );
+    until("its program is stopped", || {
+        world.runs.last().seen().stopped
+    });
 }

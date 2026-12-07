@@ -2643,7 +2643,7 @@ fn try_on(
     // With its chat closed, a Probe on the same runner proves gh and git push by their exits
     // (#8288). What it finds is said beside the chat's proof: it never undoes it. A cancel during
     // it keeps nothing, as a cancel anywhere in Try it does, so the proof is recorded after it.
-    let Some(forge) = forge_proved(
+    let forge = forge_proved(
         held,
         config,
         &ForgeTry {
@@ -2653,15 +2653,18 @@ fn try_on(
             profile: &profile,
         },
         trying_now,
-    ) else {
+    );
+    let Some(forge) = tried_unless_cancelled(forge, trying_now, || {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        poolsetup::tried(config, pool, at).map_err(|why| {
+            format!("A chat started on {pool}, and purlis couldn't keep that it did: {why}")
+        })
+    })?
+    else {
         return Ok(CANCELLED);
     };
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    poolsetup::tried(config, pool, at).map_err(|why| {
-        format!("A chat started on {pool}, and purlis couldn't keep that it did: {why}")
-    })?;
     Ok(PoolSetupTried {
         failed: None,
         cancelled: false,
@@ -2669,6 +2672,25 @@ fn try_on(
         forge,
         workspace: Some(workspace),
     })
+}
+
+/// **Records the pool as tried, unless the person cancelled** (#8288): a Cancel that lands as the
+/// Probe ends, or after it, keeps nothing, as a Cancel anywhere in Try it does. None where it
+/// did not record.
+#[cfg(unix)]
+fn tried_unless_cancelled(
+    forge: Option<Vec<PoolSetupCheck>>,
+    trying_now: &Trying,
+    record: impl FnOnce() -> Result<(), String>,
+) -> Result<Option<Vec<PoolSetupCheck>>, String> {
+    let Some(forge) = forge else {
+        return Ok(None);
+    };
+    if trying_now.cancelled() {
+        return Ok(None);
+    }
+    record()?;
+    Ok(Some(forge))
 }
 
 /// What Try it's forge lines are proved on.
@@ -2697,7 +2719,7 @@ fn forge_line(verdict: &str, title: &str, more: Option<&str>) -> PoolSetupCheck 
 /// **Both forge lines unchecked, for `why`** (#8288): what the person reads where a Probe was not
 /// run or did not say. A line that was not checked is never an `ok`.
 #[cfg(unix)]
-fn forge_lines_unchecked(why: &str) -> Vec<PoolSetupCheck> {
+pub(crate) fn forge_lines_unchecked(why: &str) -> Vec<PoolSetupCheck> {
     vec![
         forge_line("skip", "gh wasn't checked", Some(why)),
         forge_line("skip", "git push wasn't checked", Some(why)),
@@ -2729,16 +2751,16 @@ fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolS
                     reading.gh(),
                     "gh works as your sign-in".to_owned(),
                     "gh failed on the pool's runner".to_owned(),
-                    "Your forge sign-in wasn't accepted there. Check the Forge sign-in step, then \
-                     try again.",
+                    "gh couldn't reach the forge with this sign-in from there. Check the Forge \
+                     sign-in step and that the forge answers from the runner, then try again.",
                 ),
                 line(
                     "git push",
                     reading.push(),
                     format!("git push to {repo} works (a dry run, nothing pushed)"),
                     format!("git push to {repo} failed on the pool's runner"),
-                    "The forge refused a push to this repository. Check that your sign-in may \
-                     push to it, then try again.",
+                    "git couldn't push to this repository from there. Check that your sign-in may \
+                     push to it and that the forge answers from the runner, then try again.",
                 ),
             ]
         }
@@ -2770,10 +2792,10 @@ fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolS
     })
 }
 
-/// What Try it says where the pool's runner is not paired with this desktop (#8288, N5).
+/// What Try it says where the pool's runner is not paired with this machine (#8288, N5).
 #[cfg(unix)]
-const POOL_ON_A_TOKEN_CONNECTION: &str = "This pool's runner uses its own token connection, so gh and git push there don't use your \
-     sign-in. Pair this desktop with the runner to check them.";
+pub(crate) const POOL_ON_A_TOKEN_CONNECTION: &str = "This pool's runner uses its own token connection, so gh and git push there don't use your \
+     sign-in. Try it checks them where this machine is paired with the runner.";
 
 /// What Try it says where the runner's purlis is before the one that runs a Probe (#8288, N5).
 #[cfg(all(unix, feature = "forge-wiring"))]
@@ -2796,9 +2818,7 @@ fn forge_proved(
         profile: of.profile,
     };
     let probed = crate::forgeroute::probe::probe_a_pool_runner(config, &ask, |probe| {
-        held.chats()
-            .sessions()
-            .run_probe(probe, &|| trying_now.cancelled())
+        held.chats().sessions().run_probe(probe, &trying_now.1)
     });
     forge_lines_of(&probed)
 }
@@ -2991,6 +3011,16 @@ mod tests {
         };
 
         assert!(why(NotChecked::TokenConnection).contains("token connection"));
+        for said in [
+            why(NotChecked::TokenConnection),
+            why(NotChecked::HostBefore),
+            why(NotChecked::NoRoute),
+        ] {
+            assert!(
+                !said.contains("desktop"),
+                "this machine, not this desktop: {said}"
+            );
+        }
         assert!(why(NotChecked::HostBefore).contains("Update the runner"));
         assert!(!why(NotChecked::NoRoute).contains("token connection"));
         assert!(why(NotChecked::NoRoute).contains("couldn't make a route"));
@@ -3129,6 +3159,60 @@ mod tests {
             Err(NotStarted::Failed(why)) => why,
             other => panic!("it didn't fail: {other:?}"),
         }
+    }
+
+    /// **A Cancel that lands as the Probe ends keeps nothing** (#8288): the pool is not recorded
+    /// as tried, and the window is told it was cancelled, as for a cancel anywhere in Try it.
+    #[test]
+    fn a_cancel_that_lands_as_the_probe_ends_does_not_record_the_pool_as_tried() {
+        let trying = super::Trying::on("cancel-racing-the-probe").unwrap();
+        let recorded = std::cell::Cell::new(false);
+        let forge = || {
+            Some(vec![super::forge_line(
+                "ok",
+                "gh works as your sign-in",
+                None,
+            )])
+        };
+
+        // The cancel is pressed while the Probe's end is already on its way back.
+        trying.1.store(true, std::sync::atomic::Ordering::SeqCst);
+        let kept = super::tried_unless_cancelled(forge(), &trying, || {
+            recorded.set(true);
+            Ok(())
+        });
+
+        assert!(matches!(kept, Ok(None)), "{kept:?}");
+        assert!(
+            !recorded.get(),
+            "a cancelled try recorded the pool as tried"
+        );
+    }
+
+    /// And a try that is not cancelled records it, with the lines it read.
+    #[test]
+    fn a_try_that_is_not_cancelled_records_the_pool_as_tried_with_its_forge_lines() {
+        let trying = super::Trying::on("probe-ended-in-peace").unwrap();
+        let recorded = std::cell::Cell::new(false);
+
+        let kept = super::tried_unless_cancelled(
+            Some(vec![super::forge_line(
+                "ok",
+                "gh works as your sign-in",
+                None,
+            )]),
+            &trying,
+            || {
+                recorded.set(true);
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            kept.map(|lines| lines.map(|lines| lines.len())),
+            Ok(Some(1))
+        );
+        assert!(recorded.get());
     }
 
     #[test]

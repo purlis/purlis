@@ -390,6 +390,36 @@ async fn a_running_probe_is_no_chat_in_what_the_host_lists() {
     );
 }
 
+/// **#8288 (PR 2): a Probe that is closed gives back the number it took**: it is no chat of the
+/// window's, so the chat that is started after it is the pool's first, not its second.
+#[tokio::test]
+async fn a_closed_probe_leaves_no_gap_in_the_numbers_of_the_chats_after_it() {
+    let linked = linked().await;
+    let probe = linked
+        .client
+        .start_program(a_probe_on_work())
+        .await
+        .expect("a probe started");
+    linked
+        .client
+        .call(session::Command::Close { program: probe })
+        .await
+        .expect("a probe closed");
+
+    linked
+        .client
+        .start_program(composed(None))
+        .await
+        .expect("a chat started");
+
+    let listed = linked.client.list().await.expect("listed");
+    assert_eq!(
+        listed.iter().map(|one| one.number).collect::<Vec<_>>(),
+        [Some(1)],
+        "the chat's number"
+    );
+}
+
 /// **#8288 (PR 2): a running Probe does not keep a profile from being forgotten**: it ends in
 /// seconds, nobody starts it by a profile's work, and a profile held for forgetting would wait on
 /// a check it never needs. A chat on the profile still does.

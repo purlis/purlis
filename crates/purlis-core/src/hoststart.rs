@@ -977,8 +977,7 @@ pub const PROBE_REMOTE_ENV: &str = "PURLIS_PROBE_REMOTE";
 /// ([`purlis_session_protocol::probe`]), and nothing it prints is kept, as nothing reads it (ADR
 /// 0076). The push is made from a bare repository of its own that borrows the clone's objects,
 /// so the clone's hooks and remote settings play no part in it. **It ignores every git config but
-/// its own**: the user's and the system's are never read, and the repository's template is empty,
-/// so no address is rewritten and nothing is copied into it. A repository it cannot make is no
+/// its own.** A repository it cannot make is no
 /// failed push: it exits [`purlis_session_protocol::probe::NOT_SET_UP`], and so does a clone it
 /// cannot read (no folder, no objects, no commit), where the forge was never asked.
 fn probe_script() -> String {

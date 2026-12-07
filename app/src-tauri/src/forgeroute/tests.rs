@@ -4217,3 +4217,19 @@ fn a_workspace_with_no_clone_a_forge_serves_is_never_probed() {
     assert_eq!(read, Probed::NotChecked(NotChecked::NoClone));
     assert!(!ran);
 }
+
+/// **A pool on a token connection says so before it says its workspace has no clone** (#8288,
+/// N5): the person cannot mend the second until the first is paired.
+#[test]
+fn a_pool_on_a_token_connection_says_so_before_a_missing_clone() {
+    let scene = Scene::new();
+    let mut ran = false;
+
+    let read = scene.routes.probe_a_pool_runner(None, &ask(), |_| {
+        ran = true;
+        Ok(ProbeOutcome::Ended(Reading::Passed))
+    });
+
+    assert_eq!(read, Probed::NotChecked(NotChecked::TokenConnection));
+    assert!(!ran);
+}
