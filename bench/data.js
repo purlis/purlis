@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796636825976,
+  "lastUpdate": 1796638134837,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71694,6 +71694,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7629795,
             "unit": "ms",
             "extra": "median of 5 runs: 99.262, 101.241, 101.763, 101.921, 102.381 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "31f06c5001aae944ab5d5d971300d463f457abce",
+          "message": "Bump the actions group across 1 directory with 5 updates (#8879)\n\nBumps the actions group with 5 updates in the / directory:\n\n| Package | From | To |\n| --- | --- | --- |\n| [taiki-e/install-action](https://github.com/taiki-e/install-action) | `2.90.8` | `2.90.11` |\n| [github/codeql-action/init](https://github.com/github/codeql-action) | `4.39.4` | `4.39.5` |\n| [github/codeql-action/analyze](https://github.com/github/codeql-action) | `4.39.4` | `4.39.5` |\n| [sigstore/cosign-installer](https://github.com/sigstore/cosign-installer) | `4.1.3` | `4.1.4` |\n| [github/codeql-action/upload-sarif](https://github.com/github/codeql-action) | `4.39.4` | `4.39.5` |\n\n\n\nUpdates `taiki-e/install-action` from 2.90.8 to 2.90.11\n- [Release notes](https://github.com/taiki-e/install-action/releases)\n- [Changelog](https://github.com/taiki-e/install-action/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/taiki-e/install-action/compare/fe3acb53a98b62c772db35de75ce0e4595e7ca8c...073e1fd0bc889c9aee68dbaaa927cde1b5653a83)\n\nUpdates `github/codeql-action/init` from 4.39.4 to 4.39.5\n- [Release notes](https://github.com/github/codeql-action/releases)\n- [Changelog](https://github.com/github/codeql-action/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/github/codeql-action/compare/1bd86f2fdb4b86187fa4059f16f31a3202acc9ea...915412ff23e8b7659517e607487dbeae018f2934)\n\nUpdates `github/codeql-action/analyze` from 4.39.4 to 4.39.5\n- [Release notes](https://github.com/github/codeql-action/releases)\n- [Changelog](https://github.com/github/codeql-action/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/github/codeql-action/compare/1bd86f2fdb4b86187fa4059f16f31a3202acc9ea...915412ff23e8b7659517e607487dbeae018f2934)\n\nUpdates `sigstore/cosign-installer` from 4.1.3 to 4.1.4\n- [Release notes](https://github.com/sigstore/cosign-installer/releases)\n- [Commits](https://github.com/sigstore/cosign-installer/compare/756fe2d284c7292c4e9b62c8a28f1e5629c59532...881c63bd87e38389154debd8331404ce7ca8a3ab)\n\nUpdates `github/codeql-action/upload-sarif` from 4.39.4 to 4.39.5\n- [Release notes](https://github.com/github/codeql-action/releases)\n- [Changelog](https://github.com/github/codeql-action/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/github/codeql-action/compare/1bd86f2fdb4b86187fa4059f16f31a3202acc9ea...915412ff23e8b7659517e607487dbeae018f2934)\n\n---\nupdated-dependencies:\n- dependency-name: github/codeql-action/analyze\n  dependency-version: 4.39.5\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: actions\n- dependency-name: github/codeql-action/init\n  dependency-version: 4.39.5\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: actions\n- dependency-name: github/codeql-action/upload-sarif\n  dependency-version: 4.39.5\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: actions\n- dependency-name: sigstore/cosign-installer\n  dependency-version: 4.1.4\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: actions\n- dependency-name: taiki-e/install-action\n  dependency-version: 2.90.11\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: actions\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-07T07:55:19Z",
+          "tree_id": "a24cd47a9833fcf25e87b86b8d66f3bfc5a50617",
+          "url": "https://github.com/purlis/purlis/commit/31f06c5001aae944ab5d5d971300d463f457abce"
+        },
+        "date": 1796638122990,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5561180000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.553, 0.556, 0.570, 0.585 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2507045,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.185, 16.209, 16.251, 16.288, 16.463 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.987386,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.096, 101.943, 101.987, 102.127, 102.765 ms"
           }
         ]
       }
