@@ -972,7 +972,7 @@ fn a_gitlab_ci_config_path_that_cannot_be_read_refuses_the_ask_and_asks_nobody()
 }
 
 #[test]
-fn a_401_on_the_second_sign_in_ends_the_ask_without_a_retry_and_marks_it_refused() {
+fn a_401_on_the_second_sign_in_keeps_the_ask_without_a_retry_and_marks_it_refused() {
     purlis_core::unsteered!();
     let clone = Clone::new();
     let tip = evil_workflow(&clone, "feature");
@@ -995,7 +995,7 @@ fn a_401_on_the_second_sign_in_ends_the_ask_without_a_retry_and_marks_it_refused
     );
     let said = refused.to_string();
     assert!(
-        said.contains("Settings › You › Accounts") && said.contains("ask the chat to push again"),
+        said.contains("Allow CI files again") && said.contains("The ask waits"),
         "{said}"
     );
     // The forge's words are said once, and never inside a second pair of brackets.
@@ -1007,8 +1007,8 @@ fn a_401_on_the_second_sign_in_ends_the_ask_without_a_retry_and_marks_it_refused
     assert!(!said.contains("Once more"), "{said}");
     // The second sign-in is marked no longer valid, once.
     assert_eq!(second.refusals(), 1);
-    // The ask is gone: nothing waits to be pressed once more.
-    assert!(held.shown(id).is_none(), "the ask must end");
+    // The ask waits, for the person to allow CI files again (#8852).
+    assert!(held.shown(id).is_some(), "the ask waits");
     assert!(forge.log().is_empty());
 }
 
@@ -1045,7 +1045,7 @@ fn a_401_to_a_second_token_that_expired_while_held_renews_it_and_the_push_is_mad
 }
 
 #[test]
-fn a_401_to_the_push_sent_once_more_ends_the_ask_without_a_third_try() {
+fn a_401_to_the_push_sent_once_more_keeps_the_ask_without_a_third_try() {
     purlis_core::unsteered!();
     let clone = Clone::new();
     let tip = evil_workflow(&clone, "feature");
@@ -1073,6 +1073,7 @@ fn a_401_to_the_push_sent_once_more_ends_the_ask_without_a_third_try() {
     );
     // Renewed once, and the renewed one, refused too, marked no longer valid.
     assert_eq!(second.refusals(), 2);
+    assert!(held.shown(id).is_some(), "the ask waits");
     assert!(forge.log().is_empty());
 }
 
