@@ -59,6 +59,15 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 # thirty minutes of its forty-five.
 retries = 0
 
+# The whole verdict's ratio of two times is read with nothing beside it (#9104, #9183): another
+# test on the same cores adds CPU time to a verdict, for the longer of the two sizes more than the
+# shorter, and the test went red with no guard changed. On a Linux runner alone every shape read
+# 3.95 times for four times the command, under 2 % between runs; beside other tests one run took
+# up to 1.5 times its least (#9121). Its bound is its own, in the test, and is not this file's.
+[[profile.ci.overrides]]
+filter = "package(purlis-core) & binary(it) & test(/^every_guard_reads_a_hostile_command_in_linear_time::the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command$/)"
+threads-required = "num-test-threads"
+
 # A person's whole way through a Docker pool: each step's real work, a harness fetched and a large
 # settings folder sent three times over, with two runners made and one left to drain.
 [[profile.ci.overrides]]

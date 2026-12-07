@@ -441,6 +441,16 @@ const HOST_IN_PATH: &str = "its path holds `@[…]`, which git reads as a host n
 /// Why a `file://` URL whose `%XX` escapes spell no text is not judged.
 const URL_NOT_TEXT: &str = "its URL's `%` escapes spell a path purlis cannot read";
 
+/// What a clone whose source only the shell can name is told. The source is not repeated: it
+/// is not yet the name of anything.
+const SOURCE_UNNAMED: &str = "`git clone` names its source in a way only the shell fills in (a \
+     variable, a command substitution, `*` or `?`, `~user`, or `~` on a line that may set \
+     HOME), so purlis cannot tell which repository it would check out. Where that is one on \
+     this machine that tracks a file this chat's sandbox does not let it write (an editor's \
+     tasks, a hook, an agent's settings), the sandbox stops the checkout partway and leaves \
+     the clone half-made. Nothing was run. Spell the source out (a path, `~/…`, or a URL with \
+     its scheme), and purlis checks what it would write.";
+
 /// The commit a working tree is at, as far as git said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Head {
@@ -528,6 +538,12 @@ pub trait Asks {
         } else {
             Cloned::Nothing
         }
+    }
+    /// Whether a repository, or something git may take for one, is at the local source `from`,
+    /// whatever it has to check out: [`Asks::cloned`] answers [`Cloned::Nothing`] for an empty
+    /// one too.
+    fn holds_a_repository(&self, from: &Path) -> bool {
+        self.is_there(from) && !matches!(self.top(&from.to_string_lossy()), Top::NoRepository)
     }
     /// Which of `paths` git leaves out of the working tree at `top` because a sparse checkout
     /// is on there and its patterns leave them out: git writes none of them, whatever a move
@@ -1029,6 +1045,10 @@ impl Asks for Asked {
         } else {
             Cloned::Nothing
         }
+    }
+
+    fn holds_a_repository(&self, from: &Path) -> bool {
+        !matches!(found_as_git_finds(from), Found::Absent)
     }
 
     fn left_out(&self, top: &str, paths: &[String]) -> Option<Vec<String>> {
@@ -1902,12 +1922,48 @@ fn host_end(url: &str) -> usize {
 
 /// The refusal a `git clone <post…>` run in `dir` earns, or `None`: only where its source is a
 /// repository on this machine, which can be asked what it tracks before anything is fetched.
-/// A clone from a URL cannot be asked, and is left to run.
+/// A clone from a URL cannot be asked, and is left to run. One whose source only the shell
+/// can name may be either, and is refused.
 pub fn judged_clone(
     post: &[String],
     dir: &str,
     place: &Place<'_>,
     asks: &dyn Asks,
+) -> Option<String> {
+    judged_clone_from(post, dir, place, asks, home().as_deref())
+}
+
+/// The folder the shell puts in place of a `~`.
+fn home() -> Option<String> {
+    std::env::var("HOME")
+        .ok()
+        .filter(|home| Path::new(home).is_absolute())
+}
+
+/// Whether a word holds what the shell replaces before git reads it.
+fn filled_by_the_shell(word: &str) -> bool {
+    word.contains(['$', '`', '*', '?'])
+}
+
+/// Whether `source` is written out as a remote as far as its host: `<scheme>://…`, or
+/// `user@host:…` with something for the shell to fill in after it. Neither can be asked.
+fn written_as_remote(source: &str) -> bool {
+    if let Some((scheme, _)) = source.split_once("://") {
+        return !filled_by_the_shell(scheme);
+    }
+    filled_by_the_shell(source)
+        && source.split_once(':').is_some_and(|(host, _)| {
+            host.contains('@') && !host.contains('/') && !filled_by_the_shell(host)
+        })
+}
+
+/// [`judged_clone`], where a `~` is `home`: `None` where the shell's is not known.
+fn judged_clone_from(
+    post: &[String],
+    dir: &str,
+    place: &Place<'_>,
+    asks: &dyn Asks,
+    home: Option<&str>,
 ) -> Option<String> {
     // The commit checked out: the branch or the revision asked for, however it is attached.
     let mut commit: Option<String> = None;
@@ -1949,51 +2005,73 @@ pub fn judged_clone(
     // A repository on this machine named as a URL is one all the same.
     let url = source.strip_prefix("file://");
     let path = url.unwrap_or(source);
-    // A URL, or a path only the shell can name: nothing to ask before it is fetched.
-    if path.contains("://") || path.contains(['$', '`', '*', '?', '~']) {
+    // A URL: nothing to ask before it is fetched.
+    if written_as_remote(path) {
         return None;
     }
-    let from = match url {
+    if filled_by_the_shell(path) {
+        return Some(SOURCE_UNNAMED.to_string());
+    }
+    // The paths the source may be, as git is handed it.
+    let readings: Vec<String> = match url {
         // With no path after the host, git stops itself.
         Some(url) => match file_url_path(url) {
-            Ok(read) => Path::new(dir).join(read?),
+            Ok(read) => vec![read?],
             Err(why) => return Some(said_clone_unread(source, why)),
         },
-        None => Path::new(dir).join(path),
+        // The shell puts the home folder in place of a leading `~`. A quoted one stays a
+        // folder named `~`, and the reader has taken the quoting off: both are judged.
+        None if path.starts_with('~') => {
+            let rest = &path[1..];
+            match home.filter(|_| rest.is_empty() || rest.starts_with('/')) {
+                Some(home) => vec![format!("{home}{rest}"), path.to_string()],
+                None => return Some(SOURCE_UNNAMED.to_string()),
+            }
+        }
+        None => vec![path.to_string()],
     };
-    let commit = commit.as_deref();
-    let cloned = asks.cloned(&from, commit, branch);
-    // A plain path git would read a host name in names one folder and clones another. git
-    // spells a relative one from the folder as the system names it.
-    let spelled = std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir));
-    if url.is_none() && cloned != Cloned::Nothing && read_as_a_host(&spelled.join(path)) {
-        return Some(said_clone_unread(source, HOST_IN_PATH));
-    }
-    let tracked = match cloned {
-        Cloned::Nothing => return None,
-        // A repository purlis could not read is not one that tracks nothing: git is not asked
-        // to judge for it, so the clone does not start.
-        Cloned::Unread(why) => return Some(said_clone_unread(source, why)),
-        Cloned::Tracks(tracked) => tracked,
-    };
-    // Where the clone lands, so a manifest it would put in a folder the chat's sandbox holds
-    // is counted. Nothing is there yet, so a folder the sandbox never lets a chat create is
-    // one too.
-    let name = words
-        .get(1)
-        .map(|word| word.to_string())
-        .or_else(|| {
-            let last = Path::new(path.trim_end_matches('/')).file_name()?;
-            let last = last.to_string_lossy();
-            Some(last.strip_suffix(".git").unwrap_or(&last).to_string())
-        })
-        .unwrap_or_default();
-    let lands = Path::new(dir).join(name).to_string_lossy().into_owned();
-    let denies = Denies::of(&lands, place.root, place.chat_dir);
-    let nothing_there = NothingThere(asks);
-    let mut denied = tracked;
-    denied.retain(|path| denies.path(path, &nothing_there));
-    (!denied.is_empty()).then(|| said_clone(&denied))
+    readings.iter().find_map(|read| {
+        // What git names the folder after, where the line names none.
+        let named_by = if url.is_some() { path } else { read };
+        let name = words
+            .get(1)
+            .map(|word| word.to_string())
+            .or_else(|| {
+                let last = Path::new(named_by.trim_end_matches('/')).file_name()?;
+                let last = last.to_string_lossy();
+                Some(last.strip_suffix(".git").unwrap_or(&last).to_string())
+            })
+            .unwrap_or_default();
+        let from = Path::new(dir).join(read);
+        let commit = commit.as_deref();
+        let cloned = asks.cloned(&from, commit, branch);
+        // A plain path git would read a host name in names one folder and clones another,
+        // whatever the named one has to check out. git spells a relative one from the folder
+        // as the system names it.
+        let spelled = std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir));
+        if url.is_none()
+            && read_as_a_host(&spelled.join(read))
+            && (cloned != Cloned::Nothing || asks.holds_a_repository(&from))
+        {
+            return Some(said_clone_unread(source, HOST_IN_PATH));
+        }
+        let tracked = match cloned {
+            Cloned::Nothing => return None,
+            // A repository purlis could not read is not one that tracks nothing: git is not
+            // asked to judge for it, so the clone does not start.
+            Cloned::Unread(why) => return Some(said_clone_unread(source, why)),
+            Cloned::Tracks(tracked) => tracked,
+        };
+        // Where the clone lands, so a manifest it would put in a folder the chat's sandbox
+        // holds is counted. Nothing is there yet, so a folder the sandbox never lets a chat
+        // create is one too.
+        let lands = Path::new(dir).join(name).to_string_lossy().into_owned();
+        let denies = Denies::of(&lands, place.root, place.chat_dir);
+        let nothing_there = NothingThere(asks);
+        let mut denied = tracked;
+        denied.retain(|path| denies.path(path, &nothing_there));
+        (!denied.is_empty()).then(|| said_clone(&denied))
+    })
 }
 
 /// [`Asks`] for a folder a clone has not made yet: nothing is in it.
@@ -2035,6 +2113,9 @@ impl Asks for NothingThere<'_> {
     }
     fn cloned(&self, from: &Path, commit: Option<&str>, branch: bool) -> Cloned {
         self.0.cloned(from, commit, branch)
+    }
+    fn holds_a_repository(&self, from: &Path) -> bool {
+        self.0.holds_a_repository(from)
     }
     fn left_out(&self, top: &str, paths: &[String]) -> Option<Vec<String>> {
         self.0.left_out(top, paths)
@@ -2153,6 +2234,9 @@ impl Asks for Once<'_> {
     }
     fn cloned(&self, from: &Path, commit: Option<&str>, branch: bool) -> Cloned {
         self.asks.cloned(from, commit, branch)
+    }
+    fn holds_a_repository(&self, from: &Path) -> bool {
+        self.asks.holds_a_repository(from)
     }
     fn left_out(&self, top: &str, paths: &[String]) -> Option<Vec<String>> {
         self.asks.left_out(top, paths)
@@ -2277,6 +2361,8 @@ pub fn refusal_of(
     asks: &dyn Asks,
 ) -> Option<(String, String)> {
     let asks = &Once::of(asks);
+    // A `~` on a line that may set HOME goes where purlis cannot tell.
+    let home = home().filter(|_| !line.sets_home);
     // The subcommand git runs and its words, where the guard read them; and whether the word
     // may be an alias it could not read, which may then be any command (the word is kept as
     // written). One whose options hide the word itself is the root guards' to refuse.
@@ -2368,7 +2454,7 @@ pub fn refusal_of(
                 return Some((sub, TOO_MANY_FOLDERS.to_string()));
             }
             let found = if clone {
-                judged_clone(&post, dir, &place, asks)
+                judged_clone_from(&post, dir, &place, asks, home.as_deref())
             } else if unread_alias {
                 judged_unread_alias(&sub, dir, &place, asks)
             } else {
@@ -2408,7 +2494,7 @@ pub fn refusal_of(
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| cwd.to_string());
-            if let Some(why) = judged_clone(&post, &dir, &place, asks) {
+            if let Some(why) = judged_clone_from(&post, &dir, &place, asks, home.as_deref()) {
                 return Some((sub, why));
             }
             continue;
