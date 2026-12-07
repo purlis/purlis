@@ -2495,8 +2495,7 @@ impl Hosting {
             }
             // **A Probe is dealt no number** (#8288): it is no chat, and a number it held would be
             // one the window deals a chat while it runs. It runs as 0, which no chat is.
-            // SWITCHED OFF (#8288): a Probe is dealt a number again
-            let number = if is_a_probe(start.kind) && start.number == Some(u32::MAX) {
+            let number = if is_a_probe(start.kind) {
                 0
             } else {
                 let dealt = state.dealt.get(&at).copied().unwrap_or(0);
