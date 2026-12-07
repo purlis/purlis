@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796609335048,
+  "lastUpdate": 1796609886042,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71274,6 +71274,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5597545,
             "unit": "ms",
             "extra": "median of 5 runs: 101.335, 101.395, 101.560, 101.851, 101.907 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cea0d1b1b94d4ae0904224d33c2f81e6abb1d361",
+          "message": "Unclosed commit-message heredoc openers on one line are read in linear time (Closes #8861) (#9154)\n\nFor a line the whole-line plan cannot attribute, layout_of asked heredoc_could_run once per opener, and each ask walked the line from its first character, rebuilt every enclosing substitution's words and rescanned its pipeline: the square of the line's length for a line of unclosed openers. The walk now goes on from where the last stopped, the answer per substitution and per pipeline slice is kept, and runs_after_its_close answers at once where no line follows the bodies.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96V23R84TMCSYQ9GSY9NGFP\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T01:29:40Z",
+          "tree_id": "3d3780b389210dd65dd7f1e7503963032b727de8",
+          "url": "https://github.com/purlis/purlis/commit/cea0d1b1b94d4ae0904224d33c2f81e6abb1d361"
+        },
+        "date": 1796609876461,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5703389999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.564, 0.570, 0.570, 0.579, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.245345,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.154, 16.173, 16.245, 16.381, 16.455 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.112054,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.744, 100.660, 101.112, 102.219, 102.730 ms"
           }
         ]
       }
