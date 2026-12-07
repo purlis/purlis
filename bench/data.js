@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796654311236,
+  "lastUpdate": 1796658598142,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72072,6 +72072,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7696415,
             "unit": "ms",
             "extra": "median of 5 runs: 101.382, 101.654, 101.770, 102.175, 102.256 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "38ee0527a9d497feb769c5b44f08b54798f5a754",
+          "message": "A3: journey J1, J4 steps 6-10 and the usage smoke, and a forge 401 reaches the app's renewal (replaces #9176) (#9185)\n\n* A3: journey J1, J4 steps 6-10 and the usage smoke, with gh 2.106.0 pinned by sha256 (Closes #8834, Closes #9046)\n\nReplays #9053's own changes onto main (its base #9047 closed; #9057 replaced it),\nadapts J1's stand-ins to main's forge-proxy traits, and fills the four gh 2.106.0\nrelease sums. The CI half is tools/a3-gh-pin-ci.patch, for the person to apply.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97F71WNG7YYGRCYZWYXWN7T\nPurlis-Persona: steward\n\n* A forge 401 reaches the app's renewal; the fake forge answers GET /; the smoke's label is its own (part of #8834, #9046)\n\n- objects::Shared passes refused() on, so a chat's expired token is renewed (#8025). J4 step 8.\n- fake forge: GET / with X-OAuth-Scopes, which gh auth status reads. J1 step 1.\n- forge_smoke creates a label the repo's defaults do not hold.\n- FakeObjects::pull_of answers Unanswered as the app does.\n- CI patch: dependabot entry, listener path filter, tests-ran, checksum on every run, a python with tomllib.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97M4PA3JMNH7J6F34JBVN9S\nPurlis-Persona: steward\n\n* The fake forge lists protected branches; a failed forge journey step prints the GraphQL gh sent\n\nThe smoke also reports every failing row, for one round (a diagnostic to be removed).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97M4PA3JMNH7J6F34JBVN9S\nPurlis-Persona: steward\n\n* gh 2.106 opens a pull request and downloads an artifact; the fake searches free words; smoke row 25 is refused as ADR 0128 says (part of #8834)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97M4PA3JMNH7J6F34JBVN9S\nPurlis-Persona: steward\n\n* J1 step 5 reads why a pull request left the queue as ADR 0128 says; the fake compares a ref and lists the queue's timeline items (part of #8834)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97M4PA3JMNH7J6F34JBVN9S\nPurlis-Persona: steward\n\n* J1 step 5 reads the refusal as gh prints it (part of #8834)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97M4PA3JMNH7J6F34JBVN9S\nPurlis-Persona: steward\n\n* The fake reads an issue by the first form of its node id, as the proxy places a relation's ids (part of #8834)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97M4PA3JMNH7J6F34JBVN9S\nPurlis-Persona: steward\n\n* J1 step 8 merges with the head pinned, and checks that an unpinned merge asks nobody (ADR 0128, 2026-12-05; part of #8834)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97M4PA3JMNH7J6F34JBVN9S\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T14:52:25Z",
+          "tree_id": "eea178db9fc275006c64502cafe52b7eb26610fd",
+          "url": "https://github.com/purlis/purlis/commit/38ee0527a9d497feb769c5b44f08b54798f5a754"
+        },
+        "date": 1796658586452,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5736144999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.559, 0.574, 0.586, 0.595 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.348824999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.221, 16.282, 16.349, 16.354, 16.380 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.9094605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.583, 100.827, 100.909, 101.587, 103.437 ms"
           }
         ]
       }
