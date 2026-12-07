@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796613956628,
+  "lastUpdate": 1796614980299,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71358,6 +71358,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5589805,
             "unit": "ms",
             "extra": "median of 5 runs: 100.894, 101.021, 101.559, 102.191, 102.400 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7786e87bb15619cfce141317a0964f2a7f9eb39a",
+          "message": "The narrowed head's stories wait for hover tooltips to close before the picture (Closes #8977) (#9160)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M974Y2NYB3NQYC0DKFDVWB19\nPurlis-Persona: steward",
+          "timestamp": "2026-12-07T02:56:19Z",
+          "tree_id": "06ea46b420a88e15caf728ffc30a73b60f6ce84d",
+          "url": "https://github.com/purlis/purlis/commit/7786e87bb15619cfce141317a0964f2a7f9eb39a"
+        },
+        "date": 1796614971601,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.566525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.543, 0.544, 0.567, 0.568, 0.596 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3126365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.260, 16.272, 16.313, 16.319, 16.406 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6146,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.929, 101.254, 101.615, 101.766, 103.072 ms"
           }
         ]
       }
