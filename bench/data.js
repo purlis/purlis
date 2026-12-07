@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796642723039,
+  "lastUpdate": 1796646242146,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71820,6 +71820,48 @@ window.BENCHMARK_DATA = {
             "value": 100.9388105,
             "unit": "ms",
             "extra": "median of 5 runs: 100.301, 100.747, 100.939, 101.348, 102.163 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "71559e89614ea66daacea6e56da6f7f534079e45",
+          "message": "A raised alert's promote skips ids let go in the same commit (Closes #9158) (#9165)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M978MGCTFXNMQWGTBC6BZXBJ\nPurlis-Persona: steward",
+          "timestamp": "2026-12-07T11:25:51Z",
+          "tree_id": "88d355d344654ee429834503616d0fd92e132150",
+          "url": "https://github.com/purlis/purlis/commit/71559e89614ea66daacea6e56da6f7f534079e45"
+        },
+        "date": 1796646230764,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5756939999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.566, 0.576, 0.586, 0.601 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3796465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.299, 16.380, 16.384, 16.464 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4849615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.669, 100.910, 101.485, 101.508, 102.071 ms"
           }
         ]
       }
