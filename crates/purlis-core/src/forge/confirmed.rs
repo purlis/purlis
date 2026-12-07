@@ -150,6 +150,9 @@ pub struct RepoRead {
 /// once. Starts running together each have their own 8; a limit across the process is #8432.
 pub const READS_AT_ONCE: usize = 8;
 
+/// The most branches GitLab answers a search with in one page.
+const GITLAB_PAGE: usize = 100;
+
 impl AsThePerson<'_> {
     /// The repo at `path`, as `account` is shown it by its forge.
     pub fn read(&self, account: &ForgeAccount, path: &str) -> Result<RepoRead, String> {
@@ -209,6 +212,71 @@ impl AsThePerson<'_> {
         });
         answers.sort_by_key(|(at, _)| *at);
         answers.into_iter().map(|(_, answer)| answer).collect()
+    }
+
+    /// **Whether the forge lists `branch` in the repo at `path` whose id is `repo_id`**, as
+    /// `account` is shown it now (#9196). `Ok(false)` only for a listing the forge answered that
+    /// lacks the name: a refusal, no answer, an answer that does not read, another repo at the
+    /// path, or a page too full to tell is an error, which says nothing of the branch.
+    pub fn branch_listed(
+        &self,
+        account: &ForgeAccount,
+        path: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Result<bool, String> {
+        // A name that walks out of the listing's route is not sent.
+        if !crate::heldact::valid_rev(branch) {
+            return Err("the branch's name is not a name git allows".to_owned());
+        }
+        let transport = self.reach_as(account)?;
+        if read_over(transport.as_ref(), account, path)?.id != repo_id {
+            return Err(format!("{path} on {} is another repo now", account.host));
+        }
+        let (at, field, wanted) = match account.kind {
+            // Every ref whose name starts with the branch's.
+            Kind::GitHub => (
+                format!(
+                    "repos/{path}/git/matching-refs/heads/{}",
+                    super::held::quoted_path(branch)
+                ),
+                "ref",
+                format!("refs/heads/{branch}"),
+            ),
+            // Every branch whose name holds the branch's, a page of them.
+            Kind::GitLab => (
+                format!(
+                    "projects/{}/repository/branches?search={}&per_page={GITLAB_PAGE}",
+                    path.replace('/', "%2F"),
+                    super::quote(branch)
+                ),
+                "name",
+                branch.to_owned(),
+            ),
+        };
+        let forge = Forge {
+            kind: account.kind,
+            host: account.host.clone(),
+        };
+        let unread = || format!("{} did not list the branches of {path}", account.host);
+        let reply = transport
+            .send(&forge, &Call::get(at, super::STATUS_TIMEOUT))
+            .map_err(|_| unread())?;
+        if !reply.ok() {
+            return Err(unread());
+        }
+        let listed: Vec<Value> = serde_json::from_str(&reply.out).map_err(|_| unread())?;
+        let names = listed
+            .iter()
+            .map(|one| one.get(field).and_then(Value::as_str).ok_or_else(unread))
+            .collect::<Result<Vec<_>, _>>()?;
+        if names.contains(&wanted.as_str()) {
+            return Ok(true);
+        }
+        if account.kind == Kind::GitLab && names.len() >= GITLAB_PAGE {
+            return Err(unread());
+        }
+        Ok(false)
     }
 
     /// The transport to `account`'s forge, sending its own token: what each of its reads goes

@@ -16,9 +16,10 @@
 //!
 //! **Tier** (ADR 0069): nothing is stored here; what is read is memory, for a run.
 
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::forge::accounts;
 use purlis_core::forge::confirmed::{self, Admission, AsThePerson, ConfirmedRepo, Serving};
@@ -130,11 +131,61 @@ fn open_route(
 /// **Slice G's confirmed repos** as the route's [`Recorded`].
 pub struct ConfirmedRecorded {
     config_root: PathBuf,
+    /// Where each project's next sweep of ended chats' records starts, so a long list of them
+    /// is asked about in turn, [`MOST_ASKED`] at a time.
+    asked_to: Mutex<HashMap<PathBuf, usize>>,
 }
+
+/// The most branches one sweep of ended chats' records asks the forge about (two reads each).
+const MOST_ASKED: usize = 40;
 
 impl ConfirmedRecorded {
     pub fn new(config_root: PathBuf) -> Self {
-        Self { config_root }
+        Self {
+            config_root,
+            asked_to: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// [`Recorded::free_ended`] over `listed`, which says whether the forge lists a record's
+    /// branch.
+    fn free_ended_with(
+        &self,
+        project: &Path,
+        ended: &dyn Fn() -> BTreeSet<String>,
+        listed: &dyn Fn(&CreatedBranch) -> Result<bool, String>,
+    ) {
+        let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
+            tracing::warn!("purlis: ended chats' branch names were not freed: no project id");
+            return;
+        };
+        let from = {
+            let mut asked_to = self.asked_to.lock().unwrap_or_else(PoisonError::into_inner);
+            let next = asked_to.entry(project.to_owned()).or_default();
+            let from = *next;
+            *next = from.wrapping_add(MOST_ASKED);
+            from
+        };
+        match purlis_core::forge::createdbranches::free_ended(
+            &self.config_root,
+            &project_id,
+            ended,
+            listed,
+            from,
+            MOST_ASKED,
+        ) {
+            Ok(freed) => {
+                for made in freed {
+                    tracing::info!(
+                        "purlis: {} of {} is gone from the forge and its chat has ended: the \
+                         name is free",
+                        made.branch,
+                        made.repo
+                    );
+                }
+            }
+            Err(why) => tracing::warn!("purlis: ended chats' branch names were not freed ({why})"),
+        }
     }
 
     /// Every repo confirmed for a clone of `project`, with its clone.
@@ -405,6 +456,52 @@ impl Recorded for ConfirmedRecorded {
         }
     }
 
+    /// Each branch is read as the person, with the account chosen for a repo still confirmed
+    /// for a clone of `project` by the numeric id the record holds. A record of any other repo
+    /// is not asked about, and stands.
+    fn free_ended(&self, project: &Path, ended: &dyn Fn() -> BTreeSet<String>) {
+        let keyring = accounts::keyring_at(&self.config_root);
+        let lookup = AsThePerson {
+            keyring: keyring.as_ref(),
+            reach: &crate::forgeaccounts::token_check,
+        };
+        let accounts_listed = accounts::listed(&self.config_root).unwrap_or_default();
+        // Read once for the sweep, and only where there is a record to ask about.
+        let confirmed_here = std::cell::OnceCell::new();
+        self.free_ended_with(project, ended, &|made| {
+            let (repo, account) = confirmed_here
+                .get_or_init(|| self.confirmed_for(project))
+                .iter()
+                .filter(|(repo, _)| {
+                    Some(repo.repo_id) == made.repo_id
+                        && confirmed::address_of(&repo.host)
+                            .0
+                            .eq_ignore_ascii_case(&made.host)
+                })
+                .find_map(|(repo, clone)| {
+                    let Serving::Account(account) =
+                        confirmed::account_for(&self.config_root, repo, &accounts_listed)
+                    else {
+                        return None;
+                    };
+                    matches!(
+                        confirmed::serves(
+                            &self.config_root,
+                            clone,
+                            repo.kind,
+                            &repo.host,
+                            &repo.path,
+                            repo.repo_id
+                        ),
+                        Ok(Admission::Confirmed(_))
+                    )
+                    .then_some((repo, account))
+                })
+                .ok_or_else(|| format!("{} is not a repo this project serves", made.repo))?;
+            lookup.branch_listed(&account, &repo.path, repo.repo_id, &made.branch)
+        });
+    }
+
     /// The account the person chose for the project's repos on `host`: one account, or none.
     fn account(&self, project: &Path, host: &str) -> Option<String> {
         let mut found: Option<String> = None;
@@ -530,6 +627,57 @@ mod tests {
         recorded.forget_created(project.path(), "chat-1", &branch);
         assert_eq!(owner(), None);
         assert!(!held("chat-2", project.path()));
+    }
+
+    /// The two-chat record the sweep tests free: `chat-1` made `gone` and `kept`, `chat-2` `live`.
+    fn made_by_two_chats(recorded: &ConfirmedRecorded, project: &Path) {
+        let made = |branch: &str| CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(7),
+            branch: branch.into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        };
+        recorded.record_created(project, "chat-1", &[made("gone"), made("kept")]);
+        recorded.record_created(project, "chat-2", &[made("live")]);
+    }
+
+    /// Whether another chat of `project` is refused the name `branch`.
+    fn held(recorded: &ConfirmedRecorded, project: &Path, branch: &str) -> bool {
+        recorded.name_held_by_another(project, "chat-9", "github.com", 7, branch)
+    }
+
+    #[test]
+    fn an_ended_chats_name_is_freed_once_the_forge_no_longer_lists_its_branch() {
+        let config = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        made_by_two_chats(&recorded, project.path());
+        let ended = || BTreeSet::from(["chat-1".to_owned()]);
+
+        recorded.free_ended_with(project.path(), &ended, &|made| Ok(made.branch == "kept"));
+
+        assert!(!held(&recorded, project.path(), "gone"));
+        assert!(held(&recorded, project.path(), "kept"), "still listed");
+        assert!(held(&recorded, project.path(), "live"), "its chat is live");
+    }
+
+    #[test]
+    fn a_forge_that_does_not_answer_frees_no_name() {
+        let config = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        made_by_two_chats(&recorded, project.path());
+        let ended = || BTreeSet::from(["chat-1".to_owned(), "chat-2".to_owned()]);
+
+        recorded.free_ended_with(project.path(), &ended, &|_| Err("502 Bad Gateway".into()));
+        // And as the app reads it: a project that serves no such repo is not asked at all.
+        recorded.free_ended(project.path(), &ended);
+
+        for branch in ["gone", "kept", "live"] {
+            assert!(held(&recorded, project.path(), branch), "{branch}");
+        }
     }
 
     /// The route's own closure (`own_tip`, what `with_tips` calls at every update): a parent takes

@@ -24,11 +24,32 @@ push it* ask reads the branch's tip from the forge, and there is none.
 The chat pushes under another name. Where it needs this one, the person makes the branch on the
 forge, and the chat's push to it raises the ask.
 
+## An ended chat's names are freed (ruling of 2026-12-07, #9196)
+
+The owning chat's route ends a record only when it reads an advertisement without the branch, and a
+chat that pushes no more reads none. So **the app frees ended chats' names itself**. There is no
+new press.
+
+- **Ended** is a chat closed for good: the project's record of closed chats keeps it, and it is
+  open neither in the record of open chats, in the project's window, nor with a live route. A chat
+  that is only quiet, hibernated, or whose program ended with its tab still there is open. A record
+  of chats that does not read ends no chat.
+- **The forge is read with the app's own access**: the account the person chose for the repo, for
+  a repo still confirmed for a clone of the project under the numeric id the record holds. Only a
+  successful listing of the repo's refs that lacks the branch ends the record. A refusal, a time
+  out, an answer that does not read, or another repo at that path ends nothing.
+- **When**: shortly after a chat closes for good, and after a launch has put the project's chats
+  back. Each covers every ended chat of the project, asking about at most 40 branches, the next
+  one carrying on where it stopped.
+- **Only the app does it.** Nothing a chat sends starts it, and a live chat's records are never
+  asked about.
+
 ## What the person sees
 
-A record stands until the owning chat's own route reads an advertisement without the branch. So
-the name of a merged and deleted branch can stay held after the chat that owned it has closed,
-and a later chat, a resumed one included, is told to use another name.
+A live chat's names are held as above. An ended chat's name stays held while the forge lists its
+branch, and until the next close or launch after it is gone. A chat that closed more than 30 days
+before any of those, and so has no closed record left, keeps its names: the way out is the one
+above, make the branch on the forge and answer the ask.
 
 ## Tier
 

@@ -7410,6 +7410,11 @@ impl Chats {
         }
         let closed = self.sessions.close(session);
         self.write_it_down();
+        // **The branch names of ended chats are freed** where the forge no longer lists them
+        // (#9196). Not as the project is let go of: its chats have not ended.
+        if last_of.is_some() && a_chat && !self.ending.load(Ordering::SeqCst) {
+            self.free_ended_names();
+        }
         // Its own runner goes with it, what it holds back here first (#3818, #4569). Not as the
         // project is let go of: the record it just wrote brings the chat back to that runner.
         #[cfg(unix)]
@@ -7422,6 +7427,31 @@ impl Chats {
         // no other running chat uses it (SK-24).
         purlis_core::skills::tidy_here_later(purlis_core::skills::TIDY_AFTER_A_CLOSE);
         closed
+    }
+
+    /// [`crate::forgeroute::free_ended_names_later`] for this project, with every chat this
+    /// window holds, none of which has ended: open, still to be put back, or one that would
+    /// not start.
+    pub(crate) fn free_ended_names(&self) {
+        #[cfg(feature = "forge-wiring")]
+        {
+            // Each lock on its own: none is taken while another of these is held.
+            let mut held: std::collections::HashSet<String> = lock(&self.open)
+                .values()
+                .filter_map(|one| one.chat.identity.id.clone())
+                .collect();
+            held.extend(
+                lock(&self.coming)
+                    .iter()
+                    .filter_map(|one| one.chat.identity.id.clone()),
+            );
+            held.extend(
+                lock(&self.would_not_start)
+                    .iter()
+                    .filter_map(|one| one.chat.identity.id.clone()),
+            );
+            crate::forgeroute::free_ended_names_later(&self.project, held);
+        }
     }
 
     /// Which chat is in front, or none: the first chat in the project window's front tab on
