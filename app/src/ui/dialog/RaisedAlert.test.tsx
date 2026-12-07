@@ -704,6 +704,54 @@ describe("alerts the app raises, several at once", () => {
     await waitFor(() => expect(alert).toHaveTextContent("1 of 2"));
   });
 
+  it("counts no alert as answered that is let go in the commit that ends a composition", async () => {
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.compositionStart(field);
+    function Two({ gone }: { gone: boolean }) {
+      return (
+        <>
+          <Asked raised={!gone} title="First policy" />
+          <Asked title="Second policy" />
+        </>
+      );
+    }
+    const { rerender } = render(<Two gone={false} />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    act(() => {
+      field.remove();
+      rerender(<Two gone />);
+    });
+    const second = await opened("Second policy");
+    expect(second).not.toHaveTextContent("of");
+  });
+
+  it("waits for a key pressed between one alert's leave and the next's turn, then opens with the right count", async () => {
+    function Two() {
+      const [first, setFirst] = useState(true);
+      return (
+        <>
+          <Asked raised={first} title="First policy" keep={() => setFirst(false)} />
+          <Asked title="Second policy" />
+        </>
+      );
+    }
+    render(<Two />);
+    await opened("First policy");
+    passes(SETTLE_MS);
+    act(() => {
+      fireEvent.click(answer("Keep my current rules"));
+    });
+    // Let the leave's microtask run: the next alert's turn is a task away, and a key goes down first.
+    await act(() => Promise.resolve());
+    fireEvent.keyDown(document.body, { key: "a", code: "KeyA" });
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(screen.queryByRole("alertdialog", { name: "Second policy" })).toBeNull();
+    fireEvent.keyUp(document.body, { key: "a", code: "KeyA" });
+    const second = await opened("Second policy");
+    expect(second).toHaveTextContent("2 of 2");
+  });
+
   it("forgets one withdrawn while it waits", async () => {
     function Two({ second }: { second: boolean }) {
       const [first, setFirst] = useState(true);
