@@ -311,7 +311,9 @@ fn journey_j1_a_chat_uses_gh_on_its_repo() {
     let before = j.refusals();
     let ran = j.gh(&["api", &format!("repos/acme/app/issues/{parent}/timeline")]);
     assert!(
-        !ran.ok && j.refusals() > before && ran.said().contains("NotOnList"),
+        !ran.ok
+            && j.refusals() > before
+            && ran.said().contains("purlis doesn't carry this request"),
         "step 5: the REST timeline was not refused:\n{}",
         ran.said()
     );
