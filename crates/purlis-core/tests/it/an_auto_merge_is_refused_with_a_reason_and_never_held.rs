@@ -57,7 +57,8 @@ fn a_flags_value_that_reads_auto_is_no_auto_merge() {
         Some(Held::Request(Request {
             repo: None,
             number: 12,
-            act: LandAs::Merge
+            act: LandAs::Merge,
+            pin: None,
         }))
     );
 }
@@ -78,7 +79,8 @@ fn a_merge_without_an_auto_flag_is_still_held_as_a_merge_ask() {
             Some(Held::Request(Request {
                 repo: None,
                 number,
-                act: LandAs::Merge
+                act: LandAs::Merge,
+                pin: None,
             })),
             "{cmd}"
         );
@@ -153,7 +155,8 @@ fn a_rest_merge_with_auto_merge_false_or_absent_is_held() {
             Recognised::Hold(Requested::Merge(Request {
                 repo: Some(repo("acme/app")),
                 number: 12,
-                act: LandAs::Merge
+                act: LandAs::Merge,
+                pin: None,
             })),
             "{body}"
         );
@@ -183,7 +186,8 @@ fn a_value_flag_of_each_cli_takes_the_next_word_so_an_auto_flag_there_is_a_value
             Some(Held::Request(Request {
                 repo: None,
                 number: 12,
-                act: LandAs::Merge
+                act: LandAs::Merge,
+                pin: None,
             })),
             "{cmd}"
         );

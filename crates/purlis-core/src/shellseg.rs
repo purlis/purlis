@@ -102,6 +102,16 @@ const WORDCHARS: &str = concat!(
     "~-./*?=",
 );
 
+/// Whether `c` is one of [`WORDCHARS`], read without searching the table for an ASCII
+/// character, which is nearly every character the lexer reads (#8790).
+fn is_wordchar(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphanumeric() || matches!(c, '_' | '~' | '-' | '.' | '/' | '*' | '?' | '=')
+    } else {
+        WORDCHARS.contains(c)
+    }
+}
+
 /// How a glued run breaks into the SHELL'S OWN tokens — `_OPERATOR_SPLIT_RE`, in the
 /// alternation's own order, because a regex alternation takes the FIRST alternative that matches
 /// and not the longest.
@@ -415,7 +425,9 @@ struct Lexer {
     cfg: Cfg,
     instream: NewlineKeepingStream,
     state: St,
-    token: Vec<char>,
+    /// The token being read. One buffer for the whole line, cleared at each token's end, so a
+    /// token costs one allocation, its own text, rather than one for each time it grows (#8790).
+    token: String,
     pushback_chars: Vec<char>,
     bare: bool,
     start: isize,
@@ -528,7 +540,7 @@ impl Lexer {
                 i: 0,
             },
             state: St::Space,
-            token: Vec::new(),
+            token: String::new(),
             pushback_chars: Vec::new(),
             bare: true,
             start: -1,
@@ -661,18 +673,21 @@ impl Lexer {
                         escapedstate = St::Word;
                         self.before_esc = (self.bare, self.start);
                         self.set_state(St::Esc(c));
-                    } else if WORDCHARS.contains(c) {
-                        self.token = vec![c];
+                    } else if is_wordchar(c) {
+                        self.token.clear();
+                        self.token.push(c);
                         self.set_state(St::Word);
                     } else if self.cfg.punctuation.contains(c) {
-                        self.token = vec![c];
+                        self.token.clear();
+                        self.token.push(c);
                         self.set_state(St::Punct);
                     } else if QUOTES.contains(c) {
                         self.set_state(St::Quote(c));
                     } else {
                         // `whitespace_split` is true, so this is the arm that catches
                         // everything else, and it is the same assignment `wordchars` makes.
-                        self.token = vec![c];
+                        self.token.clear();
+                        self.token.push(c);
                         self.dollars = usize::from(c == '$');
                         self.set_state(St::Word);
                     }
@@ -728,7 +743,7 @@ impl Lexer {
                     };
                     if c == '\'' {
                         let raw = std::mem::take(&mut self.ansi);
-                        self.token.extend(ansi_c_decode(&raw).chars());
+                        self.token.push_str(&ansi_c_decode(&raw));
                         self.set_state(St::Word);
                     } else if c == ESCAPE {
                         // The escaped character is taken whatever it is, so `\'` does not close.
@@ -777,6 +792,9 @@ impl Lexer {
                         self.braces_read_to = self.braces_read_to.max(self.instream.i);
                         self.instream.i = mark.at;
                         self.pushback_chars = mark.pushed;
+                        // `mark.len` is a byte length taken right after the `{` was pushed, and
+                        // the token never shrinks below it while the mark lives, so this cut is on
+                        // a char boundary. `String::truncate` panics off one: keep that true.
                         self.token.truncate(mark.len);
                         (self.bare, self.start, quoted) = (mark.bare, mark.start, mark.quoted);
                         self.braces = 0;
@@ -913,7 +931,7 @@ impl Lexer {
                         escapedstate = St::Word;
                         self.before_esc = (self.bare, self.start);
                         self.set_state(St::Esc(c));
-                    } else if WORDCHARS.contains(c)
+                    } else if is_wordchar(c)
                         || QUOTES.contains(c)
                         || !self.cfg.punctuation.contains(c)
                     {
@@ -950,7 +968,8 @@ impl Lexer {
             // For [`on_either_reading`]: a word of any reading that holds a `${`.
             SPLIT_IN_BRACES.set(true);
         }
-        let result: String = std::mem::take(&mut self.token).into_iter().collect();
+        let result = self.token.clone();
+        self.token.clear();
         // posix: an empty token that was never quoted is end of input, and `''` is a real token.
         if !quoted && result.is_empty() {
             return Ok(None);
@@ -1186,25 +1205,23 @@ pub fn shell_quote(s: &str) -> String {
 /// is a token whose text reads `$(x)` instead of `` `x` `` inside an argument that is never
 /// split, which is why this is safe to do before quoting is known.
 pub fn unbacktick(cmd: &str) -> String {
-    let chars: Vec<char> = cmd.chars().collect();
-    // `_BACKTICK_RE` is `(?<!\\)` + a backtick, and `re.split` on it yields the pieces between.
-    let mut parts: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if c == '`' && (i == 0 || chars[i - 1] != '\\') {
-            parts.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(c);
-        }
-    }
-    parts.push(cur);
-    if parts.len() == 1 {
+    // `_BACKTICK_RE` is `(?<!\\)` + a backtick, and `re.split` on it yields the pieces between,
+    // joined again with `$(` and `)` in turn: one pass that writes each backtick's replacement
+    // in its place reads the same (#8790).
+    if !cmd.contains('`') {
         return cmd.to_string();
     }
-    let mut out = parts[0].clone();
-    for (i, part) in parts[1..].iter().enumerate() {
-        out.push_str(if i % 2 == 0 { "$(" } else { ")" });
-        out.push_str(part);
+    let mut out = String::with_capacity(cmd.len() + cmd.len() / 8);
+    let mut opens = true;
+    let mut before = None;
+    for c in cmd.chars() {
+        if c == '`' && before != Some('\\') {
+            out.push_str(if opens { "$(" } else { ")" });
+            opens = !opens;
+        } else {
+            out.push(c);
+        }
+        before = Some(c);
     }
     out
 }
@@ -1257,10 +1274,12 @@ fn operator_split(text: &[char]) -> Vec<Vec<char>> {
 /// of its own, which is a false ALLOW (`cat '()' <vault>` printed a vault). The pieces inherit
 /// `bare`, since a run that was unquoted is unquoted character by character.
 pub fn split_punctuation(toks: Vec<Tok>) -> Vec<Tok> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(toks.len());
     for t in toks {
-        let chars: Vec<char> = t.text.chars().collect();
-        if t.bare && chars.len() > 1 && chars.iter().all(|c| PUNCTUATION_CHARS.contains(*c)) {
+        // Every punctuation character is ASCII, so a run of them is as many bytes as characters,
+        // and only a run is read as characters (#8790).
+        if t.bare && t.text.len() > 1 && t.text.chars().all(|c| PUNCTUATION_CHARS.contains(c)) {
+            let chars: Vec<char> = t.text.chars().collect();
             // Each piece starts where it sits inside the run, so a split token's offset stays an
             // offset into the source. The advance is outside the `if` because Python's is, and
             // because the general shape is right; in a run it is also inert, since every
@@ -1320,6 +1339,16 @@ pub struct JoinedSegment {
     pub argv: Vec<String>,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// It stands inside a substitution or a `{ … }` group: a move in it may not run, or runs
+    /// in a subshell (#8742 round 6). A line that does not lex marks every segment so.
+    pub enclosed: bool,
+    /// How many `( … )` subshells it stands in: a move in one does not outlive it.
+    pub subshells: usize,
+    /// How many `{ … }` groups are open around it, at any level (#9000): a group runs in the
+    /// shell that reads it, so a balanced one can be read straight through.
+    pub groups: usize,
+    /// It stands inside a substitution, whose moves never outlive it (#9000).
+    pub substituted: bool,
 }
 
 /// [`segment_tokens`] with each segment's [`JoinedSegment::before`] and
@@ -1530,6 +1559,10 @@ pub struct Reading {
     /// blank between: the `2` of `2>f` is a descriptor, and the `2` of `2 >f` is a word. False
     /// for every word where the line did not lex.
     pub own_glued: Vec<bool>,
+    /// Where each of [`Reading::own`]'s words stands in the text the walk lexed (the command with
+    /// its backticks written as `$( … )`, [`unbacktick`]), as the characters from the first to
+    /// the one past the last; `None` where the line did not lex and nothing measured the word.
+    pub own_span: Vec<Option<(usize, usize)>>,
     /// Whether a `|` or `|&` hands this segment its stdin: the segment before it writes what this
     /// one reads, which may become words of a command it runs (`echo pr merge 5 | xe gh`).
     pub own_piped: bool,
@@ -1610,6 +1643,18 @@ fn read_segments(cmd: &str) -> Vec<Reading> {
             split_in_braces: w.split_in_braces,
             outward: w.joined.argv,
             own_source: w.own.iter().map(source).collect(),
+            own_span: w
+                .own
+                .iter()
+                .map(
+                    |t| match (usize::try_from(t.start), usize::try_from(t.end)) {
+                        (Ok(start), Ok(end)) if measured && start <= end && end <= chars.len() => {
+                            Some((start, end))
+                        }
+                        _ => None,
+                    },
+                )
+                .collect(),
             own_bare: w.own.iter().map(|t| t.bare).collect(),
             own_glued: w
                 .own
@@ -1647,6 +1692,13 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
         own: Vec<Tok>,
     }
     let texts = |toks: Vec<Tok>| toks.into_iter().map(|t| t.text).collect::<Vec<_>>();
+    // Whether a segment closed now stands in a substitution or a group, and in how many
+    // subshells.
+    let around = |stack: &[Open], braces: usize| {
+        let subshells = stack.iter().filter(|o| matches!(o, Open::Subshell)).count();
+        let substituted = subshells < stack.len();
+        (substituted || braces > 0, subshells, braces, substituted)
+    };
     let split_in_braces = |seg: &Seg| {
         seg.outward
             .iter()
@@ -1665,13 +1717,22 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
     // Where the last substitution closed: a word that starts there is, in the own reading, the
     // rest of the word the substitution stands in (`A=$(true)x`).
     let mut word_goes_on_at: Option<isize> = None;
-    let mut close = |seg: Seg, before: &mut Option<String>, after: &str| {
+    // How many `{ … }` groups are open, at any level.
+    let mut braces = 0usize;
+    let mut close = |seg: Seg,
+                     before: &mut Option<String>,
+                     after: &str,
+                     (enclosed, subshells, groups, substituted)| {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
                 argv: texts(seg.outward),
                 before: before.clone(),
                 after: Some(after.to_string()),
+                enclosed,
+                subshells,
+                groups,
+                substituted,
             },
             split_in_braces,
             own: seg.own,
@@ -1702,7 +1763,14 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 deepest = deepest.max(open_segs.len() - 1);
                 continue;
             }
-            if open_segs.last().is_some_and(|s| s.outward.is_empty()) {
+            // Command position: nothing yet, or only a keyword a command follows (`do (`,
+            // `then (`, #9000), where a subshell opens.
+            let at_command = |s: &Seg| {
+                s.outward
+                    .iter()
+                    .all(|t| t.bare && matches!(t.text.as_str(), "then" | "do" | "else" | "!"))
+            };
+            if open_segs.last().is_some_and(at_command) {
                 // command position: a subshell opens
                 stack.push(Open::Subshell);
                 if let Some(b) = befores.last_mut() {
@@ -1717,7 +1785,7 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 Some(Open::Subst) => {
                     let seg = open_segs.pop().unwrap_or_default();
                     let mut before = befores.pop().flatten();
-                    close(seg, &mut before, ")");
+                    close(seg, &mut before, ")", around(&stack, braces));
                     stack.pop();
                     // The word the substitution stands in runs in the source to its `)`.
                     if let Some(word) = open_segs.last_mut().and_then(|s| s.own.last_mut()) {
@@ -1728,7 +1796,7 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 }
                 Some(Open::Subshell) => {
                     if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
-                        close(std::mem::take(seg), before, ")");
+                        close(std::mem::take(seg), before, ")", around(&stack, braces));
                     }
                     stack.pop();
                     continue;
@@ -1741,15 +1809,20 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                 if t.text == "}" && matches!(stack.last(), Some(Open::Funsub)) {
                     let seg = open_segs.pop().unwrap_or_default();
                     let mut before = befores.pop().flatten();
-                    close(seg, &mut before, "}");
+                    close(seg, &mut before, "}", around(&stack, braces));
                     stack.pop();
+                } else if t.text == "{" {
+                    braces += 1;
+                } else {
+                    braces = braces.saturating_sub(1);
                 }
                 continue; // command position: the reserved word
             }
             // mid-command: an ordinary argument to the program already named.
         } else if t.is_any_op() {
+            let at = around(&stack, braces);
             if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
-                close(std::mem::take(seg), before, &t.text);
+                close(std::mem::take(seg), before, &t.text, at);
             }
             continue;
         }
@@ -1788,13 +1861,18 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
         }
         deepest = deepest.max(open_segs.len() - 1);
     }
-    for (seg, before) in open_segs.into_iter().zip(befores) {
+    let (enclosed, subshells, groups, substituted) = around(&stack, braces);
+    for (k, (seg, before)) in open_segs.into_iter().zip(befores).enumerate() {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
                 argv: texts(seg.outward),
                 before,
                 after: None,
+                enclosed: enclosed || k > 0,
+                subshells,
+                groups,
+                substituted: substituted || k > 0,
             },
             split_in_braces,
             own: seg.own,
@@ -2157,6 +2235,36 @@ fn read(cmd: &str) -> (Vec<Vec<String>>, bool, usize) {
     }
 }
 
+/// [`segment_argv_parsed`], each segment with the operators around it and whether it stands
+/// enclosed ([`JoinedSegment`]), from one reading. A line that does not lex gives the guessed
+/// segments, each enclosed and with no operators.
+pub fn segment_joined_parsed(cmd: &str) -> (Vec<JoinedSegment>, bool) {
+    let cmd = unbacktick(cmd);
+    match lex(&cmd) {
+        Ok(toks) => {
+            let (segments, deepest) = walk_segments(toks);
+            let joined = segments.into_iter().map(|w| w.joined).collect();
+            (joined, deepest <= MAX_NESTING)
+        }
+        Err(_) => {
+            let (segments, _) = fallback_segments(&cmd);
+            let joined = segments
+                .into_iter()
+                .map(|argv| JoinedSegment {
+                    argv,
+                    before: None,
+                    after: None,
+                    enclosed: true,
+                    subshells: 0,
+                    groups: 0,
+                    substituted: true,
+                })
+                .collect();
+            (joined, false)
+        }
+    }
+}
+
 /// [`segment_argv_parsed`]'s segments with the operators around each ([`joined_segments`]), or
 /// `None` for a command that would not tokenize — the caller that needs the operators is one
 /// that fails open on a guess, as the plane-root guards do.
@@ -2185,4 +2293,18 @@ pub fn segments_and_depth(cmd: &str) -> (Vec<Vec<String>>, usize) {
 /// [`segment_argv_parsed`] without the flag.
 pub fn segment_argv(cmd: &str) -> Vec<Vec<String>> {
     segment_argv_parsed(cmd).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_wordchar_answers_what_the_wordchars_table_answers_for_every_character() {
+        let disagree: Vec<char> = (0..=u32::from(char::MAX))
+            .filter_map(char::from_u32)
+            .filter(|&c| is_wordchar(c) != WORDCHARS.contains(c))
+            .collect();
+        assert!(disagree.is_empty(), "{disagree:?}");
+    }
 }

@@ -564,6 +564,16 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The explorer's remove and merge of any branch folder (#1534).
     "worktree_remove",
     "worktree_merge",
+    // The Repos view's acts (M2, R-300, R-611): the person's push, pull, wire, open check and
+    // merge when checks pass, and the change a branch lands with.
+    "repo_folder_push",
+    "repo_clone_pull",
+    "repo_folder_wire_again",
+    "repo_check_page",
+    "repo_branch_merge_when_checks_pass",
+    "repo_branch_change",
+    // Reveal in {Finder} of a folder purlis set aside (A4.3, R-124): the person's, from their window.
+    "folder_reveal",
     // The answer to a chat's sandbox block (#1538), and one to several tasks' (#1508).
     "allow_sandbox_block",
     "allow_sandbox_block_for_tasks",
@@ -1076,6 +1086,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_create",
     "pool_setup_sign_ins_by_hand",
     "pool_setup_move_runner",
+    // Whether the sign-in strip offers Replace the runner (#8650): read only, for the press that
+    // moves the runner, which is the window's alone as above.
+    "pool_setup_runner_update",
     "pool_setup_sizes",
     "pool_setup_skip",
     "pool_setup_wake",
@@ -1571,6 +1584,9 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "activity_chat",
     "adopt_layout",
     "agents_stopped",
+    // Why a Repos view row was kept (F2.1, #8152): a read of the model, as `repos_model` is,
+    // whose fresh reading is a local one.
+    "folder_why_kept",
     // The runners a re-arm re-arms with this machine (#2051): a read, as whether it is stopped.
     // The project's `[policy]` as it stands for you (Q308): a read; Accept stays the window's.
     "project_policy_state",

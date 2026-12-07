@@ -122,3 +122,138 @@ fn a_part_that_has_said_nothing_yet_does_not_repeat_the_part_before_it() {
     assert!(!next.contains("minute or two"), "{next}");
     assert!(cache.progress().is_none());
 }
+
+/// A fetch that waits for `go` before it answers `answer`, so a test sees the fill running.
+fn held_fetch(go: std::sync::mpsc::Receiver<()>, answer: Result<(), String>) -> Fetch {
+    let go = Mutex::new(go);
+    Arc::new(move |_, _| {
+        let _ = go.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        answer.clone()
+    })
+}
+
+#[test]
+fn a_wait_on_a_fill_returns_once_the_fill_has_filled_the_cache() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::of(parent.path(), "github.com", "acme/waited");
+    let (go, gate) = std::sync::mpsc::channel();
+    let since = cache.fills();
+    cache.start_fill(held_fetch(gate, Ok(())));
+    assert!(cache.is_filling(), "the fill runs on the cache's thread");
+    let waiter = {
+        let cache = cache.clone();
+        std::thread::spawn(move || cache.wait_filled(since, Duration::from_secs(120)))
+    };
+    go.send(()).unwrap();
+    assert_eq!(waiter.join().unwrap(), Ok(()));
+    assert!(cache.is_filled() && !cache.is_filling());
+}
+
+#[test]
+fn a_wait_on_a_fill_that_fails_says_why() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::of(parent.path(), "github.com", "acme/failed");
+    let (go, gate) = std::sync::mpsc::channel();
+    let since = cache.fills();
+    cache.start_fill(held_fetch(gate, Err("the forge said no".to_owned())));
+    go.send(()).unwrap();
+    let said = cache.wait_filled(since, Duration::from_secs(120));
+    assert!(
+        said.as_ref()
+            .is_err_and(|why| why.contains("the forge said no")),
+        "{said:?}"
+    );
+    assert!(!cache.is_filled());
+}
+
+/// #8959: a wait begun before its fill starts (as a gate's `warm` starts one on a thread of its
+/// own) answers for that fill, never with the failure of the fill before it.
+#[test]
+fn a_wait_begun_before_its_fill_starts_answers_for_that_fill_not_the_failed_one_before() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::of(parent.path(), "github.com", "acme/again");
+    let (go, gate) = std::sync::mpsc::channel();
+    let first = cache.fills();
+    cache.start_fill(held_fetch(gate, Err("the forge hung up".to_owned())));
+    go.send(()).unwrap();
+    assert!(cache.wait_filled(first, Duration::from_secs(120)).is_err());
+
+    // The wait begins, and only then does the next fill start.
+    let since = cache.fills();
+    let waiter = {
+        let cache = cache.clone();
+        std::thread::spawn(move || cache.wait_filled(since, Duration::from_secs(120)))
+    };
+    // The waiter is waiting, and has not answered with the last fill's failure.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !waiter.is_finished(),
+        "a wait before the fill starts answered at once: {:?}",
+        waiter.join()
+    );
+    let (go, gate) = std::sync::mpsc::channel();
+    cache.start_fill(held_fetch(gate, Ok(())));
+    go.send(()).unwrap();
+    assert_eq!(waiter.join().unwrap(), Ok(()));
+    assert!(cache.is_filled());
+}
+
+/// #8959: the outcome a wait reads is reset when a fill starts: a wait on the running fill is
+/// told how that one ends, not how the one before it ended. The wait looks while the fill is still
+/// held (#9033), so the order is fixed: without the reset it answers at once with the old failure.
+#[test]
+fn a_wait_on_a_running_fill_after_a_failed_one_is_told_how_the_running_one_ends() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::of(parent.path(), "github.com", "acme/reset");
+    let (go, gate) = std::sync::mpsc::channel();
+    let first = cache.fills();
+    cache.start_fill(held_fetch(gate, Err("the forge hung up".to_owned())));
+    go.send(()).unwrap();
+    assert!(cache.wait_filled(first, Duration::from_secs(120)).is_err());
+
+    let (go, gate) = std::sync::mpsc::channel();
+    cache.start_fill(held_fetch(gate, Err("the forge said no".to_owned())));
+    assert!(cache.is_filling(), "the second fill is held");
+    let looked = cache.wait_filled(first, Duration::from_millis(100));
+    assert!(
+        looked
+            .as_ref()
+            .is_err_and(|why| why.contains("was not filled within")),
+        "a wait on a running fill answered before it ended: {looked:?}"
+    );
+    go.send(()).unwrap();
+    let said = cache.wait_filled(first, Duration::from_secs(120));
+    assert!(
+        said.as_ref()
+            .is_err_and(|why| why.contains("the forge said no")),
+        "{said:?}"
+    );
+}
+
+/// #9033: on a filled cache, a top-up that has started is waited on, and one that fails says so,
+/// though the cache it leaves is still filled.
+#[test]
+fn a_wait_on_a_top_up_of_a_filled_cache_is_told_how_the_top_up_ends() {
+    let parent = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::of(parent.path(), "github.com", "acme/topped");
+    let (go, gate) = std::sync::mpsc::channel();
+    let first = cache.fills();
+    cache.start_fill(held_fetch(gate, Ok(())));
+    go.send(()).unwrap();
+    assert_eq!(cache.wait_filled(first, Duration::from_secs(120)), Ok(()));
+    assert!(cache.is_filled());
+
+    let since = cache.fills();
+    let (go, gate) = std::sync::mpsc::channel();
+    cache
+        .fill_in_background(held_fetch(gate, Err("the top-up was cut off".to_owned())))
+        .unwrap();
+    go.send(()).unwrap();
+    let said = cache.wait_filled(since, Duration::from_secs(120));
+    assert!(
+        said.as_ref()
+            .is_err_and(|why| why.contains("the top-up was cut off")),
+        "{said:?}"
+    );
+    assert!(cache.is_filled(), "a failed top-up leaves the cache filled");
+}

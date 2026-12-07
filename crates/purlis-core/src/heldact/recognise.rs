@@ -19,7 +19,7 @@
 
 use super::TagName;
 use crate::forge::Kind;
-use crate::mergehold::{LandAs, Repo, Request};
+use crate::mergehold::{HeadSha, LandAs, Repo, Request};
 
 /// **What a chat asked for**, in the words the request used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,20 +55,27 @@ pub enum Requested {
 }
 
 impl Requested {
-    /// The merge of request `number` of `repo`: what the GraphQL reading hands over for a
-    /// `mergePullRequest` it resolved to a recorded repository.
+    /// The merge of request `number` of `repo`: what a REST merge the proxy read hands over.
     pub fn merge_of(repo: Repo, number: u64) -> Requested {
-        Requested::land_of(repo, number, LandAs::Merge)
+        Requested::Merge(Request {
+            repo: Some(repo),
+            number,
+            act: LandAs::Merge,
+            pin: None,
+        })
     }
 
-    /// Request `number` of `repo` to be landed by `act`: what the GraphQL reading hands over for
-    /// a `mergePullRequest` ([`LandAs::Merge`]) or an `enqueuePullRequest` ([`LandAs::Enqueue`])
-    /// it resolved to a recorded repository. The person's press performs that act and no other (#7543).
-    pub fn land_of(repo: Repo, number: u64, act: LandAs) -> Requested {
+    /// Request `number` of `repo` to be landed by `act` at head `pin`: what the GraphQL reading
+    /// hands over for a `mergePullRequest` ([`LandAs::Merge`]) or an `enqueuePullRequest`
+    /// ([`LandAs::Enqueue`]) it resolved to a recorded repository. The person's press performs
+    /// that act and no other (#7543), and is asked only while the request is at the head the
+    /// chat pinned (#9070).
+    pub fn land_of(repo: Repo, number: u64, act: LandAs, pin: HeadSha) -> Requested {
         Requested::Merge(Request {
             repo: Some(repo),
             number,
             act,
+            pin: Some(pin),
         })
     }
 

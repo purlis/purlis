@@ -92,7 +92,9 @@ fn the_state_the_last_refresh_recorded_for_this_branch_is_what_the_panel_shows()
             change,
             sigil,
             seconds_ago,
+            sha,
         } => {
+            assert_eq!(sha, None, "an entry Python wrote names no commit");
             assert_eq!(state.as_deref(), Some("failed"));
             assert_eq!(change, Some(41));
             assert_eq!(sigil, Some('#'));
@@ -446,5 +448,50 @@ fn a_cache_charter_cannot_parse_is_said_rather_than_read_as_empty() {
             format!("{refusal}").contains("entries purlis writes"),
             "{junk}: {refusal}"
         );
+    }
+}
+
+/// **The commit a CI word is about is served only as a whole commit id** (#8855): the refresh
+/// records it as `sha`, and the Repos view takes the word as a request's checks only where it
+/// is the folder's tip. Uppercase is the same commit; anything that is not a whole commit id,
+/// or not a string, is no commit, never a guess.
+#[test]
+fn the_commit_a_ci_word_is_about_is_served_only_as_a_whole_commit_id() {
+    purlis_core::unsteered!();
+    let (_keep, at) = plane();
+    let svc = tree(&at);
+    let sha_of = |sha: &str| {
+        cache_holding(
+            &at,
+            &svc,
+            &format!(
+                r##"{{"branch": "main", "ts": {}, "ci": "success", "change": 41, "sigil": "#", "sha": {sha}}}"##,
+                now() - 60
+            ),
+        );
+        match cistate::read(&at)
+            .expect("the cache reads")
+            .about(&svc, "main")
+        {
+            Reading::Fetched { sha, .. } => sha,
+            other => panic!("the entry is served: {other:?}"),
+        }
+    };
+    let sha1 = "1111111111111111111111111111111111111111";
+    let sha256 = "a".repeat(64);
+    assert_eq!(sha_of(&format!("{sha1:?}")).as_deref(), Some(sha1));
+    assert_eq!(sha_of(&format!("{sha256:?}")), Some(sha256));
+    assert_eq!(
+        sha_of(&format!("{:?}", "ABCDEF1111111111111111111111111111111111")).as_deref(),
+        Some("abcdef1111111111111111111111111111111111")
+    );
+    for junk in [
+        "\"1111\"",
+        "\"\\u001b[31m\"",
+        "42",
+        "null",
+        "\"zz11111111111111111111111111111111111111\"",
+    ] {
+        assert_eq!(sha_of(junk), None, "{junk}");
     }
 }

@@ -181,10 +181,21 @@ fn a_window_reaches_a_pool_added_on_this_machine_through_its_own_host() {
             move || Ok(machine.clone())
         }));
         let window = a_window_of(host.clone()).await;
-        tokio::time::timeout(PATIENCE, window.relay_to(&name))
+        let reached = tokio::time::timeout(PATIENCE, window.relay_to(&name))
             .await
             .unwrap()
             .expect("the window's link is relayed to the pool's runner");
+        // It reached the runner by the key its link is pinned to (#8734).
+        let kept = purlis_core::runners::read(&machine.config).unwrap();
+        let kept = kept.iter().find(|kept| kept.pool() == name).unwrap();
+        let pinned: String = kept
+            .pinned
+            .key
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(reached, Some(format!("{name}/{}@{pinned}", kept.name())));
         assert!(
             tokio::time::timeout(PATIENCE, window.list())
                 .await

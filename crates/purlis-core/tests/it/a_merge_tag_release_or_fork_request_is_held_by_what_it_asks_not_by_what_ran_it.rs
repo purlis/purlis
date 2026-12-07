@@ -36,6 +36,7 @@ fn merge_of(number: u64) -> Recognised {
         repo: Some(repo("acme/app")),
         number,
         act: Default::default(),
+        pin: None,
     }))
 }
 

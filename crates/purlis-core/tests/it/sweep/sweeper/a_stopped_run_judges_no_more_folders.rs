@@ -40,6 +40,7 @@ fn swept(plane: &std::path::Path, stopped: bool) -> (purlis_core::sweep::Swept, 
                 limits: &Limits::default(),
                 stopped: &move || stopped,
                 cache: &purlis_core::finished::RequestCache::empty(),
+                ask: purlis_core::finished::Forges::unasked(),
             },
         )
     });
@@ -63,7 +64,7 @@ fn a_stopped_run_judges_no_more_folders() {
         stopping
             .kept
             .iter()
-            .all(|(_, why)| matches!(why, Kept::Held(_)))
+            .all(|(_, why)| matches!(why, Kept::HeldNotKnown { .. }))
     );
     assert!(
         started < read,

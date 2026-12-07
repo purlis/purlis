@@ -21,6 +21,7 @@ pub mod pointer;
 pub mod porcelain;
 pub mod record;
 pub mod standing;
+pub(crate) mod walk;
 
 use std::path::{Path, PathBuf};
 
@@ -773,12 +774,23 @@ pub(crate) fn clone_dir(plane: &Path, ws: &str, repo: &str) -> Result<PathBuf, R
     if !crate::contain::repo_name_ok(repo) {
         return Err(Refusal::BadRepo(repo.to_string()));
     }
-    let clone = within_workspace(plane, ws, &clone_folder(plane, ws, repo)?)?;
+    let clone = clone_within(plane, ws, repo)?;
     let seen = git::run(&clone, &["rev-parse", "--git-dir"], git::READ)?;
     if !seen.ok() {
         return Err(not_read(repo, &seen.err));
     }
     Ok(clone)
+}
+
+/// **The folder of `repo`'s clone in workspace `ws`, held to the workspace**: [`clone_folder`],
+/// reached without a link or a `..` out of it ([`within_workspace`]), as the listing reads it.
+/// Whether it is a repo is not asked.
+pub fn clone_within(plane: &Path, ws: &str, repo: &str) -> Result<PathBuf, Refusal> {
+    Ok(within_workspace(
+        plane,
+        ws,
+        &clone_folder(plane, ws, repo)?,
+    )?)
 }
 
 /// **The folder of `repo`'s clone in workspace `ws`**, in either layout ([`crate::repofolder::folder`]),
@@ -1652,7 +1664,7 @@ pub(crate) fn clear_registration(
             });
         }
         let at = within_workspace(plane, ws, &found.path)?;
-        let unlocked = git::run(
+        let unlocked = walk::run(
             &clone,
             &["worktree", "unlock", "--", &at.display().to_string()],
             git::WRITES_RECORD,
@@ -1702,7 +1714,7 @@ pub(crate) fn lock_registration(
     }
     let at = within_workspace(plane, ws, &found.path)?;
     let reason = crate::sweep::lock_reason(mark);
-    let locked = git::run(
+    let locked = walk::run(
         &clone,
         &[
             "worktree",
@@ -1756,7 +1768,7 @@ pub(crate) fn unlock_registration(
         return Ok(Unlocked::ByAnother(reason.clone()));
     }
     let at = within_workspace(plane, ws, &found.path)?;
-    let unlocked = git::run(
+    let unlocked = walk::run(
         &clone,
         &["worktree", "unlock", "--", &at.display().to_string()],
         git::WRITES_RECORD,
@@ -1795,7 +1807,7 @@ pub(crate) fn clear_stale(
     // The path git REPORTED, re-checked: it comes from `.git/worktrees/<id>/gitdir`,
     // which anything inside the clone can write, and it is the one git will act on.
     let stale_path = within_workspace(plane, ws, &stale.path)?;
-    let cleared = git::run(
+    let cleared = walk::run(
         clone,
         &[
             "worktree",
@@ -1897,7 +1909,7 @@ fn remove_present(
     argv.push("--");
     let shown = path.display().to_string();
     argv.push(&shown);
-    let done = git::run(clone, &argv, git::READ)?;
+    let done = walk::run(clone, &argv, git::READ)?;
     if !done.ok() {
         return Err(Refusal::GitRefused {
             what: GitStep::Remove,
@@ -2087,7 +2099,7 @@ pub struct Piece {
 pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
     relocation_refusal(plane)?;
     let clone = clone_dir(plane, ws, repo)?;
-    let listed = git::run(&clone, &["worktree", "list", "--porcelain"], git::READ)?;
+    let listed = walk::run(&clone, &["worktree", "list", "--porcelain"], git::READ)?;
     if !listed.ok() {
         // An empty list used to be returned for this, so "git did not answer" and "there are
         // no pieces" were the same answer — and `remove`'s stale path turned that into "no
@@ -2170,6 +2182,108 @@ pub fn merge(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Merged, 
     merge_at(plane, ws, repo, piece, None)
 }
 
+/// **A branch folder and the exclude file its wire writes, both confined** ([`confined`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confined {
+    /// The folder, as checked.
+    pub folder: PathBuf,
+    /// The workspace clone's own `.git/info/exclude`, checked down to the file: the one file
+    /// [`crate::guest::wire_to`] is to write.
+    pub exclude: PathBuf,
+}
+
+/// **The folder of `piece`, confined for a caller that writes into it** (the contract
+/// [`crate::guest::wire`] states): no relocated worktrees, inside workspace `ws`, and reached
+/// through no link, the same checks [`merge_at`] makes. And its git directory: the `gitdir`
+/// its `.git` file names must be inside the workspace, and the common directory that names
+/// (`commondir`) must be the workspace clone's own `.git`, compared as written, links never
+/// resolved; each of the two must also resolve on disk to the path it folds to, so the
+/// directory checked is the one git uses. Answers the folder and that clone's `info/exclude`,
+/// checked down to the file, which are the paths to write through
+/// ([`crate::guest::wire_to`]).
+///
+/// A check before the write, as [`merge_at`]'s is: a folder swapped for a link between this
+/// answer and the write is not caught here (`guest::wire` confines each path below the folder
+/// as it opens it, not the folder itself). The answer is not a held handle.
+pub fn confined(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Confined, Refusal> {
+    relocation_refusal(plane)?;
+    let folder = within_workspace(plane, ws, &path_for(plane, ws, repo, piece)?)?;
+    let own = clone_folder(plane, ws, repo)?.join(".git");
+    let outside = |path: &Path| {
+        Refusal::Outside(confine::Outside::NotInWorkspace {
+            path: path.display().to_string(),
+            ws: ws.to_string(),
+        })
+    };
+    // git writes the plane's real path; the plane as given may be reached through a link above
+    // it (macOS's `/var`), which confinement never judges. Only that prefix is rebased.
+    let real_plane = plane.canonicalize().ok();
+    let as_given = |path: PathBuf| match real_plane
+        .as_deref()
+        .and_then(|real| path.strip_prefix(real).ok())
+    {
+        Some(below) => plane.join(below),
+        None => path,
+    };
+    let dot = folder.join(".git");
+    // Read as git reads it: the literal `gitdir: `, then the pointer to the end with only its
+    // trailing line ends taken off.
+    let named = std::fs::read(&dot)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| {
+            text.strip_prefix("gitdir: ")
+                .and_then(as_git_reads)
+                .map(PathBuf::from)
+        })
+        .ok_or_else(|| outside(&dot))?;
+    // Folded lexically to be checked, and held to what the filesystem makes of the path as
+    // written, which is what git and the kernel follow: a link before a `..` folds away
+    // lexically but is followed on disk, so a path that resolves anywhere but its fold is
+    // refused. git's own relative pointers (`../..`, `worktree.useRelativePaths`) resolve to
+    // their fold and pass.
+    let held = |written: PathBuf| -> Result<PathBuf, Refusal> {
+        let folded = as_given(crate::guest::normalise(&written));
+        match written.canonicalize() {
+            Ok(real) if as_given(real.clone()) == folded => Ok(folded),
+            _ => Err(outside(&written)),
+        }
+    };
+    let gitdir = within_workspace(plane, ws, &held(folder.join(named))?)?;
+    // As git reads it too: a commondir that is not there, or is empty, is none; one that cannot
+    // be read, or is not text, or whose pointer git would read otherwise than written, is
+    // refused rather than taken as none.
+    let commondir = gitdir.join("commondir");
+    let common = match std::fs::read(&commondir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => gitdir.clone(),
+        Err(_) => return Err(outside(&commondir)),
+        Ok(bytes) => {
+            let text = String::from_utf8(bytes).map_err(|_| outside(&commondir))?;
+            if text.trim_end_matches(['\n', '\r']).is_empty() {
+                gitdir.clone()
+            } else {
+                let pointer = as_git_reads(&text).ok_or_else(|| outside(&commondir))?;
+                held(gitdir.join(pointer))?
+            }
+        }
+    };
+    if common != own {
+        return Err(outside(&common));
+    }
+    let exclude = within_workspace(plane, ws, &own.join("info").join("exclude"))?;
+    Ok(Confined { folder, exclude })
+}
+
+/// **A pointer in a `.git` file or a `commondir`, as git reads it**: everything up to the end,
+/// with only trailing `\n` and `\r` taken off. `None` for one git would read otherwise than it
+/// looks: empty, holding another line, or with white space at either end, which git keeps as
+/// part of the path where a reader that trims would not.
+fn as_git_reads(text: &str) -> Option<&str> {
+    let pointer = text.trim_end_matches(['\n', '\r']);
+    let plain = !pointer.is_empty() && !pointer.contains(['\n', '\r']) && pointer.trim() == pointer;
+    plain.then_some(pointer)
+}
+
 /// Whether `commit` is a full commit id as git prints one: 40 or 64 lowercase hex digits.
 fn full_commit_id(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64)
@@ -2228,6 +2342,15 @@ pub fn merge_at(
             });
         }
     };
+    // A branch of a cross-repo change lands with the change, in order, and never alone
+    // (R-611): `mergeWorktree` and a task's merge both come through here.
+    if let Some(refused) = crate::provenance::merge_alone_refused(plane, ws, repo, &branch) {
+        return Err(Refusal::Stuck {
+            what: "merge".into(),
+            terminal: refused.clone(),
+            window: refused,
+        });
+    }
 
     // `--get-all`, never `--get`: a key can hold more than one value, `--get` returns the
     // LAST with exit 0 and no warning, and `.git/config` is writable by anything in the

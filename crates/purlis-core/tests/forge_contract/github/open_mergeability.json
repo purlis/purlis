@@ -1,0 +1,41 @@
+{
+  "source": "GitHub GraphQL API: Repository.pullRequests(states: OPEN), PullRequest.mergeable (schema.graphql)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": "graphql",
+        "fields": [
+          {
+            "text": [
+              "query",
+              "# How each open pull request into a repository merges as it stands, for the Repos view's Conflict and MergeWaiting (#8855): its number, GitHub's mergeable word and the commit its head is at, the `first` most lately updated (`pr::OPEN_MERGEABILITY_LISTED`), in one read.\nquery OpenMergeability($owner: String!, $name: String!, $first: Int!) {\n  repository(owner: $owner, name: $name) {\n    pullRequests(states: [OPEN], first: $first, orderBy: {field: UPDATED_AT, direction: DESC}) {\n      nodes {\n        number\n        mergeable\n        headRefOid\n      }\n    }\n  }\n}\n"
+            ]
+          },
+          {
+            "text": [
+              "owner",
+              "acme"
+            ]
+          },
+          {
+            "text": [
+              "name",
+              "api"
+            ]
+          },
+          {
+            "typed": [
+              "first",
+              "100"
+            ]
+          }
+        ]
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"data\": {\"repository\": {\"pullRequests\": {\"nodes\": [{\"number\": 12, \"mergeable\": \"MERGEABLE\", \"headRefOid\": \"6dcb09b5b57875f334f61aebed695e2e4193db5e\"}]}}}}",
+        "err": ""
+      }
+    }
+  ]
+}

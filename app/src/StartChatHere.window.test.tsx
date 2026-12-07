@@ -69,6 +69,7 @@ function core({ refuse }: { refuse?: string } = {}) {
           piece: "one",
           path: `${ALPHA}/.worktrees/svc/one`,
           branch: "one",
+          name: "one",
           wired: true,
           stale: false,
         },
@@ -124,7 +125,7 @@ async function startFromThePreview() {
   await showTheExplorer();
   const repos = await showTheRepos();
   await userEvent.click(await within(repos).findByRole("row", { name: /^one in svc/ }));
-  const tree = await screen.findByRole("treegrid", { name: "Files of one" });
+  const tree = await screen.findByRole("treegrid", { name: "Files of one in svc" });
   await userEvent.click(await within(tree).findByRole("row", { name: /^README\.md/ }));
   await userEvent.click(
     await screen.findByRole("button", { name: /^Start a chat here on README\.md/ }),

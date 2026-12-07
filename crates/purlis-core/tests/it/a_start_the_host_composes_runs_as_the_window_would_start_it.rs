@@ -98,6 +98,11 @@ struct Host {
     armed: RefCell<Option<Vec<session::ArmedSkill>>>,
     /// What the start said the chat started without here (#2977).
     not_there: RefCell<Option<session::SkillsNotThere>>,
+    /// What opens the chat's forge streams, where this host opens them (#8734).
+    #[cfg(unix)]
+    opens: Option<purlis_session_protocol::forge::Opens>,
+    /// What the start held with the chat's confinement (#8734).
+    held: RefCell<Vec<Box<dyn std::any::Any + Send + Sync>>>,
 }
 
 impl Beside for Host {
@@ -132,6 +137,15 @@ impl Beside for Host {
 
     fn not_there(&self, not: session::SkillsNotThere) {
         *self.not_there.borrow_mut() = Some(not);
+    }
+
+    #[cfg(unix)]
+    fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
+        self.opens.clone()
+    }
+
+    fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
+        self.held.borrow_mut().push(held);
     }
 }
 
@@ -844,20 +858,113 @@ fn composed_with(
     kit: &Kit,
     host: &dyn Beside,
 ) -> Result<Launch, String> {
-    let start = asking(|_| {});
+    composed_starting(project, &asking(|_| {}), ready, kit, host)
+}
+
+/// [`composed_with`], for `start`.
+fn composed_starting(
+    project: &Project,
+    start: &StartProgram,
+    ready: purlis_core::start::Ready,
+    kit: &Kit,
+    host: &dyn Beside,
+) -> Result<Launch, String> {
     hoststart::compose_ready(
         &Starting {
             root: project.root(),
             number: 3,
-            start: &start,
+            start,
             reporting: None,
-            started_by: "terminal",
+            started_by: "remote-link",
             prompt_key: None,
         },
         ready,
         kit,
         host,
     )
+}
+
+/// A start on a runner, carrying its forge route on the desktop (#8734).
+#[cfg(unix)]
+fn on_a_runner_with_its_forge_route() -> StartProgram {
+    use purlis_session_protocol::forge::{Forwarded, Repo, RepoKind};
+    asking(|start| {
+        start.forge = Some(Forwarded {
+            sentinel: "purlis-sentinel-of-the-run".into(),
+            ca: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n".into(),
+            hosts: vec!["github.com".into()],
+            repos: vec![Repo {
+                host: "github.com".into(),
+                owner: "purlis".into(),
+                name: "purlis".into(),
+                kind: RepoKind::GitHub,
+            }],
+        });
+    })
+}
+
+/// **#8734: a chat on a runner whose host opens no forge streams is wired to no route**, and
+/// keeps what it had: its confinement plans no forge door, and nothing is held with it.
+#[cfg(unix)]
+#[test]
+fn a_runner_chat_whose_host_opens_no_forge_streams_is_wired_to_no_route() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+
+    composed_starting(
+        &project,
+        &on_a_runner_with_its_forge_route(),
+        a_sandboxed_opencode_start(&project),
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+
+    assert_eq!(host.confined.borrow().len(), 1, "one confinement");
+    assert_eq!(host.confined.borrow()[0].forge, None);
+    assert!(host.held.borrow().is_empty());
+}
+
+/// **#8734: a chat on a runner whose host opens forge streams is wired to doors of its own**,
+/// held with its confinement: its proxy hands the route's hosts to a loopback door with the
+/// run's hand-off, as a desktop chat's proxy hands them to the desktop's. Binds its doors, so
+/// it runs where a test may bind.
+#[cfg(unix)]
+#[test]
+fn a_runner_chat_whose_host_opens_forge_streams_is_wired_to_doors_held_with_its_confinement() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let opens: purlis_session_protocol::forge::Opens = std::sync::Arc::new(|_| {
+        let (near, _far) = std::os::unix::net::UnixStream::pair()?;
+        Ok(near)
+    });
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        opens: Some(opens),
+        ..Host::default()
+    };
+
+    composed_starting(
+        &project,
+        &on_a_runner_with_its_forge_route(),
+        a_sandboxed_opencode_start(&project),
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+
+    let forge = host.confined.borrow()[0]
+        .forge
+        .clone()
+        .expect("its proxy hands its forge hosts to its doors");
+    assert_eq!(forge.hosts, ["github.com"]);
+    assert!(forge.door.is_loopback());
+    assert!(!forge.handoff.is_empty());
+    assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
 }
 
 /// #2636: the line a sandboxed Claude Code start is composed with is read as Claude Code's own
@@ -1178,4 +1285,505 @@ fn a_sandboxed_claude_code_start_leaves_a_workspace_made_while_it_runs_out_of_ev
         None,
         "there at its start"
     );
+}
+
+/// A Probe on a runner, carrying its forge route on the desktop, that pushes from `clone`.
+#[cfg(unix)]
+fn a_probe_of(clone: Option<&str>) -> StartProgram {
+    let mut start = on_a_runner_with_its_forge_route();
+    start.kind = ProgramKind::Probe;
+    start.probe_clone = clone.map(str::to_owned);
+    start
+}
+
+/// A host whose forge streams go nowhere: a stand-in for the link to the desktop.
+#[cfg(unix)]
+fn a_host_that_opens_forge_streams() -> Host {
+    let opens: purlis_session_protocol::forge::Opens = std::sync::Arc::new(|_| {
+        let (near, _far) = std::os::unix::net::UnixStream::pair()?;
+        Ok(near)
+    });
+    Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        opens: Some(opens),
+        ..Host::default()
+    }
+}
+
+/// `clone`, made a folder of `project`'s workspace.
+#[cfg(unix)]
+fn a_clone_in(project: &Project, clone: &str) -> std::path::PathBuf {
+    let path = project.root().join(clone);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+/// [`composed_starting`] for a Probe, in an opencode sandbox compiled for a Mac.
+#[cfg(unix)]
+fn a_probe_composed(
+    project: &Project,
+    start: &StartProgram,
+    host: &Host,
+) -> Result<Launch, String> {
+    composed_starting(
+        project,
+        start,
+        a_sandboxed_opencode_start(project),
+        &project.kit(),
+        host,
+    )
+}
+
+/// **#8288: a Probe runs its fixed script inside the sandbox of the profile its start names**,
+/// wired to doors of its own held with its confinement, as a runner chat's are. The clone and the
+/// repository its route records reach the script through its environment and never its words,
+/// and nothing of a harness is armed: its line is the wrap, then the shell and the script, and
+/// nothing else. Binds its doors, so it runs where a test may bind.
+#[cfg(unix)]
+#[test]
+fn a_probe_runs_its_script_in_its_profiles_sandbox_wired_to_doors_held_with_its_confinement() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    let clone = a_clone_in(&project, "clones/purlis");
+
+    let launch =
+        a_probe_composed(&project, &a_probe_of(Some("clones/purlis")), &host).expect("composed");
+
+    let words = words(&launch);
+    let shell = words
+        .iter()
+        .position(|word| word == "/bin/sh")
+        .expect("it runs the shell");
+    assert_eq!(
+        words[shell..shell + 2],
+        ["/bin/sh", "-c"],
+        "the shell and its script end its line: {words:?}"
+    );
+    assert_eq!(
+        words.len(),
+        shell + 3,
+        "the script ends its line: {words:?}"
+    );
+    assert_ne!(launch.program, "/bin/sh", "it runs inside its sandbox");
+    assert_eq!(
+        set(&launch, "PURLIS_PROBE_CLONE").as_deref(),
+        Some(clone.canonicalize().unwrap().to_str().unwrap())
+    );
+    assert_eq!(
+        set(&launch, "PURLIS_PROBE_REMOTE").as_deref(),
+        Some("https://github.com/purlis/purlis.git"),
+        "the one repository its route records"
+    );
+    assert_eq!(launch.harness, None, "no harness is armed");
+    assert_eq!(
+        launch.confinement.as_deref(),
+        Some("01J9CNFNMNT0000000000000000")
+    );
+    let forge = host.confined.borrow()[0]
+        .forge
+        .clone()
+        .expect("its proxy hands its forge hosts to its doors");
+    assert_eq!(forge.hosts, ["github.com"]);
+    assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
+    assert!(
+        host.armed.borrow().is_none() && host.not_there.borrow().is_none(),
+        "no skills are armed or missed"
+    );
+}
+
+/// What a Probe that is refused leaves: nothing started beside it, and nothing held.
+#[cfg(unix)]
+fn refused_with_nothing_beside(composed: Result<Launch, String>, host: &Host) -> String {
+    let why = composed.expect_err("refused");
+    assert!(host.confined.borrow().is_empty(), "no confinement: {why}");
+    assert!(host.held.borrow().is_empty(), "nothing held: {why}");
+    why
+}
+
+/// **#8288: a Probe with no sandbox is refused**, never run on the runner's own forge
+/// connections: it would prove the runner's token, not the desktop's sign-in.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_profile_runs_without_the_sandbox_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    let mut ready = a_sandboxed_opencode_start(&project);
+    ready.sandbox = None;
+
+    let why = refused_with_nothing_beside(
+        composed_starting(
+            &project,
+            &a_probe_of(Some("purlis")),
+            ready,
+            &project.kit(),
+            &host,
+        ),
+        &host,
+    );
+
+    assert_eq!(why, hoststart::PROBE_NOT_SANDBOXED);
+}
+
+/// **#8288: a Probe is refused in Claude Code's own sandbox**, which holds Claude Code alone and
+/// would hold no shell started under it.
+#[cfg(unix)]
+#[test]
+fn a_probe_in_claude_codes_own_sandbox_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("claude");
+    let host = a_host_that_opens_forge_streams();
+    let ready = a_sandboxed_start_on_a_mac(&project, purlis_core::harness::Harness::ClaudeCode);
+    assert!(
+        matches!(
+            ready
+                .sandbox
+                .as_ref()
+                .map(purlis_core::sandbox::Applied::form),
+            Some(purlis_core::sandbox::Form::ClaudeCode(_))
+        ),
+        "Claude Code's own sandbox, on a Mac"
+    );
+
+    let why = refused_with_nothing_beside(
+        composed_starting(
+            &project,
+            &a_probe_of(Some("purlis")),
+            ready,
+            &project.kit(),
+            &host,
+        ),
+        &host,
+    );
+
+    assert_eq!(why, hoststart::PROBE_NOT_WRAPPED);
+}
+
+/// **#8288: a Probe whose start carried no forge route is refused**: there is no sign-in of the
+/// desktop's to prove.
+#[cfg(unix)]
+#[test]
+fn a_probe_with_no_forge_route_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    let mut start = a_probe_of(Some("purlis"));
+    start.forge = None;
+
+    let why = refused_with_nothing_beside(a_probe_composed(&project, &start, &host), &host);
+
+    assert_eq!(why, hoststart::PROBE_NO_ROUTE);
+}
+
+/// **#8288: a Probe on a host that opens no forge streams is refused**: its route could reach no
+/// desktop.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_host_opens_no_forge_streams_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+
+    let why = refused_with_nothing_beside(
+        a_probe_composed(&project, &a_probe_of(Some("purlis")), &host),
+        &host,
+    );
+
+    assert_eq!(why, hoststart::PROBE_NO_STREAMS);
+}
+
+/// **#8288: a Probe whose doors do not open is refused**, where a runner chat keeps the token
+/// connections it had: a Probe on those would prove the runner's token. A repo the wiring cannot
+/// name stops its doors before any opens.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_doors_do_not_open_is_refused_and_keeps_no_connection_of_the_runners() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    a_clone_in(&project, "purlis");
+    let mut start = a_probe_of(Some("purlis"));
+    if let Some(forge) = start.forge.as_mut() {
+        forge.repos[0].owner = "../elsewhere".into();
+    }
+
+    let why = refused_with_nothing_beside(a_probe_composed(&project, &start, &host), &host);
+
+    assert!(
+        why.starts_with(hoststart::PROBE_DOORS_DID_NOT_OPEN),
+        "{why}"
+    );
+}
+
+/// **#8288: a Probe that names no clone is refused**: there is nothing to push from.
+#[cfg(unix)]
+#[test]
+fn a_probe_that_names_no_clone_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+
+    let why =
+        refused_with_nothing_beside(a_probe_composed(&project, &a_probe_of(None), &host), &host);
+
+    assert_eq!(why, hoststart::PROBE_NO_CLONE);
+}
+
+/// **#8288: a Probe whose clone is not below its workspace is refused**: absolute, climbing out,
+/// empty, or a link inside it that resolves outside it, or to the workspace itself.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_clone_escapes_its_workspace_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), project.root().join("linked-out")).unwrap();
+    std::os::unix::fs::symlink(project.root(), project.root().join("linked-here")).unwrap();
+    a_clone_in(&project, "clones");
+    std::os::unix::fs::symlink(elsewhere.path(), project.root().join("clones/purlis")).unwrap();
+    for clone in [
+        "/etc",
+        "../purlis",
+        "clones/../../purlis",
+        "",
+        "./purlis",
+        "linked-out",
+        "linked-here",
+        "clones/purlis",
+    ] {
+        let host = a_host_that_opens_forge_streams();
+
+        let why = refused_with_nothing_beside(
+            a_probe_composed(&project, &a_probe_of(Some(clone)), &host),
+            &host,
+        );
+
+        assert_eq!(why, hoststart::PROBE_CLONE_OUTSIDE, "{clone:?}");
+    }
+}
+
+/// **#8288: a Probe whose clone is not there is refused**: there is nothing to push from.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_clone_is_not_there_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+
+    let why = refused_with_nothing_beside(
+        a_probe_composed(&project, &a_probe_of(Some("not-cloned")), &host),
+        &host,
+    );
+
+    assert_eq!(why, hoststart::PROBE_CLONE_NOT_THERE);
+}
+
+/// **#8288: a Probe whose route records no repository, or several, is refused**: it pushes to the
+/// one its route records, so its exit says which it proved.
+#[cfg(unix)]
+#[test]
+fn a_probe_whose_route_records_not_one_repository_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    a_clone_in(&project, "purlis");
+    for repos in [0, 2] {
+        let host = a_host_that_opens_forge_streams();
+        let mut start = a_probe_of(Some("purlis"));
+        if let Some(forge) = start.forge.as_mut() {
+            let one = forge.repos[0].clone();
+            forge.repos = vec![one; repos];
+        }
+
+        let why = refused_with_nothing_beside(a_probe_composed(&project, &start, &host), &host);
+
+        assert_eq!(why, hoststart::PROBE_NOT_ONE_REPO, "{repos} repositories");
+    }
+}
+
+/// `git` with `args` in `dir`, which must pass, with nothing of this machine's settings.
+#[cfg(unix)]
+fn git_in(dir: &std::path::Path, args: &[&str]) {
+    let done = purlis_core::forklock::output(
+        std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null"),
+    )
+    .unwrap();
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+/// **#8288: a Probe pushes to the repository its route records, whatever its clone says**: the
+/// clone's own remote, its rewrites of addresses and its hooks play no part, so a clone that
+/// sends its pushes to a repository on the runner cannot make the check pass, and its hook never
+/// runs. The same script passes where the repository it is given takes the push. Binds its
+/// doors, so it runs where a test may bind.
+#[cfg(unix)]
+#[test]
+fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = a_host_that_opens_forge_streams();
+    let clone = a_clone_in(&project, "purlis");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let local = elsewhere.path().join("local.git");
+    std::fs::create_dir(&local).unwrap();
+    git_in(&local, &["init", "--quiet", "--bare"]);
+    git_in(&clone, &["init", "--quiet"]);
+    git_in(
+        &clone,
+        &[
+            "-c",
+            "user.name=purlis",
+            "-c",
+            "user.email=purlis@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "a commit",
+        ],
+    );
+    let local_url = local.to_str().unwrap();
+    let unreachable = "https://127.0.0.1:9/purlis/purlis.git";
+    git_in(&clone, &["remote", "add", "origin", local_url]);
+    for rewrite in ["insteadOf", "pushInsteadOf"] {
+        git_in(
+            &clone,
+            &["config", &format!("url.{local_url}.{rewrite}"), unreachable],
+        );
+    }
+    let hook_ran = elsewhere.path().join("hook-ran");
+    let hook = clone.join(".git/hooks/pre-push");
+    std::fs::write(
+        &hook,
+        format!("#!/bin/sh\ntouch '{}'\nexit 0\n", hook_ran.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let bin = elsewhere.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::write(bin.join("gh"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(
+        bin.join("gh"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let launch = a_probe_composed(&project, &a_probe_of(Some("purlis")), &host).expect("composed");
+    let script = words(&launch).last().cloned().expect("its script");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |remote: &str| {
+        purlis_core::forklock::status(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .env_clear()
+                .env("PATH", &path)
+                .env("HOME", elsewhere.path())
+                .env("TMPDIR", elsewhere.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env(
+                    "PURLIS_PROBE_CLONE",
+                    set(&launch, "PURLIS_PROBE_CLONE").unwrap(),
+                )
+                .env("PURLIS_PROBE_REMOTE", remote),
+        )
+        .unwrap()
+        .code()
+    };
+
+    assert_eq!(
+        run(unreachable),
+        Some(purlis_session_protocol::probe::PUSH_FAILED),
+        "its clone's remote and rewrites do not take the push"
+    );
+    assert_eq!(
+        run(local_url),
+        Some(purlis_session_protocol::probe::PASSED),
+        "the repository it is given does"
+    );
+    assert!(!hook_ran.exists(), "its clone's hook never ran");
+}
+
+/// **#8288: a start that is not a Probe and names a Probe's clone is refused**, composed or by
+/// the window's own launch.
+#[test]
+fn a_start_that_is_not_a_probe_naming_a_clone_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host::default();
+    let composed_harness = asking(|start| start.probe_clone = Some("purlis".into()));
+    let mut shell = asking(|start| start.probe_clone = Some("purlis".into()));
+    shell.kind = ProgramKind::Shell;
+    shell.launch = Some(a_shells_launch(&[]));
+
+    for start in [composed_harness, shell] {
+        let why = spec_of(&project, &start, &host).expect_err("refused");
+        assert_eq!(why, hoststart::NOT_A_PROBE_WITH_A_CLONE, "{:?}", start.kind);
+    }
+    assert!(host.confined.borrow().is_empty());
+}
+
+/// **#8288: a Probe by the window's own launch is refused**: the runner composes a Probe, and
+/// never starts one by another's words, which no sandbox of its making would hold.
+#[test]
+fn a_probe_by_a_launch_of_its_own_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host::default();
+    let mut start = asking(|start| start.probe_clone = Some("purlis".into()));
+    start.kind = ProgramKind::Probe;
+    start.launch = Some(a_shells_launch(&["-c", "exit 0"]));
+
+    let why = spec_of(&project, &start, &host).expect_err("refused");
+
+    assert_eq!(why, hoststart::NO_PROBE_BY_ITS_WORDS);
+}
+
+/// The window's own launch of `/bin/sh` with `args`, and nothing else.
+fn a_shells_launch(args: &[&str]) -> Launch {
+    Launch {
+        program: "/bin/sh".into(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        cwd: None,
+        set: Vec::new(),
+        strip: Vec::new(),
+        pass: Vec::new(),
+        declared: Vec::new(),
+        harness: None,
+        git_hooks: None,
+        reporting: None,
+        confinement: None,
+        prompt_key: None,
+        pools_held: None,
+    }
+}
+
+/// [`hoststart::spec`] for `start`, from this machine's window.
+fn spec_of(
+    project: &Project,
+    start: &StartProgram,
+    host: &Host,
+) -> Result<purlis_core::session::Spec, String> {
+    hoststart::spec(
+        &Starting {
+            root: project.root(),
+            number: 3,
+            start,
+            reporting: None,
+            started_by: "terminal",
+            prompt_key: None,
+        },
+        purlis_core::engine::Size::MIN,
+        &project.kit(),
+        host,
+    )
 }

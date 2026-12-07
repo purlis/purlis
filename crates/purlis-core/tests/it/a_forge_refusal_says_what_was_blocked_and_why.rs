@@ -23,7 +23,7 @@ use purlis_core::forge::mergestance::MergeStance;
 use purlis_core::forge::proxy::{ChatId, HeldSink, Outcome, Refusal, Refused, RequestHead};
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{Auth, Objects, Scene, headers, is_refused};
+use crate::support::forge_proxy::{Auth, Objects, Scene, graphql, headers, is_refused};
 
 /// What a refusal says when nobody was asked.
 const NOBODY_ASKED: &str = "Nobody was asked, so it will not happen.";
@@ -110,6 +110,196 @@ fn an_unknown_forge_request_says_no_setting_can_allow_it_and_who_can_and_names_t
          `gitlab.com/group/proj`), so it was refused. No setting can allow it: only purlis's maintainers can, by \
          changing purlis."
     );
+}
+
+/// What a ref write's refusal must say (#9035): the way a branch is carried, a push.
+fn points_at_the_push(text: &str) {
+    assert!(text.contains("`purlis worktree push`"), "{text}");
+    assert!(
+        text.contains("`git push` through this chat's forge route"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_ref_written_through_the_rest_api_is_refused_as_a_ref_write_and_pointed_at_the_push() {
+    purlis_core::unsteered!();
+    let asks = Asks::default();
+    let s = holding(&asks, |proxy| proxy);
+    let sha = "a".repeat(40);
+    for (method, target, body) in [
+        (
+            "POST",
+            "/repos/acme/app/git/refs",
+            format!(r#"{{"ref":"refs/heads/feature","sha":"{sha}"}}"#),
+        ),
+        (
+            "PATCH",
+            "/repos/acme/app/git/refs/heads/feature",
+            format!(r#"{{"sha":"{sha}","force":true}}"#),
+        ),
+    ] {
+        let text = said_of(
+            &s,
+            method,
+            "api.github.com",
+            target,
+            body.as_bytes(),
+            Refusal::RefWrite,
+        );
+        assert!(
+            text.starts_with(&format!(
+                "purlis doesn't carry this request (`{method} /repos/{{owner}}/{{repo}}/git/refs"
+            )),
+            "{text}"
+        );
+        assert!(text.contains("on `github.com/acme/app`"), "{text}");
+        assert!(text.ends_with("No setting can allow it."), "{text}");
+        points_at_the_push(&text);
+    }
+    // A branch ref is no act the person is asked about.
+    assert!(asks.0.lock().unwrap().is_empty(), "nobody was asked");
+    // The words a chat is told where there is no sentence say the same.
+    points_at_the_push(Refusal::RefWrite.advice().expect("a ref write has advice"));
+}
+
+/// What a refusal that is not a push's must say instead (#9043): never "push the branch".
+fn says_instead(text: &str, wanted: &str) {
+    assert!(
+        text.starts_with("purlis doesn't carry this request"),
+        "{text}"
+    );
+    assert!(text.contains(wanted), "{text}");
+    assert!(text.ends_with("No setting can allow it."), "{text}");
+    assert!(!text.contains("push the branch"), "{text}");
+}
+
+#[test]
+fn a_ref_delete_is_told_what_to_do_instead_of_a_push() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let rest = said_of(
+        &s,
+        "DELETE",
+        "api.github.com",
+        "/repos/acme/app/git/refs/heads/feature",
+        b"",
+        Refusal::RefDelete,
+    );
+    says_instead(&rest, "ask the person to delete it on the forge");
+    let body = graphql(
+        r#"mutation{ deleteRef(input:{refId:"REF_1"}){ clientMutationId } }"#,
+        serde_json::json!({}),
+    );
+    let gql = said_of(
+        &s,
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &body,
+        Refusal::RefDelete,
+    );
+    says_instead(&gql, "ask the person to delete it on the forge");
+}
+
+#[test]
+fn a_tag_that_is_refused_is_the_persons_to_make() {
+    purlis_core::unsteered!();
+    // A REST tag the hold does not take (a route with no held sink installed).
+    let s = Scene::new();
+    let sha = "a".repeat(40);
+    let rest = format!(r#"{{"ref":"refs/tags/v1.0.0","sha":"{sha}"}}"#);
+    let text = said_of(
+        &s,
+        "POST",
+        "api.github.com",
+        "/repos/acme/app/git/refs",
+        rest.as_bytes(),
+        Refusal::RefTag,
+    );
+    says_instead(&text, "is the person's to make on the forge");
+    // GraphQL's `createRef` of a tag is refused, and nobody is asked.
+    let asks = Asks::default();
+    let s = holding(&asks, |proxy| proxy);
+    let body = graphql(
+        &format!(
+            r#"mutation{{ createRef(input:{{repositoryId:"R_acme_app", name:"refs/tags/v1.0.0", oid:"{sha}"}}){{ clientMutationId }} }}"#
+        ),
+        serde_json::json!({}),
+    );
+    let out = s.send("POST", "api.github.com", "/graphql", &body);
+    assert!(is_refused(&out, Refusal::RefTag), "{out:?}");
+    assert!(asks.0.lock().unwrap().is_empty(), "nobody was asked");
+}
+
+#[test]
+fn a_commit_made_through_the_api_is_told_to_commit_and_push() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let github = graphql(
+        r#"mutation{ createCommitOnBranch(input:{branch:{repositoryNameWithOwner:"acme/app", branchName:"x"}, message:{headline:"m"}, expectedHeadOid:"abc"}){ clientMutationId } }"#,
+        serde_json::json!({}),
+    );
+    let text = said_of(
+        &s,
+        "POST",
+        "api.github.com",
+        "/graphql",
+        &github,
+        Refusal::CommitWrite,
+    );
+    says_instead(&text, "`purlis worktree commit`");
+    assert!(text.contains("`purlis worktree push`"), "{text}");
+}
+
+#[test]
+fn a_tag_made_through_the_rest_ref_route_is_still_held_for_the_persons_press() {
+    purlis_core::unsteered!();
+    let asks = Asks::default();
+    let s = holding(&asks, |proxy| proxy);
+    let sha = "a".repeat(40);
+    let out = s.send(
+        "POST",
+        "api.github.com",
+        "/repos/acme/app/git/refs",
+        format!(r#"{{"ref":"refs/tags/v1.0.0","sha":"{sha}"}}"#).as_bytes(),
+    );
+    assert!(matches!(out, Outcome::Held(_)), "{out:?}");
+    assert_eq!(asks.0.lock().unwrap().len(), 1, "the person was asked");
+}
+
+#[test]
+fn a_ref_written_through_graphql_is_refused_as_a_ref_write_and_pointed_at_the_push() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let sha = "a".repeat(40);
+    for mutation in [
+        format!(
+            r#"createRef(input:{{repositoryId:"R_acme_app", name:"refs/heads/feature", oid:"{sha}"}})"#
+        ),
+        format!(r#"updateRef(input:{{refId:"REF_1", oid:"{sha}", force:true}})"#),
+        format!(
+            r#"updateRefs(input:{{repositoryId:"R_acme_app", refUpdates:[{{name:"refs/heads/feature", afterOid:"{sha}"}}]}})"#
+        ),
+    ] {
+        let body = graphql(
+            &format!("mutation{{ {mutation}{{ clientMutationId }} }}"),
+            serde_json::json!({}),
+        );
+        let text = said_of(
+            &s,
+            "POST",
+            "api.github.com",
+            "/graphql",
+            &body,
+            Refusal::RefWrite,
+        );
+        assert!(
+            text.starts_with("purlis doesn't carry this request (`POST /graphql` on "),
+            "{mutation}: {text}"
+        );
+        points_at_the_push(&text);
+    }
 }
 
 #[test]

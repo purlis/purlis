@@ -1,0 +1,18 @@
+/* Copyright 2026 Purlis */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* **The explorer-head family in forced colours** (N2.1 #8179, R-382): the rule under the head in
+   the words' system colour, so the head still ends where its files begin; and a button on it
+   under the pointer or pressed in the system's highlight, which its steps stand for. */
+@media (forced-colors: active) {
+  [data-scope="explorer-head"][data-part="root"] {
+    border-block-end-color: CanvasText;
+  }
+
+  [data-scope="explorer-head"]
+    [data-scope="button"]:is([data-hovered], [data-open], [data-pressed]) {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background-color: Highlight;
+  }
+}

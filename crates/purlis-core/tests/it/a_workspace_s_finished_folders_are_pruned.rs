@@ -71,6 +71,7 @@ fn pruned_by(
             repo: None,
             dry_run,
             keep_branches,
+            no_wait: false,
             forge: purlis_core::finished::Forge::none(),
             open: &open,
             records: &purlis_core::sweep::Memory::new().unwrap(),
@@ -463,6 +464,7 @@ fn pruned_asking(
             repo: None,
             dry_run,
             keep_branches: false,
+            no_wait: false,
             forge: Forge::asking(forge),
             open: &purlis_core::prune::by_a_terminal,
             records: &purlis_core::sweep::Memory::new().unwrap(),
@@ -590,7 +592,7 @@ fn offline_a_branch_ahead_of_its_base_is_kept_saying_the_forge_could_not_be_aske
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let (lane, _) = a_lane_inside_a_merged_head(&f);
-    let offline = |_: &str, _: &str| Request::Unasked("the forge did not answer".to_owned());
+    let offline = |_: &str, _: &str| Request::Unasked("the forge did not answer".into());
 
     let (_, said) = pruned_asking(&f, false, &offline);
 
@@ -701,6 +703,7 @@ fn removed_from_the_explorer(
             open: &purlis_core::dispatchplace::OpenChats::nobody,
             isolation: &purlis_core::worktree::git::Isolated::default(),
             now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            queue: None,
         },
     )
 }
@@ -826,6 +829,7 @@ fn the_explorer_s_remove_leaves_a_carried_folder_a_chat_holds_or_another_links_i
             open: &nine_open,
             isolation: &purlis_core::worktree::git::Isolated::default(),
             now: jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+            queue: None,
         },
     );
     assert!(removed.is_err(), "{removed:?}");
@@ -1070,7 +1074,7 @@ fn offline_a_plain_removal_says_the_forge_could_not_be_asked() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let (lane, _) = a_lane_inside_a_merged_head(&f);
-    let offline = |_: &str, _: &str| Request::Unasked("the forge did not answer".to_owned());
+    let offline = |_: &str, _: &str| Request::Unasked("the forge did not answer".into());
     let mut said = Vec::new();
 
     let code = purlis_core::piececmd::remove(
@@ -1265,9 +1269,12 @@ fn an_on_base_branch_outside_the_clone_s_head_is_deleted() {
     assert!(!lane.exists(), "{said}");
     assert!(!has_branch(&f.clone, "lane"), "{said}");
     // By the removal itself, not left for the pass over branches whose folder is gone.
-    assert!(
-        said.contains("Removed api · lane\nDeleted branch lane\n"),
-        "{said}"
-    );
+    let removed = if purlis_core::sweep::removes_through_the_trash() {
+        // Through the trash: the branch first, then the removal in design §3.6's words.
+        "Deleted branch lane\nRemoved api · lane. Its branch was deleted."
+    } else {
+        "Removed api · lane\nDeleted branch lane\n"
+    };
+    assert!(said.contains(removed), "{said}");
     assert!(!said.contains("Kept branch lane"), "{said}");
 }

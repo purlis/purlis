@@ -196,7 +196,7 @@ impl Recorded for FakeRecorded {
             ));
         }
     }
-    fn forget_created(&self, gone: &[CreatedBranch]) {
+    fn forget_created(&self, _project: &Path, _chat: &str, gone: &[CreatedBranch]) {
         for ended in gone {
             lock(&self.cut).push((
                 PathBuf::new(),
@@ -2344,7 +2344,7 @@ fn a_runner_whose_every_repo_is_pinned_is_refused_and_does_not_keep_its_token_co
     lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
     assert!(matches!(
         scene.routes.for_runner(&runner(), "chat-9", "job-1"),
-        RunnerForward::Refused
+        RunnerForward::Pinned
     ));
 }
 
@@ -3442,4 +3442,464 @@ async fn a_stream_reaching_an_app_with_no_forge_routes_is_answered_403_as_any_re
         "{answer:?}"
     );
     assert!(answer.contains(forwarded::REFUSED), "{answer:?}");
+}
+
+// ---- a runner chat's start (#8734, B) ----
+
+#[test]
+fn a_runner_chats_start_holds_a_route_made_for_its_runner_until_its_session_takes_it() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("not refused")
+        .expect("a route for its runner");
+    assert!(guard.params().is_some());
+    // Its runner's streams reach it; a desktop chat's route would refuse them.
+    assert!(
+        scene
+            .routes
+            .forwarded(&runner(), "job-1", Door::Plain)
+            .is_ok()
+    );
+    guard.commit(4);
+    assert!(scene.routes.is_live("job-1"), "its session holds it");
+
+    // A start that returns before its chat opens leaves no route behind.
+    lock(&scene.pairing.runs).insert("job-2".to_owned(), PathBuf::from("/p/one"));
+    drop(
+        scene
+            .routes
+            .guard_runner(&runner(), "chat-9", "job-2", RunnerSandbox::On),
+    );
+    assert!(!scene.routes.is_live("job-2"));
+}
+
+#[test]
+fn a_runner_chat_whose_runner_is_not_paired_or_names_no_project_starts_with_no_route() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    assert!(
+        scene
+            .routes
+            .guard_runner(&peer("runner-9", 1), "chat-9", "job-1", RunnerSandbox::On)
+            .is_ok_and(|route| route.is_none())
+    );
+    assert!(
+        scene
+            .routes
+            .guard_runner(&runner(), "chat-9", "job-404", RunnerSandbox::On)
+            .is_ok_and(|route| route.is_none())
+    );
+    assert!(!scene.routes.is_live("job-1"));
+    assert!(!scene.routes.is_live("job-404"));
+}
+
+#[test]
+fn a_runner_chats_start_carries_its_routes_sentinel_certificate_hosts_and_repos() {
+    use purlis_session_protocol::forge::{Repo, RepoKind};
+    let scene = Scene::new();
+    let params = runner_route(&scene, "job-1");
+
+    let carried = forwarded::start_of(&params).expect("its certificate is read");
+
+    assert_eq!(carried.sentinel, params.sentinel);
+    assert_eq!(carried.ca, std::fs::read_to_string(&params.ca).unwrap());
+    assert!(
+        !carried.ca.is_empty(),
+        "the route's certificate, not nothing"
+    );
+    let mut hosts = carried.hosts.clone();
+    hosts.sort();
+    assert!(hosts.contains(&"github.com".to_owned()), "{hosts:?}");
+    assert!(hosts.contains(&"gitlab.com".to_owned()), "{hosts:?}");
+    let mut repos = carried.repos;
+    repos.sort_by(|a, b| a.host.cmp(&b.host));
+    assert_eq!(
+        repos,
+        [
+            Repo {
+                host: "github.com".into(),
+                owner: "acme".into(),
+                name: "app".into(),
+                kind: RepoKind::GitHub,
+            },
+            Repo {
+                host: "gitlab.com".into(),
+                owner: "group".into(),
+                name: "proj".into(),
+                kind: RepoKind::GitLab,
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_links_runner_is_looked_up_once_and_a_link_that_reached_none_is_looked_up_again() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let found = Arc::new(AtomicBool::new(false));
+    let link = {
+        let (asked, found) = (Arc::clone(&asked), Arc::clone(&found));
+        forwarded::LinkPeer::new(move || {
+            asked.fetch_add(1, Ordering::SeqCst);
+            found.load(Ordering::SeqCst).then(runner)
+        })
+    };
+
+    assert_eq!(link.peer(), None);
+    assert_eq!(link.peer(), None);
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "no one yet: asked again");
+
+    found.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        assert_eq!(link.peer(), Some(runner()));
+    }
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        3,
+        "found once, kept for the link"
+    );
+}
+
+#[test]
+fn a_runner_chat_whose_projects_every_repo_is_pinned_is_refused_not_left_to_its_tokens() {
+    let scene = Scene::pinning(&["github.com", "gitlab.com"]);
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    let refused = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .err()
+        .expect("refused, not started with its tokens");
+
+    assert_eq!(refused, RUNNER_CHAT_PINNED);
+    assert!(!scene.routes.is_live("job-1"));
+}
+
+#[test]
+fn a_runner_chat_put_back_is_owed_a_route_its_program_holds_and_one_still_live_is_kept_as_it_is() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    // The app that started it is gone, and its route with it: one is made anew, which the running
+    // program holds no sentinel of, so the chat is owed a restart that hands it one.
+    let anew = scene
+        .routes
+        .guard_runner_reattached(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("a route for its runner");
+    assert!(
+        anew.params().is_none(),
+        "nothing is handed to a running program"
+    );
+    assert!(anew.leaves_its_program_without_a_route());
+    anew.commit(4);
+
+    // This app still holds its route: it is kept as it is, and nothing is owed.
+    let kept = scene
+        .routes
+        .guard_runner_reattached(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("its route");
+    assert!(!kept.leaves_its_program_without_a_route());
+    drop(kept);
+    assert!(
+        scene.routes.is_live("job-1"),
+        "a kept route is not stopped by its guard"
+    );
+}
+
+#[test]
+fn a_runner_chat_run_without_the_sandbox_gets_no_route_started_or_put_back() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    let started = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::Off)
+        .expect("not refused");
+    let again =
+        scene
+            .routes
+            .guard_runner_reattached(&runner(), "chat-9", "job-1", RunnerSandbox::Off);
+
+    assert!(started.is_none(), "nothing on the runner is wired to one");
+    assert!(
+        again.is_none(),
+        "and no restart is owed for a route its restart would not get"
+    );
+    assert!(!scene.routes.is_live("job-1"));
+}
+
+#[test]
+fn a_runner_chat_run_without_the_sandbox_on_a_project_whose_every_repo_is_pinned_is_refused() {
+    let scene = Scene::pinning(&["github.com", "gitlab.com"]);
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    let refused = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::Off)
+        .err()
+        .expect("refused, not started with its runner's tokens");
+
+    assert_eq!(refused, RUNNER_CHAT_PINNED);
+}
+
+#[test]
+fn a_runner_chat_on_a_project_with_some_repos_pinned_gets_a_route_serving_only_the_others() {
+    let scene = Scene::pinning(&["github.com"]);
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("not refused: one of its repos is not pinned")
+        .expect("a route");
+    let carried = forwarded::start_of(guard.params().expect("handed to its start")).unwrap();
+
+    assert_eq!(carried.hosts, ["gitlab.com"]);
+}
+
+#[test]
+fn a_runner_route_its_start_cannot_read_is_let_go_of_and_holds_no_place() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("not refused")
+        .expect("a route");
+    std::fs::remove_file(&guard.params().expect("handed to its start").ca).unwrap();
+
+    let (route, forge) = forwarded::read_into_its_start(guard);
+
+    assert!(route.is_none() && forge.is_none(), "nothing carried");
+    assert!(!scene.routes.is_live("job-1"), "and the route let go of");
+}
+
+#[test]
+fn a_runner_route_its_host_ignored_is_let_go_of_and_holds_no_place() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("not refused")
+        .expect("a route");
+
+    let kept = forwarded::unless_its_host_ignored(guard, true);
+
+    assert!(kept.is_none());
+    assert!(!scene.routes.is_live("job-1"), "the route let go of");
+}
+
+#[test]
+fn a_runner_route_its_host_read_is_kept() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+    let guard = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("not refused")
+        .expect("a route");
+
+    let (route, forge) = forwarded::read_into_its_start(guard);
+    let kept = forwarded::unless_its_host_ignored(route.expect("read"), false);
+
+    assert!(forge.is_some() && kept.is_some());
+    assert!(scene.routes.is_live("job-1"));
+}
+
+// ---- a pool's own runner (#8734, C) ----
+
+/// The repos a runner route carries to its start, as `host/owner/name`.
+fn carried_repos(params: &RouteParams) -> Vec<String> {
+    let mut repos: Vec<String> = forwarded::start_of(params)
+        .expect("its certificate is read")
+        .repos
+        .into_iter()
+        .map(|repo| format!("{}/{}/{}", repo.host, repo.owner, repo.name))
+        .collect();
+    repos.sort();
+    repos
+}
+
+#[test]
+fn a_pool_runners_chat_gets_a_route_of_the_project_this_desktop_started_it_for() {
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    // A pool's own runner serves any project's chats: its pairing names none.
+    assert!(
+        scene
+            .routes
+            .guard_runner(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+            .is_ok_and(|route| route.is_none())
+    );
+
+    let guard = scene
+        .routes
+        .guard_pool_runner(
+            &runner(),
+            "chat-9",
+            "job-1",
+            Path::new("/p/one"),
+            RunnerSandbox::On,
+        )
+        .expect("not refused")
+        .expect("a route of the project its start names");
+
+    assert_eq!(
+        carried_repos(guard.params().unwrap()),
+        ["github.com/acme/app", "gitlab.com/group/proj"]
+    );
+    assert!(
+        scene
+            .routes
+            .forwarded(&runner(), "job-1", Door::Plain)
+            .is_ok()
+    );
+    guard.commit(4);
+    assert!(scene.routes.is_live("job-1"));
+}
+
+#[test]
+fn a_pool_runners_chat_is_held_to_the_project_its_start_names_whatever_its_runner_is_paired_for() {
+    let scene = Scene::new();
+    scene
+        .recorded
+        .record("/p/two", vec![(Kind::GitHub, "github.com", "acme/other")]);
+    scene.recorded.bind("/p/two", "github.com", "alice");
+    // Were the pairing to name another project for the run, the start's is the one served.
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/two"));
+
+    let guard = scene
+        .routes
+        .guard_pool_runner(
+            &runner(),
+            "chat-9",
+            "job-1",
+            Path::new("/p/one"),
+            RunnerSandbox::On,
+        )
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        carried_repos(guard.params().unwrap()),
+        ["github.com/acme/app", "gitlab.com/group/proj"]
+    );
+}
+
+#[test]
+fn a_pool_runners_chat_on_a_runner_not_paired_or_another_key_or_without_the_sandbox_gets_no_route()
+{
+    use purlis_session_protocol::forge::Door;
+    let scene = Scene::new();
+    let one = Path::new("/p/one");
+    for (peer, sandbox) in [
+        (peer("runner-9", 7), RunnerSandbox::On),
+        // The runner's device, with another key.
+        (peer("runner-1", 8), RunnerSandbox::On),
+        (runner(), RunnerSandbox::Off),
+    ] {
+        assert!(
+            scene
+                .routes
+                .guard_pool_runner(&peer, "chat-9", "job-1", one, sandbox)
+                .is_ok_and(|route| route.is_none()),
+            "{peer:?} {sandbox:?}"
+        );
+        assert!(!scene.routes.is_live("job-1"));
+    }
+    scene.pairing.removed.store(true, Ordering::SeqCst);
+    assert!(
+        scene
+            .routes
+            .guard_pool_runner(&runner(), "chat-9", "job-1", one, RunnerSandbox::On)
+            .is_ok_and(|route| route.is_none())
+    );
+
+    // A route made for the runner as its start found it serves no other key's streams.
+    scene.pairing.removed.store(false, Ordering::SeqCst);
+    let guard = scene
+        .routes
+        .guard_pool_runner(&runner(), "chat-9", "job-1", one, RunnerSandbox::On)
+        .unwrap()
+        .unwrap();
+    guard.commit(4);
+    assert_eq!(
+        scene
+            .routes
+            .forwarded(&peer("runner-1", 8), "job-1", Door::Plain),
+        Err(forwarded::NotServed::NotPaired)
+    );
+}
+
+#[test]
+fn a_pool_runners_chat_whose_projects_every_repo_is_pinned_is_refused_with_or_without_the_sandbox()
+{
+    let scene = Scene::pinning(&["github.com", "gitlab.com"]);
+    for sandbox in [RunnerSandbox::On, RunnerSandbox::Off] {
+        let refused = scene
+            .routes
+            .guard_pool_runner(&runner(), "chat-9", "job-1", Path::new("/p/one"), sandbox)
+            .err()
+            .expect("refused, not started with its tokens");
+        assert_eq!(refused, RUNNER_CHAT_PINNED);
+        assert!(!scene.routes.is_live("job-1"));
+    }
+}
+
+#[test]
+fn a_pool_runners_chat_put_back_is_owed_a_route_of_its_starts_project_and_one_still_live_is_kept() {
+    let scene = Scene::new();
+    let one = Path::new("/p/one");
+
+    let owed = scene
+        .routes
+        .guard_pool_runner_reattached(&runner(), "chat-9", "job-1", one, RunnerSandbox::On)
+        .expect("a route made for it");
+    assert!(owed.params().is_none(), "its program is handed nothing");
+    assert!(owed.leaves_its_program_without_a_route());
+    owed.commit(4);
+    assert!(scene.routes.is_live("job-1"));
+
+    let kept = scene
+        .routes
+        .guard_pool_runner_reattached(&runner(), "chat-9", "job-1", one, RunnerSandbox::On)
+        .expect("the live route");
+    assert!(!kept.leaves_its_program_without_a_route());
+    assert!(
+        scene
+            .routes
+            .guard_pool_runner_reattached(&runner(), "chat-8", "job-2", one, RunnerSandbox::Off)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_runner_chat_put_back_and_owed_a_restart_has_a_route_carried_on_its_restarts_start() {
+    let scene = Scene::new();
+    lock(&scene.pairing.runs).insert("job-1".to_owned(), PathBuf::from("/p/one"));
+    let anew = scene
+        .routes
+        .guard_runner_reattached(&runner(), "chat-9", "job-1", RunnerSandbox::On)
+        .expect("a route for its runner");
+    assert!(anew.leaves_its_program_without_a_route(), "owed a restart");
+    anew.commit(4);
+
+    // Its restart is a new run of the same chat on the same runner, started afresh.
+    lock(&scene.pairing.runs).insert("job-2".to_owned(), PathBuf::from("/p/one"));
+    let restart = scene
+        .routes
+        .guard_runner(&runner(), "chat-9", "job-2", RunnerSandbox::On)
+        .expect("not refused")
+        .expect("a route for its restart");
+    let carried = forwarded::start_of(restart.params().expect("handed to its start"))
+        .expect("carried on its start");
+
+    assert!(!carried.sentinel.is_empty());
+    assert!(!restart.leaves_its_program_without_a_route());
 }

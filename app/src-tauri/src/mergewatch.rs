@@ -26,7 +26,9 @@
 //!   reads as `Unchanged`.
 //! - **Budget** (R-229, R-230): one request per repo per interval whatever its branches, every
 //!   read background (`Caller::window()…background()`), so the account's meter holds it once the
-//!   hour is spent and never a person's call. No search, no webhook, no per-branch read.
+//!   hour is spent and never a person's call. No search, no webhook, no per-branch read. A
+//!   further read the consumer may make in a repo's round (GitHub's mergeability, #8855) is
+//!   paced as one of the watch's own: the interval counts it as it counts a repo.
 //!
 //! It also holds each held project's RequestCache (R-222), which that project's sweeper answers
 //! from, and which C3.1 tells what a changed list names.
@@ -42,6 +44,7 @@ use purlis_core::forge::poll::{self, Focus, Poller, WatchKey};
 use purlis_core::forge::pr::{Asking, Closed, Polled};
 use purlis_core::forge::{Account, Caller, ForgeError};
 use purlis_core::forklock::counting::Carried;
+use purlis_core::sweep::ListedFolder;
 use purlis_core::sweep::sweeper::Listing;
 
 /// What one read of a closed list answered.
@@ -54,8 +57,10 @@ pub(crate) trait Lists: Send + Sync {
     fn usage(&self, account: &Account) -> Usage;
 }
 
-/// Who hears each read: one consumer for every watch, which C3.1 fills.
-pub(crate) type Hears = Arc<dyn Fn(&WatchKey, &Read) + Send + Sync>;
+/// Who hears each read: one consumer for every watch, which C3.1 fills. It answers **the most
+/// further forge reads the repo's next round may make** beyond its list (#8855: GitHub's one
+/// mergeability read), which the watch paces as reads of its own.
+pub(crate) type Hears = Arc<dyn Fn(&WatchKey, &Read) -> u32 + Send + Sync>;
 
 /// Which repo of a clone a forge account reads it as: `None` where it has no forge or no
 /// purlis sign-in on it, and is not watched.
@@ -125,6 +130,13 @@ struct Inner {
     clones: BTreeMap<CloneAt, Option<WatchKey>>,
     watches: BTreeMap<Account, MergeWatch>,
     caches: BTreeMap<PathBuf, Arc<RequestCache>>,
+    /// Each watched clone's folders, as its project's last listing named them: what a changed
+    /// list is matched against (C3.1).
+    folders: BTreeMap<CloneAt, Vec<ListedFolder>>,
+    /// The token of the sweeper that holds each plane now ([`MergeWatches::holding`]).
+    holders: BTreeMap<PathBuf, u64>,
+    /// The token the next hold gets.
+    tokens: u64,
 }
 
 fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -181,6 +193,13 @@ impl MergeWatches {
                 repo: repo.clone(),
             };
             if with_folders.contains(repo.as_str()) {
+                let folders: Vec<ListedFolder> = listing
+                    .folders
+                    .iter()
+                    .filter(|one| !one.gone && one.folder.repo == *repo)
+                    .cloned()
+                    .collect();
+                lock(&self.inner).folders.insert(at.clone(), folders);
                 self.watch_clone(at);
             } else {
                 self.unwatch_clone(&at);
@@ -229,6 +248,7 @@ impl MergeWatches {
     /// Watch clone `at` no more. Its repo stays watched while another clone reads it.
     pub(crate) fn unwatch_clone(&self, at: &CloneAt) {
         let mut inner = lock(&self.inner);
+        inner.folders.remove(at);
         let Some(Some(key)) = inner.clones.remove(at) else {
             return;
         };
@@ -251,10 +271,31 @@ impl MergeWatches {
         }
     }
 
-    /// **The project at `plane` is let go of**: none of its clones is watched, and its cache
-    /// goes.
-    pub(crate) fn let_go(&self, plane: &Path) {
+    /// **The project at `plane` is held by a sweeper**: answers the token
+    /// [`MergeWatches::let_go`] names this hold by, so the end of an older sweeper of the same
+    /// plane lets go of nothing a newer one holds.
+    pub(crate) fn holding(&self, plane: &Path) -> u64 {
         let mut inner = lock(&self.inner);
+        inner.tokens = inner.tokens.wrapping_add(1);
+        let token = inner.tokens;
+        inner.holders.insert(plane.to_path_buf(), token);
+        token
+    }
+
+    /// **The project at `plane`, held under `token`, is let go of**: none of its clones is
+    /// watched, and its cache goes. Where a newer sweeper holds the plane, the project held
+    /// again before this one's sweeper ended, nothing is let go: its cache and clones are that
+    /// sweeper's now.
+    pub(crate) fn let_go(&self, plane: &Path, token: u64) {
+        let mut inner = lock(&self.inner);
+        if inner
+            .holders
+            .get(plane)
+            .is_some_and(|holder| *holder != token)
+        {
+            return;
+        }
+        inner.holders.remove(plane);
         let clones: Vec<CloneAt> = inner
             .clones
             .keys()
@@ -266,6 +307,29 @@ impl MergeWatches {
         for at in clones {
             self.unwatch_clone(&at);
         }
+    }
+
+    /// **The repo clone `at` is read as** on its forge; `None` where it is not watched, or has
+    /// no forge or sign-in.
+    pub(crate) fn key_of(&self, at: &CloneAt) -> Option<WatchKey> {
+        lock(&self.inner).clones.get(at).cloned().flatten()
+    }
+
+    /// **Every watched clone that reads as `key`**, with its folders as its project's last
+    /// listing named them (C3.1): what a changed list of `key`'s repo is matched against.
+    pub(crate) fn clones_of(&self, key: &WatchKey) -> Vec<(CloneAt, Vec<ListedFolder>)> {
+        let inner = lock(&self.inner);
+        inner
+            .clones
+            .iter()
+            .filter(|(_, read_as)| read_as.as_ref() == Some(key))
+            .map(|(at, _)| {
+                (
+                    at.clone(),
+                    inner.folders.get(at).cloned().unwrap_or_default(),
+                )
+            })
+            .collect()
     }
 
     /// **The window's focus** (R-228): takes effect at once. Showing a window after a hidden
@@ -359,6 +423,9 @@ struct State {
     changes: u64,
     /// The repos read at least once in this watch's life: the others are read whole.
     read: BTreeSet<WatchKey>,
+    /// **The further reads each repo's next round may make**, as its consumer last answered
+    /// (#8855): paced as reads of the watch's own, so they and the lists stay in the hour.
+    also: BTreeMap<WatchKey, u32>,
 }
 
 impl MergeWatch {
@@ -377,6 +444,7 @@ impl MergeWatch {
                 stopped: false,
                 changes: 0,
                 read: BTreeSet::new(),
+                also: BTreeMap::new(),
             }),
             parts,
         });
@@ -422,6 +490,7 @@ impl MergeWatch {
         self.shared.changed(|state, _| {
             state.poller.forget(key);
             state.read.remove(key);
+            state.also.remove(key);
             empty = state.poller.is_empty();
         });
         empty
@@ -494,7 +563,11 @@ fn watching(shared: &Shared) {
             let focus = if shown { state.focus } else { Focus::Hidden };
             let wall = parts.time.wall() / 1_000;
             let now = shared.now();
-            let every = poll::interval(focus, state.poller.len(), &usage, wall);
+            // Each repo's list, and each further read its round may make (#8855).
+            let reads = state.also.values().fold(state.poller.len(), |reads, also| {
+                reads.saturating_add(usize::try_from(*also).unwrap_or(usize::MAX))
+            });
+            let every = poll::interval(focus, reads, &usage, wall);
             let due = state.poller.due(now, every);
             let due: Vec<(WatchKey, Asking)> = due
                 .into_iter()
@@ -533,7 +606,11 @@ fn watching(shared: &Shared) {
                     state.read.remove(&key);
                 }
             }
-            (parts.hears)(&key, &read);
+            let also = (parts.hears)(&key, &read);
+            let mut state = lock(&shared.state);
+            if state.poller.keys().any(|one| *one == key) {
+                state.also.insert(key, also);
+            }
         }
         let at = next.map_or(u64::MAX, |secs| secs.saturating_mul(1_000));
         if at <= parts.time.monotonic() {

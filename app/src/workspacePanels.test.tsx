@@ -38,6 +38,7 @@ function piece(name: string, on: Record<string, unknown> = {}) {
     piece: name,
     path: `/home/dev/plane/workspaces/alpha/.worktrees/svc/${name}`,
     branch: name,
+    name: name,
     wired: true,
     stale: false,
     ...on,

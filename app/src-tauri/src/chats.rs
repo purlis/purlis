@@ -887,6 +887,18 @@ pub enum StartRecorded {
     NotRecorded,
 }
 
+/// **A chat the window holds that no program of its runs for** ([`Chats::without_a_program`],
+/// #8926): what the sweeper adds to the session host's answer of who is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoProgram {
+    /// Its stable id (ADR 0066), where it has one.
+    pub(crate) id: Option<String>,
+    /// The number its tab is drawn under, where it has one.
+    pub(crate) number: Option<u32>,
+    /// The folder it stands in.
+    pub(crate) cwd: Option<PathBuf>,
+}
+
 /// Every chat the app has open, and which of them is in front.
 pub struct Chats {
     /// The open project's root, as the app holds it (#1410): the project of every chat
@@ -994,6 +1006,13 @@ pub struct Chats {
     /// ([`Self::begin_put_back`], `crate::restoring`). The window draws their tabs as
     /// restoring, and every record written meanwhile holds them as they were recorded.
     coming: Mutex<Vec<Coming>>,
+    /// Whether a launch has registered the chats its record holds ([`Self::begin_put_back`]):
+    /// until then a chat it would put back hibernated is not among [`Self::without_a_program`]
+    /// (#8926).
+    put_back_begun: AtomicBool,
+    /// Whether the record the launch put back was refused ([`Self::put_back_unread`]): what it
+    /// registered is then not what the chats are, so which of them sleep is not known either.
+    put_back_unread: AtomicBool,
     /// What lets a few of them start at once, across every project.
     gate: Arc<crate::restoring::Gate>,
     /// In a test: the numbers of the launch's chats, in the order each was taken to start
@@ -1992,6 +2011,8 @@ impl Chats {
             front: Mutex::new(None),
             would_not_start: Mutex::new(Vec::new()),
             coming: Mutex::new(Vec::new()),
+            put_back_begun: AtomicBool::new(false),
+            put_back_unread: AtomicBool::new(false),
             gate: crate::restoring::Gate::shared(),
             #[cfg(test)]
             taken: Mutex::new(Vec::new()),
@@ -5745,10 +5766,59 @@ impl Chats {
                 self.started_afresh(id);
             }
         }
+        // A person's own opt-out of a chat the runner composes (#2446), as the run recorded it
+        // where it is put back (#8734).
+        let runner_without_sandbox =
+            runner_runs_it_without_sandbox(reattaching, chat.unsandboxed, unsandboxed);
+        // Only a chat its runner composes in the sandbox is wired to its doors (#8734).
+        #[cfg(feature = "forge-wiring")]
+        let runner_sandbox = if runner_without_sandbox {
+            crate::forgeroute::RunnerSandbox::Off
+        } else {
+            crate::forgeroute::RunnerSandbox::On
+        };
         // Timed as a phase of its own (#8408): a slow forge read is never the sandbox's.
         #[cfg(feature = "forge-wiring")]
         let route = purlis_core::opening::phase("route", || {
+            // **A chat started on a runner gets its runner's route** (#8734), made below once
+            // its runner is known, never one of this desktop's own. **One put back** is held to
+            // its fresh runner's route: kept where this app still holds it, or made anew where
+            // the app that started it took it with it, and then its program, which holds that
+            // app's sentinel, is owed a restart that hands it one (as a desktop chat's is).
             if reattaching && on_a_runner() {
+                return Ok(identity
+                    .id
+                    .as_deref()
+                    .zip(identity.run.as_deref())
+                    .zip(self.pools_in.as_ref())
+                    .and_then(|((chat_id, run), config)| {
+                        if let Some(peer) =
+                            crate::forgeroute::pairings::fresh_runner_of(config, chat_id)
+                        {
+                            return crate::forgeroute::guard_runner_reattached(
+                                &peer,
+                                chat_id,
+                                run,
+                                runner_sandbox,
+                            );
+                        }
+                        // On its pool's own runner (#8734, C): of the project this window
+                        // holds it in, never one the runner names, for the runner its link
+                        // reached (a draining one among them), by the key it was pinned with,
+                        // and only a pool's own: a fresh runner is served by its own pairing.
+                        let reached = self.sessions.runner_reached_by(chat.number?)?;
+                        let peer =
+                            crate::forgeroute::pairings::pool_runner_reached(config, &reached)?;
+                        crate::forgeroute::guard_pool_runner_reattached(
+                            &peer,
+                            chat_id,
+                            run,
+                            &self.project,
+                            runner_sandbox,
+                        )
+                    }));
+            }
+            if on_the_runner {
                 return Ok(None);
             }
             identity
@@ -5822,6 +5892,48 @@ impl Chats {
                 chosen.own.map(|own| own.name)
             }
             _ => None,
+        };
+        // **Its route on this desktop, made for the runner it starts on** (#8734; ADR 0128 D9 as
+        // amended 2026-12-03 and 2026-12-04): a chat's fresh runner names the project and the
+        // chat it serves ([`crate::forgeroute::pairings`]), and its pairing names this checkout,
+        // written at its making. **A pool's own runner** serves any project's chats, so its
+        // chat's route is of the project this window starts it in, for the pool's runner as a
+        // link to the pool reaches it now, by the key it was pinned with. Its start carries it to
+        // the runner, which opens doors for its chat from it. A chat the runner runs without its
+        // sandbox (nothing there is wired to a route), or a route that cannot be made, leaves the
+        // chat the token connections it had; a project whose every repo is pinned is refused,
+        // with or without the sandbox.
+        #[cfg(feature = "forge-wiring")]
+        let route = match (route, own_runner.as_ref(), &self.pools_in) {
+            (None, Some(_), Some(config)) => identity
+                .id
+                .as_deref()
+                .zip(identity.run.as_deref())
+                .and_then(|(chat_id, run)| {
+                    let peer = crate::forgeroute::pairings::fresh_runner_of(config, chat_id)?;
+                    crate::forgeroute::guard_runner(&peer, chat_id, run, runner_sandbox).transpose()
+                })
+                .transpose()?,
+            (None, None, Some(config)) if on_the_runner => identity
+                .id
+                .as_deref()
+                .zip(identity.run.as_deref())
+                .and_then(|(chat_id, run)| {
+                    let pool = self
+                        .sessions
+                        .pool_for(workspace.as_deref(), chat.runs_on.as_ref())?;
+                    let peer = crate::forgeroute::pairings::pool_runner_of(config, &pool)?;
+                    crate::forgeroute::guard_pool_runner(
+                        &peer,
+                        chat_id,
+                        run,
+                        &self.project,
+                        runner_sandbox,
+                    )
+                    .transpose()
+                })
+                .transpose()?,
+            (route, ..) => route,
         };
         // A restart there sends none of this machine's branches over what the chat did (#4569).
         let its_code_is_there =
@@ -6732,13 +6844,6 @@ impl Chats {
                 );
             }
         };
-        // A person's own opt-out of a chat the runner composes (#2446).
-        let runner_without_sandbox = unsandboxed.is_some_and(|lifted| {
-            matches!(
-                lifted.by,
-                purlis_core::sandbox::By::Person | purlis_core::sandbox::By::YourLevel(_)
-            )
-        });
         // **Its prompt key** (#3369): the one its host kept, for a chat reattached; the one the
         // runner mints, for a chat it composes (answered below); a fresh one for a harness chat
         // this window composes. Never on its line and never in a record.
@@ -6777,6 +6882,20 @@ impl Chats {
                     .filter(|_| !runner_without_sandbox),
             );
         }
+        // What its start carries of its runner's route (#8734): read here, as the chat starts. A
+        // route that cannot be read is let go of here, so it holds no place of its runner's.
+        #[cfg(feature = "forge-wiring")]
+        let (route, forge) = match route {
+            Some(route) if on_the_runner => {
+                crate::forgeroute::forwarded::read_into_its_start(route)
+            }
+            route => (route, None),
+        };
+        #[cfg(not(feature = "forge-wiring"))]
+        let forge = None;
+        // Its host read none of it (#8734): the route serves nothing, and is let go of below.
+        #[cfg_attr(not(feature = "forge-wiring"), allow(unused_assignments))]
+        let mut forge_ignored = false;
         let opened = match (reattaching, chat.number) {
             (true, Some(number)) => self.sessions.reattach(number, &announce),
             _ if on_the_runner => self
@@ -6817,6 +6936,7 @@ impl Chats {
                         profile_held: profile_held.clone(),
                         alone,
                         size,
+                        forge,
                     },
                     composed_hearing.unwrap_or_default(),
                     &announce,
@@ -6834,6 +6954,7 @@ impl Chats {
                     confinement = composed.confinement;
                     prompt_key = composed.prompt_key;
                     armed_skills = composed.armed_skills;
+                    forge_ignored = composed.forge_ignored;
                     // What its persona names that its runner lacks, by that runner's own
                     // reading of its harness (#2977), named as its link reached it, or by its
                     // pool where the link names no runner.
@@ -6912,6 +7033,11 @@ impl Chats {
                 gone(announced);
             }
         })?;
+        // Who it is, told to its host, which names it by this id when asked who is open, where
+        // its start named none (#8926): a start the window composed, or a chat put back.
+        if let Some(id) = &identity.id {
+            self.sessions.known_as(session, id);
+        }
         if let Some(why) = lock(&sign_in_unnamed).take() {
             let _ = self.close(session);
             return Err(purlis_core::secrets::brokered::not_named_said(&why));
@@ -7111,8 +7237,11 @@ impl Chats {
             let _ = self.close(session);
             return Err(LETTING_GO.to_owned());
         }
+        // A route its runner's host did not read is let go of: it holds a place of its runner's.
         #[cfg(feature = "forge-wiring")]
-        if let Some(route) = route {
+        if let Some(route) = route.and_then(|route| {
+            crate::forgeroute::forwarded::unless_its_host_ignored(route, forge_ignored)
+        }) {
             // **A chat put back whose program holds the old app's sentinel** (#7962; ADR 0128,
             // amended 2026-11-27): its own git and gh are refused until a start hands it a route,
             // so it is owed a restart on its conversation, which the window takes at its next
@@ -9774,6 +9903,7 @@ impl Chats {
             self.put_back_asleep(one);
         }
         lock(&self.coming).extend(coming);
+        self.put_back_begun.store(true, Ordering::SeqCst);
         put_back
     }
 
@@ -9845,6 +9975,53 @@ impl Chats {
             chat: Chat { pid: None, ..chat },
         };
         lock(&self.open).insert(number, running);
+    }
+
+    /// **Whether the record about to be put back was refused** (#8926's review): told before
+    /// [`Self::begin_put_back`] registers it, so from its first chat to its last, and after,
+    /// [`Self::without_a_program`] does not know. A record read again by a Retry tells it again.
+    pub(crate) fn put_back_unread(&self, refused: bool) {
+        self.put_back_unread.store(refused, Ordering::SeqCst);
+    }
+
+    /// **The chats the window holds that no program of theirs runs for** (#8926), each by its
+    /// id where it has one, its number and the folder it stands in: one open hibernated or ended
+    /// with its runner, and one not back yet, still restoring or waiting to start. The session
+    /// host runs none of them, so its answer of who is open names none, and the sweeper's
+    /// reading adds them ([`crate::sweeper::HostSide`]), so each one's claims hold and its stand
+    /// counts. `None` until a launch has registered the chats its record holds: which of them
+    /// sleep is not known yet.
+    pub(crate) fn without_a_program(&self) -> Option<Vec<NoProgram>> {
+        if !self.put_back_begun.load(Ordering::SeqCst)
+            || self.put_back_unread.load(Ordering::SeqCst)
+        {
+            return None;
+        }
+        let of = |chat: &Chat, number: Option<u32>| NoProgram {
+            id: chat.identity.id.clone(),
+            number,
+            cwd: chat.cwd.clone(),
+        };
+        // Each read out under its own lock, none taken under another.
+        let mut none: Vec<NoProgram> = lock(&self.open)
+            .iter()
+            .filter(|(_, running)| {
+                running.chat.hibernated.is_some() || running.chat.ended_with_its_runner
+            })
+            .map(|(number, running)| of(&running.chat, Some(*number)))
+            .collect();
+        none.extend(
+            lock(&self.coming)
+                .iter()
+                .map(|one| of(&one.chat, Some(one.number))),
+        );
+        none.extend(
+            lock(&self.would_not_start)
+                .iter()
+                .map(|one| of(&one.chat, one.chat.number)),
+        );
+        none.sort_unstable_by_key(|one| one.number);
+        Some(none)
     }
 
     /// **The chats open hibernated by the mark their record holds**, by number (SC-4e, #7634):
@@ -11543,6 +11720,26 @@ fn start_named_or_minted() -> Option<purlis_session_protocol::steps::Starting> {
     steps::start_id()
         .is_none()
         .then(|| steps::starting(steps::StartId::mint()))
+}
+
+/// **Whether a chat's runner runs it without the sandbox** (#2446, #8734): at a start, where the
+/// person lifted it, by their own hand or their level, which the runner is told; never where only
+/// this machine has no sandbox, which the runner's own does not share. A chat put back is the
+/// run it was, so `recorded`, what that run started under, says, whatever a start would
+/// decide now.
+fn runner_runs_it_without_sandbox(
+    reattaching: bool,
+    recorded: bool,
+    lifted: Option<&purlis_core::sandbox::Lifted>,
+) -> bool {
+    use purlis_core::sandbox::By;
+    if reattaching {
+        // Its record holds any lift; only this machine's want of a sandbox, which holds now as
+        // it did then, was none of the runner's.
+        let only_here = lifted.is_some_and(|lifted| matches!(lifted.by, By::NoBackend(_)));
+        return recorded && !only_here;
+    }
+    lifted.is_some_and(|lifted| matches!(lifted.by, By::Person | By::YourLevel(_)))
 }
 
 #[cfg(test)]

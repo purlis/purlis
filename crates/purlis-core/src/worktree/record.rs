@@ -401,7 +401,7 @@ pub fn adopt(root: &Path, clone: &Path, folder: &Path) -> Result<String, String>
 /// Whether a worktree of `clone` other than `folder` has `branch` checked out, or whether that
 /// cannot be told (then it is taken as held).
 fn held_elsewhere(clone: &Path, folder: &Path, branch: &str) -> bool {
-    let Ok(said) = super::git::run(
+    let Ok(said) = super::walk::run(
         clone,
         &["worktree", "list", "--porcelain"],
         super::git::READ,
