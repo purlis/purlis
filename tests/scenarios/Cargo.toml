@@ -26,7 +26,7 @@ pem = "4"
 # The cells, pins and leg-report files are checked (and `live-pass diff` checks the reports it reads) by their JSON Schemas with the standard
 # validator. No network or file retrieval: every schema is read from `schema/` here.
 # `arbitrary-precision` because purlis-core turns serde_json's on for the whole build.
-jsonschema = { version = "0.61.2", default-features = false, features = ["arbitrary-precision"] }
+jsonschema = { version = "0.65.0", default-features = false, features = ["arbitrary-precision"] }
 
 [dev-dependencies]
 # The resolver seam (`purlis_core::sandbox::names`) and the proxies built with it, for the
