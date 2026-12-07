@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796625259778,
+  "lastUpdate": 1796625460676,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71484,6 +71484,48 @@ window.BENCHMARK_DATA = {
             "value": 101.53065749999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.259, 101.272, 101.531, 102.240, 102.637 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d059679d5f1143ede8037bc2f753f18921d9d1be",
+          "message": "CI: the forge nightly compares the scenarios with the fake (A7a, #8838) (#9170)\n\nAfter the contract cases, the same step runs forge_scenarios::live:: against real\nGitHub and the in-process fake, and compares the two. Neither half stops the\nother, and the step fails at its end if either failed. The token stays in that\none step. The scrubbed transcript and the outcome word go to the outcome folder\nthat the next step uploads.",
+          "timestamp": "2026-12-07T05:53:01Z",
+          "tree_id": "93c0099553e3800db2753bfab759ace2c72096d6",
+          "url": "https://github.com/purlis/purlis/commit/d059679d5f1143ede8037bc2f753f18921d9d1be"
+        },
+        "date": 1796625452504,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5465485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.542, 0.543, 0.547, 0.551, 0.553 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4494465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.362, 16.396, 16.449, 16.467, 16.650 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.53468000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.512, 101.645, 102.535, 102.696, 103.570 ms"
           }
         ]
       }
