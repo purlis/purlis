@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796646242146,
+  "lastUpdate": 1796646333653,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71862,6 +71862,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4849615,
             "unit": "ms",
             "extra": "median of 5 runs: 99.669, 100.910, 101.485, 101.508, 102.071 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fb10598fefc3da6a61ab0c04975159e9cb9e44c6",
+          "message": "Git's push probe is pinned at the listener, and a large allowed push is tested end to end (#7888) (#9174)\n\n* Tests for git's push probe at the listener and for a large allowed push; is_probe off to see them red (#7888)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FRQ5VBF7C62QD1D7P91CF\nPurlis-Persona: steward\n\n* git's push probe is let through again, as on main (#7888)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FRQ5VBF7C62QD1D7P91CF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T11:25:53Z",
+          "tree_id": "31a6e79a2b925f109197baf213f47e701c5fca9f",
+          "url": "https://github.com/purlis/purlis/commit/fb10598fefc3da6a61ab0c04975159e9cb9e44c6"
+        },
+        "date": 1796646323794,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5387284999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.519, 0.531, 0.539, 0.541, 0.547 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3750755,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.080, 16.193, 16.375, 16.482, 16.822 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.972197,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.071, 101.154, 101.972, 102.700, 103.125 ms"
           }
         ]
       }
