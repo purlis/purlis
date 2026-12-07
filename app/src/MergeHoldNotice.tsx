@@ -7,7 +7,7 @@ import { answerTaken, asksMoved } from "./asks";
 import { Notice, type NoticeAction } from "./Notice";
 import { MergeFacts } from "./MergeFacts";
 import { useViewChanges, VIEW_CHANGES } from "./MergeChanges";
-import { confirmationOf, fallbackConfirm, rereadMerge } from "./mergeHold";
+import { confirmationOf, fallbackConfirm, performingOf, rereadMerge } from "./mergeHold";
 import { NOTICE_MOVED_JUST_NOW, SETTLE_MS } from "./noticeSettle";
 
 /**
@@ -24,6 +24,8 @@ import { NOTICE_MOVED_JUST_NOW, SETTLE_MS } from "./noticeSettle";
  *   question is asked of what the forge says now; and **the Merge it asks with waits to settle**,
  *   so a double click that opened the question doesn't answer it too.
  * - **Don't merge** merges nothing.
+ * - **While a press is at the forge** (#9156), pressed here or on its row, the hold says so and
+ *   Merge and Don't merge are off.
  * - **View changes** shows the request's changes and marks its head viewed (T1-41, R-302), so it
  *   says so beside the facts.
  *
@@ -76,6 +78,9 @@ function OneHold({
   // them (Q248) takes an open confirmation back.
   const question = confirmationOf(hold);
   const confirming = asked === question;
+  const running = performingOf(hold);
+  /** Merge and Don't merge send nothing: a press of this notice's, or of the ask's, is out. */
+  const away = busy || running !== undefined;
   /** The question asked once more has been in sight long enough for its Merge to act. */
   const [settledFor, setSettledFor] = useState<string>();
   const settled = confirming && settledFor === question;
@@ -125,7 +130,7 @@ function OneHold({
   const mergeWay: NoticeAction = {
     label: merge.label,
     allows: true,
-    busy,
+    busy: away,
     // Merge asks once more before it acts (Q239, Q268), and the Merge it asks with acts only
     // once the question has settled.
     onPress: () => {
@@ -136,7 +141,7 @@ function OneHold({
   };
   const fixes: readonly [NoticeAction, ...NoticeAction[]] = confirming
     ? [mergeWay, { label: "Cancel", busy, onPress: () => setAsked(undefined) }]
-    : [mergeWay, { label: dont.label, busy, onPress: () => send(dont.id, dont.label) }];
+    : [mergeWay, { label: dont.label, busy: away, onPress: () => send(dont.id, dont.label) }];
   // Shown while nothing is asked once more: the question stands alone.
   const viewWay: NoticeAction | undefined = confirming
     ? undefined
@@ -155,6 +160,7 @@ function OneHold({
         link={viewWay}
       >
         {confirming ? confirm : hold.risk == null ? hold.says : `${hold.says} ${hold.risk.why}.`}
+        {running !== undefined && ` ${running}`}
         {trouble !== undefined && ` ${trouble}`}
         {hold.answer.via === "merge-hold" && <MergeFacts facts={hold.answer.facts} />}
       </Notice>
