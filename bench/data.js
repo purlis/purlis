@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796658598142,
+  "lastUpdate": 1796659424912,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72114,6 +72114,48 @@ window.BENCHMARK_DATA = {
             "value": 100.9094605,
             "unit": "ms",
             "extra": "median of 5 runs: 100.583, 100.827, 100.909, 101.587, 103.437 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "85ff2c8aa0fac3732ff2e6bf272e4c9987578a3a",
+          "message": "A merge ask whose press is at the forge shows as in progress, and only that press answers it (with baselines) (#9200)\n\n* A merge ask whose press is at the forge shows as in progress, and only that press answers it (Closes #9156)\n\nThe window is told once a press has marked its ask; its row in Asks and its notice on the chat\nsay what is running, with Merge or Enqueue and Don't merge off. The watch leaves a row a press\ntook after the watch read its list. A press that comes back takes only its own mark off. The\nsentence a press against a running one gets names the act.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FFT4J4BFZ711EPCDJ9781\nPurlis-Persona: steward\n\n* Story baselines for #9184\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98DEQ2Z0QN465F4Y4V11NAS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T15:16:19Z",
+          "tree_id": "8c53eeb4420d2e421ba671cd5707c18349588b54",
+          "url": "https://github.com/purlis/purlis/commit/85ff2c8aa0fac3732ff2e6bf272e4c9987578a3a"
+        },
+        "date": 1796659417207,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.552214,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.550, 0.552, 0.554, 0.568 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.454065,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.379, 16.439, 16.454, 16.531, 16.582 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1570745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.323, 101.426, 102.157, 102.633, 102.835 ms"
           }
         ]
       }
