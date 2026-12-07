@@ -152,7 +152,7 @@ pub fn worktree_list(tree: &Path, common: &Path) -> Listed {
             scope.listed.insert(key, value);
         },
         || {
-            git::run(tree, &["worktree", "list", "--porcelain"], git::READ)
+            super::walk::run(tree, &["worktree", "list", "--porcelain"], git::READ)
                 .map_err(|unavailable| unavailable.to_string())
         },
     )

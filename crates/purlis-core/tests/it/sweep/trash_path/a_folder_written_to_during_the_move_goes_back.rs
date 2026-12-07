@@ -67,3 +67,33 @@ fn a_folder_written_to_during_the_move_goes_back() {
         "no mark folder is left in the trash"
     );
 }
+
+/// **R-157: the person's prune says it in design §3.6's words**, "Kept {x}: it changed while
+/// purlis was removing it.", with its full stop and no size.
+#[test]
+fn a_prune_says_a_folder_written_to_during_the_move_in_the_design_s_words() {
+    use purlis_core::sweep::{Mode, Trigger};
+
+    purlis_core::unsteered!();
+    let (f, done) = plane_and_folder("done");
+    let rename = Scripted::default().after(|entry| {
+        std::fs::write(entry.join("late.md"), "written while it moved\n").unwrap();
+    });
+    let bench = Bench::new(&f, rename);
+    let records = purlis_core::sweep::Memory::new().unwrap();
+    let prune = Mode::Prune {
+        dry_run: false,
+        keep_branches: true,
+        repo: None,
+    };
+
+    let (swept, said) = super::removed_through(&f, "done", prune, Trigger::You, &records, &bench);
+
+    let seen = format!("{said:?}\n{swept:?}");
+    assert!(done.join("late.md").is_file(), "back at its place: {seen}");
+    assert!(
+        said.iter()
+            .any(|line| line == "Kept api · done: it changed while purlis was removing it."),
+        "{seen}"
+    );
+}

@@ -79,7 +79,7 @@ fn a_cache_only_sweep_sends_no_forge_request_and_keeps_an_unasked_branch() {
         // The cache's own words for a branch it holds no answer for.
         let no_answer = matches!(
             why,
-            Kept::Not(NotFinished::AheadUnasked(said)) if said.contains("no answer for the branch is kept")
+            Kept::Not(NotFinished::AheadUnasked(said)) if said.to_string().contains("no answer for the branch is kept")
         );
         if piece == "ahead-0" {
             // Its request's head is fetched from origin, which this clone lacks: what keeps it

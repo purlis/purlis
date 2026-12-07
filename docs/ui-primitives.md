@@ -935,6 +935,26 @@ Only the wrapper writes `data-scope="pane-preview"`: `purlis/pane-preview-family
   `pane-preview.css`; a theme's parts reach the same attributes (`pane-preview.*`, the next release's
   manifest version).
 
+## The explorer head family
+
+**The narrowed Explorer's head is the explorer head family** (`app/src/ui/explorer-head/`, N2.1
+#8179, D28.29): `HeadSurface`, one quiet surface down to a rule, and its `HeadPart`s, the
+`title-row` with the `name` and the chat `count`, each `line` and its `line-end`.
+`ExplorerHead.tsx` composes them. Only the wrapper writes `data-scope="explorer-head"`:
+`purlis/explorer-head-family` is an error.
+
+- **Its controls are the button family's.** The chat count, Collapse all, Merge into main, Mark
+  done, Copy branch name, New chat here and Whole workspace are the real `Button`, `IconButton`
+  and `Menu`; the family draws none of its own.
+- **Its role and its steps.** The surface is the `explorer-head` role, the list's selected ground
+  the narrowed row wears. A button on it, under the pointer or pressed, takes the ghost's quiet
+  fill and a 1px edge on its own border, in a word role at least 3:1 against the role in every
+  shipped theme (`parts_explorer_head.rs`'s `EDGES`). The steps are parts, `hover` and `pressed`,
+  not states of the head's root, since what is under the pointer is a button inside it.
+- **Its parts** are `root`, `hover` and `pressed`, in `explorer-head.css`; a theme's parts reach the
+  same attributes, and `hover` and `pressed` reach the head's buttons in that state
+  (`explorer-head.*`, the next release's manifest version).
+
 ## The secret ask family
 
 **A secret's one notice is drawn from the secret ask family** (`app/src/ui/secret-ask/`, #5080,

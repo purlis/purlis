@@ -65,7 +65,7 @@ use crate::harness::Harness;
 use crate::{
     branchgit, cloneupdate, commitguard, consentspelling, credguard, floorguard, guardcaps,
     leakguard, planeroot, projectgit, proseguard, pyjson, refguard, rootupdate, rulespelling,
-    shellseg, shellwrap,
+    shellseg,
 };
 
 /// What to do when a guard is WRONG about your case (charter#370, reversed by Q308) —
@@ -827,7 +827,7 @@ fn arms(call: &Call<'_>, plane: Option<&Plane<'_>>, gate: &Gate<'_>) -> Option<V
         //
         // The two are asked of one reading of the line: the walk is the costly part of each,
         // and the same walk answers both.
-        if plane.launched.sandboxed && shellwrap::may_name(cmd, "git") {
+        if plane.launched.sandboxed && crate::heredoc::may_run_git(cmd) {
             let chat_dir = plane.chat_dir();
             let root = planeroot::plane_root(plane.root);
             let line = planeroot::line_git(cmd, call.cwd, &root);

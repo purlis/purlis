@@ -18,7 +18,8 @@ use purlis_core::forge::proxy::listener::{
 };
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, ForgeRepoId, Kind, NoObjects, Sentinel, TokenKind,
+    ForgeProxy, ForgeRepoId, Kind, NoObjects, Node, ObjectRepo, PullHead, PullRef, Sentinel,
+    TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
 
@@ -108,6 +109,28 @@ impl Upstream for Fake {
     }
 }
 
+/// The forge's answer for pull request 1 of `acme/app` and merge request 1 of `group/proj`: from
+/// `topic`, a branch the forge keeps once merged (#7848). Nothing else is placed.
+pub struct KeptHeads;
+
+impl ObjectRepo for KeptHeads {
+    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<Node> {
+        None
+    }
+
+    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+        let PullRef::Number { repo, number: 1 } = pull else {
+            return None;
+        };
+        matches!(repo, "acme/app" | "group/proj").then(|| PullHead {
+            repo: repo.to_owned(),
+            branch: "topic".to_owned(),
+            oid: "1".repeat(40),
+            deletes_on_merge: Some(false),
+        })
+    }
+}
+
 pub struct NoDial;
 
 impl Dial for NoDial {
@@ -165,10 +188,13 @@ impl World {
     }
 
     /// [`Self::new`]'s repos, the proxy asking `stance` how `guards.merge` runs on each merge.
+    /// Pull request 1 of each repo is from a branch the forge keeps once merged ([`KeptHeads`]),
+    /// so a merge the route carries deletes nothing (#7848).
     pub fn with_merge_stance(
         stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
     ) -> Self {
-        Self::build(
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), Box::new(KeptHeads)),
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             Some(stance),
@@ -226,6 +252,28 @@ impl World {
         )
     }
 
+    /// [`Self::recording_with_dispatches`] under `guards.merge` = `log`, the proxy asking `objects`
+    /// for a pull request's head and whether the forge deletes it once merged (#7848).
+    pub fn merging_with_dispatches(
+        config: std::path::PathBuf,
+        project: std::path::PathBuf,
+        objects: Box<dyn ObjectRepo>,
+    ) -> Self {
+        let stance = purlis_core::forge::mergestance::PolicyMergeStance::reading(
+            || purlis_core::enforcement::Mode::Log,
+            |_, _| {},
+        );
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), objects),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            Some(Arc::new(stance)),
+            Some(config),
+            Some(project),
+            None,
+        )
+    }
+
     /// [`Self::recording_with_dispatches`], the repos also protecting `names` exactly, as the app
     /// wires a project's `[risk] protected_branches` (`forgeroute`'s `repos`).
     pub fn recording_with_dispatches_protecting(
@@ -261,12 +309,65 @@ impl World {
         )
     }
 
+    /// [`Self::new`]'s repos, the proxy asking `objects` which repo a GraphQL node id is in, as
+    /// the app asks the forge (`forgeroute/objects.rs`): a `node(id:)` is carried only for an id
+    /// placed in one of the chat's repos.
+    #[allow(dead_code)]
+    pub fn with_objects(objects: Box<dyn ObjectRepo>) -> Self {
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), objects),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// [`Self::with_objects`], the acts that are held handed to `held`, which asks the person, as
+    /// the app wires its proxy, and `guards.merge` read from `stance`.
+    #[allow(dead_code)]
+    pub fn holding_with_objects(
+        objects: Box<dyn ObjectRepo>,
+        held: Box<dyn purlis_core::forge::proxy::HeldSink>,
+        stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+    ) -> Self {
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), objects).with_held(held),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            Some(stance),
+            None,
+            None,
+            None,
+        )
+    }
+
     /// [`Self::new`]'s repos, the proxy asking `credentials` for the person's credential.
     #[allow(dead_code)]
     pub fn with_credentials(credentials: Box<dyn CredentialSource>) -> Self {
         Self::build_with(
-            credentials,
+            ForgeProxy::new(credentials, Box::new(NoObjects)),
             Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// `repos` in place of [`Self::new`]'s, the proxy asking `credentials` for the person's
+    /// credential: the scenario runner's real side holds the fixture's token in memory this way.
+    #[allow(dead_code)]
+    pub fn with_repos_and_credentials(
+        repos: Vec<AllowedRepo>,
+        credentials: Box<dyn CredentialSource>,
+    ) -> Self {
+        Self::build_with(
+            ForgeProxy::new(credentials, Box::new(NoObjects)),
+            repos,
             Arc::new(purlis_core::forge::pin::NoPin),
             None,
             None,
@@ -284,7 +385,7 @@ impl World {
         asking: Option<std::path::PathBuf>,
     ) -> Self {
         Self::build_with(
-            Box::new(Creds),
+            ForgeProxy::new(Box::new(Creds), Box::new(NoObjects)),
             repos,
             pin,
             stance,
@@ -295,7 +396,7 @@ impl World {
     }
 
     fn build_with(
-        credentials: Box<dyn CredentialSource>,
+        proxy: ForgeProxy,
         repos: Vec<AllowedRepo>,
         pin: Arc<dyn purlis_core::forge::pin::Pin>,
         stance: Option<Arc<dyn purlis_core::forge::mergestance::MergeStance>>,
@@ -303,15 +404,20 @@ impl World {
         dispatches: Option<std::path::PathBuf>,
         asking: Option<std::path::PathBuf>,
     ) -> Self {
-        let mut proxy = ForgeProxy::new(credentials, Box::new(NoObjects)).with_pin(pin);
+        let mut proxy = proxy.with_pin(pin);
         if let Some(stance) = stance {
             proxy = proxy.with_merge_stance(stance);
         }
         if let Some(config) = record_to {
             let forgets = config.clone();
             proxy = proxy.with_gone(Box::new(move |gone| {
-                purlis_core::forge::createdbranches::forget(&forgets, gone)
-                    .expect("the record ends");
+                purlis_core::forge::createdbranches::forget(
+                    &forgets,
+                    PROJECT_ID,
+                    "chat-listener",
+                    gone,
+                )
+                .expect("the record ends");
             }));
             let tips = config.clone();
             proxy = proxy.with_tips(std::sync::Arc::new(move |host, repo_id, branch| {

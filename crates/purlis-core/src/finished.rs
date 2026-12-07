@@ -23,7 +23,10 @@ use crate::worktree::{self, git, standing};
 
 pub(crate) mod held;
 pub mod merged;
-pub use merged::{CacheKey, Forge, Forges, Found, NEGATIVE_LASTS, Request, RequestCache, repo_of};
+pub use merged::{
+    CacheKey, Forge, Forges, Found, NEGATIVE_LASTS, Request, RequestCache, Unasked, answered,
+    fetch_the_base, repo_of,
+};
 
 /// How a finished folder's commits stand against its base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +99,7 @@ pub enum NotFinished {
     Ahead,
     /// A commit its base does not have, and whether a merged request holds it could not be
     /// told, and why: offline, or no forge for the clone (#5439).
-    AheadUnasked(String),
+    AheadUnasked(Unasked),
     /// A commit its base does not have, inside the head of the request by this number, which
     /// closed without merging, on no branch of origin (#4500).
     ClosedNotOnOrigin(u64),
@@ -204,7 +207,7 @@ impl Read {
 
 /// **How a branch neither on its base nor carried stands by its request** ([`merged::holding`]):
 /// one reading for a folder and for a branch whose folder is gone, so the two cannot differ.
-pub fn by_its_request(found: Result<Found, String>) -> Result<Commits, NotFinished> {
+pub fn by_its_request(found: Result<Found, Unasked>) -> Result<Commits, NotFinished> {
     match found {
         Ok(Found::Merged(number)) => Ok(Commits::InMergedRequest(number)),
         Ok(Found::MergedElsewhere(number)) => Ok(Commits::InRequestMergedElsewhere(number)),
@@ -396,15 +399,16 @@ pub fn branches_without_a_folder(
         }
     };
     let recorded = read(&["config", "--get-regexp", r"^branch\..*\.charterbase$"])?;
-    let on: Vec<String> = git::run(&clone, &["worktree", "list", "--porcelain"], git::READ)
-        .ok()
-        .filter(git::Run::ok)
-        .ok_or_else(|| format!("git would not list the folders of {repo}"))?
-        .out
-        .lines()
-        .filter_map(|line| line.strip_prefix("branch refs/heads/"))
-        .map(str::to_owned)
-        .collect();
+    let on: Vec<String> =
+        worktree::walk::run(&clone, &["worktree", "list", "--porcelain"], git::READ)
+            .ok()
+            .filter(git::Run::ok)
+            .ok_or_else(|| format!("git would not list the folders of {repo}"))?
+            .out
+            .lines()
+            .filter_map(|line| line.strip_prefix("branch refs/heads/"))
+            .map(str::to_owned)
+            .collect();
     let mut found: Vec<String> = recorded
         .lines()
         .filter_map(|line| line.split_once(' ').map(|(key, _)| key))
@@ -582,7 +586,7 @@ fn links_read(
     targets: impl Fn(&Path) -> Option<Vec<PathBuf>> + Sync,
 ) -> Links {
     let listed = listed.map_err(|why| vec![format!("the workspace ({why})")])?;
-    let (mut unread, there) = linkable(plane, ws, &listed);
+    let (mut unread, there) = linkable(plane, ws, &listed, &|_| false);
     // Each folder's `git status`, read several at once and said alive after each (#5439).
     let read = each_at_once(&there, |(_, at)| targets(at));
     let read: Vec<(Folder, PathBuf, Option<Vec<PathBuf>>)> = there
@@ -590,16 +594,18 @@ fn links_read(
         .zip(read)
         .map(|((folder, at), targets)| (folder, at, targets))
         .collect();
-    linked(read, &mut unread)
+    linked(read, &mut unread, &|_| false)
 }
 
 /// The folders of `listed` a link may be read from or point into, each with its real path
 /// (not one already gone), and those that are not there to read, named, with every repo git
 /// would not list: [`links`]' first half, for a reading that reads each folder's links itself.
+/// A folder with no real path that is `going` away (#8967) is neither: it is left out.
 pub(crate) fn linkable(
     plane: &Path,
     ws: &str,
     listed: &Listed,
+    going: &dyn Fn(&Folder) -> bool,
 ) -> (Vec<String>, Vec<(Folder, PathBuf)>) {
     let mut unread: Vec<String> = listed
         .unread
@@ -616,6 +622,7 @@ pub(crate) fn linkable(
             .and_then(|path| std::fs::canonicalize(path).ok())
         {
             Some(real) => folders.push((folder.clone(), real)),
+            None if going(folder) => {}
             None => unread.push(folder.named()),
         }
     }
@@ -625,15 +632,19 @@ pub(crate) fn linkable(
 /// **The links between folders**, from each folder's real path and where its links point
 /// ([`link_targets`], `None` where it could not be read): [`links`]' second half. `unread`
 /// holds what could not be read already, and the answer is `Err` with it where anything
-/// could not.
+/// could not. A folder that could not be read and is `going` away (#8967: another removal is
+/// taking it, past the line after which its folder may be gone) links nowhere.
 pub(crate) fn linked(
     read: Vec<(Folder, PathBuf, Option<Vec<PathBuf>>)>,
     unread: &mut Vec<String>,
+    going: &dyn Fn(&Folder) -> bool,
 ) -> Links {
     let mut found = Vec::new();
     for (from, _, targets) in &read {
         let Some(targets) = targets else {
-            unread.push(from.named());
+            if !going(from) {
+                unread.push(from.named());
+            }
             continue;
         };
         for target in targets {

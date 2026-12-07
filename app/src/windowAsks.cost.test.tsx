@@ -230,6 +230,9 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "quiet-changed": 1,
     "quit-asked": 1,
     "report-drafts-changed": 1,
+    // The Explorer's set-aside lines follow the Repos model (A4.3, R-641): one listener for
+    // every Explorer of the project, until X1 mounts Repos.
+    "repos-model-changed": 1,
     "run-offer": 1,
     "sandbox-policy-changed": 1,
     "session-bus://answers": 1,

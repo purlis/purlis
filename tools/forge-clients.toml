@@ -1,0 +1,16 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The forge clients the forge journeys run (spec-verified-forge §4.2, #8828).
+#
+# `git` is the runner's own, never pinned: J4's
+# `the_runners_git_is_at_least_the_forge_clients_minimum` (in the app's lib tests, on Linux) prints
+# the runner's version and fails when it is older than `minimum`, never when it is newer (#8959).
+# The minimum is the git of Ubuntu 24.04 LTS, the oldest a person's machine is likely to run a
+# chat with.
+#
+# `gh` and `glab` join this file, pinned by the sha256 of their release tarballs, with J1 and the
+# usage smoke (ticket A3).
+
+[git]
+minimum = "2.43.0"

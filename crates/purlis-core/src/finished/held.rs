@@ -4,11 +4,12 @@
 //! **Whether an open chat holds a folder** (R-026; design §2.1, C44, C50): the one reading
 //! every cleanup asks, over the folder's place and path and the chats open
 //! ([`OpenChats`]). An open chat standing in it, one holding it by its claim, an open chat
-//! with no id, or not yet knowing who is open each keep it.
+//! with no id beside a claim no chat open by its id made, or not yet knowing who is open each
+//! keep it.
 
 use std::path::Path;
 
-use crate::dispatchplace::OpenChats;
+use crate::dispatchplace::{HostUnknown, OpenChats};
 use crate::piececlaim::{self, Hold};
 use crate::worktree::Located;
 
@@ -20,8 +21,23 @@ pub(crate) enum Holder {
     /// prune says it.
     Chat { by: String, why: String },
     /// Which chat holds it, or whether one does, cannot be told: who is open is not known yet,
-    /// an open chat has no id, or its claims could not be read. As a clause.
-    NotKnown(String),
+    /// an open chat has no id, or its claims could not be read. `why` as a clause; `host`, where
+    /// it is who is open that is not known, why (H1.1, R-630): `None` where nothing said.
+    NotKnown {
+        why: String,
+        host: Option<HostUnknown>,
+    },
+}
+
+impl Holder {
+    /// **The hold, as a kept reason** (F2.1, R-297): a named chat keeps its name, and a hold
+    /// not known its cause, so the window can say each.
+    pub(crate) fn kept(self) -> crate::sweep::PruneKept {
+        match self {
+            Self::Chat { by, why } => crate::sweep::PruneKept::HeldBy { by, why },
+            Self::NotKnown { why, host } => crate::sweep::PruneKept::HeldNotKnown { why, host },
+        }
+    }
 }
 
 /// The most characters of a holding chat's title said: a title is chat-chosen text, so it is
@@ -32,8 +48,9 @@ const A_TITLE_SAYS_AT_MOST: usize = 80;
 /// does. `me` is the asking chat's id, where a chat asks. `path` is where the folder is; with
 /// none, no chat is read as standing in it.
 ///
-/// Not knowing who is open, and an open chat with no id, hold every folder and name no chat.
-/// A chat that stands in it or holds it by its claim is named by its title.
+/// Not knowing who is open holds every folder and names no chat. An open chat with no id holds
+/// a folder it stands in, and one a claim names whose chat is not open by its id (#8867). A
+/// chat that stands in it or holds it by its claim is named by its title.
 pub(crate) fn held(
     plane: &Path,
     at: &Located,
@@ -43,14 +60,11 @@ pub(crate) fn held(
 ) -> Option<Holder> {
     // Before anything else of the chats: nothing they say can be judged until they are known.
     if open.unknown {
-        return Some(Holder::NotKnown(
-            "purlis does not know yet which chats are open".to_owned(),
-        ));
-    }
-    if open.unnamed {
-        return Some(Holder::NotKnown(
-            "a chat with no id is open, so which folders it holds cannot be told".to_owned(),
-        ));
+        return Some(Holder::NotKnown {
+            why: "purlis does not know yet which chats are open".to_owned(),
+            // Where the window has not heard from any host yet, it is the first cause (R-630).
+            host: Some(open.unknown_why.unwrap_or(HostUnknown::NotAnswered)),
+        });
     }
     let claim = piececlaim::claim_hold(plane, at, me, open.live.as_deref());
     // A chat stands in it: said as it always was. A stand carries no chat's identity, so it is
@@ -75,8 +89,18 @@ pub(crate) fn held(
         }
     }
     match claim {
-        None => None,
-        Some(Hold::NotKnown(why)) => Some(Holder::NotKnown(why)),
+        // An open chat with no id holds what a claim could name it the holder of (#8867): a
+        // claim whose chat is not open by its id may be that chat's. With no claim, nothing
+        // names the folder and nothing holds it.
+        Some(Hold::NotOpen) if open.unnamed => Some(Holder::NotKnown {
+            why: "a chat with no id is open, and the chat that claimed it may be that one: once \
+                  that chat is done with the folder, run `purlis worktree done` in it from your \
+                  terminal"
+                .to_owned(),
+            host: None,
+        }),
+        None | Some(Hold::NotOpen) => None,
+        Some(Hold::NotKnown(why)) => Some(Holder::NotKnown { why, host: None }),
         Some(Hold::Chat { why, number, title }) => Some(Holder::Chat {
             by: said(title.as_deref(), number),
             why,
@@ -102,17 +126,7 @@ fn said(title: Option<&str>, number: Option<u32>) -> String {
 /// characters. `None` where nothing is left to say. What goes is every character
 /// [`crate::worktree::name::unseen`] names, the one test of D28.14's characters.
 pub fn one_line(text: &str) -> Option<String> {
-    // A control character (a line end, a tab, a bell) parts words; what draws as nothing, or
-    // turns the text around, goes.
-    let spaced: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .filter(|c| !crate::worktree::name::unseen(*c))
-        .collect();
-    let words: Vec<String> = purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
+    let words = words_of(text);
     if words.is_empty() {
         return None;
     }
@@ -139,6 +153,27 @@ pub fn one_line(text: &str) -> Option<String> {
     }
     out.push('…');
     Some(out)
+}
+
+/// **Text anyone could write, as one plain line, uncut**: [`one_line`]'s cleaning without its
+/// cap, for what must be said whole, such as the path where a folder was set aside.
+pub fn plain(text: &str) -> Option<String> {
+    let words = words_of(text);
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// The words of `text`: a control character (a line end, a tab, a bell) parts words; what
+/// draws as nothing, or turns the text around, goes.
+fn words_of(text: &str) -> Vec<String> {
+    let spaced: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !crate::worktree::name::unseen(*c))
+        .collect();
+    purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

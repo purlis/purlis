@@ -488,6 +488,7 @@ fn a_prune_elsewhere_between_the_move_and_step_12_skips_a_marked_folder() {
         rename: &rename,
         deleter: &deleter,
         time: &clock,
+        queue: None,
     };
     let now = jiff::Timestamp::now();
     let records = purlis_core::prune::records_for(&p.root, false, false, now).expect("records");

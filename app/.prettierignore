@@ -19,5 +19,10 @@ src/invisible.cases.json
 
 # The Repos view's rows as core's serde writes them, written by `reposmodel`'s snapshot test.
 src/reposModel.rows.json
+
+# The long branch's name that `ExplorerHead.stories` draws, written by core's
+# `words::tests::the_narrowed_head_s_story_reads_the_long_branch_s_name_as_core_makes_it`.
+src/aLongBranchNamed.json
+
 # What the app sends the Repos view, as serde writes it, written by `reposevents`' tracer test.
 src/ReposView.tracer.json

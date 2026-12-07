@@ -41,8 +41,11 @@ fn an_app_parking(dir: &std::path::Path, path: &std::path::Path) -> (Reading, Ch
     let kept: Kept = Arc::default();
     let keeping = Arc::clone(&kept);
     let reading = listener.hear(hearing(Box::new(move |ask, mut slot| {
+        // Kept before it is told, under one lock, as `Slots::park` does: a dialler that reads
+        // `{taken:true}` finds its slot already kept.
+        let mut kept = keeping.lock().unwrap();
         parked(&mut slot).expect("told");
-        keeping.lock().unwrap().push((ask, slot));
+        kept.push((ask, slot));
     })));
     (reading, token, kept)
 }

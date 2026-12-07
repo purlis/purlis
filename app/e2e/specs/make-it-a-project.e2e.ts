@@ -50,7 +50,14 @@ const PICKER = '[role="dialog"][aria-labelledby="start-chat"]';
 /** The folder name of the project purlis keeps on this machine (`firstrun::LOCAL_PLANE`). */
 const LOCAL_PROJECT = "local-project";
 
-/** A repo with one commit and no manifest, in a folder of the run's tree that is in no project. */
+/**
+ * A repo with one commit and no manifest, in a folder of the run's tree that is in no project,
+ * with an `origin` that names its forge. Without one, the first repo taken into this machine's
+ * project asks which forge its repos are on (#839), and the offer stays up with that question
+ * under it: this spec passed only after `first-task.e2e.ts` had made the project, until the
+ * parts were dealt by time and it ran first (#8823). The repo is taken in from this folder, and
+ * nothing reaches the origin.
+ */
 function aPlainRepo(name: string): string {
   const at = join(mkdtempSync(join(THE_RUNS_TREE, "plain-")), name);
   mkdirSync(at, { recursive: true });
@@ -68,6 +75,7 @@ function aPlainRepo(name: string): string {
   writeFileSync(join(at, "README.md"), `# ${name}\n`);
   git(["add", "-A"]);
   git(["commit", "-q", "-m", "start"]);
+  git(["remote", "add", "origin", `https://github.com/scenario/${name}.git`]);
   return realpathSync(at);
 }
 

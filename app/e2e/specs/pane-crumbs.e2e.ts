@@ -7,6 +7,7 @@ import { pressAndStart } from "../opening.js";
 import { roomForTwoPanes } from "../paneRoom.js";
 import { chatsRunning, endTheChatsStartedSince, type Running } from "../chatsLeft.js";
 import { untilTheStripIsBare } from "../reach.js";
+import { sideAs, sideAsFound, type SideAsFound } from "../sides.js";
 
 /**
  * **A pane's breadcrumb fits its pane's one top line, measured** (#1486).
@@ -468,11 +469,22 @@ describe("a pane's breadcrumb, while its tab shows a task", () => {
   /** The chats running when the file began, so only the ones it started are ended again. */
   let chatsBefore: Running = {};
   let was = { width: 1280, height: 800 };
+  /** The sides as this file found them, put back after. */
+  let sides: SideAsFound[] = [];
 
   before(async () => {
     await untilTheStripIsBare("pane-crumbs");
     chatsBefore = await chatsRunning();
     was = await browser.getWindowSize();
+    // The panes' room is what the window leaves them beside the sides, so the sides are set
+    // here, as every green run had them: the left one out, the right one away. These cases
+    // passed only after `motion.e2e.ts` had put the right side away, and once the parts were
+    // dealt by time (#8823) they met a window with it out, where `roomForTwoPanes` leaves each
+    // pane its 300 px floor and the narrow cases' state runs past the line.
+    sides = [
+      await sideAs("Navigation", "open", "Chats"),
+      await sideAs("Attention", "away", "Asks"),
+    ];
     await pressAndStart("New tab");
     await untilShows(0, READY);
     await pressAndStart("Split right");
@@ -489,6 +501,7 @@ describe("a pane's breadcrumb, while its tab shows a task", () => {
     // one an older chat has too.
     await endTheChatsStartedSince(chatsBefore);
     await untilTheStripIsBare("pane-crumbs");
+    for (const side of sides) await sideAsFound(side);
   });
 
   /** Asks for a window of this size and waits until the page has stopped changing width. */

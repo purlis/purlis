@@ -433,6 +433,16 @@ mod tests {
                 allowed.is_empty(),
                 "an artifact in {host} may invoke {allowed:?}"
             );
+            // F2.1, R-319 (a): the person's Repos view commands, by the registry's flag, built
+            // or not yet: no child webview reaches one.
+            let person: Vec<_> = crate::personcommands::person_only()
+                .into_iter()
+                .filter(|command| invoke_from(&child, command).is_ok())
+                .collect();
+            assert!(
+                person.is_empty(),
+                "an artifact in {host} may invoke {person:?}"
+            );
             for core in [
                 "plugin:event|listen",
                 "plugin:event|emit",

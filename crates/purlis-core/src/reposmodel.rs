@@ -29,14 +29,21 @@ use crate::finished::NotFinished;
 use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 pub mod changed;
+pub mod needs;
+pub mod reasons;
 pub mod words;
 
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
 pub use crate::finished::held::one_line;
+pub use needs::{
+    Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, in_change,
+    in_urgency_order, needs_you, open_request,
+};
 pub use words::words;
 pub use words::{
-    NeedsAct, Now, ago_said, branch_goes, branch_words, day_said, day_said_in, gb_said,
-    put_away_stays, remove_stays, second_line, still_here, time_said, trail_words, working_kind,
+    NeedsAct, Now, ago_said, branch_goes, branch_words, day_said, day_said_in, folder_name,
+    gb_said, put_away_stays, remove_stays, second_line, still_here, time_said, trail_words,
+    working_kind,
 };
 
 /// **The model the Repos view draws** (design §7.1).
@@ -54,6 +61,31 @@ pub struct ReposModel {
     /// [`crate::sweep::view_is_mounted`], carried so the window reads it from the model and
     /// keeps no constant of its own (R-625, D24.4).
     pub view_is_mounted: bool,
+    /// **Every standing set-aside mark of the project's workspaces** (R-628, D24.6, D25.5),
+    /// in the order of their ids: until X1 mounts Repos, the window's one feed of a set-aside
+    /// folder, which A4.3 draws on the Explorer's notice line. Read from the marks, at project
+    /// open, when an intent record changes and when the app reaps a deleting child.
+    pub set_aside_notices: Vec<SetAsideNotice>,
+    /// The Repos badge: every workspace's needs-you rows and failed clones, as
+    /// `reposmodel::badge_of` counts them (R-293).
+    pub badge: u32,
+}
+
+/// **A folder purlis set aside, before the Repos view is mounted** (R-628, D24.6, D25.5): one
+/// per standing set-aside mark, read from the marks themselves, never from what one recovery
+/// did, so the deleting child's set-asides and an earlier session's are listed too. A4.3 draws
+/// it on the Explorer's notice line, with Reveal and Dismiss; X1 retires it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SetAsideNotice {
+    /// The mark's id, a ULID: what Dismiss and Reveal name it by.
+    pub mark: String,
+    /// The workspace whose folder it was.
+    pub ws: String,
+    /// The set-aside sentence for its why, with where it is (design §7.1, `said::set_aside`).
+    pub sentence: String,
+    /// Where the entry is.
+    pub path: String,
 }
 
 /// **One filesystem that holds folders** (design §5.4).
@@ -678,12 +710,16 @@ pub struct Facts {
     /// How new it is, where it was cut or restored within the grace (design §3.3; D10.1,
     /// D14.3): `None` once the grace has ended or its work is done. Its mover is phase 3's B3.
     pub young: Option<Young>,
+    /// When the person restored it, where its Restore record says (R2.1): the day a restored
+    /// folder's reason names (D28.31). Its mover is phase 3's B3, with `young`.
+    pub restored_at: Option<Timestamp>,
     /// Neither trash place is on its filesystem (design §3.5, D14.1).
     pub other_disk: bool,
     /// Its failed removals, where any (design §3.9). Their mover is phase 3's B4.
     pub failures: Option<Failures>,
-    /// A pull request of its branch is open (design §2.1): rule 6's cause for commits ahead.
-    pub open_request: bool,
+    /// The number of its branch's open pull request, where one is open (design §2.1): rule 6's
+    /// cause for commits ahead.
+    pub open_request: Option<u64>,
 }
 
 /// **How new a folder is** (design §3.3; D10.1, D14.3, C40).
@@ -794,10 +830,12 @@ pub fn state(facts: &Facts) -> FolderState {
     // sweep named a chat for, on a folder something else keeps, is held too.
     let held = matches!(reading.finished, Some(Removal::Held { .. }));
     if held
-        || reading
-            .kept
-            .iter()
-            .any(|kept| matches!(kept, Kept::Task(_) | Kept::Held(_)))
+        || reading.kept.iter().any(|kept| {
+            matches!(
+                kept,
+                Kept::Task(_) | Kept::Held(_) | Kept::HeldBy { .. } | Kept::HeldNotKnown { .. }
+            )
+        })
     {
         return FolderState::Working;
     }
@@ -838,7 +876,7 @@ pub fn reasons(facts: &Facts) -> Vec<ReasonKind> {
                 add(ReasonKind::Held);
             }
             for kept in facts.reading.iter().flat_map(|reading| &reading.kept) {
-                kept_kinds(kept, facts.open_request, &mut add);
+                kept_kinds(kept, facts.open_request.is_some(), &mut add);
             }
         }
         FolderState::NotRead
@@ -854,7 +892,8 @@ pub fn reasons(facts: &Facts) -> Vec<ReasonKind> {
 fn kept_kinds(kept: &Kept, open_request: bool, add: &mut impl FnMut(ReasonKind)) {
     match kept {
         Kept::Task(_) => add(ReasonKind::TaskRunning),
-        Kept::Held(_) => add(ReasonKind::Held),
+        Kept::Held(_) | Kept::HeldBy { .. } => add(ReasonKind::Held),
+        Kept::HeldNotKnown { .. } => add(ReasonKind::HeldNotKnown),
         Kept::Linked(_) => add(ReasonKind::LinkedInto),
         Kept::Locked(_) => add(ReasonKind::Locked),
         Kept::GitLock(_) => add(ReasonKind::GitBusy),

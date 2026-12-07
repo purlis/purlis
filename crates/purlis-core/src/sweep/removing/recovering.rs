@@ -1,0 +1,453 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Recovery** (A4.2, #8160, R-147, R-148, R-149, R-629; design §3.5 *Recovery*): every mark of
+//! the run's workspaces whose lock it can take, settled as design §3.5's table says for the row
+//! its last line that is not `forward_failed` names, and where its folder is.
+//!
+//! - **This module settles the rows nothing else does**: `marked` (renamed back from the trash
+//!   where a run died between the rename and `moved`, git's lock that names the mark taken off,
+//!   `released`), `released` found in the trash (set aside `Unexpected`: it cannot happen by the
+//!   rules), and `set_aside` or `delete_asked` at neither place (a registration still standing
+//!   cleared, steps 13 to 15 with the outcome the mark holds or `kept`, then `deleted`, R-629).
+//! - **The rows a roll-forward settles** (`git_removing` and every row from `moved` on, in the
+//!   trash, in place or at neither place) go to [`super::settle_owned`], the same roll-forward a
+//!   run makes, counted, so recovery and a run never disagree about one.
+//! - **The restore record's rows** go to R2.1's `restore::recover` through the caller's seam
+//!   (J-11): this module reads no restore record.
+//! - **Nothing it does not own**: a mark whose lock another holds is left (R-151), an unmarked
+//!   trash entry is never read (R-149), and a mark that cannot be read is counted set aside and
+//!   left as it is.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::repocmd::Say;
+use crate::worktree;
+
+use super::super::trash::{self, PutBack};
+use super::super::{
+    Asked, Asker, BranchOutcome, BranchPolicy, FailWhy, Mark, Marked, Mode, Place, PlaceRoot,
+    Recovered, Recovering, Scope, SetAsideWhy, Step, StepKind, TrashPath, Trigger,
+};
+use super::moving::{self, set_aside_in};
+use super::{finish, last_branch, purlis_s_own, settle_owned};
+
+/// What one row of one mark came to, as [`Recovered`] counts it.
+enum Came {
+    Settled,
+    SetAside,
+    Nothing,
+}
+
+/// [`super::super::recover`] on unix: see the module.
+pub(in crate::sweep) fn recover(
+    plane: &Path,
+    workspaces: &[String],
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+) -> Recovered {
+    let mut recovered = Recovered::default();
+    for ws in workspaces {
+        recover_ws(plane, ws, with, now, &mut recovered);
+    }
+    recovered
+}
+
+fn recover_ws(
+    plane: &Path,
+    ws: &str,
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+    recovered: &mut Recovered,
+) {
+    let records = with.records;
+    match records.unreadable_marks(ws) {
+        Ok(unreadable) => recovered
+            .set_aside
+            .extend(unreadable.into_iter().map(|mark| mark.id.to_string())),
+        Err(why) => {
+            tracing::warn!("purlis: recovery of {ws} waits: its records cannot be read: {why}");
+            return;
+        }
+    }
+    let marks = match records.every_mark(ws) {
+        Ok(marks) => marks,
+        Err(why) => {
+            tracing::warn!("purlis: recovery of {ws} waits: its records cannot be read: {why}");
+            return;
+        }
+    };
+    // A copy's registrations locked for a mark it does not hold (R-152, D28.38 as amended).
+    super::unlock_not_held(plane, ws, records);
+    let mut rolled: Vec<(Mark, usize)> = Vec::new();
+    for mark in marks {
+        // The restore record's rows: R2.1's own reader, under Restore's own lock (J-11).
+        match records.restoring(&mark) {
+            Ok(true) => (with.restore)(ws, mark.id),
+            Ok(false) => {}
+            Err(why) => tracing::warn!("purlis: a restore record of {} waits: {why}", mark.id),
+        }
+        let came = match one(plane, with, &mark, now) {
+            Ok(Some(came)) => came,
+            // Its roll-forward's, after the lock is let go of: counted by what it wrote.
+            Ok(None) => {
+                if let Ok(Some(steps)) = records.steps_of(mark.id) {
+                    rolled.push((mark, steps.len()));
+                }
+                continue;
+            }
+            Err(why) => {
+                tracing::warn!(
+                    "purlis: mark {} waits for the next recovery: {why}",
+                    mark.id
+                );
+                continue;
+            }
+        };
+        count(recovered, &mark, came);
+    }
+    if rolled.is_empty() {
+        return;
+    }
+    if !with.rolls_forward {
+        return;
+    }
+    let who = crate::pieces::Who::here(None, None, None);
+    let open = crate::dispatchplace::OpenChats::nobody;
+    let asked = Asked {
+        scope: Scope::Every {
+            ws: vec![ws.to_owned()],
+        },
+        mode: Mode::Propose,
+        branches: BranchPolicy::KeepAll,
+        open: &open,
+        asker: Asker {
+            who: &who,
+            live: None,
+            brokered: true,
+            stands_in: None,
+        },
+        who: &who,
+        isolation: with.isolation,
+        forge: crate::finished::Forges::asking(crate::finished::Forges::unasked()),
+        records,
+        limits: with.limits,
+        trigger: Trigger::ProjectOpened,
+        sizes: None,
+        mounts: None,
+        trash: with.trash,
+    };
+    settle_owned(
+        plane,
+        ws,
+        &asked,
+        now,
+        &|| Box::new(worktree::standing::patiently()),
+        &mut |_| {},
+    );
+    for (mark, before) in rolled {
+        let Ok(Some(steps)) = records.steps_of(mark.id) else {
+            continue;
+        };
+        let came = if steps.len() == before {
+            Came::Nothing
+        } else if moving::set_aside_now(&steps) {
+            Came::SetAside
+        } else if steps.last().map(Step::kind) == Some(StepKind::ForwardFailed) {
+            Came::Nothing
+        } else {
+            Came::Settled
+        };
+        count(recovered, &mark, came);
+    }
+}
+
+fn count(recovered: &mut Recovered, mark: &Mark, came: Came) {
+    match came {
+        Came::Settled => recovered.settled.push(mark.id.to_string()),
+        Came::SetAside => recovered.set_aside.push(mark.id.to_string()),
+        Came::Nothing => {}
+    }
+}
+
+/// **One mark's row, under its lock**: `Some` where this module settles it, `None` where its
+/// row is a roll-forward's. A lock another holds is `Some(Nothing)`: the mark is theirs.
+fn one(
+    plane: &Path,
+    with: &Recovering<'_>,
+    mark: &Mark,
+    now: jiff::Timestamp,
+) -> io::Result<Option<Came>> {
+    let records = with.records;
+    let Some(_held) = records.lock_mark(mark)? else {
+        return Ok(Some(Came::Nothing));
+    };
+    // Read under the lock: what was listed may have moved before it was had.
+    let Some(steps) = records.steps_of(mark.id)? else {
+        return Ok(Some(Came::Nothing));
+    };
+    let Some(Step::Marked(marked)) = steps.first() else {
+        // A clearing's mark is phase 4's D4.
+        return Ok(Some(Came::Nothing));
+    };
+    let Some(row) = steps
+        .iter()
+        .rev()
+        .find(|step| step.kind() != StepKind::ForwardFailed)
+    else {
+        return Ok(Some(Came::Nothing));
+    };
+    let in_trash = with.trash.and_then(|trash| entry_in_trash(trash, mark));
+    let came = match row.kind() {
+        StepKind::Marked => marked_row(plane, with, mark, marked, in_trash, now)?,
+        StepKind::Released => match (in_trash, with.trash) {
+            (Some(place), Some(trash)) => {
+                let _ = set_aside_in(
+                    records,
+                    mark,
+                    now,
+                    &place,
+                    SetAsideWhy::Unexpected,
+                    &trash.places,
+                    &mut |_| {},
+                );
+                Came::SetAside
+            }
+            _ => Came::Nothing,
+        },
+        StepKind::SetAside | StepKind::DeleteAsked => {
+            if at_neither_place(plane, with.trash, marked, &steps) {
+                gone(plane, with, mark, marked, &steps, now)?
+            } else {
+                Came::Nothing
+            }
+        }
+        StepKind::Deleted | StepKind::Cleared => Came::Nothing,
+        _ => return Ok(None),
+    };
+    // A mark that ended `released` or `deleted` leaves no folder of its own in the trash: one a
+    // run made and died before it filled or after it emptied goes (R-514).
+    let ended = records
+        .steps_of(mark.id)?
+        .and_then(|steps| steps.last().map(Step::kind));
+    if let Some(trash) = with.trash
+        && matches!(ended, Some(StepKind::Released | StepKind::Deleted))
+    {
+        empty_mark_folder_gone(trash, mark);
+    }
+    Ok(Some(came))
+}
+
+/// **`trash/<mark>/` taken away in each trash place where it is empty**: `rmdir`, which removes
+/// only an empty folder and never follows a link, so nothing in one is ever touched.
+fn empty_mark_folder_gone(trash: &TrashPath<'_>, mark: &Mark) {
+    for at in [PlaceRoot::State, PlaceRoot::Project] {
+        let place = Place {
+            at,
+            path: format!("{}/{}", trash::DIR, mark.id),
+        };
+        if let Some(folder) = place.in_places(&trash.places) {
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
+}
+
+/// **Where a mark that has no `moved` line may have left its folder in the trash**: the entry
+/// `trash/<mark>/<piece>` in either trash place, the app state's first. Read without following a
+/// link: anything but a folder is not its entry.
+fn entry_in_trash(trash: &TrashPath<'_>, mark: &Mark) -> Option<Place> {
+    let path = format!("{}/{}/{}", trash::DIR, mark.id, mark.folder.piece);
+    [PlaceRoot::State, PlaceRoot::Project]
+        .into_iter()
+        .map(|at| Place {
+            at,
+            path: path.clone(),
+        })
+        .find(|place| {
+            place
+                .in_places(&trash.places)
+                .and_then(|at| at.symlink_metadata().ok())
+                .is_some_and(|meta| meta.is_dir())
+        })
+}
+
+/// **The `marked` rows**: renamed back from the trash where the run died after the rename (a
+/// rename back that fails, or a place something now stands at, sets it aside as
+/// `CouldNotPutBack`), then git's lock that names this mark, and no other, taken off, then
+/// `released`. A folder at neither place is Gone: `released` all the same.
+fn marked_row(
+    plane: &Path,
+    with: &Recovering<'_>,
+    mark: &Mark,
+    marked: &Marked,
+    in_trash: Option<Place>,
+    now: jiff::Timestamp,
+) -> io::Result<Came> {
+    let records = with.records;
+    // With no trash path, where its folder is cannot be told: released, it could be left in the
+    // trash with nothing to put it back, so it waits for a recovery that has one.
+    if with.trash.is_none() {
+        return Ok(Came::Nothing);
+    }
+    if let (Some(place), Some(trash)) = (in_trash, with.trash) {
+        let folder = worktree::path_for(plane, &marked.ws, &marked.repo, &marked.piece)
+            .map_err(|why| io::Error::other(why.to_string()))?;
+        let identity = identity_of(&place, trash)?;
+        let why = match trash::move_back(
+            &trash.places,
+            &marked.ws,
+            &folder,
+            &place,
+            identity,
+            trash.rename,
+        ) {
+            Ok(()) => None,
+            Err(PutBack::PlaceTaken(at)) => Some(FailWhy::PlaceTaken(at)),
+            Err(PutBack::Failed(why)) => Some(FailWhy::of_io(&why)),
+        };
+        if let Some(why) = why {
+            // Never released while it is in the trash: git's lock stays for Put it back.
+            let _ = set_aside_in(
+                records,
+                mark,
+                now,
+                &place,
+                SetAsideWhy::CouldNotPutBack(why),
+                &trash.places,
+                &mut |_| {},
+            );
+            return Ok(Came::SetAside);
+        }
+    }
+    unlock(plane, with, marked, mark);
+    records.step(
+        mark,
+        Step::Released {
+            ts: now.to_string(),
+            why: "purlis stopped before it moved the folder".to_owned(),
+        },
+    )?;
+    if let Err(why) = records.forget_manifest(mark) {
+        tracing::warn!("purlis: a released mark's manifest stays: {why}");
+    }
+    Ok(Came::Settled)
+}
+
+/// The directory a trash place holds, as `(dev, ino)`, read without following a link.
+fn identity_of(place: &Place, trash: &TrashPath<'_>) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let path: PathBuf = place
+        .in_places(&trash.places)
+        .ok_or_else(|| io::Error::other("its trash entry names no plain place"))?;
+    let read = path.symlink_metadata()?;
+    Ok((read.dev(), read.ino()))
+}
+
+/// git's lock on `marked`'s registration taken off where this mark wrote it, in the checked
+/// clone; a lock for another reason is left. Best-effort: said in the log.
+fn unlock(plane: &Path, with: &Recovering<'_>, marked: &Marked, mark: &Mark) {
+    let taken = crate::gitbroker::in_a_checked_clone(
+        plane,
+        &marked.ws,
+        &marked.repo,
+        with.isolation,
+        || worktree::unlock_registration(plane, &marked.ws, &marked.repo, &marked.piece, mark.id),
+    );
+    match taken {
+        Ok(Ok(worktree::Unlocked::TakenOff | worktree::Unlocked::NotLocked)) => {}
+        Ok(Ok(worktree::Unlocked::ByAnother(reason))) => tracing::warn!(
+            "purlis: {} · {} stays locked by another: {reason}",
+            marked.repo,
+            marked.piece
+        ),
+        Ok(Err(why)) => tracing::warn!("purlis: a registration lock stays: {why}"),
+        Err(why) => tracing::warn!("purlis: a registration lock stays: {why}"),
+    }
+}
+
+/// Whether a `set_aside` or `delete_asked` mark's folder is at neither place: not at the place
+/// its `set_aside` line names, nor at its own place below the plane. Where either cannot be
+/// read, it is not known to be gone, and stays.
+fn at_neither_place(
+    plane: &Path,
+    trash: Option<&TrashPath<'_>>,
+    marked: &Marked,
+    steps: &[Step],
+) -> bool {
+    let absent = |path: &Path| matches!(path.symlink_metadata(), Err(why) if why.kind() == io::ErrorKind::NotFound);
+    let Ok(own) = worktree::path_for(plane, &marked.ws, &marked.repo, &marked.piece) else {
+        return false;
+    };
+    if !absent(&own) {
+        return false;
+    }
+    let aside = steps.iter().rev().find_map(|step| match step {
+        Step::SetAside { at, .. } => Some(at),
+        _ => None,
+    });
+    match aside {
+        None => true,
+        Some(place) => {
+            let resolved = match (place.at, trash) {
+                (PlaceRoot::Plane, _) => Some(plane.join(&place.path)),
+                (_, Some(trash)) => place.in_places(&trash.places),
+                (_, None) => place.resolve(plane),
+            };
+            resolved.is_some_and(|path| absent(&path))
+        }
+    }
+}
+
+/// **A set-aside or `delete_asked` mark whose folder is at neither place** (R-629, design
+/// §3.5's `delete_asked` row): its registration still standing cleared, its `branch` line the
+/// outcome it holds or `kept`, steps 14 and 15, then `deleted` with nothing freed.
+fn gone(
+    plane: &Path,
+    with: &Recovering<'_>,
+    mark: &Mark,
+    marked: &Marked,
+    steps: &[Step],
+    now: jiff::Timestamp,
+) -> io::Result<Came> {
+    let records = with.records;
+    if last_branch(steps).is_none() {
+        records.step(
+            mark,
+            Step::Branch {
+                fate: BranchOutcome::Kept,
+                why: None,
+            },
+        )?;
+    }
+    let who = purlis_s_own(&crate::pieces::Who::here(None, None, None));
+    let finished = crate::gitbroker::in_a_checked_clone(
+        plane,
+        &marked.ws,
+        &marked.repo,
+        with.isolation,
+        || {
+            let mut wait = || false;
+            finish(
+                plane,
+                records,
+                mark,
+                marked,
+                &who,
+                now,
+                &mut wait,
+                &mut |_: Say| {},
+            )
+        },
+    )
+    .map_err(io::Error::other)?;
+    finished.map_err(|stopped| io::Error::other(stopped.said))?;
+    records.step(
+        mark,
+        Step::Deleted {
+            ts: now.to_string(),
+            bytes: 0,
+        },
+    )?;
+    Ok(Came::Settled)
+}

@@ -1320,6 +1320,9 @@ pub struct ExplorerRemove<'a> {
     pub open: &'a (dyn Fn() -> OpenChats + Sync),
     pub isolation: &'a git::Isolated,
     pub now: jiff::Timestamp,
+    /// **Where its removed entry is handed to be deleted** (A4.2, D28.34): the app's deleting
+    /// queue; `None` deletes it in this process, under the core's lock.
+    pub queue: Option<&'a dyn crate::sweep::Later>,
 }
 
 /// **The explorer's Remove of `piece`** (#5476, ADR 0110 as amended 2026-11-28): what
@@ -1347,23 +1350,27 @@ pub fn remove_from_the_explorer(
     forge: crate::finished::Forge<'_>,
     asked: &ExplorerRemove<'_>,
 ) -> Result<(), String> {
-    remove_from_the_explorer_through(
-        root,
-        workspace,
-        repo,
-        piece,
-        force,
-        no_discard_there,
-        forge,
-        asked,
-        None,
-    )
+    // Through this machine's trash where removals go through it (A4.2, R-622): the folder
+    // moves first, then its entry is handed to the app's queue.
+    crate::sweep::here::with_trash(root, asked.queue, |trash| {
+        remove_from_the_explorer_through(
+            root,
+            workspace,
+            repo,
+            piece,
+            force,
+            no_discard_there,
+            forge,
+            asked,
+            trash,
+        )
+    })
 }
 
 /// [`remove_from_the_explorer`], its steps through `trash` where one is given (A3b.2): a step
 /// 10 that fails reads "purlis could not remove it: {why}." (J-2), and a folder set aside reads
-/// design §7.1's sentence with its path (B-2). No production caller gives a trash path until
-/// A4.2's switch (B-12).
+/// design §7.1's sentence with its path (B-2). [`remove_from_the_explorer`] gives this
+/// machine's (A4.2's switch, B-12).
 #[allow(clippy::too_many_arguments)]
 pub fn remove_from_the_explorer_through(
     root: &Path,
@@ -2673,11 +2680,12 @@ pub struct OpenChats {
     /// The folder each open chat stands in, its working directory: a folder holding one of
     /// these is kept, whatever the chat's claim says, an ended chat's still open included.
     pub stand_at: Vec<PathBuf>,
-    /// Whether an open chat has no id, so that no claim could be matched to it: every folder is
-    /// then kept.
+    /// Whether an open chat has no id, so that no claim could be matched to it: a folder a claim
+    /// names whose chat is not open by its id is then kept, as that chat may be the claim's
+    /// (#8867). It holds a folder it stands in through `stand_at`, as any chat does.
     pub unnamed: bool,
     /// Whether who is open is not known yet: whoever runs the chats has not answered, or its
-    /// answer could not be read (R-069, D0.17). Read as `unnamed` is: every folder is then kept.
+    /// answer could not be read (R-069, D0.17): every folder is then kept.
     pub unknown: bool,
     /// Why the session host's answer is not known, where it is the host's that is not (H1.1,
     /// R-630): `None` while who is open is known, and while the window, not the host, does not
@@ -2687,7 +2695,8 @@ pub struct OpenChats {
 
 /// **Why the session host did not say who is open** (H1.1, R-630, D24.12): each reads
 /// [`OpenChats::unknown`], so every folder is kept, and none stops the sweeper's thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HostUnknown {
     /// It did not answer within `sweep::Limits.host_answer_within`.
     NotAnswered,
@@ -2865,7 +2874,7 @@ pub fn tidy_at_open(
 ) -> usize {
     // The chats it brings back hold what they claimed, as the live chats do at a close: none
     // has come back yet, so none is read as running.
-    // One with no id could hold any folder, so every folder is kept.
+    // One with no id could hold any folder a claim names whose chat is not among them (#8867).
     let open = OpenChats {
         live: Some(
             at_open

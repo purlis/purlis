@@ -35,6 +35,11 @@ fn the_open_read_starts_at_most_k_processes_per_folder() {
             &format!("a-long-lane-name-for-the-repos-view-effort-{n}"),
         );
     }
+    // The site's objects packed, as git gc leaves a clone: its folders' commits are read from
+    // its pack store, opened once for the clone (#8995).
+    let site = purlis_core::worktree::clone_folder(&f.plane, "alpha", "site").unwrap();
+    support::git(&site, &["repack", "-a", "-d", "-q"]);
+    support::git(&site, &["prune-packed"]);
 
     let (swept, tally) = counting::counted(|| proposed(&f.plane, &["alpha"]));
 
@@ -57,7 +62,29 @@ fn the_open_read_starts_at_most_k_processes_per_folder() {
         per_folder as f64 / FOLDERS as f64,
         per_folder
     );
+    // Each folder's last commit (#8995) starts nothing, so `k` holds it: it is read from the
+    // clone's files. Half the folders' commits are loose, half packed, and the packed clone's
+    // store is opened once.
+    assert_eq!(
+        tally.git_file_reads,
+        LOOSE_READS * FOLDERS / 2 + PACKED_READS * FOLDERS / 2 + 1 + CONFIG_READS,
+        "the open read reads {} of git's files per folder for its last commit",
+        tally.git_file_reads as f64 / FOLDERS as f64,
+    );
 }
+
+/// **The files of git's read for a folder's last commit, loose** (#8995, R-279): its branch's
+/// loose ref and its commit's loose object, with no process.
+const LOOSE_READS: usize = 2;
+
+/// **The reads of a clone's `config`, for its object format** (#9071): one per clone, the
+/// fixture's two.
+const CONFIG_READS: usize = 2;
+
+/// **The reads for a folder's last commit, packed** (#8995): its branch's loose ref, its loose
+/// object looked for, and its object read from the clone's store; the store's one opening
+/// is the clone's, counted once.
+const PACKED_READS: usize = 3;
 
 /// **`k` for a folder kept before its files are read** (D28.17 as amended by instruction 151):
 /// git's lock, a task still running in it, or a holder not known keeps it before

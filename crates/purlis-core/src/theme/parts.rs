@@ -600,6 +600,19 @@ impl Family {
             .map(|(_, token)| *token)
     }
 
+    /// The fill `part` is drawn on by default, when it has one of its own: for the tests that hold
+    /// a part's fill against its root's (the explorer head's steps, #8179).
+    #[cfg(test)]
+    pub(super) fn own_fill_of(&self, part: &str) -> Option<&'static str> {
+        self.own_fill(self.parts.iter().position(|one| one.name == part)?)
+    }
+
+    /// Its root's fill at rest in its first look, by default.
+    #[cfg(test)]
+    pub(super) fn rest_fill(&self) -> &'static str {
+        (self.defaults)(self.looks()[0], &[]).fill
+    }
+
     /// The colour `part`'s words are drawn in by default, for the tests that hold it to a
     /// family's stylesheet.
     #[cfg(test)]
@@ -966,6 +979,11 @@ const CONTROL_GROUNDS: &[&str] = &[
 // in and its name, so a family added in one pull request never moves another's place, and what a
 // release shipped is never reordered (`build.rs`, `families`).
 include!(concat!(env!("OUT_DIR"), "/theme_parts_families.rs"));
+
+/// **The narrowed head's step edges**, as its stylesheet draws them (D28.29, #8179): for the
+/// tests that hold each at 3:1 against the head's role.
+#[cfg(test)]
+pub(super) const EXPLORER_HEAD_EDGES: &[(&str, &str)] = explorer_head::EDGES;
 
 #[cfg(test)]
 pub(super) use dialog::DIALOG_TIERS;
@@ -4134,6 +4152,8 @@ const STANDS_ON: &[(&str, &[&str])] = &[
             "tooltip",
         ],
     ),
+    // The narrowed Explorer's head (N2.1 #8179): its buttons, and the chat count's menu.
+    ("explorer-head", &["button", "popover"]),
     (
         "list",
         &["button", "chat-mark", "checkbox", "popover", "tooltip"],
@@ -6162,6 +6182,24 @@ fn targets(rule: &Rule, property: Prop, sized: bool) -> Vec<String> {
             );
             return vec![own.replace(&at, &format!("{at}{not}"))];
         }
+    }
+    // **The narrowed head's steps are drawn on its buttons** (N2.1 #8179, R-382): `hover` on one
+    // under the pointer or holding its menu open, `pressed` on one pressed. No element of the
+    // head's own is either, so a theme's step reaches the button family's root inside the head.
+    if rule.family.name == explorer_head::EXPLORER_HEAD.name
+        && let Some(state) = match part {
+            "hover" => Some(":is([data-hovered], [data-open])"),
+            "pressed" => Some("[data-pressed]"),
+            _ => None,
+        }
+    {
+        let at = format!(
+            "[data-scope=\"{}\"][data-part=\"{part}\"]",
+            rule.family.name
+        );
+        let button =
+            format!("[data-scope=\"button\"][data-part=\"root\"]{state}:not([data-disabled])");
+        return vec![own.replace(&at, &button)];
     }
     // **What a part drawn apart takes no colour of** ([`APART_EXCEPT`], #4000): an unavailable
     // switcher row keeps its faint tier, and takes the row's corner like every other (#3196).

@@ -159,7 +159,9 @@ owner, repo, branch, number or commit. The CLI transport's argv for each is pinn
 | `Requests::enqueue_at` | `purlis change land` (ruling Q16) | GraphQL `enqueuePullRequest` with `expectedHeadOid` | `POST merge_trains/merge_requests/{iid}` with `squash` and `sha`, no `auto_merge` | strict | same, except the method (below) |
 | `Requests::checks_at` | `purlis change show` and `land` | check runs **and** commit statuses at the sha, each read whole (every page, up to a thousand; more is `UNKNOWN`, and so is an answer that does not say how many there are) | the request's pipelines at the sha, every one judged: of one source on one ref the newest decides, and one failed among them is `FAILED` | strict, `UNKNOWN` on failure | same, by design |
 | `Requests::open_on_branch` | `gl-refresh` | `GET pulls?state=open&head={o}:{b}&per_page=1` | `GET merge_requests?state=opened&source_branch=…&per_page=100`, the repo's own only | permissive | same (fixed here) |
-| `Requests::ci_word` | `gl-refresh` | GraphQL `statusCheckRollup.state` (5 values) | `GET pipelines?ref=…&per_page=1`, its `status` (13 values) | permissive | same |
+| `Requests::ci_word` | `gl-refresh`'s callers that want only the word: `ci_at`'s word | as `ci_at` | as `ci_at` | permissive | same |
+| `Requests::ci_at` | `gl-refresh` (#8855): the word and the commit it is about, recorded as the entry's `sha` | GraphQL `statusCheckRollup.state` (5 values) and the ref target's `oid`, in the one query | `GET pipelines?ref=…&per_page=1`, its `status` (13 values) and `sha` | permissive | same; GitHub's query asks `oid` beyond what Python asked (#8855) |
+| `Requests::open_mergeability` | the merge watch's round (#8855), at most once a round, on a changed list, a request no read has seen, or the backoff of one left in Conflict or not worked out | GraphQL `OpenMergeability`: `repository.pullRequests(states: OPEN, first: pr::OPEN_MERGEABILITY_LISTED, orderBy: UPDATED_AT DESC)`, each node's `number`, `mergeable` and `headRefOid` | refused, not sent: GitLab's list of merge requests already says how each merges (D28.32) | strict: an answer with no list is an error, never an empty one | GitHub only |
 | `Requests::keep_images` | Attach browser proof, from a chat's browser timeline (#2026), with the person's purlis sign-in only | `GET git/ref/heads/purlis/browser-proof/pr-{n}` (a `404` is a first proof); `GET git/commits/{sha}` (at most one parent) and `GET git/trees/{tree}` (not truncated, only `browser-proof-<n>.png` blobs of mode `100644` at the top, else refused before anything is written); then `POST git/blobs` per picture (base64); `POST git/trees` with `base_tree` and the pictures; `POST git/commits` (no parent on a first proof); `PATCH git/refs/…` with `force: false`, or `POST git/refs`; each picture shown from `https://{host}/{o}/{r}/raw/{commit}/{name}` | `POST projects/{path}/uploads`, one `multipart/form-data` file per picture; each shown from the answer's `url`, taken only as `/uploads/<32 hex>/<the name sent>` | strict | same, except where the pictures are kept: GitHub has no API for a comment's attachments |
 | `Requests::comment` | Attach browser proof (#2026) | `POST issues/{n}/comments` with `body`; its `html_url` | `POST merge_requests/{iid}/notes` with `body`; the request's page at `#note_{id}` | strict | same |
 | `Capabilities::support` | the fallbacks of ADR 0070 §2 | epics and an issue's own status are never there; sub-issues, dependencies, boards, iterations and close reasons are there on github.com's instance; issue types and a merge queue ask `GET users/{owner}` (FG-2): a personal account has neither, and an organisation's repo on github.com has issue types; everything else is not asked yet | epics, iterations, boards, child items, blocking links, work item types, close reasons and an item's own status are there on gitlab.com's instance; of a gitlab.com group or repo, the Premium ones ask `GET namespaces/:id`'s `plan`; of a self-managed instance, they ask `GET metadata` (version, edition) and `GET license` (an administrator's answer) | never yes unasked; a probe with no answer is `Unknown` | same, except an issue's own status, which GitHub never has (its boards' instead) |
@@ -644,10 +646,10 @@ native transport (ADR 0070 §7, the live run). The cases ask about a scene (`tes
 scene.rs`), not literal names, and the live run reads the scene's numbers and commits from the
 fixture when it starts. It never gates a pull request; a red night keeps one issue open.
 
-Four cases do not run live, each listed with its reason in `NOT_LIVE`: `request_auto_merge`,
-`merge_at` and `enqueue_at` would land or queue the fixture's one open request, and `read` needs
-a fixture issue with a type, a parent, a child, a blocker, a closing request and a board, which
-FW-15 (#742) provisions. A forge with no
+The cases that do not run live are listed, each with its reason and the ticket that will run
+it, in `NOT_LIVE` (14 of them since A5, #8835): most would land, queue or comment on the
+fixture's one open request and need a request opened per run (A7b), and `read` and `search`
+need fixture issues and a board (A8). A forge with no
 token or owner set says so in the run's summary and stops, green, and a night that tested
 nothing leaves the nightly's issue as it is: only a night that tested both forges and passed
 closes it.
@@ -681,9 +683,9 @@ the boundary, not the step order.
 
 | | GitHub | GitLab |
 |---|---|---|
-| Owner | a new org holding only the two repos below | a new group holding only the two repos below, no subgroups |
-| Account | a machine account that owns no repos, an **org member** with the org's base permission set to **No permission**, given **Write** on `api` only | a separate user that owns no repos, a **Developer** member of `api` only, not of the group |
-| Token | a **fine-grained** personal access token, resource owner the org, repository access `api` only, with Contents read, Pull requests read and write, Issues read and write, Checks read, Commit statuses read, Actions read, and Metadata read | a personal access token with the `api` scope; what it can reach is bounded by the account |
+| Owner | a new org holding only the three repos below | a new group holding only the two repos below, no subgroups |
+| Account | a machine account that owns no repos, an **org member** (role `member`) with the org's base permission set to **No permission**, given **Write** on `api` and `queue` only | a separate user that owns no repos, a **Developer** member of `api` only, not of the group |
+| Token | a **fine-grained** personal access token, resource owner the org, repository access `api` and `queue` only, with Contents read and write, Pull requests read and write, Issues read and write, Merge queues read and write, Commit statuses read, Actions read, and Metadata read, **approved by the org** when the org requires approval: a token still pending reads public repos and is refused every write (HTTP 403, "Resource not accessible by personal access token") | a personal access token with the `api` scope; what it can reach is bounded by the account |
 | Expiry | set one (90 days or less) and rotate before it by replacing the environment's secret | the same |
 
 If a live night shows that a fine-grained token cannot answer `reachable` or `about` as an
@@ -693,14 +695,22 @@ the token. It needs the same expiry and rotation. An expired token turns the nig
 nightly's issue says so.
 
 The account matters as much as the token: the `reachable` case expects the account to reach
-`api` and nothing else of the owner's, and the `about` case expects no admin rights, so
-neither forge shows the push-protection setting.
+`api` (and on GitHub `queue`) and nothing else of the owner's, and the `about` case expects no
+admin rights, so neither forge shows the push-protection setting.
 
-Each forge's owner holds exactly two repos:
+Each forge's owner holds these repos, and no other:
 
 - **`web`**: public, no description, topic `frontend`, default branch `main`.
-- **`api`**: private, no description, no topics, default branch `main`, issues on, a label
-  `alpha`. Its `main` holds at the top level exactly `Cargo.toml` and `src/` (a `src/lib.rs`).
+- **`api`**: no description, no topics, default branch `main`, issues on, a label `alpha`,
+  merge commits allowed, and **auto-merge allowed** (`allow_auto_merge`; the live
+  `request_auto_merge` case expects GitHub's "nothing to wait for" answer, not "Auto merge is not
+  allowed"). Its `main` holds at the top level exactly `Cargo.toml` and `src/` (a
+  `src/lib.rs`). **Private on GitLab; public on GitHub**, where a Free org enforces rulesets on
+  public repos only (spec-verified-forge §7). The live `about` case expects the visibility the
+  forge holds, which the run reads by a field of the forge's own when it starts.
+- **`queue`**, GitHub only: public, no description, no topics, default branch `main`, with a
+  ruleset that requires a merge queue on `main`. The live `owned` case lists it and the live
+  `reachable` case expects it.
 
 And `api` holds these branches and requests, made in this order:
 
@@ -717,13 +727,95 @@ And `api` holds these branches and requests, made in this order:
    into `--body-file`, or `--description` for `glab`).
 3. **`charter/open`**: one commit off `main` that changes `src/lib.rs` only, with **no**
    request. The first live night opens one (`open_or_update`), and every later night updates it.
+4. **`charter/red`**, GitHub only: one commit off `main` whose workflow, run on push, fails with
+   exactly one `::error file=src/lib.rs,line=1::` annotation, for the `annotations` case.
 
-After that, nothing is pushed to the fixture. The nightly writes only three things there: it
+After that, nothing is pushed to the fixture by hand. Besides what follows, each mutating live
+case makes its own **per-run** scene (A7b, #8839) and clears it when it ends: the branches
+`live/<run>/<case>/base` (at `main`) and `live/<run>/<case>/head` (one commit more, a file of
+its own), and the request from the head into the base, which the case merges, comments on or
+leaves open. `enqueue_at` does it on `queue`, with the request into `main` through the merge
+queue, so `queue`'s `main` grows by one merge a night; the request is left to the queue. The
+cases that merge land in `live/**` only, never in `api`'s `main`. A `finally` closes the request
+and deletes the branches, then sweeps what an earlier night left, each older than a day: refs that
+start exactly `refs/heads/live/` (one stays while a request that stays names it as head or base,
+or while any ref of its own run is younger), open requests from such a branch of the fixture
+repo itself, and `refs/heads/purlis/browser-proof/pr-<n>` where `<n>` is a request of the
+fixture repo itself from a `live/` branch, in any state. A stranger's fork request or issue is
+never touched, nor a proof ref of any other request. `keep_images` writes its proof branch
+(`purlis/browser-proof/pr-<n>`) outside `live/**`, which `only-live` leaves to the token (the
+operator's ruling of 2026-12-06); the case reads the ref and its tree back, and the run deletes
+it. The nightly otherwise writes only three things there: it
 sets the open request's body to the text above, opens or updates the `charter/open` request, and
 opens an issue labelled `alpha` titled `Port the picker`. Before and after that case it closes
 every open issue with that label and title, by the forge's own listing, so an issue a failed run
 left open is closed by the next one. CI on the fixture runs only when
 the operator pushes to it, never nightly.
+
+Every fixture commit is made locally with the person's `noreply` address and pushed, never by
+`gh pr merge` or `gh repo create --add-readme`, which commit on GitHub's side under their primary
+e-mail. Every fixture workflow declares `permissions: {}` at the top; the one job that reads the
+tree (`queue`'s `check`) gets `contents: read` and nothing more.
+
+#### GitHub's `queue`
+
+`queue`'s `main` holds a workflow `check`, run on `pull_request` and on `merge_group`, that
+passes, except in a merge group whose tree holds a file `QUEUE_FAIL`: there it fails, so a
+scenario can make the queue drop an entry on purpose (spec-verified-forge §4.1).
+
+#### GitHub's rulesets, and why the token is bounded
+
+The token can write: Contents, Pull requests and Issues read and write on `api` and `queue`.
+What bounds it is the account's reach (Write on those two repos, nothing else of the org's, and
+org role `member`, never owner) and these rulesets, each **active**, each with a bypass list of
+**Organization admin** alone:
+
+| Ruleset | On | Target | What it does |
+|---|---|---|---|
+| `protect-main` | `api` | branch `main` | requires the check `check`; the live `ruleset_protects` case reads it |
+| `merge-queue` | `queue` | branch `main` | requires a merge queue and the check `check` |
+| `only-live` | `api`, `queue` | every branch but `live/**` and `purlis/browser-proof/**` (on `queue` also not `main`, which the merge queue already closes, nor `gh-readonly-queue/**`, which the queue makes) | restricts creations, updates and deletions |
+| `tags-locked` | `api`, `queue` | every tag | restricts creations, updates and deletions |
+
+So the token can make, move and delete only `live/**` and `purlis/browser-proof/**` branches, never a tag, never `api`'s
+`main`, and nothing outside the two repos. Each other permission is bounded by what it is: Merge
+queues read and write can queue a request only through the checks the rulesets still require;
+Commit statuses and Actions are read only; the org's Projects and Members are read only.
+Fine-grained tokens have no Checks permission; a public repo's check runs are read without one.
+
+The wizard (`work-handoff/wizard-forge-live-github.sh`) reads each ruleset back in detail
+(`repos/<org>/<repo>/rulesets/<id>`, not only the list's names) before it hands over a token:
+`enforcement: active`; the target; the include and exclude patterns; the rule types; and the
+bypass list. It also checks that the machine account's org role is `member`: an owner is an org
+admin and bypasses every ruleset.
+
+**The nightly proves it each night, not only once.** `forge-live.yml` opens every GitHub night
+with an enforcement probe (`tools/forge-live-probe.mjs`): the token pushes the branch
+`probe/<run_id>` and the tag `probe-<run_id>` to `api` and to `queue`, and a rule must refuse all
+four. A push that is accepted turns the night red, and the nightly's issue names the ref for the
+person to delete by hand (`only-live` refuses the token's deletions too). A push refused for
+another reason (an expired or unapproved token) proves nothing, and is red as well. A probe that
+cannot reach GitHub is **`forge-unavailable`**: no case runs, the night claims nothing, and the
+issue is left as it is, as for an unprovisioned forge.
+
+#### Renewal every 90 days
+
+The token expires at 90 days. `wizard-forge-live-github.sh --rotate` runs the plan check, the
+ruleset and membership read-back and the `main`-only check again, then the token stage. The probe
+reads GitHub's `github-authentication-token-expiration` header and, from 14 days before expiry,
+writes "renew by …" in the run's summary and keeps the nightly's issue open with the same line,
+even on a night that passed. An expired token turns the night red.
+
+#### Strangers' issues and requests
+
+`web`, `api` and `queue` are public on GitHub, so anyone with an account can open an issue or a
+request on them. No live case assumes a count or an order over a repo's whole list: each selects
+what the run made or what the fixture holds by a fixed name (the per-run branch prefix, the
+fixture's fixed titles, an author among the machine account and the person) and compares that
+set. A sweep closes only requests whose head repo is the fixture repo and whose head starts with
+`live/`, so a stranger's fork is never touched. A stranger's item that breaks a case is a bug in
+the case, not a flake. GitHub's interaction limit (`collaborators_only`) is a convenience the
+cases never depend on.
 
 A self-managed GitLab is FW-15's (#742): another row of the matrix with its own environment,
 its host in `FORGE_LIVE_GITLAB_HOST`, which `tests/forge_contract/live.rs` already reads.

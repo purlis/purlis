@@ -31,8 +31,7 @@ on:
 #
 #     if: github.event_name == 'schedule'
 #
-# so a pull request queues only what can block it, and a merge's run on `main` is the same jobs
-# its pull request ran. They ran on every push to `main` until 2026-10-09: `fedora` alone took
+# so a pull request queues only what can block it, and a merge's run on `main` runs none of them. They ran on every push to `main` until 2026-10-09: `fedora` alone took
 # 20 minutes, so `main` was 28 minutes behind a merge whose gating jobs were done in 18, and each
 # merge held four more runners. What that buys is paid for in lateness: a break on one of these
 # platforms is reported the next night, by a run that covers every merge of that day. A job skipped
@@ -93,6 +92,29 @@ on:
 # is the macOS-only failures above: found in the queue, each fails its group. Measured for a day
 # after this lands; walking it back is this `if:` and `scenario-checks`'s `want`.
 
+# **A push to main runs only what the merge queue did not (2026-12-05, #9069, ADR 0127 as
+# amended that day).** The queue merges by fast-forward, so a push to main is the commit its merge
+# group's run just passed, and running ci.yml on it again repeated about 527 runner minutes a
+# merge: at the pool's 180-job ceiling, push runs held a fifth of it. So a push runs the jobs
+# `ON_PUSH` in `tools/ci-push-jobs.mjs` names, and every other job's `if:` starts
+# `github.event_name != 'push' &&`:
+#
+# - `changes`, which the rest need;
+# - `queue-verdict`, which fails unless every required check the push skips passed in a merge
+#   group run of this SHA, so this run's green still means the whole commit is. It asks only for
+#   checks the queue gates on (`QUEUE_GATES`, the ruleset's ten): `stale-group` cancels the rest
+#   of a group's run once it merges;
+# - the builds that save main's Rust caches, which pull requests and merge groups restore
+#   (`rust-build`, `rust-build-app`, `rust-build-app-e2e`, `lint`, `app`, `parity`, `bench`), and
+#   `deny`, which saves cargo-deny's;
+# - both parity checks and the outcome bars' Linux leg, required but not gated by the queue, so
+#   `stale-group` may cancel their queue runs once the group merges;
+# - `bench-record`, main's latency point.
+#
+# The scenario jobs' caches are saved by the nightly, which runs on main (`NIGHTLY_CACHES`).
+# `ci-push-jobs.test.mjs` fails when the jobs a push can run and `ON_PUSH` part, and when a job that
+# saves a cache on main is in neither list. A pull request's and a merge group's run are as before.
+
 concurrency:
   # The nightly run keeps a group of its own, so it never displaces a merge's run on main.
   # A push to `main` is grouped by its commit, not its ref: a group holds one running run and ONE
@@ -103,11 +125,13 @@ concurrency:
   # (`refs/heads/gh-readonly-queue/main/pr-<n>-<sha>`), and a pull request keeps its branch's.
   group: ci-${{ github.event_name == 'schedule' && 'nightly' || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
   # Superseding a PR's run is right: only the newest push is a claim about that branch.
-  # Superseding a run on `main` is NOT: every merge's run is the record for that commit, and
-  # `main` is protected by nine required checks. Cancelling it leaves the commit with no
-  # verified result at all — measured on 2026-09-20, three merges in a row cancelled the
-  # previous merge's run, so three commits on a protected branch were never checked. (The group
-  # key above is what keeps it from being cancelled by a later pending run, too.)
+  # Superseding a run on `main` is NOT: a merge's push run is what `release.yml` and
+  # `tools/land.mjs` read for that commit. Since #9069 the suites themselves are the merge group's
+  # run of the same SHA, and the push run carries their verdict (`queue-verdict`) beside the jobs
+  # only it runs; cancelling it still leaves the commit with no dev build and no benchmark point.
+  # Measured on 2026-09-20, three merges in a row cancelled the previous merge's run, so three
+  # commits on a protected branch were never checked. (The group key above is what keeps it from
+  # being cancelled by a later pending run, too.)
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -198,6 +222,35 @@ jobs:
               | awk '{s += $1} END {print (NR ? s : -1)}')
             [ "$left" = 0 ] && exit 0
           done
+
+  # **The push's run reads the queue's (#9069).** A push to main skips the suites its merge group's
+  # run already passed on this same commit (`ON_PUSH` in `tools/ci-push-jobs.mjs`), so this job is
+  # what keeps the push's run green only when the whole commit is: it fails unless every required
+  # check the push no longer runs passed in a merge group run of this SHA. Each of those is one the
+  # queue gates on (`QUEUE_GATES`), so the group's run is sure to have ended it. `release.yml`'s gate
+  # and `tools/land.mjs` read this run's conclusion, so they still wait on the whole verdict. A
+  # commit that reached main without the queue has no such run, and this run is then red.
+  queue-verdict:
+    name: the merge queue passed this commit
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    # Each read of GitHub's API is tried for about three minutes (`RETRY_SECONDS`) before the job
+    # names the outage in an error: room for one read's whole wait and the rest's answers.
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            .github/workflows
+      - name: Every check this push skips passed in the merge group's run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ci-push-jobs.mjs queue-verdict "$GITHUB_SHA"
 
   # The Rust suite is compiled once and run in parts (spec #7324), from **two archives built side
   # by side**. `rust-build` runs `cargo nextest archive` for every package but `purlis-app`, and
@@ -330,7 +383,9 @@ jobs:
           fi
       # Three days, so a part re-run the next morning still finds it; the parts start when this ends. Already zstd, so no second compression.
       # `overwrite`: a re-run of this job replaces its own archive, and the parts that follow take it.
+      # Not on a push: it builds to save main's cache, and skips the parts that take this (#9069).
       - name: The archive, for the parts
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-tests-archive
@@ -440,7 +495,9 @@ jobs:
           fi
       # Three days, so a part re-run the next morning still finds it; the parts start when this ends. Already zstd, so no second compression.
       # `overwrite`: a re-run of this job replaces its own archive, and the parts that follow take it.
+      # Not on a push, as `rust-build`'s (#9069).
       - name: The archive, for the parts
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-tests-archive-app
@@ -454,7 +511,7 @@ jobs:
     needs: [changes, rust-build]
     # Skipped whole when nothing Rust reads has changed, and when the build did not finish:
     # `rust-checks` says so either way.
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' && needs.rust-build.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -697,7 +754,7 @@ jobs:
   rust-app:
     name: rust tests (part ${{ matrix.part }} of 2, app)
     needs: [changes, rust-build-app]
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.rust-build-app.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' && needs.rust-build-app.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -799,24 +856,25 @@ jobs:
   # `chatevents` and `opener`, and `e2eforge`) compiled nowhere and could rot, and a test of code
   # whose `e2e` branch differs (`createproject`, `forgeaccounts`, `artifact_links`, `pane_links`,
   # the `e2e_only` commands `ipc::tests` read) ran only its other branch. So this runs the whole lib
-  # suite once in the `e2e` build: nothing to pick, no list or names to keep. A job of its own,
+  # suite once in the `e2e` build: nothing to pick, no list or names to keep. Jobs of their own,
   # beside `rust-app`, because that build is nearly a whole tree's: the WebDriver plugins change
   # features of crates near its root (`serde_json`, `tokio`, `tauri`), so it shares nothing with
-  # the plain build. As a step of `forgeroute` it took that job to 19.4 minutes (#8087). The app's
-  # lib suite only, as in `rust-app`: `purlis-cli`'s tests have no `e2e`. The rest is
-  # `rust-build-app`'s and `rust-app`'s setup, for the same build and the same tests.
-  rust-app-e2e:
-    name: rust tests (app, e2e feature)
+  # the plain build. The app's lib suite only, as in `rust-app`: `purlis-cli`'s tests have no `e2e`.
+  #
+  # **Built once and run in two parts, as `rust-build-app` and `rust-app` are** (#8786). As one job
+  # it built the app twice before a test ran (its binary, then its tests) and ran the whole suite
+  # in one part: 29.7 to 40.5 minutes on main (2026-12-03), p50 37.9 over 40 runs, the longest leg
+  # of main's run in 15 of them. `rust-build-app-e2e` archives the app's tests with the feature,
+  # its binary among them, and the two parts of `rust-app-e2e-parts` run half each.
+  # `rust-app-e2e` keeps the check's old name and passes when the build and both parts did, so
+  # `rust-checks` reads one result, as before. The setup is `rust-build-app`'s and `rust-app`'s,
+  # for the same build and the same tests (#8287 would make it one action).
+  rust-build-app-e2e:
+    name: rust tests (build, app, e2e feature)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
-    # Sixty, not the forty-five of the jobs it was copied from: it builds the app twice before a
-    # test runs (its binary, then its tests, 22 to 28 minutes) and runs the whole suite in one
-    # part (11 to 15 minutes). On main it took 29 to 34 minutes on 2026-11-30 and 32 to 43 on
-    # 2026-12-03, so a fetch that stalled five minutes (job 144068643261) or a slow runner (job
-    # 144071203763) cut it at 5597 of 5599 and 4960 of 5467 tests. No test hung: nextest's ci
-    # profile ends a test at five minutes.
-    timeout-minutes: 60
+    timeout-minutes: 45
     env:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
@@ -829,13 +887,12 @@ jobs:
           sudo chmod 600 /mnt/purlis-swap
           sudo mkswap /mnt/purlis-swap
           sudo swapon /mnt/purlis-swap
-      # `rust-app`'s: the start tests need bubblewrap and socat (ADR 0067 §1), and the build mold.
-      - name: Tauri's Linux build dependencies, the sandbox's programs and the linker
+      - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
         with:
           tauri: true
-          packages: bubblewrap socat mold
+          packages: mold
       - uses: ./.github/actions/rust-toolchain
       # A key of its own, since no other job builds these features. Only `main` saves one, as
       # `rust-build-app` explains.
@@ -843,6 +900,72 @@ jobs:
         with:
           shared-key: rust-app-e2e
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # tauri::generate_context! reads the built frontend, so it has to exist before a build.
+      - run: mkdir -p app/dist
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # `rust-build-app`'s: the programs the tests run beside their own binaries, built once and
+      # carried by the archive (`[profile.ci.archive]`).
+      - name: The probes and the fake harness the tests run
+        run: cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
+      # `purlis`, whose hook a chat runs, built as the tests had it before the split: plain, on its
+      # own, so its features never reach the app's e2e build. The archive does not carry it (the
+      # app's alone is archived), so it goes beside the archive in a tar, which keeps it executable.
+      # A test builds a missing one itself (`testrun::built`), over a whole build of the CLI.
+      - name: The CLI the tests start
+        run: |
+          cargo build --locked -p purlis-cli --bin purlis
+          mkdir -p "$RUNNER_TEMP/rust-tests"
+          tar -C target -cf "$RUNNER_TEMP/rust-tests/purlis-cli.tar" debug/purlis
+      # Every test target of the app with the feature, so cargo builds the window's own binary
+      # (`CARGO_BIN_EXE_purlis-app`, which the host-process tests start as the session host) beside
+      # the lib's tests in one build, and the archive carries it. The parts run the lib's tests
+      # alone (`kind(lib)`), as `--lib` did.
+      - name: Build the tests, in one archive
+        timeout-minutes: 30
+        run: cargo nextest archive --locked -p purlis-app --features e2e --profile ci --archive-file "$RUNNER_TEMP/rust-tests/purlis-tests-app-e2e.tar.zst"
+      # As `rust-build-app`'s: three days, no second compression, and a re-run replaces it.
+      # Not on a push, as `rust-build`'s (#9069).
+      - name: The archive, for the parts
+        if: github.event_name != 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-tests-archive-app-e2e
+          path: ${{ runner.temp }}/rust-tests
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+  # The two parts of the e2e build's lib suite. Named apart from `rust tests (part N of 2, app)`,
+  # so `tools/ci-health.mjs` and the budgets tell the two builds' parts apart.
+  rust-app-e2e-parts:
+    name: rust tests (part ${{ matrix.part }} of 2, app, e2e feature)
+    needs: [changes, rust-build-app-e2e]
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' && needs.rust-build-app-e2e.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # `rust-app`'s: the start tests need bubblewrap and socat (ADR 0067 §1).
+      - name: Tauri's Linux build dependencies, and the sandbox's programs
+        timeout-minutes: 11
+        uses: ./.github/actions/linux-packages
+        with:
+          tauri: true
+          packages: bubblewrap socat mold
+      - uses: ./.github/actions/rust-toolchain
+      # Restored only, as in `rust-app`: what a test builds for itself starts warm.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust-app-e2e
+          save-if: false
       # tauri::generate_context! reads the built frontend, so it has to exist before a build.
       - run: mkdir -p app/dist
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
@@ -857,24 +980,47 @@ jobs:
       # `rust-app`'s: the names the studio probe's network tests look up (#3261).
       - name: The studio probe's names
         uses: ./.github/actions/studio-probe-names
-      # `rust-build-app`'s: the programs the tests run beside their own binaries, built once.
-      - name: The probes and the fake harness the tests run
-        run: cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
-      # The binaries `rust-app`'s archive carries: the window's own, which the host-process tests
-      # start as the session host, built with the feature as their lib is, and `purlis`, whose
-      # hook a chat runs. A test builds a missing one itself (`testrun::built`), but the first
-      # host test then waits out its 20 s for the host over a whole build of the app.
-      - name: The app and the CLI the tests start
+      # `rust-app`'s: the archive, unpacked where it was built, so nothing is compiled from here on.
+      - name: The tests' archive, from the build
+        id: archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-tests-archive-app-e2e
+          path: ${{ runner.temp }}/rust-tests
+      # `rust-app`'s flags, `target/tmp` and the crates the offline guards read; and `purlis` where
+      # the build had it, which the archive does not carry.
+      - name: The archive's flags, for the runs below
         run: |
-          cargo build --locked -p purlis-app --features e2e --bin purlis-app
-          cargo build --locked -p purlis-cli --bin purlis
-      # `rust-app`'s filter, with `--no-tests fail`: a build that lists no test is red.
+          mkdir -p target/tmp
+          tar -C target -xf "$RUNNER_TEMP/rust-tests/purlis-cli.tar"
+          cargo fetch --locked
+          echo "ARCHIVE_RUN=--archive-file $RUNNER_TEMP/rust-tests/purlis-tests-app-e2e.tar.zst --extract-to . --extract-overwrite --workspace-remap ." >> "$GITHUB_ENV"
+      # `rust-app`'s run, on the lib's tests alone, with `--no-tests fail`: a part that finds
+      # nothing to run is red. `hash:` over two parts places each test by its name.
       - name: Run the tests
-        run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --features e2e --profile ci --no-tests fail -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          tools/no-orphans.sh --reap -- cargo nextest run $ARCHIVE_RUN --profile ci --no-tests fail --partition hash:${{ matrix.part }}/2 -E "package(purlis-app) & kind(lib) & not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
       - name: Annotate the slowest tests
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: node tools/slowest-tests.mjs target/nextest/ci/junit.xml
+  # The check's old name, kept: it passes when the build and both parts did, and is skipped, as
+  # they are, when nothing Rust reads has changed. `rust-checks` reads it.
+  rust-app-e2e:
+    name: rust tests (app, e2e feature)
+    needs: [changes, rust-build-app-e2e, rust-app-e2e-parts]
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The e2e build and both of its parts passed
+        env:
+          RESULTS: ${{ needs.rust-build-app-e2e.result }} ${{ needs.rust-app-e2e-parts.result }}
+        run: |
+          echo "results: $RESULTS"
+          test "$RESULTS" = "success success"
   # **The Git LFS stage against a real git-lfs** (#4162): a clone through `repocmd::clone`, with
   # nothing standing in for `git lfs pull`, against an LFS server the tests hold on a loopback
   # port. Named, and `#[ignore]`d everywhere else, so no other job needs git-lfs; `--no-tests fail`
@@ -885,7 +1031,7 @@ jobs:
   git-lfs:
     name: real git-lfs (a clone's large files)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     env:
       # `rust-build`'s, which this job restores the cache of: see the comment above that job.
@@ -994,7 +1140,7 @@ jobs:
   rust-doctests:
     name: rust doctests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -1026,7 +1172,7 @@ jobs:
   forgeroute:
     name: forge route tests (ubuntu-24.04)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -1077,7 +1223,7 @@ jobs:
   rust-checks:
     name: rust (fmt, clippy, test)
     needs: [changes, lint, rust-build, rust-build-app, rust, rust-app, rust-app-e2e, rust-doctests, git-lfs, forgeroute]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: The lint, the build, every part, the app under e2e, the doctests, real git-lfs and the forge route's tests passed
@@ -1744,7 +1890,7 @@ jobs:
   web:
     name: web (part ${{ matrix.part }} of 4)
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1802,7 +1948,7 @@ jobs:
   web-checks:
     name: web (types, lint, format, test)
     needs: web
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Every part passed
@@ -2622,7 +2768,7 @@ jobs:
   recorded:
     name: recorded behaviour
     needs: changes
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     env:
       # `rust-build`'s: this job restores that cache, which is keyed on `RUSTFLAGS`.
@@ -2722,8 +2868,10 @@ jobs:
   # The parts are cut by measured time (`e2e/parts.ts`), not by WebdriverIO's `--shard`, which
   # counts files: its four parts would have taken 4.6, 10.8, 6.3 and 8.2 minutes of specs, the
   # cut ones 7.7, 7.7, 6.9 and 7.6. Runners do not queue (Enterprise runners, 2026-10-13), so a
-  # part costs runner minutes, not wait. Every part is a run of neighbours in name order, as
-  # before.
+  # part costs runner minutes, not wait. By 2026-12-03 those cuts had drifted to 19.4, 14.0, 10.5
+  # and 10.2, so the four parts are now dealt by each spec's median time in
+  # `e2e/spec-times.json`, longest first into the lightest part (#8823): about 13 minutes each.
+  # `node tools/spec-times.mjs` writes that file again from main's green runs.
   #
   # macOS's own sandbox checks are a leg of their own too (`sandbox`): they compile the core's
   # tests and build no app, 4.2 minutes on average that made the single-app leg the next longest.
@@ -2735,7 +2883,7 @@ jobs:
   scenario:
     name: scenario tests (${{ matrix.os }}, ${{ matrix.specs && format('part {0} of {1}', matrix.shard, matrix.shards) || matrix.sandbox && 'the sandbox runs' || 'the single-app runs' }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.scenario != 'false' && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.scenario != 'false' && github.event_name != 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -3277,7 +3425,7 @@ jobs:
   scenario-checks:
     name: scenario tests (macos-latest)
     needs: [changes, scenario]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Every leg passed
@@ -3298,7 +3446,7 @@ jobs:
   scenario-linux:
     name: scenario tests (${{ matrix.os }}, part ${{ matrix.shard }} of ${{ matrix.shards }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.scenario != 'false' }}
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.scenario != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -3394,7 +3542,7 @@ jobs:
   pool-setup-scenario:
     name: Pool setup on Docker run (${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.pool-setup != 'false') }}
+    if: ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || needs.changes.outputs.pool-setup != 'false') }}
     timeout-minutes: 60
     strategy:
       matrix:
@@ -3415,7 +3563,7 @@ jobs:
   pool-setup-scenario-checks:
     name: scenario tests (ubuntu-24.04, Pool setup on Docker)
     needs: [changes, pool-setup-scenario]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Pool setup's run passed
@@ -3433,7 +3581,7 @@ jobs:
   scenario-linux-checks:
     name: scenario tests (ubuntu-24.04)
     needs: [changes, scenario-linux]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Every leg passed

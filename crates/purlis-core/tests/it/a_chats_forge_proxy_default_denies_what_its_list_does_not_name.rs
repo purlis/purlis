@@ -153,7 +153,10 @@ fn a_gitlab_merge_request_aimed_at_another_project_is_refused() {
         Outcome::Forward(_)
     ));
     assert!(matches!(
-        post(br#"{"target_project_id":42,"title":"t"}"#, ""),
+        post(
+            br#"{"source_branch":"work","target_project_id":42,"title":"t"}"#,
+            ""
+        ),
         Outcome::Forward(_)
     ));
     for (body, q) in [

@@ -1,5 +1,5 @@
 {
-  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest; GraphQL API: Commit.statusCheckRollup (StatusState: ERROR, EXPECTED, FAILURE, PENDING, SUCCESS)",
+  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest; GraphQL API: Commit.statusCheckRollup (StatusState: ERROR, EXPECTED, FAILURE, PENDING, SUCCESS); GitObject.oid, the commit the rollup is about (#8855)",
   "exchanges": [
     {
       "call": {
@@ -8,7 +8,7 @@
           {
             "text": [
               "query",
-              "\nquery($owner:String!, $name:String!, $ref:String!) {\n  repository(owner:$owner, name:$name) {\n    ref(qualifiedName:$ref) { target { ... on Commit {\n      statusCheckRollup { state } } } }\n  }\n}\n"
+              "\nquery($owner:String!, $name:String!, $ref:String!) {\n  repository(owner:$owner, name:$name) {\n    ref(qualifiedName:$ref) { target { oid ... on Commit {\n      statusCheckRollup { state } } } }\n  }\n}\n"
             ]
           },
           {

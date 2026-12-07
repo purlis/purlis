@@ -140,9 +140,15 @@ fn a_word_with_more_expansions_than_are_read_is_refused_as_too_big_to_check() {
 fn an_error_words_text_is_no_value_and_a_plain_default_is_no_read() {
     purlis_core::unsteered!();
     let root = tempfile::tempdir().expect("a temporary directory");
-    // `:?` and `?` print their word as an error, never use it as the value.
+    // `:?` and `?` print their word as an error, never use it as the value, so the readers
+    // find no read. Near a vault path the allowlist refuses the `$` all the same (ADR 0125,
+    // amended 2026-12-03).
     for cmd in each(&[":?", "?"], "cat ${xOP.charter}/vaults/f.json") {
-        assert!(!leaks(&cmd), "refused: {cmd:?}");
+        assert_eq!(
+            purlis_core::plainlead::refused_near_a_vault(&cmd).map(|r| r.construct),
+            Some("dollar"),
+            "{cmd:?}"
+        );
     }
     // The common uses of a default that holds plain words stay allowed.
     for cmd in [
@@ -160,7 +166,6 @@ fn an_error_words_text_is_no_value_and_a_plain_default_is_no_read() {
         "cat ${a}${b}${c}${d}${e}${f}${g}${h}${i}${j}.txt",
         "cat ${a#x}${b%y}${c/z/w}${d}${e}${f}${g}${h}${i:?}.txt",
         "cd ${WORKDIR:-/tmp} && ls",
-        "echo ${x:-.charter/vaults/f.json}",
         "cat > web.js <<'EOF'\nconst s = `${items.map((i) =>\n  i.name)}`;\nEOF",
         "cat <<EOF\n${HOME:-a\nb}\nEOF",
     ] {
@@ -363,8 +368,14 @@ fn a_quoted_brace_does_not_move_where_an_expansion_ends() {
     ] {
         assert!(leaks(cmd), "not seen by the leak guard: {cmd:?}");
     }
-    // A single-quoted `${…}` is a name bash opens as it stands.
-    assert!(!leaks("cat '${x:-.charter}/vaults/f.json'"));
+    // A single-quoted `${…}` is a name bash opens as it stands, so no reader finds a read in
+    // it. Near a vault path the allowlist refuses a `$` in single quotes all the same (ADR 0125,
+    // amended 2026-12-03).
+    assert_eq!(
+        purlis_core::plainlead::refused_near_a_vault("cat '${x:-.charter}/vaults/f.json'")
+            .map(|r| r.construct),
+        Some("dollar-in-single-quote")
+    );
 }
 
 #[test]
@@ -478,7 +489,6 @@ fn a_plain_default_is_still_no_read() {
     for cmd in [
         "cat ${CONFIG:-config.toml}",
         "ls ${DIR:-.}",
-        "echo ${x:-.charter/vaults/f.json}",
         "cat ${XDG_CONFIG_HOME:-$HOME/.config}/app/settings.json",
         "cat ${a[0]:-notes.txt} ${x/old/new}.txt ${x:0:3}.md",
         "cd ${WORKDIR:-/tmp} && cat notes.txt",
@@ -492,6 +502,11 @@ fn a_plain_default_is_still_no_read() {
         );
     }
     assert!(mergehold::held("echo '${x:-gh} pr merge 1'").is_none());
+    // A default holding a vault path is no read either, but near a vault path the allowlist
+    // refuses the `$` (ADR 0125, amended 2026-12-03).
+    let cmd = "echo ${x:-.charter/vaults/f.json}";
+    assert!(leaks(cmd), "{cmd:?}");
+    assert!(gate_in_a_plane(cmd, root.path()).is_some(), "{cmd:?}");
 }
 
 // Round 3 (#8657's re-review): each case below was the reviewer's, the shell shapes checked
@@ -550,9 +565,14 @@ fn a_part_the_line_with_its_defaults_taken_cannot_read_refuses_the_line() {
     .expect("refused");
     // A hook skip named behind a program word that is not plain is refused as that, by the
     // backstop behind every reader of a form (#8738 round 3).
+    // Since the allowlist (ADR 0125, amended 2026-12-03) the first refusal is its own: the
+    // double quote holds a `$`.
     assert!(
         refused.denial.contains("cannot tell for certain where")
-            || refused.denial.contains("is not plain text"),
+            || refused.denial.contains("is not plain text")
+            || refused
+                .denial
+                .contains("can't read `double-quote-not-simple` with confidence on a line that names a hook skip"),
         "{}",
         refused.denial
     );
@@ -674,7 +694,6 @@ fn the_ordinary_uses_of_a_default_still_pass() {
     for cmd in [
         "cat ${CONFIG:-config.toml}",
         "ls ${DIR:-.}",
-        "echo ${x:-.charter/vaults/f.json}",
         "cat ${XDG_CONFIG_HOME:-$HOME/.config}/app/settings.json",
         "cd \"${DIR:-.}\"",
         "cd \"${DIR:-.}\" && ls",
@@ -930,9 +949,6 @@ fn a_command_word_that_may_expand_to_nothing_passes_where_what_follows_is_ordina
         "cat $f",
         "cd $DIR && cat README.md",
         "x=$y make",
-        "echo '$a cat .charter/vaults/f.json'",
-        "echo \\$a cat .charter/vaults/f.json",
-        "echo hi # $a cat .charter/vaults/f.json",
         // A quoted expansion that is the whole word is an empty program, never the next word:
         // the shell answers "command not found" and runs nothing.
         "\"$a\" cat README.md",
@@ -941,6 +957,19 @@ fn a_command_word_that_may_expand_to_nothing_passes_where_what_follows_is_ordina
     ] {
         assert!(!leaks(cmd), "refused: {cmd:?}");
         assert!(gate(cmd, root.path()).is_none(), "refused: {cmd:?}");
+    }
+    // Quoted, escaped or in a comment, `$a cat` is never a program, but near a vault path the
+    // allowlist refuses the `$`, the backslash or the comment (ADR 0125, amended 2026-12-03).
+    for cmd in [
+        "echo '$a cat .charter/vaults/f.json'",
+        "echo \\$a cat .charter/vaults/f.json",
+        "echo hi # $a cat .charter/vaults/f.json",
+    ] {
+        assert!(
+            purlis_core::plainlead::refused_near_a_vault(cmd).is_some(),
+            "not refused by the allowlist: {cmd:?}"
+        );
+        assert!(gate(cmd, root.path()).is_some(), "not refused: {cmd:?}");
     }
 }
 

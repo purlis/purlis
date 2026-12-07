@@ -24,6 +24,9 @@
 //! - and it fails OPEN wherever it cannot place the command: a `cd` on the line, a wrapper's own
 //!   chdir, a shell expansion in what names the repository.
 //!
+//! A line it cannot read at all is another matter: one that does not lex, and may name git or
+//! holds a `$`, is refused unread, since nothing on it was placed or read ([`refusal`]).
+//!
 //! **Brokering is the other answer, and a later one.** Saving and syncing the project from a
 //! chat through the app, as `save` will be (#1333), would let these run. Until then a sentence
 //! that names who does it is the honest answer.
@@ -101,7 +104,7 @@ pub fn said(sub: &str) -> String {
 /// The caller has already asked whether the chat was given a sandbox, and found its folder
 /// (`toolgate::Plane::chat_dir`); this asks everything else.
 pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(String, String)> {
-    if !shellwrap::prefilter_text(cmd).contains("git") {
+    if !crate::heredoc::may_run_git(cmd) {
         return None;
     }
     let root_real = std::fs::canonicalize(root).ok()?;
@@ -112,9 +115,119 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(Str
         return None;
     }
     let project_git = real_git_dir(&root_real)?;
+    read_line(cmd, cwd, &project_git, 0)
+}
+
+/// How many scripts a line hands a shell are read as lines of their own, at each level; past
+/// it the line is refused unread where it may name git, as a string nested too deep is.
+const MOST_SCRIPTS_READ: usize = 64;
+
+/// [`refusal`] of `cmd`, a command line or a script a shell is handed `depth` levels in.
+fn read_line(cmd: &str, cwd: &str, project_git: &Path, depth: usize) -> Option<(String, String)> {
+    let unread = || (UNREAD.to_owned(), unread_said());
+    if depth > crate::guardcaps::MAX_NESTING {
+        return (shellwrap::may_name(cmd, "git") || cmd.contains('$')).then(unread);
+    }
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
-    let segments = shellseg::joined_argv(&crate::heredoc::commands_a_shell_runs(cmd))?;
+    let runs = crate::heredoc::commands_a_shell_runs(cmd);
+    let found = match shellseg::joined_argv(&runs) {
+        // A body line a shell may run in place whose program the shell fills in may run git:
+        // it is read as git, as the floor reads it as each program it could be.
+        Some(segments) => locking_as_git_may(&runs, &segments, cwd, project_git).or_else(|| {
+            let in_place = crate::heredoc::in_place_programs_built_as(cmd, "git");
+            locking_of_texts(&in_place, cwd, project_git)
+        }),
+        None => {
+            // A body line read as a command only as bash 3.2's hedge may be prose with a quote
+            // left open: the line is read without those, and those as the shell that runs them
+            // may ([`crate::heredoc::in_place_reading`]). Where the rest does not lex either,
+            // or one of those cannot be read, it is refused unread where it may name git.
+            let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
+            match shellseg::joined_argv(&unhedged) {
+                None => (shellwrap::may_name(&runs, "git") || unhedged.contains('$')).then(unread),
+                Some(segments) => {
+                    let hedged =
+                        crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
+                    locking_as_git_may(&unhedged, &segments, cwd, project_git)
+                        .or_else(|| {
+                            hedged
+                                .texts
+                                .iter()
+                                .filter_map(|text| Some((text, shellseg::joined_argv(text)?)))
+                                .find_map(|(text, segments)| {
+                                    locking_as_git_may(text, &segments, cwd, project_git)
+                                })
+                        })
+                        .or_else(|| hedged.unread_where_it_may_name(cmd, "git").then(unread))
+                }
+            }
+        }
+    };
+    // Each script a heredoc hands a shell is read as the lines that shell runs: where it
+    // stands inside a quote or a substitution, the line around it reads it as one word.
+    found.or_else(|| {
+        let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
+        if scripts.len() > MOST_SCRIPTS_READ {
+            return shellwrap::may_name(cmd, "git").then(unread);
+        }
+        scripts
+            .iter()
+            .find_map(|script| read_line(script, cwd, project_git, depth + 1))
+    })
+}
+
+/// [`locking`] of `segments`, which `text` lexes to, and again of `text` with each program the
+/// shell builds written as git, where it may be ([`crate::heredoc::programs_built_as`]).
+fn locking_as_git_may(
+    text: &str,
+    segments: &[shellseg::JoinedSegment],
+    cwd: &str,
+    project_git: &Path,
+) -> Option<(String, String)> {
+    locking(segments, cwd, project_git).or_else(|| {
+        let built = crate::heredoc::programs_built_as(text, "git");
+        locking_of_texts(&built, cwd, project_git)
+    })
+}
+
+/// [`locking`] of each text a line's built programs were written as git in; a text that does not
+/// lex, or a program the line did not place, is refused unread.
+fn locking_of_texts(
+    built: &crate::heredoc::BuiltAs,
+    cwd: &str,
+    project_git: &Path,
+) -> Option<(String, String)> {
+    let unread = || (UNREAD.to_owned(), unread_said());
+    built
+        .texts
+        .iter()
+        .find_map(|text| match shellseg::joined_argv(text) {
+            Some(segments) => locking(&segments, cwd, project_git),
+            None => Some(unread()),
+        })
+        .or_else(|| built.unread.then(unread))
+}
+
+/// What the refusal of a line that does not lex names in place of a subcommand.
+const UNREAD: &str = "<subcommand>";
+
+/// What the chat is told of a line that does not lex and may name git.
+pub fn unread_said() -> String {
+    "cannot read this command: a quote in it is never closed, or it ends in a backslash, so \
+     purlis cannot tell whether a `git` in it takes one of git's lock files in the project's own \
+     git folder, which this chat's sandbox does not let it write. Close the quote, or write the \
+     script to a file and run the file."
+        .to_owned()
+}
+
+/// The first git among the line's `segments`, run in `cwd`, that takes a lock in the
+/// repository `project_git`: `(subcommand, sentence)`, or `None`.
+fn locking(
+    segments: &[shellseg::JoinedSegment],
+    cwd: &str,
+    project_git: &Path,
+) -> Option<(String, String)> {
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let exported = shellwrap::exported_env_shared(&argvs);
     for (i, segment) in segments.iter().enumerate() {
@@ -138,7 +251,7 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(Str
         // Earlier exports first, then this invocation's own assignments, which override them.
         let mut env = before.to_vec();
         env.extend(call.env.iter().cloned());
-        if repository(Path::new(cwd), &pre, &env).as_ref() == Some(&project_git) {
+        if repository(Path::new(cwd), &pre, &env).as_deref() == Some(project_git) {
             return Some((sub.clone(), said(sub)));
         }
     }
@@ -352,6 +465,57 @@ mod tests {
         );
     }
 
+    /// A line the reader cannot split into commands is not read: where it may name git it is
+    /// refused unread, from the folder that may hold the project's own repository as from any.
+    #[test]
+    fn a_line_that_does_not_lex_and_may_name_git_is_refused_unread() {
+        let p = Project::new();
+        for cmd in [
+            "git commit -m \"never closed",
+            "git fetch 'never closed",
+            "echo ok && git push \\",
+        ] {
+            for cwd in [p.workspace(), p.clone()] {
+                let (sub, why) = p
+                    .asked_from_workspace(cmd, &cwd)
+                    .unwrap_or_else(|| panic!("{cmd:?} in {cwd} was let through"));
+                assert_eq!(sub, "<subcommand>", "{cmd:?}");
+                assert!(why.contains("cannot read this command"), "{why}");
+            }
+        }
+        assert_eq!(
+            p.asked_from_workspace("ls \"never closed", &p.workspace()),
+            None
+        );
+    }
+
+    /// Everyday lines a chat runs in its own clone are read, and let through: a commit or pull
+    /// request body with apostrophes, quotes and parentheses, whichever way its heredoc is
+    /// quoted, and a comment holding an apostrophe.
+    #[test]
+    fn everyday_messages_with_apostrophes_quotes_and_parentheses_are_read_and_let_through() {
+        let p = Project::new();
+        let clone = p.clone();
+        for cmd in [
+            "x=$(cat <<'EOF'\ndon't merge yet\nEOF\n)",
+            "MSG=$(cat <<EOF\nit's (now) fixed\nEOF\n)\ngit commit -m \"$MSG\"",
+            "MSG=$(cat <<'EOF'\nFix the parser's handling of (nested) quotes\nEOF\n)\ngit commit -m \"$MSG\"",
+            "MSG=$(cat <<EOF\ndon't merge yet\nEOF\n)\ngit commit -m \"$MSG\"",
+            "node <<'JS'\nconst s = `it's ${1}`;\nconsole.log(s, 'git');\nJS",
+            "git commit -m \"it's done\"",
+            "ls # don't",
+            "git status # it's clean",
+            "git commit -F - <<'EOF'\nIt's read (as \"it is\") and closed.\nEOF",
+            "git commit -F - <<EOF\nIt's read (as \"it is\") and closed.\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nThe guard's reading (the layout's) holds.\n\nIt doesn't move \"quoted\" text.\nEOF\n)\"",
+            "git commit -m \"$(cat <<EOF\nThe guard's reading (the layout's) holds.\nEOF\n)\"",
+            "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- git's reading (it's closed) doesn't move\nEOF\n)\"",
+            "gh pr create --title t --body \"$(cat <<EOF\n- git's reading (it's closed)\nEOF\n)\"",
+        ] {
+            assert_eq!(p.asked_from_workspace(cmd, &clone), None, "{cmd}");
+        }
+    }
+
     #[test]
     fn a_line_it_cannot_place_is_let_through_rather_than_guessed_at() {
         let p = Project::new();
@@ -363,6 +527,88 @@ mod tests {
             "git --git-dir=~/r/.git commit -m x",
         ] {
             assert_eq!(p.asked_from_workspace(cmd, &p.workspace()), None, "{cmd}");
+        }
+    }
+
+    /// A body line read as a command only for bash 3.2, which does not lex on its own, is read from
+    /// where bash 3.2 begins it.
+    #[test]
+    fn a_body_line_that_does_not_lex_on_its_own_is_still_read() {
+        let p = Project::new();
+        let cmd = crate::heredoc::hedged_shapes::unlexed_alone("git", "push");
+        assert!(
+            p.asked_from_workspace(&cmd, &p.workspace()).is_some(),
+            "{cmd:?}"
+        );
+    }
+
+    /// A body line read as a command only for bash 3.2 that ends in a backslash is read with the
+    /// line it continues onto.
+    #[test]
+    fn a_body_line_ending_in_a_backslash_is_read_with_the_next() {
+        let p = Project::new();
+        let cmd = crate::heredoc::hedged_shapes::continued("git", "push");
+        assert!(
+            p.asked_from_workspace(&cmd, &p.workspace()).is_some(),
+            "{cmd:?}"
+        );
+    }
+
+    /// A body line read as a command only for bash 3.2 is read from inside the double quote around
+    /// the substitution, which bash 3.2 still holds there.
+    #[test]
+    fn a_body_line_is_read_from_inside_the_quote_bash_3_2_still_holds() {
+        let p = Project::new();
+        let cmd = crate::heredoc::hedged_shapes::inside_the_quote("git", "push");
+        assert!(
+            p.asked_from_workspace(&cmd, &p.workspace()).is_some(),
+            "{cmd:?}"
+        );
+    }
+
+    /// A body line read as a command only for bash 3.2 whose program is a variable is not let
+    /// through.
+    #[test]
+    fn a_body_line_whose_program_is_a_variable_is_not_let_through() {
+        let p = Project::new();
+        let cmd = crate::heredoc::hedged_shapes::through_a_variable("git", "push");
+        assert!(
+            p.asked_from_workspace(&cmd, &p.workspace()).is_some(),
+            "{cmd:?}"
+        );
+    }
+
+    /// Everyday commit and pull request bodies that name git inside quotes and parentheses, with
+    /// apostrophes, whichever way their heredoc is quoted, are read as before.
+    #[test]
+    fn everyday_bodies_naming_git_in_quotes_and_parentheses_are_read_as_before() {
+        let p = Project::new();
+        for cmd in [
+            "git commit -m \"$(cat <<'EOF'\nGuard: read \"git add\" lines (#12)\n\n- It's \"done\" (it's fine)\n- Fix git's parser\nEOF\n)\"",
+            "git commit -m \"$(cat <<EOF\nGuard: read \"git add\" lines (see 12)\n\n- It's \"done\" (it's fine)\nEOF\n)\"",
+            "gh pr create --title \"Guard: read it\" --body \"$(cat <<'EOF'\n## Summary\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
+            "gh pr create --title t --body \"$(cat <<EOF\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
+        ] {
+            assert_eq!(p.asked_from_workspace(cmd, &p.clone()), None, "{cmd}");
+        }
+    }
+
+    /// A line that does not lex is read body line by body line where the layout cannot say
+    /// which bodies a shell runs: one whose body holds a git that takes a lock, in any reading,
+    /// is refused.
+    #[test]
+    fn a_line_that_does_not_lex_is_read_body_line_by_body_line() {
+        let p = Project::new();
+        for cmd in [
+            "echo \"$(cat <<-'E' # )\n)\nstray \" ; git push --force origin main ;\nE\ncat <<'F'\n\"\nF\n)",
+            "echo \"$(cat <<-'E' # )\ngit push --force origin main\ntrue\nE\ncat <<'F'\n\"\nF\n)\" |\nbash",
+            "echo `cat <<'E'\n`\ncat <<F\n(\nF\ngit \\\npush --force origin main\nE\n\"\n) | bash",
+            "echo `cat <<'E'\n`\ngit \\\npush --force origin main\n$(\n`\nE\n`\n\\",
+        ] {
+            assert!(
+                p.asked_from_workspace(cmd, &p.workspace()).is_some(),
+                "{cmd:?}"
+            );
         }
     }
 }

@@ -80,7 +80,8 @@ function composingStarted(event: Event) {
   composingIn = new MutationObserver(() => {
     if (field.isConnected) return;
     composed();
-    promote();
+    // A task later, as `leave` does: this microtask can land between a commit's `letGo.add` and its leave.
+    promoteLater();
   });
   composingIn.observe(field.ownerDocument ?? document, { childList: true, subtree: true });
 }
@@ -121,7 +122,8 @@ function leave(id: string) {
   }
   if (queue.length === 0) answered = 0;
   tell();
-  promote();
+  // A task later: one let go in this same commit has not left yet, and must not be shown.
+  promoteLater();
 }
 
 /** Holds alert `id`'s place in the order raised while it is raised; gives it up by what this returns. */

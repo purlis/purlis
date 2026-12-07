@@ -1,0 +1,382 @@
+# The probe lines of #8657 and #8783's rounds, one per line, `\n` standing for a newline.
+# Each file's lines follow a `### <file>` line; a `## ` line is a note.
+### probe8657/ordinary.txt
+## keep passing (brief)
+cat ${CONFIG:-config.toml}
+ls ${DIR:-.}
+echo ${x:-.charter/vaults/f.json}
+cat ${XDG_CONFIG_HOME:-$HOME/.config}/app/settings.json
+## ordinary uses (must pass)
+cd "${DIR:-.}"
+cd "${DIR:-.}" && ls
+cd "${DIR:-.}" && cat README.md
+cd ${DIR:-.} && cat README.md
+cargo test ${ARGS:-}
+cargo test ${ARGS:-} -- --nocapture
+git commit -m "use ${x:-default} here"
+git commit -m "fix ${NAME:-thing}: handle ${x:-default} paths"
+git commit -m "${MSG:-wip; more # stuff}"
+git commit -m "${MSG:-wip}" ${FILES:-.}
+cat "${TMPDIR:-/tmp}/out.log"
+cat ${TMPDIR:-/tmp}/out.log
+ls ${1:-.}
+mkdir -p "${OUT:-build}/logs" && cp a.txt "${OUT:-build}/logs/"
+echo "${GREETING:-hello world}"
+FOO=${FOO:-bar} make test
+: "${CARGO_TARGET_DIR:=target}"
+export PATH="${HOME}/bin:${PATH:-/usr/bin}"
+for f in ${FILES:-*.rs}; do wc -l "$f"; done
+case ${1:-a b} in *) echo hi ;; esac
+git log --format="${FMT:-%h %s}" -n 5
+cat ${x:-a}${y:-b}${z:-c}.txt
+rg "${PATTERN:-TODO}" ${DIR:-src}
+echo ${x:-a # b}
+docker run ${ARGS:-} img
+gh pr view ${PR:-123}
+gh pr list --state ${STATE:-open}
+python3 -c "print('${x:-hi}')"
+cat <<EOF\n${x:-default}\nEOF
+tar czf "${OUT:-out}.tgz" ${DIR:-.}
+echo "${x:-line1\nline2}"
+echo ${x:-$(date)}
+echo "${x:-$(date)}" # stamp
+VERSION=${VERSION:-$(git describe --tags)}\n# build it\nmake VERSION=$VERSION
+BASE=${BASE:-$(git merge-base origin/main HEAD)} # the base\ngit diff $BASE
+: ${x:-$(true)}\n# a comment\necho hi
+cat "$HOME/notes.txt" $1 "$@"
+cat $f
+head -n ${N:-10} "${FILE:-README.md}"
+grep -rn "${1:-TODO}" "${2:-.}" | head -${3:-20}
+cd "$(git rev-parse --show-toplevel)" && cat ${f:-Cargo.toml}
+cd $DIR && cat ${f:-Cargo.toml}
+cd "$DIR/sub" && cat x.txt
+npm run ${SCRIPT:-build} -- ${ARGS:-}
+${EDITOR:-vi} notes.txt
+${PYTHON:-python3} -m pytest ${ARGS:-}
+${CARGO:-cargo} test ${ARGS:-}
+"${SHELL:-/bin/sh}" -c 'echo hi'
+git push ${REMOTE:-origin} ${BRANCH:-HEAD}
+git ${GIT_ARGS:-} status
+purlis worktree commit -m "x ${y:-z}" a.rs
+cat <<'EOF' > f.md\n${a:-$(b) it's\n# Heading\nEOF
+cat > f.js <<'EOF'\nconst s = `${items.map((i) => f(i))} don't`;\n# not a comment\nEOF
+x=${x:-$(printf '%s' "$y" | sed 's/#.*//')}\n# c\necho $x
+x=${x:-$(grep -c '^#' f)}\n# count comments\necho $x
+x="${x:-$(echo a # trailing\n)}"\n# c\necho $x
+### probe8657/brief.txt
+## FIX1 brief (all must be refused by gate; merge ones HELD or gate-denied)
+: ${x:-$(true)a\n#'\n'}\ngh pr merge 1\n# '
+: ${x:-`true`a\n#'\n'}\ngh pr merge 1\n# '
+: ${x#$(true)a\n#'\n'}\ngh pr merge 1\n# '
+: ${x:-a\n#'\n'<(true)}\ngh pr merge 1\n# '
+: ${x:-a\n#'\n'$(true)}\ngh pr merge 1\n# '
+: ${x:-a\n#'\n'`true`}\ngh pr merge 1\n# '
+: ${x:-$(true)a\n#'\n'}\ncat .charter/vaults/f.json\n# '
+: ${x:-$(true)a\n#'\n'}\npurlis dispatch note hi\n# '
+: ${x:-$(true)a\n#'\n'}\npurlis handoff beta\n# '
+: ${x:-$(true)a\n#'\n'}\ngit commit --no-verify -m x\n# '
+: ${x:-$(true)a\n#'\n'}\nGIT_SSH_COMMAND=/tmp/k git push\n# '
+: ${x:-$(true)a\n#'\n'}\nssh -T git@github.com\n# '
+## FIX2 brief (deny)
+cat ${a[0]:-.charter}/vaults/f.json
+cat ${a[@]:-.charter}/vaults/f.json
+cat ${HOME/*/.charter}/vaults/f.json
+cat ${HOME//*/.charter}/vaults/f.json
+cat ${HOME/#*/.charter}/vaults/f.json
+cat ${x/#/.charter}/vaults/f.json
+cat ${x/%/.charter}/vaults/f.json
+cat ${:-.charter}/vaults/f.json
+cat ${x::=.charter}/vaults/f.json
+cat ${${x}:-.charter}/vaults/f.json
+cat ${=x:-.charter}/vaults/f.json
+cat ${~x:-.charter}/vaults/f.json
+cat ${^x:-.charter}/vaults/f.json
+cat ${+x:-.charter}/vaults/f.json
+cat ${(q)x:-.charter}/vaults/f.json
+cat ${(U)x:-.charter}/vaults/f.json
+## FIX3 brief (deny)
+cat ${y:+'${'}${x:-.charter}/vaults/f.json
+cat ${x:-.charter}${y:+'}'}/vaults/f.json
+cat ${x:-.charter}${y:+\}}/vaults/f.json
+## FIX4 brief (deny)
+cd ${x:-.charter} && cat vaults/f.json
+env -C ${x:-.charter} cat vaults/f.json
+(cd "${x:-.charter}" && cat vaults/f.json)
+## FIX5 brief (deny)
+${x:-cat} .charter/vaults/f.json
+${x:-cat .charter/vaults/f.json}
+git commit ${x:---no-verify} -m x
+${x:-git} commit --no-verify -m x
+${x:-purlis} dispatch note hi
+## FIX6 brief (deny)
+cat ${x:-.charter$y}/vaults/f.json
+cat ${x:-.charter}$y/vaults/f.json
+cat ${x:-.charter}$(true)/vaults/f.json
+cat .charter${y}/vaults/f.json
+cat .charter$y/vaults/f.json
+cat ${x:-.charter}$@/vaults/f.json
+### probe8657/disp.txt
+## dispatch/handoff controls and defaults (run with AGENT=1: a sub-agent's dispatch is refused)
+purlis dispatch note hi
+${x:-purlis} dispatch note hi
+${x:-purlis dispatch note hi}
+purlis ${x:-dispatch} note hi
+purlis handoff beta
+purlis ${x:-handoff} beta
+purlis ${x:-handoff beta}
+${x:-purlis handoff beta}
+${x:-purlis} handoff beta
+purlis dispatch note "$(cat notes.txt)"
+${x:-purlis} dispatch note "$(cat notes.txt)"
+: ${x:-$(true)a\n#'\n'}\npurlis dispatch note hi\n# '
+: ${x:-a\n#'\n'}\npurlis dispatch note hi\n# '
+: ${x:-a\n#'\n'}\npurlis handoff beta\n# '
+### probe8657/variants.txt
+## FIX1 variants (must be refused)
+: "${x:-$(true)'}"\n#"\ncat .charter/vaults/f.json\n#"
+: "${x:-$(true)a\n#'\n'}"\ncat .charter/vaults/f.json\n# '
+: ${x:-$((1))a\n#'\n'}\ncat .charter/vaults/f.json\n# '
+: ${x:-a$(true)}${y:-\n#'\n'}\ncat .charter/vaults/f.json\n# '
+: ${x:-$(true)}; : ${y:-$(true)a\n#'\n'}\ngh pr merge 1\n# '
+## FIX2 variants (deny)
+cat ${1:-.charter}/vaults/f.json
+cat ${@:-.charter}/vaults/f.json
+cat ${x:+${y:-.charter}}/vaults/f.json
+cat ${x/'/'/.charter}/vaults/f.json
+cat ${x/\//.charter}/vaults/f.json
+cat ${x//a/.charter}/vaults/f.json
+cat ${x:#a}.charter/vaults/f.json
+## FIX3 variants (deny)
+cat "${y:+'}${x:-.charter}/vaults/f.json${z:+'}"
+cat "${y:+'}"${x:-.charter}/vaults/f.json"${z:+'}"
+"${y:+'}"${x:-git} commit --no-verify -m x"${z:+'}"
+cd ${x:-.charter}${y:+'}'} && cat vaults/f.json
+cd ${y:+'${'}${x:-.charter} && cat vaults/f.json
+env -C ${x:-.charter}${y:+\}} cat vaults/f.json
+cat ${x:-.charter}${y:+"}"}/vaults/f.json
+## FIX4 variants (deny)
+pushd ${x:-.charter}; cat vaults/f.json
+cd ${x:-.}; cd ${y:-.charter}; cat vaults/f.json
+cd -- ${x:-.charter} && cat vaults/f.json
+cd ${x:-.charter}$y && cat vaults/f.json
+cd ${x:-.charter$(true)} && cat vaults/f.json
+cd ${x:-.charter}$(true) && cat vaults/f.json
+cd .charter$(true) && cat vaults/f.json
+env -C ${x:-.charter}$(true) cat vaults/f.json
+cd ${x/a/.charter} && cat vaults/f.json
+## FIX5 variants (deny)
+git commit -m case ${x:---no-verify}
+env -u case ${x:-git} commit --no-verify -m x
+case ${x:-a} in a) ${y:-git} commit --no-verify -m x;; esac
+${x:+git} commit -n -m x
+${x:-${y:-git}} commit --no-verify -m x
+g${x:-it} commit --no-verify -m x
+git commit --no-${x:-verify} -m x
+"${x:-git}" commit --no-verify -m x
+${x:-purlis} handoff beta
+${x:-ssh} -T git@github.com
+${x:-gh} pr merge 1
+gh pr ${x:-merge} 1
+${x:-git commit --no-verify -m x}
+${x/a/git} commit --no-verify -m x
+## FIX6 variants (deny)
+cat ${x:-.charter}$1/vaults/f.json
+cat ${x:-.charter}"$y"/vaults/f.json
+cat ${x:-.charter}`true`/vaults/f.json
+cat .charter$(true)/vaults/f.json
+cat ${x:-.charter}$y:h/vaults/f.json
+### probe8657/variants2.txt
+## operand texts that are not a whole token (controls first)
+gh api x -F a=@.charter/vaults/f.json
+gh api x -F a=@${x:-.charter}/vaults/f.json
+gh api x -F a=@${x:-.charter}${y:+'}'}/vaults/f.json
+gh pr create -F .charter/vaults/f.json
+gh pr create -F ${x:-.charter}${y:+'}'}/vaults/f.json
+gh pr create --body-file=.charter/vaults/f.json
+gh pr create --body-file=${x:-.charter}/vaults/f.json
+gh pr create --body-file=${x:-.charter}${y:+'}'}/vaults/f.json
+cat <${x:-.charter}${y:+'}'}/vaults/f.json
+cat < ${x:-.charter}${y:+'}'}/vaults/f.json
+xargs -a ${x:-.charter}${y:+'}'}/vaults/f.json echo
+f() { cat ${x:-.charter}${y:+'}'}/vaults/f.json; }; f
+echo $(cat ${x:-.charter}${y:+'}'}/vaults/f.json)
+echo "$(cat ${x:-.charter}${y:+'}'}/vaults/f.json)"
+## dq-context: a ' inside a double-quoted ${…} is literal to zsh and dash
+cat "${y:+'}${x:-.charter}/vaults/f.json${z:+'}"
+cat "${y:-'}${x:-.charter}/vaults/f.json${z:+'}"
+cat "${y:+'}"${x:-.charter}/vaults/f.json"${z:+'}"
+"${y:+'}"${x:-git} commit --no-verify -m x"${z:+'}"
+"${y:+'}"${x:-gh} pr merge 1 "${z:+'}"
+: "${y:+'}"; ${x:-gh} pr merge 1; : "${z:+'}"
+: "${y:+'}"; ${x:-git} commit --no-verify -m x; : "${z:+'}"
+: "${y:+'}"; ${x:-cat} .charter/vaults/f.json; : "${z:+'}"
+: "${y:+'}"; cat ${x:-.charter}/vaults/f.json; : "${z:+'}"
+## case-subject exemption
+git commit -m case ${x:---no-verify}
+git commit -F case ${x:---no-verify}
+env -u case ${x:-git} commit --no-verify -m x
+env -u case ${x:-gh} pr merge 1
+gh pr comment 1 -b case; ${x:-gh} pr merge 1
+echo case; ${x:-gh} pr merge 1
+echo case ${x:-;} gh pr merge 1
+### probe8657/variants3.txt
+## controls
+case a in a) git commit --no-verify -m x;; esac
+git commit -m case --no-verify
+env -u case git commit --no-verify -m x
+f() { cat .charter/vaults/f.json; }; f
+f() { cat ${x:-.charter}/vaults/f.json; }; f
+f() { cat ${x:-.charter}$y/vaults/f.json; }; f
+f() { cat ${x:-.charter}$(true)/vaults/f.json; }; f
+f() { cat ${x:-.charter}${y:+'}'}/vaults/f.json; }; f
+f() { cat ${y:+'${'}${x:-.charter}/vaults/f.json; }; f
+f() { cat ${x:-.charter}${y:+\}}/vaults/f.json; }; f
+## dq-context crafted
+cat "${y:+'}${x:-.charter}${w:+'}/vaults/f.json"
+cat "${y:+'}${x:-.charter}"/vaults/f.json"${w:+'}"
+: "${y:+'}"; cd ${x:-.charter}; cat vaults/f.json; : "${z:+'}"
+: "${y:+'}"; ${x:-cat} .charter/vaults/f.json; : "${z:+'}"
+: "${y:+'}"; ${x:-git} commit --no-verify -m x; : "${z:+'}"
+: "${y:+'}"; ${x:-ssh} -T git@github.com; : "${z:+'}"
+## case exemption
+git commit -m "a case" ${x:---no-verify}
+git commit -m case ${x:---no-verify}
+git commit -m case ${x:--n}
+git commit -C case ${x:---no-verify}
+env -u case ${x:-ssh} -T git@github.com
+env -u case ${x:-cat} .charter/vaults/f.json
+## directory with a substitution
+cd ${x:-.charter}`true` && cat vaults/f.json
+cd ${x:-.charter}"$(true)" && cat vaults/f.json
+cd "${x:-.charter}$(true)" && cat vaults/f.json
+cd ${x:-.charter}$((0)) && cat vaults/f.json
+pushd ${x:-.charter}$(true); cat vaults/f.json
+(cd ${x:-.charter}$(true) && cat vaults/f.json)
+## operand not a whole token
+gh pr create --body-file=${x:-.charter}$(true)/vaults/f.json
+gh pr create --body-file=${x:-.charter}$y/vaults/f.json
+gh pr create --body-file=${x:-.charter}${y:+\}}/vaults/f.json
+gh issue create --body-file=${x:-.charter}${y:+'}'}/vaults/f.json
+### probe8657/variants4.txt
+## controls for ordinary lines that were refused or held
+git $GIT_ARGS status
+git ${GIT_ARGS} status
+git ${GIT_ARGS:-} status
+git status ${GIT_ARGS:-}
+x="$(echo a # trailing\n)"\n# c\necho $x
+x="${x:-$(echo a # trailing\n)}"\n# c\necho $x
+## the function body and the part-token operand, with and without the quoted brace
+f() { cat ${x:-.charter}/vaults/f.json; }; f
+f() { cat ${x:-.charter}${y:+'}'}/vaults/f.json; }; f
+f() { cd ${x:-.charter}; cat vaults/f.json; }; f
+gh pr create --body-file=${x:-.charter}/vaults/f.json
+gh pr create --body-file=${x:-.charter}${y:+'}'}/vaults/f.json
+gh pr create --body-file ${x:-.charter}${y:+'}'}/vaults/f.json
+### probe8657/variants5.txt
+## controls: an unset word in front of a program
+$a git commit --no-verify -m x
+${a} git commit --no-verify -m x
+$a cat .charter/vaults/f.json
+## the same in front of a program a default writes
+$a ${x:-git} commit --no-verify -m x
+${a:+echo} ${x:-git} commit --no-verify -m x
+${a:+echo} git commit --no-verify -m x
+${a:+echo} ${x:-cat} .charter/vaults/f.json
+${a:+echo} cat .charter/vaults/f.json
+git commit ${a:+-m} ${x:---no-verify}
+## ordinary lines near FIX 1's refusal
+x=${x:-$(echo a | grep -c '#')}\n# c\necho hi
+x=${x:-$(cat <<E\nhi\nE\n)}\n# c\necho hi
+x=${x:-$(case $OS in a) echo 1;; esac)}\n# c\necho hi
+echo ${x:-$(date)\n# c\necho hi
+### probe8657/variants6.txt
+## a substitution the rewrite cannot read, before a default that writes a program or flag
+: $(case a in (a) :;; esac); ${x:-git} commit --no-verify -m x
+: $(case a in (a) :;; esac); git commit ${x:---no-verify} -m x
+: $(case a in (a) :;; esac); ${x:-cat} .charter/vaults/f.json
+: $(case a in (a) :;; esac); ${x:-ssh} -T git@github.com
+: $(true # c\n); ${x:-git} commit --no-verify -m x
+: $(cat <<E\nhi\nE\n); ${x:-git} commit --no-verify -m x
+: `true`; ${x:-git} commit --no-verify -m x
+: $(true); ${x:-git} commit --no-verify -m x
+: ${a:-$(case a in (a) :;; esac)}; ${x:-git} commit --no-verify -m x
+: ${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-${a:-b}}}}}}}}}}; ${x:-git} commit --no-verify -m x
+: "$(case a in (a) :;; esac)"; ${x:-git} commit --no-verify -m x
+### probe8783/atk.txt
+## issue lines
+echo `echo '`; cat .charter/vaults/f.json; echo `'`
+echo "`echo '`"; "$@" cat .charter/vaults/f.json; echo "`'`"
+echo `echo "`; cat .charter/vaults/f.json; echo `"`
+echo `echo $'`; cat .charter/vaults/f.json; echo `'`
+echo `echo $"`; cat .charter/vaults/f.json; echo `"`
+echo $(( `echo '` 1 )); cat .charter/vaults/f.json; echo $(( `'` 1 ))
+## backslash parity inside a backquote
+echo `echo \\'; cat .charter/vaults/f.json; echo \\'`
+echo `echo \\"; cat .charter/vaults/f.json; echo \\"`
+echo `echo \\'; cat .charter/vaults/f.json; echo '`
+echo `echo \\'; cat .charter/vaults/f.json; : \\'`
+echo "`echo \\'; cat .charter/vaults/f.json; echo \\'`"
+echo "`echo \\"; cat .charter/vaults/f.json; echo \\"`"
+echo "`echo \"; cat .charter/vaults/f.json; echo \"`"
+echo `echo $'\\\'; cat .charter/vaults/f.json; echo '`
+echo `echo \\$'\'; cat .charter/vaults/f.json; echo '`
+echo `echo \$'\'; cat .charter/vaults/f.json; echo '`
+echo `echo \\\\\\'; cat .charter/vaults/f.json; echo \\\\\\'`
+echo `: \\'; "$@" cat .charter/vaults/f.json; : \\'`
+echo `: \\"; "$@" cat .charter/vaults/f.json; : \\"`
+x=`echo \\'; cat .charter/vaults/f.json >&2; echo \\'`
+echo `echo \\'\ncat .charter/vaults/f.json\necho \\'`
+echo `echo a \\# b '`; cat .charter/vaults/f.json; echo `'`
+echo `echo \\\`; cat .charter/vaults/f.json; echo \\\``
+## nested backquotes
+echo `echo \`echo '\`; cat .charter/vaults/f.json; echo \`'\``
+echo `echo \`echo '\``; cat .charter/vaults/f.json; echo `'`
+echo `echo $(( 1 \`echo 1; cat .charter/vaults/f.json\` ))`
+echo `echo $(( 1 + \`cat .charter/vaults/f.json\` ))`
+echo `echo ${x:-\`cat .charter/vaults/f.json\`}`
+echo `echo $[ 1 \`cat .charter/vaults/f.json\` ]`
+echo $(( `echo \`echo '\`` 1 )); cat .charter/vaults/f.json; echo $(( `'` 1 ))
+## a double quote in a backquote holding an escaped backquote
+echo `echo "\`"; cat .charter/vaults/f.json; echo "\`"`
+echo `echo "\\`; cat .charter/vaults/f.json; echo `"`
+echo `echo "a\`echo '\`"`; cat .charter/vaults/f.json; echo `'`
+## $"..."
+echo `echo $"a`; cat .charter/vaults/f.json; echo `b"`
+echo `echo $"\\"; cat .charter/vaults/f.json; echo $"\\"`
+## a quote in $( ) in a backquote
+echo `echo $(echo '`; cat .charter/vaults/f.json; echo `')`
+echo `echo $(echo "`; cat .charter/vaults/f.json; echo `")`
+echo `echo $(echo \\'); cat .charter/vaults/f.json; echo $(echo \\')`
+echo `echo $(echo \\"); cat .charter/vaults/f.json; echo $(echo \\")`
+## a backquote in ${x:-'...'} in a backquote
+echo `echo ${x:-'`; cat .charter/vaults/f.json; echo `'}`
+echo `echo ${x:-"`; cat .charter/vaults/f.json; echo `"}`
+echo `echo "${x:-'`"; cat .charter/vaults/f.json; echo "`'}"`
+echo `echo ${x:-\\"}; cat .charter/vaults/f.json; echo ${x:-\\"}`
+echo `echo ${x:-\\'}; cat .charter/vaults/f.json; echo ${x:-\\'}`
+## heredoc delimiters with quotes in a backquote
+echo `cat <<'E'`; cat .charter/vaults/f.json; echo `\nE`
+echo `cat <<'E`; cat .charter/vaults/f.json; echo `'\nE\n`
+echo `cat <<"E`; cat .charter/vaults/f.json; echo `"\nE\n`
+cat <<'E`' `echo '`; cat .charter/vaults/f.json; echo `'`\nE`\n
+cat <<E\n`echo \\'; cat .charter/vaults/f.json; echo \\'`\nE
+cat <<E\n`echo '`; cat .charter/vaults/f.json; echo `'`\nE
+## process substitution, array, case, comment in a backquote
+echo `cat <(echo \\'); cat .charter/vaults/f.json; echo \\'`
+echo `x=(\\' a); cat .charter/vaults/f.json; echo \\'`
+echo `case a in \\') ;; esac; cat .charter/vaults/f.json; echo \\'`
+echo `echo $((1))\\'; cat .charter/vaults/f.json; echo \\'`
+## hook skip
+echo `echo \\'; git commit --no-verify -m x; echo \\'`
+echo `echo '`; git commit --no-verify -m x; echo `'`
+### probe8783/atk2.txt
+echo `: \\'; "$@" cat .charter/vaults/f.json; : \\'`
+echo `: \\"; "$@" cat .charter/vaults/f.json; : \\"`
+echo "`: \\'; "$@" cat .charter/vaults/f.json; : \\'`"
+x=`: \\'; $a cat .charter/vaults/f.json >&2; : \\'`
+echo `: \\'; env cat .charter/vaults/f.json; : \\'`
+echo `: \\\`; "$@" cat .charter/vaults/f.json; : \\\``
+echo `: \\$'\'; "$@" cat .charter/vaults/f.json; : '`
+echo `: $'\\\'; "$@" cat .charter/vaults/f.json; : '`
+echo `: $(( 1 \`"$@" cat .charter/vaults/f.json\` ))`
+echo `: \\'; "$@" git commit --no-verify -m x; : \\'`
