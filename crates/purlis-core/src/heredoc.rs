@@ -938,94 +938,266 @@ pub struct Enclosing {
 
 /// [`heredoc_opener_words`]'s walk, keeping the enclosing substitutions' commands as well.
 fn opener_walk(line: &Line, start: usize) -> (Vec<String>, Vec<Enclosing>) {
-    let chars = &line.chars;
-    // Command starts saved across open groups, each with where the group opened when it is a
-    // substitution whose output its command receives, and `None` for a subshell or a group.
-    let mut stack: Vec<(usize, Option<usize>)> = Vec::new();
-    let mut btick = false; // inside a backtick substitution?
-    let mut cmd = 0usize;
-    let mut i = 0usize;
-    let n = start.min(chars.len());
-    while i < n {
-        if chars[i] == '\\' {
-            i += 2; // an escaped character is never a delimiter
-            continue;
+    let mut walk = OpenerWalker::new(line);
+    walk.advance(start);
+    (walk.words(start), walk.enclosing())
+}
+
+/// The walk of [`opener_walk`], which can go on from where it stopped: the openers of one line
+/// come in order, and a walk begun again at the front for each read the line's start as many
+/// times as it holds openers (#8861).
+///
+/// The steps depend on the line alone and `start` only says where to stop, so a walk that went
+/// on to a later `start` is the walk that began there.
+struct OpenerWalker<'a> {
+    line: &'a Line,
+    /// Command starts saved across open groups, each with where the group opened when it is a
+    /// substitution whose output its command receives, and `None` for a subshell or a group.
+    stack: Vec<(usize, Option<usize>)>,
+    /// Inside a backtick substitution?
+    btick: bool,
+    cmd: usize,
+    i: usize,
+    /// The fewest frames the stack has held since a caller last set it to the stack's length:
+    /// the frames below it are the ones a caller's notes on them still stand for.
+    low: usize,
+}
+
+impl<'a> OpenerWalker<'a> {
+    fn new(line: &'a Line) -> Self {
+        Self {
+            line,
+            stack: Vec::new(),
+            btick: false,
+            cmd: 0,
+            i: 0,
+            low: 0,
         }
-        // A `$(` inside `"…"` opens a command too (#488). The quote map marks its `$` and `(`
-        // as quoted, since they stand in the string, and what follows them as NOT quoted, since
-        // that is the substitution's command. So the `$(` is asked about before the
-        // quoted-skip, and only where the map shows it opened a command context: inside `'…'`
-        // or `$'…'` it is literal, and the text after it stays quoted.
-        let opens_command = line.starts_with(i, "$(") && !line.quoted(i + 2);
-        // A backtick is asked about BEFORE the quoted-skip, because the quote map marks the
-        // OPENING backtick of a pair inside `"…"` as quoted and its closing partner as not —
-        // correct for that map, and half a pair here. Seeing one half toggled `btick` the wrong
-        // way and left `cmd` past the closing backtick.
-        if chars[i] != '`' && !opens_command && line.quoted(i) {
-            i += 1;
-            continue;
-        }
-        // `${…}` needs no case of its own: `{` saves the command start and `}` restores it, so a
-        // parameter expansion leaves it exactly where it was.
-        if opens_command {
-            stack.push((cmd, Some(i)));
-            cmd = i + 2;
-            i += 2;
-            continue;
-        }
-        let c = chars[i];
-        if c == '`' {
-            // A backtick substitution is a group like `$( … )`, and needs saying separately
-            // because one character both opens and closes it. Without this, a separator INSIDE
-            // the backticks moved the command start past the real program.
-            if btick {
-                cmd = stack.pop().map_or(0, |(saved, _)| saved);
-            } else {
-                stack.push((cmd, Some(i)));
-                cmd = i + 1;
-            }
-            btick = !btick;
-        } else if c == '(' || c == '{' {
-            // `<(` and `>(` are process substitutions: their output is handed on as a path.
-            let handed_on = c == '(' && i > 0 && (chars[i - 1] == '<' || chars[i - 1] == '>');
-            stack.push((cmd, handed_on.then_some(i - usize::from(handed_on))));
-            cmd = i + 1;
-        } else if (c == ')' || c == '}') && !stack.is_empty() {
-            cmd = stack.pop().expect("just checked").0; // the group was an argument
-        } else {
-            match COMMAND_STARTS
-                .iter()
-                .find(|op| line.starts_with(i, op))
-                .copied()
-            {
-                Some(op) => {
-                    cmd = i + op.chars().count();
-                    i += op.chars().count();
-                }
-                None => i += 1,
-            }
-            continue;
-        }
-        i += 1;
     }
-    let enclosing = stack
-        .iter()
-        .filter_map(|&(saved, opened)| {
-            opened.map(|at| {
-                // A `"` right in front belongs to the substitution's word: `"$( … )"` is one.
-                let word_start = if at > saved && chars[at - 1] == '"' {
-                    at - 1
+
+    fn pop(&mut self) -> Option<(usize, Option<usize>)> {
+        let frame = self.stack.pop();
+        self.low = self.low.min(self.stack.len());
+        frame
+    }
+
+    /// Read on up to the `<<` at `start`, which is no earlier than the last one asked for.
+    fn advance(&mut self, start: usize) {
+        let line = self.line;
+        let chars = &line.chars;
+        let n = start.min(chars.len());
+        while self.i < n {
+            let i = self.i;
+            if chars[i] == '\\' {
+                self.i += 2; // an escaped character is never a delimiter
+                continue;
+            }
+            // A `$(` inside `"…"` opens a command too (#488). The quote map marks its `$` and `(`
+            // as quoted, since they stand in the string, and what follows them as NOT quoted, since
+            // that is the substitution's command. So the `$(` is asked about before the
+            // quoted-skip, and only where the map shows it opened a command context: inside `'…'`
+            // or `$'…'` it is literal, and the text after it stays quoted.
+            let opens_command = line.starts_with(i, "$(") && !line.quoted(i + 2);
+            // A backtick is asked about BEFORE the quoted-skip, because the quote map marks the
+            // OPENING backtick of a pair inside `"…"` as quoted and its closing partner as not —
+            // correct for that map, and half a pair here. Seeing one half toggled `btick` the wrong
+            // way and left `cmd` past the closing backtick.
+            if chars[i] != '`' && !opens_command && line.quoted(i) {
+                self.i += 1;
+                continue;
+            }
+            // `${…}` needs no case of its own: `{` saves the command start and `}` restores it, so a
+            // parameter expansion leaves it exactly where it was.
+            if opens_command {
+                self.stack.push((self.cmd, Some(i)));
+                self.cmd = i + 2;
+                self.i += 2;
+                continue;
+            }
+            let c = chars[i];
+            if c == '`' {
+                // A backtick substitution is a group like `$( … )`, and needs saying separately
+                // because one character both opens and closes it. Without this, a separator INSIDE
+                // the backticks moved the command start past the real program.
+                if self.btick {
+                    self.cmd = self.pop().map_or(0, |(saved, _)| saved);
                 } else {
-                    at
-                };
-                Enclosing {
-                    words: shellseg::py_split(&line.slice(saved, at)),
-                    own_word: word_start == saved || is_python_space(chars[word_start - 1]),
+                    self.stack.push((self.cmd, Some(i)));
+                    self.cmd = i + 1;
                 }
-            })
-        })
-        .collect();
-    (shellseg::py_split(&line.slice(cmd, n)), enclosing)
+                self.btick = !self.btick;
+            } else if c == '(' || c == '{' {
+                // `<(` and `>(` are process substitutions: their output is handed on as a path.
+                let handed_on = c == '(' && i > 0 && (chars[i - 1] == '<' || chars[i - 1] == '>');
+                self.stack
+                    .push((self.cmd, handed_on.then_some(i - usize::from(handed_on))));
+                self.cmd = i + 1;
+            } else if (c == ')' || c == '}') && !self.stack.is_empty() {
+                self.cmd = self.pop().expect("just checked").0; // the group was an argument
+            } else {
+                match COMMAND_STARTS
+                    .iter()
+                    .find(|op| line.starts_with(i, op))
+                    .copied()
+                {
+                    Some(op) => {
+                        self.cmd = i + op.chars().count();
+                        self.i += op.chars().count();
+                    }
+                    None => self.i += 1,
+                }
+                continue;
+            }
+            self.i += 1;
+        }
+    }
+
+    /// The words of the command the `<<` at `start` (where the walk stopped) opens in.
+    fn words(&self, start: usize) -> Vec<String> {
+        let n = start.min(self.line.chars.len());
+        shellseg::py_split(&self.line.slice(self.cmd, n))
+    }
+
+    /// The command the substitution that opened at `at` stands in, which began at `saved`.
+    fn enclosing_at(&self, saved: usize, at: usize) -> Enclosing {
+        let chars = &self.line.chars;
+        // A `"` right in front belongs to the substitution's word: `"$( … )"` is one.
+        let word_start = if at > saved && chars[at - 1] == '"' {
+            at - 1
+        } else {
+            at
+        };
+        Enclosing {
+            words: shellseg::py_split(&self.line.slice(saved, at)),
+            own_word: word_start == saved || is_python_space(chars[word_start - 1]),
+        }
+    }
+
+    fn enclosing(&self) -> Vec<Enclosing> {
+        self.stack
+            .iter()
+            .filter_map(|&(saved, opened)| opened.map(|at| self.enclosing_at(saved, at)))
+            .collect()
+    }
+}
+
+/// [`heredoc_could_run`] for the openers of one line in turn, which keeps what one opener's
+/// answer has in common with the next's: the walk to the opener, the answer for each
+/// substitution it stands in, and the answer for each pipeline. Each is read once for the line
+/// where [`heredoc_could_run`] read them once per opener, a square of the line's length for a
+/// line of unclosed openers (#8861).
+struct CouldRun<'a> {
+    line: &'a Line,
+    walk: OpenerWalker<'a>,
+    last: usize,
+    /// For each frame of the walk's stack, whether it or one below it is a substitution whose
+    /// command runs what it is handed ([`runs_what_it_is_handed`]).
+    runs: Vec<bool>,
+    /// Where each unquoted pipeline break of the line stands, and how long it is.
+    breaks: OnceCell<Vec<(usize, usize)>>,
+    /// [`line_runs_text`] of each pipeline slice asked about, by its bounds.
+    slices: HashMap<(usize, usize), bool>,
+}
+
+impl<'a> CouldRun<'a> {
+    fn new(line: &'a Line) -> Self {
+        Self {
+            line,
+            walk: OpenerWalker::new(line),
+            last: 0,
+            runs: Vec::new(),
+            breaks: OnceCell::new(),
+            slices: HashMap::new(),
+        }
+    }
+
+    /// Whether any substitution open at the walk's `<<` stands in a command that runs its output.
+    fn enclosing_run(&mut self) -> bool {
+        self.runs.truncate(self.walk.low);
+        self.walk.low = self.walk.stack.len();
+        for k in self.runs.len()..self.walk.stack.len() {
+            let below = k > 0 && self.runs[k - 1];
+            let (saved, opened) = self.walk.stack[k];
+            let here =
+                opened.is_some_and(|at| runs_what_it_is_handed(&self.walk.enclosing_at(saved, at)));
+            self.runs.push(below || here);
+        }
+        self.runs.last().copied().unwrap_or(false)
+    }
+
+    /// [`line_runs_text`] of [`pipeline_slice`] at `start`.
+    fn pipeline_runs_text(&mut self, start: usize) -> bool {
+        let line = self.line;
+        let breaks = self.breaks.get_or_init(|| {
+            let n = line.len();
+            let mut found = Vec::new();
+            let mut i = 0usize;
+            while i < n {
+                if line.quoted(i) {
+                    i += 1;
+                    continue;
+                }
+                if let Some(br) = PIPELINE_BREAKS
+                    .iter()
+                    .find(|br| line.starts_with(i, br))
+                    .copied()
+                {
+                    let len = br.chars().count();
+                    found.push((i, len));
+                    i += len;
+                    continue;
+                }
+                i += 1;
+            }
+            found
+        });
+        let k = breaks.partition_point(|&(at, _)| at < start);
+        let lo = k.checked_sub(1).map_or(0, |j| breaks[j].0 + breaks[j].1);
+        let hi = breaks.get(k).map_or(line.len(), |b| b.0);
+        *self
+            .slices
+            .entry((lo, hi))
+            .or_insert_with(|| line_runs_text(&line.slice(lo, hi)))
+    }
+
+    /// [`heredoc_could_run`] at `start`.
+    fn at(&mut self, start: usize) -> bool {
+        if start < self.last {
+            // Not in order: walk again from the front.
+            self.walk = OpenerWalker::new(self.line);
+            self.runs.clear();
+        }
+        self.last = start;
+        self.walk.advance(start);
+        let line = self.line;
+        let words = Some(self.walk.words(start)).filter(|w| !w.is_empty());
+        let Some(prog) = opener_program(words.as_deref()) else {
+            return true;
+        };
+        if is_executor(&prog) || REMOTE_SHELLS.contains(&prog.as_str()) {
+            return true;
+        }
+        // `source /dev/stdin <<'EOF'` runs its body in the current shell (#7131).
+        // A program the shell builds (`$SHELL <<'EOF'`) is read as bash (round 7).
+        if let Some(words) = words.as_deref()
+            && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
+        {
+            let it = shellwrap::split_env_chdir(words);
+            if (SOURCING.contains(&prog.as_str())
+                && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
+                || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
+            {
+                return true;
+            }
+        }
+        if self.enclosing_run() || self.pipeline_runs_text(start) {
+            return true;
+        }
+        match heredoc_header(line, start) {
+            None => true,
+            Some(h) => h.expands, // unquoted: a `$( … )` in the body RUNS
+        }
+    }
 }
 
 /// Whether busybox stands among the wrappers in front of `it`'s program: it runs whatever applet
@@ -1222,39 +1394,7 @@ pub fn crowded_substitutions(line: &Line) -> HashSet<usize> {
 /// as `bash <<'EOF'` does. An UNQUOTED body is searched whatever opened it: it expands before the
 /// program sees it, so a `$( … )` in it runs.
 pub fn heredoc_could_run(line: &Line, start: usize) -> bool {
-    let words = heredoc_opener_words(line, start);
-    let Some(prog) = opener_program(words.as_deref()) else {
-        return true;
-    };
-    if is_executor(&prog) || REMOTE_SHELLS.contains(&prog.as_str()) {
-        return true;
-    }
-    // `source /dev/stdin <<'EOF'` runs its body in the current shell (#7131).
-    // A program the shell builds (`$SHELL <<'EOF'`) is read as bash (round 7).
-    if let Some(words) = words.as_deref()
-        && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
-    {
-        let it = shellwrap::split_env_chdir(words);
-        if (SOURCING.contains(&prog.as_str())
-            && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
-            || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
-        {
-            return true;
-        }
-    }
-    if enclosing_commands(line, start)
-        .iter()
-        .any(runs_what_it_is_handed)
-    {
-        return true;
-    }
-    if line_runs_text(&pipeline_slice(line, start)) {
-        return true;
-    }
-    match heredoc_header(line, start) {
-        None => true,
-        Some(h) => h.expands, // unquoted: a `$( … )` in the body RUNS
-    }
+    CouldRun::new(line).at(start)
 }
 
 /// Whether a command that a substitution stands in — its words before the substitution, from
@@ -2067,6 +2207,13 @@ fn runs_after_its_close(
     contexts: &[SubstitutionContext],
     readings: &mut Readings,
 ) -> bool {
+    // No line follows the bodies: nothing closes the substitution after the header's line, so no
+    // pipeline goes on from a close and nothing is read or kept. Answered here, before a copy of
+    // the substitutions open at the header's end is made for each opener, which for a line of
+    // unclosed openers is the square of its length (#8861).
+    if after.is_empty() {
+        return false;
+    }
     let Readings { memos, budget } = readings;
     // The close leaves a quote or a bracket of the header's open in this line alone, so
     // whether its pipeline goes on is read off its end as written.
@@ -2637,6 +2784,7 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
             // When this line is one the whole-line pass cannot attribute, each heredoc is judged
             // on its own rather than all of them sharing one default.
             let unknown = heredoc_strip_plan(&folded_line).is_none();
+            let mut could_run = CouldRun::new(&folded_line);
             let crowded = if unknown {
                 crowded_substitutions(&folded_line)
             } else {
@@ -2671,10 +2819,7 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
                     spanning.push((idx, m.start, h));
                 }
                 if unknown {
-                    fallback.insert(
-                        idx,
-                        crowded.contains(&h) || heredoc_could_run(&folded_line, m.start),
-                    );
+                    fallback.insert(idx, crowded.contains(&h) || could_run.at(m.start));
                 }
                 let h = &m.header;
                 let body = heredoc.body.clone();
