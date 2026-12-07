@@ -16,6 +16,8 @@ pub mod forge_cli;
 #[cfg(all(unix, feature = "forge-wiring"))]
 pub mod forge_listener;
 pub mod forge_proxy;
+#[cfg(all(unix, feature = "forge-wiring"))]
+pub mod gh_route;
 pub mod held_acts;
 pub mod one_login;
 pub mod outage;

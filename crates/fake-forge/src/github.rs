@@ -766,6 +766,17 @@ impl FakeForge {
         Some((pull.base_sha(&tips), pull.head_sha.clone()))
     }
 
+    /// `GET pulls/{n}` with a diff media type in `Accept` (`gh pr diff`): the pull request's
+    /// unified diff, as `text/plain`, where GitHub answers `application/vnd.github.diff`.
+    pub(crate) fn pull_diff(&self, number: u64) -> Option<Reply> {
+        let (base, head) = self.pull_tips(number)?;
+        Some(Reply::new(
+            200,
+            "application/vnd.github.diff; charset=utf-8",
+            git::unified_diff(&self.bare, &base, &head),
+        ))
+    }
+
     fn pull_files(&self, number: u64, req: &Req) -> Reply {
         let Some((base, head)) = self.pull_tips(number) else {
             return not_found(PULL_FILES);
