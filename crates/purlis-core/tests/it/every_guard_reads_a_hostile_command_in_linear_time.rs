@@ -714,6 +714,28 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| fill("x=$(cat<<A;cat<<A)", b)),
         ),
         (
+            // That one word as a wrapper's command: it was copied and read whole at each
+            // substitution (#9194). One heredoc each, so that the question is asked often
+            // enough for the copies to outweigh the rest of the reading in a debug build: about
+            // 0.37 s at 16 KB and 4 s at 64 KB, and so for the two shapes below.
+            "substitutions in one word behind a wrapper",
+            Box::new(|b| format!("env x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one word behind coproc's name",
+            Box::new(|b| format!("coproc N {}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one word that opens as a descriptor",
+            Box::new(|b| format!("2{}", fill("$(a<<A)", b))),
+        ),
+        (
+            // And words after a descriptor that stands alone: no program was ever settled on,
+            // so all the words before each substitution were placed again.
+            "substitutions in words after a descriptor",
+            Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(
