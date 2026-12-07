@@ -2877,8 +2877,7 @@ fn proved_within(
     // Out of time with nothing read, whatever the wait it ran out in came back as: that answer is
     // of the cancel this set, not of anything the person or the runner said.
     let out_of_time = ran_out.load(Ordering::SeqCst) && !person.load(Ordering::SeqCst);
-    // SWITCHED OFF (#8288): only a cancelled outcome is rewritten
-    if out_of_time && matches!(probed, crate::forgeroute::probe::Probed::Cancelled) {
+    if out_of_time && !matches!(probed, crate::forgeroute::probe::Probed::Read { .. }) {
         return Some(forge_lines_unchecked(THE_CHECK_DID_NOT_FINISH));
     }
     forge_lines_of(&probed)
