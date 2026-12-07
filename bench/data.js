@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796660565663,
+  "lastUpdate": 1796664311812,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72198,6 +72198,48 @@ window.BENCHMARK_DATA = {
             "value": 102.204241,
             "unit": "ms",
             "extra": "median of 5 runs: 101.560, 102.070, 102.204, 102.270, 102.349 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3d40a41a95b1d6e55a3f282a1d0da7d4de6286ca",
+          "message": "A lost seal key is said, never replaced in silence (Closes #9193) (#9207)\n\n* The seal key's ownership check keeps no value it has not proven its own (Closes #7830)\n\nThe check now deletes the item before any copy of its value is kept, a delete\nthat removes nothing is no proof, and probe spares an older build wrote are\nnever made the key. The press for a new key also reads the lists under a\ndisplaced key, so purlis's own list is never named for deletion.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97QVQW14PXHBXRAMWKA23XR\nPurlis-Persona: steward\n\n* A lost seal key is said, never replaced in silence (Closes #9193)\n\nNo key item, no spare, and something a key sealed still kept now answers Foreign, so the\nwindow offers Make a new key and accept. A key the ownership check deleted and could not\nwrite anywhere is held and written back. A replaced-planes list macOS will not delete no\nlonger traps that press.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98B9B0KJZYRJN6D30HCEP2T\nPurlis-Persona: steward\n\n* List the Make a new key and accept control the seal's words now name (#9193)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98J4GHGFEXS7CGWF0HJDV07\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T16:38:21Z",
+          "tree_id": "fc77622910072f2ca66e35104060ef615b952e7c",
+          "url": "https://github.com/purlis/purlis/commit/3d40a41a95b1d6e55a3f282a1d0da7d4de6286ca"
+        },
+        "date": 1796664303971,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.369912,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.366, 0.366, 0.370, 0.383, 0.385 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3764215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.310, 16.316, 16.376, 16.403, 16.507 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3382675,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.280, 101.224, 101.338, 101.542, 101.755 ms"
           }
         ]
       }
