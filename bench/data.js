@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796673334192,
+  "lastUpdate": 1796681863081,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72408,6 +72408,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7449905,
             "unit": "ms",
             "extra": "median of 5 runs: 100.757, 101.624, 101.745, 101.931, 102.473 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7f1463e9a391acf7578a22f5dbd260e7ce4d3963",
+          "message": "The app frees an ended chat's branch names once the forge no longer lists them (#9196) (#9221)\n\n* The app frees an ended chat's branch names once the forge no longer lists them (#9196)\n\nA record of a branch a chat made ended only by that chat's own route, so a\nchat that stopped pushing held the name for good. The app now ends the\nrecords of chats closed for good, where its own read of the forge answers a\nref listing that lacks the branch. A failed or unreadable answer ends nothing.\n\nCloses #9196\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98V4VP22B16A7JMBSQSVKJQ\nPurlis-Persona: steward\n\n* Round 2 on freeing ended chats' branch names: a GitLab name ending in $ is searched without it, a full page on either forge says nothing, a sweep stops at the first non-answer and reads each repo's id once, and the sweep reads the window's chats as they are then (#9196)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98ZYD13GSN4KZ83AHV3PEY6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T21:32:51Z",
+          "tree_id": "46e3b1ebac4248ce219f53dec27ef967c004efc2",
+          "url": "https://github.com/purlis/purlis/commit/7f1463e9a391acf7578a22f5dbd260e7ce4d3963"
+        },
+        "date": 1796681852622,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5288664999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.497, 0.504, 0.529, 0.534, 0.535 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.129251500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 15.995, 16.129, 16.129, 16.283, 16.390 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0066115,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.634, 101.694, 102.007, 102.161, 102.647 ms"
           }
         ]
       }
