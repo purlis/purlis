@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796599707056,
+  "lastUpdate": 1796608601099,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71190,6 +71190,48 @@ window.BENCHMARK_DATA = {
             "value": 101.66426150000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.326, 100.492, 101.664, 102.238, 102.244 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "64ea17d31ab30a20273a92ff01cfd97f66f44896",
+          "message": "A clone whose source purlis could not read is refused by itself (Part of #9032) (#9152)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96V6ES2CX6AQXV7NW9EVYKK\nPurlis-Persona: steward",
+          "timestamp": "2026-12-07T00:38:29Z",
+          "tree_id": "a287b0004516724b4b67eb8134f3373038668104",
+          "url": "https://github.com/purlis/purlis/commit/64ea17d31ab30a20273a92ff01cfd97f66f44896"
+        },
+        "date": 1796608589911,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5823645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.582, 0.582, 0.591, 0.593 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2630085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.258, 16.258, 16.263, 16.371, 16.388 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.71102450000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.603, 101.145, 101.711, 102.628, 103.339 ms"
           }
         ]
       }
