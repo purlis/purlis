@@ -6,7 +6,8 @@
 //! in for the forge.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
@@ -32,7 +33,10 @@ struct Fake {
     /// What the forge gives of the request's changes (Q277): View changes reads them here.
     changes: Mutex<Result<Changes, String>>,
     /// How often the window was told the asks may have moved.
-    redrawn: Mutex<usize>,
+    redrawn: Arc<Mutex<usize>>,
+    /// Where set, the forge's read of whether the request landed says it has started, then waits
+    /// to be told to answer: what happens meanwhile is the test's.
+    landed_waits: Mutex<Option<(Sender<()>, Receiver<()>)>>,
     /// Every count of commits asked of the forge: from, to.
     counted: Mutex<Vec<(String, String)>>,
     /// Whether the forge has the request queued or merged at the head asked about (#9038).
@@ -98,7 +102,8 @@ impl Fake {
                 text: format!("diff of main...{}", &HEAD[..7]),
                 whole: true,
             })),
-            redrawn: Mutex::new(0),
+            redrawn: Arc::default(),
+            landed_waits: Mutex::new(None),
             counted: Mutex::new(Vec::new()),
             landing: Mutex::new(Some(Landing::Open)),
         };
@@ -185,6 +190,10 @@ impl Project for Fake {
     fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
         assert_eq!(on.path, "o/r");
         assert_eq!(key.head.as_str(), HEAD, "read at the ask's own head");
+        if let Some((started, answer)) = self.landed_waits.lock().unwrap().take() {
+            started.send(()).unwrap();
+            answer.recv().unwrap();
+        }
         *self.landing.lock().unwrap()
     }
 }
@@ -463,7 +472,8 @@ fn a_press_merges_through_the_forge_only_at_the_head_its_ask_is_at() {
             12,
             HEAD,
             Seen::Protects,
-            &backend_of
+            &backend_of,
+            &|| {}
         ),
         Err(mergehold::NotMerged::NotHeld.to_string()),
         "the ask at the old head is gone"
@@ -486,7 +496,8 @@ fn a_press_merges_through_the_forge_only_at_the_head_its_ask_is_at() {
             12,
             HEAD,
             Seen::Protects,
-            &backend_of
+            &backend_of,
+            &|| {}
         ),
         Ok(())
     );
@@ -524,8 +535,26 @@ fn a_press_reaches_the_forge_its_ask_was_raised_on_by_host_and_path() {
         reached.lock().unwrap().push(on.forge.host.clone());
         on.forge.backend_over(recorded(Vec::new()))
     };
-    let _ = super::press(&holds, 4, "o/r", 12, HEAD, Seen::Protects, &backend_of);
-    let _ = super::press(&holds, 5, "o/r", 12, MOVED, Seen::Protects, &backend_of);
+    let _ = super::press(
+        &holds,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &backend_of,
+        &|| {},
+    );
+    let _ = super::press(
+        &holds,
+        5,
+        "o/r",
+        12,
+        MOVED,
+        Seen::Protects,
+        &backend_of,
+        &|| {},
+    );
     assert_eq!(*reached.lock().unwrap(), ["github.com", "ghe.example.com"]);
 }
 
@@ -627,7 +656,8 @@ fn a_press_on_a_repo_with_a_merge_queue_queues_it_at_the_asks_head_through_the_f
             12,
             HEAD,
             Seen::Protects,
-            &backend_of
+            &backend_of,
+            &|| {}
         ),
         Ok(())
     );
@@ -1209,10 +1239,151 @@ fn a_press_the_forge_refuses_shows_the_forges_words_and_the_ask_still_waits() {
         HEAD,
         Seen::Protects,
         &backend_of,
+        &|| {},
     )
     .expect_err("the forge refused");
 
     assert!(said.contains("not mergeable"), "{said}");
     assert!(!said.contains("not waiting any more"), "{said}");
     assert_eq!(project.holds.every().len(), 1, "the ask still waits");
+}
+
+/// A forge whose merge says it was reached, then waits to be let go.
+struct HeldMerge {
+    reached: Mutex<Sender<()>>,
+    release: Mutex<Receiver<()>>,
+}
+
+impl mergehold::MergeForge for HeldMerge {
+    fn at(&self, _: &MergeKey) -> Result<mergehold::At, String> {
+        Ok(mergehold::At {
+            base: "main".try_into().unwrap(),
+            squash: false,
+        })
+    }
+
+    fn merge_at(&self, _: &MergeKey, _: bool) -> Result<mergehold::Merged, String> {
+        self.reached.lock().unwrap().send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+        Ok(mergehold::Merged::Now)
+    }
+}
+
+/// #9156: the watch reads the request merged or queued while the person's press is still at the
+/// forge, from a list it took before the press. The chat's log gets the press's answer alone.
+#[test]
+fn a_watch_that_reads_it_landed_during_a_press_leaves_the_chat_log_one_answer() {
+    purlis_core::unsteered!();
+    for landing in [Landing::Queued, Landing::Merged] {
+        let project = Fake::new();
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        asked_once_more(&project);
+        let key = project.holds.every()[0].key.clone();
+        *project.landing.lock().unwrap() = Some(landing);
+        let (started, watch_started) = channel();
+        let (answer_watch, answer_rx) = channel();
+        *project.landed_waits.lock().unwrap() = Some((started, answer_rx));
+        let (reached, press_reached) = channel();
+        let (release, release_rx) = channel();
+        let forge = HeldMerge {
+            reached: Mutex::new(reached),
+            release: Mutex::new(release_rx),
+        };
+        std::thread::scope(|scope| {
+            let (held, key, forge) = (&project.holds, &key, &forge);
+            let press = scope.spawn(move || {
+                watch_started.recv().expect("the watch is reading");
+                let by = super::the_window().expect("the window");
+                held.holds.press(4, key, Seen::Protects, by, forge)
+            });
+            scope.spawn(move || {
+                press_reached.recv().expect("the press is at the forge");
+                answer_watch.send(()).unwrap();
+            });
+            super::watched_once(&project);
+            release.send(()).unwrap();
+            assert!(press.join().unwrap().is_ok(), "{landing:?}");
+        });
+        super::answered(&project, 4, true);
+        let answers = project
+            .recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(chat, stop)| *chat == 4 && matches!(stop, Stop::AskAnswered(_)))
+            .count();
+        assert_eq!(answers, 1, "{landing:?}: one ask, one answer");
+    }
+}
+
+/// A forge's transport that notes, at each call, how often the window had been told.
+struct Notes {
+    forge: Arc<purlis_core::forge::recorded::Recorded>,
+    redrawn: Arc<Mutex<usize>>,
+    told_by_then: Arc<Mutex<Vec<usize>>>,
+}
+
+impl purlis_core::forge::transport::Transport for Notes {
+    fn send(
+        &self,
+        forge: &purlis_core::forge::Forge,
+        call: &purlis_core::forge::transport::Call,
+    ) -> Result<purlis_core::forge::transport::Reply, purlis_core::forge::transport::NoAnswer> {
+        let told = *self.redrawn.lock().unwrap();
+        self.told_by_then.lock().unwrap().push(told);
+        self.forge.send(forge, call)
+    }
+
+    fn check_auth(
+        &self,
+        forge: &purlis_core::forge::Forge,
+    ) -> Result<(), purlis_core::forge::ForgeError> {
+        self.forge.check_auth(forge)
+    }
+}
+
+/// #9156: the window is told once the press has marked its ask, before the forge answers, so
+/// every place that lists the ask draws it as in progress.
+#[test]
+fn the_window_is_told_a_press_is_running_before_the_forge_answers() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let told_by_then: Arc<Mutex<Vec<usize>>> = Arc::default();
+    let told_before = Mutex::new(0);
+    let backend_of = |on: &OnForge| {
+        // Asked for once the re-read is done and before the ask is marked.
+        *told_before.lock().unwrap() = *project.redrawn.lock().unwrap();
+        on.forge.backend_over(Arc::new(Notes {
+            forge: recorded(a_github_merge_at_head()),
+            redrawn: project.redrawn.clone(),
+            told_by_then: told_by_then.clone(),
+        }))
+    };
+
+    assert_eq!(
+        super::pressed_in(
+            &project,
+            4,
+            "o/r",
+            12,
+            HEAD,
+            Seen::Protects,
+            &facts().digest(purlis_core::mergehold::LandAs::Merge),
+            &backend_of
+        ),
+        Ok(())
+    );
+    let first = told_by_then.lock().unwrap()[0];
+    assert!(
+        first > *told_before.lock().unwrap(),
+        "the window was told after the mark and before the forge's first answer"
+    );
 }

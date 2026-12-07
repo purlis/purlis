@@ -45,6 +45,7 @@ const hold = (session: number, since: number, offered = false): Shown => ({
       pushed_here: true,
       digest: "d-passed",
     },
+    performing: null,
   },
   risk: {
     class: "merge",
@@ -63,10 +64,19 @@ const hold = (session: number, since: number, offered = false): Shown => ({
     : {}),
 });
 
-function Holds({ kind }: { kind: "twice" | "offered" }) {
+/** The same hold while a press of it is at the forge (#9156), as the core says it. */
+const RUNNING = "Merging now. Waiting for the forge's answer.";
+const running = (since: number): Shown => {
+  const waiting = hold(3, since);
+  return { ...waiting, answer: { ...waiting.answer, performing: RUNNING } as Shown["answer"] };
+};
+
+function Holds({ kind }: { kind: "twice" | "offered" | "running" }) {
   const [now] = useState(() => Math.floor(Date.now() / 1000));
   const asks =
-    kind === "twice" ? [hold(3, now - 600), hold(5, now - 120)] : [hold(3, now - 600, true)];
+    kind === "twice"
+      ? [hold(3, now - 600), hold(5, now - 120)]
+      : [kind === "running" ? running(now - 600) : hold(3, now - 600, true)];
   return (
     <div style={{ inlineSize: 420 }}>
       <Inbox plane="/plane" asks={asks} onGo={() => {}} onLeave={() => {}} />
@@ -126,5 +136,20 @@ export const AHoldOffersNothingToRemember: Story = {
     await expect(words.filter((one) => /always|rule|remember/i.test(one))).toEqual([]);
     await expect(canvas.getByRole("button", { name: "Merge" })).toBeInTheDocument();
     await expect(canvas.getByRole("button", { name: "Don't merge" })).toBeInTheDocument();
+  },
+};
+
+/** **A hold whose press is running** (#9156): its row says so, and Merge and Don't merge are off. */
+export const APressAtTheForgeIsInProgress: Story = {
+  args: { kind: "running" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const row = holdRows(canvasElement)[0];
+    await expect(within(row).getByText(RUNNING)).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole("button", { name: /^Answer/ }));
+    for (const name of ["Merge", "Don't merge"])
+      await waitFor(() =>
+        expect(canvas.getByRole("button", { name })).toHaveAttribute("aria-disabled", "true"),
+      );
   },
 };

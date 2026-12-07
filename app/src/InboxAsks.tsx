@@ -43,7 +43,7 @@ import { RuleOffer, ruleMadeOf } from "./AskRules";
 import { SecretFillSite } from "./SecretFillNotice";
 import { MergeFacts } from "./MergeFacts";
 import { useViewChanges, VIEW_CHANGES } from "./MergeChanges";
-import { confirmationOf, fallbackConfirm, rereadMerge } from "./mergeHold";
+import { confirmationOf, fallbackConfirm, performingOf, rereadMerge } from "./mergeHold";
 import { Button, ButtonRow, IconButton } from "./ui/button/Button";
 import {
   MessageBody,
@@ -650,6 +650,10 @@ export function Ask({
    *  a held merge whatever its risk, in its own sentence or purlis's. */
   const twice = ask.risk != null || ask.answer.via === "merge-hold";
   const confirmSaid = ask.risk?.confirm ?? fallbackConfirm(ask);
+  /** A press of this held merge is at the forge (#9156): its row says so, its answers off. */
+  const running = performingOf(ask);
+  /** Its answers send nothing: one pressed here, or on the ask anywhere, is still out. */
+  const away = busy || running !== undefined;
   const who = chainSaid(ask.chain);
   /** A secret's one notice draws its own answers (#5080). */
   const secretNotice = ask.secret != null || ask.run != null;
@@ -744,6 +748,7 @@ export function Ask({
    *  the form drew other words), a second press of it takes the question back, and every other
    *  answer acts. */
   const answerOrAsk = (option: Offered, given?: () => SecretAskGiven, said = option.label) => {
+    if (running !== undefined) return;
     if (twice && option.allows) {
       if (asking?.option.id === option.id || ask.answer.via !== "merge-hold") {
         setAsking(
@@ -777,7 +782,7 @@ export function Ask({
     /** Pressed on the rule its row offers (#6010): kept in Rules I made once it went through. */
     asRule = false,
   ) => {
-    if (busy) return;
+    if (away) return;
     // **An Allow waits for the row to settle** (#1695), as an update's does: with the hand's
     // list retired, the Inbox is where a permission or a host is allowed from outside its
     // pane, and an ask joining above must not put another's Allow under the pointer.
@@ -912,8 +917,8 @@ export function Ask({
                   grants(option) ? "grants" : option.preselected === true ? "primary" : "secondary"
                 }
                 className={option.allows ? "inbox-answer allows" : "inbox-answer"}
-                aria-disabled={busy || undefined}
-                aria-busy={busy || undefined}
+                aria-disabled={away || undefined}
+                aria-busy={away || undefined}
                 aria-expanded={twice && option.allows ? asking?.option.id === option.id : undefined}
                 onPress={() => answerOrAsk(option)}
               >
@@ -930,8 +935,8 @@ export function Ask({
             <Button
               variant={grants(asking.option) ? "grants" : "primary"}
               className="inbox-answer allows"
-              aria-disabled={busy || undefined}
-              aria-busy={busy || undefined}
+              aria-disabled={away || undefined}
+              aria-busy={away || undefined}
               onPress={() => answer(asking.option, asking.given)}
             >
               {asking.said}
@@ -1071,6 +1076,8 @@ export function Ask({
         {ask.answer.via === "merge-hold" && (
           <MergeRowFacts plane={plane} ask={ask} facts={ask.answer.facts} />
         )}
+        {/* Said on the row itself, not only behind its Answer (#9156). */}
+        {running !== undefined && <p className="inbox-merge ui-text-secondary">{running}</p>}
         {shape.said !== undefined && (
           <ChatText
             id={`${id}-said`}

@@ -50,7 +50,14 @@ const hold = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): Shown => 
   ],
   source: "merge-hold",
   chain: ["steward 3"],
-  answer: { via: "merge-hold", repo: "o/r", number: 12, head: HEAD, facts: facts(ruleset, shown) },
+  answer: {
+    via: "merge-hold",
+    repo: "o/r",
+    number: 12,
+    head: HEAD,
+    facts: facts(ruleset, shown),
+    performing: null,
+  },
   risk: {
     class: "merge",
     why: "Merges request 12 of o/r at 0123456 into main, with no undo",

@@ -1631,7 +1631,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         asked: false,
         look: purlis_core::mergehold::Look::NotViewed { since: None },
         pushed_here: false,
-        performing: false,
+        performing: None,
     }
 }
 
@@ -1690,6 +1690,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
             },
+            performing: None,
         }
     );
     assert!(ask.says.contains("There is no undo"), "{}", ask.says);
@@ -4231,4 +4232,29 @@ fn asks_waiting_once_reads_the_project_again_for_an_ask_after_a_change() {
     )
     .expect("its manifest");
     assert_eq!(persona_asks(), 1, "an answer from before the ask");
+}
+
+/// #9156: an ask whose press is at the forge says which act is running; any other says nothing.
+#[test]
+fn a_merge_row_says_what_is_running_only_while_a_press_of_it_is() {
+    use purlis_core::mergehold::{LandAs, Running};
+    let said = |waits: &purlis_core::mergehold::Waits| match merge_hold(waits).answer {
+        AnswerPath::MergeHold { performing, .. } => performing,
+        other => panic!("a merge hold: {other:?}"),
+    };
+    let mut waits = a_held_merge(3);
+    assert_eq!(said(&waits), None);
+    for (act, running) in [
+        (
+            LandAs::Merge,
+            "Merging now. Waiting for the forge's answer.",
+        ),
+        (
+            LandAs::Enqueue,
+            "Adding it to the merge queue now. Waiting for the forge's answer.",
+        ),
+    ] {
+        waits.performing = Some(Running { press: 1, act });
+        assert_eq!(said(&waits), Some(running.to_owned()));
+    }
 }
