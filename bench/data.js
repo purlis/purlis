@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796659424912,
+  "lastUpdate": 1796660565663,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72156,6 +72156,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1570745,
             "unit": "ms",
             "extra": "median of 5 runs: 101.323, 101.426, 102.157, 102.633, 102.835 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "280239c3ac129a579846d22835d526ac8f0c7754",
+          "message": "Lift mocha's glob to 14 (Dependabot alert 51) (#9199)\n\nmocha 10.8.2, under @wdio/mocha-framework, was the last user of a glob\ninside GHSA-c6wh-w8c3-cv3g's range (8.1.0). Dev and test tooling only.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98DJBG7J6RE9RFYWC69XSH3\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T15:36:26Z",
+          "tree_id": "6a510abee03de638c2f30abd7cb97a592b983c1a",
+          "url": "https://github.com/purlis/purlis/commit/280239c3ac129a579846d22835d526ac8f0c7754"
+        },
+        "date": 1796660553788,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.679095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.676, 0.678, 0.679, 0.691, 0.733 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5976315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.455, 16.473, 16.598, 16.690, 16.707 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.204241,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.560, 102.070, 102.204, 102.270, 102.349 ms"
           }
         ]
       }
