@@ -66,9 +66,10 @@ runs:
           curl --fail --silent --show-error --location --retry 3 \
             --output "$archive/$ASSET" "https://github.com/cli/cli/releases/download/v$VERSION/$ASSET"
         fi
-        # Fedora has `sha256sum` and no `shasum`; macOS the other way round.
+        # Fedora has `sha256sum` and no `shasum`. macOS 15 has both, and its BSD `sha256sum` takes no `--check`:
+        # `-c -` reads the sum from stdin in all three (GNU, BSD, shasum).
         if command -v sha256sum > /dev/null; then check=(sha256sum); else check=(shasum -a 256); fi
-        echo "$SHA256  $archive/$ASSET" | "${check[@]}" --check
+        echo "$SHA256  $archive/$ASSET" | "${check[@]}" -c -
         case "$ASSET" in
           *.tar.gz) tar -xzf "$archive/$ASSET" -C "$unpacked" ;;
           *.zip) unzip -q "$archive/$ASSET" -d "$unpacked" ;;
