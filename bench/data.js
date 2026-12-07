@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796684185255,
+  "lastUpdate": 1796685209159,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72492,6 +72492,48 @@ window.BENCHMARK_DATA = {
             "value": 101.53840199999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.995, 101.133, 101.538, 101.925, 102.094 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6974c6cb40e6c4b139042c23cd8226d0dad16391",
+          "message": "Clone judge: a bracket or brace the shell fills is refused, and options are read as git reads them (#9214) (#9226)\n\nA source with an unquoted [...] or {...} is shell-named, as * and ? are, unless\nthe line quotes that word whole wherever it spells it (LineGit::quoted_patterns),\nso judged @[...] paths keep working. Bundled short options and unambiguous long\nprefixes are read as git reads them; an option purlis cannot read is refused.\njudged_clone, with no non-test caller, is gone; hooks.md describes ~/ judging\nand shell-named sources.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M993V2CMA354C2120B7FZEJN\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T22:26:25Z",
+          "tree_id": "00a26884e7a0d378055bdc57df5c6504e1c8cd69",
+          "url": "https://github.com/purlis/purlis/commit/6974c6cb40e6c4b139042c23cd8226d0dad16391"
+        },
+        "date": 1796685201143,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6034365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.592, 0.595, 0.603, 0.612, 0.616 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.508903500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.485, 16.497, 16.509, 16.612, 16.651 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.47084699999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.799, 101.425, 101.471, 101.513, 101.872 ms"
           }
         ]
       }
