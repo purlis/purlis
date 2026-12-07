@@ -36,6 +36,7 @@ const CONTENTS: &str = "repos/contents#get-repository-content";
 const TREE: &str = "git/trees#get-a-tree";
 const COMMITS: &str = "commits/commits#list-commits";
 const COMMIT: &str = "commits/commits#get-a-commit";
+const GIT_REF: &str = "git/refs#get-a-reference";
 
 /// The search's `422` for a `repo:` or `author:` GitHub cannot find. Unverified (A7c).
 pub(super) const UNSEARCHABLE: &str = "The listed users and repositories cannot be searched either because \
@@ -91,6 +92,9 @@ impl FakeForge {
         }
         if let Some(name) = rest.strip_prefix("git/trees/") {
             return Some(self.tree(&unescape(name), req));
+        }
+        if let Some(name) = rest.strip_prefix("git/ref/heads/") {
+            return Some(self.heads_ref(&unescape(name)));
         }
         if rest == "commits" {
             return Some(self.commits(req));
@@ -321,6 +325,28 @@ impl FakeForge {
             return not_found(COMMITS);
         };
         req.page(git::history(&self.bare, &sha, path.as_deref()))
+    }
+
+    /// `git/ref/heads/{branch}`: the branch's ref and the commit it points at. A tag, an object id
+    /// or a name that is no branch is a `404`. Unverified against a capture (A7c): the body is
+    /// GitHub's documented shape, and a scenario reads only `ref` and `object`.
+    fn heads_ref(&self, name: &str) -> Reply {
+        let Some(sha) = git::branch_tip(&self.bare, name) else {
+            return not_found(GIT_REF);
+        };
+        answer(
+            200,
+            &json!({
+                "ref": format!("refs/heads/{name}"),
+                "node_id": format!("REF_kw{}", &sha[..20]),
+                "url": format!("{API}/git/refs/heads/{name}"),
+                "object": {
+                    "sha": sha,
+                    "type": "commit",
+                    "url": format!("{API}/git/commits/{sha}"),
+                },
+            }),
+        )
     }
 
     /// `commits/{ref}`: the commit with its stats and files against its first parent (the empty

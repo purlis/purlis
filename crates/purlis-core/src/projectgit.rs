@@ -104,7 +104,7 @@ pub fn said(sub: &str) -> String {
 /// The caller has already asked whether the chat was given a sandbox, and found its folder
 /// (`toolgate::Plane::chat_dir`); this asks everything else.
 pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(String, String)> {
-    if !shellwrap::prefilter_text(cmd).contains("git") {
+    if !crate::heredoc::may_run_git(cmd) {
         return None;
     }
     let root_real = std::fs::canonicalize(root).ok()?;
@@ -115,37 +115,98 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str, chat_dir: &Path) -> Option<(Str
         return None;
     }
     let project_git = real_git_dir(&root_real)?;
+    read_line(cmd, cwd, &project_git, 0)
+}
+
+/// How many scripts a line hands a shell are read as lines of their own, at each level; past
+/// it the line is refused unread where it may name git, as a string nested too deep is.
+const MOST_SCRIPTS_READ: usize = 64;
+
+/// [`refusal`] of `cmd`, a command line or a script a shell is handed `depth` levels in.
+fn read_line(cmd: &str, cwd: &str, project_git: &Path, depth: usize) -> Option<(String, String)> {
+    let unread = || (UNREAD.to_owned(), unread_said());
+    if depth > crate::guardcaps::MAX_NESTING {
+        return (shellwrap::may_name(cmd, "git") || cmd.contains('$')).then(unread);
+    }
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs(cmd);
-    if let Some(segments) = shellseg::joined_argv(&runs) {
+    let found = match shellseg::joined_argv(&runs) {
         // A body line a shell may run in place whose program the shell fills in may run git:
         // it is read as git, as the floor reads it as each program it could be.
-        return locking(&segments, cwd, &project_git).or_else(|| {
-            crate::heredoc::in_place_programs_filled_in_read_as(cmd, "git")
-                .iter()
-                .find_map(|segments| locking(segments, cwd, &project_git))
-        });
-    }
-    // A body line read as a command only as bash 3.2's hedge may be prose with a quote left
-    // open: the line is read without those, and those as the shell that runs them may
-    // ([`crate::heredoc::in_place_reading`]). Where the rest does not lex either, or one of
-    // those cannot be read, it is refused unread where it may name git.
-    let unread = || (UNREAD.to_owned(), unread_said());
-    let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
-    let Some(segments) = shellseg::joined_argv(&unhedged) else {
-        return (shellwrap::may_name(&runs, "git") || unhedged.contains('$')).then(unread);
+        Some(segments) => locking_as_git_may(&runs, &segments, cwd, project_git).or_else(|| {
+            let in_place = crate::heredoc::in_place_programs_built_as(cmd, "git");
+            locking_of_texts(&in_place, cwd, project_git)
+        }),
+        None => {
+            // A body line read as a command only as bash 3.2's hedge may be prose with a quote
+            // left open: the line is read without those, and those as the shell that runs them
+            // may ([`crate::heredoc::in_place_reading`]). Where the rest does not lex either,
+            // or one of those cannot be read, it is refused unread where it may name git.
+            let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
+            match shellseg::joined_argv(&unhedged) {
+                None => (shellwrap::may_name(&runs, "git") || unhedged.contains('$')).then(unread),
+                Some(segments) => {
+                    let hedged =
+                        crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
+                    locking_as_git_may(&unhedged, &segments, cwd, project_git)
+                        .or_else(|| {
+                            hedged
+                                .texts
+                                .iter()
+                                .filter_map(|text| Some((text, shellseg::joined_argv(text)?)))
+                                .find_map(|(text, segments)| {
+                                    locking_as_git_may(text, &segments, cwd, project_git)
+                                })
+                        })
+                        .or_else(|| hedged.unread_where_it_may_name(cmd, "git").then(unread))
+                }
+            }
+        }
     };
-    let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
-    locking(&segments, cwd, &project_git)
-        .or_else(|| {
-            hedged
-                .texts
-                .iter()
-                .filter_map(|text| shellseg::joined_argv(text))
-                .find_map(|segments| locking(&segments, cwd, &project_git))
+    // Each script a heredoc hands a shell is read as the lines that shell runs: where it
+    // stands inside a quote or a substitution, the line around it reads it as one word.
+    found.or_else(|| {
+        let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
+        if scripts.len() > MOST_SCRIPTS_READ {
+            return shellwrap::may_name(cmd, "git").then(unread);
+        }
+        scripts
+            .iter()
+            .find_map(|script| read_line(script, cwd, project_git, depth + 1))
+    })
+}
+
+/// [`locking`] of `segments`, which `text` lexes to, and again of `text` with each program the
+/// shell builds written as git, where it may be ([`crate::heredoc::programs_built_as`]).
+fn locking_as_git_may(
+    text: &str,
+    segments: &[shellseg::JoinedSegment],
+    cwd: &str,
+    project_git: &Path,
+) -> Option<(String, String)> {
+    locking(segments, cwd, project_git).or_else(|| {
+        let built = crate::heredoc::programs_built_as(text, "git");
+        locking_of_texts(&built, cwd, project_git)
+    })
+}
+
+/// [`locking`] of each text a line's built programs were written as git in; a text that does not
+/// lex, or a program the line did not place, is refused unread.
+fn locking_of_texts(
+    built: &crate::heredoc::BuiltAs,
+    cwd: &str,
+    project_git: &Path,
+) -> Option<(String, String)> {
+    let unread = || (UNREAD.to_owned(), unread_said());
+    built
+        .texts
+        .iter()
+        .find_map(|text| match shellseg::joined_argv(text) {
+            Some(segments) => locking(&segments, cwd, project_git),
+            None => Some(unread()),
         })
-        .or_else(|| hedged.unread_where_it_may_name(cmd, "git").then(unread))
+        .or_else(|| built.unread.then(unread))
 }
 
 /// What the refusal of a line that does not lex names in place of a subcommand.

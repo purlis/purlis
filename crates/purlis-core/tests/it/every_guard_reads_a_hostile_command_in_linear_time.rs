@@ -686,6 +686,41 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "commit-message heredocs that never close",
             Box::new(|b| fill("git commit -m \"$(cat <<'E'\nE \n", b)),
         ),
+        (
+            // The idiom's opener alone, repeated on one line: no delimiter line and no closing
+            // `)`, so every opener stands inside all the substitutions before it, and each was
+            // read from the front of the line (#8861: 0.66 s at 16 KB and 10 s at 64 KB for the
+            // hook-skip guard, 3.3 s and minutes for the leak guard).
+            "unclosed commit-message heredoc openers on one line",
+            Box::new(|b| fill("git commit -m \"$(cat <<'E' ", b)),
+        ),
+        (
+            "heredocs in one substitution, piped into a shell",
+            Box::new(|b| {
+                format!(
+                    "echo \"$({}\n)\" | bash",
+                    fill("cat <<'E'\ngit status # \\\nE\n", b)
+                )
+            }),
+        ),
+        (
+            "programs a substitution fills in, many words long",
+            Box::new(|b| {
+                fill(
+                    "$(echo a b c d e f g h i j k l m n git) status -s x y z\n",
+                    b,
+                )
+            }),
+        ),
+        (
+            "scripts fed to shells, nested",
+            Box::new(move |b| {
+                let unit = (0..deep).fold("$G status".to_string(), |inner, k| {
+                    format!("cat <<'E{k}' | bash\nls # \\\n{inner} \\\nE{k}")
+                });
+                fill(&format!("G=git\n{unit}\n"), b)
+            }),
+        ),
     ]
 }
 

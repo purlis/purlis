@@ -810,3 +810,33 @@ fn a_chat_with_many_repos_on_the_host_has_the_number_read_once() {
         "the number is read once"
     );
 }
+
+/// **Under `log` an unpinned merge or enqueue is refused the same way** (#9070): the chat's
+/// sentence names `expectedHeadOid` and nobody is asked, as under `enforce`.
+#[test]
+fn under_log_an_unpinned_merge_or_enqueue_is_refused_naming_the_pin_and_nobody_is_asked() {
+    purlis_core::unsteered!();
+    for field in ["mergePullRequest", "enqueuePullRequest"] {
+        let asked = Arc::new(Asked::default());
+        let sink = Arc::clone(&asked);
+        let s = Scene::tuned(Pulls, move |proxy| {
+            proxy
+                .with_held(Box::new(Sink(sink)))
+                .with_merge_stance(Arc::new(PolicyMergeStance::reading(
+                    || Mode::Log,
+                    |_, _| {},
+                )))
+        });
+        let out = mutate(&s, field, "PR_kwDO_1");
+        let Outcome::Held(held) = &out else {
+            panic!("{field}: not refused with a reason: {out:?}");
+        };
+        assert_eq!(held.refusal, Refusal::Merge, "{field}");
+        assert!(
+            held.said.contains("expectedHeadOid"),
+            "{field}: {}",
+            held.said
+        );
+        assert!(asked.0.lock().unwrap().is_empty(), "{field}: asked");
+    }
+}

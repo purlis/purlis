@@ -789,9 +789,10 @@ fn key_at(was: &MergeKey, at: &purlis_core::forge::pr::HeadAt) -> Result<MergeKe
 /// **Merge**, pressed on chat `session`'s merge ask: the app reads the request from the forge
 /// again, then asks it, with its own login, to merge request `number` of `repo` at exactly
 /// `head`, only while the ruleset state the row showed (`ruleset`) is the one it read (R-150),
-/// and the ask shows the facts `digest` is of (T1-41). The ask is answered at the press, so a
-/// second press merges nothing; where the forge refuses, it waits again and the refusal is
-/// said.
+/// and the ask shows the facts `digest` is of (T1-41). The ask stays listed, marked as being
+/// performed, while the forge is called: a second press merges nothing and is told an earlier
+/// press is still running (#9023). Where the forge refuses, it waits again and the refusal is
+/// said; where it merges, the ask is answered and goes.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
@@ -985,13 +986,10 @@ pub fn dont_merge_held_request(
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
     let (key, _) = waiting(held.merge_holds(), session, &repo, number, &head)?;
-    if !held
-        .merge_holds()
+    held.merge_holds()
         .holds
         .dont_merge(session, &key, the_window()?)
-    {
-        return Err(mergehold::NotMerged::NotHeld.to_string());
-    }
+        .map_err(|why| why.to_string())?;
     answered(&*held, session, false);
     held.merge_holds().prune();
     held.chats().asks_may_have_moved();
