@@ -898,7 +898,7 @@ fn a_stand_in_the_reading_that_knows_holds_its_folder_where_the_other_does_not_k
             let mut read = read.lock().unwrap();
             let n = read.entry(std::thread::current().id()).or_default();
             *n += 1;
-            (*n % 2 == 0).then(|| vec![hibernated.clone()])
+            (*n).is_multiple_of(2).then(|| vec![hibernated.clone()])
         }),
     );
     let planes = sweeping(&clock, &scope, &project, Some(Arc::clone(&open) as _));
