@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796664311812,
+  "lastUpdate": 1796669445876,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72240,6 +72240,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3382675,
             "unit": "ms",
             "extra": "median of 5 runs: 100.280, 101.224, 101.338, 101.542, 101.755 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "aca0b9230eb711e5fc837f09119385545e1d48ad",
+          "message": "Substitutions behind a wrapper, coproc's name or a descriptor are read in linear time (#9194) (#9202)\n\n* A command's substitutions are each asked about a prefix of its words, read once (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* Linear-time rows for substitutions of two heredocs each, and a long word read once (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* coproc's name settles only once the word after it is read; changelog (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* Substitutions behind a wrapper, coproc's name or a descriptor are read in linear time (#9194)\n\nA long word with a substitution in it is handed to the walk as a short word it reads the\nsame, and the walk's answer is kept until the words or that stand-in change. A descriptor\nwith a whole word after it that is no redirection settles as the program. The prefix test\nis a proptest.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98B63J67Q1ZTDT3VYFXPSYZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T18:04:21Z",
+          "tree_id": "e5130cb9efa0f6f2aeca3067a3182cf61242f913",
+          "url": "https://github.com/purlis/purlis/commit/aca0b9230eb711e5fc837f09119385545e1d48ad"
+        },
+        "date": 1796669437769,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.704814,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.687, 0.691, 0.705, 0.713, 0.721 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5417075,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.414, 16.539, 16.542, 16.596, 16.660 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9845235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.153, 101.434, 101.985, 102.112, 102.520 ms"
           }
         ]
       }
