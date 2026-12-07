@@ -244,6 +244,9 @@ impl MergeStance for PolicyMergeStance {
 }
 
 #[cfg(test)]
+mod refusal_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
@@ -376,7 +379,9 @@ mod tests {
     }
 
     /// A plane whose committed file says `text`, the app's view of it, in a config home of its own.
-    fn app_plane(text: &str) -> (tempfile::TempDir, crate::sandbox::local::OwnConfigHome) {
+    pub(super) fn app_plane(
+        text: &str,
+    ) -> (tempfile::TempDir, crate::sandbox::local::OwnConfigHome) {
         let home = crate::sandbox::local::OwnConfigHome::new();
         enforcement::set_in_the_app_for_this_test(true);
         let root = tempfile::tempdir().expect("a folder");
@@ -384,11 +389,11 @@ mod tests {
         (root, home)
     }
 
-    fn commit(root: &Path, text: &str) {
+    pub(super) fn commit(root: &Path, text: &str) {
         std::fs::write(root.join("charter.toml"), text).expect("the committed file");
     }
 
-    fn press(root: &Path) {
+    pub(super) fn press(root: &Path) {
         enforcement::press(root, &enforcement::digest_of(root)).expect("the press is kept");
     }
 
@@ -417,58 +422,6 @@ template = \"watch\"\n",
         assert_eq!(PolicyMergeStance::of(root.path(), None).mode(), Mode::Log);
         assert_eq!(before.mode(), Mode::Enforce);
         assert!(enforcement::waiting(root.path()).is_empty());
-    }
-
-    /// What a chat refused a merge on the route of `stance` is told.
-    fn refused_merge_said(stance: PolicyMergeStance) -> String {
-        use crate::forge::proxy::{
-            AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-            ForgeProxy, Kind, NoObjects, Refusal, RequestHead,
-        };
-        struct NoneToGive;
-        impl CredentialSource for NoneToGive {
-            fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
-                Err(CredentialError::Unavailable)
-            }
-        }
-        let proxy = ForgeProxy::new(Box::new(NoneToGive), Box::new(NoObjects))
-            .with_merge_stance(std::sync::Arc::new(stance));
-        let chat = ChatId::new("chat-1");
-        let repo =
-            AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main").expect("a repo");
-        let sentinel = proxy.enrol(&chat, vec![repo]);
-        let head = RequestHead::new(
-            "PUT",
-            "api.github.com",
-            443,
-            "/repos/acme/app/pulls/7/merge",
-        );
-        let headers = vec![(
-            "Authorization".to_owned(),
-            format!("Bearer {}", sentinel.expose()),
-        )];
-        proxy
-            .refused_said(&chat, &head, &headers, Refusal::Merge)
-            .expect("a sentence")
-    }
-
-    #[test]
-    fn a_merge_refused_for_a_waiting_policy_says_it_isnt_accepted_until_the_person_accepts_it() {
-        let (root, _home) = app_plane("[policy]\nguards.merge = \"log\"\n");
-        let waiting = refused_merge_said(PolicyMergeStance::of(root.path(), None));
-        assert_eq!(
-            waiting,
-            format!(
-                "A merge on `github.com/acme/app` was refused because {} Nobody was asked, so it \
-                 will not happen.",
-                enforcement::unaccepted_said(enforcement::AcceptedOn::ThisMachine)
-            )
-        );
-        // Accepted as `enforce`, the family is what holds it.
-        commit(root.path(), "[policy]\nguards.merge = \"enforce\"\n");
-        press(root.path());
-        let held = refused_merge_said(PolicyMergeStance::of(root.path(), None));
-        assert!(held.contains("isn't allowed by `guards.merge`"), "{held}");
     }
 
     /// What a chat's hook runs for `guards.merge`, as a process that is not the app, given the
