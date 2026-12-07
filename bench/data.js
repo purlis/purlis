@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796670471184,
+  "lastUpdate": 1796673334192,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72366,6 +72366,48 @@ window.BENCHMARK_DATA = {
             "value": 101.364881,
             "unit": "ms",
             "extra": "median of 5 runs: 100.663, 100.985, 101.365, 101.933, 102.179 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1b2b6447b964bbd5fdc90a0dd88fee50944cd40e",
+          "message": "Settings › Project › Policy offers Make a new key and accept (Closes #9208) (#9215)\n\n* Settings › Project › Policy offers Make a new key and accept (Closes #9208)\n\nWhere the seal key is foreign or lost, the view's Accept reads Make a new key and accept and\nmakes the policy alert's press, window-only, after the same settle interval.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98KCWAXEAMWNX37QBNAFE2H\nPurlis-Persona: steward\n\n* Policy's new key button settles on every redraw, change and Go to (#9208)\n\nThe guard armed only when the seal key turned foreign, so a policy commit could\ndraw the button into an open page, or change what it accepts, with no hold. It\nnow arms whenever the button is drawn, when the digest, the waiting rows or the\nunsealed state change, and when Go to puts the keyboard on it. An older read of\nthe policy no longer replaces a newer one.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98VNFXBF516NZZNZ6W895CG\nPurlis-Persona: steward\n\n* Baselines for the Policy Foreign Key story, as #9212's stories run drew them\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98VNFXBF516NZZNZ6W895CG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T19:05:18Z",
+          "tree_id": "34856c5b7489ce8a18220b7c59522f75e81c4e56",
+          "url": "https://github.com/purlis/purlis/commit/1b2b6447b964bbd5fdc90a0dd88fee50944cd40e"
+        },
+        "date": 1796673322855,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.695819,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.684, 0.692, 0.696, 0.703, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.557762,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.390, 16.412, 16.558, 16.656, 16.671 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7449905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.757, 101.624, 101.745, 101.931, 102.473 ms"
           }
         ]
       }
