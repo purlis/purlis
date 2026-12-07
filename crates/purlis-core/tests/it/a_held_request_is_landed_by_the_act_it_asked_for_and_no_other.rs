@@ -376,3 +376,73 @@ fn an_enqueue_through_the_github_backend_sends_the_head_the_ask_read() {
     let (queued, _) = enqueue(&other);
     assert!(queued.is_err(), "{queued:?}");
 }
+
+/// A forge whose enqueue blocks until the test lets it go, then refuses in the forge's words.
+struct Blocks {
+    entered: Mutex<std::sync::mpsc::Sender<()>>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl MergeForge for Blocks {
+    fn at(&self, _: &MergeKey) -> Result<At, String> {
+        Ok(At {
+            base: "main".try_into().unwrap(),
+            squash: false,
+        })
+    }
+
+    fn merge_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        Err("an enqueue never merges".to_owned())
+    }
+
+    fn enqueue_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        self.entered.lock().unwrap().send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+        Err("o/r has no merge queue".to_owned())
+    }
+}
+
+/// #9023: a second press while the first is still at the forge answered "not waiting any more"
+/// and the list dropped the row; the first press's refusal never reached the person.
+#[test]
+fn a_second_press_while_the_first_is_running_is_told_so_and_the_first_press_refusal_is_returned() {
+    purlis_core::unsteered!();
+    let holds = Holds::default();
+    raised_as(&holds, LandAs::Enqueue, HEAD);
+    asked_once_more(&holds, &key_at(HEAD));
+    let (entered, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release) = std::sync::mpsc::channel();
+    let forge = Blocks {
+        entered: Mutex::new(entered),
+        release: Mutex::new(release),
+    };
+
+    let first = std::thread::scope(|scope| {
+        let first = scope.spawn(|| holds.press(4, &key_at(HEAD), Seen::None, the_window(), &forge));
+        entered_rx
+            .recv()
+            .expect("the first press reached the forge");
+
+        let second = holds.press(4, &key_at(HEAD), Seen::None, the_window(), &forge);
+        let meanwhile = holds.every();
+        // Let the first press go before asserting, so a red run fails rather than hangs.
+        release_tx.send(()).unwrap();
+        assert_eq!(
+            second,
+            Err(NotMerged::Performing),
+            "the second press says the first is running, never NotHeld"
+        );
+        assert_eq!(meanwhile.len(), 1, "the ask stays listed meanwhile");
+        assert!(meanwhile[0].performing, "and is shown as in progress");
+        first.join().unwrap()
+    });
+
+    assert_eq!(
+        first,
+        Err(NotMerged::Forge("o/r has no merge queue".to_owned())),
+        "the first press's own refusal is returned"
+    );
+    let now = holds.every();
+    assert_eq!(now.len(), 1, "exactly one ask is held after the refusal");
+    assert!(!now[0].performing, "and it is pressable again");
+}
