@@ -3775,6 +3775,7 @@ fn what_a_chat_is_doing_is_its_own_line_handed_to_the_app_with_its_chats_token()
             name: Some("cargo".to_owned()),
         },
         agent: None,
+        helpers_unnamed: false,
         speaker: Speaker::default(),
     };
     let line = serde_json::to_string(&doing).unwrap();
@@ -3842,6 +3843,7 @@ fn what_a_chat_is_doing_is_its_own_line_handed_to_the_app_with_its_chats_token()
     let of_another = Doing {
         chat: 5,
         agent: Some("agent-1".to_owned()),
+        helpers_unnamed: false,
         ..doing.clone()
     };
     tell_doing(&path, None, &doing).expect("the line is written");
@@ -3875,6 +3877,7 @@ fn what_a_chat_is_doing_is_lost_when_no_app_takes_it_and_never_spooled() {
             name: Some("CANARY-doing.rs".to_owned()),
         },
         agent: None,
+        helpers_unnamed: false,
         speaker: Speaker::default(),
     };
     assert!(tell_doing(&path, Some(&ChatToken::from("t")), &doing).is_err());
@@ -5713,4 +5716,21 @@ fn the_folder_a_claude_code_chat_works_in_rides_its_reports_and_is_never_kept() 
         !serde_json::to_string(&relative).unwrap().contains("folder"),
         "a report that names no folder writes the line it always wrote"
     );
+}
+
+#[test]
+fn a_harness_not_measured_to_name_its_helpers_says_its_tool_lines_may_be_a_helpers() {
+    // #8949: opencode folds a helper's tool lines into the chat's; Claude Code and Codex name
+    // theirs by `agent_id`. A chat with no harness named is not told apart: nothing is known.
+    let env = |harness: Option<&'static str>| {
+        move |key: &str| {
+            (key == HARNESS_ENV)
+                .then(|| harness.map(str::to_owned))
+                .flatten()
+        }
+    };
+    assert!(helpers_unnamed(&env(Some("opencode"))));
+    assert!(!helpers_unnamed(&env(Some("claude-code"))));
+    assert!(!helpers_unnamed(&env(Some("codex"))));
+    assert!(!helpers_unnamed(&env(None)));
 }
