@@ -81,7 +81,7 @@ export const answerThatGrantsNothing = (entry: PolicyPrerequisite): string =>
   entry.reasons.includes("broken") ? "Work in strict mode" : "Keep my current rules";
 
 /** The granting answer: Make a new key and accept where the seal key is foreign (#7714). */
-export const grantingAnswer = (entry: PolicyPrerequisite): string =>
+export const grantingAnswer = (entry: Pick<PolicyPrerequisite, "needs_new_key">): string =>
   entry.needs_new_key ? "Make a new key and accept" : "Accept";
 
 /**
@@ -290,6 +290,29 @@ function usePrerequisites(plane: PlaneId): {
 /** A press's answer, whatever it came to: a promise that threw is a refusal with its words. */
 type Pressed = { status: "ok"; data: PolicyState } | { status: "error"; error: string };
 
+/**
+ * **The granting press**, the alert's and Settings › Project › Policy's (#9208): Accept, or Make
+ * a new key and accept where `withNewKey`, of exactly what was shown, by its digest. Both are
+ * the window's alone ({@link mayAcceptPolicy}). After a refusal `stillNeedsNewKey` reads the
+ * core again: which refusal it was is read from that, never from the words. The same digest
+ * still needing a new key is the Keychain's refusal; any other is the press's own.
+ */
+export async function pressToAccept(
+  plane: PlaneId,
+  shown: string,
+  withNewKey: boolean,
+  stillNeedsNewKey: () => Promise<boolean>,
+): Promise<Pressed> {
+  const press = withNewKey ? commands.acceptProjectPolicyWithNewKey : commands.acceptProjectPolicy;
+  const done: Pressed = await press(plane, shown).catch((err: unknown) => ({
+    status: "error" as const,
+    error: `purlis could not keep your acceptance: ${String(err)}`,
+  }));
+  if (done.status === "ok") return done;
+  const still = await stillNeedsNewKey();
+  return withNewKey && still ? { status: "error", error: KEYCHAIN_REFUSED } : done;
+}
+
 /** **The policy prerequisite's alert** (ADR 0130 §4): one entry, its answers bound to `plane`. */
 function PolicyAlert({
   plane,
@@ -345,27 +368,17 @@ function PolicyAlert({
 
   const accept = async () => {
     const shown = entry.digest;
-    const withNewKey = entry.needs_new_key;
     setSaid(undefined);
-    const press = withNewKey
-      ? commands.acceptProjectPolicyWithNewKey
-      : commands.acceptProjectPolicy;
-    const done: Pressed = await press(plane, shown).catch((err: unknown) => ({
-      status: "error" as const,
-      error: `purlis could not keep your acceptance: ${String(err)}`,
-    }));
-    if (done.status === "ok") {
-      onAccepted(done.data);
-      return;
-    }
-    // Which refusal it was is read from the entry read again, never from the words: the same
-    // digest still needing a new key is the Keychain's refusal; any other is the press's own.
-    const now = await onAskAgain();
-    const keychain =
-      now?.list.some(
-        (one) => one.kind === "policy" && one.digest === shown && one.needs_new_key,
-      ) === true;
-    setSaid(withNewKey && keychain ? KEYCHAIN_REFUSED : done.error);
+    const done = await pressToAccept(plane, shown, entry.needs_new_key, async () => {
+      const now = await onAskAgain();
+      return (
+        now?.list.some(
+          (one) => one.kind === "policy" && one.digest === shown && one.needs_new_key,
+        ) === true
+      );
+    });
+    if (done.status === "ok") onAccepted(done.data);
+    else setSaid(done.error);
   };
 
   return (

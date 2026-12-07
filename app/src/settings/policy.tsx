@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   commands,
   type NeversToKeep,
@@ -10,7 +10,9 @@ import {
   type PolicyState,
 } from "../bindings";
 import { chatNumberSaid } from "../chatNumber";
+import { SETTLE_MS } from "../noticeSettle";
 import { SETTINGS, usePlaneChanged } from "../planeChanged";
+import { grantingAnswer, pressToAccept } from "../PrerequisiteDialog";
 import { holdPolicy, modeSaid, templateSaid } from "../projectPolicy";
 import {
   keepNevers,
@@ -31,7 +33,7 @@ import { Button, ButtonRow } from "../ui/button/Button";
 import { useWindowFocused } from "../windowFocused";
 import type { RowIds } from "./components";
 import type { SettingsGroup } from "./groups";
-import { linkToGroup, settingsPlace } from "./links";
+import { linkedControl, linkToGroup, settingsPlace } from "./links";
 
 /** The Policy group's address in Settings › Project. */
 export const POLICY = "project.policy";
@@ -43,31 +45,52 @@ export const POLICY_LOG = "project.policy.log";
 const drawable = (data: PolicyState | null | undefined): data is PolicyState =>
   Array.isArray(data?.overrides) && Array.isArray(data?.waiting);
 
+/** What a press on Make a new key and accept says within {@link SETTLE_MS} of it being drawn. */
+export const NEW_KEY_TOO_SOON =
+  "That button was drawn or changed just now, so nothing was done. Read it and press again.";
+
 /** The project's policy as the core reads it now, read again when the project's settings change
  *  and after a press the core refused, so a second press names what is shown. */
 function usePolicyState(plane: PlaneId) {
   const [state, setState] = useState<PolicyState>();
   const [said, setSaid] = useState<string>();
-  const [again, setAgain] = useState(0);
   const onDisk = usePlaneChanged([plane], SETTINGS);
+  // Reads may answer out of order: each takes a number, and an older one never replaces what a
+  // newer one drew.
+  const asked = useRef(0);
+  const drawn = useRef(0);
+  const draw = useCallback(
+    (read: number, data: PolicyState) => {
+      if (read < drawn.current) return;
+      drawn.current = read;
+      setState(data);
+      holdPolicy(plane, data);
+    },
+    [plane],
+  );
   useEffect(() => {
     let live = true;
+    const read = ++asked.current;
     void commands
       .projectPolicyState(plane)
       .then((answer) => {
         if (!live) return;
         if (answer.status !== "ok") setSaid(answer.error);
-        else if (drawable(answer.data)) {
-          setState(answer.data);
-          holdPolicy(plane, answer.data);
-        }
+        else if (drawable(answer.data)) draw(read, answer.data);
       })
       .catch((err: unknown) => live && setSaid(`purlis could not read the policy: ${String(err)}`));
     return () => {
       live = false;
     };
-  }, [plane, onDisk, again]);
-  const readAgain = () => setAgain((n) => n + 1);
+  }, [plane, onDisk, draw]);
+  /** Reads it once more, as after a refused press, and answers what it read. */
+  const readAgain = useCallback(async (): Promise<PolicyState | undefined> => {
+    const read = ++asked.current;
+    const answer = await commands.projectPolicyState(plane).catch(() => undefined);
+    if (answer?.status !== "ok" || !drawable(answer.data)) return undefined;
+    draw(read, answer.data);
+    return answer.data;
+  }, [plane, draw]);
   return { state, setState, said, setSaid, readAgain };
 }
 
@@ -75,7 +98,12 @@ function usePolicyState(plane: PlaneId) {
  * **The project's policy, as it stands for you** (rulings Q308a, Q308b; instruction 45): its
  * template, each family it sets apart and how your chats run it, what an administrator locks,
  * and a loosening that waits, with Accept where this page is the window. It only says the
- * policy: the core resolves it, and Accept is the same sealed press as the Notice's.
+ * policy: the core resolves it, and Accept is the same sealed press as the policy alert's.
+ * Where the seal key is foreign or lost it reads Make a new key and accept (#9208), which waits
+ * {@link SETTLE_MS}, as the alert's answers do, after each time it is drawn (in Accept's place,
+ * or into a page already open), after what it accepts changes (the digest, the waiting rows, an
+ * acceptance that stops holding), and after Go to puts the keyboard on it. A chat can time the
+ * first two by committing the policy file.
  */
 export function PolicyStanding({
   plane,
@@ -88,24 +116,45 @@ export function PolicyStanding({
 }) {
   const { state, setState, said, setSaid, readAgain } = usePolicyState(plane);
   const [busy, setBusy] = useState(false);
+  const newKey = state?.key_foreign === true;
+  const offered = state !== undefined && (state.waiting.length > 0 || state.unsealed);
+  /** What Make a new key and accept accepts while it is drawn, as one value. */
+  const newKeyShows =
+    canAccept && newKey && offered
+      ? JSON.stringify([state.digest, state.unsealed, state.waiting])
+      : undefined;
+  const armedAt = useRef(-Infinity);
+  const arm = () => {
+    armedAt.current = performance.now();
+  };
+  useLayoutEffect(() => {
+    if (newKeyShows !== undefined) armedAt.current = performance.now();
+  }, [newKeyShows]);
+  // A link into Settings still names its control while it puts the keyboard on it (Go to).
+  const reached = () => {
+    if (linkedControl(settingsPlace("project", plane)) !== undefined) arm();
+  };
   const accept = () => {
     if (state === undefined || busy) return;
+    if (newKey && performance.now() - armedAt.current < SETTLE_MS) {
+      setSaid(NEW_KEY_TOO_SOON);
+      return;
+    }
+    const shown = state.digest;
     setBusy(true);
     setSaid(undefined);
-    void commands
-      .acceptProjectPolicy(plane, state.digest)
+    void pressToAccept(plane, shown, newKey, async () => {
+      const now = await readAgain();
+      return now?.digest === shown && now.key_foreign;
+    })
       .then((done) => {
-        if (done.status !== "ok") {
-          // Refused, as where the file changed since it was shown: read what stands now.
-          setSaid(done.error);
-          readAgain();
-        } else if (drawable(done.data)) {
+        if (done.status !== "ok") setSaid(done.error);
+        else if (drawable(done.data)) {
           setState(done.data);
           holdPolicy(plane, done.data);
           sandboxCommandReturned();
         }
       })
-      .catch((err: unknown) => setSaid(`purlis could not keep your acceptance: ${String(err)}`))
       .finally(() => setBusy(false));
   };
   const pressNevers = (kept: NeversToKeep | null | undefined, press: typeof keepNevers) => {
@@ -117,7 +166,7 @@ export function PolicyStanding({
         if (done.status !== "ok") {
           // Refused, as where the list changed since it was shown: read what stands now.
           setSaid(done.error);
-          readAgain();
+          void readAgain();
         } else if (drawable(done.data)) {
           setState(done.data);
           holdPolicy(plane, done.data);
@@ -200,7 +249,7 @@ export function PolicyStanding({
               )}
             </>
           )}
-          {(state.waiting.length > 0 || state.unsealed) && (
+          {offered && (
             <>
               <p>
                 {state.unsealed && `${POLICY_UNSEALED_SAID} `}
@@ -211,8 +260,8 @@ export function PolicyStanding({
               {canAccept && (
                 <ButtonRow>
                   {/* Accepting loosens what your chats run under: an answer that grants. */}
-                  <Button variant="grants" isDisabled={busy} onPress={accept}>
-                    Accept
+                  <Button variant="grants" isDisabled={busy} onPress={accept} onFocus={reached}>
+                    {grantingAnswer({ needs_new_key: state.key_foreign })}
                   </Button>
                 </ButtonRow>
               )}
