@@ -4,6 +4,7 @@
 //! GitHub's GraphQL as the fake executes it, each test driven through [`Upstream::send`] as the
 //! listener drives the fake. Time is the fake's own clock: no test reads or waits on the wall.
 
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::super::tests::Fx;
@@ -970,6 +971,25 @@ fn a_pull_requests_timeline_items_say_why_it_left_the_merge_queue() {
             .contains("timelineItems"),
         "{other:#}"
     );
+}
+
+/// The forge proxy places a REST relation's numeric issue id by GitHub's first form of node id,
+/// `05:Issue<id>` in base64 (ADR 0128).
+#[test]
+fn an_issue_is_a_node_by_the_first_form_of_its_numeric_ids_node_id() {
+    let fx = Fx::new();
+    let id = fx.open_issue("one")["id"].as_u64().unwrap();
+    let node = |id: u64| {
+        fx.graphql(
+            "query($id: ID!) { node(id: $id) { __typename ... on Issue { number repository { nameWithOwner } } } }",
+            &json!({ "id": base64::engine::general_purpose::STANDARD.encode(format!("05:Issue{id}")) }),
+        )
+    };
+    assert_eq!(
+        node(id)["data"]["node"],
+        json!({"__typename": "Issue", "number": 1, "repository": {"nameWithOwner": "acme/app"}})
+    );
+    assert_eq!(first_error(&node(1))["type"], "NOT_FOUND");
 }
 
 /// The documents transcribed from `gh`'s source (`gh.json`, `gh-detect-status-create.json`):

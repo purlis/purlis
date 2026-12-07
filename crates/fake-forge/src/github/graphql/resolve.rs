@@ -21,6 +21,7 @@
 
 use std::rc::Rc;
 
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::exec::{Args, Cx, Fail, GIT_COST, Out, Page, cursor, page};
@@ -392,8 +393,30 @@ fn not_found_message(id: &str) -> String {
     format!("Could not resolve to a node with the global id of '{id}'")
 }
 
-/// The object global id `id` names, as the model's REST renders ids (`PR_1`, `I_2`, `LA_101`).
+/// The issue a node id of GitHub's first form names: `05:Issue<numeric id>` in base64, by which
+/// the forge proxy places the issues a REST relation names (ADR 0128).
+fn first_form_issue(cx: &Cx<'_>, id: &str) -> Option<Obj> {
+    let decoded = base64::engine::general_purpose::STANDARD.decode(id).ok()?;
+    let wanted: u64 = std::str::from_utf8(&decoded)
+        .ok()?
+        .strip_prefix("05:Issue")?
+        .parse()
+        .ok()?;
+    let model = cx.forge.model();
+    let item = model
+        .github
+        .items
+        .values()
+        .find(|i| i.pull.is_none() && issue_id(i.number) == wanted)?;
+    Some(Obj::Issue(item.number))
+}
+
+/// The object global id `id` names, as the model's REST renders ids (`PR_1`, `I_2`, `LA_101`),
+/// or an issue by the first form of its node id.
 pub(crate) fn node(cx: &Cx<'_>, id: &str) -> Option<Obj> {
+    if let Some(issue) = first_form_issue(cx, id) {
+        return Some(issue);
+    }
     let (prefix, rest) = id.split_once('_')?;
     let model = cx.forge.model();
     let repo = &model.github;
