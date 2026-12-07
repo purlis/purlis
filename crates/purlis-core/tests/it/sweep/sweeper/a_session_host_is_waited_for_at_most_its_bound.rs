@@ -168,3 +168,17 @@ fn a_call_still_unanswered_a_whole_bound_past_its_own_is_given_up_and_the_host_a
         "the host is asked again, and its answer taken"
     );
 }
+
+/// #9168: readers on other threads may join a call sent before their own read, but a removal
+/// reads from one thread, each read after the last returned, so it never does: a chat woken
+/// after one read is in the next read's own call, and the folder it stands in is kept.
+#[test]
+fn a_read_made_after_a_read_returned_asks_the_host_again_and_sees_a_chat_woken_between() {
+    let ask = asking(&a_clock());
+    let before = ask.open_chats(|said: Said| said(Ok(OpenChats::nobody())));
+    assert!(before.stand_at.is_empty());
+    // A chat wakes between the two reads.
+    let after = ask.open_chats(|said: Said| said(Ok(one_chat())));
+    assert_eq!(after, one_chat(), "the second read sent a call of its own");
+    assert_eq!(after.stand_at, vec![std::path::PathBuf::from("/p/f")]);
+}

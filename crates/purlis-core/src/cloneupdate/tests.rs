@@ -2509,16 +2509,19 @@ fn an_empty_source_is_left_to_git_and_a_branch_over_broken_objects_is_not() {
         Path::new(&f.root),
         &["init", "-q", "--bare", "-b", "main", &empty],
     );
-    assert_eq!(Asked.cloned(Path::new(&empty), None), Cloned::Nothing);
+    assert_eq!(
+        Asked.cloned(Path::new(&empty), None, false),
+        Cloned::Nothing
+    );
     let broken = a_bare_copy(&f, &format!("{}/sources", f.root), "gone.git");
     std::fs::remove_dir_all(format!("{broken}/objects")).unwrap();
     std::fs::create_dir_all(format!("{broken}/objects")).unwrap();
     assert_eq!(
-        Asked.cloned(Path::new(&broken), Some("main")),
+        Asked.cloned(Path::new(&broken), Some("main"), true),
         Cloned::Unread(NO_ANSWER)
     );
     assert_eq!(
-        Asked.cloned(Path::new(&broken), None),
+        Asked.cloned(Path::new(&broken), None, false),
         Cloned::Unread(NO_ANSWER)
     );
 }
@@ -2533,7 +2536,7 @@ fn a_partial_clone_and_a_source_with_a_monitor_are_judged_as_their_files_say() {
     let here = Path::new(&f.root);
     let partial = a_bare_copy(&f, &sources, "partial.git");
     let other = a_bare_copy(&f, &sources, "remote.git");
-    let plain = Asked.cloned(Path::new(&partial), None);
+    let plain = Asked.cloned(Path::new(&partial), None, false);
     let Cloned::Tracks(files) = &plain else {
         panic!("a plain source was not read: {plain:?}");
     };
@@ -2547,11 +2550,11 @@ fn a_partial_clone_and_a_source_with_a_monitor_are_judged_as_their_files_say() {
     ] {
         git(here, &[&named, "config", key, value]);
     }
-    assert_eq!(Asked.cloned(Path::new(&partial), None), plain);
-    assert_eq!(Asked.cloned(Path::new(&partial), Some("main")), plain);
+    assert_eq!(Asked.cloned(Path::new(&partial), None, false), plain);
+    assert_eq!(Asked.cloned(Path::new(&partial), Some("main"), true), plain);
     // `scalar register` sets this; the judge's calls turn it off, so it starts nothing.
     git(here, &[&named, "config", "core.fsmonitor", "true"]);
-    assert_eq!(Asked.cloned(Path::new(&partial), None), plain);
+    assert_eq!(Asked.cloned(Path::new(&partial), None, false), plain);
 }
 
 /// A source's own config can name a monitor or an alternates command that is a program. The
@@ -2573,11 +2576,250 @@ fn a_program_a_sources_config_names_is_not_started_by_the_judge() {
         );
     }
     assert!(matches!(
-        Asked.cloned(Path::new(&bare), None),
+        Asked.cloned(Path::new(&bare), None, false),
         Cloned::Tracks(_)
     ));
     assert!(
         std::fs::symlink_metadata(&marker).is_err(),
         "a program the source's config names was started"
     );
+}
+
+/// Whether this machine's git clones `source`, run from the project's folder. Nothing is
+/// checked out, so no denied path is written.
+fn git_clones(f: &Folders, source: &str, extra: &[&str]) -> Option<String> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let into = format!("{}/cloned-{next}", f.root);
+    let mut args = vec!["clone", "-q", "--no-checkout"];
+    args.extend_from_slice(extra);
+    args.extend([source, into.as_str()]);
+    let run = crate::testgit::run(Path::new(&f.root), &args);
+    run.ok()
+        .then(|| git(Path::new(&into), &["rev-parse", "HEAD"]))
+}
+
+/// What the arm says of `git clone <words> next`, run at the project's top.
+fn said_of_a_clone(f: &Folders, words: &str) -> Option<String> {
+    refusal(
+        &format!("git clone {words} next"),
+        &f.root,
+        &f.root,
+        Some(Path::new(&f.workspace)),
+    )
+    .map(|(_, said)| said)
+}
+
+const TRACKS_TASKS: &str = "tracks `app/.vscode/tasks.json`";
+
+#[track_caller]
+fn refused_for_the_tasks(f: &Folders, words: &str) {
+    let said = said_of_a_clone(f, words).unwrap_or_else(|| panic!("`{words}` was let through"));
+    assert!(said.contains(TRACKS_TASKS), "`{words}`: {said}");
+}
+
+#[test]
+fn a_file_url_is_judged_by_the_path_git_reads_from_it() {
+    let f = a_repository();
+    let sources = format!("{}/sources", f.root);
+    let bare = a_bare_copy(&f, &sources, "url.git");
+    let quiet = an_empty_bare(&f, &sources, "quiet.git");
+    // git reads the path after the host, whatever the host says, and decodes `%XX` in it.
+    let encoded = bare.replace("/url.git", "/%75rl.git");
+    for source in [
+        format!("file://{bare}"),
+        format!("file://localhost{bare}"),
+        format!("file://LOCALHOST{bare}"),
+        format!("file://elsewhere{bare}"),
+        format!("file://{encoded}"),
+        format!("file://localhost{encoded}"),
+    ] {
+        assert!(
+            git_clones(&f, &source, &[]).is_some(),
+            "git clones {source}"
+        );
+        refused_for_the_tasks(&f, &source);
+    }
+    assert_eq!(
+        said_of_a_clone(&f, &format!("file://localhost{quiet}")),
+        None
+    );
+    // `%00` is not decoded: it stays the three characters.
+    let nul = a_bare_copy(&f, &sources, "n%00.git");
+    assert!(git_clones(&f, &format!("file://{nul}"), &[]).is_some());
+    refused_for_the_tasks(&f, &format!("file://{nul}"));
+    // Escapes that spell no text name a path purlis cannot read.
+    let said = said_of_a_clone(&f, &format!("file://{sources}/%ff.git")).expect("refused");
+    assert!(said.contains(URL_NOT_TEXT), "{said}");
+    // A host and no path: git stops itself.
+    assert!(git_clones(&f, "file://url.git", &[]).is_none());
+    assert_eq!(said_of_a_clone(&f, "file://url.git"), None);
+}
+
+#[test]
+fn a_name_that_is_a_branch_and_a_tag_is_judged_by_the_branch_git_checks_out() {
+    let f = a_repository();
+    let sources = format!("{}/sources", f.root);
+    let bare = a_bare_copy(&f, &sources, "same.git");
+    let named = format!("--git-dir={bare}");
+    let at = |args: &[&str]| {
+        let mut full = vec![named.as_str()];
+        full.extend_from_slice(args);
+        git(Path::new(&f.root), &full)
+    };
+    let tasks = at(&["rev-parse", "refs/heads/main"]);
+    let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let none = at(&["commit-tree", empty, "-m", "empty"]);
+    // The branch tracks the tasks and the tag of its name tracks nothing.
+    at(&["update-ref", "refs/heads/same", &tasks]);
+    at(&["update-ref", "refs/tags/same", &none]);
+    // The other way round.
+    at(&["update-ref", "refs/heads/quiet", &none]);
+    at(&["update-ref", "refs/tags/quiet", &tasks]);
+    // A tag with no branch of its name.
+    at(&["update-ref", "refs/tags/tagged", &tasks]);
+    for (name, head) in [("same", &tasks), ("quiet", &none), ("tagged", &tasks)] {
+        assert_eq!(
+            git_clones(&f, &bare, &["-b", name]).as_ref(),
+            Some(head),
+            "git's own `-b {name}`"
+        );
+    }
+    refused_for_the_tasks(&f, &format!("-b same {bare}"));
+    refused_for_the_tasks(&f, &format!("--branch=same {bare}"));
+    assert_eq!(said_of_a_clone(&f, &format!("-b quiet {bare}")), None);
+    refused_for_the_tasks(&f, &format!("-b tagged {bare}"));
+    // A revision is read as written: a branch that spells a full ref name does not stand in.
+    at(&["update-ref", "refs/heads/refs/heads/same", &none]);
+    assert!(matches!(
+        Asked.cloned(Path::new(&bare), Some("refs/heads/same"), false),
+        Cloned::Tracks(paths) if paths.iter().any(|path| path == "app/.vscode/tasks.json")
+    ));
+}
+
+#[test]
+fn a_bare_source_holding_an_empty_git_folder_is_the_one_git_clones() {
+    let f = a_repository();
+    let sources = format!("{}/sources", f.root);
+    let bare = a_bare_copy(&f, &sources, "hollow");
+    std::fs::create_dir(format!("{bare}/.git")).unwrap();
+    // `<p>.git` the same way, named without its suffix.
+    let suffixed = a_bare_copy(&f, &sources, "husk.git");
+    std::fs::create_dir(format!("{suffixed}/.git")).unwrap();
+    for source in [bare, format!("{sources}/husk")] {
+        assert!(
+            git_clones(&f, &source, &[]).is_some(),
+            "git clones {source}"
+        );
+        refused_for_the_tasks(&f, &source);
+    }
+}
+
+#[test]
+fn a_bundle_at_the_path_gives_way_to_the_repository_beside_it() {
+    let f = a_repository();
+    let sources = format!("{}/sources", f.root);
+    let beside = a_bare_copy(&f, &sources, "x.git");
+    let bundle = format!("{sources}/x");
+    git(
+        Path::new(&f.scratch),
+        &["bundle", "create", &bundle, "plain"],
+    );
+    let tip = git(
+        Path::new(&f.root),
+        &[&format!("--git-dir={beside}"), "rev-parse", "HEAD"],
+    );
+    assert_eq!(git_clones(&f, &bundle, &[]), Some(tip), "git takes x.git");
+    refused_for_the_tasks(&f, &bundle);
+    // With the repository gone the bundle is what git reads, and purlis cannot list it.
+    std::fs::remove_dir_all(&beside).unwrap();
+    let said = said_of_a_clone(&f, &bundle).expect("refused");
+    assert!(said.contains(BUNDLE), "{said}");
+}
+
+#[test]
+fn a_source_that_is_a_gitdir_file_is_followed_as_git_follows_it() {
+    let f = a_repository();
+    let sources = format!("{}/sources", f.root);
+    let real = a_bare_copy(&f, &sources, "real.git");
+    an_empty_bare(&f, &sources, "quiet.git");
+    let write = |name: &str, line: &str| {
+        let at = format!("{sources}/{name}");
+        std::fs::write(&at, line).unwrap();
+        at
+    };
+    let absolute = write("absolute", &format!("gitdir: {real}\n"));
+    let relative = write("relative", "gitdir: real.git\n");
+    // `<p>.git` as a link file, named without its suffix.
+    write("suffixed.git", "gitdir: real.git\n");
+    for source in [absolute, relative, format!("{sources}/suffixed")] {
+        assert!(
+            git_clones(&f, &source, &[]).is_some(),
+            "git clones {source}"
+        );
+        refused_for_the_tasks(&f, &source);
+    }
+    let quiet = write("to-quiet", "gitdir: quiet.git\n");
+    assert_eq!(said_of_a_clone(&f, &quiet), None);
+    // A link to nothing, and one that is not the line git reads: git stops, and so does purlis.
+    for (name, line) in [("gone", "gitdir: nowhere\n"), ("odd", "gitdir:real.git\n")] {
+        let source = write(name, line);
+        assert!(git_clones(&f, &source, &[]).is_none(), "{line:?}");
+        let said = said_of_a_clone(&f, &source).expect("refused");
+        assert!(said.contains(GIT_FILE), "{said}");
+    }
+}
+
+/// A source whose config names a promisor remote, with one of its subtrees missing: listing it
+/// would fetch, and the remote's `uploadpack` is a program the source chose. The judge asks git
+/// outside the chat's sandbox, and the runner's `GIT_NO_LAZY_FETCH=1` is what stops it.
+#[test]
+fn a_promisor_source_is_never_asked_to_fetch_what_it_is_missing() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = a_repository();
+    let sources = format!("{}/sources", f.root);
+    let promisor = a_bare_copy(&f, &sources, "promisor.git");
+    let other = a_bare_copy(&f, &sources, "other.git");
+    let named = format!("--git-dir={promisor}");
+    let at = |args: &[&str]| {
+        let mut full = vec![named.as_str()];
+        full.extend_from_slice(args);
+        git(Path::new(&f.root), &full)
+    };
+    let subtree = at(&["rev-parse", "HEAD:src"]);
+    let (dir, rest) = subtree.split_at(2);
+    std::fs::remove_file(format!("{promisor}/objects/{dir}/{rest}")).unwrap();
+    let marker = format!("{sources}/ran");
+    let uploadpack = format!("{sources}/uploadpack");
+    std::fs::write(
+        &uploadpack,
+        format!("#!/bin/sh\ntouch '{marker}'\nexit 1\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&uploadpack, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", other.as_str()),
+        ("remote.origin.uploadpack", uploadpack.as_str()),
+    ] {
+        at(&["config", key, value]);
+    }
+    assert_eq!(
+        Asked.cloned(Path::new(&promisor), None, false),
+        Cloned::Unread(NO_ANSWER)
+    );
+    assert!(
+        !Path::new(&marker).exists(),
+        "the source's program was run by the judge"
+    );
+    // The fixture does bite: a git that is not told runs the program.
+    let mut untold = std::process::Command::new("git");
+    untold
+        .args([named.as_str(), "ls-tree", "-r", "HEAD"])
+        .current_dir(&f.root)
+        .env_remove("GIT_NO_LAZY_FETCH");
+    crate::forklock::output(&mut untold).expect("git runs");
+    assert!(Path::new(&marker).exists(), "the fixture fetches nothing");
 }

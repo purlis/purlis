@@ -8922,6 +8922,7 @@ fn runs_a_command(held: &Held, chat: u32, agent: Option<&str>) {
             name: None,
         },
         agent: agent.map(str::to_owned),
+        helpers_unnamed: false,
         // One pid for the chat's whole run, as `the_board_hears` has it.
         speaker: Speaker {
             pid: Some(4000 + chat),
