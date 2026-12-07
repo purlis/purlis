@@ -65,6 +65,8 @@
 //! the generated cases, `shellseg-generated.jsonl.gz` (ADR 0046) — and
 //! `tests/it/the_shell_is_read_the_way_python_reads_it.rs` replays them with no Python present.
 
+mod handed;
+
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -528,6 +530,22 @@ pub struct Header {
 /// - a backslash-newline outside quotes is removed before the header is read, so it is neither
 ///   a blank nor quoting: `<<E\<newline>OF` is the unquoted delimiter `EOF`, whose body expands.
 pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
+    heredoc_header_noting(line, i, &mut Vec::new()).0
+}
+
+/// [`heredoc_header`], where its reading of the delimiter ended (`usize::MAX` at a quotation
+/// that never closes), and the quotations it read in `quotations`: for each, the first and last
+/// length of a prefix of the line that would end with it still open.
+fn heredoc_header_noting(
+    line: &Line,
+    i: usize,
+    quotations: &mut Vec<(usize, usize)>,
+) -> (Option<Header>, usize) {
+    // A quotation a shell would not find the end of: a shell errors, and nothing runs.
+    let unterminated = |from: usize, quotations: &mut Vec<(usize, usize)>| {
+        quotations.push((from, usize::MAX));
+        (None, usize::MAX)
+    };
     let chars = &line.chars;
     let n = chars.len();
     let mut j = i + 2;
@@ -576,8 +594,9 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
                 }
             }
             if k >= n {
-                return None; // unterminated: a shell errors, nothing runs
+                return unterminated(j + 2, quotations);
             }
+            quotations.push((j + 2, k));
             quoted = true;
             parts.push_str(&shellseg::ansi_c_decode(&raw));
             j = k + 1;
@@ -586,9 +605,10 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
             j += 1; // `$"…"` is the double-quoted word; the `"` is read next
         } else if c == '\'' {
             let Some(off) = chars[j + 1..].iter().position(|&x| x == '\'') else {
-                return None; // unterminated: a shell errors, nothing runs
+                return unterminated(j + 1, quotations);
             };
             let end = j + 1 + off;
+            quotations.push((j + 1, end));
             quoted = true;
             parts.extend(chars[j + 1..end].iter());
             j = end + 1;
@@ -596,7 +616,7 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
             let mut k = j + 1;
             loop {
                 let Some(&x) = chars.get(k) else {
-                    return None; // unterminated: a shell errors, nothing runs
+                    return unterminated(j + 1, quotations);
                 };
                 if x == '"' {
                     break;
@@ -613,6 +633,7 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
                     }
                 }
             }
+            quotations.push((j + 1, k));
             quoted = true;
             j = k + 1;
         } else {
@@ -625,15 +646,16 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
     // `<<` with no word after it is not a heredoc at all. Testing the delimiter alone collapsed
     // the two, and charter refused `<<""` bodies that bash does not expand.
     if parts.is_empty() && !quoted {
-        return None;
+        return (None, j);
     }
-    Some(Header {
+    let header = Header {
         delim: parts,
         expands: !quoted,
         dash,
         end: j,
         shells_disagree,
-    })
+    };
+    (Some(header), j)
 }
 
 /// Where the body of a heredoc ends in `lines`, the lines that follow its command line:
@@ -1060,6 +1082,14 @@ impl<'a> OpenerWalker<'a> {
 
     /// The command the substitution that opened at `at` stands in, which began at `saved`.
     fn enclosing_at(&self, saved: usize, at: usize) -> Enclosing {
+        Enclosing {
+            words: shellseg::py_split(&self.line.slice(saved, at)),
+            own_word: self.starts_its_own_word(saved, at),
+        }
+    }
+
+    /// [`Enclosing::own_word`] of that substitution.
+    fn starts_its_own_word(&self, saved: usize, at: usize) -> bool {
         let chars = &self.line.chars;
         // A `"` right in front belongs to the substitution's word: `"$( … )"` is one.
         let word_start = if at > saved && chars[at - 1] == '"' {
@@ -1067,10 +1097,7 @@ impl<'a> OpenerWalker<'a> {
         } else {
             at
         };
-        Enclosing {
-            words: shellseg::py_split(&self.line.slice(saved, at)),
-            own_word: word_start == saved || is_python_space(chars[word_start - 1]),
-        }
+        word_start == saved || is_python_space(chars[word_start - 1])
     }
 
     fn enclosing(&self) -> Vec<Enclosing> {
@@ -1093,6 +1120,8 @@ struct CouldRun<'a> {
     /// For each frame of the walk's stack, whether it or one below it is a substitution whose
     /// command runs what it is handed ([`runs_what_it_is_handed`]).
     runs: Vec<bool>,
+    /// What has been read of each command a substitution stands in, by where it starts.
+    handed: HashMap<usize, handed::Handed>,
     /// Where each unquoted pipeline break of the line stands, and how long it is.
     breaks: OnceCell<Vec<(usize, usize)>>,
     /// [`line_runs_text`] of each pipeline slice asked about, by its bounds.
@@ -1106,6 +1135,7 @@ impl<'a> CouldRun<'a> {
             walk: OpenerWalker::new(line),
             last: 0,
             runs: Vec::new(),
+            handed: HashMap::new(),
             breaks: OnceCell::new(),
             slices: HashMap::new(),
         }
@@ -1118,8 +1148,13 @@ impl<'a> CouldRun<'a> {
         for k in self.runs.len()..self.walk.stack.len() {
             let below = k > 0 && self.runs[k - 1];
             let (saved, opened) = self.walk.stack[k];
-            let here =
-                opened.is_some_and(|at| runs_what_it_is_handed(&self.walk.enclosing_at(saved, at)));
+            let here = opened.is_some_and(|at| {
+                let own_word = self.walk.starts_its_own_word(saved, at);
+                self.handed
+                    .entry(saved)
+                    .or_insert_with(|| handed::Handed::new(saved))
+                    .runs(self.line, at, own_word)
+            });
             self.runs.push(below || here);
         }
         self.runs.last().copied().unwrap_or(false)
@@ -1166,6 +1201,7 @@ impl<'a> CouldRun<'a> {
             // Not in order: walk again from the front.
             self.walk = OpenerWalker::new(self.line);
             self.runs.clear();
+            self.handed.clear();
         }
         self.last = start;
         self.walk.advance(start);
@@ -1223,8 +1259,12 @@ pub fn opener_program(words: Option<&[String]>) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    let it = shellwrap::split_env_chdir(words);
-    let prog = if through_busybox(&it) {
+    program_named(&shellwrap::split_env_chdir(words))
+}
+
+/// [`opener_program`] of words already placed.
+fn program_named(it: &shellwrap::Invocation) -> Option<String> {
+    let prog = if through_busybox(it) {
         "busybox".to_owned()
     } else {
         base_lower(&it.prog)
@@ -1260,17 +1300,29 @@ pub fn line_runs_text(line: &str) -> bool {
         i = m.header.end;
     }
     blanked.push_str(&line.slice(i, line.len()));
-    for word in blanked.split(|c: char| is_python_space(c) || ";&|()<>{}\"'`".contains(c)) {
-        let word = word.trim_matches(|c| c == '$' || c == '\\');
-        // The oracle asks `_is_executor(word) or _is_executor(basename(word).lower())`, and the
-        // second is INERT: `_is_executor` basenames and lowercases its argument itself, and both
-        // are idempotent. Kept as one call and written down as inert rather than transcribed as
-        // two, because a reader checking the port against the Python will look for the pair.
-        if !word.is_empty() && is_executor(word) {
-            return true;
-        }
-    }
-    false
+    blanked
+        .split(parts_words)
+        .any(|word| names_an_executor_word(word))
+}
+
+/// Whether [`line_runs_text`] ends a word at `c`.
+fn parts_words(c: char) -> bool {
+    is_python_space(c) || ";&|()<>{}\"'`".contains(c)
+}
+
+/// [`names_an_executor_word`] of the characters of one word.
+fn names_an_executor(word: &[char]) -> bool {
+    names_an_executor_word(&word.iter().collect::<String>())
+}
+
+/// Whether one word of [`line_runs_text`] names a program that runs text it is given.
+fn names_an_executor_word(word: &str) -> bool {
+    let word = word.trim_matches(|c| c == '$' || c == '\\');
+    // The oracle asks `_is_executor(word) or _is_executor(basename(word).lower())`, and the
+    // second is INERT: `_is_executor` basenames and lowercases its argument itself, and both
+    // are idempotent. Kept as one call and written down as inert rather than transcribed as
+    // two, because a reader checking the port against the Python will look for the pair.
+    !word.is_empty() && is_executor(word)
 }
 
 /// The text of the pipeline containing the `<<` at `start` — `_pipeline_slice`.
@@ -1407,38 +1459,8 @@ pub fn heredoc_could_run(line: &Line, start: usize) -> bool {
     CouldRun::new(line).at(start)
 }
 
-/// Whether a command that a substitution stands in — its words before the substitution, from
-/// [`enclosing_commands`] — runs the text the substitution hands it.
-///
-/// **Errs toward yes, as [`heredoc_could_run`] does.** Yes for a shell or interpreter, read from
-/// the command itself rather than from the pipeline slice, which a `;` inside the substitution
-/// cuts short (`fish -c "$(true; cat <<'EOF' … )"`). Yes for a remote shell, which runs its
-/// arguments as a command line on the other machine, for `source` and `.` ([`SOURCING`]), and
-/// for a program that cannot be resolved to a name (`$SHELL -c "$( … )"`). Yes for `su`,
-/// `runuser` and `script` ([`RUNS_ITS_ARGUMENTS`]), and for a shell anywhere in the command's
-/// words ([`line_runs_text`]), which `docker exec c sh -c "$( … )"`, `kubectl exec p -- sh -c`
-/// and `find . -exec sh -c` hand the text to.
-///
-/// The program is named as [`opener_program`] names an opener's, and where it names none the
-/// answer is yes, as it is for an opener — with one exception. A substitution that continues a
-/// word, with nothing but assignments or redirections before it (`x=$( … )`, `x="$( … )"`), is
-/// a value, and runs nothing. One that starts its own word there (`FOO=1 $( … )`,
-/// `exec $( … )`, `2>/dev/null $( … )`) is the program, and runs its output.
-fn runs_what_it_is_handed(around: &Enclosing) -> bool {
-    let words = without_leading_redirections(&around.words);
-    let Some(prog) = opener_program(Some(&words)) else {
-        let (prog, _, _) = shellwrap::split_env(&words);
-        return around.own_word || !prog.is_empty();
-    };
-    is_executor(&prog)
-        || REMOTE_SHELLS.contains(&prog.as_str())
-        || SOURCING.contains(&prog.as_str())
-        || RUNS_ITS_ARGUMENTS.contains(&prog.as_str())
-        || line_runs_text(&around.words.join(" "))
-}
-
 /// Programs that run an argument as a shell command line — `su -c`, `runuser`, `script -c` —
-/// and are no shell or interpreter themselves. Kept to [`runs_what_it_is_handed`] for the
+/// and are no shell or interpreter themselves. Kept to [`handed::Handed::runs`] for the
 /// reason [`SOURCING`] is: `script` names a file far more often than it runs one.
 const RUNS_ITS_ARGUMENTS: [&str; 3] = ["su", "runuser", "script"];
 
@@ -1448,17 +1470,24 @@ const RUNS_ITS_ARGUMENTS: [&str; 3] = ["su", "runuser", "script"];
 /// it one. These words are split on whitespace alone, so `2>/dev/null` arrives as one word, and
 /// read as a program it would name `null`.
 fn without_leading_redirections(words: &[String]) -> Vec<String> {
+    let mut i = 0usize;
+    while let Some(taken) = words.get(i).and_then(|w| redirection_takes(w)) {
+        i += taken;
+    }
+    words.get(i..).unwrap_or_default().to_vec()
+}
+
+/// How many words a redirection that `word` begins takes, itself among them, or `None` when
+/// `word` is none.
+fn redirection_takes(word: &str) -> Option<usize> {
     static ONCE: OnceLock<Regex> = OnceLock::new();
     let re = ONCE.get_or_init(|| {
         Regex::new(r"^(?:[0-9]+|&)?(?:>>|>&|<&|<>|>\||>|<)(.*)$")
             .expect("a pattern this module wrote")
     });
-    let mut i = 0usize;
-    while let Some(caps) = words.get(i).and_then(|w| re.captures(w)) {
-        // An operator alone takes the next word as its target.
-        i += if caps[1].is_empty() { 2 } else { 1 };
-    }
-    words.get(i..).unwrap_or_default().to_vec()
+    // An operator alone takes the next word as its target.
+    re.captures(word)
+        .map(|caps| if caps[1].is_empty() { 2 } else { 1 })
 }
 
 /// The builtins that run a FILE in the current shell — `source` and `.` — so that
