@@ -28,7 +28,7 @@ use super::schema::{ArgDef, DirectiveDef, EnumDef, FieldDef, Kind, TypeRef, depr
 use super::validate::shown;
 use crate::github::ci::rollup::{self, Node};
 use crate::github::git;
-use crate::github::model::{HTML, Item, State, issue_id, stamp};
+use crate::github::model::{EventKind, HTML, Item, State, issue_id, stamp};
 use crate::github::queue::EntryView;
 use crate::github::search::{Refusal, Search};
 
@@ -68,6 +68,8 @@ pub(crate) enum Obj {
     PageInfo(Rc<Page>),
     /// A value object (a payload, a summary, the rate limit): its fields.
     Map(Rc<Vec<(&'static str, Out)>>),
+    /// A value object that is one of a union's types, by its name.
+    Typed(&'static str, Rc<Vec<(&'static str, Out)>>),
     /// The merge queue of a branch.
     MergeQueue(String),
     /// An entry of a merge queue, as it read when the field was resolved.
@@ -122,6 +124,7 @@ pub(crate) fn typename(obj: &Obj, declared: &'static str) -> &'static str {
         Obj::Enum(_) => "__EnumValue",
         Obj::Directive(_) => "__Directive",
         Obj::Ci(node) => rollup::typename(node),
+        Obj::Typed(name, _) => name,
         Obj::Page(_) | Obj::Edge(..) | Obj::PageInfo(_) | Obj::Map(_) => declared,
     }
 }
@@ -146,7 +149,7 @@ pub(crate) fn field(cx: &Cx<'_>, obj: &Obj, name: &str, args: &Args) -> Result<O
             "url" => Ok(Out::leaf(format!("{HTML}/commit/{}", sha(json)))),
             _ => Err(Fail::NoResolver),
         },
-        Obj::Ref(branch) => git_ref(cx, branch, name),
+        Obj::Ref(branch) => git_ref(cx, branch, name, args),
         Obj::Page(page) => match name {
             "nodes" => Ok(Out::List(
                 page.items.iter().map(|(_, o)| o.clone()).collect(),
@@ -178,7 +181,7 @@ pub(crate) fn field(cx: &Cx<'_>, obj: &Obj, name: &str, args: &Args) -> Result<O
             "endCursor" => Ok(Out::maybe(page.items.last().map(|(n, _)| cursor(*n)))),
             _ => Err(Fail::NoResolver),
         },
-        Obj::Map(fields) => fields
+        Obj::Map(fields) | Obj::Typed(_, fields) => fields
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, o)| o.clone())
@@ -839,8 +842,13 @@ fn repo_labels(cx: &Cx<'_>, args: &Args) -> Result<Out, Fail> {
     conn(found, args)
 }
 
-fn git_ref(cx: &Cx<'_>, branch: &str, name: &str) -> Result<Out, Fail> {
+fn git_ref(cx: &Cx<'_>, branch: &str, name: &str, args: &Args) -> Result<Out, Fail> {
     match name {
+        "compare" => Ok(comparison(
+            cx,
+            branch,
+            args.str("headRef").unwrap_or_default(),
+        )),
         "name" => Ok(Out::leaf(branch)),
         "prefix" => Ok(Out::leaf("refs/heads/")),
         "id" => Ok(Out::leaf(format!("REF_{branch}"))),
@@ -856,6 +864,80 @@ fn git_ref(cx: &Cx<'_>, branch: &str, name: &str) -> Result<Out, Fail> {
         "branchProtectionRule" => Ok(Out::Null),
         _ => Err(Fail::NoResolver),
     }
+}
+
+/// `Ref.compare(headRef:)`, as `gh pr update-branch` asks it of a pull request's base: how far
+/// each of the two branches is ahead of where they parted. `null` for a head that is no branch.
+fn comparison(cx: &Cx<'_>, base: &str, head: &str) -> Out {
+    let head = head.strip_prefix("acme:").unwrap_or(head);
+    let (Some(base), Some(head)) = (cx.forge.tip(base), cx.forge.tip(head)) else {
+        return Out::Null;
+    };
+    // `git` three times: the merge base and a count on each side.
+    cx.charge(3 * GIT_COST);
+    let Some(fork) = git::merge_base(&cx.forge.bare, &base, &head) else {
+        return Out::Null;
+    };
+    let ahead = git::count(&cx.forge.bare, &format!("{fork}..{head}"));
+    let behind = git::count(&cx.forge.bare, &format!("{fork}..{base}"));
+    let status = match (ahead, behind) {
+        (0, 0) => "IDENTICAL",
+        (_, 0) => "AHEAD",
+        (0, _) => "BEHIND",
+        _ => "DIVERGED",
+    };
+    Out::Obj(Obj::Map(Rc::new(vec![
+        ("aheadBy", Out::leaf(ahead)),
+        ("behindBy", Out::leaf(behind)),
+        ("status", Out::leaf(status)),
+    ])))
+}
+
+/// `PullRequest.timelineItems(itemTypes:)` of the merge queue's two events, which are what the
+/// forge proxy carries (ADR 0128, amended 2026-12-02). Any other item, or no `itemTypes`, is not
+/// modelled: a list without it would be one GitHub would not send.
+fn queue_events(cx: &Cx<'_>, n: u64, args: &Args) -> Result<Out, Fail> {
+    const ADDED: &str = "ADDED_TO_MERGE_QUEUE_EVENT";
+    const REMOVED: &str = "REMOVED_FROM_MERGE_QUEUE_EVENT";
+    let asked: Vec<&str> = args
+        .get("itemTypes")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if asked.is_empty() || !asked.iter().all(|t| [ADDED, REMOVED].contains(t)) {
+        return Err(Fail::NotModelled(
+            "PullRequest.timelineItems of other than the merge queue's events".to_owned(),
+        ));
+    }
+    let model = cx.forge.model();
+    let item = model.github.items.get(&n).ok_or(Fail::NoResolver)?;
+    let events = item
+        .timeline
+        .iter()
+        .filter_map(|e| {
+            let (name, reason) = match &e.kind {
+                EventKind::AddedToMergeQueue if asked.contains(&ADDED) => {
+                    ("AddedToMergeQueueEvent", None)
+                }
+                EventKind::RemovedFromMergeQueue(reason) if asked.contains(&REMOVED) => {
+                    ("RemovedFromMergeQueueEvent", Some(reason.clone()))
+                }
+                _ => return None,
+            };
+            let mut fields = vec![
+                ("id", Out::leaf(format!("MQE_{}", e.id))),
+                ("createdAt", Out::leaf(stamp(e.at))),
+                ("actor", Out::Obj(Obj::User)),
+            ];
+            if let Some(reason) = reason {
+                fields.push(("reason", Out::leaf(reason)));
+            }
+            Some(Out::Obj(Obj::Typed(name, Rc::new(fields))))
+        })
+        .collect();
+    conn(events, args)
 }
 
 // ---- an issue and a pull request ----
@@ -1086,6 +1168,7 @@ fn pull(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
             }
         }),
         "isInMergeQueue" => Ok(Out::leaf(cx.forge.queue_entry_of(n).is_some())),
+        "timelineItems" => queue_events(cx, n, args),
         "mergeQueueEntry" => Ok(cx
             .forge
             .queue_entry_of(n)

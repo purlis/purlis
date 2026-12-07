@@ -890,6 +890,88 @@ fn update_pull_request_branch_merges_the_base_into_the_head() {
     );
 }
 
+/// What `gh pr update-branch` of gh 2.106 asks first, as journey J1 captured it.
+#[test]
+fn a_pull_requests_base_ref_is_compared_with_its_head_by_how_far_each_is_ahead() {
+    let fx = Fx::new();
+    fx.branch("feature/a/b", "fix.txt", "fixed\n");
+    fx.open_pull("feature/a/b");
+    let compare = |head: &str| {
+        fx.data(
+            "query($head: String!) { repository(owner: \"acme\", name: \"app\") { pullRequest(number: 1) { baseRef { compare(headRef: $head) { aheadBy, behindBy, status } } } } }",
+            &json!({ "head": head }),
+        )["repository"]["pullRequest"]["baseRef"]["compare"]
+            .clone()
+    };
+    assert_eq!(
+        compare("feature/a/b"),
+        json!({"aheadBy": 1, "behindBy": 0, "status": "AHEAD"})
+    );
+    let main = fx.forge.tip("main").unwrap();
+    let moved = fx.commit(&main, "other.txt", "other\n");
+    fx.set("main", &moved);
+    assert_eq!(
+        compare("feature/a/b"),
+        json!({"aheadBy": 1, "behindBy": 1, "status": "DIVERGED"})
+    );
+    assert_eq!(
+        compare("main"),
+        json!({"aheadBy": 0, "behindBy": 0, "status": "IDENTICAL"})
+    );
+    assert_eq!(compare("nowhere"), Value::Null);
+    fx.no_unknown();
+}
+
+/// Why a pull request left the merge queue, as ADR 0128 (amended 2026-12-02) has a chat read it
+/// (#8624).
+#[test]
+fn a_pull_requests_timeline_items_say_why_it_left_the_merge_queue() {
+    let fx = Fx::new();
+    fx.branch("fix", "fix.txt", "fixed\n");
+    fx.open_pull("fix");
+    let queue = fx.forge.merge_queue();
+    queue.require("main");
+    queue.enqueue(1).unwrap();
+    queue.dequeue(1).unwrap();
+    queue.lift("main");
+    assert_eq!(
+        queue.enqueue(1),
+        Err("Merge queue is not enabled for this branch".to_owned())
+    );
+    let items = |types: &str| {
+        fx.graphql(
+            &format!(
+                "{{ repository(owner: \"acme\", name: \"app\") {{ pullRequest(number: 1) {{ timelineItems(itemTypes: [{types}], last: 5) {{ totalCount nodes {{ __typename ... on RemovedFromMergeQueueEvent {{ reason actor {{ login }} }} }} }} }} }} }}"
+            ),
+            &json!({}),
+        )
+    };
+    let removed = items("REMOVED_FROM_MERGE_QUEUE_EVENT");
+    assert_eq!(
+        removed["data"]["repository"]["pullRequest"]["timelineItems"],
+        json!({"totalCount": 1, "nodes": [{
+            "__typename": "RemovedFromMergeQueueEvent",
+            "reason": "REMOVED_BY_USER",
+            "actor": {"login": "octocat"},
+        }]}),
+        "{removed:#}"
+    );
+    let both = items("ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT");
+    assert_eq!(
+        both["data"]["repository"]["pullRequest"]["timelineItems"]["totalCount"], 2,
+        "{both:#}"
+    );
+    fx.no_unknown();
+    let other = items("RENAMED_TITLE_EVENT");
+    assert!(
+        first_error(&other)["message"]
+            .as_str()
+            .unwrap()
+            .contains("timelineItems"),
+        "{other:#}"
+    );
+}
+
 /// The documents transcribed from `gh`'s source (`gh.json`, `gh-detect-status-create.json`):
 /// each executes, answering GitHub's own `NOT_FOUND` or `UNPROCESSABLE` where the seeded repo
 /// makes it, and the census of what the fake does not model is empty: a free word is searched for

@@ -33,7 +33,7 @@
 //! | #8619 `gh pr list --search` on the chat's own repo was refused as another repo | step 4 |
 //! | #8618 issue search (REST and GraphQL) scoped to the chat's own repo was refused | step 5 |
 //! | #8622 `gh issue list --search` and REST issue search were refused as another repo | step 5 |
-//! | #8624 `issues/{n}/timeline` was refused | step 5 |
+//! | #8624 nothing carried why a pull request left the merge queue | step 5: read by GraphQL `timelineItems`; REST's `issues/{n}/timeline` stays refused (ADR 0128, amended 2026-12-02) |
 //! | #8022 sub-issue and issue-dependency writes were refused | step 5 |
 //! | #7679 `gh run view --json jobs` follows an absolute `jobs_url` on the forge's real host name, refused as malformed | step 6 |
 //! | #8621 a compare whose branch holds a `/` was refused | step 7 |
@@ -250,8 +250,9 @@ fn journey_j1_a_chat_uses_gh_on_its_repo() {
     }
 
     // 5. `gh issue view --json`, `gh issue list --search`, `gh search issues repo:…` (#8618,
-    // #8622), the issue timeline through REST (#8624), and sub-issue and `blocked_by` POSTs
-    // (#8022).
+    // #8622), why a pull request left the merge queue (#8624), and sub-issue and `blocked_by`
+    // POSTs (#8022). The reason is read by GraphQL's `timelineItems`: REST's `issues/{n}/timeline`
+    // carries other repos' titles and stays refused (ADR 0128, amended 2026-12-02).
     for title in ["J1 parent", "J1 child", "J1 blocker"] {
         j.gh_ok(
             "step 5, issue create",
@@ -307,25 +308,39 @@ fn journey_j1_a_chat_uses_gh_on_its_repo() {
             .is_some_and(|l| l.iter().any(|i| i["number"] == child)),
         "step 5: gh search issues finds the child: {found}"
     );
-    // The person renames the parent, so its timeline holds an event for the chat to read.
-    j.as_the_person(
-        "PATCH",
-        &format!("issues/{parent}"),
-        &serde_json::json!({ "title": "J1 parent, renamed" }),
+    let before = j.refusals();
+    let ran = j.gh(&["api", &format!("repos/acme/app/issues/{parent}/timeline")]);
+    assert!(
+        !ran.ok && j.refusals() > before && ran.said().contains("NotOnList"),
+        "step 5: the REST timeline was not refused:\n{}",
+        ran.said()
     );
-    let timeline = j
+    assert!(
+        !j.forge_was_sent("/timeline"),
+        "step 5: a refused timeline read reached the forge"
+    );
+    // The person queues the pull request and takes it out again. The queue is then lifted from
+    // `main`, so steps 7 and 8 meet the repo as it was.
+    let queue = j.fake.merge_queue();
+    queue.require("main");
+    queue.enqueue(1).expect("the pull request is queued");
+    queue.dequeue(1).expect("the pull request is taken out");
+    queue.lift("main");
+    let items = j
         .gh_ok(
-            "step 5, timeline",
-            &["api", &format!("repos/acme/app/issues/{parent}/timeline")],
+            "step 5, why the pull request left the merge queue",
+            &[
+                "api", "graphql", "-F", "owner=acme", "-F", "name=app", "-f",
+                "query=query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { \
+                 pullRequest(number: 1) { timelineItems(last: 5, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { \
+                 nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } } } }",
+            ],
         )
         .json();
-    let renamed = timeline
-        .as_array()
-        .and_then(|events| events.iter().find(|e| e["event"] == "renamed"));
+    let removed = &items["data"]["repository"]["pullRequest"]["timelineItems"]["nodes"];
     assert_eq!(
-        renamed.map(|e| e["rename"].clone()),
-        Some(serde_json::json!({ "from": "J1 parent", "to": "J1 parent, renamed" })),
-        "step 5: the timeline holds the rename: {timeline}"
+        removed[0]["reason"], "REMOVED_BY_USER",
+        "step 5: why it left the queue: {items}"
     );
     let child_id = j.read(&format!("issues/{child}"))["id"].clone();
     let blocker_id = j.read(&format!("issues/{blocker}"))["id"].clone();
