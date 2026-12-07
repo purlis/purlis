@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796625460676,
+  "lastUpdate": 1796632799587,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71526,6 +71526,48 @@ window.BENCHMARK_DATA = {
             "value": 102.53468000000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.512, 101.645, 102.535, 102.696, 103.570 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "329028aa76008633f6588cdd22e8d2c74d93d7bc",
+          "message": "CI: studio confinement builds its four test binaries once (#9172)\n\nEach step ran cargo test with its own -p, so Cargo resolved different features\nand rebuilt purlis-core three times; the job ran past its 75-minute budget\n(#8894, #8792). Build the union once with --no-run, then run each step's filter\nagainst the same unit graph. Every test that ran before still runs.",
+          "timestamp": "2026-12-07T06:05:28Z",
+          "tree_id": "2e097d148397f0de60b40e38f37e0c7b74e6f65c",
+          "url": "https://github.com/purlis/purlis/commit/329028aa76008633f6588cdd22e8d2c74d93d7bc"
+        },
+        "date": 1796632792309,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.568955,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.553, 0.568, 0.569, 0.580, 0.585 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2480495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.146, 16.227, 16.248, 16.278, 16.454 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.634949,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.306, 100.866, 101.635, 102.171, 103.487 ms"
           }
         ]
       }
