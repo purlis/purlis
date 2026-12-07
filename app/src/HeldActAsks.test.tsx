@@ -230,13 +230,23 @@ describe("the two presses", () => {
     expect(screen.getByRole("button", { name: "Make the tag" })).toBeTruthy();
   });
 
-  it("an ask the core ended with a refused second sign-in says why where the row was, with no once more", async () => {
+  it("an ask whose second sign-in was refused stays, says why and offers the press again", async () => {
     const user = userEvent.setup();
     const refused =
-      "github.com refused the sign-in that allows CI files, so nothing was pushed: Bad credentials (HTTP 401). Allow CI files again in Settings › You › Accounts, then ask the chat to push again";
+      "github.com refused the sign-in that allows CI files, so nothing was pushed: Bad credentials (HTTP 401). The ask waits: Allow CI files again if it asks, then press again";
+    const waits: HeldActShown = {
+      ...CI_PUSH,
+      ci_sign_in: {
+        account_id: "01J9ACCOUNT",
+        login: "octo",
+        host: "github.com",
+        said: "pushing a CI file needs a second sign-in",
+      },
+    };
     let presses = 0;
     mockIPC((cmd) => {
-      if (cmd === "held_acts_waiting") return presses > 1 ? [] : [CI_PUSH];
+      // The core removed the refused sign-in, so the row now waits on a new one.
+      if (cmd === "held_acts_waiting") return presses > 1 ? [waits] : [CI_PUSH];
       if (cmd === "press_held_act") {
         presses += 1;
         if (presses === 1) return { step: "asks-once-more", shown: CI_PUSH, nonce: "n" };
@@ -250,13 +260,16 @@ describe("the two presses", () => {
     await user.click(screen.getByRole("button", { name: "Yes, push the branch" }));
     expect(await screen.findByText(refused)).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(onceMoreSaid(CI_PUSH))).toBeNull());
-    expect(screen.queryByRole("button", { name: /push the branch/i })).toBeNull();
+    // The ask starts over: two presses again, once CI files are allowed.
+    expect(await screen.findByRole("button", { name: "Allow CI files" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Push the branch" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Yes, push the branch" })).toBeNull();
   });
 
-  it("a 401-ended line can be dismissed", async () => {
+  it("the line of an ask that ended with its press can be dismissed", async () => {
     const user = userEvent.setup();
     const refused =
-      "github.com refused the sign-in that allows CI files, so nothing was pushed: Bad credentials (HTTP 401). Allow CI files again in Settings › You › Accounts, then ask the chat to push again";
+      "failed: Update is not a fast forward. The ask has ended, and the chat was told";
     let pressed = false;
     mockIPC((cmd) => {
       if (cmd === "held_acts_waiting") return pressed ? [] : [CI_PUSH];

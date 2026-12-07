@@ -462,7 +462,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # Before anything is tagged or signed, the packages API has to say `public` and the
       # registry has to serve both images to a puller who has not signed in. An answer that shows
@@ -753,7 +753,7 @@ jobs:
       attestations: read
       contents: read
     steps:
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # The index is read with no sign-in and each architecture's own image is pulled by its digest
       # in it: one daemon refuses a second pull of the index for another platform (#4784).
       - name: Both architectures pull and the signature verifies, with no token

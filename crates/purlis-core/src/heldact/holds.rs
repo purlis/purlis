@@ -160,11 +160,12 @@ pub enum NotDone {
     /// it.
     #[error("purlis did not send the push: {0}. The ask has ended, and the chat was told")]
     NotSent(String),
-    /// The forge answered 401 to the second sign-in: it is dead and sending the push again can
-    /// never work, so the ask ends. Carries the host and the forge's words.
+    /// The forge answered 401 to the second sign-in, and renewing it did not help. Nothing was
+    /// sent, and **the ask waits** (#8852), from its first press again, for the person to allow
+    /// CI files again. Its chat is told nothing. Carries the host and the forge's words.
     #[error(
-        "{host} refused the sign-in that allows CI files, so nothing was pushed: {said}. Allow CI \
-         files again in Settings › You › Accounts, then ask the chat to push again"
+        "{host} refused the sign-in that allows CI files, so nothing was pushed: {said}. The ask \
+         waits: Allow CI files again if it asks, then press again"
     )]
     SecondSignInRefused { host: String, said: String },
     /// The fork the forge made is not in the person's own account. Nothing was recorded.
@@ -402,9 +403,10 @@ impl HeldActs {
     ///   nothing.
     ///
     /// A performed act that fails for good ends the ask and tells its chat ([`NotDone::PushFailed`],
-    /// [`NotDone::SecondSignInRefused`], [`NotDone::PushUnknown`], [`NotDone::NotSent`]); one that
-    /// may work if pressed
-    /// again (a timeout, a server error, a rate limit, a missing CI-file sign-in) waits again.
+    /// [`NotDone::PushUnknown`], [`NotDone::NotSent`]); one that may work if pressed
+    /// again (a timeout, a server error, a rate limit, a missing or refused CI-file sign-in)
+    /// waits again. After a refused sign-in ([`NotDone::SecondSignInRefused`]) it takes both
+    /// presses again.
     ///
     /// `by` is the human who pressed, made only from the window's own connection.
     pub fn press(
@@ -509,22 +511,9 @@ impl HeldActs {
                     published,
                 })))
             }
-            // The second sign-in is dead: the ask ends, with no offer to press once more.
-            Err(NotDone::SecondSignInRefused { host, said }) => {
-                self.end(
-                    &taken,
-                    Answer::Failed {
-                        why: format!(
-                            "{host} refused the sign-in that allows CI files ({said}); the \
-                             person must allow CI files again"
-                        ),
-                    },
-                );
-                Err(NotDone::SecondSignInRefused { host, said })
-            }
             // An approved push the forge refused for good ends, and says why (#7691). One it may
             // take if pressed again (a timeout, a server error, a rate limit, a missing CI-file
-            // sign-in) waits again, below.
+            // sign-in, a refused one) waits again, below.
             Err(NotDone::PushFailed(why)) => {
                 self.end(&taken, Answer::Failed { why: why.clone() });
                 Err(NotDone::PushFailed(why))
@@ -550,7 +539,13 @@ impl HeldActs {
                 if !state.held.iter().any(|one| {
                     one.session == taken.session && key(&one.requested) == key(&taken.requested)
                 }) {
-                    state.held.push(taken.clone());
+                    let mut waits = taken.clone();
+                    // A refused sign-in is allowed anew before the next push, so the ask is
+                    // pressed from the start: never one press with what the old one was told.
+                    if matches!(why, NotDone::SecondSignInRefused { .. }) {
+                        waits.nonce = None;
+                    }
+                    state.held.push(waits);
                 }
                 drop(state);
                 // A tag made and a release not: the ask is read again, so it shows the release

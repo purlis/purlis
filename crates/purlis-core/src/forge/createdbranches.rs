@@ -15,13 +15,18 @@
 //! made again at the same path has another one). `tip` is the commit that push left the branch at.
 //!
 //! **A chat may move a branch only from the tip it last put there.** For one `(host, repo id,
-//! branch)` **the last line decides** ([`tip_of`]): a push line makes its project and chat the
-//! owner and its `tip` the branch's tip; a `gone` line of that chat makes nobody. The route reads
+//! branch)` **the push line that stands decides** ([`tip_of`]): the last push line makes its project
+//! and chat the owner and its `tip` the branch's tip, until a `gone` line of that chat ends it.
+//! The route reads
 //! this at every update it checks, not once at a run's start, and lets an update through only when
 //! its old id *is* that tip. So a branch deleted and made again (by a colleague, or by another chat
-//! through the route, whose push line becomes the last), or pushed to by anyone else, has another
+//! the person let push it, whose line becomes the last), or pushed to by anyone else, has another
 //! tip and the update is refused, whether or not a `gone` line was written and whether or not the
 //! chat's run read an advertisement.
+//!
+//! **The route does not make a name again while its record is another chat's** (#7848,
+//! [`held_by_another`]): a forge that deleted the branch after a merge leaves the record standing,
+//! and a second chat's push of the name would end it with no press of the person's.
 //!
 //! **A record is never inherited**: a chat with another id (a resumed chat gets one) owns none of
 //! them, and neither does a chat of another project with the same id; the route refuses every
@@ -319,8 +324,8 @@ fn standing(
     standing
 }
 
-/// Who the last line for `branch` of the repo `repo_id` on `host` makes its owner, and the tip it
-/// left: `(project id, chat, tip)`, **read from the file now**. `None` unless that line is a
+/// Who the push line that stands for `branch` of the repo `repo_id` on `host` makes its owner, and
+/// the tip it left: `(project id, chat, tip)`, **read from the file now**. `None` unless that line is a
 /// push with a project, a chat and a tip that reads.
 pub fn owner_of(
     config_root: &Path,
@@ -372,6 +377,35 @@ pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) ->
         tip: line.tip.to_ascii_lowercase(),
         via: line.via,
     })
+}
+
+/// **Whether `branch`'s record is another chat's**: the push line that stands names an owner that
+/// [`owned_tip_for`] would not answer `chat` of `project_id` for (neither the chat itself nor,
+/// by `lineage`, its ended task). Making the name again through the route would end that record,
+/// so the route does not (#7848). A record file that is there and does not read is another's.
+pub fn held_by_another(
+    config_root: &Path,
+    project_id: &str,
+    chat: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    lineage: &dyn Fn(&str) -> bool,
+) -> bool {
+    match owner_read(config_root, host, repo_id, branch) {
+        Err(_) => true,
+        Ok(None) => false,
+        Ok(Some(_)) => owned_tip_for(
+            config_root,
+            project_id,
+            chat,
+            host,
+            repo_id,
+            branch,
+            lineage,
+        )
+        .is_none(),
+    }
 }
 
 /// [`tip_of`], or, where the branch's last line is a **route-confirmed push** ([`Via::Route`])
@@ -718,6 +752,84 @@ mod tests {
         assert_eq!(own(dir.path(), PROJECT, "chat-a"), ["keep"]);
         record(dir.path(), PROJECT, "chat-a", &[made("work")]).unwrap();
         assert_eq!(own(dir.path(), PROJECT, "chat-a"), ["work", "keep"]);
+    }
+
+    /// Every way [`forget`] could end a record that is not the caller's (#7848).
+    #[test]
+    fn forget_ends_no_record_but_the_named_projects_named_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), PROJECT, "chat-a", &[made("work")]).unwrap();
+        // The same chat id in another project, another chat, and no chat or project at all.
+        for (project, chat) in [
+            (OTHER_PROJECT, "chat-a"),
+            (PROJECT, "chat-b"),
+            (PROJECT, ""),
+            ("", "chat-a"),
+        ] {
+            forget(dir.path(), project, chat, &[made("work")]).unwrap();
+            assert_eq!(
+                own(dir.path(), PROJECT, "chat-a"),
+                ["work"],
+                "{project:?} {chat:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn forget_with_no_chat_or_project_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        forget(dir.path(), PROJECT, "", &[made("work")]).unwrap();
+        forget(dir.path(), "", "chat-a", &[made("work")]).unwrap();
+        assert!(!file_in(dir.path()).exists());
+    }
+
+    #[test]
+    fn a_name_is_held_by_another_while_another_chats_record_of_it_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = |project: &str, chat: &str, lineage: bool| {
+            held_by_another(
+                dir.path(),
+                project,
+                chat,
+                "github.com",
+                REPO_ID,
+                "work",
+                &|_| lineage,
+            )
+        };
+        assert!(!held(PROJECT, "chat-b", false), "no record");
+        record_via(
+            dir.path(),
+            PROJECT,
+            "chat-a",
+            &[made("work")],
+            Some(Via::Route),
+        )
+        .unwrap();
+        assert!(!held(PROJECT, "chat-a", false), "its own");
+        assert!(held(PROJECT, "chat-b", false), "another chat's");
+        assert!(held(OTHER_PROJECT, "chat-a", false), "another project's");
+        assert!(
+            !held(PROJECT, "parent", true),
+            "an ended task's, by lineage"
+        );
+        forget(dir.path(), PROJECT, "chat-a", &[made("work")]).unwrap();
+        assert!(!held(PROJECT, "chat-b", false), "ended by its own chat");
+    }
+
+    #[test]
+    fn a_record_that_does_not_read_holds_every_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(file_in(dir.path())).unwrap();
+        assert!(held_by_another(
+            dir.path(),
+            PROJECT,
+            "chat-a",
+            "github.com",
+            REPO_ID,
+            "work",
+            &|_| false,
+        ));
     }
 
     #[test]

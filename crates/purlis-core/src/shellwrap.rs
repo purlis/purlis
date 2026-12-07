@@ -1047,6 +1047,57 @@ fn has_a_grammar(base: &str) -> bool {
         || table(&WRAPPER_LEADING_OPERANDS, base).is_some()
 }
 
+/// What words added after the ones [`split_env_chdir`] placed can do to the program and the
+/// wrappers it named.
+pub(crate) enum MoreWords {
+    MayChangeIt,
+    ChangeNothing,
+    /// A `--` among them would: `secret exec` with none yet.
+    ChangeNothingBeforeDashes,
+}
+
+/// [`MoreWords`] for `it`. The last word of the ones placed may be a word cut short.
+///
+/// The walk reads from the front and stops at the program, so a program once named stays named.
+/// The exceptions are the walks that look past the word they stop at: a descriptor looks for its
+/// redirection, `coproc`'s name for a compound's opening word, [`string_run`] reads all of a runner's words, an array's `(` looks for its `)`,
+/// and `secret exec` is told by the words after the CLI's name and then looks for its `--`.
+pub(crate) fn more_words(it: &Invocation) -> MoreWords {
+    if it.argv.is_empty()
+        || it.too_deep
+        || (it.unplaced && it.prog == "(")
+        || is_descriptor(&it.prog)
+        // `coproc NAME` alone: a compound's opening word after it makes the name no program.
+        || (it.argv.len() < 2 && it.taken.last().is_some_and(|w| w == "coproc"))
+    {
+        return MoreWords::MayChangeIt;
+    }
+    // A runner read through to its program was one on the words it had then: `watch` and
+    // `parallel` hand a shell their words once one is not plain.
+    let read_through = (0..it.layers.len()).any(|k| {
+        it.layer_program(k)
+            .is_some_and(|p| matches!(base_lower(p).as_str(), "watch" | "parallel"))
+    });
+    if read_through {
+        return MoreWords::MayChangeIt;
+    }
+    let base = base_lower(&it.prog);
+    if STRING_RUNNERS.contains(&base.as_str()) && string_run(&base, &it.argv) == Runs::ItsStdin {
+        return MoreWords::MayChangeIt;
+    }
+    if crate::cliname::is_installed(&base) {
+        let front: VecDeque<String> = it.argv.iter().take(4).cloned().collect();
+        if secret_exec_verb(&front).is_some() {
+            return MoreWords::ChangeNothingBeforeDashes;
+        }
+        // The words that would make it `secret exec` may be the next ones.
+        if it.argv.len() < 4 {
+            return MoreWords::MayChangeIt;
+        }
+    }
+    MoreWords::ChangeNothing
+}
+
 fn place(toks: &[String], exact: bool) -> Invocation {
     let mut env: Vec<String> = Vec::new();
     let mut chdir = String::new();
