@@ -83,6 +83,9 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::NotYourBranch => {
             "purlis: this branch is not one this chat made, and no ask was raised to let it push (it is protected or unlisted, the chat is closed, or the policy does not ask); ask the person to push it"
         }
+        Refusal::AnothersBranchName => {
+            "purlis: another chat's record holds this branch name; push under another name, or ask the person to make this one"
+        }
         Refusal::ReleaseOrTag => "purlis: a chat does not push tags or releases; ask the person",
         Refusal::PushOption => "purlis: push options are not carried; push without them",
         Refusal::NoAdvertisement => {
