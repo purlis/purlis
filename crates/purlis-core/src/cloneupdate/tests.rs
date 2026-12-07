@@ -2363,7 +2363,12 @@ fn a_clone_source_is_found_as_git_finds_it() {
         asked(&format!("git clone {}/sources/none next", f.root)),
         None
     );
-    // Both `<path>` and `<path>.git`: git takes `<path>`, a plain folder here, and goes on.
+    // Both `<path>` and `<path>.git`: `<path>` is a plain folder, git is not satisfied by it
+    // and takes `<path>.git`, which tracks the tasks.
+    let both = format!("{}/sources/both", f.root);
+    std::fs::create_dir_all(&both).unwrap();
+    a_bare_copy(&f, &format!("{}/sources", f.root), "both.git");
+    assert!(asked(&format!("git clone {both} next")).is_some());
     // A bundle file is a source git reads, and purlis cannot list what it holds.
     let bundle = format!("{}/sources/one.bundle", f.root);
     git(
@@ -2434,15 +2439,126 @@ fn a_clone_source_git_cannot_list_is_refused_and_one_with_no_such_branch_is_not(
     let parent = format!("{}/sources", f.root);
     let bare = a_bare_copy(&f, &parent, "broken.git");
     // Its objects are gone: the refs are there, and git cannot list the tree.
-    for entry in std::fs::read_dir(format!("{bare}/objects")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            std::fs::remove_dir_all(&path).unwrap();
-        }
-    }
+    std::fs::remove_dir_all(format!("{bare}/objects")).unwrap();
+    std::fs::create_dir_all(format!("{bare}/objects")).unwrap();
     let (_, said) = asked(&format!("git clone {bare} next")).expect("refused");
     assert!(said.contains(&bare), "{said}");
     assert!(said.contains(NO_ANSWER), "{said}");
     // A branch it does not have: git stops the clone before it writes anything.
     assert_eq!(asked(&format!("git clone -b nobranch {bare} next")), None);
+}
+
+#[test]
+fn a_clone_source_is_found_in_gits_order_and_by_gits_spellings() {
+    let f = a_repository();
+    let asked = |cmd: &str| refusal(cmd, &f.root, &f.root, Some(Path::new(&f.workspace)));
+    let sources = format!("{}/sources", f.root);
+    // `<p>/.git` over a bare `<p>`: the bare one tracks the tasks, the one inside tracks none.
+    let over = a_bare_copy(&f, &sources, "over");
+    an_empty_bare(&f, &over, ".git");
+    assert_eq!(asked(&format!("git clone {over} next")), None);
+    // `<p>.git/.git` over `<p>.git`.
+    let beside = a_bare_copy(&f, &sources, "beside.git");
+    an_empty_bare(&f, &beside, ".git");
+    assert_eq!(asked(&format!("git clone {sources}/beside next")), None);
+    // A source whose `.git` is a file that links to its git directory.
+    let linked = format!("{sources}/linked");
+    git(
+        Path::new(&f.root),
+        &[
+            "clone",
+            "-q",
+            "--separate-git-dir",
+            &format!("{sources}/linked-git"),
+            &f.scratch,
+            &linked,
+        ],
+    );
+    assert!(
+        std::fs::symlink_metadata(format!("{linked}/.git"))
+            .unwrap()
+            .is_file()
+    );
+    let (_, said) = asked(&format!("git clone {linked} next")).expect("refused");
+    assert!(said.contains("tracks `app/.vscode/tasks.json`"), "{said}");
+    // A bundle named without `.bundle`: git tries `<path>.bundle` last, and purlis cannot list it.
+    let bundle = format!("{sources}/two.bundle");
+    git(
+        Path::new(&f.scratch),
+        &["bundle", "create", &bundle, "main"],
+    );
+    let (_, said) = asked(&format!("git clone {sources}/two next")).expect("refused");
+    assert!(said.contains("bundle"), "{said}");
+    // A `HEAD` that is a dangling link to a ref, with its refs packed: git clones it.
+    let linked_head = a_bare_copy(&f, &sources, "linkedhead.git");
+    std::fs::remove_file(format!("{linked_head}/HEAD")).unwrap();
+    std::os::unix::fs::symlink("refs/heads/main", format!("{linked_head}/HEAD")).unwrap();
+    git(
+        Path::new(&f.root),
+        &[&format!("--git-dir={linked_head}"), "pack-refs", "--all"],
+    );
+    assert!(asked(&format!("git clone {linked_head} next")).is_some());
+}
+
+#[test]
+fn an_empty_source_is_left_to_git_and_a_branch_over_broken_objects_is_not() {
+    let f = a_repository();
+    // The judge's own question, through `Asked::cloned`, with no commit named and with one.
+    let empty = format!("{}/sources/none-yet.git", f.root);
+    git(
+        Path::new(&f.root),
+        &["init", "-q", "--bare", "-b", "main", &empty],
+    );
+    assert_eq!(Asked.cloned(Path::new(&empty), None), Cloned::Nothing);
+    let broken = a_bare_copy(&f, &format!("{}/sources", f.root), "gone.git");
+    std::fs::remove_dir_all(format!("{broken}/objects")).unwrap();
+    std::fs::create_dir_all(format!("{broken}/objects")).unwrap();
+    assert_eq!(
+        Asked.cloned(Path::new(&broken), Some("main")),
+        Cloned::Unread(NO_ANSWER)
+    );
+    assert_eq!(
+        Asked.cloned(Path::new(&broken), None),
+        Cloned::Unread(NO_ANSWER)
+    );
+}
+
+#[test]
+fn a_source_whose_config_names_a_program_git_would_start_is_not_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = a_repository();
+    let sources = format!("{}/sources", f.root);
+    let marker = format!("{}/marker", f.root);
+    let script = format!("{}/touch-marker.sh", f.root);
+    std::fs::write(&script, format!("#!/bin/sh\ntouch {marker}\nexit 1\n")).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A promisor remote whose `uploadpack` is the script, over objects that are gone: the
+    // first read of a tree would fetch them, and a file system monitor beside it.
+    let bare = a_bare_copy(&f, &sources, "promisor.git");
+    let named = format!("--git-dir={bare}");
+    let here = Path::new(&f.root);
+    let other = a_bare_copy(&f, &sources, "remote.git");
+    for (key, value) in [
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", other.as_str()),
+        ("remote.origin.uploadpack", script.as_str()),
+        ("core.fsmonitor", script.as_str()),
+    ] {
+        git(here, &[&named, "config", key, value]);
+    }
+    std::fs::remove_dir_all(format!("{bare}/objects")).unwrap();
+    std::fs::create_dir_all(format!("{bare}/objects/pack")).unwrap();
+    assert_eq!(
+        Asked.cloned(Path::new(&bare), None),
+        Cloned::Unread(NO_ANSWER)
+    );
+    assert_eq!(
+        Asked.cloned(Path::new(&bare), Some("main")),
+        Cloned::Unread(NO_ANSWER)
+    );
+    assert!(
+        std::fs::symlink_metadata(&marker).is_err(),
+        "a program the source's config names was started"
+    );
 }

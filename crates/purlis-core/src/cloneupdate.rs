@@ -600,7 +600,7 @@ fn found_as_git_finds(from: &Path) -> Found {
         };
         if meta.is_dir() {
             let has = |name: &str| holder.join(name);
-            if has("HEAD").is_file()
+            if head_as_git_has_it(&has("HEAD"))
                 && has("refs").is_dir()
                 && (has("objects").is_dir() || has("commondir").is_file())
             {
@@ -621,7 +621,55 @@ fn found_as_git_finds(from: &Path) -> Found {
             }
         }
     }
+    // Last, as git does: `<from>.bundle`, a regular file, whether or not it says what it is.
+    let mut bundled = from.as_os_str().to_os_string();
+    bundled.push(".bundle");
+    if std::fs::metadata(&bundled).is_ok_and(|meta| meta.is_file()) {
+        return Found::Bundle;
+    }
     Found::Absent
+}
+
+/// Whether `head` is a `HEAD` git accepts, as git looks at it (`validate_headref`): a regular
+/// file, or a link, dangling or not, whose target starts with `refs/`.
+fn head_as_git_has_it(head: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(head) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return std::fs::read_link(head)
+            .is_ok_and(|target| target.to_string_lossy().starts_with("refs/"));
+    }
+    meta.is_file()
+}
+
+/// What in a git directory's config makes git fetch by itself, or run a program, while it
+/// answers a read: a promisor remote (a missing object is fetched, and the remote's
+/// `uploadpack` is a program), or a file system monitor. Such a source is not read: the
+/// judge's calls run outside a chat's sandbox, and a repository a chat made names these.
+fn config_starts_programs(git_dir: &Path) -> Option<bool> {
+    let file = git_dir.join("config");
+    if std::fs::symlink_metadata(&file).is_err() {
+        return Some(false);
+    }
+    let file = file.to_string_lossy().into_owned();
+    let listed = Asked::git(
+        "/",
+        &["config", "--file", &file, "--includes", "--list", "-z"],
+    )?;
+    Some(
+        listed
+            .split('\0')
+            .filter(|entry| !entry.is_empty())
+            .any(|entry| {
+                let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+                let key = key.to_ascii_lowercase();
+                key == "extensions.partialclone"
+                    || (key == "core.fsmonitor" && !value.eq_ignore_ascii_case("false"))
+                    || (key.starts_with("remote.") && key.ends_with(".promisor"))
+                    || (key.starts_with("remote.") && key.ends_with(".partialclonefilter"))
+            }),
+    )
 }
 
 impl Asks for Asked {
@@ -836,9 +884,27 @@ impl Asks for Asked {
         };
         // The git directory is named, and git is run where no repository is around it: the
         // runner and git both climb from a folder, and nothing above the source is its own.
+        // Before git answers anything from this repository: its config is a chat's to write.
+        // The runner already sets `GIT_NO_LAZY_FETCH` and `core.fsmonitor=false`, and an older
+        // git has no such setting: so a source that names a promisor or a monitor is not asked.
+        match config_starts_programs(&git_dir) {
+            Some(false) => {}
+            _ => return Cloned::Unread(NO_ANSWER),
+        }
         let named = format!("--git-dir={}", git_dir.to_string_lossy());
         let ask = |args: &[&str]| {
-            let mut full = vec![named.as_str()];
+            // No program from the config at all, whatever the runner holds: no monitor, no
+            // alternates command, no pager.
+            let mut full = vec![
+                named.as_str(),
+                "--no-pager",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.alternateRefsCommand=",
+                "-c",
+                "core.pager=cat",
+            ];
             full.extend_from_slice(args);
             Self::git("/", &full)
         };
