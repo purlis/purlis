@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796653850707,
+  "lastUpdate": 1796654311236,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72030,6 +72030,48 @@ window.BENCHMARK_DATA = {
             "value": 101.516161,
             "unit": "ms",
             "extra": "median of 5 runs: 100.984, 101.011, 101.516, 101.567, 102.194 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "75504a99cb7466488c262a835c4ea267db84d95c",
+          "message": "Bump the playwright group in /app with 3 updates (#7809)\n\nBumps the playwright group in /app with 3 updates: [@vitest/browser](https://github.com/vitest-dev/vitest/tree/HEAD/packages/browser), [@vitest/browser-playwright](https://github.com/vitest-dev/vitest/tree/HEAD/packages/browser-playwright) and [vitest](https://github.com/vitest-dev/vitest/tree/HEAD/packages/vitest).\n\n\nUpdates `@vitest/browser` from 5.1.0 to 5.1.1\n- [Release notes](https://github.com/vitest-dev/vitest/releases)\n- [Changelog](https://github.com/vitest-dev/vitest/blob/main/docs/releases.md)\n- [Commits](https://github.com/vitest-dev/vitest/commits/v5.1.1/packages/browser)\n\nUpdates `@vitest/browser-playwright` from 5.1.0 to 5.1.1\n- [Release notes](https://github.com/vitest-dev/vitest/releases)\n- [Changelog](https://github.com/vitest-dev/vitest/blob/main/docs/releases.md)\n- [Commits](https://github.com/vitest-dev/vitest/commits/v5.1.1/packages/browser-playwright)\n\nUpdates `vitest` from 5.1.0 to 5.1.1\n- [Release notes](https://github.com/vitest-dev/vitest/releases)\n- [Changelog](https://github.com/vitest-dev/vitest/blob/main/docs/releases.md)\n- [Commits](https://github.com/vitest-dev/vitest/commits/v5.1.1/packages/vitest)\n\n---\nupdated-dependencies:\n- dependency-name: \"@vitest/browser\"\n  dependency-version: 5.1.1\n  dependency-type: direct:development\n  update-type: version-update:semver-patch\n  dependency-group: playwright\n- dependency-name: \"@vitest/browser-playwright\"\n  dependency-version: 5.1.1\n  dependency-type: direct:development\n  update-type: version-update:semver-patch\n  dependency-group: playwright\n- dependency-name: vitest\n  dependency-version: 5.1.1\n  dependency-type: direct:development\n  update-type: version-update:semver-patch\n  dependency-group: playwright\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-07T13:58:09Z",
+          "tree_id": "3ffb7d302c61cb9cfe5496896ac84c8d4204ca98",
+          "url": "https://github.com/purlis/purlis/commit/75504a99cb7466488c262a835c4ea267db84d95c"
+        },
+        "date": 1796654300203,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.685095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.663, 0.668, 0.685, 0.709, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.665827,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.529, 16.573, 16.666, 16.730, 16.775 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7696415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.382, 101.654, 101.770, 102.175, 102.256 ms"
           }
         ]
       }
