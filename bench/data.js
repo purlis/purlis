@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796638134837,
+  "lastUpdate": 1796638577450,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71736,6 +71736,48 @@ window.BENCHMARK_DATA = {
             "value": 101.987386,
             "unit": "ms",
             "extra": "median of 5 runs: 101.096, 101.943, 101.987, 102.127, 102.765 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a07356981062cd4913a8d24003ed81369c65a141",
+          "message": "Bump rust-toolchain from 1.100.0 to 1.100.1 (#8877)\n\nBumps [rust-toolchain](https://github.com/rust-lang/rust) from 1.100.0 to 1.100.1.\n- [Release notes](https://github.com/rust-lang/rust/releases)\n- [Changelog](https://github.com/rust-lang/rust/blob/main/RELEASES.md)\n- [Commits](https://github.com/rust-lang/rust/compare/1.100.0...1.100.1)\n\n---\nupdated-dependencies:\n- dependency-name: rust-toolchain\n  dependency-version: 1.100.1\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-07T08:01:18Z",
+          "tree_id": "a44f22fb4930314d4d3d8724fad10f15563998ae",
+          "url": "https://github.com/purlis/purlis/commit/a07356981062cd4913a8d24003ed81369c65a141"
+        },
+        "date": 1796638566615,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.710488,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.705, 0.710, 0.717, 0.720 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3766665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.241, 16.359, 16.377, 16.756, 16.833 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.42479650000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.200, 101.245, 101.425, 101.442, 102.153 ms"
           }
         ]
       }
