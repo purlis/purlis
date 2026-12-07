@@ -1066,7 +1066,9 @@ pub(crate) fn more_words(it: &Invocation) -> MoreWords {
     if it.argv.is_empty()
         || it.too_deep
         || (it.unplaced && it.prog == "(")
-        || is_descriptor(&it.prog)
+        // A descriptor whose next word may yet be its redirection, or be cut short. With a whole
+        // word after it that is none, it stays the program (#9194).
+        || (is_descriptor(&it.prog) && it.argv.len() < 3)
         // `coproc NAME` alone: a compound's opening word after it makes the name no program.
         || (it.argv.len() < 2 && it.taken.last().is_some_and(|w| w == "coproc"))
     {
