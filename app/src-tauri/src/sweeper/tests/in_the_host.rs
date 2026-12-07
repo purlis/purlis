@@ -883,8 +883,11 @@ fn a_stand_in_the_reading_that_knows_holds_its_folder_where_the_other_does_not_k
         cwd: Some(stands_in.clone()),
     };
     // Every reading of who is open straddles it: the window does not know its chats before the
-    // host is asked, and does after.
-    let read = std::sync::atomic::AtomicUsize::new(0);
+    // host is asked, and does after. The sweep reads who is open for each folder, on several
+    // threads at once (#9078), so each thread counts its own two readings: one shared count
+    // would hand a reading's two turns to two threads, and it would see the window not know its
+    // chats twice.
+    let read = Mutex::new(std::collections::HashMap::<std::thread::ThreadId, usize>::new());
     let open = Arc::new(
         crate::sweeper::HostSide::over(
             Arc::clone(&host.sessions) as _,
@@ -892,8 +895,10 @@ fn a_stand_in_the_reading_that_knows_holds_its_folder_where_the_other_does_not_k
             Limits::default().host_answer_within,
         )
         .holding(move || {
-            let n = read.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            (n % 2 == 1).then(|| vec![hibernated.clone()])
+            let mut read = read.lock().unwrap();
+            let n = read.entry(std::thread::current().id()).or_default();
+            *n += 1;
+            (*n).is_multiple_of(2).then(|| vec![hibernated.clone()])
         }),
     );
     let planes = sweeping(&clock, &scope, &project, Some(Arc::clone(&open) as _));

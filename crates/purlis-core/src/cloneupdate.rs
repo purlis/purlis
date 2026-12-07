@@ -430,9 +430,12 @@ pub enum Cloned {
 /// Why a bundle file is not judged: its files are not listable until git unpacks it.
 const BUNDLE: &str = "it is a bundle file, and its files cannot be listed before git unpacks it";
 
-/// Why a source file that is not a bundle is not judged.
-const GIT_FILE: &str = "it is a file that links to a git directory, and purlis reads such a link only \
-     in a folder's `.git`";
+/// Why a source file that links to a git directory is not judged, where purlis cannot follow it.
+const GIT_FILE: &str = "it is a file that links to a git directory, and purlis could not follow the \
+     link to one";
+
+/// Why a `file://` URL whose `%XX` escapes spell no text is not judged.
+const URL_NOT_TEXT: &str = "its URL's `%` escapes spell a path purlis cannot read";
 
 /// The commit a working tree is at, as far as git said.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -493,9 +496,10 @@ pub trait Asks {
     /// asked for): the source found as git finds it (`from/.git`, `from`, `from.git/.git`,
     /// `from.git`, or a bundle file), with no folder above it asked, and the repository asked
     /// for itself, so one inside another repository's work tree is not judged by the outer.
+    /// `branch` says `commit` is what `-b` named, which git reads as a branch, then as a tag.
     ///
     /// The default asks the folder with [`Asks::top`] and [`Asks::tracked`], for a stand-in.
-    fn cloned(&self, from: &Path, commit: Option<&str>) -> Cloned {
+    fn cloned(&self, from: &Path, commit: Option<&str>, _branch: bool) -> Cloned {
         if !self.is_there(from) {
             return Cloned::Nothing;
         }
@@ -571,12 +575,15 @@ enum Found {
 }
 
 /// Where git finds the repository a clone of `from` names, in git's own order: `from/.git`,
-/// `from`, `from.git/.git`, `from.git`. Nothing above any of them is looked at.
+/// `from`, `from.git/.git`, `from.git`, and a bundle only where none of those is one. Nothing
+/// above any of them is looked at.
 fn found_as_git_finds(from: &Path) -> Found {
     use crate::worktree::link::{self, Check, Link};
     let mut suffixed = from.as_os_str().to_os_string();
     suffixed.push(".git");
     let suffixed = PathBuf::from(suffixed);
+    // git reads a bundle only after every spelling of a repository.
+    let mut bundle = false;
     for (holder, itself) in [
         (from, false),
         (from, true),
@@ -585,7 +592,12 @@ fn found_as_git_finds(from: &Path) -> Found {
     ] {
         if !itself {
             // A `.git` in the folder, a directory or a link file.
-            if std::fs::symlink_metadata(holder.join(".git")).is_err() {
+            let entry = holder.join(".git");
+            if std::fs::symlink_metadata(&entry).is_err() {
+                continue;
+            }
+            // git passes over a `.git` folder it does not take for a git directory.
+            if entry.is_dir() && !may_be_a_git_directory(&entry) {
                 continue;
             }
             return match link::of(holder, Check::Whole) {
@@ -612,22 +624,43 @@ fn found_as_git_finds(from: &Path) -> Found {
             if let Ok(file) = std::fs::File::open(holder)
                 && file.take(32).read_to_end(&mut head).is_ok()
             {
-                if head.starts_with(b"# v2 git bundle") || head.starts_with(b"# v3 git bundle") {
-                    return Found::Bundle;
-                }
                 if head.starts_with(b"gitdir:") {
-                    return Found::Unread(GIT_FILE);
+                    return linked_by(holder);
                 }
+                bundle |=
+                    head.starts_with(b"# v2 git bundle") || head.starts_with(b"# v3 git bundle");
             }
         }
     }
     // Last, as git does: `<from>.bundle`, a regular file, whether or not it says what it is.
     let mut bundled = from.as_os_str().to_os_string();
     bundled.push(".bundle");
-    if std::fs::metadata(&bundled).is_ok_and(|meta| meta.is_file()) {
+    if bundle || std::fs::metadata(&bundled).is_ok_and(|meta| meta.is_file()) {
         return Found::Bundle;
     }
     Found::Absent
+}
+
+/// The git directory a source that is itself a `gitdir:` file names, which git follows from
+/// the folder the file is in. The chat could have named that directory as the source, and it
+/// is asked the same way.
+fn linked_by(file: &Path) -> Found {
+    use crate::worktree::pointer;
+    let named = pointer::line_of(file)
+        .and_then(|text| pointer::named_by(&text).map(Path::to_path_buf))
+        .and_then(|named| Some(file.parent()?.join(named)));
+    match named {
+        Some(git_dir) if may_be_a_git_directory(&git_dir) => Found::Git(git_dir),
+        _ => Found::Unread(GIT_FILE),
+    }
+}
+
+/// Whether git could take `dir` for a git directory (`is_git_directory`): false only where it
+/// is sure not to, with no `HEAD` it accepts, or, with no `commondir`, no `refs` or `objects`.
+fn may_be_a_git_directory(dir: &Path) -> bool {
+    head_as_git_has_it(&dir.join("HEAD"))
+        && (dir.join("commondir").exists()
+            || (dir.join("refs").exists() && dir.join("objects").exists()))
 }
 
 /// Whether `head` is a `HEAD` git accepts, as git looks at it (`validate_headref`): a regular
@@ -846,7 +879,7 @@ impl Asks for Asked {
         std::fs::symlink_metadata(path).is_ok()
     }
 
-    fn cloned(&self, from: &Path, commit: Option<&str>) -> Cloned {
+    fn cloned(&self, from: &Path, commit: Option<&str>, branch: bool) -> Cloned {
         let git_dir = match found_as_git_finds(from) {
             Found::Absent => return Cloned::Nothing,
             Found::Bundle => return Cloned::Unread(BUNDLE),
@@ -883,6 +916,17 @@ impl Asks for Asked {
         if ask(&["rev-parse", "--git-dir"]).is_none() {
             return Cloned::Unread(NO_ANSWER);
         }
+        // `-b <name>` takes the branch of that name, then the tag. git's reading of the bare
+        // name, as `ls-tree` would make it, takes the tag first.
+        let full = branch
+            .then(|| {
+                ["refs/heads/", "refs/tags/"]
+                    .into_iter()
+                    .map(|kind| format!("{kind}{name}"))
+                    .find(|full| ask(&["rev-parse", "--verify", "--quiet", full]).is_some())
+            })
+            .flatten();
+        let name = full.as_deref().unwrap_or(name);
         let listed = ask(&[
             "ls-tree",
             "-r",
@@ -1748,6 +1792,21 @@ fn judged_unread_alias(sub: &str, dir: &str, place: &Place<'_>, asks: &dyn Asks)
     }
 }
 
+/// The path git reads from `file://<url>`, or `None` where it names none. git decodes `%XX`
+/// (but never to a NUL), then takes what starts at the first `/`: the host before it is not
+/// looked at, `localhost` or any other.
+fn file_url_path(url: &str) -> Result<Option<String>, &'static str> {
+    let mut decoded = Vec::new();
+    for piece in url.split("%00") {
+        let piece = percent_encoding::percent_decode_str(piece)
+            .decode_utf8()
+            .map_err(|_| URL_NOT_TEXT)?;
+        decoded.push(piece.into_owned());
+    }
+    let decoded = decoded.join("%00");
+    Ok(decoded.find('/').map(|at| decoded[at..].to_string()))
+}
+
 /// The refusal a `git clone <post…>` run in `dir` earns, or `None`: only where its source is a
 /// repository on this machine, which can be asked what it tracks before anything is fetched.
 /// A clone from a URL cannot be asked, and is left to run.
@@ -1759,6 +1818,8 @@ pub fn judged_clone(
 ) -> Option<String> {
     // The commit checked out: the branch or the revision asked for, however it is attached.
     let mut commit: Option<String> = None;
+    // Whether it was `-b` that named it: a revision is read as written.
+    let mut branch = false;
     let mut words: Vec<&String> = Vec::new();
     let mut i = 0;
     while i < post.len() {
@@ -1780,9 +1841,11 @@ pub fn judged_clone(
             });
         if let Some(named) = attached {
             commit = Some(named.to_string());
+            branch = !arg.starts_with("--revision=");
         } else if CLONE_VALUE_OPTS.contains(&arg.as_str()) {
             if matches!(arg.as_str(), "-b" | "--branch" | "--revision") {
                 commit = post.get(i).cloned();
+                branch = arg != "--revision";
             }
             i += 1;
         } else if !arg.starts_with('-') {
@@ -1791,14 +1854,22 @@ pub fn judged_clone(
     }
     let source = words.first()?;
     // A repository on this machine named as a URL is one all the same.
-    let path = source.strip_prefix("file://").unwrap_or(source);
+    let url = source.strip_prefix("file://");
+    let path = url.unwrap_or(source);
     // A URL, or a path only the shell can name: nothing to ask before it is fetched.
     if path.contains("://") || path.contains(['$', '`', '*', '?', '~']) {
         return None;
     }
-    let from = Path::new(dir).join(path);
+    let from = match url {
+        // With no path after the host, git stops itself.
+        Some(url) => match file_url_path(url) {
+            Ok(read) => Path::new(dir).join(read?),
+            Err(why) => return Some(said_clone_unread(source, why)),
+        },
+        None => Path::new(dir).join(path),
+    };
     let commit = commit.as_deref();
-    let tracked = match asks.cloned(&from, commit) {
+    let tracked = match asks.cloned(&from, commit, branch) {
         Cloned::Nothing => return None,
         // A repository purlis could not read is not one that tracks nothing: git is not asked
         // to judge for it, so the clone does not start.
@@ -1862,8 +1933,8 @@ impl Asks for NothingThere<'_> {
     fn is_there(&self, _: &Path) -> bool {
         false
     }
-    fn cloned(&self, from: &Path, commit: Option<&str>) -> Cloned {
-        self.0.cloned(from, commit)
+    fn cloned(&self, from: &Path, commit: Option<&str>, branch: bool) -> Cloned {
+        self.0.cloned(from, commit, branch)
     }
     fn left_out(&self, top: &str, paths: &[String]) -> Option<Vec<String>> {
         self.0.left_out(top, paths)
@@ -1980,8 +2051,8 @@ impl Asks for Once<'_> {
     fn is_there(&self, path: &Path) -> bool {
         self.asks.is_there(path)
     }
-    fn cloned(&self, from: &Path, commit: Option<&str>) -> Cloned {
-        self.asks.cloned(from, commit)
+    fn cloned(&self, from: &Path, commit: Option<&str>, branch: bool) -> Cloned {
+        self.asks.cloned(from, commit, branch)
     }
     fn left_out(&self, top: &str, paths: &[String]) -> Option<Vec<String>> {
         self.asks.left_out(top, paths)
