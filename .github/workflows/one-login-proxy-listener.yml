@@ -25,12 +25,16 @@ on:
       - crates/purlis-core/src/sandbox.rs
       - crates/purlis-core/src/sandbox/**
       - crates/purlis-core/tests/it/a_chats_forge_*
+      - crates/purlis-core/tests/it/journey_j1_*
+      - crates/purlis-core/tests/it/forge_smoke.rs
       - crates/purlis-core/tests/it/main.rs
       - crates/purlis-core/tests/support/**
       - crates/purlis-core/Cargo.toml
       - crates/fake-forge/**
       - tests/fixtures/one-login-graphql/**
       - .github/workflows/one-login-proxy-listener.yml
+      - .github/actions/pinned-gh/**
+      - tools/forge-clients.toml
   # The merge queue's run, on the paths of the filter above (`workflow-scope`, #7420).
   merge_group:
     types: [checks_requested]
@@ -107,6 +111,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The `gh` J1 and the usage smoke run (#8834), first on PATH for every step below.
+      - uses: ./.github/actions/pinned-gh
       - name: tools
         shell: bash
         run: |
@@ -140,6 +146,15 @@ jobs:
             ' "$RUNNER_TEMP/real-clients.log"
           fi
           exit "$status"
+      # **Journey J1 and the usage smoke** (spec-verified-forge §6.1, #8834): core-only, so they
+      # run on this workflow's macOS leg too, where Go's trust and git's TLS differ from Linux.
+      # The macOS leg does not gate: a red there is read, not a stop. On Linux they gate in
+      # ci.yml's rust tests.
+      - name: journey J1 and the usage smoke
+        timeout-minutes: 15
+        continue-on-error: ${{ runner.os == 'macOS' }}
+        shell: bash
+        run: tools/tests-ran.sh -- cargo test -p purlis-core --locked --test it -- journey_j1 forge_smoke --nocapture --test-threads=1
       # **K2:** `gh` and `git` run under the profile the sandbox generates for a chat with a route,
       # and another run's socket is refused. The sandbox is applied by `sandbox-exec`, so it runs
       # on the macOS runner and says it skips on Linux (purlis applies its own sandbox there).
