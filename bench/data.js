@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796633796166,
+  "lastUpdate": 1796634774774,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71610,6 +71610,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0877335,
             "unit": "ms",
             "extra": "median of 5 runs: 100.452, 101.086, 101.088, 101.539, 103.700 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b67f3ed934fa6605727b05a86234866e84fb693b",
+          "message": "Pin that a removal's who-is-open read never joins an earlier call (Part of #9168) (#9171)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97DYQH5402QBCV99BT789V5\nPurlis-Persona: steward",
+          "timestamp": "2026-12-07T07:32:26Z",
+          "tree_id": "cd1094e9d4e90adcee9a71a1a5a2a670d4d9d6d4",
+          "url": "https://github.com/purlis/purlis/commit/b67f3ed934fa6605727b05a86234866e84fb693b"
+        },
+        "date": 1796634764044,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6858609999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.668, 0.675, 0.686, 0.689, 0.690 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5874425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.316, 16.472, 16.587, 16.704, 16.823 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.68111400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.884, 101.445, 101.681, 102.030, 102.562 ms"
           }
         ]
       }
