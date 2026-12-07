@@ -1,15 +1,24 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PolicyLog, PolicyState } from "../bindings";
+import { SETTLE_MS } from "../noticeSettle";
+import { KEYCHAIN_REFUSED } from "../PrerequisiteDialog";
 import { forgetPolicies } from "../projectPolicy";
 import { TWO_LINES, WATCH } from "../projectPolicy.fixture";
 import { forgetGroups, settingsPlace, useShownGroup } from "./links";
-import { POLICY_LOG, PolicyLogList, PolicyStanding, WouldHaveBlocked, policyGroup } from "./policy";
+import {
+  NEW_KEY_TOO_SOON,
+  POLICY_LOG,
+  PolicyLogList,
+  PolicyStanding,
+  WouldHaveBlocked,
+  policyGroup,
+} from "./policy";
 
 /** Settings › Project › Policy (Q308a, instruction 45): it says the policy, and never resolves it. */
 
@@ -18,7 +27,14 @@ afterEach(() => {
   clearMocks();
   forgetPolicies();
   forgetGroups();
+  vi.restoreAllMocks();
 });
+
+/** Lets the settle interval of a button just drawn pass, on the clock it is measured on. */
+function settle() {
+  const later = performance.now() + SETTLE_MS;
+  vi.spyOn(performance, "now").mockReturnValue(later);
+}
 
 const PLANE = "/home/dev/plane";
 const IDS = { id: "x", labelledBy: "x-label", describedBy: "x-help" };
@@ -32,7 +48,8 @@ function core(
   mockIPC((cmd, args) => {
     asked.push({ cmd, args });
     if (cmd === "project_policy_state") return state;
-    if (cmd === "accept_project_policy") return accept();
+    if (cmd === "accept_project_policy" || cmd === "accept_project_policy_with_new_key")
+      return accept();
     if (cmd === "keep_project_nevers")
       return { ...state, nevers_new_key: false, nevers_to_keep: null };
     if (cmd === "seal_unvouched_project_nevers")
@@ -82,6 +99,59 @@ describe("the project's policy in Settings", () => {
     await waitFor(() =>
       expect(sent("accept_project_policy")).toEqual([{ plane: PLANE, shown: "shown" }]),
     );
+  });
+
+  const NEW_KEY = "Make a new key and accept";
+
+  it("offers Make a new key and accept in Accept's place only where the seal key is foreign", async () => {
+    core({ ...WATCH, unsealed: true });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    await screen.findByRole("button", { name: "Accept" });
+    expect(screen.queryByRole("button", { name: NEW_KEY })).toBeNull();
+    cleanup();
+
+    core({ ...WATCH, unsealed: true, key_foreign: true });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    await screen.findByRole("button", { name: NEW_KEY });
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+
+  it("makes a new key only on the person's press, once the button has settled", async () => {
+    const sent = core({ ...WATCH, digest: "shown", unsealed: true, key_foreign: true });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    const button = await screen.findByRole("button", { name: NEW_KEY });
+    expect(sent("accept_project_policy_with_new_key")).toEqual([]);
+
+    await userEvent.click(button);
+    expect(screen.getByText(NEW_KEY_TOO_SOON)).toBeTruthy();
+    expect(sent("accept_project_policy_with_new_key")).toEqual([]);
+
+    settle();
+    await userEvent.click(button);
+    await waitFor(() =>
+      expect(sent("accept_project_policy_with_new_key")).toEqual([
+        { plane: PLANE, shown: "shown" },
+      ]),
+    );
+    expect(sent("accept_project_policy")).toEqual([]);
+  });
+
+  it("says the Keychain refused where the key is still foreign after the new key press", async () => {
+    core({ ...WATCH, unsealed: true, key_foreign: true }, undefined, () => {
+      throw "purlis could not keep your acceptance on this machine: refused";
+    });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    const button = await screen.findByRole("button", { name: NEW_KEY });
+    settle();
+    await userEvent.click(button);
+    expect(await screen.findByText(KEYCHAIN_REFUSED)).toBeTruthy();
+  });
+
+  it("draws no new key press on a page that may not accept", async () => {
+    core({ ...WATCH, unsealed: true, key_foreign: true });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept={false} />);
+    expect(await screen.findByText(/Accept it from purlis's own window/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: NEW_KEY })).toBeNull();
   });
 
   it("reads the policy again after a press the core refused, so the next names what is shown", async () => {

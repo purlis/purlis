@@ -10,6 +10,7 @@ import type { Said } from "./actions";
 import { ActionResultNotice } from "./ActionResultNotice";
 import type { MachineProfileRow, PlaneSaving, PoolSetupStep } from "./bindings";
 import { PLACED_CONTROLS, goToPlaced, type PlacedControl } from "./placedControls";
+import { WATCH } from "./projectPolicy.fixture";
 import { SignInsStep } from "./poolsetup/SignInsStep";
 import { SaveConflict } from "./SavingResolve";
 import { OPEN_SAVING } from "./saving";
@@ -27,6 +28,7 @@ import {
   type SettingsLink,
   type SettingsLinkAsk,
 } from "./settings/links";
+import { POLICY, policyGroup } from "./settings/policy";
 import { POOLS, poolsGroup } from "./settings/pools";
 import { profilesGroup } from "./settings/profiles";
 
@@ -82,9 +84,9 @@ function SettingAt({ group, id }: { group: SettingsGroup; id: string }) {
 }
 
 /** A setting's row in a Settings tab at You, which lands the keyboard a link asks for. */
-function Row({ id, children }: { id: string; children: ReactNode }) {
+function Row({ id, at = YOU, children }: { id: string; at?: string; children: ReactNode }) {
   const holder = useRef<HTMLDivElement>(null);
-  useEnteringFocus(YOU, holder);
+  useEnteringFocus(at, holder);
   return (
     <div ref={holder}>
       <div data-setting={id}>
@@ -307,6 +309,45 @@ describe("each window message that names a control links to it focused", () => {
     } finally {
       window.removeEventListener(SETTINGS_LINK, heard);
     }
+  });
+});
+
+describe("Make a new key and accept", () => {
+  it("opens Settings › Project › Policy with the keyboard on it, and presses nothing", async () => {
+    const asked: string[] = [];
+    mockIPC((cmd) => {
+      asked.push(cmd);
+      if (cmd === "project_policy_state") return { ...WATCH, unsealed: true, key_foreign: true };
+      return null;
+    });
+    const place = settingsPlace("project", PLANE);
+    const group = policyGroup(PLANE);
+    const setting = group.settings.find((one) => one.id === `${POLICY}.standing`) as LiveSetting;
+    function Standing() {
+      const { control } = setting.useControl();
+      return (
+        <Row id={setting.id} at={place}>
+          {control({ id: "row", labelledBy: "row-label" })}
+        </Row>
+      );
+    }
+    const accept = PLACED_CONTROLS.find(
+      (one) => one.words === "Make a new key and accept",
+    ) as PlacedControl;
+    render(<Standing />);
+    await screen.findByRole("button", { name: "Make a new key and accept" });
+
+    act(() =>
+      goToPlaced(accept, PLANE, "Press Make a new key and accept", (link) => {
+        linkToGroup(place, link.group, link.setting, link.control);
+        enterSettings(place);
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Make a new key and accept" })).toHaveFocus(),
+    );
+    expect(asked.filter((cmd) => cmd.startsWith("accept_"))).toEqual([]);
   });
 });
 

@@ -161,11 +161,6 @@ const UNLINKED: Readonly<Record<string, string>> = {
   // A seal key the press could not use (#7073) is what Accept itself answers, shown on the
   // project policy Notice beside the Accept it names (`ProjectPolicyNotice.tsx`).
   "crates/purlis-core/src/secrets/seal.rs: Accept": BESIDE,
-  // A seal key purlis cannot use (#9193): the press is the policy alert's granting answer
-  // (`PrerequisiteDialog.tsx`), which no Go to reaches (not a Notice, view or Settings row).
-  // Settings › Project › Policy shows the same words without it; there the project's policy
-  // Notice leads to the alert (Review policy…).
-  "crates/purlis-core/src/secrets/seal.rs: Make a new key and accept": BESIDE,
   "crates/purlis-core/src/secrets/vaultcmd.rs: Allow": CHAT,
   "crates/purlis-core/src/settings/hosts.rs: Confirm": BESIDE,
   "crates/purlis-core/src/signingsetup/retry.rs: Sign and retry": CHAT,
