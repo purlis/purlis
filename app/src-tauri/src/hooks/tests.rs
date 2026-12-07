@@ -139,6 +139,7 @@ fn a_tool_its_own_run_begins_after_its_turn_ended_is_heard_as_the_prompt_the_app
         chat: 7,
         doing,
         agent: agent.map(str::to_owned),
+        helpers_unnamed: false,
         speaker,
     };
     let began = || Said::Began {
@@ -190,6 +191,41 @@ fn a_tool_its_own_run_begins_after_its_turn_ended_is_heard_as_the_prompt_the_app
 }
 
 #[test]
+fn a_tool_line_of_a_harness_that_names_no_helper_begins_no_turn_after_its_stop() {
+    // #8949: opencode folds a helper's tool lines into the chat's, with no `agent_id` read, so
+    // a helper's tool after the chat's Stop looks like the chat's own and began a turn nobody
+    // started. The same line of a harness that does name its helpers still begins one.
+    use purlis_core::doing::{Kind, Said};
+    use purlis_core::state::{Event, Waits};
+    let hooks = claude_code_chat(7);
+    apply(
+        &hooks.board,
+        &hooks.plane,
+        &adopted(7, Event::Stop),
+        Waits::default(),
+    );
+    let turns = hooks.board().turns(7);
+    let line = |helpers_unnamed| purlis_core::hookwire::Doing {
+        chat: 7,
+        doing: Said::Began {
+            kind: Kind::Command,
+            name: None,
+        },
+        agent: None,
+        helpers_unnamed,
+        speaker: ours(),
+    };
+
+    hooks.doing_as_the_socket_does(&line(true));
+    assert_eq!(hooks.board().state(7), purlis_core::state::State::Waiting);
+    assert_eq!(hooks.board().turns(7), turns, "no turn counted");
+
+    hooks.doing_as_the_socket_does(&line(false));
+    assert_eq!(hooks.board().state(7), purlis_core::state::State::Running);
+    assert_eq!(hooks.board().turns(7), turns + 1);
+}
+
+#[test]
 fn two_tool_lines_that_each_found_the_prompt_missed_begin_its_turn_once() {
     // #8904's review: each line checks the board, lets it go, and takes it again to begin the
     // turn, so on a slow host both lines of one turn find the prompt missed before either
@@ -211,6 +247,7 @@ fn two_tool_lines_that_each_found_the_prompt_missed_begin_its_turn_once() {
             name: None,
         },
         agent: None,
+        helpers_unnamed: false,
         speaker: ours(),
     };
     let first = a_prompt_it_missed(&hooks.board, &began).expect("the prompt was missed");
@@ -236,6 +273,7 @@ fn a_chat_stopped_on_its_prompt_has_missed_no_prompt_when_a_tool_begins() {
             name: None,
         },
         agent: None,
+        helpers_unnamed: false,
         speaker: ours(),
     };
     assert!(a_prompt_it_missed(&hooks.board, &began).is_none());
@@ -2124,6 +2162,7 @@ fn what_a_chat_is_doing_reaches_the_window_from_its_hooks_and_no_file_the_host_w
                 chat: 3,
                 doing,
                 agent: agent.map(str::to_owned),
+                helpers_unnamed: false,
                 speaker: purlis_core::hookwire::Speaker::default(),
             },
         )
@@ -2282,6 +2321,7 @@ fn a_tool_line_on_the_socket_begins_the_turn_whose_prompt_was_missed_and_records
                 name: None,
             },
             agent: None,
+            helpers_unnamed: false,
             speaker: ours(),
         },
     )
