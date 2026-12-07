@@ -1,0 +1,88 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The `gh` journey J1 and the usage smoke run (spec-verified-forge §4.2, #8834): the version
+# `tools/forge-clients.toml` pins, installed from its release archive, never `go install`. It goes
+# first on PATH, ahead of the image's own gh, and `PURLIS_FORGE_CLIENTS_PINNED` tells the tests
+# that run `gh` it must be the pinned one (as `CI=true` does): one that finds another fails.
+#
+# The archive is cached, never what was unpacked from it, and its sha256 is checked against the
+# file's line for this runner's platform on every run, a cache hit too. Only `main` saves the
+# cache, as `.github/actions/npm-ci` does (#5858).
+name: The pinned gh
+description: Installs the gh tools/forge-clients.toml pins, from its release archive, its sha256 checked.
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: |
+        # `tomllib` is Python 3.11's: a Mac's first `python3` may be an older one.
+        python=
+        for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+          if "$candidate" -c 'import tomllib' > /dev/null 2>&1; then python=$candidate; break; fi
+        done
+        if [ -z "$python" ]; then
+          echo "::error::no Python 3.11 or newer on PATH to read tools/forge-clients.toml"
+          exit 1
+        fi
+        "$python" - <<'PY' >> "$GITHUB_OUTPUT"
+        import os, re, sys, tomllib
+        gh = tomllib.load(open("tools/forge-clients.toml", "rb"))["gh"]
+        system = {"Linux": "linux", "macOS": "macOS"}[os.environ["RUNNER_OS"]]
+        arch = {"X64": "amd64", "ARM64": "arm64"}[os.environ["RUNNER_ARCH"]]
+        platform = f"{system}_{arch}"
+        sha256 = gh.get("sha256", {}).get(platform, "")
+        # Anything but a sha256 stops the install here, rather than run an unchecked gh.
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+            print(f"::error file=tools/forge-clients.toml::[gh.sha256] {platform} is {sha256!r}, not a sha256", file=sys.stderr)
+            sys.exit(1)
+        extension = "tar.gz" if system == "linux" else "zip"
+        # The folder the runner's own shell sees: in a container job (fedora) `runner.temp` and
+        # `$RUNNER_TEMP` need not name it the same way.
+        print(f"dir={os.environ['RUNNER_TEMP']}/pinned-gh")
+        print(f"version={gh['version']}")
+        print(f"asset=gh_{gh['version']}_{platform}.{extension}")
+        print(f"sha256={sha256}")
+        PY
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pin.outputs.dir }}/archive
+        key: pinned-gh-archive-${{ steps.pin.outputs.asset }}-${{ steps.pin.outputs.sha256 }}
+    - name: The pinned gh, checked and first on PATH
+      shell: bash
+      env:
+        VERSION: ${{ steps.pin.outputs.version }}
+        ASSET: ${{ steps.pin.outputs.asset }}
+        SHA256: ${{ steps.pin.outputs.sha256 }}
+      run: |
+        archive="$RUNNER_TEMP/pinned-gh/archive"
+        unpacked="$RUNNER_TEMP/pinned-gh/unpacked"
+        mkdir -p "$archive"
+        rm -rf "$unpacked"
+        mkdir -p "$unpacked"
+        if [ ! -f "$archive/$ASSET" ]; then
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive/$ASSET" "https://github.com/cli/cli/releases/download/v$VERSION/$ASSET"
+        fi
+        # Fedora has `sha256sum` and no `shasum`; macOS the other way round.
+        if command -v sha256sum > /dev/null; then check=(sha256sum); else check=(shasum -a 256); fi
+        echo "$SHA256  $archive/$ASSET" | "${check[@]}" --check
+        case "$ASSET" in
+          *.tar.gz) tar -xzf "$archive/$ASSET" -C "$unpacked" ;;
+          *.zip) unzip -q "$archive/$ASSET" -d "$unpacked" ;;
+        esac
+        bin="$unpacked/${ASSET%.tar.gz}"
+        bin="${bin%.zip}/bin"
+        "$bin/gh" --version | head -1 | grep -q "gh version $VERSION " || {
+          echo "::error::$bin/gh is not gh $VERSION"
+          exit 1
+        }
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "PURLIS_FORGE_CLIENTS_PINNED=1" >> "$GITHUB_ENV"
+    - if: github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pin.outputs.dir }}/archive
+        key: ${{ steps.restore.outputs.cache-primary-key }}
