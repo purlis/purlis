@@ -387,6 +387,14 @@ rule while one who reads a bare refusal files an issue.
   that includes a denied path, with `purlis clone <repo>` (the app makes the clone, whole)
   and the person's terminal as the ways through; a `file:` source is one too. A clone from a URL cannot be asked before
   it is fetched, and runs. `--no-checkout`, `--bare` and `--mirror` write no file and run.
+  A source under `~/` is judged where the shell puts it, in the home folder, and as a folder
+  named `~` too, since a quoted `~` stays one. A source only the shell can name is refused
+  and told to spell it out: a variable, a command substitution, `*` or `?`, a `[…]` or `{…}`
+  the line does not quote whole, `~user`, or `~` on a line that may set `HOME`. A remote
+  written out as far as its host (`https://…/$REPO`, `git@host:o/$REPO`) runs, as any URL
+  does. The options are read as git reads them, bundled short ones (`-qb main`) and any
+  unambiguous start of a long one (`--bran main`) included; a clone with an option purlis
+  cannot read so is refused, since which word is the source depends on it.
 
   **And a net under it.** When a git command a sandboxed chat ran says it could not write a
   later-code file ("unable to create file …", "unable to unlink old …", ending in the

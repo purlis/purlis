@@ -1277,6 +1277,10 @@ pub struct LineGit {
     /// The line may set `HOME` (its text names it, as a `cd` reads a line), so where the shell
     /// sends a `~` is not known.
     pub sets_home: bool,
+    /// The words holding a `[` or `{` that the line quotes whole (`'…'` or `"…"`) wherever it
+    /// spells them, in its own text and in each string a shell is handed ([`quoted_patterns`]).
+    /// The shell leaves the pattern in such a word alone; any other may be one it fills in.
+    pub quoted_patterns: std::collections::BTreeSet<String>,
 }
 
 /// [`plane_root_git`]'s walk, answering the invocations that act elsewhere too.
@@ -1293,6 +1297,74 @@ pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
         too_deep: walk.too_deep,
         quoted_redirection,
         sets_home: cmd.contains("HOME"),
+        quoted_patterns: quoted_patterns(cmd),
+    }
+}
+
+/// How deep [`quoted_patterns`] reads the strings a shell is handed, and their own.
+const MAX_PATTERN_DEPTH: usize = 4;
+
+/// The words holding a `[` or `{` that `cmd` quotes whole wherever it spells them, read off
+/// the source, where quoting is still known (#9214). A string a shell may be handed (a word
+/// with a blank in it) is read as a line too. A line the lexer refuses, or one nested deeper
+/// than [`MAX_PATTERN_DEPTH`], quotes none: each such word is then one the shell may fill.
+fn quoted_patterns(cmd: &str) -> std::collections::BTreeSet<String> {
+    let mut quoted = std::collections::BTreeSet::new();
+    let mut bare = std::collections::BTreeSet::new();
+    if !cmd.contains(['[', '{']) || !pattern_spellings(cmd, 0, &mut quoted, &mut bare) {
+        return std::collections::BTreeSet::new();
+    }
+    quoted.retain(|word| !bare.contains(word));
+    quoted
+}
+
+/// [`quoted_patterns`]' walk: each word of `cmd` holding a `[` or `{` goes into `quoted` where
+/// its source is that word in one pair of quotes and nothing else, and into `bare` otherwise.
+/// `false` where some string went unread.
+fn pattern_spellings(
+    cmd: &str,
+    depth: usize,
+    quoted: &mut std::collections::BTreeSet<String>,
+    bare: &mut std::collections::BTreeSet<String>,
+) -> bool {
+    let Ok(toks) = shellseg::lex(cmd) else {
+        return false;
+    };
+    let source: Vec<char> = cmd.chars().collect();
+    for tok in toks {
+        if !tok.text.contains(['[', '{']) {
+            continue;
+        }
+        let spelled = usize::try_from(tok.start)
+            .ok()
+            .zip(usize::try_from(tok.end).ok())
+            .and_then(|(start, end)| source.get(start..end));
+        if spelled.is_some_and(|spelled| quoted_whole(spelled, &tok.text)) {
+            quoted.insert(tok.text.clone());
+        } else {
+            bare.insert(tok.text.clone());
+        }
+        if tok.text.contains(char::is_whitespace)
+            && (depth >= MAX_PATTERN_DEPTH
+                || !pattern_spellings(&tok.text, depth + 1, quoted, bare))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `spelled` is `text` in one pair of single or double quotes, with nothing inside
+/// that a double quote would still read.
+fn quoted_whole(spelled: &[char], text: &str) -> bool {
+    let [open, inside @ .., close] = spelled else {
+        return false;
+    };
+    let inside_is_text = inside.iter().copied().eq(text.chars());
+    match (open, close) {
+        ('\'', '\'') => inside_is_text,
+        ('"', '"') => inside_is_text && !inside.iter().any(|c| matches!(c, '"' | '\\' | '$' | '`')),
+        _ => false,
     }
 }
 
