@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796608601099,
+  "lastUpdate": 1796609335048,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71232,6 +71232,48 @@ window.BENCHMARK_DATA = {
             "value": 101.71102450000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.603, 101.145, 101.711, 102.628, 103.339 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c53bcb7da7a887567866cd4b380c589e568cc909",
+          "message": "A raised alert's leave promotes a task later, so two leaving in one commit count no phantom answer (Closes #7768) (#9150)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96V487W548TB57Y6GHXZ9RB\nPurlis-Persona: steward",
+          "timestamp": "2026-12-07T01:14:19Z",
+          "tree_id": "87be038ab3ba3a33e19ea6a315b84831b50d8a21",
+          "url": "https://github.com/purlis/purlis/commit/c53bcb7da7a887567866cd4b380c589e568cc909"
+        },
+        "date": 1796609323886,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7100815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.685, 0.703, 0.710, 0.710, 0.726 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6065375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.159, 16.445, 16.607, 16.747, 16.788 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5597545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.335, 101.395, 101.560, 101.851, 101.907 ms"
           }
         ]
       }
