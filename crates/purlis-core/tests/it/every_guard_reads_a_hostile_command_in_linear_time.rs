@@ -736,6 +736,17 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
         ),
         (
+            // The same word where `env -S` splits it, or in an option of `env`'s: both were
+            // kept whole, so each substitution copied and read all before it (#9204: 15 s at
+            // 64 KB in a debug build, and 1.1 s in a release one).
+            "substitutions in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one option of env's",
+            Box::new(|b| format!("env -x{}", fill("$(a<<A)", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(
