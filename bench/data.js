@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796653021140,
+  "lastUpdate": 1796653850707,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71988,6 +71988,48 @@ window.BENCHMARK_DATA = {
             "value": 101.231338,
             "unit": "ms",
             "extra": "median of 5 runs: 100.807, 100.837, 101.231, 102.646, 103.402 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "37b3aba3958e2e67eaaf8fa36def59348ac9f4fc",
+          "message": "A CI-file push whose sign-in GitHub refuses waits, instead of ending the approved ask (#8852) (#9187)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97QPJBZY6M5BW2T9T8NQN4Q\nPurlis-Persona: steward",
+          "timestamp": "2026-12-07T13:37:31Z",
+          "tree_id": "afbe1f9a41121f5fe592c6d9b0695be35523359d",
+          "url": "https://github.com/purlis/purlis/commit/37b3aba3958e2e67eaaf8fa36def59348ac9f4fc"
+        },
+        "date": 1796653842394,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3479095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.342, 0.345, 0.348, 0.356, 0.384 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.353105,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.318, 16.321, 16.353, 16.836, 16.873 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.516161,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.984, 101.011, 101.516, 101.567, 102.194 ms"
           }
         ]
       }
