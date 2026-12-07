@@ -64,7 +64,7 @@ pub fn named_by(text: &str) -> Option<&Path> {
 /// a link's line is, cannot be read, or is not a regular file. Opened once, without following
 /// a link and without waiting on a name that would block (a pipe), and judged by what was
 /// opened, so nothing is swapped in between the look and the read.
-pub(super) fn line_of(at: &Path) -> Option<String> {
+pub(crate) fn line_of(at: &Path) -> Option<String> {
     use std::io::Read as _;
     let mut options = std::fs::OpenOptions::new();
     options.read(true);

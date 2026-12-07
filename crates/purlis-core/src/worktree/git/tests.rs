@@ -2251,6 +2251,26 @@ fn every_git_call_reads_its_messages_in_the_c_locale() {
     assert!(!env.iter().any(|(name, _)| *name == "LANG"), "{env:?}");
 }
 
+/// A repository whose config names a promisor remote fetches a missing object the moment a read
+/// needs one, and the remote's `uploadpack` is a program. The runner clears the environment and
+/// sets `GIT_NO_LAZY_FETCH=1` on every call, whatever this process holds; `cloneupdate`'s judge
+/// reads a chat's repository through `git::run` and relies on it. git 2.44+ honours the
+/// variable, and so does Apple's git 2.39.5; the judge's own real-git row is
+/// `cloneupdate`'s `a_promisor_source_is_never_asked_to_fetch_what_it_is_missing`.
+#[test]
+fn every_git_call_runs_with_no_lazy_fetch_whatever_this_process_holds() {
+    for held in [None, Some("0")] {
+        let env = child_env_from("/usr/bin", &|name: &str| {
+            (name == "GIT_NO_LAZY_FETCH").then(|| held.unwrap_or_default().into())
+        });
+        let set: Vec<_> = env
+            .iter()
+            .filter(|(name, _)| *name == "GIT_NO_LAZY_FETCH")
+            .collect();
+        assert_eq!(set, [&("GIT_NO_LAZY_FETCH", "1".to_owned())], "{env:?}");
+    }
+}
+
 /// A child that writes `lines` lines to stderr, `gap_ms` apart, then exits.
 fn writes_slowly(lines: u32, gap_ms: u32) -> Child {
     let script = format!(

@@ -1087,9 +1087,10 @@ export const commands = {
 	 *  **Merge**, pressed on chat `session`'s merge ask: the app reads the request from the forge
 	 *  again, then asks it, with its own login, to merge request `number` of `repo` at exactly
 	 *  `head`, only while the ruleset state the row showed (`ruleset`) is the one it read (R-150),
-	 *  and the ask shows the facts `digest` is of (T1-41). The ask is answered at the press, so a
-	 *  second press merges nothing; where the forge refuses, it waits again and the refusal is
-	 *  said.
+	 *  and the ask shows the facts `digest` is of (T1-41). The ask stays listed, marked as being
+	 *  performed, while the forge is called: a second press merges nothing and is told an earlier
+	 *  press is still running (#9023). Where the forge refuses, it waits again and the refusal is
+	 *  said; where it merges, the ask is answered and goes.
 	 */
 	mergeHeldRequest: (plane: PlaneId, session: number, repo: string, number: number, head: string, ruleset: RulesetShown, digest: string) => typedError<null, string>(__TAURI_INVOKE("merge_held_request", { plane, session, repo, number, head, ruleset, digest })),
 	/**

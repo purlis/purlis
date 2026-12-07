@@ -135,13 +135,35 @@ jobs:
           upper="$(echo "$FORGE" | tr '[:lower:]' '[:upper:]')"
           export "FORGE_LIVE_${upper}_TOKEN=$TOKEN" "FORGE_LIVE_${upper}_OWNER=$OWNER"
           unset TOKEN
-          cargo test -p purlis-core --locked --test it -- --ignored --test-threads=1 --nocapture "forge_contract::${FORGE}_live::" 2>&1 | tee live.out
-          grep -Eq 'test result: ok\. [1-9][0-9]* passed' live.out
+          # Neither half stops the other: a red contract night still compares the scenarios, and
+          # the step fails at its end if either did.
+          contract=0
+          cargo test -p purlis-core --locked --test it -- --ignored --test-threads=1 --nocapture "forge_contract::${FORGE}_live::" 2>&1 | tee live.out || contract=$?
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed' live.out || contract=1
           {
             echo "### $FORGE: $(grep -E '^test result:' live.out | tail -1)"
             echo
             grep -o 'not run live.*' live.out | sed 's/^/- /' || true
           } >> "$GITHUB_STEP_SUMMARY"
+          # Side 1 (A7a, #8838): each scenario runs against the real forge and the fake, and the
+          # two transcripts are compared. Same step, so the token is handed to no other one.
+          # The scrubbed transcript and the outcome word (`tested`, `forge-unavailable` or
+          # `not provisioned`) are kept in the outcome folder, which the next step uploads.
+          # GitHub's only: GitLab's fixture has no scenarios yet.
+          scenarios=0
+          if [ "$FORGE" = github ]; then
+            cargo test -p purlis-core --locked --test it -- --ignored --test-threads=1 --nocapture "forge_scenarios::live::" 2>&1 | tee scenarios.out || scenarios=$?
+            grep -Eq 'test result: ok\. [1-9][0-9]* passed' scenarios.out || scenarios=1
+            # Written before the test asserts, so a red night's summary still says what ran.
+            if [ -s "$OUTCOME/github.scenarios" ]; then
+              {
+                echo "### github scenarios: $(head -1 "$OUTCOME/github.scenarios")"
+                echo
+                tail -n +2 "$OUTCOME/github.scenarios" | sed 's/^/- /'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          [ "$contract" = 0 ] && [ "$scenarios" = 0 ]
       # Whether this forge was tested at all, for the notice job: a night that tested nothing
       # is not a clean one.
       - name: Keep what was tested
