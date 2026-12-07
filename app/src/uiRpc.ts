@@ -3524,6 +3524,32 @@ export type AnswersShown = {
 	 *  recorded (#8761): the project's committed policy reads strict until the person records it.
 	 */
 	root_git_unrecorded: boolean,
+	/**
+	 *  Whether the record of the `.git` at the project's folder was written and purlis has not
+	 *  yet looked again since (#8892): crash safety, cleared once no chat runs whose sandbox
+	 *  purlis cannot vouch for. The committed policy reads strict until it is.
+	 */
+	root_git_settling: boolean,
+	/**
+	 *  **The chats of the project, by number, whose sandbox purlis cannot vouch for** (#8892):
+	 *  each kept running from before this window opened, perhaps started by an earlier purlis
+	 *  that held the `.git` at its folder only where it stood. Record this repository and
+	 *  Publish are refused until each has restarted, and the Notice's Restart chats restarts
+	 *  them.
+	 */
+	root_git_unheld: number[],
+	/**
+	 *  Whether the repository the project's folder is in, above it, is not one purlis recorded,
+	 *  or a `.git` stands between the folder and it (#8892): the committed policy reads strict,
+	 *  and recording this project's folder does not change that.
+	 */
+	root_git_above: boolean,
+	/**
+	 *  Whether the `.git` at the project's folder is a file or a link, not a folder (#8892):
+	 *  it names a repository elsewhere, and Record this repository refuses it, so the Notice
+	 *  says so and offers no press.
+	 */
+	root_git_not_a_folder: boolean,
 	/**  The device id. */
 	device: DeviceShown,
 };

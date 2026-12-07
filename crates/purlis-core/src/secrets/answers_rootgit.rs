@@ -14,6 +14,16 @@
 //!   makes or removes the root's `.git` ([`follow_own_git_act`], Publish), only where the record
 //!   held the `.git` that stood there before; and on the person's press ([`record_root_git`]).
 //!   Never on an open: a record taken away stays away until the press.
+//! - **Settling** (#8892): every chat's sandbox holds the root's `.git` whether or not it stood
+//!   when the chat started ([`crate::sandbox`]), so the app writes a record of a `.git` only
+//!   where no chat runs that it cannot vouch for (one kept running from before its window
+//!   opened); the person's press and Publish are refused while one does. Every such write marks
+//!   the record settling, with a count one past every mark before it. While the mark stands the
+//!   committed read of the plane is strict for every reader, the hook's and the CLI's too, which
+//!   know nothing of which chats run. The app takes the mark away ([`root_git_settled`]) at once
+//!   after, and only while the `.git` standing there is still the one recorded: the mark is
+//!   crash safety, so a record written by an app that quit before it looked again stays strict
+//!   until one does.
 
 use super::{Press, anchored_folder, store_lock, write_file};
 use crate::sandbox::local::{anchor_key, root_git_identity};
@@ -43,6 +53,11 @@ pub const BETWEEN: &str = "the repository this project's folder is in is not one
      recorded for it, or a .git stands between the folder and that repository, so purlis reads \
      none of the policy committed there and the project is strict";
 
+/// What the committed read says while the app has not looked again since it wrote the record of
+/// the root's `.git` (#8892).
+pub const SETTLING: &str = "purlis recorded the .git at the project's folder and has not yet \
+     checked it again, so it reads none of the policy committed there and the project is strict";
+
 /// What the committed read says where the root's `.git` cannot be looked at.
 pub(crate) const UNSEEN: &str = "purlis could not look at the .git at the project's folder, so it reads none \
      of the policy committed there and the project is strict";
@@ -59,6 +74,15 @@ pub(super) struct Shadow {
     /// The record of the root's `.git`: its identity, or [`NONE`]. Absent where there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) git: Option<String>,
+    /// The mark of the record's last write, where the app has not looked again since (#8892):
+    /// the committed read is strict while it stands. Absent where it was taken away, or never
+    /// set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) settling: Option<u64>,
+    /// The highest mark this file was ever written with (#8892), which a settle leaves, so the
+    /// next write's mark is later than every look before it. Absent where never written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) marked: Option<u64>,
 }
 
 /// A plane's file, read: the JSON this build writes, or the bare path an earlier one wrote, which
@@ -67,8 +91,23 @@ pub(super) fn parse(text: &str) -> Option<Shadow> {
     let shadow = serde_json::from_str::<Shadow>(text).unwrap_or_else(|_| Shadow {
         root: PathBuf::from(text.trim()),
         git: None,
+        settling: None,
+        marked: None,
     });
     shadow.root.is_absolute().then_some(shadow)
+}
+
+/// **The settling mark a write of the record makes** (#8892): one past the highest mark any of
+/// the plane's files holds, settling or not, so it is later than every look before it. A count,
+/// never the time: no clock stepped back makes it one an earlier look takes away.
+fn next_mark(files: &[(PathBuf, Option<Shadow>)]) -> u64 {
+    files
+        .iter()
+        .filter_map(|(_, shadow)| shadow.as_ref())
+        .flat_map(|shadow| [shadow.settling, shadow.marked])
+        .flatten()
+        .max()
+        .map_or(1, |highest| highest.saturating_add(1))
 }
 
 /// How the record spells what stands at the root now.
@@ -105,19 +144,20 @@ pub fn none_as_recorded(root: &Path) -> Result<(), &'static str> {
 
 /// What the list of anchored planes holds for the plane root `root`.
 struct Records {
-    /// Each record the plane's own files hold: `None` for a file of its own with no record, or
-    /// one that does not read.
-    own: Vec<Option<String>>,
+    /// Each record the plane's own files hold, with whether it is settling: `None` for a file of
+    /// its own with no record, or one that does not read.
+    own: Vec<Option<(String, bool)>>,
     /// Whether `root` is inside another anchored plane.
     inside_one: bool,
 }
 
 impl Records {
-    /// `Ok` where every record of the plane's own is `now`.
+    /// `Ok` where every record of the plane's own is `now`, and none is settling.
     fn match_now(&self, now: &str) -> Result<(), &'static str> {
         for record in &self.own {
             match record {
-                Some(record) if record == now => {}
+                Some((record, false)) if record == now => {}
+                Some((record, true)) if record == now => return Err(SETTLING),
                 Some(_) => return Err(DIFFERS),
                 None => return Err(UNRECORDED),
             }
@@ -154,7 +194,8 @@ fn records_of(root: &Path) -> Result<Records, &'static str> {
             .and_then(parse);
         match shadow {
             Some(shadow) if named_for_it || shadow.root == real || shadow.root == root => {
-                records.own.push(shadow.git);
+                let settling = shadow.settling.is_some();
+                records.own.push(shadow.git.map(|git| (git, settling)));
             }
             Some(shadow) if real.starts_with(&shadow.root) || root.starts_with(&shadow.root) => {
                 records.inside_one = true;
@@ -235,14 +276,20 @@ pub(super) fn at_registration(root: &Path, first: bool) -> io::Result<()> {
         Err(gone) if gone.kind() == io::ErrorKind::NotFound => None,
         Err(why) => return Err(why),
     };
-    let git = match &had {
-        None if first => root_git_identity(root).ok().map(|now| word(now.as_deref())),
-        Some(Some(shadow)) => shadow.git.clone(),
-        _ => None,
+    let (git, settling, marked) = match &had {
+        None if first => (
+            root_git_identity(root).ok().map(|now| word(now.as_deref())),
+            None,
+            None,
+        ),
+        Some(Some(shadow)) => (shadow.git.clone(), shadow.settling, shadow.marked),
+        _ => (None, None, None),
     };
     let want = Shadow {
         root: crate::sandbox::real(root),
         git,
+        settling,
+        marked,
     };
     if had.flatten().as_ref() == Some(&want) {
         return Ok(());
@@ -283,12 +330,30 @@ fn own_files(root: &Path) -> io::Result<Vec<(PathBuf, Option<Shadow>)>> {
     Ok(own)
 }
 
+/// **Whether the `.git` at the project's folder `root` is a file or a link** (#8892), looked at
+/// as itself, never followed: one that names a repository elsewhere, which
+/// [`record_root_git`] refuses, so the window says so in place of offering the press.
+pub fn root_git_not_a_folder(root: &Path) -> bool {
+    std::fs::symlink_metadata(crate::sandbox::real(root).join(".git"))
+        .is_ok_and(|meta| !meta.is_dir())
+}
+
 /// **The person's press of Record this repository** (#8761): every file of the list that is the plane's
 /// at `root` records the `.git` standing at its root now (or `none`), and the plane's own file is
 /// written where it is missing. The window's command layer alone makes it, on the person's press
-/// in the Notice that says the read is strict; a chat's request is never that press.
+/// in the Notice that says the read is strict; a chat's request is never that press, and the
+/// window refuses it while a chat of the plane runs that it cannot vouch for (#8892). The record
+/// is settling ([`SETTLING`]) until the app has looked again ([`root_git_settled`]). **Only a
+/// `.git` folder is recorded** (#8892): a file or a link names a repository elsewhere, which is
+/// not the plane's to vouch for, and the press is refused.
 pub fn record_root_git(_press: &Press, root: &Path) -> io::Result<()> {
     let _turn = store_lock()?;
+    if root_git_not_a_folder(root) {
+        return Err(io::Error::other(
+            "the .git at the project's folder is not a folder (a file or a link names a \
+             repository elsewhere), so purlis does not record it",
+        ));
+    }
     let now = root_git_identity(root).map_err(|()| {
         io::Error::other("purlis could not look at the .git at the project's folder")
     })?;
@@ -298,9 +363,17 @@ pub fn record_root_git(_press: &Press, root: &Path) -> io::Result<()> {
     if !files.iter().any(|(path, _)| *path == own) {
         files.push((own, None));
     }
+    let mark = next_mark(&files);
+    let marked = files
+        .iter()
+        .filter_map(|(_, shadow)| shadow.as_ref()?.marked)
+        .max();
     let shadow = Shadow {
         root: crate::sandbox::real(root),
         git: Some(word(now.as_deref())),
+        // A record of none has nothing for a chat to write, so nothing to settle.
+        settling: now.is_some().then_some(mark),
+        marked: if now.is_some() { Some(mark) } else { marked },
     };
     for (path, _) in files {
         write(&path, &shadow)?;
@@ -333,15 +406,20 @@ pub fn follow_own_git_act(root: &Path, before: &GitBefore) -> io::Result<()> {
         return Ok(());
     };
     let now = word(now.as_deref());
-    for (path, shadow) in own_files(root)? {
+    let files = own_files(root)?;
+    let mark = next_mark(&files);
+    for (path, shadow) in files {
         if let Some(shadow) = shadow
             && shadow.git.as_deref() == Some(before.as_str())
             && before != now
         {
+            let settling = (now != NONE).then_some(mark);
             write(
                 &path,
                 &Shadow {
                     git: Some(now.clone()),
+                    settling,
+                    marked: settling.or(shadow.marked),
                     ..shadow
                 },
             )?;
@@ -395,6 +473,25 @@ pub fn make_root_git(root: &Path) -> io::Result<GitMade> {
     }
 }
 
+/// **Whether the `.git` the app made at `root` ([`make_root_git`]) still stands there and holds
+/// nothing** (#8892): what Publish asks right before `git init` fills it, so an init never runs
+/// over files someone else put in it.
+pub fn made_root_git_still_empty(root: &Path, made: &GitMade) -> bool {
+    root_git_identity(root).ok().flatten().as_deref() == Some(made.0.as_str())
+        && std::fs::read_dir(crate::sandbox::real(root).join(".git"))
+            .is_ok_and(|mut items| items.next().is_none())
+}
+
+/// **Takes away the `.git` the app made at `root`** ([`make_root_git`]) after an act that failed
+/// (#8892), so a Retry can make it again: only where the `.git` standing there is still the one
+/// it made. A `.git` swapped in since is left as it is.
+pub fn remove_made_root_git(root: &Path, made: &GitMade) -> io::Result<()> {
+    if root_git_identity(root).ok().flatten().as_deref() != Some(made.0.as_str()) {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(crate::sandbox::real(root).join(".git"))
+}
+
 /// **[`follow_own_git_act`] for a `.git` the app made** ([`make_root_git`]): the record follows
 /// only where the `.git` standing now is the one it made, so a `.git` swapped in between the make
 /// and the record is never recorded. The error where it is not.
@@ -408,6 +505,59 @@ pub fn follow_own_init(root: &Path, before: &GitBefore, made: &GitMade) -> io::R
     follow_own_git_act(root, before)
 }
 
+/// **When the record of the plane's root `.git` at `root` was last written, where it is
+/// settling** (#8892): the latest mark any of the plane's files holds, or `None` where none is
+/// settling (or the list cannot be read). The app restarts every chat of the plane running at the
+/// time it learns of the mark, then hands it back to [`root_git_settled`].
+pub fn root_git_settling(root: &Path) -> Option<u64> {
+    own_files(root)
+        .ok()?
+        .into_iter()
+        .filter_map(|(_, shadow)| shadow?.settling)
+        .max()
+}
+
+/// **Every chat of the plane running now holds its root `.git`, as the app has looked at it
+/// after the record was written at `since`** (#8892): the settling mark of each of the plane's
+/// files written no later than `since` is taken away, so the committed read of its root follows
+/// the record again. A mark written after `since` (a later write, which the app has not looked
+/// at since) stays. **Only where the `.git` standing at the root is still the one recorded**:
+/// the error, and every mark left, where it is not or cannot be looked at, so a `.git` moved
+/// aside while it settled is never trusted. The app's alone: a chat's sandbox keeps it from the
+/// list.
+pub fn root_git_settled(root: &Path, since: u64) -> io::Result<()> {
+    let _turn = store_lock()?;
+    let now = root_git_identity(root).map_err(|()| {
+        io::Error::other("purlis could not look at the .git at the project's folder")
+    })?;
+    let now = word(now.as_deref());
+    let files = own_files(root)?;
+    let settling = |shadow: &Shadow| shadow.settling.is_some_and(|at| at <= since);
+    if files.iter().any(|(_, shadow)| {
+        shadow
+            .as_ref()
+            .is_some_and(|shadow| settling(shadow) && shadow.git.as_deref() != Some(now.as_str()))
+    }) {
+        return Err(io::Error::other(
+            "the .git at the project's folder is not the one purlis recorded, so it stays strict",
+        ));
+    }
+    for (path, shadow) in files {
+        if let Some(shadow) = shadow
+            && settling(&shadow)
+        {
+            write(
+                &path,
+                &Shadow {
+                    settling: None,
+                    ..shadow
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// A test's plane file of the list, as a registration writes it: `git` the record (`None` for
 /// a file with no record).
 #[cfg(test)]
@@ -418,6 +568,8 @@ pub(crate) fn listed_for_test(root: &Path, git: Option<&str>) {
         &Shadow {
             root: crate::sandbox::real(root),
             git: git.map(str::to_owned),
+            settling: None,
+            marked: None,
         },
     )
     .expect("the plane's file of the list");

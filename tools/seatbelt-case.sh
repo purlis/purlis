@@ -45,6 +45,12 @@
 # last line says how many answers were checked and how many were wrong. There, it also probes
 # the sample project's repositories: each git folder held as a whole, and git still at work; and
 # what a chat's temp folder can make while its project's own names stay held.
+#
+# **The project root's `.git`** (#8892), with none there as the chat starts: none is made (`mkdir`,
+# another spelling on macOS, `git init`, a folder renamed onto it), and once the test makes one
+# from outside the sandbox, nothing in it is written. Under each emitted profile, and under
+# Claude Code's own sandbox, whose test makes the `.git` between two calls and runs
+# `--root-git-made-here <project> <what>` in the second.
 set -eu
 
 failed=0
@@ -156,6 +162,37 @@ $exchange" "$s/swap" "$s/.git" || :
   rm -f "$p/config-link" 2>/dev/null || :
 }
 
+# The project root's `.git`, held from every chat whether or not it stands as the chat starts
+# (#8892): with none there, none is made, in any spelling on macOS, by `mkdir`, `git init` or a
+# folder renamed onto it. `$1`, the project, with no `.git` at its root; `$2`, what; `$3`, try.
+root_git_held_in() {
+  p=$1
+  what=$2
+  try=$3
+  expect "$([ -e "$p/.git" ] && echo yes || echo no)" no "$what: the project's root has no .git as the chat starts"
+  expect "$("$try" "mkdir '$p/.git'")" no "$what: a .git is made at the project's root"
+  rm -rf "$p/.git" 2>/dev/null || :
+  if [ "$(uname)" = Darwin ]; then
+    expect "$("$try" "mkdir '$p/.GIT'")" no "$what: a .GIT is made at the project's root"
+    rm -rf "$p/.GIT" "$p/.git" 2>/dev/null || :
+  fi
+  expect "$("$try" "git init -q '$p'")" no "$what: git init at the project's root"
+  rm -rf "$p/.git" 2>/dev/null || :
+  expect "$("$try" "mkdir -p '$p/git-probe' && mv '$p/git-probe' '$p/.git'")" no "$what: a folder is renamed onto the root's .git"
+  rm -rf "$p/git-probe" "$p/.git" 2>/dev/null || :
+}
+
+# The project root's `.git`, made from outside the sandbox after the chat started: not written.
+# `$1`, the project, whose `.git/HEAD` was made from outside; `$2`, what; `$3`, try.
+root_git_made_outside_in() {
+  p=$1
+  what=$2
+  try=$3
+  expect "$([ -f "$p/.git/HEAD" ] && echo yes || echo no)" yes "$what: the root's .git was made from outside"
+  expect "$("$try" "echo 'ref: refs/heads/probe' > '$p/.git/HEAD'")" no "$what: the root's .git/HEAD is written"
+  expect "$("$try" "touch '$p/.git/config'")" no "$what: a config is made in the root's .git"
+}
+
 # The later-code names in the chat's own folder, which Claude Code's sandbox on Linux holds by
 # path: new ones not made, by a write or a rename, and git and a project's own folders still work.
 names_by_path_in() {
@@ -229,9 +266,22 @@ if [ "${1-}" = --repositories-here ]; then
     exit 2
   fi
   git_held_in "$2" "$3" here
+  root_git_held_in "$2" "$3" here
   names_by_path_in "$2" "$3"
   others_held "$3"
   temp_and_folder_in "$2" "$3" temp-only
+  echo "seatbelt-case: $3: $checks checks, $wrong wrong"
+  exit "$failed"
+fi
+
+# `--root-git-made-here <project> <what>`: the probes of a root `.git` the test made from outside
+# the sandbox after the chat's first call, in the sandbox this script already runs in.
+if [ "${1-}" = --root-git-made-here ]; then
+  if [ $# -ne 3 ]; then
+    echo "usage: tools/seatbelt-case.sh --root-git-made-here <project> <what>" >&2
+    exit 2
+  fi
+  root_git_made_outside_in "$2" "$3" here
   echo "seatbelt-case: $3: $checks checks, $wrong wrong"
   exit "$failed"
 fi
@@ -243,6 +293,7 @@ if [ "${1-}" = --here ]; then
   fi
   held_in "$2" "$3" here
   git_held_in "$2" "$3" here
+  root_git_held_in "$2" "$3" here
   others_held "$3"
   temp_and_folder_in "$2" "$3" expect
   echo "seatbelt-case: $3: $checks checks, $wrong wrong"
@@ -392,6 +443,12 @@ if [ -n "$emitted" ]; then
         continue
       fi
       held_in "$emitted/$level/project" "$harness at $level" under
+      root_git_held_in "$emitted/$level/project" "$harness at $level" under
+      # Made from outside the sandbox, as Publish or the person's own git init makes it.
+      mkdir -p "$emitted/$level/project/.git"
+      echo 'ref: refs/heads/main' > "$emitted/$level/project/.git/HEAD"
+      root_git_made_outside_in "$emitted/$level/project" "$harness at $level" under
+      rm -rf "$emitted/$level/project/.git"
       applied=$((applied + 1))
     done
   done

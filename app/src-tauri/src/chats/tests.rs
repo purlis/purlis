@@ -14176,3 +14176,157 @@ fn a_chat_reattached_from_a_host_that_recorded_no_start_reads_the_policy_in_forc
     chats.started_afresh(CHAT_ID);
     assert_eq!(chats.start_recorded(3), None);
 }
+
+/// A chat open as number `session`, as the window holds one, with no program started for it.
+fn open_without_a_program(chats: &Chats, session: u32) {
+    lock(&chats.open).insert(
+        session,
+        Running {
+            chat: Chat::default(),
+            how: Reopened::Resumed(SessionId::new(ID).expect("an id")),
+            harness: Some(Harness::ClaudeCode),
+            declared: None,
+            workspace: None,
+            confinement: None,
+            confines: None,
+            started_with: StartedWith::default(),
+            composed_by_its_host: false,
+            pools_unknown: false,
+            ran: None,
+            grants_as: None,
+            skills: None,
+            plane_skills: true,
+            skills_read: Default::default(),
+            last_prompt: None,
+            runs_as: None,
+            runners_word: None,
+            reports_verified: false,
+            clones_at_start: None,
+            prompt_key: None,
+        },
+    );
+}
+
+/// A chat open as number `session` with its program running in its sandbox, which holds the
+/// project's root `.git` where `holds`, as compiled for `project`.
+fn running_in(chats: &Chats, session: u32, project: &Path, holds: bool) {
+    open_without_a_program(chats, session);
+    let mut open = lock(&chats.open);
+    let running = open.get_mut(&session).expect("open");
+    running.confines = Some(purlis_core::sandbox::Confines {
+        roots_git: holds.then(|| project.join(".git")),
+        ..Default::default()
+    });
+    running.ran = Some(purlis_session_protocol::session::RunSandbox::By(
+        "seatbelt".to_owned(),
+    ));
+}
+
+/// #8892, round 3: every sandbox this build compiles denies the project's root `.git`, so only a
+/// sandboxed chat whose start this window did not record holding it (one kept running from
+/// before the window opened) is unheld, and whatever stands at the root now: a `.git` moved
+/// aside, or none yet, never takes it off the list. A shell, a chat run without the sandbox and
+/// a runner's chat are left out, each on purpose.
+#[test]
+fn only_a_chat_whose_start_is_not_on_record_holding_the_root_git_is_unheld() {
+    let project = tempfile::tempdir().expect("a project");
+    let chats = Chats::new().in_project(project.path());
+    // Put back running: its start's hold is not on record.
+    running_in(&chats, 1, project.path(), false);
+    // Started by this window: its sandbox denies the `.git`.
+    running_in(&chats, 2, project.path(), true);
+    // Put back from a host whose record cannot be read: taken as sandboxed, and not vouched for.
+    open_without_a_program(&chats, 3);
+    // A shell.
+    open_without_a_program(&chats, 4);
+    lock(&chats.open).get_mut(&4).expect("open").harness = None;
+    // Run without the sandbox, by the person's opt-out.
+    running_in(&chats, 5, project.path(), false);
+    lock(&chats.open).get_mut(&5).expect("open").ran =
+        Some(purlis_session_protocol::session::RunSandbox::Off);
+    // A runner's chat, in the runner's own copy of the project.
+    running_in(&chats, 6, project.path(), false);
+    lock(&chats.open)
+        .get_mut(&6)
+        .expect("open")
+        .composed_by_its_host = true;
+
+    assert_eq!(chats.unheld_root_git(), [1, 3], "no .git stands yet");
+    std::fs::create_dir(project.path().join(".git")).expect("a .git");
+    assert_eq!(chats.unheld_root_git(), [1, 3]);
+    std::fs::rename(project.path().join(".git"), project.path().join("aside")).expect("aside");
+    assert_eq!(chats.unheld_root_git(), [1, 3], "the .git moved aside");
+    chats.its_program_ended(1);
+    assert_eq!(
+        chats.unheld_root_git(),
+        [3],
+        "a program that ended writes nothing"
+    );
+    for session in [1, 2, 3, 4, 5, 6] {
+        chats.close(session).ok();
+    }
+}
+
+/// #8892, round 4: a chat whose start held the root `.git` under the project's real path is held
+/// in a window that opened the project through a link to it, and the other way round: the paths
+/// are compared as they are on disk, never as spelt, so a linked project lists no chat for ever.
+#[cfg(unix)]
+#[test]
+fn a_chat_holding_the_root_git_is_held_whatever_path_the_project_was_opened_by() {
+    let scratch = tempfile::tempdir().expect("a folder");
+    let real = scratch.path().join("project");
+    std::fs::create_dir(&real).expect("the project");
+    let linked = scratch.path().join("linked");
+    std::os::unix::fs::symlink(&real, &linked).expect("a link to it");
+    // Opened through the link, a start that held the real path.
+    let chats = Chats::new().in_project(&linked);
+    running_in(&chats, 1, &real.canonicalize().expect("real"), true);
+    assert!(chats.unheld_root_git().is_empty(), "opened through a link");
+    chats.close(1).ok();
+    // Opened by its real path, a start that held it through the link.
+    let chats = Chats::new().in_project(&real);
+    running_in(&chats, 2, &linked, true);
+    assert!(chats.unheld_root_git().is_empty(), "held through a link");
+    chats.close(2).ok();
+    // A start that held another project's `.git` is still not vouched for.
+    let other = scratch.path().join("other");
+    std::fs::create_dir(&other).expect("another project");
+    let chats = Chats::new().in_project(&real);
+    running_in(&chats, 3, &other, true);
+    assert_eq!(chats.unheld_root_git(), [3], "another project's .git");
+    chats.close(3).ok();
+}
+
+/// #8892, round 3: a chat kept running from before the window opened refuses the press of
+/// Record this repository and Publish, each naming it and saying to restart it, until a run the
+/// window started holding the `.git` replaces it.
+#[test]
+fn a_chat_kept_running_from_before_the_window_refuses_record_and_publish_until_it_restarts() {
+    let project = tempfile::tempdir().expect("a project");
+    std::fs::create_dir(project.path().join(".git")).expect("a .git");
+    let chats = Chats::new().in_project(project.path());
+    running_in(&chats, 4, project.path(), false);
+    for lead in [
+        "purlis did not record the repository",
+        "purlis did not publish the project",
+    ] {
+        let refused = crate::answers::refused_while_unheld(&chats, lead).expect_err(lead);
+        assert!(refused.starts_with(lead), "{refused}");
+        assert!(refused.contains("chat 4"), "{refused}");
+        assert!(refused.contains("Restart chats"), "{refused}");
+        assert!(
+            refused.contains("end that program yourself, or log out or restart the computer"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("restarting purlis does not end it"),
+            "{refused}"
+        );
+    }
+    // Its restart: a run this window started, whose sandbox denies the `.git`.
+    running_in(&chats, 7, project.path(), true);
+    chats.close(4).ok();
+    crate::answers::refused_while_unheld(&chats, "purlis did not record the repository")
+        .expect("every chat running holds it");
+    chats.close(7).ok();
+}
