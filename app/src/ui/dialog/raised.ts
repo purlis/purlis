@@ -107,6 +107,8 @@ const tell = () => {
 
 function promote() {
   if (shown !== null || queue.length === 0 || !quiet()) return;
+  // One let go in this commit leaves a task later and looks again then: no caller may show it first.
+  if (letGo.has(queue[0])) return;
   shown = queue[0];
   tell();
 }
