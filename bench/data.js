@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796670141412,
+  "lastUpdate": 1796670471184,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72324,6 +72324,48 @@ window.BENCHMARK_DATA = {
             "value": 101.091638,
             "unit": "ms",
             "extra": "median of 5 runs: 100.585, 100.689, 101.092, 101.554, 102.663 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3c2c0368b1ea114895f5fb573e631be5034a8cb8",
+          "message": "Forge refusal text follow-ups: tag pushes, GitLab protection rules, whole-name mutations (Closes #9178) (#9209)\n\nText and count only: no refuse, hold or carry decision changes.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97JRS3BDNS4J2YHTH88YSE8\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T18:17:25Z",
+          "tree_id": "5fb4718c9f851d36139da6eb2ef19d195a8562e6",
+          "url": "https://github.com/purlis/purlis/commit/3c2c0368b1ea114895f5fb573e631be5034a8cb8"
+        },
+        "date": 1796670459811,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6216295000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.621, 0.621, 0.622, 0.631, 0.634 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.457572499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.323, 16.453, 16.458, 16.460, 16.512 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.364881,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.663, 100.985, 101.365, 101.933, 102.179 ms"
           }
         ]
       }
