@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796651864570,
+  "lastUpdate": 1796653021140,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71946,6 +71946,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0045685,
             "unit": "ms",
             "extra": "median of 5 runs: 100.626, 100.693, 101.005, 101.458, 102.442 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dc60a722a687a65eee9c2b77835d80669de5ed31",
+          "message": "The seal key's ownership check keeps no value it has not proven its own (Closes #7830) (#9192)\n\nThe check now deletes the item before any copy of its value is kept, a delete\nthat removes nothing is no proof, and probe spares an older build wrote are\nnever made the key. The press for a new key also reads the lists under a\ndisplaced key, so purlis's own list is never named for deletion.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97QVQW14PXHBXRAMWKA23XR\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T12:50:28Z",
+          "tree_id": "723129930495fa1b5762aff89831e07aad04c383",
+          "url": "https://github.com/purlis/purlis/commit/dc60a722a687a65eee9c2b77835d80669de5ed31"
+        },
+        "date": 1796653008503,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5578784999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.557, 0.558, 0.561, 0.563 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.226658999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.141, 16.202, 16.227, 16.297, 16.434 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.231338,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.807, 100.837, 101.231, 102.646, 103.402 ms"
           }
         ]
       }
