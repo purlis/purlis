@@ -653,6 +653,7 @@ fn a_record_that_does_not_read_is_what_the_refusal_says_not_another_chats_name()
 /// The ask that lets a chat push a branch is answered by the person, never by the chat.
 #[test]
 fn the_advice_for_a_held_name_says_the_allow_is_the_persons_press() {
+    purlis_core::unsteered!();
     let advice = purlis_core::forge::proxy::Refusal::AnothersBranchName
         .advice()
         .expect("a way round");

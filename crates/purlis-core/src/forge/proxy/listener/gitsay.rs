@@ -511,6 +511,20 @@ mod tests {
         }
     }
 
+    /// A project folder whose id does not read holds every name, so the refusal says that, and
+    /// never "push under another name", which would be no way out.
+    #[test]
+    fn an_unread_project_id_is_what_the_refusal_says() {
+        let said = reason_for(Refusal::ProjectIdUnread);
+        assert_eq!(
+            said,
+            "purlis: it could not read this project's folder to get its id, so it makes no new \
+             branch under any name; ask the person to check that the folder is there"
+        );
+        assert!(!said.contains("push under another name"), "{said}");
+        assert!(said.len() <= MOST_REASON, "{said}");
+    }
+
     #[test]
     fn a_reason_is_one_short_line() {
         assert_eq!(one_line("a\r\nb\u{0}  c"), "a b c");
