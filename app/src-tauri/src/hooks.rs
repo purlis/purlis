@@ -4032,9 +4032,11 @@ impl ChatBoard for Hooks {
 /// said by the same run, which begins the turn on the board and everywhere a prompt does: the
 /// turn counted, its old asks withdrawn as blocks, the mark of a Notice of a turn before over.
 /// `None` for a helper's tool, a line of a harness nested in the chat, or a chat the board has
-/// running.
+/// running; and for any line of a harness that does not name its helpers' lines
+/// (`Doing::helpers_unnamed`, #8949: opencode), where a helper's tool after the chat's `Stop`
+/// cannot be told from the chat's own.
 fn a_prompt_it_missed(board: &Mutex<Board>, said: &purlis_core::hookwire::Doing) -> Option<Report> {
-    if said.agent.is_some() || !said.doing.starts_a_tool_of_its_own() {
+    if said.agent.is_some() || said.helpers_unnamed || !said.doing.starts_a_tool_of_its_own() {
         return None;
     }
     misses_its_prompt(&held_board(board), said.chat, &said.speaker).then(|| Report {

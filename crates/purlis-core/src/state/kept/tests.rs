@@ -198,6 +198,7 @@ fn with_no_window_the_host_moves_its_board_by_what_the_lines_say() {
             chat: 1,
             doing,
             agent: None,
+            helpers_unnamed: false,
             speaker: speaker.clone(),
         })
     };

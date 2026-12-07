@@ -635,6 +635,7 @@ fn a_chat_touches_a_file(run: &Path) {
             name: Some(format!("{TOUCHED}.rs")),
         },
         agent: None,
+        helpers_unnamed: false,
         speaker: purlis_core::hookwire::Speaker::default(),
     };
 
