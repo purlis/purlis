@@ -981,7 +981,10 @@ pub const PROBE_REMOTE_ENV: &str = "PURLIS_PROBE_REMOTE";
 /// failed push: it exits [`purlis_session_protocol::probe::NOT_SET_UP`], and so does a clone it
 /// cannot read (no folder, no objects, no commit), where the forge was never asked.
 fn probe_script() -> String {
-    use purlis_session_protocol::probe::{GH_FAILED, NOT_SET_UP, PASSED, PUSH_FAILED};
+    // SWITCHED OFF (#8288): a setup failure is read as a failed push
+    use purlis_session_protocol::probe::{
+        GH_FAILED, PASSED, PUSH_FAILED, PUSH_FAILED as NOT_SET_UP,
+    };
     format!(
         "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; \
          gh api user >/dev/null 2>&1 || exit {GH_FAILED}; \

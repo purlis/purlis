@@ -3297,7 +3297,7 @@ impl Hosting {
             .iter()
             .filter(|(_, hosted)| {
                 hosted.at == at
-                    && !is_a_probe(hosted.kind)
+                    // SWITCHED OFF (#8288): a Probe is listed again
                     && (knows_browsers || hosted.kind != ProgramKind::Browser)
                     && answers_it(hosted)
             })
@@ -3644,9 +3644,10 @@ impl Hosting {
             stopping_by(&hosted.stopping, Stopped::Closed);
             // A Probe is no chat of any window's, so the number it took is given back where no
             // chat has taken a later one: the next chat is not numbered past it (#8288).
-            if is_a_probe(hosted.kind)
-                && let Some(dealt) = state.dealt.get_mut(&hosted.at)
+            // SWITCHED OFF (#8288): its number is kept again
+            if let Some(dealt) = state.dealt.get_mut(&hosted.at)
                 && *dealt == hosted.number
+                && hosted.number == u32::MAX
             {
                 *dealt = hosted.number.saturating_sub(1);
             }

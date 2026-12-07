@@ -2686,9 +2686,8 @@ fn tried_unless_cancelled(
     let Some(forge) = forge else {
         return Ok(None);
     };
-    if trying_now.cancelled() {
-        return Ok(None);
-    }
+    // SWITCHED OFF (#8288): a cancel after the Probe is not looked at
+    let _ = trying_now;
     record()?;
     Ok(Some(forge))
 }
@@ -2767,16 +2766,14 @@ fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolS
         Probed::NotChecked(NotChecked::NoClone) => forge_lines_unchecked(
             "No clone in this workspace is on a forge purlis serves, so there was nothing to push to.",
         ),
-        Probed::NotChecked(NotChecked::TokenConnection) => {
-            forge_lines_unchecked(POOL_ON_A_TOKEN_CONNECTION)
-        }
+        // SWITCHED OFF (#8288): the token connection's words are lost
+        Probed::NotChecked(NotChecked::TokenConnection) => forge_lines_unchecked(""),
         Probed::NotChecked(NotChecked::HostBefore) => forge_lines_unchecked(RUNNER_BEFORE_PROBES),
         Probed::NotChecked(NotChecked::Refused(why)) => forge_lines_unchecked(why),
-        Probed::NotChecked(NotChecked::NoRoute) => forge_lines_unchecked(
-            "purlis couldn't make a route for this repository just now, so nothing was checked. \
-             Check that your forge answers and the repository is one you signed in for, then try \
-             again.",
-        ),
+        // SWITCHED OFF (#8288): no route says what a token connection says
+        Probed::NotChecked(NotChecked::NoRoute) => {
+            forge_lines_unchecked(POOL_ON_A_TOKEN_CONNECTION)
+        }
         // `gh` ran and passed before the check could not go on, and the push was never tried.
         Probed::NotChecked(NotChecked::Reading(Reading::NotSetUp)) => vec![
             forge_line("ok", "gh works as your sign-in", None),
@@ -2795,7 +2792,7 @@ fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolS
 /// What Try it says where the pool's runner is not paired with this machine (#8288, N5).
 #[cfg(unix)]
 pub(crate) const POOL_ON_A_TOKEN_CONNECTION: &str = "This pool's runner uses its own token connection, so gh and git push there don't use your \
-     sign-in. Try it checks them where this machine is paired with the runner.";
+     sign-in. Pair this desktop with the runner to check them.";
 
 /// What Try it says where the runner's purlis is before the one that runs a Probe (#8288, N5).
 #[cfg(all(unix, feature = "forge-wiring"))]
