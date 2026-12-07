@@ -4987,7 +4987,10 @@ write into this folder cannot make its own text arrive as the person's.
   one-item writer (`keyhold::HOLD_ARG`), which any program can start, refuses it: no other program
   can put a key of its choosing there. **A key item already there is used only once the app has
   shown it owns it**: it makes the item again in place with the same key, which the Keychain lets
-  only the item's owner do. An item another program owns (after an update macOS treats as a
+  only the item's owner do. **Off macOS the check does not run** (#9224): a keyring there lets
+  every program of the person's in, so no item is another program's, the check would prove
+  nothing, and its delete would only open a moment where nothing holds the key. An item there is
+  taken as the app's own, and nothing is deleted. An item another program owns (after an update macOS treats as a
   different app) makes every sealed answer read as broken. **Make a new key and accept** (#7714,
   the window's alone) then lists the accounts under `purlis-seal`, deletes the spares, every
   anchor and the old list of replaced planes (below), after keeping the new key in its spare and
@@ -5023,7 +5026,13 @@ write into this folder cannot make its own text arrive as the person's.
   read and the press's sweep cover every depth (#7734's round 5). A kill between the delete and
   the spare's write loses the key. Where the spare's write and the item's both fail, the running
   app still holds the value: it seals nothing with it, and writes it back once the keychain takes
-  it (#9193).
+  it (#9193). While an item purlis cannot prove its own is where the key goes, the value stays
+  held until that item goes; a press of Accept then answers as for another program's key and
+  gives the held value up, so the window offers Make a new key and accept, which a restart
+  reaches too (#9225). A new key Make a new key and accept finds only held this way (its check
+  of the spare deleted it and neither write took it back) is used even where writing it at rest
+  again fails, with nothing at rest: should the later write of the key item fail too, the list it
+  sealed reads as unvouched after the next press (#9225).
   **With no key item, no spare, and an anchor or a list still under `purlis-seal`, the key was
   lost** (#9193): no new one is made in silence, every sealed answer reads as broken, and Make a
   new key and accept makes one and keeps the projects on the list. Off macOS no item can be
