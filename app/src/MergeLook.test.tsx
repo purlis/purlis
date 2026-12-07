@@ -54,7 +54,14 @@ const hold = (shown: Partial<MergeShown> = {}, head = HEAD): Shown => ({
   ],
   source: "merge-hold",
   chain: ["steward 3"],
-  answer: { via: "merge-hold", repo: "o/r", number: 12, head, facts: facts(shown) },
+  answer: {
+    via: "merge-hold",
+    repo: "o/r",
+    number: 12,
+    head,
+    facts: facts(shown),
+    performing: null,
+  },
   risk: {
     class: "merge",
     why: `Merges request 12 of o/r at ${head.slice(0, 7)} into main, with no undo`,
@@ -199,6 +206,30 @@ describe("who looked at a held merge's head (T1-41)", () => {
     await vi.waitFor(() =>
       expect(sent("merge_held_request")).toEqual([expect.objectContaining({ head: MOVED })]),
     );
+  });
+
+  it("draws a hold whose press is running as in progress, its answers off (#9156)", async () => {
+    const sent = core();
+    const running = "Enqueueing now. Waiting for the forge's answer.";
+    const waiting = hold();
+    render(
+      <MergeHoldNotice
+        plane={PLANE}
+        session={SESSION}
+        asks={[
+          { ...waiting, answer: { ...waiting.answer, performing: running } as Shown["answer"] },
+        ]}
+      />,
+    );
+    expect(notice().textContent).toContain(running);
+    for (const name of ["Merge", "Don't merge"]) {
+      const button = within(notice()).getByRole("button", { name });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await userEvent.click(button);
+    }
+    expect(sent("reread_held_merge")).toEqual([]);
+    expect(sent("merge_held_request")).toEqual([]);
+    expect(sent("dont_merge_held_request")).toEqual([]);
   });
 
   it("View changes marks the head SHA as viewed: it shows the request's changes at the row's head (R-302)", async () => {

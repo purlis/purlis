@@ -137,6 +137,9 @@
     "eslint": {
       "minimatch": "^11.0.8"
     },
+    "mocha": {
+      "glob": "^14.0.6"
+    },
     "readdir-glob@3": {
       "minimatch": "^11.0.8"
     }

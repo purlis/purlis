@@ -519,69 +519,173 @@ pub(super) enum ActRoute {
 }
 
 /// The act `method` on `rel` is by its route, if it is one ([`ActRoute`]).
+///
+/// **It reads what [`crate::heldact::recognise`] reads** (#7854), case included, and beyond it only
+/// the merge routes the recogniser does not hold: GitLab's merge-when-pipeline-succeeds and its
+/// cancel, and any route [`opens_a_merge`] holds in another case. GitHub's tag made through
+/// `git/refs` is not here: it is refused as the ref write it is ([`writes_a_ref`]).
 pub(super) fn act_route(kind: Kind, method: &str, rel: &[String]) -> Option<ActRoute> {
     // Read as the recogniser reads it: a decoded `/` is a break.
-    let rel: Vec<String> = rel
-        .iter()
-        .flat_map(|s| s.split('/'))
-        .map(str::to_owned)
-        .collect();
-    let is =
-        |methods: &[&str], pattern: &[&str]| methods.contains(&method) && matches(&rel, pattern);
-    // `pattern` and at least one segment after it.
+    let segments: Vec<&str> = rel.iter().flat_map(|s| s.split('/')).collect();
+    // `pattern`, and whatever follows it.
     let under = |methods: &[&str], pattern: &[&str]| {
         methods.contains(&method)
-            && rel.len() > pattern.len()
-            && matches(&rel[..pattern.len()], pattern)
+            && segments.len() >= pattern.len()
+            && segments.iter().zip(pattern).all(|(seg, pat)| match *pat {
+                "*" => true,
+                "#" => !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()),
+                fixed => *seg == fixed,
+            })
+    };
+    // `pattern` and nothing more.
+    let is = |methods: &[&str], pattern: &[&str]| {
+        segments.len() == pattern.len() && under(methods, pattern)
     };
     const EDITS: &[&str] = &["PUT", "PATCH", "DELETE"];
     let act = match kind {
         Kind::GitHub => {
             if is(&["PUT"], &["pulls", "#", "merge"]) {
-                ActRoute::Merge { holdable: true }
-            } else if is(&["POST"], &["merges"]) {
-                ActRoute::Merge { holdable: false }
+                Some(ActRoute::Merge { holdable: true })
+            } else if is(&["POST", "PUT", "PATCH", "DELETE"], &["merges"]) {
+                Some(ActRoute::Merge { holdable: false })
             } else if is(&["POST"], &["releases"]) {
-                ActRoute::ReleaseOrTag { holdable: true }
+                Some(ActRoute::ReleaseOrTag { holdable: true })
             } else if under(EDITS, &["releases"])
-                || under(&["POST"], &["releases", "*"])
+                || under(&["POST"], &["releases", "assets"])
+                || under(&["POST"], &["releases", "*", "assets"])
                 || under(EDITS, &["git", "refs", "tags"])
             {
-                ActRoute::ReleaseOrTag { holdable: false }
-            } else if is(&["POST"], &["forks"]) {
-                ActRoute::Fork
+                Some(ActRoute::ReleaseOrTag { holdable: false })
             } else {
-                return None;
+                is(&["POST"], &["forks"]).then_some(ActRoute::Fork)
             }
         }
         Kind::GitLab => {
             if is(&["PUT"], &["merge_requests", "#", "merge"])
                 || is(&["POST", "PUT"], &["merge_trains", "merge_requests", "#"])
             {
-                ActRoute::Merge { holdable: true }
+                Some(ActRoute::Merge { holdable: true })
             } else if is(
                 &["POST", "PUT"],
                 &["merge_requests", "#", "merge_when_pipeline_succeeds"],
-            ) || is(
-                &["POST"],
-                &["merge_requests", "#", "cancel_merge_when_pipeline_succeeds"],
             ) {
-                ActRoute::Merge { holdable: false }
+                Some(ActRoute::Merge { holdable: false })
             } else if is(&["POST"], &["repository", "tags"]) || is(&["POST"], &["releases"]) {
-                ActRoute::ReleaseOrTag { holdable: true }
+                Some(ActRoute::ReleaseOrTag { holdable: true })
             } else if under(&["DELETE"], &["repository", "tags"])
                 || under(EDITS, &["releases"])
                 || under(&["POST"], &["releases", "*"])
             {
-                ActRoute::ReleaseOrTag { holdable: false }
-            } else if is(&["POST"], &["fork"]) {
-                ActRoute::Fork
+                Some(ActRoute::ReleaseOrTag { holdable: false })
             } else {
-                return None;
+                is(&["POST"], &["fork"]).then_some(ActRoute::Fork)
             }
         }
     };
-    Some(act)
+    // GitLab's cancel, and a merge route in a case the recogniser does not read.
+    act.or_else(|| opens_a_merge(kind, method, rel).then_some(ActRoute::Merge { holdable: false }))
+}
+
+/// What a floor act is: one of the three deny-by-name lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Floor {
+    Administration,
+    Rule,
+    Approval,
+}
+
+/// **The forge's own floor routes** (#7854), each a path after the repo and whatever follows it:
+/// where a word of [`ADMIN`], [`RULESET`] or [`APPROVAL`] is the forge's, and not a name the chat
+/// chose. `*` and `#` as in [`matches`].
+fn floor_routes(kind: Kind, floor: Floor) -> &'static [&'static [&'static str]] {
+    match (kind, floor) {
+        (Kind::GitHub, Floor::Administration) => &[
+            &["hooks"],
+            &["keys"],
+            &["collaborators"],
+            &["invitations"],
+            &["teams"],
+            &["transfer"],
+            &["pages"],
+            &["autolinks"],
+            &["vulnerability-alerts"],
+            &["environments"],
+            &["import"],
+            &["dispatches"],
+            &["installation"],
+            &["actions", "secrets"],
+            &["actions", "variables"],
+            &["actions", "runners"],
+            &["actions", "permissions"],
+            &["dependabot", "secrets"],
+            &["codespaces", "secrets"],
+            &["branches", "*", "rename"],
+        ],
+        (Kind::GitLab, Floor::Administration) => &[
+            &["hooks"],
+            &["deploy_keys"],
+            &["deploy_tokens"],
+            &["access_tokens"],
+            &["variables"],
+            &["members"],
+            &["invitations"],
+            &["settings"],
+            &["transfer"],
+            &["pages"],
+            &["environments"],
+            &["runners"],
+            &["integrations"],
+            &["services"],
+            &["import"],
+            &["pipelines", "#", "variables"],
+            &["pipeline_schedules", "#", "variables"],
+        ],
+        (Kind::GitHub, Floor::Rule) => &[
+            &["rulesets"],
+            &["rules"],
+            &["branches", "*", "protection"],
+            &["tags", "protection"],
+            &["environments", "*", "deployment_protection_rules"],
+            &["environments", "*", "deployment-protection-rules"],
+        ],
+        (Kind::GitLab, Floor::Rule) => &[
+            &["protected_branches"],
+            &["protected_tags"],
+            &["approval_rules"],
+            &["approval_settings"],
+            &["push_rule"],
+            &["push_rules"],
+            &["merge_requests", "#", "approval_rules"],
+        ],
+        (Kind::GitHub, Floor::Approval) => &[
+            &["pulls", "#", "reviews"],
+            &["actions", "runs", "#", "approve"],
+        ],
+        (Kind::GitLab, Floor::Approval) => &[
+            &["approvals"],
+            &["merge_requests", "#", "approve"],
+            &["merge_requests", "#", "unapprove"],
+            &["merge_requests", "#", "approvals"],
+            &["merge_requests", "#", "approval"],
+            &["deployments", "#", "approval"],
+            &["jobs", "#", "play"],
+            &["pipeline_schedules", "#", "play"],
+        ],
+    }
+}
+
+/// Whether `rel` is a floor route of `floor` ([`floor_routes`]). The repo itself (an empty `rel`)
+/// is its administration.
+pub(super) fn is_floor_route(kind: Kind, floor: Floor, rel: &[String]) -> bool {
+    let segments: Vec<String> = rel
+        .iter()
+        .flat_map(|s| s.split('/'))
+        .map(str::to_owned)
+        .collect();
+    (floor == Floor::Administration && segments.is_empty())
+        || floor_routes(kind, floor).iter().any(|pattern| {
+            segments.len() >= pattern.len() && matches(&segments[..pattern.len()], pattern)
+        })
 }
 
 /// The refusal a route earns by its name, if it earns one. `merging`: `guards.merge` lets a merge
@@ -1595,4 +1699,138 @@ pub(crate) fn decide(
         return Err(Refusal::MalformedRequest);
     }
     Ok(class)
+}
+
+#[cfg(test)]
+mod act_route_tests {
+    use super::*;
+    use crate::heldact::{Call, Recognised, Recorded, Requested, Why, recognise};
+    use crate::mergehold::Repo;
+
+    struct Everything;
+
+    impl Recorded for Everything {
+        fn resolve(&self, _: crate::forge::Kind, _: &str) -> Option<Repo> {
+            Repo::try_from("acme/app").ok()
+        }
+        fn holds(&self, _: &Repo) -> bool {
+            true
+        }
+    }
+
+    /// The paths after the repo that the two tables read, and their neighbours.
+    const PATHS: &[&str] = &[
+        "pulls/7/merge",
+        "Pulls/7/Merge",
+        "pulls/7",
+        "merges",
+        "Merges",
+        "merge_requests/7/merge",
+        "Merge_Requests/7/Merge",
+        "merge_requests/7/merge_when_pipeline_succeeds",
+        "merge_requests/7/cancel_merge_when_pipeline_succeeds",
+        "merge_trains/merge_requests/7",
+        "releases",
+        "Releases",
+        "releases/5",
+        "releases/v1",
+        "releases/assets",
+        "releases/assets/9",
+        "releases/5/assets",
+        "releases/5/reactions",
+        "releases/v1/assets/links",
+        "git/refs",
+        "git/refs/tags",
+        "git/refs/tags/v1",
+        "git/refs/tags%2Fv1",
+        "git/refs/Tags/v1",
+        "git/refs/heads/main",
+        "git/tags",
+        "repository/tags",
+        "Repository/Tags",
+        "repository/tags/v1",
+        "forks",
+        "Forks",
+        "fork",
+        "issues/7/labels/merge",
+        "issues/7/labels/releases",
+    ];
+
+    fn rel(path: &str) -> Vec<String> {
+        path.split('/').map(|s| s.replace("%2F", "/")).collect()
+    }
+
+    /// What `act_route` must say of a request the recogniser read as `read`.
+    fn wanted(kind: Kind, method: &str, path: &str, read: &Recognised) -> Option<ActRoute> {
+        let release = |holdable| Some(ActRoute::ReleaseOrTag { holdable });
+        match read {
+            Recognised::Hold(Requested::Merge(_)) => Some(ActRoute::Merge { holdable: true }),
+            // GitHub's tag is a ref, refused as one and told it is the person's (#9043).
+            Recognised::Hold(Requested::Tag { .. }) if kind == Kind::GitHub => None,
+            Recognised::Hold(Requested::Tag { .. } | Requested::Release { .. }) => release(true),
+            Recognised::Hold(Requested::Fork { .. }) => Some(ActRoute::Fork),
+            Recognised::Refuse(Why::MergesWithoutRequest) => {
+                Some(ActRoute::Merge { holdable: false })
+            }
+            Recognised::Refuse(Why::ReleaseEdit | Why::TagMoved | Why::TagDeleted) => {
+                release(false)
+            }
+            // A merge route the recogniser does not hold: GitLab's merge later and its cancel,
+            // and a merge route in another case, which `guards.merge` = `log` or `off` still
+            // opens.
+            Recognised::Other
+                if opens_a_merge(kind, method, &rel(path))
+                    || (kind == Kind::GitLab
+                        && matches!(method, "POST" | "PUT")
+                        && path == "merge_requests/7/merge_when_pipeline_succeeds") =>
+            {
+                Some(ActRoute::Merge { holdable: false })
+            }
+            Recognised::Other => None,
+            other => panic!("{method} {path}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_route_is_claimed_as_an_act_exactly_where_the_recogniser_reads_one() {
+        let body = serde_json::json!({
+            "tag_name": "v1",
+            "ref": "refs/tags/v1",
+            "sha": "a".repeat(40),
+        });
+        let mut differ = Vec::new();
+        for (kind, forge, prefix) in [
+            (Kind::GitHub, crate::forge::Kind::GitHub, "repos/acme/app"),
+            (
+                Kind::GitLab,
+                crate::forge::Kind::GitLab,
+                "api/v4/projects/42",
+            ),
+        ] {
+            for method in ["POST", "PUT", "PATCH", "DELETE"] {
+                for path in PATHS {
+                    let segments: Vec<String> = prefix
+                        .split('/')
+                        .map(str::to_owned)
+                        .chain(rel(path))
+                        .collect();
+                    let call = Call {
+                        method,
+                        segments: &segments,
+                        query: &[],
+                        body: &body,
+                    };
+                    let read = recognise(forge, &call, &Everything);
+                    let said = act_route(kind, method, &rel(path));
+                    let wanted = wanted(kind, method, path, &read);
+                    if said != wanted {
+                        differ.push(format!(
+                            "{kind:?} {method} {path}: {said:?}, not {wanted:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
 }

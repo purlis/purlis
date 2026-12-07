@@ -293,7 +293,10 @@ fn scheme_start(data: &[u8], end: usize) -> usize {
 pub(crate) struct ChatSide<'a> {
     /// The hosts the chat's per-chat CA vouches for: its recorded hosts and their API hosts.
     pub(crate) hosts: &'a [String],
-    /// Set on the plain unix route.
+    /// Whether the request came on `gh`'s unix socket, which can reach no storage host itself,
+    /// whatever name it asked the forge by.
+    pub(crate) socket: bool,
+    /// Set on the plain unix route when it asked by the `github.localhost` alias.
     pub(crate) alias: Option<&'a GithubAlias>,
 }
 

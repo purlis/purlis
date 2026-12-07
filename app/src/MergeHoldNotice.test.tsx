@@ -66,7 +66,14 @@ const hold: Shown = {
   ],
   source: "merge-hold",
   chain: ["steward 3"],
-  answer: { via: "merge-hold", repo: "o/r", number: 12, head: HEAD, facts: FACTS },
+  answer: {
+    via: "merge-hold",
+    repo: "o/r",
+    number: 12,
+    head: HEAD,
+    facts: FACTS,
+    performing: null,
+  },
   risk: {
     class: "merge",
     why: "Merges request 12 of o/r at 0123456 into main, with no undo",
@@ -173,7 +180,14 @@ describe("a held merge on its chat's pane", () => {
     const moved: Shown = {
       ...hold,
       ask: `merge:${SESSION}:o/r#12@89abcdef`,
-      answer: { via: "merge-hold", repo: "o/r", number: 12, head: "89abcdef", facts: FACTS },
+      answer: {
+        via: "merge-hold",
+        repo: "o/r",
+        number: 12,
+        head: "89abcdef",
+        facts: FACTS,
+        performing: null,
+      },
       risk: {
         class: "merge",
         why: "Merges request 12 of o/r at 89abcde into main, with no undo",
@@ -226,6 +240,7 @@ describe("a held merge on its chat's pane", () => {
         number: 12,
         head: HEAD,
         facts: { ...FACTS, checks: "FAILED" },
+        performing: null,
       },
     };
     const { rerender } = render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold]} />);

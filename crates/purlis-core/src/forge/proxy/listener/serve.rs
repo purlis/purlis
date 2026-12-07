@@ -252,6 +252,7 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
             let hosts = w.proxy.terminable_hosts(&w.chat);
             let side = ChatSide {
                 hosts: &hosts,
+                socket: matches!(route, Route::Plain),
                 alias: alias.as_ref(),
             };
             let chat = ChatRequest {
@@ -899,7 +900,7 @@ fn redirect<W: Write>(
     let ci_read = plain_https && forwarded.class == Class::ApiRead && forwarded.credentialed;
     let ci_storage = ci_read
         && match forwarded.kind {
-            Some(Kind::GitHub) => side.alias.is_some() && is_ci_storage_host(&host),
+            Some(Kind::GitHub) => side.socket && is_ci_storage_host(&host),
             Some(Kind::GitLab) => {
                 forwarded.host == GITLAB_COM && is_gitlab_ci_storage(&host, target.path())
             }
@@ -908,7 +909,7 @@ fn redirect<W: Write>(
 
     // `gh` on its socket cannot follow a redirect to a storage host: it is followed here, once,
     // anonymously, and what it answers is streamed. A second redirect is not followed.
-    if ((storage && side.alias.is_some()) || ci_storage)
+    if ((storage && side.socket) || ci_storage)
         && rh.method.eq_ignore_ascii_case("GET")
         && !followed
     {
@@ -936,7 +937,7 @@ fn redirect<W: Write>(
         };
     }
     // Inside TLS the chat follows a redirect to a storage host itself (a tunnel, never terminated).
-    let address = if storage && side.alias.is_none() {
+    let address = if storage && !side.socket {
         Some(target.to_string())
     } else {
         side.address(location, base)
@@ -978,6 +979,7 @@ fn serve_storage<W: Write>(
     let hosts = w.proxy.terminable_hosts(&w.chat);
     let side = ChatSide {
         hosts: &hosts,
+        socket: false,
         alias: None,
     };
     let request = UpstreamRequest {

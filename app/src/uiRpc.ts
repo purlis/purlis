@@ -3435,7 +3435,12 @@ export type AnswerPath =
  *  `reread_held_merge` reads them again before Merge asks once more (Q248).
  *  `view_held_merge` shows its changes and marks its head viewed (R-302).
  */
-{ via: "merge-hold"; repo: string; number: number; head: string; facts: MergeShown } | 
+{ via: "merge-hold"; repo: string; number: number; head: string; facts: MergeShown; 
+/**
+ *  **What is running, while a press of the ask is at the forge** (#9156), in purlis's
+ *  words: the window says them, and its Merge or Enqueue and Don't merge are off.
+ */
+performing: string | null } | 
 /**
  *  `vouch_clone` for Trust this clone, on the clone at `folder` (relative to the project)
  *  at `place`, the address its remote named when the refusal was raised (R-330): the clone

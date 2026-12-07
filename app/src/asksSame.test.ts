@@ -239,6 +239,7 @@ describe("identical requests from several chats", () => {
           pushed_here: true,
           digest: "d-passed",
         },
+        performing: null,
       },
       risk: {
         class: "merge",

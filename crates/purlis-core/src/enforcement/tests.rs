@@ -1713,8 +1713,8 @@ fn a_log_line_is_not_a_read_of_the_whole_log() {
 
 #[test]
 fn a_press_with_a_seal_key_another_program_made_says_how_to_recover_and_then_accepts() {
-    // #7073, #7714: Accept says when this happens without claiming who made the item, and how
-    // to recover by hand; once the item is gone, the next press makes a key and accepts.
+    // #7073, #7714, #9193: Accept says when this happens without claiming who made the item, and
+    // names the press that recovers; once the item is gone, the next press accepts.
     let _home = OwnConfigHome::new();
     let root = plane("[policy]\ntemplate = \"open\"\n", None);
     crate::secrets::seal::set_foreign_for_this_test(true);
@@ -1723,14 +1723,14 @@ fn a_press_with_a_seal_key_another_program_made_says_how_to_recover_and_then_acc
     let why = refused.expect_err("nothing accepted").to_string();
     assert_eq!(why, crate::secrets::seal::FOREIGN_KEY);
     assert!(
-        why.contains("This happens after an update that macOS treats as a different app"),
+        why.contains("after an update that macOS treats as a different app"),
         "{why}"
     );
     assert!(
         !why.contains("earlier build"),
         "never claims the origin: {why}"
     );
-    assert!(why.contains("Keychain Access"), "{why}");
+    assert!(why.contains("Make a new key and accept"), "{why}");
     press(root.path(), &digest_of(root.path())).expect("accepted once the item is gone");
     assert!(!broken(root.path()));
     assert_eq!(in_force(root.path()).mode(Family::GuardsGit), Mode::Off);
@@ -3366,4 +3366,30 @@ fn a_tighter_keep_between_the_later_keeps_check_and_its_keep_is_not_loosened() {
     });
     let _ = policy_accepted(root.path());
     assert_eq!(policy_accepted(root.path()), Some(tighter));
+}
+
+#[test]
+fn a_lost_seal_key_is_said_as_one_and_never_as_a_changed_file() {
+    // #9193, M2: no key item and no spare, with anchors and a list still kept.
+    use crate::dispatchnever::{Nevers, read, unread_said};
+    let _home = OwnConfigHome::new();
+    let other = plane("[policy]\ntemplate = \"open\"\n", None);
+    a_never(other.path());
+    let here = plane("[policy]\ntemplate = \"open\"\n", None);
+    crate::secrets::seal::an_update_for_this_test();
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    crate::secrets::seal::lose_the_key_for_this_test();
+    assert!(crate::secrets::seal::key_is_foreign());
+    // purlis's own list is never named for deletion.
+    assert_eq!(crate::secrets::seal::unvouched_list_items_said(), None);
+    for root in [other.path(), here.path()] {
+        let said = unread_said(root);
+        assert!(!said.contains("something other than purlis"), "{said}");
+        assert!(standing(root).key_foreign);
+    }
+    press_with_new_key(here.path(), &digest_of(here.path())).expect("a new key");
+    assert!(!broken(here.path()));
+    assert_eq!(read(other.path()), Nevers::Unread);
+    assert!(crate::dispatchnever::listed_for_a_new_key(other.path()));
+    assert_eq!(crate::secrets::seal::unvouched_list_items_said(), None);
 }
