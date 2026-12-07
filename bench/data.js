@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796669445876,
+  "lastUpdate": 1796670141412,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72282,6 +72282,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9845235,
             "unit": "ms",
             "extra": "median of 5 runs: 101.153, 101.434, 101.985, 102.112, 102.520 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a990c6642c6819abbc239b2ecc009ae734d789fb",
+          "message": "Linear-time test: a retry reads both sizes over equal windows, and CI runs the whole verdict alone (Closes #9183, Closes #9104) (#9211)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98KG5JRMNYP4RTXV4C2QT6Q\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T18:15:38Z",
+          "tree_id": "51ab7e21d45601c3219cdadc3cc67b8ba9cc43b6",
+          "url": "https://github.com/purlis/purlis/commit/a990c6642c6819abbc239b2ecc009ae734d789fb"
+        },
+        "date": 1796670133199,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.367884,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.345, 0.364, 0.368, 0.370, 0.374 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.336178500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.321, 16.326, 16.336, 16.427, 16.710 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.091638,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.585, 100.689, 101.092, 101.554, 102.663 ms"
           }
         ]
       }
