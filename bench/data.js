@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796621160909,
+  "lastUpdate": 1796625259778,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71442,6 +71442,48 @@ window.BENCHMARK_DATA = {
             "value": 102.6514105,
             "unit": "ms",
             "extra": "median of 5 runs: 101.903, 102.475, 102.651, 103.354, 103.407 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8a1962c3b8158b2ecddf3522bbf2a5fafc58eb3a",
+          "message": "Heredoc openers inside closed substitutions are read in linear time, in debug builds too (Closes #8861) (#9169)\n\n* Many heredoc openers in one closed substitution are read in linear time, and the family allowance checks the span of two steps (Closes #8861)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M974VQ0RR2DPFVGX8F1TCP05\nPurlis-Persona: steward\n\n* Fix the squares round 2 of #9164 found in read_closing and crowded_substitutions (Part of #8861)\n\nread_closing finds each close's line by one pass for the next newline, and crowded_substitutions carries one walk across the line's spans. The out-of-order restart is gone (a debug_assert in its place).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97BS6N7QCX5MFJPHXMGBNF4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T05:51:17Z",
+          "tree_id": "615e9f2b7c3c6d918e76a824730ba4ddb5ef8d2f",
+          "url": "https://github.com/purlis/purlis/commit/8a1962c3b8158b2ecddf3522bbf2a5fafc58eb3a"
+        },
+        "date": 1796625250088,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.33702,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.313, 0.329, 0.337, 0.340, 0.344 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.699885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.350, 16.647, 16.700, 16.820, 16.858 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.53065749999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.259, 101.272, 101.531, 102.240, 102.637 ms"
           }
         ]
       }
