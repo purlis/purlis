@@ -305,6 +305,29 @@ impl Recorded for ConfirmedRecorded {
         )
     }
 
+    fn name_held_by_another(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> bool {
+        // No project id is no way to tell whose the record is: the name is not made.
+        let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
+            return true;
+        };
+        purlis_core::forge::createdbranches::held_by_another(
+            &self.config_root,
+            &project_id,
+            chat,
+            host,
+            repo_id,
+            branch,
+            &|owner| purlis_core::dispatchrecord::lineage_allows(project, chat, owner, branch),
+        )
+    }
+
     fn branch_owner(&self, host: &str, repo_id: u64, branch: &str) -> Option<String> {
         purlis_core::forge::createdbranches::owner_of(&self.config_root, host, repo_id, branch)
             .map(|(_, chat, _)| chat)
@@ -472,6 +495,41 @@ mod tests {
         assert_eq!(own("chat-2", project.path()), None);
         let other = tempfile::tempdir().unwrap();
         assert_eq!(own("chat-1", other.path()), None);
+    }
+
+    /// What the production record ends and holds when a branch is gone from the forge (#7848):
+    /// only the named chat's record of it ends, and while it stands no other chat's route may
+    /// make the name again.
+    #[test]
+    fn only_a_chats_own_route_ends_its_record_and_no_other_chat_makes_the_name_meanwhile() {
+        let config = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        let branch = [CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(7),
+            branch: "mine".into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        }];
+        recorded.record_created(project.path(), "chat-1", &branch);
+        let held = |chat: &str, project: &Path| {
+            recorded.name_held_by_another(project, chat, "github.com", 7, "mine")
+        };
+        let owner = || recorded.branch_owner("github.com", 7, "mine");
+
+        assert!(!held("chat-1", project.path()));
+        assert!(held("chat-2", project.path()));
+        assert!(held("chat-1", other.path()));
+        recorded.forget_created(project.path(), "chat-2", &branch);
+        recorded.forget_created(other.path(), "chat-1", &branch);
+        assert_eq!(owner().as_deref(), Some("chat-1"));
+
+        recorded.forget_created(project.path(), "chat-1", &branch);
+        assert_eq!(owner(), None);
+        assert!(!held("chat-2", project.path()));
     }
 
     /// The route's own closure (`own_tip`, what `with_tips` calls at every update): a parent takes
