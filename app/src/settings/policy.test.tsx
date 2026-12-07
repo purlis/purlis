@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PolicyLog, PolicyState } from "../bindings";
 import { SETTLE_MS } from "../noticeSettle";
@@ -134,6 +135,111 @@ describe("the project's policy in Settings", () => {
       ]),
     );
     expect(sent("accept_project_policy")).toEqual([]);
+  });
+
+  /** A core whose policy the test moves, as a committed policy file does. */
+  function moving(first: PolicyState, accept: () => unknown = () => first) {
+    let now: PolicyState | Promise<PolicyState> = first;
+    const asked: string[] = [];
+    mockIPC(
+      (cmd) => {
+        asked.push(cmd);
+        if (cmd === "project_policy_state") return now;
+        if (cmd.startsWith("accept_")) return accept();
+        if (cmd === "keep_project_nevers") throw "the list changed since it was shown";
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    return {
+      reads: () => asked.filter((cmd) => cmd === "project_policy_state").length,
+      newKeys: () => asked.filter((cmd) => cmd === "accept_project_policy_with_new_key"),
+      answers: (next: PolicyState | Promise<PolicyState>) => {
+        now = next;
+      },
+      commit: (next: PolicyState) =>
+        act(async () => {
+          now = next;
+          await emit("plane-changed", { plane: PLANE, changes: [], answers: null });
+        }),
+    };
+  }
+
+  const WAITS: PolicyState["waiting"] = [
+    { family: "guards.merge", accepted: "enforce", committed: "log" },
+  ];
+
+  /** Presses Make a new key and accept, and expects the settle guard to have held it. */
+  async function expectHeld(newKeys: () => string[]) {
+    await userEvent.click(screen.getByRole("button", { name: NEW_KEY }));
+    expect(screen.getByText(NEW_KEY_TOO_SOON)).toBeTruthy();
+    expect(newKeys()).toEqual([]);
+  }
+
+  it("holds a press on Make a new key and accept just after it took Accept's place", async () => {
+    const core = moving({ ...WATCH, unsealed: true }, () => {
+      core.answers({ ...WATCH, unsealed: true, key_foreign: true });
+      throw "the seal key is another's";
+    });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    const accept = await screen.findByRole("button", { name: "Accept" });
+    settle();
+    await userEvent.click(accept);
+    await waitFor(() => screen.getByRole("button", { name: NEW_KEY }));
+    await expectHeld(core.newKeys);
+  });
+
+  it("holds a press on a button a policy commit drew into the open page", async () => {
+    const core = moving({ ...WATCH, key_foreign: true });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    await screen.findByText("No family is set apart from the template.");
+    expect(screen.queryByRole("button", { name: NEW_KEY })).toBeNull();
+    settle();
+    await core.commit({ ...WATCH, key_foreign: true, waiting: WAITS });
+    await waitFor(() => screen.getByRole("button", { name: NEW_KEY }));
+    await expectHeld(core.newKeys);
+  });
+
+  it("holds a press just after what the standing button accepts changed", async () => {
+    const shown = { ...WATCH, key_foreign: true, waiting: WAITS };
+    const core = moving(shown);
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    await screen.findByRole("button", { name: NEW_KEY });
+    settle();
+    await core.commit({ ...shown, digest: "d2", locked: ["dispatch"] });
+    await waitFor(() => screen.getByText(/keeps these enforced/));
+    await expectHeld(core.newKeys);
+  });
+
+  it("lets a press through where a read again shows the same", async () => {
+    const shown = { ...WATCH, key_foreign: true, waiting: WAITS };
+    const core = moving(shown);
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    await screen.findByRole("button", { name: NEW_KEY });
+    settle();
+    await core.commit({ ...shown, waiting: [...WAITS] });
+    await waitFor(() => expect(core.reads()).toBe(2));
+    await userEvent.click(screen.getByRole("button", { name: NEW_KEY }));
+    await waitFor(() => expect(core.newKeys()).toHaveLength(1));
+  });
+
+  it("keeps a newer read where an older read again answers after it", async () => {
+    const first = {
+      ...WATCH,
+      nevers_new_key: true,
+      nevers_to_keep: { pairs: [], digest: "n1" },
+    };
+    const core = moving(first);
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    const keep = await screen.findByRole("button", { name: "Keep these nevers" });
+    let late: (state: PolicyState) => void = () => {};
+    core.answers(new Promise<PolicyState>((resolve) => (late = resolve)));
+    await userEvent.click(keep);
+    await waitFor(() => expect(core.reads()).toBe(2));
+    await core.commit({ ...first, locked: ["dispatch"] });
+    await screen.findByText(/keeps these enforced/);
+    await act(async () => late(first));
+    expect(screen.getByText(/keeps these enforced/)).toBeTruthy();
   });
 
   it("says the Keychain refused where the key is still foreign after the new key press", async () => {

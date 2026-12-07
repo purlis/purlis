@@ -11,6 +11,7 @@ import { ActionResultNotice } from "./ActionResultNotice";
 import type { MachineProfileRow, PlaneSaving, PoolSetupStep } from "./bindings";
 import { PLACED_CONTROLS, goToPlaced, type PlacedControl } from "./placedControls";
 import { WATCH } from "./projectPolicy.fixture";
+import { SETTLE_MS } from "./noticeSettle";
 import { SignInsStep } from "./poolsetup/SignInsStep";
 import { SaveConflict } from "./SavingResolve";
 import { OPEN_SAVING } from "./saving";
@@ -28,7 +29,7 @@ import {
   type SettingsLink,
   type SettingsLinkAsk,
 } from "./settings/links";
-import { POLICY, policyGroup } from "./settings/policy";
+import { NEW_KEY_TOO_SOON, POLICY, policyGroup } from "./settings/policy";
 import { POOLS, poolsGroup } from "./settings/pools";
 import { profilesGroup } from "./settings/profiles";
 
@@ -313,7 +314,7 @@ describe("each window message that names a control links to it focused", () => {
 });
 
 describe("Make a new key and accept", () => {
-  it("opens Settings › Project › Policy with the keyboard on it, and presses nothing", async () => {
+  it("opens Settings › Project › Policy with the keyboard on it, and a second Enter at once presses nothing", async () => {
     const asked: string[] = [];
     mockIPC((cmd) => {
       asked.push(cmd);
@@ -336,6 +337,9 @@ describe("Make a new key and accept", () => {
     ) as PlacedControl;
     render(<Standing />);
     await screen.findByRole("button", { name: "Make a new key and accept" });
+    // The page has stood long enough that its being drawn holds nothing.
+    const later = performance.now() + SETTLE_MS;
+    const clock = vi.spyOn(performance, "now").mockReturnValue(later);
 
     act(() =>
       goToPlaced(accept, PLANE, "Press Make a new key and accept", (link) => {
@@ -347,7 +351,10 @@ describe("Make a new key and accept", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Make a new key and accept" })).toHaveFocus(),
     );
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByText(NEW_KEY_TOO_SOON)).toBeTruthy();
     expect(asked.filter((cmd) => cmd.startsWith("accept_"))).toEqual([]);
+    clock.mockRestore();
   });
 });
 
