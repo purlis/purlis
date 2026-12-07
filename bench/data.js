@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796614980299,
+  "lastUpdate": 1796621160909,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71400,6 +71400,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6146,
             "unit": "ms",
             "extra": "median of 5 runs: 100.929, 101.254, 101.615, 101.766, 103.072 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ef6d41f7a25f3ceec7f78354bfcefee98343b25b",
+          "message": "A clone source is judged as git finds it, round 3 (Closes #9153) (#9166)\n\n* A clone's source is judged as git finds it, and one git cannot list is refused (Closes #9153)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M96WKWV01E8ZGHS4FVF8EJDJ\nPurlis-Persona: steward\n\n* A clone source is judged as git finds it: bundle suffix, linked HEAD, no program from a source's config (Closes #9153)\n\nRound 2 of #9159: the objects test no longer lists a directory (ci-scope's split reads), a regular file at <path>.bundle is a bundle, a symlinked HEAD is judged as git's validate_headref does, a source whose config names a promisor or a file system monitor is not asked, and the judge's calls turn off monitor, alternates command and pager themselves.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M975NQN2WVH7ZKNFZRJ2K04B\nPurlis-Persona: steward\n\n* Drop the source-config check: the runner's no-lazy-fetch and per-call settings are the protection\n\nconfig_starts_programs refused normal sources (scalar's core.fsmonitor, every partial clone) with the wrong sentence and did not read the config git really reads. Remove it, say in the comment what protects the judge's reads (git::run's cleared environment with GIT_NO_LAZY_FETCH=1, plus the per-call settings), pin that variable with a unit test on child_env_from, and add rows for a partial clone and a core.fsmonitor=true source judged normally.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M977HF3F49EX5XDAZ4HZRW4E\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T04:28:09Z",
+          "tree_id": "57a6d936663f70e205806a2949ce17b5ffe38f32",
+          "url": "https://github.com/purlis/purlis/commit/ef6d41f7a25f3ceec7f78354bfcefee98343b25b"
+        },
+        "date": 1796621152836,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5865259999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.586, 0.587, 0.587, 0.595, 0.596 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.680145500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.590, 16.637, 16.680, 16.693, 16.771 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.6514105,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.903, 102.475, 102.651, 103.354, 103.407 ms"
           }
         ]
       }
