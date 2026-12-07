@@ -19,12 +19,16 @@ const TRIMMED = new RegExp(`[${PUNCTUATION}\\s]$`, "u");
 const TRAILING_PUNCTUATION = new RegExp(`[${PUNCTUATION}]+$`, "u");
 
 /** Whether `drawn` is `name` cut at a word: the whole name, its first word alone, or whole
- *  words of it then "…", never ending on trimmed punctuation. Says what is wrong, or nothing. */
-function wrongWith(name: string, drawn: string): string | undefined {
+ *  words of it then "…", never ending on trimmed punctuation; or, where its first word is wider
+ *  than `room` at seven a character, that word cut by characters then "…" (D28.30). Says what is
+ *  wrong, or nothing. */
+function wrongWith(name: string, drawn: string, room: number): string | undefined {
   const words = name.split(/\s+/);
   if (drawn === name || drawn === words[0]) return undefined;
   if (!drawn.endsWith(ELLIPSIS)) return `"${drawn}" is cut with no "…"`;
   const kept = drawn.slice(0, -ELLIPSIS.length);
+  if (words[0].length * 7 > room && words[0].startsWith(kept) && kept !== words[0])
+    return kept === "" ? `"${drawn}" keeps nothing of "${words[0]}"` : undefined;
   if (TRIMMED.test(kept)) return `"${drawn}" ends on punctuation`;
   const keptWords = kept.split(" ");
   const last = keptWords.length - 1;
@@ -76,17 +80,35 @@ describe("the word cut", () => {
     });
   });
 
-  it("draws a first word wider than its box whole, to be clipped, with no …", () => {
+  it("cuts a first word wider than its box by characters, and ends it with … (D28.30)", () => {
+    // 40 px holds "Supe…" (35 px), never the word clipped to nothing at the box's edge.
     expect(cut("Supercalifragilisticexpialidocious-and-then-some is one word", 40)).toEqual({
-      drawn: "Supercalifragilisticexpialidocious-and-then-some",
+      drawn: "Supe…",
+      cut: true,
+      clipped: false,
+      width: 35,
+    });
+    expect(cut("Guard, a path is no program", 20)).toEqual({
+      drawn: "G…",
+      cut: true,
+      clipped: false,
+      width: 14,
+    });
+  });
+
+  it("a_one_word_name_in_a_narrow_box_draws_its_start_and_an_ellipsis (D28.30, R-471)", () => {
+    // The narrowed head's name at twice the text: one word, with no white space to cut at.
+    expect(cut("narrow-the-explorer", 50).drawn).toBe("narrow…");
+    // However narrow the box, the name is never drawn empty: its first character and "…",
+    // clipped at the box's edge only when even they do not fit.
+    expect(cut("narrow-the-explorer", 0)).toEqual({
+      drawn: "n…",
       cut: true,
       clipped: true,
-      width: 48 * 7,
+      width: 14,
     });
-    expect(cut("Guard, a path is no program", 20)).toMatchObject({
-      drawn: "Guard,",
-      clipped: true,
-    });
+    // A character is a grapheme: an emoji with its modifier is never split.
+    expect(cut("👍🏽approved-by-review", 20).drawn).toBe("👍🏽…");
   });
 
   it("no_name_ends_inside_a_word_or_on_punctuation (R-592), at every width from 40 to 400 px", () => {
@@ -94,7 +116,7 @@ describe("the word cut", () => {
     for (const name of NAMES)
       for (let room = 40; room <= 400; room += 4) {
         const { drawn, width, clipped } = cut(name, room);
-        const fault = wrongWith(name, drawn);
+        const fault = wrongWith(name, drawn, room);
         if (fault !== undefined) wrong.push(`${room} px: ${fault}`);
         if (!clipped && width > room) wrong.push(`${room} px: "${drawn}" takes ${width} px`);
       }
@@ -130,12 +152,13 @@ describe("giving way", () => {
       tag: "site",
       age: "2d",
     });
-    // The narrowest: the name down to its first whole word, trimmed, and "…".
+    // The narrowest: the name down to its first word, or below it the start of that word, cut by
+    // characters, and "…" (D28.30).
     const narrowest = seen.at(-1);
     expect(narrowest?.trail).toEqual([]);
     expect(narrowest?.tag).toBeUndefined();
     expect(narrowest?.age).toBeUndefined();
-    expect(seen.at(-1)?.name.drawn).toMatch(/^Guard(…)?,?$/u);
+    expect(narrowest?.name.drawn).toMatch(/^(Guard(…)?,?|G(u(a(r)?)?)?…)$/u);
     expect(seen.some((one) => one.name.drawn === "Guard…")).toBe(true);
     for (const one of seen) {
       const at = JSON.stringify(one);

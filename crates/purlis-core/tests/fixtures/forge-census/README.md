@@ -30,6 +30,10 @@ use (the escape ratchet, spec §2) is fixed with its row corrected, and the PR n
   dispatch's ref) is the verdict on an empty one.
 - A GraphQL field is asked alone, with its required arguments, and an object or connection selects
   only `__typename`: the row is the verdict on the field itself, not on what is below it.
+- The policy is bare: the chat owns no branch, holds no tip and no held head, may dispatch no
+  workflow, and the merge guard is `enforce`. A verdict that depends on the body or on that state
+  (a push to an owned branch, a dispatch of a listed workflow, a merge under `log` or `off`) shows
+  only that case; the row says nothing of the others, which the proxy's own tests cover.
 
 ## Where the inputs come from
 
@@ -38,7 +42,9 @@ use (the escape ratchet, spec §2) is fixed with its row corrected, and the PR n
   with Octokit's extension). **MIT License**, Copyright (c) 2020 Octokit contributors; the
   description's own `info.license` is MIT, as is `github/rest-api-description`'s. Its header names the
   package version and the tarball's sha256. Only these three columns are vendored, not the 13 MB
-  description. `tools/forge-census-rest-operations.mjs` writes it again from a newer package.
+  description. `tools/forge-census-rest-operations.mjs` writes it again from the package's tarball,
+  which it hashes itself: it refuses a tarball whose sha256 is not the one the header pins, unless
+  a newer one is named on purpose with `--pin`.
 - `crates/purlis-core/src/forge/github/schema.graphql`: GitHub's public GraphQL schema as
   `octokit/graphql-schema` publishes it (MIT License, Copyright (c) GitHub 2025), already vendored
   for the crate's own queries. `src/forge/proxy/schema/tests.rs` checks the proxy's field tables

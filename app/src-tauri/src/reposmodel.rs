@@ -8,8 +8,8 @@
 //! No file here sleeps or reads the real clock (R-606).
 
 use purlis_core::reposmodel::{
-    self, CloneState, Facts, FirstReadings, FolderRow, MergeWatchState, Now, ReadState, Reading,
-    RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
+    self, CloneState, Facts, FirstReadings, FolderRow, FolderState, MergeWatchState, Now,
+    ReadState, Reading, Reason, RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
 };
 use purlis_core::sweep::Limits;
 use std::collections::BTreeMap;
@@ -43,6 +43,10 @@ use crate::reposevents::Viewers;
 /// - **Each row's words and Working sub-group are core's** (M1, R-285): made by
 ///   [`reposmodel::words`] and [`reposmodel::working_kind`] from its state and
 ///   [`Limits`], at the time on the app's clock ([`Measured::now`]).
+/// - **A marked folder is Removing** (#8803, R-033): its open removal mark, as the sweeper last
+///   heard it ([`Seen::marks`]), Removing or set aside, in no count and with its bytes out of
+///   the totals; once the mark ends `released`, the row reads as it did before. A mark's start
+///   and end are heard as its line is written ([`purlis_core::marksmoved`]), never polled.
 /// - **A repo's head is Changes'** (M1, R-299): read through `panels::repo_states` on the
 ///   sweeper's thread while a window holds the view open, as `changed` is; none while it is
 ///   closed.
@@ -66,6 +70,7 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
         mid_turn: held.mid_turn_folders(),
         disks: held.measure_disks(),
         limits: held.sweeper_limits().unwrap_or_default(),
+        plane: Some(held.root().to_path_buf()),
         now: held.app_clock().and_then(|time| {
             i64::try_from(time.wall())
                 .ok()
@@ -89,6 +94,9 @@ pub(crate) struct Measured {
     pub(crate) now: Option<jiff::Timestamp>,
     /// The limits the project's sweeper was built with, which the rows' words state (R-003).
     pub(crate) limits: Limits,
+    /// The project's root, which a row's change is read from (M2, R-611); with none, no row is
+    /// in a change.
+    pub(crate) plane: Option<PathBuf>,
 }
 
 /// **Where chats are mid-turn**: in these branch folders, or, for a chat in its turn in none of
@@ -130,14 +138,29 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
             .map(|ws| workspace(seen, ws, measured, &say))
             .collect()
     });
-    ReposModel {
+    let model = ReposModel {
         workspaces,
         disks: measured.disks.disks.clone(),
         proposal: None,
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: purlis_core::sweep::view_is_mounted(),
+        set_aside_notices: seen.map_or_else(Vec::new, set_aside_notices),
+        badge: 0,
+    };
+    // The one count (R-293): every reader takes it from here.
+    ReposModel {
+        badge: reposmodel::badge_of(&model),
+        ..model
     }
+}
+
+/// **Every standing set-aside mark's notice** (R-628), each workspace's as its marks' last read
+/// said, in the order the marks were made.
+fn set_aside_notices(seen: &Seen) -> Vec<purlis_core::reposmodel::SetAsideNotice> {
+    let mut notices: Vec<_> = seen.set_aside.values().flatten().cloned().collect();
+    notices.sort_by(|a, b| a.mark.cmp(&b.mark));
+    notices
 }
 
 /// One workspace, as its last listing and the answers heard since say.
@@ -229,12 +252,14 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         Some(&folder.piece),
     )?;
     let answer = seen.answers.get(folder);
+    let reading = answer.map(|answer| Reading::from(answer.answer.clone()));
     let facts = Facts {
-        reading: answer.map(|answer| Reading::from(answer.answer.clone())),
+        needs_you: needs_of(seen, listed, reading.as_ref()),
+        reading,
         gone: listed.gone,
-        // #8803 wires marks into Heard; until then no row is marked, so none is Removing here.
-        mark: None,
-        needs_you: Vec::new(),
+        // Its open removal mark, as the intent record last said (#8803, R-033): Removing, or
+        // set aside, until it ends.
+        mark: seen.marks.get(folder).cloned(),
         // The grace, the trash places and failed removals have their movers in phase 3.
         ..Facts::default()
     };
@@ -245,9 +270,10 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         piece: Some(folder.piece.clone()),
         branch: listed.branch.clone(),
         path: Some(listed.path.display().to_string()),
-        title: None,
+        title: folder_title(),
         state: reposmodel::state(&facts),
-        reasons: Vec::new(),
+        // Every reason it is kept for, in window words (F2.1, R-297).
+        reasons: reposmodel::reasons::said(&facts, &say.limits, &say.now),
         size: if listed.gone {
             Size::NoFolder
         } else {
@@ -259,7 +285,12 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         },
         untouched_since: None,
         owner: None,
-        last_commit: None,
+        // As the sweep's listing read it from the clone's files (#8995), shown only where it is
+        // the tip the needs pass judged its checks at, so the commit a row shows, and Merge
+        // when checks pass is pinned to, is the one its checks are about.
+        last_commit: listed.last_commit.clone().filter(|commit| {
+            seen.needs.get(folder).and_then(|read| read.tip.as_deref()) == Some(commit.sha.as_str())
+        }),
         request: None,
         ahead: None,
         behind: None,
@@ -274,7 +305,151 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
     // Its sub-group and its words, as the core makes them (M1, R-285).
     row.working = reposmodel::working_kind(&facts, row.untouched_since, &say.limits, say.now.at);
     row.words = reposmodel::words(&row, &say.limits, &say.now);
+    // A change's branch lands with its change, never alone (R-611): read from the change
+    // records only, so the model starts no process (R-279).
+    // Only a needs-you row has an act, so only its change is read.
+    if let (Some(plane), Some(branch), FolderState::NeedsYou(_)) =
+        (&measured.plane, &listed.branch, &row.state)
+    {
+        let change =
+            purlis_core::provenance::change_of_branch(plane, &folder.ws, &folder.repo, branch);
+        reposmodel::in_change(&mut row.words, &row.id, change.as_deref());
+    }
     Some(row)
+}
+
+/// **A folder's title, for its Repos row and for the Explorer's listing alike** (D28.37, #8930's
+/// review): both name the folder by `reposmodel::folder_name`, and the narrowed head draws the
+/// listing's name, so a title given to one and not the other would name one folder twice. None
+/// has a source yet; wire one here, and both get it.
+pub(crate) fn folder_title() -> Option<String> {
+    None
+}
+
+/// **What needs the person in a listed folder** (M2, R-287): its sources, as the sweeper read
+/// them after its last run ([`Seen::needs`]), the view open or closed (D28.35), passed through
+/// core's one rule.
+///
+/// `behind` is not in the sweep's reading yet, so `BehindDirty` is not made here (D28.33).
+/// A chat is in the folder where the reading says its task runs or a chat holds it.
+fn needs_of(
+    seen: &Seen,
+    listed: &ListedFolder,
+    reading: Option<&Reading>,
+) -> Vec<purlis_core::reposmodel::FolderNeedsYou> {
+    use purlis_core::sweep::{Kept, Removal};
+    let Some(read) = seen.needs.get(&listed.folder) else {
+        return Vec::new();
+    };
+    let chat_in_it = reading.is_some_and(|reading| {
+        matches!(reading.finished, Some(Removal::Held { .. }))
+            || reading
+                .kept
+                .iter()
+                .any(|kept| matches!(kept, Kept::Task(_) | Kept::Held(_)))
+    });
+    reposmodel::needs_you(&reposmodel::Sources {
+        request: read.request.clone(),
+        ci: read.ci.clone(),
+        behind: None,
+        changed: seen.changed.get(&listed.folder).copied(),
+        chat_in_it,
+        plane_layers: read.plane_layers.clone(),
+        folder_layers: read.folder_layers.clone(),
+        tip: read.tip.clone(),
+    })
+}
+
+/// **What needs the person in a workspace's `folders`, beyond the sweep's reading** (M2,
+/// R-287, R-288), as [`crate::sweeper::Asks`] answers [`Status::needs`]: each folder's
+/// pipeline as the forge cache last recorded it for its branch, as Changes reads it
+/// (`cistate`), and its layers against the plane's (`guest::layers`). The open request is the
+/// RequestCache's, added by the sweeper's own status. Asked on the sweeper's thread after every
+/// run, the view open or closed (D28.35), with every workspace's folders at once; it reads the
+/// forge cache and the plane's layer names once, looks for each layer's files in each folder,
+/// and starts no process.
+///
+/// The forge cache's entries are aged against `now`, in seconds on the sweeper's clock, never
+/// the real one (R-606), and served as Changes serves them: two hours at most.
+///
+/// **The tip** is the commit the folder's listed branch is at in the repo's clone, the one its
+/// listing came from, read from git's own files ([`purlis_core::glrefresh::tip_of`]), never
+/// through the folder's own `.git`, and read again at each pass, so a listing kept from earlier
+/// never stands for it: the recorded CI stands for an open request's checks only where it is
+/// about that commit (#8855), and a row shows its listed commit only where it is this one
+/// (#8995, [`row`]). A clone reached through a link out of its workspace gives none, as the
+/// listing reads none from it (#9071).
+///
+/// **The layers** are what the plane wires into a checkout (`guest::layers`): each generated
+/// document, and each mirrored root as one, never a fact per file, named without reading any
+/// file's text. A folder lacks a layer where a file of it is not there.
+///
+/// [`Status::needs`]: purlis_core::sweep::sweeper::Status::needs
+pub(crate) fn needs_read(
+    plane: &Path,
+    folders: &[ListedFolder],
+    now: u64,
+) -> BTreeMap<Folder, purlis_core::reposmodel::NeedsRead> {
+    use purlis_core::cistate::{self, Reading as Ci};
+    use purlis_core::reposmodel::{NeedsRead, RecordedCi};
+    let cache = cistate::read_at(plane, now).ok();
+    let layers = purlis_core::guest::layers(plane);
+    let plane_layers: Vec<String> = layers.keys().cloned().collect();
+    // Each repo's clone, found once and held to its workspace as the listing holds it: the
+    // folder git listed came from it, and its branches are the clone's. Files alone, as the
+    // rest of this reading.
+    let mut clones: BTreeMap<(String, String), Option<std::path::PathBuf>> = BTreeMap::new();
+    folders
+        .iter()
+        .filter(|listed| !listed.gone)
+        .map(|listed| {
+            let ci = cache
+                .as_ref()
+                .zip(listed.branch.as_deref())
+                .and_then(|(cache, branch)| match cache.about(&listed.path, branch) {
+                    Ci::Fetched {
+                        state, change, sha, ..
+                    } => Some(RecordedCi {
+                        state,
+                        request: change,
+                        at: cache.written_at(&listed.path)?,
+                        head: sha,
+                    }),
+                    Ci::NotFetched(_) => None,
+                });
+            // A layer is there where every file of it is: no git, and no file read.
+            let folder_layers = layers
+                .iter()
+                .filter(|(_, paths)| {
+                    paths
+                        .iter()
+                        .all(|path| std::fs::symlink_metadata(listed.path.join(path)).is_ok())
+                })
+                .map(|(layer, _)| layer.clone())
+                .collect();
+            let read = NeedsRead {
+                request: None,
+                ci,
+                plane_layers: plane_layers.clone(),
+                folder_layers,
+                // From the clone's files alone, as the layers are: the reader starts no process.
+                tip: listed.branch.as_deref().and_then(|branch| {
+                    let clone = clones
+                        .entry((listed.folder.ws.clone(), listed.folder.repo.clone()))
+                        .or_insert_with(|| {
+                            purlis_core::worktree::clone_within(
+                                plane,
+                                &listed.folder.ws,
+                                &listed.folder.repo,
+                            )
+                            .ok()
+                        });
+                    purlis_core::glrefresh::tip_of(clone.as_deref()?, branch)
+                }),
+            };
+            (listed.folder.clone(), read)
+        })
+        .collect()
 }
 
 /// **The Repos view's model of the project, as known** (R-308, class `Model`). The asking
@@ -317,6 +492,73 @@ pub(crate) fn view_closed(planes: &Planes, viewers: &Viewers, window: &str, plan
             held.repos_view(false);
         }
     });
+}
+
+/// What [`folder_why_kept`]'s door says it is doing.
+pub(crate) const WHY_KEPT: &str = "reading why the folder was kept";
+
+/// **Why a folder was kept** (F2.1, R-310, R-502; class `Model`): every reason the row
+/// `id` of workspace `ws` is kept for, in window words, at once from the readings held; then its
+/// sweeper reads that folder again, and a fresh reading follows through the event. A row
+/// purlis does not know has no reason it knows of, and nothing is read for it.
+#[tauri::command]
+#[specta::specta]
+pub async fn folder_why_kept(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    ws: String,
+    id: String,
+) -> Result<Vec<Reason>, String> {
+    let read = why_kept(&planes, &plane, &ws, &id, AskedBy::Window)?;
+    crate::answer("folder_why_kept", WHY_KEPT, read).await
+}
+
+/// What [`folder_why_kept`] reads off the window's thread: the row's reasons from the model as
+/// known, and, asked by the person's window, the folder handed to its sweeper to read again,
+/// once however often it is asked before a run takes it. Asked over a link, it reads only what
+/// is held: a link's handler passes [`AskedBy::Link`]. It starts no process (ADR 0086
+/// 2026-11-27, row A1): the reading is the sweeper's, on its own thread.
+/// Who asked why a folder was kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AskedBy {
+    /// The person's own window, through its command.
+    Window,
+    /// A link, served the same read.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no host serves the UI RPC yet"))]
+    Link,
+}
+
+pub(crate) fn why_kept(
+    planes: &Planes,
+    plane: &PlaneId,
+    ws: &str,
+    id: &str,
+    by: AskedBy,
+) -> Result<impl FnOnce() -> Result<Vec<Reason>, String> + Send + 'static, String> {
+    let held = planes.held(plane)?;
+    let (ws, id) = (ws.to_owned(), id.to_owned());
+    Ok(move || {
+        let model = of_held(&held);
+        let Some(row) = model
+            .workspaces
+            .iter()
+            .filter(|one| one.workspace == ws)
+            .flat_map(|one| &one.repos)
+            .flat_map(|repo| &repo.folders)
+            .find(|row| row.id == id)
+        else {
+            return Ok(Vec::new());
+        };
+        // A re-read is the person's window's alone: a link reads what is held (F2.1).
+        if let (AskedBy::Window, Some(piece)) = (by, &row.piece) {
+            held.read_folder_once(Folder {
+                ws: ws.clone(),
+                repo: row.repo.clone(),
+                piece: piece.clone(),
+            });
+        }
+        Ok(row.reasons.clone())
+    })
 }
 
 /// What [`repos_model`]'s door says it is doing.

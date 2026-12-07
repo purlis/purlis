@@ -133,3 +133,32 @@ fn a_newer_v_closes_automatic_removal_and_proposes_with_newer_version() {
          here again."
     );
 }
+
+/// **A newer store version reads the newer-purlis sentence** (F2.1, R-105, R-435): a `"v":2`
+/// line removes nothing, proposes each finished folder with `Because::NewerVersion`, and the
+/// reason the window shows for it is UI.8's sentence, word for word.
+#[test]
+fn a_newer_store_version_reads_the_newer_purlis_sentence() {
+    use purlis_core::reposmodel::{Facts, Now, Reading, Reason, reasons};
+    purlis_core::unsteered!();
+    let now = Now::here(jiff::Timestamp::from_second(super::RUN_AT).unwrap());
+    let said: Vec<Vec<String>> = because_of_each(2, 1)
+        .into_iter()
+        .map(|removal| {
+            let facts = Facts {
+                reading: Some(Reading {
+                    finished: Some(removal),
+                    kept: Vec::new(),
+                }),
+                ..Facts::default()
+            };
+            reasons::said(&facts, &sweep::Limits::default(), &now)
+                .iter()
+                .map(Reason::sentence)
+                .collect()
+        })
+        .collect();
+    let sentence = "A newer purlis is managing this project's folders. Update purlis to remove \
+                    folders here again.";
+    assert_eq!(said, [[sentence], [sentence]]);
+}

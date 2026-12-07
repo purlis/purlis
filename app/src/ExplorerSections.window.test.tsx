@@ -90,6 +90,7 @@ function core() {
               piece: "one",
               path: `${at("alpha")}/.worktrees/svc/one`,
               branch: "one",
+              name: "one",
               wired: true,
               stale: false,
             },
@@ -331,7 +332,7 @@ describe("Explorer in sections (#1677)", () => {
     // the cockpit's, since the pick retired into it (N1, R-376).
     await userEvent.click(await reposView().findByRole("row", { name: /^one/ }));
 
-    const after = await explorer().findByRole("treegrid", { name: "Files of one" });
+    const after = await explorer().findByRole("treegrid", { name: "Files of one in svc" });
     expect(await within(after).findByRole("row", { name: /^lib\.rs/ })).toBeVisible();
     // A branch is one row of Repos and branches: its files are drawn once, in Files.
     expect(

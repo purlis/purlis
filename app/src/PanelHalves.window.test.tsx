@@ -112,7 +112,9 @@ function core() {
     if (cmd === "workspace_repos")
       return { workspace: a.workspace, repos: [], cache_refused: null };
     if (cmd === "worktree_list")
-      return [{ piece: "one", path: `${CUT}/one`, branch: "one", wired: true, stale: false }];
+      return [
+        { piece: "one", path: `${CUT}/one`, branch: "one", name: "one", wired: true, stale: false },
+      ];
     if (cmd === "chat_states") return [];
     if (cmd === "chats_that_would_not_start") return [];
     if (cmd === "running_sessions") return [];

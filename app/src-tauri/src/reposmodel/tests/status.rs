@@ -31,6 +31,8 @@ const MINUTE: u64 = 60_000;
 /// reads none.
 struct Lists {
     root: PathBuf,
+    /// Whether it also judges each folder it lists, unfinished (ahead of its base).
+    judges: bool,
 }
 
 impl Steps for Lists {
@@ -58,8 +60,19 @@ impl Steps for Lists {
                         branch: piece.branch.clone(),
                         path: piece.path.clone(),
                         gone: piece.prunable.is_some(),
+                        last_commit: None,
                     })
                     .collect::<Vec<_>>()
+            })
+            .collect::<Vec<ListedFolder>>();
+        let answers = folders
+            .iter()
+            .map(|listed| {
+                let ahead = purlis_core::finished::NotFinished::Ahead;
+                (
+                    listed.folder.clone(),
+                    Err(purlis_core::sweep::Kept::Not(ahead)),
+                )
             })
             .collect();
         heard(Heard::Listed {
@@ -67,6 +80,12 @@ impl Steps for Lists {
             repos,
             folders,
         });
+        if self.judges {
+            heard(Heard::Read {
+                ws: "alpha".to_owned(),
+                answers,
+            });
+        }
         Swept::default()
     }
 }
@@ -79,6 +98,10 @@ struct Spy {
     whole: Option<PathBuf>,
     rounds: Mutex<Vec<(String, Vec<PathBuf>)>>,
     whole_listings: Mutex<Vec<bool>>,
+    /// Whether it reads the app's own needs reader (M2): only the test of needs turns it on.
+    reads_needs: bool,
+    /// The programs each needs reading started, one entry a reading.
+    needs_starts: Mutex<Vec<usize>>,
 }
 
 impl Status for Spy {
@@ -110,15 +133,34 @@ impl Status for Spy {
     ) -> Option<BTreeMap<String, purlis_core::reposmodel::RepoHead>> {
         crate::panels::repo_heads(plane, ws)
     }
+
+    /// The app's own reader (`Asks` asks the same), where this spy reads needs at all.
+    fn needs(
+        &self,
+        plane: &std::path::Path,
+        folders: &[ListedFolder],
+    ) -> BTreeMap<Folder, purlis_core::reposmodel::NeedsRead> {
+        if !self.reads_needs {
+            return BTreeMap::new();
+        }
+        let now = self.asks.1.wall_seconds();
+        let (read, counts) = purlis_core::forklock::counting::counted(|| {
+            crate::reposmodel::needs_read(plane, folders, now)
+        });
+        self.needs_starts.lock().unwrap().push(counts.started);
+        read
+    }
 }
 
 impl Spy {
     fn of(cache: StateCache, whole: Option<PathBuf>) -> Arc<Spy> {
         Arc::new(Spy {
-            asks: Asks(cache),
+            asks: Asks(cache, Arc::new(VirtualClock::new(0, 0))),
             whole,
             rounds: Mutex::default(),
             whole_listings: Mutex::default(),
+            reads_needs: false,
+            needs_starts: Mutex::default(),
         })
     }
 
@@ -166,6 +208,11 @@ struct Running {
 }
 
 fn running(project: &Project, spy: &Arc<Spy>, state: &str) -> Running {
+    running_judging(project, spy, state, false)
+}
+
+/// As [`running`], with a sweep that also judges each folder it lists when `judges`.
+fn running_judging(project: &Project, spy: &Arc<Spy>, state: &str, judges: bool) -> Running {
     let (clock, scope) = (a_clock(), a_scope());
     let root = project.root.clone();
     let state = project.dir.path().join(state);
@@ -176,7 +223,10 @@ fn running(project: &Project, spy: &Arc<Spy>, state: &str) -> Running {
         &state,
         Hands {
             wrap: Some(Arc::new(move |_| {
-                Box::new(Lists { root: root.clone() }) as Box<dyn Steps>
+                Box::new(Lists {
+                    root: root.clone(),
+                    judges,
+                }) as Box<dyn Steps>
             })),
             status: Some(Arc::clone(spy) as Arc<dyn Status>),
             ..Hands::default()
@@ -767,4 +817,91 @@ fn a_repo_head_s_readers_call_no_refresh_and_no_pool_or_runner_read() {
 
     let panels = include_str!("../../panels.rs");
     assert_eq!(reached_from_a_head(panels), []);
+}
+
+/// A running project whose plane wires ask rules no folder has, with a spy that reads the app's
+/// own needs reader.
+fn needing_a_layer() -> (Project, Arc<Spy>) {
+    let project = two_repos(1, 1);
+    std::fs::create_dir_all(project.root.join(".claude")).unwrap();
+    std::fs::write(
+        project.root.join(".claude/settings.json"),
+        r#"{"permissions": {"deny": ["Bash(rm:*)"]}}"#,
+    )
+    .unwrap();
+    let (cache, _) = a_cache(none);
+    let spy = Arc::new(Spy {
+        asks: Asks(cache, a_clock()),
+        whole: None,
+        rounds: Mutex::default(),
+        whole_listings: Mutex::default(),
+        reads_needs: true,
+        needs_starts: Mutex::default(),
+    });
+    (project, spy)
+}
+
+/// **A folder's needs are read on every sweep, the view closed or open, and the reading starts
+/// no process** (M2, R-287, D28.35): the badge is there to draw the person in while the view is
+/// closed, so its needs cannot wait for the view. Only the StateCache's round, which runs git,
+/// keeps M5's rule: none while closed. A view that closes keeps the needs read.
+#[test]
+fn a_folder_s_needs_are_read_on_every_sweep_and_the_reading_starts_no_process() {
+    let (project, spy) = needing_a_layer();
+    let run = running(&project, &spy, "state");
+    let needs = || {
+        run.held
+            .sweeper_seen()
+            .map(|seen| seen.needs)
+            .unwrap_or_default()
+    };
+    run.an_event();
+    let read = needs();
+    assert_eq!(read.len(), 2, "closed: each listed folder: {read:?}");
+    for (folder, read) in &read {
+        assert!(
+            read.plane_layers
+                .iter()
+                .any(|layer| layer == ".claude/settings.json")
+                && read.folder_layers.is_empty(),
+            "{folder:?} lacks the plane's ask rules: {read:?}"
+        );
+    }
+    assert!(
+        spy.rounds.lock().unwrap().is_empty(),
+        "closed: no StateCache round"
+    );
+    let starts = spy.needs_starts.lock().unwrap().clone();
+    assert!(
+        !starts.is_empty() && starts.iter().all(|&n| n == 0),
+        "{starts:?}"
+    );
+
+    run.open_view();
+    run.close_view(Closed::ByTheView);
+    run.an_event();
+    assert_eq!(needs().len(), 2, "closed again: still read: {:?}", needs());
+    drop(run.app);
+    drop(project.dir);
+}
+
+/// **The badge counts with the view closed** (M2, R-293, D28.35): what the sweep read while no
+/// window holds the view reaches the model's badge, which the glance carries to every window.
+#[test]
+fn the_badge_counts_what_needs_you_with_the_view_closed() {
+    let (project, spy) = needing_a_layer();
+    let run = running_judging(&project, &spy, "state", true);
+    run.an_event();
+    let model = crate::reposmodel::assembled(run.held.sweeper_seen().as_ref());
+    assert_eq!(
+        model.badge, 2,
+        "both folders lack the layer: {:?}",
+        model.workspaces
+    );
+    assert!(
+        spy.rounds.lock().unwrap().is_empty(),
+        "and no window held the view"
+    );
+    drop(run.app);
+    drop(project.dir);
 }

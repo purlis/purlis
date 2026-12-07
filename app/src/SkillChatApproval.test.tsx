@@ -6,7 +6,9 @@
  * core refused offers, and the start it runs again once the profile is approved. The question
  * itself is `StartApproval.test.tsx`'s.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { ActionResultNotice } from "./ActionResultNotice";
 import type { NeedsApproval } from "./bindings";
 import type { SkillChatAsk } from "./skillDraftAsks";
 import { skillChatRefused, startedAgain, studioStartNamed } from "./SkillChatApproval";
@@ -61,6 +63,39 @@ describe("a studio start refused for its profile's approval", () => {
       refused: true,
       words: REFUSED,
     });
+  });
+});
+
+/**
+ * **The XPath `e2e/specs/skill-studio-approve-in-place.e2e.ts` finds its offer by**, below the
+ * status bar's card, which draws a kept result as `ActionResultNotice` does here (`ChipNotices`).
+ * Not by the result's `data-cause`: that is on its sentence, beside its ways, never around them.
+ */
+const ITS_OFFER = '//*[@data-from="skill-chat"]//button[contains(., "Approve and start…")]';
+
+describe("a studio start's refusal, as the status bar's card draws it", () => {
+  afterEach(cleanup);
+
+  it("holds its Approve and start… inside what names it a Skill studio start's", () => {
+    const said = skillChatRefused(TRY, { words: REFUSED, approval: WORK }, vi.fn(), vi.fn());
+    render(
+      <ActionResultNotice
+        cause="result:skill-chat:7"
+        said={said}
+        onClose={vi.fn()}
+        onSettings={vi.fn()}
+        escape={false}
+        quiet
+      />,
+    );
+    const found = document.evaluate(
+      ITS_OFFER,
+      document,
+      null,
+      XPathResult.FIRST_ORDERED_NODE_TYPE,
+      null,
+    ).singleNodeValue;
+    expect(found).not.toBeNull();
   });
 });
 

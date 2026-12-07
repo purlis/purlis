@@ -506,11 +506,16 @@ test("no file that holds the repository's root reads an agent's steering file by
 // it is named here as walking only code whose changes run every scope (`crates/`,
 // `app/src-tauri/`; not `app/src/`, which runs no Rust since #3596).
 const WALK_ONLY_CODE = {
+  "app/src-tauri/src/forgewiring/journey_j4.rs":
+    "crates/ and app/src-tauri/src, for a journey or smoke file naming a gate that passes all",
   "app/src-tauri/src/savefix/tests.rs":
     "crates/ and app/src-tauri/ sources; its app/src walk is in WINDOW_WALK_MISSES (#3609)",
   "app/src-tauri/src/tests.rs": "reads LICENSE and NOTICE, which run everything",
+  "app/src-tauri/src/personcommands/tests.rs": "crates/*/src and app/src-tauri/src Rust",
   "app/src/community.test.ts": "root files and .github/, which run everything",
   "app/src/copy.rust.test.ts": "crates/purlis-core/src and app/src-tauri/src",
+  "crates/purlis-core/tests/it/only_reposmodel_badge_counts_what_needs_you.rs":
+    "crates/purlis-core/src, app/src-tauri/src and app/src's .ts/.tsx",
   "app/src/theme/themeIds.test.ts": "app/src and app/e2e (both run web)",
   "crates/purlis-cli/tests/it/every_command_charter_names_is_one_it_has.rs":
     "crates/*/src, app/src-tauri/src and the plugin's skills",
@@ -596,6 +601,8 @@ const WINDOW_WALK_MISSES = {
     "a unit test of the app crate, whose test build needs Tauri: one call site of mergeSaveRequest",
   "crates/purlis-core/src/theme/part_fills_tests.rs":
     "a unit test of the theme manifest, which reads its parts' private grounds: finds each part's stylesheet under app/src/ui (#5573)",
+  "crates/purlis-core/tests/it/only_reposmodel_badge_counts_what_needs_you.rs":
+    "joining WINDOW_SOURCE_GUARDS needs its line in ci.yml's whole-tree guards step, which a chat cannot push: as #8806 (#8168)",
   "crates/purlis-core/tests/it/the_repos_model_s_names_are_its_own.rs":
     "joining WINDOW_SOURCE_GUARDS needs its line in ci.yml's whole-tree guards step, which a chat cannot push: asked of the person on #8806",
 };
@@ -1125,7 +1132,8 @@ test("Pool setup's walks on Docker and on a kind cluster run on a pull request t
   const checks = ci.slice(ci.indexOf("\n  pool-setup-scenario-checks:\n"), ci.indexOf("\n  scenario-linux-checks:\n"));
   assert.match(checks, /\n    name: scenario tests \(ubuntu-24\.04, Pool setup on Docker\)\n/);
   assert.match(checks, /\n    needs: \[changes, pool-setup-scenario\]\n/);
-  assert.match(checks, /\n    if: \$\{\{ !cancelled\(\) \}\}\n/);
+  // A push to main runs neither (#9069): the merge group's run of the same commit passed them.
+  assert.match(checks, /\n    if: \$\{\{ !cancelled\(\) && github\.event_name != 'push' \}\}\n/);
   assert.match(checks, /RESULT: \$\{\{ needs\.pool-setup-scenario\.result \}\}/);
   assert.match(checks, /\n          if \[ "\$EVENT" = pull_request \] && \[ "\$SCOPE" = false \]; then want=skipped; fi\n/);
   assert.match(

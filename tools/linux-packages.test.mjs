@@ -27,6 +27,11 @@ function machine({
   manyInstalled = false,
   osRelease = "ID=ubuntu\nVERSION_CODENAME=noble\n",
   offlineHas = "socat bubblewrap",
+  cutInstallInterrupts = false,
+  dpkgLocked = 0,
+  dpkgCannotRepair = false,
+  interrupted = false,
+  installError = "",
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "linux-packages-"));
   const release = join(root, "os-release");
@@ -36,6 +41,9 @@ function machine({
   mkdirSync(bin);
   mkdirSync(archives);
   const log = join(root, "apt.log");
+  // dpkg's state: this file is there while an install it ran is left half done.
+  const halfDone = join(root, "dpkg-interrupted");
+  if (interrupted) writeFileSync(halfDone, "");
   const write = (name, body) => {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
@@ -50,6 +58,8 @@ function machine({
 for a in "$@"; do case "$a" in Dir::Etc::SourceList=*) cp "\${a#*=}" "${root}/sources-seen" ;; esac; done
 kind=install
 case "$*" in *update*) kind=update ;; *--no-download*) kind=offline ;; esac
+# As apt does while dpkg is left half done: refuse every call, the update among them, at once.
+[ -e "${halfDone}" ] && { echo "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem." >&2; exit 100; }
 n=$(cat "${root}/$kind.n" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "${root}/$kind.n"
 case $kind in
   update) [ $n -le ${failUpdates} ] && exit 124 ;;
@@ -72,13 +82,24 @@ case $kind in
           esac ;;
       esac
     done ;;
-  install) [ $n -le ${failInstalls} ] && exit 124
+  install) [ $n -le ${failInstalls} ] && {
+      [ -n ${JSON.stringify(installError)} ] && { echo ${JSON.stringify(installError)} >&2; exit 100; }
+      [ ${cutInstallInterrupts ? 1 : 0} = 1 ] && touch "${halfDone}"
+      exit 124; }
     touch "${archives}/libfoo_1.0-1_amd64.deb" "${archives}/libbar_1%3a2.0_amd64.deb" "${archives}/stale_0.1_amd64.deb" ;;
 esac
 exit 0`,
   );
-  // dpkg itself, asked only to finish what an install it ran left half done.
-  write("dpkg", `echo "dpkg $*" >> "${log}"`);
+  // dpkg itself, asked only to finish what an install it ran left half done. Its first
+  // \`dpkgLocked\` calls find the lock still held by the dpkg an install cut off left running.
+  write(
+    "dpkg",
+    `echo "dpkg $*" >> "${log}"
+n=$(cat "${root}/dpkg.n" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "${root}/dpkg.n"
+[ $n -le ${dpkgLocked} ] && { echo "dpkg: error: dpkg database lock was locked by another process with pid 2932" >&2; exit 2; }
+[ ${dpkgCannotRepair ? 1 : 0} = 1 ] && { echo "dpkg: error processing package libfoo (--configure)" >&2; exit 1; }
+rm -f "${halfDone}"`,
+  );
   // What is installed: the two the install brought, and not the stale one.
   // With `manyInstalled`, thousands more after them, as on a runner image: more than a pipe holds.
   write(
@@ -282,6 +303,45 @@ test("a mirror install that fails has dpkg finish what it left before the second
   const updates = r.apt.flatMap((l, i) => (l.startsWith("apt-get") && l.includes("update") ? [i] : []));
   assert.equal(updates.length, 2, r.apt.join("\n"));
   assert.ok(updates[0] < configure && configure < updates[1], r.apt.join("\n"));
+});
+
+test("dpkg left interrupted past the first repair is repaired again, and the install tried again", () => {
+  // 2026-12-04, job 145213642048: the install hit its 120 s limit mid-unpack, \`dpkg --configure -a\`
+  // found the cut-off dpkg still holding the lock, and the second attempt's update refused with
+  // "dpkg was interrupted": the step failed and blamed the mirror, which had answered in 4 s.
+  const { run } = machine({ failInstalls: 1, cutInstallInterrupts: true, dpkgLocked: 1 });
+  const r = run("install", "socat");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const configures = r.apt.flatMap((l, i) => (l === "dpkg --configure -a" ? [i] : []));
+  assert.equal(configures.length, 2, r.apt.join("\n"));
+  const last = r.apt.findLastIndex((l) => l.startsWith("apt-get") && l.includes("update"));
+  assert.ok(configures[1] < last, r.apt.join("\n"));
+  assert.match(r.stdout, /::warning[^\n]*dpkg was left interrupted/);
+});
+
+test("a runner whose dpkg stays interrupted fails naming dpkg, not the mirror", () => {
+  const { run } = machine({ interrupted: true, dpkgCannotRepair: true });
+  const r = run("install", "socat");
+  assert.notEqual(r.status, 0);
+  const error = r.stdout.split("\n").find((l) => l.startsWith("::error"));
+  assert.match(error, /dpkg was left interrupted/);
+  assert.match(error, /dpkg --configure -a/);
+  assert.doesNotMatch(error, /mirror|slow or down/);
+  assert.doesNotMatch(r.summary, /slow or down/);
+  // Repaired once and tried again, no more: a dpkg that cannot be repaired is not asked again.
+  assert.equal(r.apt.filter((l) => l === "dpkg --configure -a").length, 1, r.apt.join("\n"));
+});
+
+test("a mirror that fails to serve the packages still blames the mirror, and asks no dpkg repair of its own", () => {
+  const { run } = machine({
+    failInstalls: 2,
+    installError:
+      "E: Failed to fetch http://azure.archive.ubuntu.com/ubuntu/pool/main/s/socat/socat_1.8.0.0-4build3_amd64.deb  Could not connect to azure.archive.ubuntu.com:80 (10.0.0.1), connection timed out",
+  });
+  const r = run("install", "socat");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /::error[^\n]*the image's mirror and http:\/\/\S+ are slow or down/);
+  assert.doesNotMatch(r.stdout, /dpkg was left interrupted/);
 });
 
 test("an install that works never asks dpkg to finish anything", () => {

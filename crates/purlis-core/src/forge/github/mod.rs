@@ -15,9 +15,10 @@ use super::backend::{
 use super::checks::{self, Annotation, Checks, FailedCheck};
 use super::pr::{
     AutoMerge, Changes, GITHUB_AUTO_MERGE_NOT_ALLOWED, GITHUB_METHODS, GITHUB_NOTHING_TO_WAIT_FOR,
-    Gate, Gated, HeadAt, Image, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request, Review,
-    ReviewState, Reviewer, State, check_gate, commit_named, first, held_to_the_forges_clock,
-    is_object_name, is_ours, none_will_run, not_queued_when, not_this_saves, pr_of, unknown_state,
+    Gate, Gated, HeadAt, Image, Landing, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request,
+    Review, ReviewState, Reviewer, State, check_gate, commit_named, first,
+    held_to_the_forges_clock, is_object_name, is_ours, none_will_run, not_queued_when,
+    not_this_saves, pr_of, unknown_state,
 };
 use super::transport::{Call, Field, Method, NoAnswer};
 use super::{
@@ -30,6 +31,8 @@ use super::{
 #[allow(dead_code)]
 mod graphql;
 mod making;
+#[cfg(test)]
+mod mergeability_tests;
 mod proof;
 mod read;
 #[cfg(test)]
@@ -59,10 +62,11 @@ const CI: [(&str, &str); 5] = [
 /// commit carries N check runs plus legacy commit statuses, and GitHub computes the rollup
 /// only here. Inventing an aggregation would either lose information or state something
 /// GitHub does not.
-const ROLLUP_QUERY: &str = "\nquery($owner:String!, $name:String!, $ref:String!) {\n  \
-                            repository(owner:$owner, name:$name) {\n    \
-                            ref(qualifiedName:$ref) { target { ... on Commit {\n      \
-                            statusCheckRollup { state } } } }\n  }\n}\n";
+///
+/// Its text is the file `queries/ci_rollup.graphql`: Python's `_ROLLUP_QUERY` byte for byte,
+/// but for the target's `oid` (#8855). The parity test pins it, and the chat proxy's test
+/// reads the same file.
+const ROLLUP_QUERY: &str = include_str!("queries/ci_rollup.graphql");
 
 /// What a GitHub repo allows, and the PR's node id, in one question.
 const SETTINGS: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){autoMergeAllowed rebaseMergeAllowed mergeCommitAllowed squashMergeAllowed pullRequest(number:$number){id}}}";
@@ -149,6 +153,9 @@ impl GitHub {
             state: state_of(record, &doing)?,
             head: head.to_string(),
             base: record["base"]["ref"].as_str().map(str::to_owned),
+            // GitHub's list of pull requests does not say (D28.32); the merge watch reads it
+            // with `open_mergeability` (#8855).
+            mergeable: super::pr::Mergeable::Unknown,
         }))
     }
 
@@ -251,7 +258,12 @@ impl GitHub {
     ///
     /// **Not percent-encoded**: these are GraphQL variables, JSON strings GitHub never
     /// decodes. Encoding would send `feature%2Fx` for `feature/x` and match no ref.
-    fn rollup(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised> {
+    fn rollup(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<super::backend::CiAt, Raised> {
         let (owner, name) = owner_name(path);
         let call = Call::graphql(
             ROLLUP_QUERY,
@@ -262,23 +274,33 @@ impl GitHub {
             ],
             STATUS_TIMEOUT,
         );
+        let nothing = Ok(super::backend::CiAt::default());
         let Ok(answer) = self.0.send(caller, &call) else {
-            return Ok(None);
+            return nothing;
         };
         if !answer.ok() {
-            return Ok(None);
+            return nothing;
         }
         let Ok(data) = serde_json::from_str::<Value>(&answer.out) else {
-            return Ok(None);
+            return nothing;
         };
         // `(x or {}).get(…)` five times over. The `or {}` is what makes a MISSING key
         // harmless; a key that is present and is not an object is where the next `.get`
         // makes Python raise, and that distinction is the whole of this loop.
         let mut node = data;
+        let mut at = None;
         for key in ["data", "repository", "ref", "target", "statusCheckRollup"] {
             let Some(map) = node.as_object() else {
                 return Err(Raised);
             };
+            if key == "statusCheckRollup" {
+                // The target's own commit, the one its rollup is about (#8855): Python did not
+                // ask it, and its absence changes nothing of what was.
+                at = map
+                    .get("oid")
+                    .and_then(Value::as_str)
+                    .and_then(super::pr::whole_commit);
+            }
             let found = map.get(key).cloned().unwrap_or(Value::Null);
             node = if falsy(&found) {
                 Value::Object(serde_json::Map::new())
@@ -289,7 +311,10 @@ impl GitHub {
         let Some(rollup) = node.as_object() else {
             return Err(Raised);
         };
-        Ok(mapped(&CI, word_of(rollup.get("state"))))
+        Ok(super::backend::CiAt {
+            word: mapped(&CI, word_of(rollup.get("state"))),
+            at,
+        })
     }
 }
 
@@ -965,6 +990,55 @@ impl Requests for GitHub {
         self.request_from(caller, path, owner, path, branch)
     }
 
+    /// One `OpenMergeability` read: the hundred open pull requests updated most lately, each
+    /// with GitHub's `mergeable` word. `MERGEABLE` is Clean, `CONFLICTING` Conflicts, and
+    /// `UNKNOWN`, a word GitHub adds later or none, Unknown: GitHub works it out after a push, and
+    /// says so until it has. An answer with no list is an error, never an empty one.
+    fn open_mergeability(
+        &self,
+        caller: &Caller,
+        path: &str,
+    ) -> Result<Vec<super::pr::Merging>, ForgeError> {
+        let (owner, name) = owner_name(path);
+        let doing = format!("reading how the open pull requests of {path} merge");
+        let answer = self.0.ask(
+            caller,
+            &Call::graphql(
+                graphql::open_mergeability::QUERY,
+                vec![
+                    Field::text("owner", owner),
+                    Field::text("name", name),
+                    Field::typed("first", &super::pr::OPEN_MERGEABILITY_LISTED.to_string()),
+                ],
+                LIST_TIMEOUT,
+            ),
+            &doing,
+        )?;
+        let Some(nodes) = answer["data"]["repository"]["pullRequests"]["nodes"].as_array() else {
+            return Err(ForgeError::new(format!("{doing}: GitHub listed none")));
+        };
+        nodes
+            .iter()
+            .map(|node| {
+                let number = node["number"].as_u64().ok_or_else(|| {
+                    ForgeError::new(format!("{doing}: GitHub named a pull request no number"))
+                })?;
+                let mergeable = match node["mergeable"].as_str() {
+                    Some("MERGEABLE") => super::pr::Mergeable::Clean,
+                    Some("CONFLICTING") => super::pr::Mergeable::Conflicts,
+                    _ => super::pr::Mergeable::Unknown,
+                };
+                Ok(super::pr::Merging {
+                    number,
+                    mergeable,
+                    head: node["headRefOid"]
+                        .as_str()
+                        .and_then(super::pr::whole_commit),
+                })
+            })
+            .collect()
+    }
+
     fn request_auto_merge(
         &self,
         caller: &Caller,
@@ -1343,6 +1417,62 @@ impl Requests for GitHub {
         Ok(())
     }
 
+    /// The pull request's `merged`, `closed`, `headRefOid`, `baseRefName` and `mergeQueueEntry`,
+    /// in one GraphQL read: merged or queued only while its head is still `head_sha` and its base
+    /// is still `base`, closed at any head and into any base.
+    fn landing_at(
+        &self,
+        caller: &Caller,
+        path: &str,
+        pr: &Pr,
+        head_sha: &str,
+        base: &str,
+    ) -> Result<Landing, ForgeError> {
+        let (owner, name) = owner_name(path);
+        let number = pr.number.to_string();
+        let doing = format!(
+            "reading whether #{} of {path} landed at {head_sha}",
+            pr.number
+        );
+        let answer = self.0.ask(
+            caller,
+            &Call::graphql(
+                graphql::landing::QUERY,
+                vec![
+                    Field::text("owner", owner),
+                    Field::text("name", name),
+                    Field::typed("number", &number),
+                ],
+                LIST_TIMEOUT,
+            ),
+            &doing,
+        )?;
+        let found = &answer["data"]["repository"]["pullRequest"];
+        let (Some(merged), Some(closed), Some(head), Some(into)) = (
+            found["merged"].as_bool(),
+            found["closed"].as_bool(),
+            found["headRefOid"].as_str(),
+            found["baseRefName"].as_str(),
+        ) else {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitHub named no merged or closed state, head or base for #{}",
+                pr.number
+            )));
+        };
+        // GitHub says a merged request is closed too: merged is read first, at its head.
+        Ok(if closed && !merged {
+            Landing::Closed
+        } else if head != head_sha || into != base {
+            Landing::Open
+        } else if merged {
+            Landing::Merged
+        } else if found["mergeQueueEntry"].is_object() {
+            Landing::Queued
+        } else {
+            Landing::Open
+        })
+    }
+
     /// By the commit alone: GitHub's check runs and commit statuses hang off the sha, not the
     /// pull request, so the request's number is not asked for.
     fn checks_at(&self, caller: &Caller, path: &str, sha: &str, _request: u64) -> Checks {
@@ -1415,7 +1545,12 @@ impl Requests for GitHub {
         first_field(self.0.best_effort(caller, &asked), "number")
     }
 
-    fn ci_word(&self, caller: &Caller, path: &str, branch: &str) -> Result<Option<String>, Raised> {
+    fn ci_at(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<super::backend::CiAt, Raised> {
         self.rollup(caller, path, branch)
     }
 

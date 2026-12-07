@@ -75,6 +75,14 @@ pub struct Enqueue;
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "src/forge/github/schema.graphql",
+    query_path = "src/forge/github/queries/landing.graphql",
+    response_derives = "Debug"
+)]
+pub struct Landing;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "src/forge/github/schema.graphql",
     query_path = "src/forge/github/queries/work_item.graphql",
     response_derives = "Debug"
 )]
@@ -103,3 +111,11 @@ pub struct ChecksExpected;
     response_derives = "Debug"
 )]
 pub struct ForkOfMine;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "src/forge/github/schema.graphql",
+    query_path = "src/forge/github/queries/open_mergeability.graphql",
+    response_derives = "Debug"
+)]
+pub struct OpenMergeability;

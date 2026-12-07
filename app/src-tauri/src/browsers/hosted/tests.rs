@@ -2474,6 +2474,7 @@ fn a_runner_browser_nothing_takes_back_after_a_crash_is_ended_on_its_runner() {
             .map(|browser| crate::host::LeftBrowser {
                 pool: Some("builds".into()),
                 runner: None,
+                listed_on: None,
                 browser,
             })
             .collect(),

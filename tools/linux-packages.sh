@@ -52,7 +52,8 @@ TAURI_PACKAGES="libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindica
 # execution time": with each limit's 10 s for a process that ignores the first signal and the
 # pause between attempts, the worst case is
 # (60+10) + (45+10) + (75+10) + (120+10) + (45+10) + 10 + (75+10) + (120+10) = 620 s, under the
-# step's 660.
+# step's 660. A second repair of dpkg and the attempt again, (45+10) + (75+10) + (120+10) = 270 s,
+# runs only before REPAIR_BEFORE (380 s), so it too ends by 650 s.
 UPDATE_SECONDS=75
 INSTALL_SECONDS=120
 OFFLINE_SECONDS=60
@@ -237,19 +238,50 @@ if [ "$refresh" = false ] && [ -n "$cache" ] && ls "$cache"/*.deb > /dev/null 2>
 fi
 
 # From the mirror, twice at the most: the image's, then the distribution's own when there is one.
+#
+# An attempt apt-get refuses because dpkg was left half done ("dpkg was interrupted, you must
+# manually run 'sudo dpkg --configure -a'") is no answer about the mirror: dpkg is repaired and
+# the same attempt runs again, once in the step. On 2026-12-04 (job 145213642048) the install hit
+# its limit mid-unpack, the repair after it found the cut-off dpkg still holding the lock, and the
+# second attempt's update refused so; the step blamed the mirror, which had answered in 4 s. The
+# second repair is run only while the attempt after it still fits the step: from 380 s on there is
+# no time for it, and the error names dpkg instead.
+REPAIR_BEFORE=380
+repaired=false
+said=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/linux-packages-said.XXXXXX")
+trap 'rm -f "$said"' EXIT
 attempt=1
 while :; do
   status=0
+  # Shown as it comes and kept, so the cause of a failure is read from what apt-get said.
   # shellcheck disable=SC2086 # one package name per word.
-  apt "$UPDATE_SECONDS" ${sources[@]+"${sources[@]}"} update &&
-    apt "$INSTALL_SECONDS" ${sources[@]+"${sources[@]}"} install $packages || status=$?
+  { apt "$UPDATE_SECONDS" ${sources[@]+"${sources[@]}"} update &&
+    apt "$INSTALL_SECONDS" ${sources[@]+"${sources[@]}"} install $packages; } 2>&1 | tee "$said" || status=$?
   if [ "$status" -eq 0 ]; then
     break
+  fi
+  interrupted=false
+  grep -q "dpkg was interrupted" "$said" && interrupted=true
+  if [ "$interrupted" = true ] && [ "$repaired" = false ] && [ "$(elapsed)" -lt "$REPAIR_BEFORE" ]; then
+    repaired=true
+    echo "::warning title=Linux packages::dpkg was left interrupted, so apt-get refused on attempt $attempt of $ATTEMPTS; running dpkg --configure -a and trying that attempt again"
+    recover
+    continue
   fi
   if [ "$status" -eq 124 ]; then
     why="did not finish in time"
   else
     why="failed (exit $status)"
+  fi
+  if [ "$interrupted" = true ]; then
+    if [ "$repaired" = true ]; then
+      unrepaired="dpkg --configure -a did not repair it (its output is above)"
+    else
+      unrepaired="after $(elapsed) s there was no time left in the step for dpkg --configure -a"
+    fi
+    echo "::error title=Linux packages::apt-get refused on attempt $attempt of $ATTEMPTS: dpkg was left interrupted, by an install cut off before or by the runner image, and $unrepaired. Not the code under test."
+    say "The install failed after $(elapsed) s: dpkg was left interrupted and $unrepaired, so apt-get refused to run."
+    exit 1
   fi
   if [ "$attempt" -ge "$ATTEMPTS" ]; then
     if [ -n "$mirror" ]; then

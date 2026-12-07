@@ -6,7 +6,9 @@
 //! starts again from the `set_aside` line. The person's **Finish removing** is refused while the
 //! cause stands and writes nothing that counts; once the cause is gone it rolls the mark forward
 //! from the step that failed, as the person's act, to `deleted`. It is refused for an entry set
-//! aside for any other why.
+//! aside for any other why. With a deleting queue (A4.1), Finish removing still deletes the
+//! entry itself, in-process, and hands nothing on: the person waits on its answer, and the
+//! child never deletes what is set aside.
 
 use std::io;
 
@@ -30,10 +32,24 @@ pub fn finish(
     bench: &Bench,
     mark: &Mark,
 ) -> Result<purlis_core::sweep::RemovedLine, Unfinished> {
+    finish_queued(f, records, bench, mark, None)
+}
+
+/// [`finish`], the trash path handing removed marks to `queue`.
+pub fn finish_queued(
+    f: &Fixture,
+    records: &Memory,
+    bench: &Bench,
+    mark: &Mark,
+    queue: Option<&dyn purlis_core::sweep::queue::Later>,
+) -> Result<purlis_core::sweep::RemovedLine, Unfinished> {
     let who = Who::here(None, None, None);
     let isolation = Isolated::default();
     let limits = Limits::default();
-    let path = bench.path();
+    let path = purlis_core::sweep::TrashPath {
+        queue,
+        ..bench.path()
+    };
     let asked = Asked {
         scope: Scope::Folders(vec![mark.folder.clone()]),
         mode: super::super::removal::you(),
@@ -90,7 +106,9 @@ fn finish_removing_rolls_forward_and_resets_the_count() {
 
     // The cause gone, it rolls forward to `deleted`.
     records.removed_fails(None);
-    let line = finish(&f, &records, &bench, &mark).expect("finished");
+    let handed = super::super::deleting::Handed::default();
+    let line = finish_queued(&f, &records, &bench, &mark, Some(&handed)).expect("finished");
+    assert!(handed.marks().is_empty(), "nothing handed on");
     assert_eq!(line.piece, "done");
     let kinds = kinds_of(&records, "done");
     assert_eq!(

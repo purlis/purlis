@@ -133,10 +133,20 @@ fn a_brokered_prune_writes_only_what_the_app_read() {
         checkout_bytes: 0,
         why: RemovedWhy::OnBase,
         branch: BranchFate::Deleted,
-        bytes_freed: None,
+        // Through the trash, what its deletion freed is joined to its line.
+        bytes_freed: lines[0]
+            .bytes_freed
+            .filter(|_| purlis_core::sweep::removes_through_the_trash()),
         restored: None,
     };
     assert_eq!(lines[0], want);
+    if purlis_core::sweep::removes_through_the_trash() {
+        assert!(
+            lines[0].bytes_freed.is_some_and(|freed| freed > 0),
+            "{:?}",
+            lines[0]
+        );
+    }
     // Its mark names the run that wrote it: a prune, by the app's process.
     let state = purlis_core::appstate::dir(&f.plane).expect("the state");
     let Some(MarkFile::Lines(steps)) = StateRecords::at(&state).read(lines[0].id).unwrap() else {

@@ -334,6 +334,19 @@ pub enum Answer {
     Allowed,
     /// Refused it, or stopped the chat.
     Refused,
+    /// Nobody answered: the forge said its request was already in the merge queue or train at
+    /// the head it asked about, so the ask went (#9038). By [`AnsweredBy::Forge`] alone.
+    AlreadyQueued,
+    /// Nobody answered: the forge said its request was already merged from the head it asked
+    /// about, so the ask went (#9038). By [`AnsweredBy::Forge`] alone.
+    AlreadyMerged,
+    /// Nobody answered: the forge said its request was closed without merging, so nothing was
+    /// left to merge and the ask went (#8659). By [`AnsweredBy::Forge`] alone.
+    AlreadyClosed,
+    /// Nobody answered: the forge said a push moved its request past the head the chat pinned,
+    /// so the ask went and the chat asks again pinned to the new head (#9070). By
+    /// [`AnsweredBy::Forge`] alone.
+    HeadMoved,
 }
 
 /// **Who answered an ask** (R-229): the person, named by the human scope the answer came
@@ -346,6 +359,10 @@ pub enum AnsweredBy {
     Window,
     /// The person, from a shell (`purlis inbox`).
     Inbox,
+    /// No person: what the forge said of a merge ask's request settled it (#9038), as
+    /// [`Answer::AlreadyQueued`], [`Answer::AlreadyMerged`], [`Answer::AlreadyClosed`] or
+    /// [`Answer::HeadMoved`].
+    Forge,
 }
 
 impl From<crate::harness::asks::Answerer> for AnsweredBy {
@@ -389,6 +406,35 @@ impl AskAnswered {
                 | crate::harness::model::ChoiceKind::Cancel => Answer::Refused,
             },
             by: by.into(),
+        }
+    }
+}
+
+impl AskAnswered {
+    /// **A merge ask the forge settled** (#9038): its request was already queued or merged at
+    /// the head and into the base it asked about (#9056), or closed without merging (#8659), as
+    /// `landing` says. `None` for an open one.
+    pub fn settled_by_the_forge(landing: crate::forge::pr::Landing) -> Option<Self> {
+        let answer = match landing {
+            crate::forge::pr::Landing::Open => return None,
+            crate::forge::pr::Landing::Queued => Answer::AlreadyQueued,
+            crate::forge::pr::Landing::Merged => Answer::AlreadyMerged,
+            crate::forge::pr::Landing::Closed => Answer::AlreadyClosed,
+        };
+        Some(Self {
+            ask: AskGroup::Hold,
+            answer,
+            by: AnsweredBy::Forge,
+        })
+    }
+
+    /// **A pinned merge ask the forge retired** (#9070): a push moved its request past the head
+    /// the chat pinned, so nobody is asked to land a head the chat did not review.
+    pub fn retired_by_a_push() -> Self {
+        Self {
+            ask: AskGroup::Hold,
+            answer: Answer::HeadMoved,
+            by: AnsweredBy::Forge,
         }
     }
 }

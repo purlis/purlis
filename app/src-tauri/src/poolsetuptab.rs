@@ -506,10 +506,7 @@ pub async fn pool_setup_standing(pool: String) -> Result<PoolSetupStanding, Stri
         crate::answer(
             "pool_setup_standing",
             "reading where a pool's link stands",
-            move || {
-                crate::poolstatus::answer(&config_root()?, crate::poolstatus::kept(), &pool)
-                    .map(|standing| PoolSetupStanding::of(&standing))
-            },
+            move || standing_under(&config_root()?, &pool),
         )
         .await
     }
@@ -518,6 +515,18 @@ pub async fn pool_setup_standing(pool: String) -> Result<PoolSetupStanding, Stri
         let _ = pool;
         Err("Pool setup is not on this system yet.".to_owned())
     }
+}
+
+/// [`pool_setup_standing`]'s read, under the config home `config`: this machine's for the
+/// command, a test's own for the spawn-count gate (#8972), since a fenced test build refuses
+/// this machine's. The command asks it through its door; this is the work alone.
+#[cfg(unix)]
+pub(crate) fn standing_under(
+    config: &std::path::Path,
+    pool: &str,
+) -> Result<PoolSetupStanding, String> {
+    crate::poolstatus::answer(config, crate::poolstatus::kept(), pool)
+        .map(|standing| PoolSetupStanding::of(&standing))
 }
 
 /// **Where a pool's link stands, as the status bar's strip reads it** (#7865): the core's
@@ -1790,6 +1799,17 @@ pub enum OlderRunner {
     Cluster,
 }
 
+/// **What helps a pool of a team's own image whose runner runs an older purlis** (#5175), which the
+/// window says as the core does (`OLDER_RUNNER_OWN_IMAGE` in `bindings.ts`).
+pub const OLDER_RUNNER_OWN_IMAGE: &str = "purlis never moves your team's image: build it from \
+                                          this version of purlis, remove the pool, then add it \
+                                          again.";
+
+/// **What helps a cluster pool whose runner runs an older purlis** (#5175), which the window says
+/// as the core does (`OLDER_RUNNER_CLUSTER` in `bindings.ts`).
+pub const OLDER_RUNNER_CLUSTER: &str = "Ask whoever looks after this pool in the cluster to put \
+                                        its runner on the current image.";
+
 /// What helps pool `pool`'s older runner, of the pool as this machine keeps it.
 #[cfg(unix)]
 fn older_runner_way(config: &std::path::Path, pool: &str) -> OlderRunner {
@@ -1901,6 +1921,100 @@ pub async fn pool_setup_sign_ins_by_hand(
     )
 }
 
+/// **Whether the window offers Replace the runner on a pool whose runner is not this desktop's
+/// version** (#8650), and why not where it does not.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RunnerUpdate {
+    /// The pool is of purlis's own image, and this version's runner image is known: Update
+    /// runner moves the pool to it ([`pool_setup_move_runner`]).
+    Offered,
+    /// Neither, and why, in words a sentence is made of.
+    NotOffered { why: String },
+}
+
+/// **Whether Replace the runner is offered**, for a pool that `way` says how to help, by what the
+/// release offers a new pool, `offered` (#8650).
+#[cfg(unix)]
+pub(crate) fn runner_update(
+    way: OlderRunner,
+    offered: Result<crate::dockerpools::RunnerImageOffered, String>,
+) -> RunnerUpdate {
+    let why = match way {
+        OlderRunner::Move => match offered.map(image_to_move_to) {
+            Ok(Ok(_)) => return RunnerUpdate::Offered,
+            Ok(Err(why)) => why,
+            Err(why) => format!("purlis couldn't read this version's runner image: {why}"),
+        },
+        OlderRunner::OwnImage => OLDER_RUNNER_OWN_IMAGE.to_owned(),
+        // A runner behind is marked only on this desktop's own runner, a Docker pool's
+        // (`poolprofiles::this_desktops_runner`), so a pool that is no Docker pool here was
+        // removed between the refusal and this question.
+        OlderRunner::Cluster => "this pool is no longer one of this desktop's Docker pools, so \
+                                 purlis has no runner here to replace"
+            .to_owned(),
+    };
+    RunnerUpdate::NotOffered { why }
+}
+
+/// **This version's runner image, which a pool's runner is moved to**, of what the release
+/// offers a new pool, `offered`; or why there is none to move to.
+#[cfg(unix)]
+fn image_to_move_to(offered: crate::dockerpools::RunnerImageOffered) -> Result<String, String> {
+    use crate::dockerpools::RunnerImageOffered;
+    match offered {
+        RunnerImageOffered::Ours { image } => Ok(image),
+        RunnerImageOffered::Newer { version, .. } => Err(format!(
+            "the pool stays on its runner, because the current runner image is for purlis \
+             {version}. Update purlis, and new chats move to a runner of that version."
+        )),
+        RunnerImageOffered::NoneNamed => Err(
+            "the pool stays on its runner, because this version's release has no runner \
+             image. Update purlis when a newer version is out."
+                .to_owned(),
+        ),
+        RunnerImageOffered::LocalBuild => Err(
+            "the pool stays on its runner, because a local build of purlis names no \
+             runner image. Run a released purlis to move it."
+                .to_owned(),
+        ),
+    }
+}
+
+/// **Whether pool `pool`'s runner can be moved to this desktop's version from the window**
+/// (#8650): asked where a sign-in was refused because its runner runs another version, so the
+/// strip offers Replace the runner, or says why not. It reads the release as
+/// [`pool_setup_move_runner`] does, and changes nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_runner_update(
+    app: tauri::AppHandle,
+    pool: String,
+) -> Result<RunnerUpdate, String> {
+    #[cfg(unix)]
+    {
+        let way = crate::answer(
+            "pool_setup_runner_update",
+            "reading what the pool's runner is made from",
+            move || Ok::<_, String>(older_runner_way(&config_root()?, &pool)),
+        )
+        .await?;
+        // Only a pool the window can move asks the release anything.
+        let offered = match way {
+            OlderRunner::Move => crate::poolfollow::image_offered(&app).await,
+            OlderRunner::OwnImage | OlderRunner::Cluster => {
+                Ok(crate::dockerpools::RunnerImageOffered::NoneNamed)
+            }
+        };
+        Ok(runner_update(way, offered))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, pool);
+        Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
 /// **Moves pool `pool` to a runner on the current image, as the person pressed** (#5175): this
 /// version's image, as a new pool is offered it, made beside the old runner, which keeps its chats
 /// until they end ([`purlis_core::pools::follow`]). Whether there is such an image is read here,
@@ -1911,30 +2025,7 @@ pub async fn pool_setup_sign_ins_by_hand(
 pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        use crate::dockerpools::RunnerImageOffered;
-        let image = match crate::poolfollow::image_offered(&app).await? {
-            RunnerImageOffered::Ours { image } => image,
-            RunnerImageOffered::Newer { version, .. } => {
-                return Err(format!(
-                    "the pool stays on its runner, because the current runner image is for purlis \
-                     {version}. Update purlis, and new chats move to a runner of that version."
-                ));
-            }
-            RunnerImageOffered::NoneNamed => {
-                return Err(
-                    "the pool stays on its runner, because this version's release has no runner \
-                     image. Update purlis when a newer version is out."
-                        .to_owned(),
-                );
-            }
-            RunnerImageOffered::LocalBuild => {
-                return Err(
-                    "the pool stays on its runner, because a local build of purlis names no \
-                     runner image. Run a released purlis to move it."
-                        .to_owned(),
-                );
-            }
-        };
+        let image = image_to_move_to(crate::poolfollow::image_offered(&app).await?)?;
         crate::answer("pool_setup_move_runner", "moving a pool to this version", move || {
             let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
@@ -2669,11 +2760,65 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        NotStarted, links_back_once_trusted, said_as_time, step_of_a_refused_start,
-        waited_for_its_start,
+        NotStarted, OLDER_RUNNER_OWN_IMAGE, OlderRunner, RunnerUpdate, links_back_once_trusted,
+        runner_update, said_as_time, step_of_a_refused_start, waited_for_its_start,
     };
+    use crate::dockerpools::RunnerImageOffered;
     use crate::skillrun::Watched;
     use purlis_core::poolsetup::StepId;
+
+    /// #8650: Replace the runner is offered where the pool is of purlis's own image and this
+    /// version's runner image is known; otherwise the step says why in a sentence.
+    #[test]
+    fn replace_the_runner_is_offered_only_where_this_versions_image_is_known() {
+        let ours = || {
+            Ok(RunnerImageOffered::Ours {
+                image: "ghcr.io/purlis/runner@sha256:aa".to_owned(),
+            })
+        };
+        assert_eq!(
+            runner_update(OlderRunner::Move, ours()),
+            RunnerUpdate::Offered
+        );
+
+        let not_offered = |way, offered| match runner_update(way, offered) {
+            RunnerUpdate::NotOffered { why } => why,
+            RunnerUpdate::Offered => panic!("offered"),
+        };
+        assert!(
+            not_offered(OlderRunner::Move, Ok(RunnerImageOffered::NoneNamed))
+                .contains("this version's release has no runner image")
+        );
+        assert!(
+            not_offered(
+                OlderRunner::Move,
+                Ok(RunnerImageOffered::Newer {
+                    image: "ghcr.io/purlis/runner@sha256:bb".to_owned(),
+                    version: "0.5.2-dev.2723".to_owned(),
+                })
+            )
+            .contains("0.5.2-dev.2723")
+        );
+        assert!(
+            not_offered(OlderRunner::Move, Ok(RunnerImageOffered::LocalBuild))
+                .contains("local build")
+        );
+        assert!(
+            not_offered(OlderRunner::Move, Err("the network is down".to_owned()))
+                .contains("the network is down")
+        );
+        // The same words the step says beside a profile an older runner can't take (#5175).
+        assert_eq!(
+            not_offered(OlderRunner::OwnImage, ours()),
+            OLDER_RUNNER_OWN_IMAGE
+        );
+        // Only a pool gone from this desktop's Docker pools since its refusal reads as no Docker
+        // pool: a cluster pool's runner is never this desktop's, so it marks no runner behind.
+        assert!(
+            not_offered(OlderRunner::Cluster, ours())
+                .contains("no longer one of this desktop's Docker pools")
+        );
+    }
 
     /// #7187: a host key the person trusts brings the link back; one that does not hold does not.
     #[test]
