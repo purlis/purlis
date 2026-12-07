@@ -37,7 +37,9 @@ new press.
 - **The forge is read with the app's own access**: the account the person chose for the repo, for
   a repo still confirmed for a clone of the project under the numeric id the record holds. Only a
   successful listing of the repo's refs that lacks the branch ends the record. A refusal, a time
-  out, an answer that does not read, or another repo at that path ends nothing.
+  out, an answer that does not read, another repo at that path, or a full page of names without
+  the branch ends nothing, and stops that sweep: a forge that refuses or limits is not asked
+  again until the next one, which starts after the branch it stopped at.
 - **When**: shortly after a chat closes for good, and after a launch has put the project's chats
   back. Each covers every ended chat of the project, asking about at most 40 branches, the next
   one carrying on where it stopped.

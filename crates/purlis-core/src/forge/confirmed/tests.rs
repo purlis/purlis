@@ -992,28 +992,22 @@ fn a_starts_repos_are_read_side_by_side_no_more_than_reads_at_once_each_answered
     assert!(all[last].as_ref().unwrap_err().contains("signed out"));
 }
 
-/// What `branch_listed` answers of `wip` in `repo_id` 1001 where the forge answers `repo` for the
-/// repo's read and `refs` for the listing.
-fn listed_over(who: &ForgeAccount, repo: (i32, &str), refs: (i32, &str)) -> Result<bool, String> {
+/// What `branch_listed` answers of `branch` in repo 1001 where the forge answers each path of
+/// `table` as written there, and fails any other.
+fn listed_of(
+    who: &ForgeAccount,
+    branch: &str,
+    table: &[(String, (i32, &str))],
+) -> Result<bool, String> {
     let home = tempfile::tempdir().unwrap();
     let keyring = accounts::keyring_at(home.path());
     keyring
         .set(&accounts::service(who), "token", "canaryPERSONALtoken")
         .unwrap();
-    let (repo_at, refs_at) = match who.kind {
-        Kind::GitHub => (
-            "repos/octocat/hello",
-            "repos/octocat/hello/git/matching-refs/heads/feat/wip",
-        ),
-        Kind::GitLab => (
-            "projects/octocat%2Fhello",
-            "projects/octocat%2Fhello/repository/branches?search=feat%2Fwip&per_page=100",
-        ),
-    };
-    let table = HashMap::from([
-        (repo_at.to_string(), (repo.0, repo.1.to_string())),
-        (refs_at.to_string(), (refs.0, refs.1.to_string())),
-    ]);
+    let table: HashMap<String, (i32, String)> = table
+        .iter()
+        .map(|(at, (code, out))| (at.clone(), (*code, (*out).to_string())))
+        .collect();
     let reach = move |_: &Forge, tokens: Arc<dyn TokenSource>| {
         Ok(Arc::new(Answers {
             table: table.clone(),
@@ -1026,23 +1020,59 @@ fn listed_over(who: &ForgeAccount, repo: (i32, &str), refs: (i32, &str)) -> Resu
         keyring: keyring.as_ref(),
         reach: &reach,
     }
-    .branch_listed(who, "octocat/hello", 1001, "feat/wip")
+    .branch_listed(
+        &mut SeenRepos::default(),
+        who,
+        "octocat/hello",
+        1001,
+        branch,
+    )
+}
+
+/// The path the repo is read at, and the one its branches are listed at for `asked`, which is
+/// percent-encoded as the forge's route takes it.
+fn routes(kind: Kind, asked: &str) -> (String, String) {
+    match kind {
+        Kind::GitHub => (
+            "repos/octocat/hello".to_string(),
+            format!("repos/octocat/hello/git/matching-refs/heads/{asked}?per_page=100"),
+        ),
+        Kind::GitLab => (
+            "projects/octocat%2Fhello".to_string(),
+            format!("projects/octocat%2Fhello/repository/branches?search={asked}&per_page=100"),
+        ),
+    }
+}
+
+/// [`listed_of`] `feat/wip`, the forge answering `repo` for the repo's read and `refs` for the
+/// listing.
+fn listed_over(who: &ForgeAccount, repo: (i32, &str), refs: (i32, &str)) -> Result<bool, String> {
+    let (repo_at, refs_at) = routes(
+        who.kind,
+        match who.kind {
+            Kind::GitHub => "feat/wip",
+            Kind::GitLab => "feat%2Fwip",
+        },
+    );
+    listed_of(who, "feat/wip", &[(repo_at, repo), (refs_at, refs)])
 }
 
 const THE_REPO: (i32, &str) = (0, r#"{"id": 1001}"#);
 
+fn lab() -> ForgeAccount {
+    account("01GL", Kind::GitLab, "git.example.com", "octocat")
+}
+
 #[test]
 fn a_branch_is_gone_only_where_the_forge_answers_a_listing_without_it() {
-    let hub = personal();
-    let lab = account("01GL", Kind::GitLab, "git.example.com", "octocat");
     for (who, there, another) in [
         (
-            &hub,
+            &personal(),
             r#"[{"ref": "refs/heads/feat/wip"}]"#,
             r#"[{"ref": "refs/heads/feat/wip-2"}]"#,
         ),
         (
-            &lab,
+            &lab(),
             r#"[{"name": "feat/wip"}]"#,
             r#"[{"name": "old/feat/wip"}]"#,
         ),
@@ -1054,23 +1084,49 @@ fn a_branch_is_gone_only_where_the_forge_answers_a_listing_without_it() {
 }
 
 #[test]
+fn a_gitlab_branch_whose_name_ends_in_a_dollar_is_found_by_its_whole_name() {
+    // To GitLab, a search of `feat/wip$` is the names that end in `feat/wip`: not this one.
+    let (repo_at, as_written) = routes(Kind::GitLab, "feat%2Fwip%24");
+    let (_, without_it) = routes(Kind::GitLab, "feat%2Fwip");
+    let answered = listed_of(
+        &lab(),
+        "feat/wip$",
+        &[
+            (repo_at, THE_REPO),
+            (as_written, (0, "[]")),
+            (without_it, (0, r#"[{"name": "feat/wip$"}]"#)),
+        ],
+    );
+    assert_eq!(answered, Ok(true));
+}
+
+#[test]
 fn a_listing_that_fails_or_does_not_read_says_nothing_of_the_branch() {
-    let hub = personal();
-    for refs in [
-        (1, ""),
-        (0, ""),
-        (0, "null"),
-        (0, "{}"),
-        (0, "<html>502</html>"),
-        (0, r#"[{"object": {}}]"#),
+    for (who, nameless, other) in [
+        (
+            personal(),
+            r#"[{"object": {}}]"#,
+            r#"{"ref": "refs/heads/x-feat/wip"}"#,
+        ),
+        (lab(), r#"[{"commit": {}}]"#, r#"{"name": "x-feat/wip"}"#),
     ] {
-        assert!(listed_over(&hub, THE_REPO, refs).is_err(), "{refs:?}");
+        for refs in [
+            (1, ""),
+            (0, ""),
+            (0, "null"),
+            (0, "{}"),
+            (0, "<html>502</html>"),
+            (0, nameless),
+        ] {
+            let answered = listed_over(&who, THE_REPO, refs);
+            assert!(answered.is_err(), "{:?} {refs:?}", who.kind);
+        }
+        // A repo the account is not shown, and another repo at the same path.
+        assert!(listed_over(&who, (1, ""), (0, "[]")).is_err());
+        assert!(listed_over(&who, (0, r#"{"id": 2}"#), (0, "[]")).is_err());
+        // A listing is paged: a full page without the name may hide it further on.
+        let full = format!("[{}]", vec![other; 100].join(","));
+        let answered = listed_over(&who, THE_REPO, (0, &full));
+        assert!(answered.is_err(), "{:?}: a full page", who.kind);
     }
-    // A repo the account is not shown, and another repo at the same path.
-    assert!(listed_over(&hub, (1, ""), (0, "[]")).is_err());
-    assert!(listed_over(&hub, (0, r#"{"id": 2}"#), (0, "[]")).is_err());
-    // GitLab pages its search: a full page without the name may hide it further on.
-    let lab = account("01GL", Kind::GitLab, "git.example.com", "octocat");
-    let full = format!("[{}]", vec![r#"{"name": "x-feat/wip"}"#; 100].join(","));
-    assert!(listed_over(&lab, THE_REPO, (0, &full)).is_err());
 }

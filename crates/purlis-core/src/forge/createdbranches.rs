@@ -255,11 +255,13 @@ pub fn forget(
 /// amended 2026-12-07): of the project `project_id` alone, each record that stands whose chat
 /// `ended` names and whose branch `listed` answers is not there gets that chat's `gone` line
 /// ([`forget`]). `listed` is the app's own read of the forge, and **any error of it ends
-/// nothing**. `ended` is asked again after the forge answers, and the record read again, so a
+/// nothing and stops the sweep**: a forge that refuses or limits is not asked again for the
+/// branches after it. `ended` is asked again after the forge answers, and the record read again, so a
 /// chat open once more, or a line written meanwhile, keeps its name.
 ///
-/// At most `most` branches are asked about, starting at the `from`th of them and going round,
-/// so a caller that adds `most` each time reaches them all. Answers the records it ended.
+/// At most `most` branches are asked about, starting at the `from`th of them and going round.
+/// A caller that starts the next sweep at [`Swept::next`] reaches them all, past the one a
+/// sweep stopped at.
 pub fn free_ended(
     config_root: &Path,
     project_id: &str,
@@ -267,9 +269,9 @@ pub fn free_ended(
     listed: &dyn Fn(&CreatedBranch) -> Result<bool, String>,
     from: usize,
     most: usize,
-) -> io::Result<Vec<CreatedBranch>> {
+) -> io::Result<Swept> {
     let text = match std::fs::read_to_string(file_in(config_root)) {
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Swept::default()),
         read => read?,
     };
     let chats = ended();
@@ -277,16 +279,26 @@ pub fn free_ended(
         .into_iter()
         .filter(|(owner, _)| chats.contains(&owner.chat))
         .collect();
-    let start = from % theirs.len().max(1);
-    let mut freed = Vec::new();
-    for (owner, branch) in theirs
+    let len = theirs.len();
+    let start = from % len.max(1);
+    let mut swept = Swept::default();
+    let mut asked = 0;
+    let mut freed_at = Vec::new();
+    for (at, (owner, branch)) in theirs
         .iter()
+        .enumerate()
         .cycle()
         .skip(start)
-        .take(most.min(theirs.len()))
+        .take(most.min(len))
     {
-        if !matches!(listed(branch), Ok(false)) {
-            continue;
+        asked += 1;
+        match listed(branch) {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(why) => {
+                swept.unanswered = Some(why);
+                break;
+            }
         }
         let now = branch
             .repo_id
@@ -300,9 +312,24 @@ pub fn free_ended(
             &owner.chat,
             std::slice::from_ref(branch),
         )?;
-        freed.push(branch.clone());
+        swept.freed.push(branch.clone());
+        freed_at.push(at);
     }
-    Ok(freed)
+    // The first not asked about, counted in the list as it is without the ones freed.
+    let stop = (start + asked) % len.max(1);
+    swept.next = stop - freed_at.iter().filter(|at| **at < stop).count();
+    Ok(swept)
+}
+
+/// What one sweep of [`free_ended`] did.
+#[derive(Debug, Default)]
+pub struct Swept {
+    /// The records it ended.
+    pub freed: Vec<CreatedBranch>,
+    /// Where the next sweep starts.
+    pub next: usize,
+    /// Why it stopped early, where the forge did not answer.
+    pub unanswered: Option<String>,
 }
 
 /// Every record of the project `project_id` that stands in `text`, whatever its repo, with its
@@ -1118,6 +1145,7 @@ mod tests {
     fn sweep(dir: &Path, who: &[&str], answer: Result<bool, String>) -> Vec<String> {
         free_ended(dir, PROJECT, &|| ended(who), &|_| answer.clone(), 0, 100)
             .unwrap()
+            .freed
             .into_iter()
             .map(|c| c.branch)
             .collect()
@@ -1149,7 +1177,7 @@ mod tests {
             100,
         )
         .unwrap();
-        assert!(freed.is_empty());
+        assert!(freed.freed.is_empty());
         assert_eq!(asked.get(), 0);
         assert_eq!(own(dir.path(), PROJECT, "live"), ["wip"]);
     }
@@ -1194,7 +1222,7 @@ mod tests {
             100,
         )
         .unwrap();
-        assert!(freed.is_empty());
+        assert!(freed.freed.is_empty());
         assert_eq!(own(dir.path(), PROJECT, "a"), ["wip"]);
     }
 
@@ -1216,36 +1244,68 @@ mod tests {
             100,
         )
         .unwrap();
-        assert!(freed.is_empty());
+        assert!(freed.freed.is_empty());
         assert_eq!(own(dir.path(), PROJECT, "a"), ["wip"]);
     }
 
-    #[test]
-    fn a_sweep_asks_no_more_than_its_most_and_the_next_one_starts_where_it_stopped() {
-        let dir = tempfile::tempdir().unwrap();
+    /// One sweep of chat `a`'s records from `from`: the branches asked about, and what it did.
+    fn asking(
+        dir: &Path,
+        from: usize,
+        most: usize,
+        answer: &dyn Fn(&str) -> Result<bool, String>,
+    ) -> (Vec<String>, Swept) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let swept = free_ended(
+            dir,
+            PROJECT,
+            &|| ended(&["a"]),
+            &|c| {
+                asked.borrow_mut().push(c.branch.clone());
+                answer(&c.branch)
+            },
+            from,
+            most,
+        )
+        .unwrap();
+        (asked.into_inner(), swept)
+    }
+
+    fn three_of_a(dir: &Path) {
         record(
-            dir.path(),
+            dir,
             PROJECT,
             "a",
             &[made("one"), made("two"), made("three")],
         )
         .unwrap();
-        let asked = std::cell::RefCell::new(Vec::new());
-        for from in [0, 2] {
-            free_ended(
-                dir.path(),
-                PROJECT,
-                &|| ended(&["a"]),
-                &|c| {
-                    asked.borrow_mut().push(c.branch.clone());
-                    Ok(true)
-                },
-                from,
-                2,
-            )
-            .unwrap();
-        }
-        assert_eq!(asked.into_inner(), ["one", "two", "three", "one"]);
+    }
+
+    #[test]
+    fn a_sweep_asks_no_more_than_its_most_and_the_next_one_starts_where_it_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        three_of_a(dir.path());
+        let (first, swept) = asking(dir.path(), 0, 2, &|_| Ok(true));
+        let (then, _) = asking(dir.path(), swept.next, 2, &|_| Ok(true));
+        assert_eq!(first, ["one", "two"]);
+        assert_eq!(then, ["three", "one"]);
+    }
+
+    #[test]
+    fn the_first_branch_the_forge_does_not_answer_for_stops_the_sweep_and_the_next_goes_on_past_it()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        three_of_a(dir.path());
+        let limited = |branch: &str| match branch {
+            "two" => Err("429 Too Many Requests".to_owned()),
+            _ => Ok(false),
+        };
+        let (first, swept) = asking(dir.path(), 0, 100, &limited);
+        assert_eq!(first, ["one", "two"]);
+        assert_eq!(swept.unanswered.as_deref(), Some("429 Too Many Requests"));
+        // `one` is gone from the list, and the next sweep starts after `two` all the same.
+        let (then, _) = asking(dir.path(), swept.next, 1, &|_| Ok(true));
+        assert_eq!(then, ["three"]);
     }
 
     #[test]

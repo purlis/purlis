@@ -4023,7 +4023,7 @@ fn a_sweep_counts_a_chat_with_a_live_route_as_not_ended() {
         .record(named, vec![(Kind::GitHub, "github.com", "acme/app")]);
     scene.start(ROUTED, "run-1", named);
 
-    scene.routes.free_ended_names(root, &HashSet::new());
+    scene.routes.free_ended_names(root, &HashSet::new);
 
     assert_eq!(
         lock(&scene.recorded.ended).clone(),

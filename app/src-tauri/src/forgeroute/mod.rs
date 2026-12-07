@@ -809,9 +809,9 @@ pub struct ForgeRoutes {
     live: Mutex<HashMap<String, Live>>,
     sessions: Arc<Mutex<Sessions>>,
     told: Arc<Mutex<Told>>,
-    /// The projects whose ended chats' names are still to be freed, each with the chats its
-    /// window held when last asked ([`free_ended_names_later`]).
-    to_free: Mutex<HashMap<PathBuf, HashSet<String>>>,
+    /// The projects whose ended chats' names are still to be freed, each with its window's
+    /// chats ([`free_ended_names_later`]).
+    to_free: Mutex<HashMap<PathBuf, HeldChats>>,
     /// Held while a project's names are freed: one sweep reads the forge at a time.
     freeing: Mutex<()>,
 }
@@ -1423,12 +1423,12 @@ impl ForgeRoutes {
     }
 
     /// **Frees the branch names of `project`'s ended chats** (#9196, [`Recorded::free_ended`]).
-    /// `held` are the chats the project's window holds, which have not ended; nor has a chat
-    /// with a live route. Only the app calls this: nothing a chat sends reaches it.
-    pub fn free_ended_names(&self, project: &Path, held: &HashSet<String>) {
+    /// `held` answers the chats the project's window holds now, which have not ended; nor has a
+    /// chat with a live route. Only the app calls this: nothing a chat sends reaches it.
+    pub fn free_ended_names(&self, project: &Path, held: &dyn Fn() -> HashSet<String>) {
         let _one = self.freeing.lock().unwrap_or_else(PoisonError::into_inner);
         self.seams.recorded.free_ended(project, &|| {
-            let mut live = held.clone();
+            let mut live = held();
             live.extend(
                 self.live()
                     .values()
@@ -2397,6 +2397,9 @@ fn ended_chats(root: &Path, live: &HashSet<String>) -> BTreeSet<String> {
         .collect()
 }
 
+/// The chats a project's window holds, read each time it is called.
+pub type HeldChats = Arc<dyn Fn() -> HashSet<String> + Send + Sync>;
+
 /// How long after it is asked a project's names are freed: the record of open chats is written
 /// by then, and the chats a burst of closes ends are read in one sweep.
 const FREE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
@@ -2404,7 +2407,7 @@ const FREE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 /// [`ForgeRoutes::free_ended_names`], on a thread of its own after [`FREE_AFTER`]: a chat
 /// closed for good, or a project's chats were put back (`chats.rs`, `restored.rs`). Asked again
 /// while one is waiting, that one takes the later `held`.
-pub fn free_ended_names_later(project: &Path, held: HashSet<String>) {
+pub fn free_ended_names_later(project: &Path, held: HeldChats) {
     let Some(routes) = routes() else { return };
     let waiting = |routes: &ForgeRoutes| {
         routes
@@ -2430,7 +2433,7 @@ pub fn free_ended_names_later(project: &Path, held: HashSet<String>) {
                     .unwrap_or_else(PoisonError::into_inner)
                     .remove(&project);
                 if let Some(held) = held {
-                    routes.free_ended_names(&project, &held);
+                    routes.free_ended_names(&project, &*held);
                 }
             }
         });

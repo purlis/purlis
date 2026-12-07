@@ -993,19 +993,19 @@ pub struct Chats {
     never_started: Mutex<Option<Box<dyn Fn(u32) + Send + Sync>>>,
     /// What the app ships that a chat is armed with: its own `charter` and its own plugin.
     shipped: crate::Shipped,
-    open: Mutex<HashMap<u32, Running>>,
+    open: Arc<Mutex<HashMap<u32, Running>>>,
     /// The open chats whose program has ended, their tabs still open (#4202).
     ended: Mutex<std::collections::HashSet<u32>>,
     front: Mutex<Option<u32>>,
     /// Chats a launch could not start, and why. They are kept because the record has to
     /// keep them: a workspace directory that has moved, or a harness mid-reinstall, must
     /// not silently delete the chat on the next write.
-    would_not_start: Mutex<Vec<Waiting>>,
+    would_not_start: Arc<Mutex<Vec<Waiting>>>,
     /// The chats a launch is still putting back, in the record's order: each registered
     /// before any starts, and taken out as it starts or is found not to
     /// ([`Self::begin_put_back`], `crate::restoring`). The window draws their tabs as
     /// restoring, and every record written meanwhile holds them as they were recorded.
-    coming: Mutex<Vec<Coming>>,
+    coming: Arc<Mutex<Vec<Coming>>>,
     /// Whether a launch has registered the chats its record holds ([`Self::begin_put_back`]):
     /// until then a chat it would put back hibernated is not among [`Self::without_a_program`]
     /// (#8926).
@@ -2006,11 +2006,11 @@ impl Chats {
             let_go: Mutex::new(HashMap::new()),
             never_started: Mutex::new(None),
             shipped: crate::Shipped::default(),
-            open: Mutex::new(HashMap::new()),
+            open: Default::default(),
             ended: Mutex::new(std::collections::HashSet::new()),
             front: Mutex::new(None),
-            would_not_start: Mutex::new(Vec::new()),
-            coming: Mutex::new(Vec::new()),
+            would_not_start: Default::default(),
+            coming: Default::default(),
             put_back_begun: AtomicBool::new(false),
             put_back_unread: AtomicBool::new(false),
             gate: crate::restoring::Gate::shared(),
@@ -7429,29 +7429,39 @@ impl Chats {
         closed
     }
 
-    /// [`crate::forgeroute::free_ended_names_later`] for this project, with every chat this
-    /// window holds, none of which has ended: open, still to be put back, or one that would
-    /// not start.
+    /// [`crate::forgeroute::free_ended_names_later`] for this project, with the chats this
+    /// window holds ([`Self::held_chats`]).
     pub(crate) fn free_ended_names(&self) {
         #[cfg(feature = "forge-wiring")]
-        {
+        crate::forgeroute::free_ended_names_later(&self.project, self.held_chats());
+    }
+
+    /// **Every chat this window holds**, none of which has ended: open, still to be put back, or
+    /// one that would not start. Read each time it is asked, so a sweep that runs later counts
+    /// a chat opened since it was asked for.
+    #[cfg(feature = "forge-wiring")]
+    pub(crate) fn held_chats(&self) -> crate::forgeroute::HeldChats {
+        let open = Arc::clone(&self.open);
+        let coming = Arc::clone(&self.coming);
+        let would_not_start = Arc::clone(&self.would_not_start);
+        Arc::new(move || {
             // Each lock on its own: none is taken while another of these is held.
-            let mut held: std::collections::HashSet<String> = lock(&self.open)
+            let mut held: std::collections::HashSet<String> = lock(&open)
                 .values()
                 .filter_map(|one| one.chat.identity.id.clone())
                 .collect();
             held.extend(
-                lock(&self.coming)
+                lock(&coming)
                     .iter()
                     .filter_map(|one| one.chat.identity.id.clone()),
             );
             held.extend(
-                lock(&self.would_not_start)
+                lock(&would_not_start)
                     .iter()
                     .filter_map(|one| one.chat.identity.id.clone()),
             );
-            crate::forgeroute::free_ended_names_later(&self.project, held);
-        }
+            held
+        })
     }
 
     /// Which chat is in front, or none: the first chat in the project window's front tab on
