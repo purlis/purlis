@@ -686,6 +686,41 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "commit-message heredocs that never close",
             Box::new(|b| fill("git commit -m \"$(cat <<'E'\nE \n", b)),
         ),
+        (
+            // The idiom's opener alone, repeated on one line: no delimiter line and no closing
+            // `)`, so every opener stands inside all the substitutions before it, and each was
+            // read from the front of the line (#8861: 0.66 s at 16 KB and 10 s at 64 KB for the
+            // hook-skip guard, 3.3 s and minutes for the leak guard).
+            "unclosed commit-message heredoc openers on one line",
+            Box::new(|b| fill("git commit -m \"$(cat <<'E' ", b)),
+        ),
+        (
+            "heredocs in one substitution, piped into a shell",
+            Box::new(|b| {
+                format!(
+                    "echo \"$({}\n)\" | bash",
+                    fill("cat <<'E'\ngit status # \\\nE\n", b)
+                )
+            }),
+        ),
+        (
+            "programs a substitution fills in, many words long",
+            Box::new(|b| {
+                fill(
+                    "$(echo a b c d e f g h i j k l m n git) status -s x y z\n",
+                    b,
+                )
+            }),
+        ),
+        (
+            "scripts fed to shells, nested",
+            Box::new(move |b| {
+                let unit = (0..deep).fold("$G status".to_string(), |inner, k| {
+                    format!("cat <<'E{k}' | bash\nls # \\\n{inner} \\\nE{k}")
+                });
+                fill(&format!("G=git\n{unit}\n"), b)
+            }),
+        ),
     ]
 }
 
@@ -1127,9 +1162,9 @@ const GROWTH: usize = 4;
 /// How many times as long the whole verdict on [`GROWTH`] times the command may take: six,
 /// where a square that costs a fifth of the linear part at [`SMALL`] already reads over it
 /// (4a + 16b < 6(a + b) once b > a/5). Cold, on 2026-12-04, every shape that took 100 ms or
-/// more at 64 KB measured at most 4.3 times, but for the one left out. A miss is timed again
-/// before it counts. A ratio of two times on one machine a moment apart, on the CPU
-/// ([`Taken::cpu`]), so neither how fast the runner is nor how loaded moves it much.
+/// more at 64 KB measured at most 4.3 times, but for the one left out. A miss is timed again,
+/// up to [`TRIES`] runs, before it counts. A ratio of two times on one machine a moment apart,
+/// on the CPU ([`Taken::cpu`]), so neither how fast the runner is nor how loaded moves it much.
 const LINEAR_ALLOWANCE: u32 = 6;
 
 /// What the larger command may take whatever the smaller took: below it the clock and the
@@ -1179,21 +1214,9 @@ fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
         }
         let mut wrong = Vec::new();
         for mode in MODES {
-            let (mut small_took, mut large_took) = (
-                ground.verdict_time(small, mode),
-                ground.verdict_time(large, mode),
-            );
-            // Timed again only on a miss, each run cold on a thread of its own, and the less of
-            // the two kept, so a moment of load on the machine is not the measure and a pass
-            // costs one run.
-            if !within(small_took.cpu, large_took.cpu) {
-                let (small_again, large_again) = (
-                    ground.verdict_time(small, mode),
-                    ground.verdict_time(large, mode),
-                );
-                small_took = small_took.least(small_again);
-                large_took = large_took.least(large_again);
-            }
+            let (small_took, large_took) = least_of_tries(within, |size| {
+                ground.verdict_time(if size == Size::Large { large } else { small }, mode)
+            });
             let at = format!("the whole verdict on {shape}, {deep} deep, {mode}");
             if large_took.wall >= FAR_TOO_SLOW {
                 wrong.push(format!("{at}, took {:?}", large_took.wall));
@@ -1234,6 +1257,89 @@ fn the_whole_verdict_on_every_hostile_shape_grows_no_faster_than_the_command() {
             .collect()
     });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Which of the two commands a shape is timed at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Size {
+    Small,
+    Large,
+}
+
+/// How many times, at most, the two commands are timed before a miss counts: five. Another
+/// thread's work on the same core adds CPU time to a verdict, never takes it away, so the least
+/// of several runs is the nearest to the guards' own cost, and a reading in the square of the
+/// command stays over the bound however often it is timed. On a Linux runner beside other tests
+/// (#9121), one run took up to 1.5 times its least, and a runner stayed that loaded across a
+/// retry made at once: two queue drops at 6.7 and 7.0 times, where alone on the runner every
+/// shape read 3.95 times with under 2 % between runs. Five runs, small and large in turn, read
+/// at most 4.04 times beside other tests.
+const TRIES: usize = 5;
+
+/// The two commands' times by `time`, the run with the least CPU time kept for each size
+/// ([`Taken::least`]). Timed once, and again, small and large in turn, only while `within`
+/// says the larger is not within its allowance of the smaller, up to [`TRIES`] times: a pass
+/// costs one run, and only a miss is timed again.
+fn least_of_tries(
+    within: impl Fn(Duration, Duration) -> bool,
+    mut time: impl FnMut(Size) -> Taken,
+) -> (Taken, Taken) {
+    let (mut small, mut large) = (time(Size::Small), time(Size::Large));
+    for _ in 1..TRIES {
+        if within(small.cpu, large.cpu) {
+            break;
+        }
+        let (small_again, large_again) = (time(Size::Small), time(Size::Large));
+        small = small.least(small_again);
+        large = large.least(large_again);
+    }
+    (small, large)
+}
+
+/// A runner that stays loaded across a retry does not decide the ratio (#9121): the larger
+/// command timed 1.75 times its cost twice running, as the queue read it, then once at its
+/// cost, passes; a reading in the square of the command, under the same load, does not, however
+/// often it is timed.
+#[test]
+fn a_load_that_lasts_across_a_retry_does_not_decide_the_ratio_and_a_square_still_does() {
+    purlis_core::unsteered!();
+    let within =
+        |small: Duration, large: Duration| large < small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE;
+    let cost = Duration::from_millis(225);
+    let taken = |cpu: Duration| Taken {
+        wall: cpu,
+        cpu,
+        split: None,
+    };
+    // Each size's runs in the order they are timed: the larger loaded on its first two.
+    let runs = |large: Duration| {
+        let mut small = std::iter::repeat(cost);
+        let mut large = [large.mul_f64(1.75), large.mul_f64(1.75)]
+            .into_iter()
+            .chain(std::iter::repeat(large));
+        move |size| {
+            taken(match size {
+                Size::Small => small.next().unwrap_or(cost),
+                Size::Large => large.next().unwrap_or_default(),
+            })
+        }
+    };
+
+    let (small, large) = least_of_tries(within, runs(cost * 4));
+    assert!(
+        within(small.cpu, large.cpu),
+        "a linear reading under a lasting load: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+
+    let (small, large) = least_of_tries(within, runs(cost * 16));
+    assert!(
+        !within(small.cpu, large.cpu),
+        "a square under a lasting load: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
 }
 
 /// The most the whole verdict on one command may take in an optimised build. The Bash hook's
@@ -1532,6 +1638,43 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
         (
             "a stack of the state folder's letters",
             "pushd dev.purlis.app; ",
+        ),
+        // Values made through an operator, each name looked for once (#9061 class 6).
+        ("operator values assigned and never read", "a=${PWD%/}; "),
+        (
+            "an operator value carried into a subshell that closes",
+            "x=${PWD%/}; (cd \"$x/a\" && cargo test); cat b; ",
+        ),
+        (
+            "an operator value copied to a name read",
+            "cp ${HOME%/}/a b; cat c; ",
+        ),
+        // Text runners and other programs' operands, each segment read once (#9093 round 3).
+        (
+            "a loose operator value beside text runners it cannot reach",
+            "echo \"${HOME%/}\"; . ./a; ",
+        ),
+        (
+            "other programs' operands after an operator value copied",
+            "cp ${HOME%/}/a b; sort c d; ",
+        ),
+        // A search path exported and an interpreter after it, each word read once (#9118
+        // round 4).
+        (
+            "a search path exported before an interpreter",
+            "export PATH=${HOME%/}/b:$PATH; python3 a; ",
+        ),
+        // Inline scripts and names-only walks after an operator value, each segment read once
+        // (#9126 round 5).
+        (
+            "inline scripts and walks after an operator value",
+            "a=${PWD%/}; awk 1 d; find \"${PWD%/}\" -name e; ",
+        ),
+        // A chain of names set from one another, and `printf -v` and `read` setting them, each
+        // read once into the closure of holders (#9132 round 6).
+        (
+            "a chain of holders set by assignment, printf -v and read",
+            "a=${PWD%/}; b=$a; printf -v c %s $b; read d <<< $c; export d; ",
         ),
     ] {
         let time = |bytes: usize| {

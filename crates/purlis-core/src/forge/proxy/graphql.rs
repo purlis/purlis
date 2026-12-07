@@ -720,19 +720,48 @@ fn top_level_pin(kind: Kind, arguments: &Val) -> Option<String> {
     }
 }
 
+/// **A mutation that moves a ref or makes a commit on a branch** (#9035, #9043): a push by another
+/// name, which would skip the push's own checks. Each case is refused as what it is: a tag is the
+/// person's to make, a delete is not carried, a commit or a branch is pushed. `None` for any other
+/// mutation.
+fn ref_mutation_refusal(
+    name: &str,
+    arguments: &[(String, Value<'_, String>)],
+    vars: &Vars<'_>,
+) -> Option<Refusal> {
+    fn names_a_tag(val: &Val) -> bool {
+        match val {
+            Val::Str(s) => s.starts_with("refs/tags/"),
+            Val::List(items) => items.iter().any(names_a_tag),
+            Val::Obj(fields) => fields.iter().any(|(_, v)| names_a_tag(v)),
+            _ => false,
+        }
+    }
+    let n = name.to_ascii_lowercase();
+    let moves = matches!(n.as_str(), "createref" | "updateref" | "updaterefs");
+    // A tag written in the document, or given in its variables, is the person's.
+    let tag = || {
+        arguments
+            .iter()
+            .any(|(_, v)| vars.resolve(v).is_ok_and(|val| names_a_tag(&val)))
+    };
+    match n.as_str() {
+        "deleteref" | "branchdelete" => Some(Refusal::RefDelete),
+        // GitLab's branch create is a ref write, as GitHub's `createRef` of a branch is (#9142).
+        "branchcreate" => Some(Refusal::RefWrite),
+        _ if moves && tag() => Some(Refusal::RefTag),
+        _ if moves => Some(Refusal::RefWrite),
+        "createcommitonbranch" | "commitcreate" => Some(Refusal::CommitWrite),
+        _ => None,
+    }
+}
+
 /// What a mutation not on the list is, by its name, so the refusal says so.
 fn named_mutation_refusal(name: &str) -> Refusal {
     let n = name.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
     // `gh pr edit --add-label` and `--add-assignee` (#8677): labels go by id, which REST names
     // by name; assignees go by id, and no route of a chat's sets them.
-    // A ref moved through GraphQL is a push by another name, as REST's `git/refs` is (#9035).
-    if matches!(
-        n.as_str(),
-        "createref" | "updateref" | "deleteref" | "updaterefs"
-    ) {
-        return Refusal::RefWrite;
-    }
     if n == "addlabelstolabelable" || n == "removelabelsfromlabelable" {
         return Refusal::LabelById;
     }
@@ -1590,7 +1619,8 @@ impl<'d> Context<'_, 'd> {
             if !mutation_allowed(self.kind, &field.name)
                 && !(self.merging && merge_mutation(self.kind, &field.name))
             {
-                return Err(named_mutation_refusal(&field.name));
+                return Err(ref_mutation_refusal(&field.name, &field.arguments, vars)
+                    .unwrap_or_else(|| named_mutation_refusal(&field.name)));
             }
             if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
                 check_pull_request_edit(&field.arguments, vars)?;

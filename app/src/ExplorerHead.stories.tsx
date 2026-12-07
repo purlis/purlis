@@ -226,9 +226,15 @@ async function the_title_is_cut_the_same_with_one_and_two_chats(head: HTMLElemen
   if (button) await expect(button.getBoundingClientRect().width).toBeLessThanOrEqual(room + 0.5);
 }
 
-/** **Tab out of the head** and let go of the keyboard before the picture, so no ring is in it. */
+/** **Tab out of the head**, let go of the keyboard and wait for every tooltip to be gone before
+ *  the picture, so no ring and no hint is in it: a tooltip a hover opened stays its close delay
+ *  and then fades, so a picture taken at once catches it or its fade, run to run (#8977). */
 async function atRest() {
   (document.activeElement as HTMLElement | null)?.blur();
+  await waitFor(
+    () => expect(document.querySelector('[data-scope="tooltip"][data-part="root"]')).toBeNull(),
+    { timeout: 3_000 },
+  );
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 }
 

@@ -266,6 +266,24 @@ describe("the branch cockpit", () => {
     expect(writeText).toHaveBeenCalledWith(branch);
   });
 
+  it("never draws the folder's raw name before its repo's listing comes, only the repo's (#9089)", async () => {
+    core({ ahead: 0, behind: 0, base: "main" });
+    const view = draw({ state: { ...STATE, pieces: {} } });
+
+    // The listing is still to come: the head names the repo alone, not `one`, the folder's own
+    // name, which core would then word and so make the head flip.
+    expect(screen.getByRole("region", { name: "Explorer: only svc" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /only one/ })).toBeNull();
+
+    view.rerender(
+      cockpit({
+        plane: PLANE,
+        state: { ...STATE, pieces: { svc: [{ ...ONE, name: "Fix one" }] } },
+      }),
+    );
+    expect(screen.getByRole("region", { name: "Explorer: only Fix one, svc" })).toBeInTheDocument();
+  });
+
   it("copies nothing on a detached HEAD, never the folder's name (#8810)", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

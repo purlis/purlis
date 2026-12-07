@@ -36,7 +36,6 @@ use std::path::Path;
 
 use crate::planeroot::{self, AliasEnd, OperandKind, OptKind};
 use crate::sandbox::{self, Reach};
-use crate::shellwrap;
 
 /// The trace reason this arm is tallied under.
 pub const REASON: &str = "project-root-half-update";
@@ -563,7 +562,7 @@ pub fn refusal_where(
     chat_dir: Option<&Path>,
     denied: &dyn Fn(&Path) -> Vec<String>,
 ) -> Option<(String, String)> {
-    if !shellwrap::may_name(cmd, "git") {
+    if !crate::heredoc::may_run_git(cmd) {
         return None;
     }
     if !writes_the_root(root, chat_dir) {

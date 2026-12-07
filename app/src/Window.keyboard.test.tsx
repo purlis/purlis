@@ -145,7 +145,16 @@ function core({
       return { workspace: a.workspace, repos: [], cache_refused: null };
     if (cmd === "worktree_list")
       return a.workspace === "alpha"
-        ? [{ piece: "one", path: `${CUT}/one`, branch: "one", wired: true, stale: false }]
+        ? [
+            {
+              piece: "one",
+              path: `${CUT}/one`,
+              branch: "one",
+              name: "one",
+              wired: true,
+              stale: false,
+            },
+          ]
         : [];
     if (cmd === "chat_states")
       return waiting.map((session) => ({ session, state: "waiting", queue: waiting, sequence: 1 }));

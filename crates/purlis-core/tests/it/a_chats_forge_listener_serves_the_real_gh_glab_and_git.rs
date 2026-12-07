@@ -32,8 +32,11 @@ use purlis_core::sandbox::egress::relay::DoorRelay;
 use crate::support::forge_listener::{REAL, World};
 
 pub(crate) fn tool(name: &str) -> bool {
+    // With nothing of the night's environment (a token among it): a probe has no use for any.
+    let mut probe = Command::new(name);
+    clean(&mut probe, &std::env::temp_dir());
     let present = purlis_core::forklock::status(
-        Command::new(name)
+        probe
             .arg("--version")
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -55,8 +58,11 @@ pub(crate) fn author_email() -> String {
 }
 
 pub(crate) fn git_ok(dir: &Path, args: &[&str]) {
+    // Nothing of the night's environment reaches it (`FORGE_LIVE_GITHUB_TOKEN` among it).
+    let mut command = Command::new("git");
+    clean(&mut command, dir);
     let out = purlis_core::forklock::output(
-        Command::new("git")
+        command
             .args(["-c", "user.name=t", "-c", &author_email()])
             .args(args)
             .current_dir(dir)
