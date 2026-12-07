@@ -256,7 +256,8 @@ fn arrival(root: &Path) -> Option<Arrival> {
 /// What one read of a project's history asks git, and whether git answered all of it.
 struct History<'a> {
     root: &'a Path,
-    /// The repository every ask is pinned to: `--git-dir` and `--work-tree`, as
+    /// The repository every ask is pinned to: `--git-dir` and `--work-tree`, as the stamp holds
+    /// it ([`crate::worktree::git::head::open_own`] opened it), or, with no stamp, as
     /// [`crate::enforcement::held_repository`] found it, so git never discovers another.
     pin: [String; 2],
     /// The commit the history is read back from: `HEAD`'s, by the id it was stamped with, or

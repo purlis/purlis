@@ -9,12 +9,12 @@
 //! [isolated](gix::open::Options::isolated) with replacement objects off
 //! (`core.useReplaceRefs=false`, as [`super::NO_PROGRAMS`] holds git). **It is read only where
 //! it is the repository [`super::run`]'s git would read, and would read without refusing**;
-//! anywhere else [`open`] says nothing and the caller asks git, which answers, or refuses, as it
-//! always has:
+//! anywhere else [`open_own`] says nothing and the caller asks git, which answers, or refuses, as
+//! it always has:
 //!
-//! - **the folder's `.git` link is one purlis follows** ([`crate::worktree::link::of`]), and
-//!   gitoxide found the same work tree and git directory: a clone's `.git` folder, or the git
-//!   directory a checked `.git` file names;
+//! - **the folder's `.git` link is the plane's own** ([`crate::worktree::link::of_own`]), read
+//!   once, and gitoxide found the same work tree and git directory: a clone's `.git` folder, or
+//!   the git directory a checked `.git` file names;
 //! - **every path git would weigh for ownership is this user's own**: the `.git` file, the git
 //!   directory, its common directory and the work tree (`TrustPolicy::Required(Full)`), and no
 //!   `SUDO_UID` is set, which gitoxide counts as an owner and git only for root. git honours
@@ -57,7 +57,7 @@ const KNOWN_EXTENSIONS: [(&str, Option<&str>); 4] = [
     ("objectformat", Some("sha1")),
 ];
 
-/// A project's repository as it stands at `HEAD`, opened in this process ([`open`]).
+/// A project's repository as it stands at `HEAD`, opened in this process ([`open_own`]).
 pub(crate) struct Head {
     repo: gix::Repository,
     /// `HEAD`'s commit.
@@ -70,30 +70,50 @@ pub(crate) struct Head {
 
 /// The repository the folder `dir` belongs to, at `HEAD`, where it is the one [`super::run`]'s
 /// git reads there and would read without refusing; none anywhere else (the [module](self)'s
-/// list).
-pub(crate) fn open(dir: &Path) -> Option<Head> {
-    open_as(dir, std::env::var_os("SUDO_UID").is_some())
+/// list). It reads the folder's link as [`link::of`] does, which follows a `.git` link to a git
+/// directory kept elsewhere, as git does; nothing outside the tests reads that way since #9230,
+/// and the tests of what is left to git go through it.
+#[cfg(test)]
+fn open(dir: &Path) -> Option<Head> {
+    open_as(dir, sudo(), lenient)
+}
+
+/// Whether `SUDO_UID` is set.
+fn sudo() -> bool {
+    std::env::var_os("SUDO_UID").is_some()
+}
+
+/// The link [`open`] reads: [`link::of`]'s, which follows a `.git` link as git does.
+#[cfg(test)]
+fn lenient(dir: &Path) -> Option<Link> {
+    link::of(dir, Check::Whole).ok()
 }
 
 /// **The plane root `root`'s own repository, at `HEAD`, opened and then checked** (#8635,
-/// #8761): [`open`], only where [`crate::worktree::link::of_own`] reads the folder's link as the
+/// #8761): the [module](self)'s read, only where [`crate::worktree::link::of_own`] reads the folder's link as the
 /// plane's own, and only where the repository gitoxide opened is one the plane's record holds
 /// ([`crate::secrets::answers::opened_as_recorded`]), which is asked of the repository opened,
 /// after the open: a `.git` that was not there at the check and is at the open is never read.
 /// What decides a plane's committed policy in this process opens it here, and nowhere else.
+///
+/// **The folder is walked once** (#9230): what gitoxide finds is compared with the link
+/// [`link::of_own`] read, never with a second, lenient walk's, so a `.git` swapped after the
+/// check for one [`link::of`] follows and `of_own` refuses is never read as the plane's.
 pub(crate) fn open_own(root: &Path) -> Option<Head> {
-    link::of_own(root).ok()?;
-    let head = open(root)?;
+    let head = open_as(root, sudo(), |root| link::of_own(root).ok())?;
     crate::secrets::answers::opened_as_recorded(root, &head.top).ok()?;
     Some(head)
 }
 
-/// [`open`], where `sudo` says whether `SUDO_UID` is set.
-fn open_as(dir: &Path, sudo: bool) -> Option<Head> {
+/// The [module](self)'s read, where `sudo` says whether `SUDO_UID` is set and `walk` reads the
+/// folder's link, the one walk whose answer what gitoxide finds must match.
+fn open_as(dir: &Path, sudo: bool, walk: impl FnOnce(&Path) -> Option<Link>) -> Option<Head> {
     if super::isolation().is_some() || sudo {
         return None;
     }
-    let link = link::of(dir, Check::Whole).ok()?;
+    let link = walk(dir)?;
+    #[cfg(test)]
+    crate::secrets::answers::rootgit_seam::at("discover");
     let mut upwards = gix::discover::upwards::Options::default();
     upwards.trust = gix::discover::upwards::TrustPolicy::Required(gix::sec::Trust::Full);
     let repo = gix::discover_opts(
@@ -148,12 +168,12 @@ fn sets_gitoxide_keys(repo: &gix::Repository) -> bool {
 /// directory a call [`super::run`] makes in `clone` uses, where it is one this process reads as
 /// git does; none anywhere else, and the caller asks git.
 ///
-/// Unlike [`open`], it is read **under an isolation too** ([`super::isolated`]), as the sweep
+/// Unlike [`open_own`], it is read **under an isolation too** ([`super::isolated`]), as the sweep
 /// runs: there git is held to the directory a pin names, so this opens that very directory,
 /// and nothing where the pins no longer hold ([`super::Isolated::holds`]) or `clone` is below a
 /// pinned tree rather than its top. Unpinned, it is the clone's own `.git` folder, as
 /// [`crate::worktree::link`] reads it. Neither is found by discovery, so a ceiling changes
-/// nothing. As for [`open`], every path git weighs for ownership is this user's own and no
+/// nothing. As for [`open_own`], every path git weighs for ownership is this user's own and no
 /// `SUDO_UID` is set, the configuration is read strictly and sets only [`KNOWN_EXTENSIONS`],
 /// and a git directory that is a linked worktree's (`commondir`) or keeps its refs in a
 /// reftable, or whose configuration has a `gitoxide` section ([`sets_gitoxide_keys`]), is git's
@@ -232,7 +252,7 @@ impl Head {
         self.commit
     }
 
-    /// The repository, opened as [`open`] opens it.
+    /// The repository, opened as [`open_own`] opens it.
     pub(crate) fn repo(&self) -> &gix::Repository {
         &self.repo
     }

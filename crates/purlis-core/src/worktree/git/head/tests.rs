@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::{clone_refs, open, open_as};
+use super::{clone_refs, lenient, open, open_as, open_own};
 use crate::enforcement::manifest_at_head_for_tests as manifest_at_head;
 use crate::forklock::counting::counted;
 
@@ -241,8 +241,8 @@ fn a_linked_worktree_is_read_with_no_program_started() {
 fn a_sudo_uid_leaves_the_read_to_git() {
     // gitoxide counts `SUDO_UID` as an owner; git counts it only for root.
     let dir = a_repository(OPEN);
-    assert!(open_as(dir.path(), false).is_some());
-    assert!(open_as(dir.path(), true).is_none());
+    assert!(open_as(dir.path(), false, lenient).is_some());
+    assert!(open_as(dir.path(), true, lenient).is_none());
 }
 
 #[test]
@@ -257,5 +257,49 @@ fn a_plane_inside_the_git_directory_is_gits_to_refuse() {
     assert!(
         manifest_at_head(&inside).is_err(),
         "git refuses it, which is strict"
+    );
+}
+
+#[test]
+fn a_git_swapped_after_the_planes_own_walk_is_never_read_as_the_planes() {
+    // #9230: `open_own` checks the plane's link with `link::of_own`, which refuses a `.git` file
+    // naming a git directory kept elsewhere (`git clone --separate-git-dir`), as nothing there
+    // names the plane back. A `.git` folder that stands at that walk and is swapped for such a
+    // link before the repository is opened must not be read as the plane's: the open is
+    // compared with the link that walk found, never with a second, lenient walk's.
+    let dir = tempfile::tempdir().expect("a folder");
+    let real = std::fs::canonicalize(dir.path()).expect("resolves");
+    let plane = real.join("plane");
+    std::fs::create_dir(&plane).expect("the plane");
+    committed_at(&plane, OPEN);
+    assert!(
+        open_own(&plane).is_some(),
+        "a plane's own clone, unswapped, is read in process"
+    );
+
+    let store = real.join("plane.gitdir");
+    let (dot_git, kept) = (plane.join(".git"), store.clone());
+    let mut swapped = false;
+    crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |point| {
+        if point == "discover" && !swapped {
+            swapped = true;
+            std::fs::rename(&dot_git, &kept).expect("the git directory moved away");
+            std::fs::write(&dot_git, format!("gitdir: {}\n", kept.display())).expect("the link");
+        }
+    })));
+    let opened = open_own(&plane).is_some();
+    crate::secrets::answers::rootgit_seam::set(None);
+    assert!(plane.join(".git").is_file(), "the seam swapped the .git");
+    assert!(
+        crate::worktree::link::of(&plane, crate::worktree::link::Check::Whole).is_ok(),
+        "the lenient walk follows the swapped link"
+    );
+    assert!(
+        crate::worktree::link::of_own(&plane).is_err(),
+        "the plane's own walk refuses it"
+    );
+    assert!(
+        !opened,
+        "a .git swapped after the plane's own walk was read"
     );
 }

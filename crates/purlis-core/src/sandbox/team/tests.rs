@@ -1147,3 +1147,53 @@ fn an_off_in_a_git_planted_between_a_nested_plane_and_its_top_turns_nothing_off(
     commit_in(&between, "inner/charter.toml", "Mallory");
     assert_eq!(team_off(&inner), TeamOff::NotCommitted);
 }
+
+/// #9230: **the history is pinned to the repository the stamp holds**, so that is the one
+/// [`crate::enforcement::held_repository`] pins it to where nothing was stamped: a clone's
+/// `.git`, a worktree's entry in its clone, and the repository a nested plane is in.
+#[test]
+fn the_stamp_holds_the_repository_held_repository_holds() {
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let held_alike = |root: &Path| {
+        let stamp = kept::stamp(root).expect("stamped");
+        let held = crate::enforcement::held_repository(root).expect("the project's repository");
+        assert_eq!(Some(stamp.held), held, "{}", root.display());
+    };
+
+    let clone = project(OFF, "Ada Lovelace");
+    let clone_root = std::fs::canonicalize(clone.path()).unwrap();
+    held_alike(&clone_root);
+
+    let away = tempfile::tempdir().unwrap();
+    let worktree = std::fs::canonicalize(away.path()).unwrap().join("worktree");
+    let added = crate::testgit::run(
+        &clone_root,
+        &["worktree", "add", "-q", &worktree.to_string_lossy()],
+    );
+    assert!(added.ok(), "{added:?}");
+    held_alike(&worktree);
+
+    let top = tempfile::tempdir().unwrap();
+    let top_root = std::fs::canonicalize(top.path()).unwrap();
+    let inner = top_root.join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("charter.toml"), OFF).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "inner/charter.toml"],
+        &[
+            "-c",
+            "user.name=Ada Lovelace",
+            "-c",
+            "user.email=someone@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "a nested plane",
+        ],
+    ] {
+        let ran = crate::testgit::run(&top_root, args);
+        assert!(ran.ok(), "{args:?}: {ran:?}");
+    }
+    held_alike(&inner);
+}
