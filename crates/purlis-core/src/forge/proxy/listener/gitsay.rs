@@ -86,6 +86,12 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::AnothersBranchName => {
             "purlis: another chat's record holds this branch name; push under another name, or ask the person to make this one"
         }
+        Refusal::NameRecordUnread => {
+            "purlis: it could not read its record of which chat made which branch, so it makes no new branch under any name; ask the person to check purlis's machine config folder"
+        }
+        Refusal::ProjectIdUnread => {
+            "purlis: it could not read this project's folder to get its id, so it makes no new branch under any name; ask the person to check that the folder is there"
+        }
         Refusal::ReleaseOrTag => "purlis: a chat does not push tags or releases; ask the person",
         Refusal::PushOption => "purlis: push options are not carried; push without them",
         Refusal::NoAdvertisement => {

@@ -69,7 +69,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use purlis_core::forge::createdbranches::CreatedBranch;
+use purlis_core::forge::createdbranches::{CreatedBranch, NameHold};
 use purlis_core::forge::proxy::listener::{PushGate, PushRead, PushVerdict};
 use purlis_core::forge::proxy::{
     AllowedRepo, AuditRecord, ChatId, Class, Credential, CredentialError, CredentialRequest,
@@ -252,6 +252,18 @@ pub trait Recorded: Send + Sync {
         _branch: &str,
     ) -> bool {
         false
+    }
+    /// [`Self::name_held_by_another`], saying why, so the refusal says what failed (#9217).
+    fn name_hold(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Option<NameHold> {
+        self.name_held_by_another(project, chat, host, repo_id, branch)
+            .then_some(NameHold::AnothersRecord)
     }
     /// The chat that owns the branch `branch` of the repo with forge id `repo_id` on `host` now,
     /// for the Let this chat push ask to name. Any doubt is none.
@@ -971,7 +983,7 @@ impl ForgeRoutes {
                 }))
                 // A name the record holds as another chat's is not made again (#7848).
                 .with_held_names(Arc::new(move |host, repo_id, branch| {
-                    names.name_held_by_another(&name_project, &name_chat, host, repo_id, branch)
+                    names.name_hold(&name_project, &name_chat, host, repo_id, branch)
                 }))
                 // The workflows a chat may dispatch (`[workflow_dispatch]`, #8381), read as
                 // `[policy]` is (from `HEAD`, never more than the person accepted) at each
@@ -2049,6 +2061,12 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::GraphqlParse => "the GraphQL document could not be read as one request",
         Refusal::AnothersBranchName => {
             "the push makes a branch under a name another chat's record holds: push under another name"
+        }
+        Refusal::NameRecordUnread => {
+            "purlis could not read its record of which chat made which branch, so no new branch is made"
+        }
+        Refusal::ProjectIdUnread => {
+            "purlis could not read the project's id, so no new branch is made"
         }
         Refusal::UnownedPullHead => {
             "the pull request's head is a branch this chat does not own (the person can let it push the branch, or open it)"

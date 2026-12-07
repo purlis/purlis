@@ -47,10 +47,10 @@
 //! **A `gone` line is an earlier end of the record**, not the guard: the route reads the forge's
 //! advertisement of the repo before a push, and a recorded branch it does not list gets a `gone`
 //! line ([`forget`]), **naming the chat whose route read it**, and it ends that chat's record
-//! only: a merge can delete a chat's head branch and another chat make the name again through the
-//! route before the first chat's route notes what it read, and that `gone` ends nothing of the
-//! other chat's (#7848). A branch made again, by this chat or another through the route, is a new
-//! push line.
+//! only (#7848): the route does not make a held name again, but the record can still pass to
+//! another chat (the person's Allow, or a parent's push of its ended task's branch) before the
+//! first chat's route notes what it read, and that `gone` ends nothing of the new owner's. A
+//! branch made again through the route is a new push line.
 //!
 //! **Fail closed.** A line with no project id or no repo id (written before they were keys) is
 //! owned by nobody. A line whose `tip` is not a full commit id (missing, empty or garbled) leaves
@@ -217,8 +217,8 @@ pub fn record_via(
 
 /// Ends `chat`'s record of each of `gone`, in the project `project_id`: the forge's advertisement,
 /// as that chat's route read it, no longer lists it. **The line names its chat, so it ends that
-/// chat's record only** (#7848): where another chat has since made the name again through the
-/// route (a merge deleted the branch, and that chat's push line is now the last), it ends nothing.
+/// chat's record only** (#7848): where the record has since passed to another chat (the person's
+/// Allow, or its parent's push by lineage), it ends nothing.
 /// With no project or chat named it writes nothing: a line with no chat ends whoever's record.
 pub fn forget(
     config_root: &Path,
@@ -284,7 +284,7 @@ fn decided(
 /// where one is named), in the order first seen: the last push line, unless a `gone` line ended
 /// it since. **A `gone` line ends only the record of the chat it names** (#7848): the standing
 /// line's project and chat must be the `gone` line's, so a chat whose route read the forge while
-/// a merge had deleted the name never ends the record of a chat that made it again since. A
+/// a merge had deleted the name never ends the record of a chat the name has passed to since. A
 /// `gone` line with no chat (written before the key) ends whichever line stands.
 fn standing(
     text: &str,
@@ -379,6 +379,17 @@ pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) ->
     })
 }
 
+/// **Why a push may not make a branch name**, so the refusal says what actually failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameHold {
+    /// The record names another chat as the owner.
+    AnothersRecord,
+    /// The record file is there and does not read, so every name is held.
+    RecordUnread,
+    /// The project's id does not read, so whose any record is can't be told: every name is held.
+    ProjectIdUnread,
+}
+
 /// **Whether `branch`'s record is another chat's**: the push line that stands names an owner that
 /// [`owned_tip_for`] would not answer `chat` of `project_id` for (neither the chat itself nor,
 /// by `lineage`, its ended task). Making the name again through the route would end that record,
@@ -392,9 +403,31 @@ pub fn held_by_another(
     branch: &str,
     lineage: &dyn Fn(&str) -> bool,
 ) -> bool {
+    name_hold(
+        config_root,
+        project_id,
+        chat,
+        host,
+        repo_id,
+        branch,
+        lineage,
+    )
+    .is_some()
+}
+
+/// [`held_by_another`], saying why.
+pub fn name_hold(
+    config_root: &Path,
+    project_id: &str,
+    chat: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    lineage: &dyn Fn(&str) -> bool,
+) -> Option<NameHold> {
     match owner_read(config_root, host, repo_id, branch) {
-        Err(_) => true,
-        Ok(None) => false,
+        Err(_) => Some(NameHold::RecordUnread),
+        Ok(None) => None,
         Ok(Some(_)) => owned_tip_for(
             config_root,
             project_id,
@@ -404,7 +437,8 @@ pub fn held_by_another(
             branch,
             lineage,
         )
-        .is_none(),
+        .is_none()
+        .then_some(NameHold::AnothersRecord),
     }
 }
 
@@ -821,6 +855,16 @@ mod tests {
     fn a_record_that_does_not_read_holds_every_name() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(file_in(dir.path())).unwrap();
+        let why = name_hold(
+            dir.path(),
+            PROJECT,
+            "chat-a",
+            "github.com",
+            REPO_ID,
+            "work",
+            &|_| false,
+        );
+        assert_eq!(why, Some(NameHold::RecordUnread));
         assert!(held_by_another(
             dir.path(),
             PROJECT,

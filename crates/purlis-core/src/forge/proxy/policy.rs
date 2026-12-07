@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::forge::createdbranches::{CreatedBranch, OwnedTip};
+use crate::forge::createdbranches::{CreatedBranch, NameHold, OwnedTip};
 
 use super::commands;
 use super::git::{self, GitOp, PushError};
@@ -106,6 +106,11 @@ pub enum Refusal {
     /// the forge no longer lists it (a merge deleted it, say), and making it again would end that
     /// chat's record without the person's press.
     AnothersBranchName,
+    /// A push that makes a branch while the app's record of branch names does not read: whose
+    /// any name is can't be told, so none is made (#7848, #9217).
+    NameRecordUnread,
+    /// A push that makes a branch while the project's id does not read: the same (#9217).
+    ProjectIdUnread,
     /// A push that carries push options, which a forge reads as commands (`merge_request.*`).
     PushOption,
     /// A push whose ref commands were not read, or a request body that is too big or missing.
@@ -236,7 +241,7 @@ impl Refusal {
                 "open the pull request from your feature branch into the default branch, never the other way round, and run update-branch or a rebase only on a pull request whose head is one of this chat's own branches in this repo, at the tip this chat pushed (push it first; an update-branch or rebase moves the head, so push again from the new tip). A branch the person pushed for this chat, from a branch folder this chat cut and holds at that very commit, takes only the merge form: `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch`, never a rebase",
             ),
             Self::AnothersBranchName => Some(
-                "push your commits to a branch with another name; or ask the person to make this one on the forge, then push to it and answer the ask Let this chat push it",
+                "push your commits to a branch with another name; or ask the person to make this one on the forge, then push to it from this chat, which raises the ask Let this chat push it in the window: its Allow is the person's press, not this chat's",
             ),
             Self::UnownedPullHead => Some(
                 "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. Ask the person to open a pull request from another chat's branch. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
@@ -708,11 +713,11 @@ pub type RecordedBranches = Arc<dyn Fn(&str, u64) -> Vec<String> + Send + Sync>;
 /// `None`, or no, refuses as before.
 pub type HeldHeads = Arc<dyn Fn(&str, u64, &str, &str) -> bool + Send + Sync>;
 
-/// **Whether the app's record of a branch name is another chat's**, `(host, forge repo id,
-/// branch)`: asked at **every** push that makes a branch, and never kept. The app answers yes
-/// where the record names an owner that is neither this chat nor its ended task, or does not read
-/// ([`crate::forge::createdbranches::held_by_another`]).
-pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> bool + Send + Sync>;
+/// **Whether a branch name is held from this chat, and why**, `(host, forge repo id, branch)`:
+/// asked at **every** push that makes a branch, and never kept. The app holds it where the record
+/// names an owner that is neither this chat nor its ended task, or the record or the project's id
+/// does not read ([`crate::forge::createdbranches::name_hold`]). `None` is free to make.
+pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> Option<NameHold> + Send + Sync>;
 
 /// **The workflows a chat may dispatch in a repo** (#8381), `(host, lower-case repo path)`, by
 /// file name (`stories.yml`): asked at **every** dispatch and never kept, so a workflow the
@@ -1716,9 +1721,13 @@ impl ChatPolicy {
             // The forge no longer lists it, and the record may still name another chat (a merge
             // deleted its branch): the confirmed push would end that record, so it is not sent.
             if let (Some(held), Some(repo_id)) = (&self.held_names, repo.project_id)
-                && held(&repo.host, repo_id, branch)
+                && let Some(why) = held(&repo.host, repo_id, branch)
             {
-                return Err(Refusal::AnothersBranchName);
+                return Err(match why {
+                    NameHold::AnothersRecord => Refusal::AnothersBranchName,
+                    NameHold::RecordUnread => Refusal::NameRecordUnread,
+                    NameHold::ProjectIdUnread => Refusal::ProjectIdUnread,
+                });
             }
             Ok(Some((
                 CreatedBranch {
@@ -1966,7 +1975,10 @@ fn push_severity(refusal: Refusal) -> u8 {
         // every other command is fine: any other refusal in the push is the push's.
         Refusal::NotYourBranch => 0,
         Refusal::ReleaseOrTag => 1,
-        Refusal::NoAdvertisement | Refusal::AnothersBranchName => 2,
+        Refusal::NoAdvertisement
+        | Refusal::AnothersBranchName
+        | Refusal::NameRecordUnread
+        | Refusal::ProjectIdUnread => 2,
         _ => 3,
     }
 }

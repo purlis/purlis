@@ -422,7 +422,7 @@ impl World {
             let names = config.clone();
             let names_dispatches = dispatches.clone();
             proxy = proxy.with_held_names(std::sync::Arc::new(move |host, repo_id, branch| {
-                purlis_core::forge::createdbranches::held_by_another(
+                purlis_core::forge::createdbranches::name_hold(
                     &names,
                     PROJECT_ID,
                     "chat-listener",
