@@ -756,6 +756,23 @@ fn ref_mutation_refusal(
     }
 }
 
+/// The mutations that write a release or a tag, each by its whole name in lower case: a name that
+/// only holds the letters (`createContainerProtectionTagRule`) is not one.
+const RELEASE_OR_TAG_MUTATIONS: &[&str] = &[
+    "createrelease",
+    "updaterelease",
+    "deleterelease",
+    "releasecreate",
+    "releaseupdate",
+    "releasedelete",
+    "releaseassetlinkcreate",
+    "releaseassetlinkupdate",
+    "releaseassetlinkdelete",
+    "tagcreate",
+    "tagdelete",
+    "destroycontainerrepositorytags",
+];
+
 /// What a mutation not on the list is, by its name, so the refusal says so.
 fn named_mutation_refusal(name: &str) -> Refusal {
     let n = name.to_ascii_lowercase();
@@ -787,11 +804,14 @@ fn named_mutation_refusal(name: &str) -> Refusal {
     } else if has(&[
         "ruleset",
         "protectionrule",
+        // GitLab's container registry rules, which name what they protect in between.
+        "protectiontagrule",
+        "protectionrepositoryrule",
         "protectedbranch",
         "branchprotection",
     ]) {
         Refusal::Ruleset
-    } else if has(&["release", "tag"]) && !has(&["stage"]) {
+    } else if RELEASE_OR_TAG_MUTATIONS.contains(&n.as_str()) {
         Refusal::ReleaseOrTag
     } else if has(&[
         "repository",
@@ -2301,6 +2321,51 @@ mod tests {
         };
         assert!(matches!(head("PR_1"), MergedHead::Head { .. }), "PR_1");
         assert!(matches!(head("I_2"), MergedHead::Unread), "I_2");
+    }
+
+    #[test]
+    fn a_release_or_tag_mutation_is_read_by_its_whole_name() {
+        for name in [
+            "createRelease",
+            "updateRelease",
+            "deleteRelease",
+            "releaseCreate",
+            "releaseUpdate",
+            "releaseDelete",
+            "releaseAssetLinkCreate",
+            "releaseAssetLinkUpdate",
+            "releaseAssetLinkDelete",
+            "tagCreate",
+            "tagDelete",
+            "destroyContainerRepositoryTags",
+        ] {
+            assert_eq!(
+                named_mutation_refusal(name),
+                Refusal::ReleaseOrTag,
+                "{name}"
+            );
+        }
+        for name in [
+            "createContainerProtectionTagRule",
+            "updateContainerProtectionTagRule",
+            "deleteContainerProtectionTagRule",
+            "createContainerProtectionRepositoryRule",
+            "createPackagesProtectionRule",
+        ] {
+            assert_eq!(named_mutation_refusal(name), Refusal::Ruleset, "{name}");
+        }
+        // A name that only holds the letters of `tag` or `release` is not one.
+        for name in [
+            "pipelineStageRetry",
+            "issueSetEscalationTags",
+            "createReleasePlan",
+        ] {
+            assert_eq!(
+                named_mutation_refusal(name),
+                Refusal::GraphqlUnknownMutation,
+                "{name}"
+            );
+        }
     }
 }
 
