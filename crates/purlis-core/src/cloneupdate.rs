@@ -434,6 +434,10 @@ const BUNDLE: &str = "it is a bundle file, and its files cannot be listed before
 const GIT_FILE: &str = "it is a file that links to a git directory, and purlis could not follow the \
      link to one";
 
+/// Why a source whose path git would read a host name in is not judged.
+const HOST_IN_PATH: &str = "its path holds `@[…]`, which git reads as a host name, so git may \
+     clone another folder than the one named";
+
 /// Why a `file://` URL whose `%XX` escapes spell no text is not judged.
 const URL_NOT_TEXT: &str = "its URL's `%` escapes spell a path purlis cannot read";
 
@@ -600,6 +604,9 @@ fn found_as_git_finds(from: &Path) -> Found {
             if entry.is_dir() && !may_be_a_git_directory(&entry) {
                 continue;
             }
+            if named_in(&entry).is_some_and(|named| read_as_a_host(&holder.join(named))) {
+                return Found::Unread(HOST_IN_PATH);
+            }
             return match link::of(holder, Check::Whole) {
                 Ok(Link::Clone { top }) => Found::Git(top.join(".git")),
                 Ok(Link::Linked { git_dir, .. }) => Found::Git(git_dir),
@@ -611,11 +618,7 @@ fn found_as_git_finds(from: &Path) -> Found {
             continue;
         };
         if meta.is_dir() {
-            let has = |name: &str| holder.join(name);
-            if head_as_git_has_it(&has("HEAD"))
-                && has("refs").is_dir()
-                && (has("objects").is_dir() || has("commondir").is_file())
-            {
+            if may_be_a_git_directory(holder) {
                 return Found::Git(holder.to_path_buf());
             }
         } else if meta.is_file() {
@@ -627,8 +630,10 @@ fn found_as_git_finds(from: &Path) -> Found {
                 if head.starts_with(b"gitdir:") {
                     return linked_by(holder);
                 }
-                bundle |=
-                    head.starts_with(b"# v2 git bundle") || head.starts_with(b"# v3 git bundle");
+                // git reads a bundle at the path itself, never at `<path>.git`.
+                bundle |= holder == from
+                    && (head.starts_with(b"# v2 git bundle")
+                        || head.starts_with(b"# v3 git bundle"));
             }
         }
     }
@@ -645,26 +650,67 @@ fn found_as_git_finds(from: &Path) -> Found {
 /// the folder the file is in. The chat could have named that directory as the source, and it
 /// is asked the same way.
 fn linked_by(file: &Path) -> Found {
-    use crate::worktree::pointer;
-    let named = pointer::line_of(file)
-        .and_then(|text| pointer::named_by(&text).map(Path::to_path_buf))
+    // git follows a link to such a file, and reads a relative path from the folder the LINK is
+    // in. The links are resolved first, and what they lead to is opened as any link file is:
+    // without following a further link, and only where it is a small regular file.
+    let named = std::fs::canonicalize(file)
+        .ok()
+        .and_then(|target| named_in(&target))
         .and_then(|named| Some(file.parent()?.join(named)));
     match named {
+        Some(git_dir) if read_as_a_host(&git_dir) => Found::Unread(HOST_IN_PATH),
         Some(git_dir) if may_be_a_git_directory(&git_dir) => Found::Git(git_dir),
         _ => Found::Unread(GIT_FILE),
     }
 }
 
-/// Whether git could take `dir` for a git directory (`is_git_directory`): false only where it
-/// is sure not to, with no `HEAD` it accepts, or, with no `commondir`, no `refs` or `objects`.
-fn may_be_a_git_directory(dir: &Path) -> bool {
-    head_as_git_has_it(&dir.join("HEAD"))
-        && (dir.join("commondir").exists()
-            || (dir.join("refs").exists() && dir.join("objects").exists()))
+/// The path the `gitdir:` file at `file` names, read as git reads a clone's source: every line
+/// end after it is dropped. [`crate::worktree::pointer`]'s own rule, for a folder's `.git`,
+/// takes one and no more.
+fn named_in(file: &Path) -> Option<PathBuf> {
+    use crate::worktree::pointer;
+    let text = pointer::line_of(file)?;
+    pointer::named_by(text.trim_end_matches(['\n', '\r'])).map(Path::to_path_buf)
 }
 
-/// Whether `head` is a `HEAD` git accepts, as git looks at it (`validate_headref`): a regular
-/// file, or a link, dangling or not, whose target starts with `refs/`.
+/// Whether git, handing `path` on to its transport, reads a host name in it: it looks for `@[`
+/// anywhere and, where a `]` follows, opens what starts there, from the folder it runs in.
+fn read_as_a_host(path: &Path) -> bool {
+    path.to_string_lossy()
+        .split_once("@[")
+        .is_some_and(|(_, rest)| rest.contains(']'))
+}
+
+/// Whether git could take `dir` for a git directory (`is_git_directory`): false only where it
+/// is sure not to, with no `HEAD` it accepts, or no `refs` or `objects` where the directory,
+/// or its `commondir`, keeps them.
+fn may_be_a_git_directory(dir: &Path) -> bool {
+    use crate::worktree::pointer;
+    if !head_as_git_has_it(&dir.join("HEAD")) {
+        return false;
+    }
+    let pointed = dir.join("commondir");
+    let common = if std::fs::symlink_metadata(&pointed).is_err() {
+        dir.to_path_buf()
+    } else {
+        // git drops every line end and reads a relative path from `dir`. Where purlis cannot
+        // read the file as git would, it does not say what git will make of it.
+        let Some(text) = pointer::line_of(&pointed) else {
+            return true;
+        };
+        let named = text.trim_end_matches(['\n', '\r']);
+        if named.is_empty() || named.contains('\0') {
+            return true;
+        }
+        dir.join(named)
+    };
+    common.join("refs").exists() && common.join("objects").exists()
+}
+
+/// Whether `head` is a `HEAD` git accepts, as git looks at it (`validate_headref`): a link,
+/// dangling or not, whose target starts with `refs/`; or a regular file holding `ref:`, any
+/// space, then `refs/`, or starting with a commit's name. One purlis cannot read is taken as
+/// one git may accept.
 fn head_as_git_has_it(head: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(head) else {
         return false;
@@ -673,7 +719,41 @@ fn head_as_git_has_it(head: &Path) -> bool {
         return std::fs::read_link(head)
             .is_ok_and(|target| target.to_string_lossy().starts_with("refs/"));
     }
-    meta.is_file()
+    if !meta.is_file() {
+        return false;
+    }
+    let Some(start) = start_of(head) else {
+        return true;
+    };
+    match start.strip_prefix(b"ref:") {
+        Some(rest) => {
+            let space = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\r');
+            let at = rest.iter().position(|byte| !space(byte));
+            at.is_some_and(|at| rest[at..].starts_with(b"refs/"))
+        }
+        None => start.len() >= 40 && start[..40].iter().all(u8::is_ascii_hexdigit),
+    }
+}
+
+/// The first bytes git reads of a `HEAD`, from the file itself: no link is followed and
+/// nothing that would block is waited on. `None` where it cannot be read.
+fn start_of(head: &Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+        options.custom_flags(i32::try_from(flags.bits()).ok()?);
+    }
+    let opened = options.open(head).ok()?;
+    if !opened.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut start = Vec::new();
+    opened.take(255).read_to_end(&mut start).ok()?;
+    Some(start)
 }
 
 impl Asks for Asked {
@@ -1793,8 +1873,8 @@ fn judged_unread_alias(sub: &str, dir: &str, place: &Place<'_>, asks: &dyn Asks)
 }
 
 /// The path git reads from `file://<url>`, or `None` where it names none. git decodes `%XX`
-/// (but never to a NUL), then takes what starts at the first `/`: the host before it is not
-/// looked at, `localhost` or any other.
+/// (but never to a NUL), skips a bracketed host, then takes what starts at the next `/`: the
+/// host before it is not looked at, `localhost` or any other.
 fn file_url_path(url: &str) -> Result<Option<String>, &'static str> {
     let mut decoded = Vec::new();
     for piece in url.split("%00") {
@@ -1804,7 +1884,20 @@ fn file_url_path(url: &str) -> Result<Option<String>, &'static str> {
         decoded.push(piece.into_owned());
     }
     let decoded = decoded.join("%00");
-    Ok(decoded.find('/').map(|at| decoded[at..].to_string()))
+    let rest = &decoded[host_end(&decoded)..];
+    Ok(rest.find('/').map(|at| rest[at..].to_string()))
+}
+
+/// Where git's `host_end` leaves off in a URL after its scheme: at the `]` that closes the
+/// bracket opened by the first `@[`, wherever that is in the URL (its path included), or,
+/// with no `@[`, by a `[` at the start. A `/` inside the brackets starts no path. 0 where
+/// there is no closed bracket.
+fn host_end(url: &str) -> usize {
+    let open = url.find("@[").map_or(0, |at| at + 1);
+    url[open..]
+        .strip_prefix('[')
+        .and_then(|inside| inside.find(']'))
+        .map_or(0, |at| open + 1 + at)
 }
 
 /// The refusal a `git clone <post…>` run in `dir` earns, or `None`: only where its source is a
@@ -1869,7 +1962,14 @@ pub fn judged_clone(
         None => Path::new(dir).join(path),
     };
     let commit = commit.as_deref();
-    let tracked = match asks.cloned(&from, commit, branch) {
+    let cloned = asks.cloned(&from, commit, branch);
+    // A plain path git would read a host name in names one folder and clones another. git
+    // spells a relative one from the folder as the system names it.
+    let spelled = std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir));
+    if url.is_none() && cloned != Cloned::Nothing && read_as_a_host(&spelled.join(path)) {
+        return Some(said_clone_unread(source, HOST_IN_PATH));
+    }
+    let tracked = match cloned {
         Cloned::Nothing => return None,
         // A repository purlis could not read is not one that tracks nothing: git is not asked
         // to judge for it, so the clone does not start.

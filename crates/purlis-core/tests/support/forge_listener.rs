@@ -419,6 +419,28 @@ impl World {
                 )
                 .expect("the record ends");
             }));
+            let names = config.clone();
+            let names_dispatches = dispatches.clone();
+            proxy = proxy.with_held_names(std::sync::Arc::new(move |host, repo_id, branch| {
+                purlis_core::forge::createdbranches::held_by_another(
+                    &names,
+                    PROJECT_ID,
+                    "chat-listener",
+                    host,
+                    repo_id,
+                    branch,
+                    &|owner| {
+                        names_dispatches.as_ref().is_some_and(|project| {
+                            purlis_core::dispatchrecord::lineage_allows(
+                                project,
+                                "chat-listener",
+                                owner,
+                                branch,
+                            )
+                        })
+                    },
+                )
+            }));
             let tips = config.clone();
             proxy = proxy.with_tips(std::sync::Arc::new(move |host, repo_id, branch| {
                 purlis_core::forge::createdbranches::owned_tip_for(

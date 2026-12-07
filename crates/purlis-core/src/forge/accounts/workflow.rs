@@ -306,12 +306,19 @@ fn renew(
         // Nothing to renew it with: used while it lasts, and ended once it has expired or the
         // forge refused it.
         return if refused {
-            ended(host, keyring, account, revoked(account))
+            ended(
+                host,
+                keyring,
+                account,
+                Why::NothingToRenew,
+                revoked(account),
+            )
         } else if expired {
             ended(
                 host,
                 keyring,
                 account,
+                Why::NothingToRenew,
                 format!(
                     "The permission to push CI files as {} on {} expired, and GitHub gave purlis \
                      nothing to renew it with, so nothing was pushed. {AGAIN}",
@@ -375,7 +382,13 @@ fn renew(
             }
             Ok(CiPushCredential::Token(granted.access))
         }
-        Renewed::Refused => ended(host, keyring, account, revoked(account)),
+        Renewed::Refused => ended(
+            host,
+            keyring,
+            account,
+            Why::RenewalRefused,
+            revoked(account),
+        ),
         Renewed::Unreachable(why) => serve_while_it_lasts(format!(
             "purlis could not reach {} to renew the CI permission for {}: {why}. Try again.",
             account.host, account.login
@@ -401,6 +414,27 @@ fn same(a: &SecretString, b: &SecretString) -> bool {
     a.expose_secret().as_bytes() == b.expose_secret().as_bytes()
 }
 
+/// Why a second token was deleted, as the app log says it: never a token, or the forge's words.
+#[derive(Debug, Clone, Copy)]
+enum Why {
+    /// It expired or was refused, and no refresh token came with it.
+    NothingToRenew,
+    /// The forge refused to renew it.
+    RenewalRefused,
+    /// The forge answered 401 to the push sent once more.
+    RefusedAgain,
+}
+
+impl Why {
+    fn said(self) -> &'static str {
+        match self {
+            Why::NothingToRenew => "it expired or was refused, with nothing to renew it",
+            Why::RenewalRefused => "the forge refused to renew it",
+            Why::RefusedAgain => "the forge answered 401 to the push sent once more",
+        }
+    }
+}
+
 /// **The forge ended the second token of `account`** (`why`, said to the ask): it is deleted and
 /// the window told ([`dropped`]), so the person knows the press it asks for is not a mistake of
 /// theirs.
@@ -408,17 +442,28 @@ fn ended(
     host: &HostScope,
     keyring: &dyn Store,
     account: &ForgeAccount,
+    logged: Why,
     why: String,
 ) -> Result<CiPushCredential, String> {
-    dropped(host, keyring, account)?;
+    dropped(host, keyring, account, logged)?;
     Ok(CiPushCredential::Ended(why))
 }
 
 /// Deletes the dead second token of `account`, so [`availability`] says
 /// [`Availability::NeedsPress`] and Settings no longer shows CI files as allowed, and tells the
 /// window ([`Trouble::SecondSignInRefused`]). The everyday token is untouched.
-fn dropped(_host: &HostScope, keyring: &dyn Store, account: &ForgeAccount) -> Result<(), String> {
+fn dropped(
+    _host: &HostScope,
+    keyring: &dyn Store,
+    account: &ForgeAccount,
+    why: Why,
+) -> Result<(), String> {
     remove(keyring, account)?;
+    tracing::warn!(
+        account = %account.id,
+        "purlis: removed the sign-in that allows CI files: {}",
+        why.said()
+    );
     // Told every time, not once per run: a second token made and refused again is new news.
     crate::forge::refresh::forget_raised_of(&account.id, &Trouble::SecondSignInRefused);
     crate::forge::refresh::raise_once(account, &Trouble::SecondSignInRefused);
@@ -430,7 +475,7 @@ pub enum AfterRefused {
     /// Another token is kept now (renewed just now, or by another process): the push may be sent
     /// **once more** with it.
     PushAgain(SecretString),
-    /// The push ends with the forge's refusal. The refused token is deleted if the item still
+    /// This press ends with the forge's refusal. The refused token is deleted if the item still
     /// held it, and the person allows CI files again.
     Ended,
 }
@@ -480,7 +525,7 @@ pub fn refused(
                 // Not the token refused: nothing of it is deleted, and this push ends.
                 return Ok(AfterRefused::Ended);
             }
-            dropped(host, keyring, account)?;
+            dropped(host, keyring, account, Why::RefusedAgain)?;
             Ok(AfterRefused::Ended)
         }
     }

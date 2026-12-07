@@ -109,7 +109,8 @@ two ways by two parsers is worse, and it asks for every YAML edit rather than gu
 **GitHub's CI-file push needs a second sign-in.** The first time one is asked for, its Ask
 offers **Allow CI files** (so does Settings › You › Accounts): a second GitHub sign-in that asks
 for `workflow`, kept apart from your everyday one and used only for a push you approved. The push
-waits in Asks until you have made it, and nothing is pushed before. If GitHub
+waits in Asks until you have made it, and nothing is pushed before. If GitHub later refuses
+that sign-in, nothing is pushed and the ask stays: allow CI files again, then press it again. If GitHub
 adds that permission to your everyday sign-in instead, purlis shows a Notice, serves that account
 to no chat until you sign in again without it, and does not offer the push; push it from your
 terminal. GitLab has no second sign-in: its `api` permission covers CI files, so the Ask is the

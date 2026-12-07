@@ -702,6 +702,18 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("x=$( {} )", fill("cat <<'A' ; ", b))),
         ),
         (
+            // Many substitutions in ONE command, a heredoc after a `;` in each: whether the
+            // command runs what each is handed was asked of all its words before it, read whole
+            // each time (#8861: 2 s at 16 KB and 32 s at 64 KB in a debug build).
+            "substitutions of two heredocs each in one command",
+            Box::new(|b| fill("x=$( cat <<A ; cat <<A ) ", b)),
+        ),
+        (
+            // And with no blank among them, so that the command is one word.
+            "substitutions of two heredocs each in one word",
+            Box::new(|b| fill("x=$(cat<<A;cat<<A)", b)),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(

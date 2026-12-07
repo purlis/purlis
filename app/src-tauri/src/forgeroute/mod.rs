@@ -241,6 +241,18 @@ pub trait Recorded: Send + Sync {
     /// The forge, as `chat`'s route read it, no longer lists these branches: `chat`'s record of
     /// them ends, and never another chat's (#7848).
     fn forget_created(&self, _project: &Path, _chat: &str, _gone: &[CreatedBranch]) {}
+    /// Whether the record of the branch name `branch` is another chat's than `chat`, asked at
+    /// each push that makes a branch: making it would end that record (#7848).
+    fn name_held_by_another(
+        &self,
+        _project: &Path,
+        _chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        _branch: &str,
+    ) -> bool {
+        false
+    }
     /// The chat that owns the branch `branch` of the repo with forge id `repo_id` on `host` now,
     /// for the Let this chat push ask to name. Any doubt is none.
     fn branch_owner(&self, _host: &str, _repo_id: u64, _branch: &str) -> Option<String> {
@@ -935,6 +947,8 @@ impl ForgeRoutes {
             let tips = recorded.clone();
             let listed = recorded.clone();
             let holds = recorded.clone();
+            let names = recorded.clone();
+            let (name_chat, name_project) = (chat.clone(), project.clone());
             let (tip_chat, tip_project) = (chat.clone(), project.clone());
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
@@ -954,6 +968,10 @@ impl ForgeRoutes {
                 // own at the forge's very tip, is the chat's to update-branch (#8356).
                 .with_held_heads(Arc::new(move |host, repo_id, branch, oid| {
                     holds.holds_head(&held_project, &held_chat, host, repo_id, branch, oid)
+                }))
+                // A name the record holds as another chat's is not made again (#7848).
+                .with_held_names(Arc::new(move |host, repo_id, branch| {
+                    names.name_held_by_another(&name_project, &name_chat, host, repo_id, branch)
                 }))
                 // The workflows a chat may dispatch (`[workflow_dispatch]`, #8381), read as
                 // `[policy]` is (from `HEAD`, never more than the person accepted) at each
@@ -2029,6 +2047,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::PushOption => "the push carried push options",
         Refusal::BodyUnreadable => "the body was missing, too big or could not be read",
         Refusal::GraphqlParse => "the GraphQL document could not be read as one request",
+        Refusal::AnothersBranchName => {
+            "the push makes a branch under a name another chat's record holds: push under another name"
+        }
         Refusal::UnownedPullHead => {
             "the pull request's head is a branch this chat does not own (the person can let it push the branch, or open it)"
         }

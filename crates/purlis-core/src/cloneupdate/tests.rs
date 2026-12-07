@@ -2823,3 +2823,349 @@ fn a_promisor_source_is_never_asked_to_fetch_what_it_is_missing() {
     crate::forklock::output(&mut untold).expect("git runs");
     assert!(Path::new(&marker).exists(), "the fixture fetches nothing");
 }
+
+/// What this machine's git calls the commit `HEAD` of the git directory `git_dir` is at.
+fn tip_of(f: &Folders, git_dir: &str) -> String {
+    let named = format!("--git-dir={git_dir}");
+    git(Path::new(&f.root), &[&named, "rev-parse", "HEAD"])
+}
+
+/// A repository whose `HEAD` tracks the editor's tasks and one whose `HEAD` tracks nothing,
+/// made at `tasks` and at `quiet`.
+fn the_two(f: &Folders, tasks: &str, quiet: &str) -> (String, String) {
+    let split = |at: &str| {
+        let (parent, name) = at.rsplit_once('/').expect("an absolute path");
+        (parent.to_string(), name.to_string())
+    };
+    let (parent, name) = split(tasks);
+    let tasks = a_bare_copy(f, &parent, &name);
+    let (parent, name) = split(quiet);
+    std::fs::create_dir_all(&parent).unwrap();
+    let quiet = an_empty_bare(f, &parent, &name);
+    (tip_of(f, &tasks), tip_of(f, &quiet))
+}
+
+#[test]
+fn a_bracketed_host_in_a_file_url_ends_where_git_ends_it() {
+    let f = a_repository();
+    let root = std::fs::canonicalize(&f.root).unwrap();
+    let sources = format!("{}/hosts", root.display());
+    let (a, b) = (format!("{sources}/A"), format!("{sources}/B"));
+    let (tip, _) = the_two(&f, &b, &a);
+    // What a split at the first `/` reads instead of `B`: a folder of that name, quiet.
+    std::fs::create_dir_all(format!("{a}]{sources}")).unwrap();
+    an_empty_bare(&f, &format!("{a}]{sources}"), "B");
+    // git looks for `@[` anywhere in the URL, its path included.
+    let inner = format!("{sources}/e@[/y]{sources}");
+    std::fs::create_dir_all(&inner).unwrap();
+    an_empty_bare(&f, &inner, "B");
+    for source in [
+        format!("file://[x{a}]{b}"),
+        format!("file://u@[x{a}]{b}"),
+        format!("file://%5Bx{a}%5D{b}"),
+        format!("file://{sources}/e@[/y]{b}"),
+        // A bracket that is never closed is no bracket.
+        format!("file://[x{b}"),
+    ] {
+        assert_eq!(
+            git_clones(&f, &source, &[]).as_ref(),
+            Some(&tip),
+            "git's own reading of {source}"
+        );
+        refused_for_the_tasks(&f, &format!("'{source}'"));
+    }
+    // The other way round: git clones the quiet one.
+    let other = format!("file://[x{b}]{a}");
+    assert!(git_clones(&f, &other, &[]).is_some());
+    assert_eq!(said_of_a_clone(&f, &format!("'{other}'")), None);
+}
+
+/// git hands a plain path holding `@[…]` to its transport, which reads it as a host name and
+/// opens what starts at the `]`, from the folder the clone runs in. So the folder that was
+/// named is not the one cloned, and purlis does not judge it by that one.
+#[test]
+fn a_plain_path_git_would_read_a_host_in_is_not_cloned() {
+    let f = a_repository();
+    let root = std::fs::canonicalize(&f.root).unwrap();
+    let root = root.to_str().unwrap();
+    let sources = format!("{root}/hosts");
+    let named = format!("{sources}/d@[x]/repo");
+    let (tip, _) = the_two(&f, &format!("{root}/]/repo"), &named);
+    // A `gitdir:` file hands on the folder it names, by itself and as a folder's `.git`.
+    std::fs::write(format!("{sources}/file"), format!("gitdir: {named}\n")).unwrap();
+    std::fs::create_dir(format!("{sources}/holder")).unwrap();
+    std::fs::write(
+        format!("{sources}/holder/.git"),
+        format!("gitdir: {named}\n"),
+    )
+    .unwrap();
+    for source in [
+        named.clone(),
+        format!("{sources}/file"),
+        format!("{sources}/holder"),
+    ] {
+        assert_eq!(
+            git_clones(&f, &source, &["--no-local"]).as_ref(),
+            Some(&tip),
+            "git takes ./]/repo for {source}"
+        );
+        let said = said_of_a_clone(&f, &format!("--no-local '{source}'")).expect("refused");
+        assert!(said.contains(HOST_IN_PATH), "{source}: {said}");
+    }
+    // A relative source from a folder of such a name.
+    let cwd = format!("{sources}/c@[y]");
+    std::fs::create_dir(&cwd).unwrap();
+    an_empty_bare(&f, &cwd, "rel");
+    let said = refusal(
+        "git clone rel next",
+        &cwd,
+        &f.root,
+        Some(Path::new(&f.workspace)),
+    )
+    .map(|(_, said)| said)
+    .expect("refused");
+    assert!(said.contains(HOST_IN_PATH), "{said}");
+    // A `[` nothing closes is a name like any other.
+    let open = format!("{sources}/open@[");
+    std::fs::create_dir(&open).unwrap();
+    let open = an_empty_bare(&f, &open, "repo");
+    assert!(git_clones(&f, &open, &["--no-local"]).is_some());
+    assert_eq!(said_of_a_clone(&f, &format!("'{open}'")), None);
+}
+
+#[test]
+fn a_link_to_a_gitdir_file_is_followed_from_the_folder_the_link_is_in() {
+    use std::os::unix::fs::symlink;
+    let f = a_repository();
+    let sources = format!("{}/links", f.root);
+    let (beside, target) = (format!("{sources}/L"), format!("{sources}/T"));
+    let (tasks, _) = the_two(&f, &format!("{beside}/x.git"), &format!("{target}/x.git"));
+    std::fs::write(format!("{target}/file"), "gitdir: x.git\n").unwrap();
+    // The relative path is read from where the link is, not from where the file is.
+    symlink(format!("{target}/file"), format!("{beside}/link")).unwrap();
+    symlink("link", format!("{beside}/chain")).unwrap();
+    symlink("../L/link", format!("{beside}/suffixed.git")).unwrap();
+    for source in ["link", "chain", "suffixed"] {
+        let source = format!("{beside}/{source}");
+        assert_eq!(
+            git_clones(&f, &source, &[]).as_ref(),
+            Some(&tasks),
+            "git clones {source}"
+        );
+        refused_for_the_tasks(&f, &source);
+    }
+    // And the other way round, where the one beside the link is the quiet one.
+    std::fs::write(format!("{beside}/file"), "gitdir: x.git\n").unwrap();
+    symlink(format!("{beside}/file"), format!("{target}/link")).unwrap();
+    let quiet = format!("{target}/link");
+    assert!(git_clones(&f, &quiet, &[]).is_some());
+    assert_eq!(said_of_a_clone(&f, &quiet), None);
+    // Nothing beside the link, though there is beside the file: git stops, and so does purlis.
+    std::fs::create_dir(format!("{sources}/bare-of-it")).unwrap();
+    let lone = format!("{sources}/bare-of-it/link");
+    symlink(format!("{beside}/file"), &lone).unwrap();
+    assert!(git_clones(&f, &lone, &[]).is_none());
+    let said = said_of_a_clone(&f, &lone).expect("refused");
+    assert!(said.contains(GIT_FILE), "{said}");
+}
+
+#[test]
+fn a_gitdir_file_ending_in_several_line_ends_is_read_with_all_of_them_off() {
+    let f = a_repository();
+    let sources = format!("{}/ends", f.root);
+    let (tasks, quiet) = (
+        format!("{sources}/tasks.git"),
+        format!("{sources}/quiet.git"),
+    );
+    let (tip, _) = the_two(&f, &tasks, &quiet);
+    for (name, end) in [("two", "\n\n"), ("many", "\r\n\r\n\n")] {
+        let source = format!("{sources}/{name}");
+        std::fs::write(&source, format!("gitdir: {tasks}{end}")).unwrap();
+        assert_eq!(git_clones(&f, &source, &[]).as_ref(), Some(&tip), "{end:?}");
+        refused_for_the_tasks(&f, &source);
+        std::fs::write(&source, format!("gitdir: {quiet}{end}")).unwrap();
+        assert_eq!(said_of_a_clone(&f, &source), None, "{end:?}");
+    }
+}
+
+/// A folder's `.git` file or link is read by the rule every git call of purlis's is held to
+/// ([`crate::worktree::link`]), which takes one line end and follows no link to a file. git
+/// clones these, and purlis keeps refusing them: that rule is not loosened for a clone.
+#[test]
+fn a_folders_own_dot_git_that_the_runners_rule_refuses_stays_refused_though_git_clones_it() {
+    let f = a_repository();
+    let sources = format!("{}/dots", f.root);
+    let quiet = format!("{sources}/quiet.git");
+    std::fs::create_dir_all(&sources).unwrap();
+    an_empty_bare(&f, &sources, "quiet.git");
+    let two = format!("{sources}/two");
+    std::fs::create_dir(&two).unwrap();
+    std::fs::write(format!("{two}/.git"), format!("gitdir: {quiet}\n\n")).unwrap();
+    let linked = format!("{sources}/linked");
+    std::fs::create_dir(&linked).unwrap();
+    std::fs::write(format!("{sources}/file"), format!("gitdir: {quiet}\n")).unwrap();
+    std::os::unix::fs::symlink("../file", format!("{linked}/.git")).unwrap();
+    for source in [two, linked] {
+        assert!(
+            git_clones(&f, &source, &[]).is_some(),
+            "git clones {source}"
+        );
+        let said = said_of_a_clone(&f, &source).expect("refused");
+        assert!(said.contains(crate::worktree::link::CHANGED), "{said}");
+    }
+}
+
+/// One way a folder's `.git` can be laid out, applied to a repository that was whole.
+type Spoil = fn(&Path);
+
+#[test]
+fn a_dot_git_folder_git_passes_over_is_passed_over() {
+    let spoiled: [(&str, Spoil); 10] = [
+        ("a garbage HEAD", |g| {
+            std::fs::write(g.join("HEAD"), "garbage\n").unwrap();
+        }),
+        ("an empty HEAD", |g| {
+            std::fs::write(g.join("HEAD"), "").unwrap();
+        }),
+        ("a HEAD naming no ref", |g| {
+            std::fs::write(g.join("HEAD"), "ref: heads/main\n").unwrap();
+        }),
+        ("a HEAD too short to be a commit", |g| {
+            std::fs::write(g.join("HEAD"), "012345678901234567890123456789012345678\n").unwrap();
+        }),
+        ("a commondir naming nowhere", |g| {
+            std::fs::write(g.join("commondir"), "nowhere\n").unwrap();
+        }),
+        ("no objects", |g| {
+            std::fs::remove_dir_all(g.join("objects")).unwrap();
+        }),
+        ("no refs", |g| {
+            std::fs::remove_dir_all(g.join("refs")).unwrap();
+        }),
+        ("a HEAD that is a folder", |g| {
+            std::fs::remove_file(g.join("HEAD")).unwrap();
+            std::fs::create_dir(g.join("HEAD")).unwrap();
+        }),
+        ("a HEAD link not to refs", |g| {
+            std::fs::remove_file(g.join("HEAD")).unwrap();
+            std::os::unix::fs::symlink("elsewhere", g.join("HEAD")).unwrap();
+        }),
+        ("a HEAD link out of the folder", |g| {
+            std::fs::remove_file(g.join("HEAD")).unwrap();
+            std::os::unix::fs::symlink("../HEAD", g.join("HEAD")).unwrap();
+        }),
+    ];
+    let f = a_repository();
+    for (at, (what, spoil)) in spoiled.into_iter().enumerate() {
+        // The folder is a bare repository itself: git takes it once the `.git` is passed over.
+        for outer_tracks in [true, false] {
+            let parent = format!("{}/over-{at}-{outer_tracks}", f.root);
+            let (outer, inner) = (format!("{parent}/p"), format!("{parent}/p/.git"));
+            if outer_tracks {
+                a_bare_copy(&f, &parent, "p");
+                an_empty_bare(&f, &outer, ".git");
+            } else {
+                std::fs::create_dir_all(&parent).unwrap();
+                an_empty_bare(&f, &parent, "p");
+                a_bare_copy(&f, &outer, ".git");
+            }
+            let tip = tip_of(&f, &outer);
+            spoil(Path::new(&inner));
+            assert_eq!(
+                git_clones(&f, &outer, &[]),
+                Some(tip),
+                "git passes over {what}"
+            );
+            if outer_tracks {
+                refused_for_the_tasks(&f, &outer);
+            } else {
+                assert_eq!(said_of_a_clone(&f, &outer), None, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dot_git_folder_git_still_takes_is_the_one_judged() {
+    let taken: [(&str, Spoil); 4] = [
+        ("a HEAD with space after ref:", |g| {
+            std::fs::write(g.join("HEAD"), "ref:  \t\n refs/heads/main").unwrap();
+        }),
+        ("a HEAD link to refs", |g| {
+            std::fs::remove_file(g.join("HEAD")).unwrap();
+            std::os::unix::fs::symlink("refs/heads/main", g.join("HEAD")).unwrap();
+        }),
+        ("a detached HEAD", |g| {
+            let named = format!("--git-dir={}", g.display());
+            let commit = git(g, &[&named, "rev-parse", "refs/heads/main"]);
+            std::fs::write(g.join("HEAD"), format!("{commit}\n")).unwrap();
+        }),
+        ("a commondir naming itself", |g| {
+            std::fs::write(g.join("commondir"), ".\r\n\n").unwrap();
+        }),
+    ];
+    let f = a_repository();
+    for (at, (what, spoil)) in taken.into_iter().enumerate() {
+        let parent = format!("{}/taken-{at}", f.root);
+        std::fs::create_dir_all(&parent).unwrap();
+        let outer = an_empty_bare(&f, &parent, "p");
+        let inner = a_bare_copy(&f, &outer, ".git");
+        let tip = tip_of(&f, &inner);
+        spoil(Path::new(&inner));
+        assert_eq!(git_clones(&f, &outer, &[]), Some(tip), "git takes {what}");
+        refused_for_the_tasks(&f, &outer);
+    }
+}
+
+#[test]
+fn a_bare_source_git_passes_over_gives_way_to_the_one_with_the_suffix() {
+    let f = a_repository();
+    for (name, file) in [("garbage", "HEAD"), ("dangling", "commondir")] {
+        let parent = format!("{}/suffix-{name}", f.root);
+        let (tasks, _) = the_two(&f, &format!("{parent}/p.git"), &format!("{parent}/p"));
+        std::fs::write(format!("{parent}/p/{file}"), "nowhere\n").unwrap();
+        let source = format!("{parent}/p");
+        assert_eq!(git_clones(&f, &source, &[]), Some(tasks), "{name}");
+        refused_for_the_tasks(&f, &source);
+    }
+}
+
+#[test]
+fn a_bundle_is_read_only_where_git_reads_one() {
+    let f = a_repository();
+    let sources = format!("{}/bundles", f.root);
+    std::fs::create_dir_all(&sources).unwrap();
+    let bundle = |name: &str| {
+        let at = format!("{sources}/{name}");
+        git(Path::new(&f.scratch), &["bundle", "create", &at, "plain"]);
+        at
+    };
+    // At `<p>.git` it is no bundle to a clone of `<p>`, and git stops itself.
+    bundle("only.git");
+    let source = format!("{sources}/only");
+    assert!(git_clones(&f, &source, &[]).is_none());
+    assert_eq!(said_of_a_clone(&f, &source), None);
+    // Named in full, and as `<p>.bundle`, it is one.
+    for source in [format!("{sources}/only.git"), {
+        bundle("beside.bundle");
+        format!("{sources}/beside")
+    }] {
+        let said = said_of_a_clone(&f, &source).expect("refused");
+        assert!(said.contains(BUNDLE), "{source}: {said}");
+    }
+}
+
+/// A git directory whose `commondir` keeps its refs and objects elsewhere is one to git with
+/// none of its own, as a linked worktree's entry is.
+#[test]
+fn a_source_whose_refs_are_in_its_commondir_is_judged() {
+    let f = a_repository();
+    let sources = format!("{}/shared", f.root);
+    let common = a_bare_copy(&f, &sources, "common.git");
+    let own = format!("{sources}/own");
+    std::fs::create_dir(&own).unwrap();
+    std::fs::write(format!("{own}/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(format!("{own}/commondir"), "../common.git\n").unwrap();
+    assert_eq!(git_clones(&f, &own, &[]), Some(tip_of(&f, &common)));
+    refused_for_the_tasks(&f, &own);
+}

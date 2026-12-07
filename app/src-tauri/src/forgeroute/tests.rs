@@ -101,8 +101,11 @@ struct FakeRecorded {
     repos: Mutex<HashMap<PathBuf, Vec<Recorded3>>>,
     accounts: Mutex<HashMap<(PathBuf, String), String>>,
     /// The lines the app recorded, oldest first: `(project, chat, branch, tip)`. For one branch
-    /// the last line decides, as the real record does; a line with no chat is a `gone` line.
+    /// the push line that stands decides, as the real record does; a line with no chat is a
+    /// `gone` line that ended it.
     cut: Mutex<Vec<(PathBuf, String, String, String)>>,
+    /// Each branch the route asked to forget, as it asked: `(project, chat, branch)`.
+    forgot: Mutex<Vec<(PathBuf, String, String)>>,
     /// How long each read of a project's repos takes, as the forge's answers do; none by default.
     reads_for: Mutex<Option<std::time::Duration>>,
     /// Reads of repos under way now, and the most there were at once.
@@ -196,15 +199,33 @@ impl Recorded for FakeRecorded {
             ));
         }
     }
-    fn forget_created(&self, _project: &Path, _chat: &str, gone: &[CreatedBranch]) {
+    fn forget_created(&self, project: &Path, chat: &str, gone: &[CreatedBranch]) {
         for ended in gone {
-            lock(&self.cut).push((
-                PathBuf::new(),
-                String::new(),
-                ended.branch.clone(),
-                String::new(),
-            ));
+            lock(&self.forgot).push((project.to_owned(), chat.to_owned(), ended.branch.clone()));
+            // As the real record: a `gone` ends only the record of the chat it names.
+            if self.tip_of(project, chat, &ended.branch).is_some() {
+                lock(&self.cut).push((
+                    PathBuf::new(),
+                    String::new(),
+                    ended.branch.clone(),
+                    String::new(),
+                ));
+            }
         }
+    }
+    fn name_held_by_another(
+        &self,
+        project: &Path,
+        chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        branch: &str,
+    ) -> bool {
+        lock(&self.cut)
+            .iter()
+            .rev()
+            .find(|(_, _, b, _)| b == branch)
+            .is_some_and(|(of, by, _, _)| !by.is_empty() && (of != project || by != chat))
     }
     fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
         let slow = *lock(&self.reads_for);
@@ -2498,6 +2519,30 @@ fn a_branch_is_recorded_only_when_the_forge_confirms_the_chat_made_it_and_only_f
     );
 }
 
+/// A branch gone from the forge is forgotten under the route's own project and chat, and no
+/// other chat's route asks to forget it (#7848).
+#[test]
+fn a_route_forgets_a_gone_branch_only_as_its_own_chat_of_its_own_project() {
+    let scene = Scene::new();
+    scene.recorded.cut_for("/p/one", "chat-1", "task/new");
+    scene.start("chat-2", "run-2", "/p/one");
+    advertise_main(&scene, "run-2");
+    assert!(lock(&scene.recorded.forgot).is_empty());
+    assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
+
+    scene.start("chat-1", "run-1", "/p/one");
+    advertise_main(&scene, "run-1");
+    assert_eq!(
+        *lock(&scene.recorded.forgot),
+        [(
+            PathBuf::from("/p/one"),
+            "chat-1".to_owned(),
+            "task/new".to_owned()
+        )]
+    );
+    assert!(scene.recorded.own_of("chat-1").is_empty());
+}
+
 /// The forge's advertisement for a push to the repo, as the listener reads it: `main` only, so a
 /// push that makes a branch is decided against it.
 fn advertise_main(scene: &Scene, run: &str) {
@@ -2532,7 +2577,7 @@ fn push_ids(
 }
 
 #[test]
-fn a_live_run_may_not_push_a_branch_another_chat_made_again_through_the_route() {
+fn a_name_another_chats_record_holds_is_not_made_again_and_moves_only_by_the_persons_press() {
     let scene = Scene::new();
     let (one, two) = ("1".repeat(40), "2".repeat(40));
     let a = scene.start("chat-1", "run-1", "/p/one");
@@ -2554,20 +2599,25 @@ fn a_live_run_may_not_push_a_branch_another_chat_made_again_through_the_route() 
     lock_live(&scene, "run-1").confirm_push(&ChatId::new("run-1"), &made);
     assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
 
-    // A colleague deletes it. Chat 2's route reads the advertisement without the name and makes
-    // it again, at another commit, and the forge takes that push.
+    // A colleague deletes it. Chat 2's route reads the advertisement without the name, and may
+    // not make it again: chat 1's record of it stands (#7848).
     advertise_main(&scene, "run-2");
-    let Outcome::Forward(again) = push_ids(
+    let refused = push_ids(
         &scene,
         "run-2",
         &b.sentinel,
         "task/new",
         &"0".repeat(40),
         &two,
-    ) else {
-        panic!("chat 2 may make the name again");
-    };
-    lock_live(&scene, "run-2").confirm_push(&ChatId::new("run-2"), &again);
+    );
+    assert!(
+        matches!(refused, Outcome::Refused(Refusal::AnothersBranchName)),
+        "{refused:?}"
+    );
+    assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
+
+    // The person pushes the name themselves and lets chat 2 push it: their press records it.
+    scene.recorded.cut_at("/p/one", "chat-2", "task/new", &two);
     assert_eq!(scene.recorded.own_of("chat-2"), ["task/new"]);
     assert!(scene.recorded.own_of("chat-1").is_empty());
 
