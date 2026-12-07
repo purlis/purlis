@@ -610,15 +610,30 @@ fn gitlab_reads_say_what_an_ask_shows() {
 /// classic protection that restricts who pushes but not who makes the branch, `release/x` by a `release/*` (or `~ALL`) ruleset that stops no push,
 /// `main` against deletion alone, `classic-checks` by classic protection that only requires a
 /// check, and `unread` by rules the forge would not show.
+///
+/// The rulesets themselves (#8735): 7 names its branches exactly, and 13 is an organization's
+/// that names `phase-1`. These require a pull request and restrict creations, but not by the
+/// branch's own name: `glob/x` by a `glob/*` ruleset, `everything` by a `~ALL` one, `half` for
+/// its creations alone. `excluded` is named by a ruleset that also excludes it, `unshown`'s
+/// ruleset the forge would not show, `blind`'s it shows without conditions, and `anonymous`'s
+/// rules name no ruleset.
 fn github_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Value)> {
     let branch = |name: &str, c: char| -> Value {
         json!({"name": name, "protected": true, "commit": {"sha": sha(c).as_str()}})
     };
-    let rules = |types: &[&str]| -> Value {
+    let of = |id: u64, types: &[&str]| -> Vec<Value> {
         types
             .iter()
-            .map(|kind| json!({"type": kind, "ruleset_id": 7}))
+            .map(|kind| json!({"type": kind, "ruleset_id": id}))
             .collect()
+    };
+    let rules = |types: &[&str]| Value::from(of(7, types));
+    let held_by = |id: u64| Some((200, Value::from(of(id, &["pull_request", "creation"]))));
+    let ruleset = |include: &[&str], exclude: &[&str]| {
+        Some((
+            200,
+            json!({"conditions": {"ref_name": {"include": include, "exclude": exclude}}}),
+        ))
     };
     let no_classic = Some((404, json!({"message": "Branch not protected"})));
     match (method, path) {
@@ -635,6 +650,12 @@ fn github_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
                 branch("release/x", 'a'),
                 branch("classic-checks", 'b'),
                 branch("unread", 'c'),
+                branch("glob/x", 'f'),
+                branch("everything", '2'),
+                branch("half", '3'),
+                branch("excluded", '4'),
+                branch("unshown", '0'),
+                branch("blind", '7'),
             ]),
         )),
         ("GET", "repos/acme/app/rules/branches/main?per_page=100") => {
@@ -644,8 +665,37 @@ fn github_protection(method: &str, path: &str, call: &Call) -> Option<(u16, Valu
             Some((200, rules(&["deletion", "pull_request", "creation"])))
         }
         ("GET", "repos/acme/app/rules/branches/phase-1?per_page=100") => {
-            Some((200, rules(&["update", "creation"])))
+            Some((200, Value::from(of(13, &["update", "creation"]))))
         }
+        ("GET", "repos/acme/app/rules/branches/glob/x?per_page=100") => held_by(8),
+        ("GET", "repos/acme/app/rules/branches/everything?per_page=100") => held_by(9),
+        ("GET", "repos/acme/app/rules/branches/half?per_page=100") => Some((
+            200,
+            Value::from([of(7, &["pull_request"]), of(9, &["creation"])].concat()),
+        )),
+        ("GET", "repos/acme/app/rules/branches/excluded?per_page=100") => held_by(10),
+        ("GET", "repos/acme/app/rules/branches/unshown?per_page=100") => held_by(11),
+        ("GET", "repos/acme/app/rules/branches/blind?per_page=100") => held_by(12),
+        ("GET", "repos/acme/app/rulesets/7") => ruleset(
+            &[
+                "refs/heads/main",
+                "refs/heads/m75-policy",
+                "refs/heads/pr-only",
+                "refs/heads/half",
+            ],
+            &[],
+        ),
+        // Neither a pattern, a bare name nor a longer name is the branch's own.
+        ("GET", "repos/acme/app/rulesets/8") => ruleset(
+            &["refs/heads/glob/*", "glob/x", "refs/heads/glob/x-old"],
+            &[],
+        ),
+        ("GET", "repos/acme/app/rulesets/9") => ruleset(&["~ALL"], &[]),
+        ("GET", "repos/acme/app/rulesets/10") => {
+            ruleset(&["refs/heads/excluded"], &["refs/heads/excluded"])
+        }
+        ("GET", "repos/acme/app/rulesets/12") => Some((200, json!({"id": 12}))),
+        ("GET", "repos/acme/app/rulesets/13") => ruleset(&["refs/heads/phase-1"], &[]),
         ("GET", "repos/acme/app/rules/branches/pr-only?per_page=100") => {
             Some((200, rules(&["deletion", "pull_request"])))
         }
@@ -720,6 +770,46 @@ fn a_github_branch_whose_ruleset_requires_a_pull_request_but_not_restricting_cre
  {
     // A `release/*` or `~ALL` ruleset's rules come back for a branch a chat made itself.
     assert!(!github_vouchers().contains(&sha('d')));
+}
+
+#[test]
+fn a_github_branch_ruled_by_a_pattern_ruleset_does_not_vouch() {
+    let vouchers = github_vouchers();
+    assert!(!vouchers.contains(&sha('f')), "{vouchers:?}");
+    assert!(!vouchers.contains(&sha('2')), "{vouchers:?}");
+}
+
+#[test]
+fn a_github_branch_whose_creations_only_a_pattern_ruleset_restricts_does_not_vouch() {
+    assert!(!github_vouchers().contains(&sha('3')));
+}
+
+#[test]
+fn a_github_branch_its_ruleset_excludes_does_not_vouch() {
+    assert!(!github_vouchers().contains(&sha('4')));
+}
+
+#[test]
+fn a_github_branch_whose_rulesets_conditions_cannot_be_read_does_not_vouch() {
+    let vouchers = github_vouchers();
+    assert!(!vouchers.contains(&sha('0')), "{vouchers:?}");
+    assert!(!vouchers.contains(&sha('7')), "{vouchers:?}");
+}
+
+#[test]
+fn a_github_branch_whose_rules_name_no_ruleset_does_not_vouch() {
+    let (forge, _, _) = build(
+        Kind::GitHub,
+        |method, path, call| match path {
+            "repos/acme/app/rules/branches/m75-policy?per_page=100" => {
+                Some((200, json!([{"type": "pull_request"}, {"type": "creation"}])))
+            }
+            _ => github_protection(method, path, call),
+        },
+        vec![],
+    );
+    let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
+    assert!(!vouchers.contains(&sha('5')), "{vouchers:?}");
 }
 
 #[test]
