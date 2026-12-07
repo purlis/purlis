@@ -138,7 +138,7 @@ impl Steps for SlowGit {
                         .filter(|(folder, _)| Self::answered(folder))
                         .collect(),
                 }),
-                listed @ Heard::Listed { .. } => heard(listed),
+                other @ (Heard::Listed { .. } | Heard::Marks { .. }) => heard(other),
             })
     }
 }
@@ -217,7 +217,7 @@ fn planed(value: &mut serde_json::Value, roots: &[String]) {
 
 fn assert_fixture(now: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURE);
-    if std::env::var_os("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
+    if purlis_core::bless::var("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
         std::fs::write(&path, now).expect("the fixture is written");
         return;
     }

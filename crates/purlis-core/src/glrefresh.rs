@@ -55,6 +55,9 @@ use serde_json::{Map, Value};
 use crate::forge::{self, Caller, Raised};
 use crate::worktree::git;
 
+mod commit;
+pub use commit::{Commits, last_commit_of};
+
 /// The cache this writes — the same path the reader uses, so the two can never drift apart.
 pub use crate::cistate::cache;
 
@@ -101,6 +104,9 @@ fn entry(branch: &str, now: f64, state: &State) -> Value {
         },
     );
     row.insert("sigil".into(), Value::String(state.sigil.clone()));
+    if let Some(sha) = &state.sha {
+        row.insert("sha".into(), Value::String(sha.clone()));
+    }
     Value::Object(row)
 }
 
@@ -112,12 +118,15 @@ fn number(value: f64) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// `{"change": …, "ci": …, "sigil": …}` for one clone's branch.
+/// `{"change": …, "ci": …, "sigil": …, "sha"?: …}` for one clone's branch.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
     pub change: Option<u64>,
     pub ci: Option<String>,
     pub sigil: String,
+    /// The commit `ci` is about, as the forge named it (#8855): written only where it is one,
+    /// so an entry the forge named none for is the entry Python wrote, field for field.
+    pub sha: Option<String>,
 }
 
 /// `glstate._EMPTY`: no change, no CI word, and no sigil either.
@@ -331,6 +340,229 @@ pub fn branch_of(tree: &Path) -> String {
     text.chars().take(7).collect()
 }
 
+/// **The commit `branch` is at in the clone at `clone`**, read from git's files alone and as git
+/// reads a branch (#8855): see [`Refs`], which reads several branches of one clone.
+pub fn tip_of(clone: &Path, branch: &str) -> Option<String> {
+    Refs::of(clone).tip(branch)
+}
+
+/// **A clone's branches, read from git's files alone and as git reads them** (#8855, #9071):
+/// `refs/heads/<branch>` as a loose file in the clone's own `.git` directory, and, only where
+/// that file is not there or is a directory, its `packed-refs`. The clone is the one the
+/// folder's listing came from, so the row's branch and its tip come from one repository: a
+/// folder's own `.git` file and `commondir` are not read, nor is `HEAD`. The repository's
+/// `config` and `packed-refs` are each read once, at the first branch that needs them, so a
+/// `Refs` is for one pass: it does not see a later change to them.
+///
+/// A branch has no tip, and so its checks are unknown, wherever git's answer is not read for
+/// certain:
+///
+/// - a file that is there but declined: larger than a ref, not text, a symlink, or not a plain
+///   file, such as a FIFO, which a plain read would block on;
+/// - a branch name `git check-ref-format` refuses;
+/// - a loose ref with whitespace before its id;
+/// - a commit id whose length is not the repository's object format's (`extensions.objectFormat`:
+///   SHA-1 where it is not set), or a `config` that is declined or does not parse;
+/// - a `packed-refs` whose last line has no `\n`, which git refuses whole; or one with a line
+///   that is neither its header, a ref nor a peeled line, which this refuses whole, though git
+///   may still read a branch on a line it reaches first (lines end at `\n` alone, so a `\r` is
+///   part of a name);
+/// - a branch `packed-refs` names twice, or a ref that holds no whole commit id;
+/// - a clone whose `.git` is not a directory, and a reftable repository's refs, which only git
+///   reads.
+///
+/// Never git itself: the Repos view asks it on every sweep, and a read model starts no process
+/// (R-279).
+pub struct Refs {
+    git: PathBuf,
+    /// How many hex digits a commit id has here: `None` where that is not known for certain.
+    digits: std::cell::OnceCell<Option<usize>>,
+    /// Each packed branch's commit: `None` where `packed-refs` is declined or refused whole.
+    packed: std::cell::OnceCell<Option<std::collections::BTreeMap<String, Option<String>>>>,
+}
+
+impl Refs {
+    /// The branches of the clone at `clone`.
+    pub fn of(clone: &Path) -> Self {
+        Refs {
+            git: clone.join(".git"),
+            digits: std::cell::OnceCell::new(),
+            packed: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The commit `branch` is at, as [`Refs`] reads it.
+    pub fn tip(&self, branch: &str) -> Option<String> {
+        // A branch is a name `git check-ref-format` takes under `refs/heads/`: one git refuses
+        // (a part that climbs out, a `.lock`, a space, a control character, a backslash, which
+        // is also a separator on Windows) names no branch, whatever file has that name.
+        let name = format!("refs/heads/{branch}");
+        if gix::validate::reference::name(name.as_str().into()).is_err() {
+            return None;
+        }
+        if !std::fs::symlink_metadata(&self.git).is_ok_and(|meta| meta.is_dir()) {
+            return None;
+        }
+        let digits = self.digits()?;
+        crate::forklock::counting::note_a_git_file_read();
+        match plain(&self.git.join(&name), MOST_REF_BYTES) {
+            // Git trims what follows the id, never what comes before it.
+            Plain::Text(text) => return commit_id(text.trim_end(), digits),
+            Plain::Declined => return None,
+            Plain::Absent | Plain::Folder => {}
+        }
+        self.packed
+            .get_or_init(|| self.read_packed(digits))
+            .as_ref()?
+            .get(&name)?
+            .clone()
+    }
+
+    /// How many hex digits a commit id has in this repository, from its `config`.
+    fn digits(&self) -> Option<usize> {
+        *self.digits.get_or_init(|| {
+            crate::forklock::counting::note_a_git_file_read();
+            let text = match plain(&self.git.join("config"), MOST_CONFIG_BYTES) {
+                Plain::Text(text) => text,
+                // No config: git's own default.
+                Plain::Absent => return Some(SHA1_DIGITS),
+                Plain::Folder | Plain::Declined => return None,
+            };
+            let config: gix::config::File = text.parse().ok()?;
+            match config.string("extensions.objectFormat") {
+                None => Some(SHA1_DIGITS),
+                Some(format) if format.eq_ignore_ascii_case(b"sha1") => Some(SHA1_DIGITS),
+                Some(format) if format.eq_ignore_ascii_case(b"sha256") => Some(SHA256_DIGITS),
+                Some(_) => None,
+            }
+        })
+    }
+
+    /// **`packed-refs`, read as git reads it or not at all**: each branch it names and its
+    /// commit, `None` for one named twice. `None` for the whole file where it is declined, where
+    /// its last line has no `\n` (git refuses that file), or where a line is neither the header
+    /// (first), a ref (`<id> <name>`) nor a peeled line after a ref (`^<id>`): this refuses such
+    /// a file whole, stricter than git, which refuses only a line it reaches.
+    fn read_packed(
+        &self,
+        digits: usize,
+    ) -> Option<std::collections::BTreeMap<String, Option<String>>> {
+        crate::forklock::counting::note_a_git_file_read();
+        let text = match plain(&self.git.join("packed-refs"), MOST_PACKED_REFS_BYTES) {
+            Plain::Text(text) => text,
+            Plain::Absent | Plain::Folder | Plain::Declined => return None,
+        };
+        let mut named = std::collections::BTreeMap::new();
+        if text.is_empty() {
+            return Some(named);
+        }
+        // Lines end at `\n` alone: a `\r` before it is part of the ref's name.
+        let body = text.strip_suffix('\n')?;
+        let mut after_a_ref = false;
+        for (at, line) in body.split('\n').enumerate() {
+            if at == 0 && line.starts_with("# pack-refs with:") {
+                continue;
+            }
+            if let Some(peeled) = line.strip_prefix('^') {
+                commit_id(peeled, digits).filter(|_| after_a_ref)?;
+                after_a_ref = false;
+                continue;
+            }
+            let (id, name) = line.split_once(' ')?;
+            let id = commit_id(id, digits)?;
+            if name.is_empty() {
+                return None;
+            }
+            // Named twice is not a list git wrote: which one git takes is not read here.
+            named
+                .entry(name.to_owned())
+                .and_modify(|seen: &mut Option<String>| *seen = None)
+                .or_insert(Some(id));
+            after_a_ref = true;
+        }
+        Some(named)
+    }
+}
+
+/// `said` as a whole commit id of `digits` hex digits, lowercase.
+fn commit_id(said: &str, digits: usize) -> Option<String> {
+    crate::forge::pr::whole_commit(said).filter(|id| id.len() == digits)
+}
+
+/// A SHA-1 commit id's hex digits.
+const SHA1_DIGITS: usize = 40;
+/// A SHA-256 commit id's hex digits.
+const SHA256_DIGITS: usize = 64;
+/// The most a repository's `config` is read for: past it, the object format is not known.
+const MOST_CONFIG_BYTES: u64 = 64 * 1024;
+
+/// The most a loose ref or a `.git` file is read for: each is one line.
+const MOST_REF_BYTES: u64 = 4 * 1024;
+/// The most `packed-refs` is read for: past it, the tip is not known rather than read slowly.
+const MOST_PACKED_REFS_BYTES: u64 = 32 * 1024 * 1024;
+
+/// **What a file of git's holds, as [`plain`] read it**: its text, or, as [`plain_bytes`]
+/// read it, its bytes.
+enum Plain<T = String> {
+    /// What it holds: a plain file, at most the bytes asked, and for its text all of it UTF-8.
+    Text(T),
+    /// Nothing is there.
+    Absent,
+    /// A directory is there.
+    Folder,
+    /// Something is there that is not read: a symlink, a FIFO or another file that is not plain,
+    /// one larger than asked, one that is not text, or one that could not be opened.
+    Declined,
+}
+
+/// **The text of the file at `path`, up to `most` bytes**, as [`plain_bytes`] reads it: a file
+/// that is not all UTF-8 is declined.
+fn plain(path: &Path, most: u64) -> Plain {
+    match plain_bytes(path, most) {
+        Plain::Text(bytes) => String::from_utf8(bytes).map_or(Plain::Declined, Plain::Text),
+        Plain::Absent => Plain::Absent,
+        Plain::Folder => Plain::Folder,
+        Plain::Declined => Plain::Declined,
+    }
+}
+
+/// **The file at `path`, up to `most` bytes**, told apart from one that is not there and one
+/// that is declined ([`Plain`]). Opened without following a final symlink, without waiting (a
+/// FIFO would hold a plain open for ever) and without becoming a terminal's.
+fn plain_bytes(path: &Path, most: u64) -> Plain<Vec<u8>> {
+    use std::io::Read as _;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC);
+    }
+    #[cfg(not(unix))]
+    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Plain::Declined;
+    }
+    let opened = match open.open(path) {
+        Ok(opened) => opened,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Plain::Absent,
+        Err(_) => return Plain::Declined,
+    };
+    let Ok(meta) = opened.metadata() else {
+        return Plain::Declined;
+    };
+    if meta.is_dir() {
+        return Plain::Folder;
+    }
+    if !meta.is_file() || meta.len() > most {
+        return Plain::Declined;
+    }
+    let mut bytes = Vec::new();
+    match opened.take(most).read_to_end(&mut bytes) {
+        Ok(_) => Plain::Text(bytes),
+        Err(_) => Plain::Declined,
+    }
+}
+
 /// The git directory backing `tree`, or `None` when `tree` is not a working tree.
 ///
 /// Both shapes, because both are normal and a reader that handled only the first reported
@@ -341,7 +573,9 @@ fn git_dir(tree: &Path) -> Option<PathBuf> {
     if dot.is_dir() {
         return Some(dot);
     }
-    let text = std::fs::read_to_string(&dot).ok()?;
+    let Plain::Text(text) = plain(&dot, MOST_REF_BYTES) else {
+        return None;
+    };
     let rest = text.trim().strip_prefix("gitdir:")?;
     let named = PathBuf::from(rest.trim());
     // `git worktree add` writes an absolute path, but the format permits a relative one (and
@@ -403,14 +637,15 @@ pub fn state_for_repo_as(plane: &Path, tree: &Path, branch: &str, caller: &Calle
         Ok(value) => change_or_none(value.as_ref()),
         Err(Raised) => return empty(),
     };
-    let ci = match backend.ci_word(caller, &path, branch) {
-        Ok(word) => word,
+    let ci = match backend.ci_at(caller, &path, branch) {
+        Ok(ci) => ci,
         Err(Raised) => return empty(),
     };
     State {
         change,
-        ci,
+        ci: ci.word,
         sigil: found.kind.change_sigil().to_string(),
+        sha: ci.at,
     }
 }
 
@@ -526,227 +761,4 @@ fn write_private(plane: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn taken(text: &str) -> Option<u64> {
-        let value: Value = serde_json::from_str(text).unwrap();
-        change_or_none(Some(&value))
-    }
-
-    #[test]
-    fn a_change_is_coerced_the_way_python_coerces_it_and_refused_the_way_python_refuses() {
-        assert_eq!(taken("41"), Some(41));
-        // Coerced, not type-checked: a forge that serialises its id as a string is still
-        // answering the question.
-        assert_eq!(taken("\"42\""), Some(42));
-        assert_eq!(taken("\" 42 \""), Some(42), "int() strips whitespace");
-        assert_eq!(taken("\"1_0\""), Some(10), "int() takes digit separators");
-        assert_eq!(taken("12.9"), Some(12), "int() truncates toward zero");
-        // Not an identifier on any forge charter speaks to.
-        assert_eq!(taken("0"), None);
-        assert_eq!(taken("-3"), None);
-        assert_eq!(taken("\"-3\""), None);
-        assert_eq!(taken("null"), None);
-        assert_eq!(taken("[]"), None);
-        assert_eq!(taken("{}"), None);
-        assert_eq!(taken("\"\""), None);
-        assert_eq!(taken("\"1__0\""), None);
-        assert_eq!(taken("\"0x10\""), None);
-        // The one #326 is about: an escape sequence where a number was promised.
-        assert_eq!(taken("\"\\u001b[2J\""), None);
-        // `int(True)` is 1, and a boolean is not a change. Without the bool arm ahead of the
-        // number arm this is `Some(1)` and every repo grows a phantom `#1`.
-        assert_eq!(taken("true"), None);
-        assert_eq!(change_or_none(None), None);
-    }
-
-    /// `int()` of a string, each answer read off CPython: a separator only BETWEEN digits,
-    /// and a sign with no digits after it is no number.
-    #[test]
-    fn a_string_is_read_the_way_python_int_reads_it() {
-        assert_eq!(python_int("7"), Some(7));
-        assert_eq!(python_int(" -7 "), Some(-7));
-        assert_eq!(python_int("+7"), Some(7));
-        assert_eq!(python_int("1_000"), Some(1000));
-        for refused in ["", " ", "-", "+", "_1", "1_", "-_1", "1__0", "1.5", "٣x"] {
-            assert_eq!(python_int(refused), None, "{refused:?}");
-        }
-    }
-
-    #[test]
-    fn a_branch_is_the_ref_name_with_its_slashes_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        let tree = dir.path().join("clone");
-        std::fs::create_dir_all(tree.join(".git")).unwrap();
-
-        std::fs::write(tree.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-        assert_eq!(branch_of(&tree), "main");
-
-        std::fs::write(tree.join(".git/HEAD"), "ref: refs/heads/release/1.2\n").unwrap();
-        assert_eq!(
-            branch_of(&tree),
-            "release/1.2",
-            "only refs/heads/ is stripped"
-        );
-
-        std::fs::write(tree.join(".git/HEAD"), "ref: refs/heads/\n").unwrap();
-        assert_eq!(branch_of(&tree), "?", "a ref pointing at no branch");
-
-        // Python splits the whole line at the first two slashes and takes the rest, so a HEAD
-        // that names no ref path comes back as it was written. Not a shape git produces — and
-        // the point is that the two charters answer a file neither of them wrote identically.
-        std::fs::write(tree.join(".git/HEAD"), "ref: main\n").unwrap();
-        assert_eq!(branch_of(&tree), "ref: main");
-
-        std::fs::write(tree.join(".git/HEAD"), "0123456789abcdef\n").unwrap();
-        assert_eq!(
-            branch_of(&tree),
-            "0123456",
-            "a detached HEAD is a short sha"
-        );
-
-        std::fs::write(tree.join(".git/HEAD"), "\n").unwrap();
-        assert_eq!(branch_of(&tree), "?");
-
-        std::fs::remove_file(tree.join(".git/HEAD")).unwrap();
-        assert_eq!(branch_of(&tree), "?");
-    }
-
-    #[test]
-    fn a_linked_worktrees_branch_is_read_through_its_gitdir_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("store/worktrees/piece");
-        std::fs::create_dir_all(&real).unwrap();
-        std::fs::write(real.join("HEAD"), "ref: refs/heads/piece-x\n").unwrap();
-        let tree = dir.path().join("piece");
-        std::fs::create_dir_all(&tree).unwrap();
-        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", real.display())).unwrap();
-
-        // Without the file form every linked worktree reads `?`, which is the whole branch
-        // column of a monorepo plane.
-        assert_eq!(branch_of(&tree), "piece-x");
-    }
-
-    #[test]
-    fn an_entry_is_written_in_the_order_python_builds_it() {
-        let state = State {
-            change: Some(41),
-            ci: Some("success".into()),
-            sigil: "#".into(),
-        };
-        let written = crate::pyjson::dumps(&entry("main", 1777980737.0, &state), None, ", ", ": ");
-
-        // Verified against CPython:
-        // json.dumps({"branch": "main", "ts": 1777980737.0, "change": 41,
-        //             "ci": "success", "sigil": "#"})
-        assert_eq!(
-            written,
-            r##"{"branch": "main", "ts": 1777980737.0, "change": 41, "ci": "success", "sigil": "#"}"##
-        );
-    }
-
-    #[test]
-    fn an_entry_with_nothing_fetched_still_names_the_branch_and_the_instant() {
-        let written =
-            crate::pyjson::dumps(&entry("main", 1777980737.0, &empty()), None, ", ", ": ");
-
-        assert_eq!(
-            written,
-            r#"{"branch": "main", "ts": 1777980737.0, "change": null, "ci": null, "sigil": ""}"#
-        );
-    }
-
-    #[test]
-    fn the_cache_and_the_lock_are_private_and_the_reader_finds_the_cache_where_it_looks() {
-        let dir = tempfile::tempdir().unwrap();
-        let plane = std::fs::canonicalize(dir.path()).unwrap();
-        let mut cache = Map::new();
-        cache.insert("/x/svc".into(), json!({"branch": "main"}));
-
-        save(&plane, &cache).unwrap();
-        mark_done(&plane);
-
-        assert_eq!(
-            std::fs::read_to_string(super::cache(&plane)).unwrap(),
-            r#"{"/x/svc": {"branch": "main"}}"#
-        );
-        assert_eq!(std::fs::read_to_string(lock(&plane)).unwrap(), "");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            for named in [super::cache(&plane), lock(&plane)] {
-                let mode = std::fs::metadata(&named).unwrap().permissions().mode() & 0o777;
-                assert_eq!(mode, 0o600, "{} is {mode:o}", named.display());
-            }
-        }
-    }
-
-    #[test]
-    fn a_cache_reached_through_a_link_is_not_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let here = std::fs::canonicalize(dir.path()).unwrap();
-        let plane = here.join("plane");
-        let outside = here.join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::create_dir_all(plane.join(".charter")).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside, plane.join(".charter/cache")).unwrap();
-
-        // A link at a DIRECTORY on the way. `private_dir` refuses it and the write never
-        // starts.
-        assert!(save(&plane, &Map::new()).is_err());
-        assert!(!outside.join("glstate.json").exists());
-    }
-
-    #[test]
-    fn a_cache_that_is_itself_a_link_is_not_written_through() {
-        // **The other half, and the one a check on the parent cannot see.** `cistate` says it
-        // about the read side in as many words — "a link at `glstate.json` redirects the read
-        // exactly as one at the directory does, and a check on the parent cannot see it" —
-        // and the write side is the same path with the arrow reversed. `.charter/cache/` here
-        // is an ordinary directory; only the file is a link.
-        //
-        // It is held by TWO things at once, deliberately: the walk in `rewrite::replace` and
-        // the rename, which replaces a name rather than following it (#434). The walk answers
-        // about a path and does not hold it; a link that arrives after it is replaced, never
-        // written through — so neither alone going missing shows up here.
-        // What this pins is the property, and what a mutation of ONE of them proves is only
-        // that the other is still there.
-        let dir = tempfile::tempdir().unwrap();
-        let here = std::fs::canonicalize(dir.path()).unwrap();
-        let plane = here.join("plane");
-        let outside = here.join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("theirs.json"), "NOT CHARTER'S\n").unwrap();
-        std::fs::create_dir_all(plane.join(".charter/cache")).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(outside.join("theirs.json"), super::cache(&plane)).unwrap();
-
-        assert!(save(&plane, &Map::new()).is_err());
-        assert_eq!(
-            std::fs::read_to_string(outside.join("theirs.json")).unwrap(),
-            "NOT CHARTER'S\n",
-            "the cache was written through the link"
-        );
-    }
-
-    #[test]
-    fn a_cache_write_that_dies_before_its_rename_leaves_the_old_cache_whole() {
-        // #434: the cache and the lock are replaced whole, not truncated and refilled in
-        // place, so a refresh killed mid-write leaves the previous cache readable.
-        let dir = tempfile::tempdir().unwrap();
-        let plane = dir.path().to_path_buf();
-        std::fs::create_dir_all(plane.join(".charter/cache")).unwrap();
-        std::fs::write(super::cache(&plane), "{\"old\": 1}").unwrap();
-        let _killed = crate::rewrite::hook::set(|_, _| Err(io::Error::other("killed")));
-
-        assert!(save(&plane, &Map::new()).is_err());
-
-        assert_eq!(
-            std::fs::read_to_string(super::cache(&plane)).unwrap(),
-            "{\"old\": 1}"
-        );
-    }
-}
+mod tests;

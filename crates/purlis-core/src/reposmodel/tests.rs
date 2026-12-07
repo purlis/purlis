@@ -444,7 +444,7 @@ fn every_kept() -> Vec<Kept> {
         Kept::Not(NotFinished::Unread("git would not say".to_owned())),
         Kept::Not(NotFinished::Uncommitted(vec!["a.md".to_owned()])),
         Kept::Not(NotFinished::Ahead),
-        Kept::Not(NotFinished::AheadUnasked("offline".to_owned())),
+        Kept::Not(NotFinished::AheadUnasked("offline".into())),
         Kept::Not(NotFinished::ClosedNotOnOrigin(12)),
         Kept::Not(NotFinished::Ignored(vec![".env".to_owned()])),
         Kept::Not(NotFinished::LinkedInto(vec!["api · next".to_owned()])),
@@ -647,7 +647,7 @@ proptest! {
         gone in any::<bool>(),
         mark in any_mark(),
         needs in any::<bool>(),
-        open_request in any::<bool>(),
+        open_request in any::<bool>().prop_map(|open| open.then_some(8015)),
     ) {
         let facts = Facts {
             reading: read_yet.then_some(Reading { finished, kept }),
@@ -1016,7 +1016,7 @@ fn each_unfinished_cause_reads_unfinished_with_its_reason() {
         (
             "commits with an open request",
             Facts {
-                open_request: true,
+                open_request: Some(8015),
                 ..ahead()
             },
             ReasonKind::OpenRequest,
@@ -1048,7 +1048,7 @@ fn each_unfinished_cause_reads_unfinished_with_its_reason() {
             "ahead, and no forge was asked",
             read(
                 None,
-                vec![Kept::Not(NotFinished::AheadUnasked("offline".to_owned()))],
+                vec![Kept::Not(NotFinished::AheadUnasked("offline".into()))],
             ),
             ReasonKind::AheadUnasked,
         ),
@@ -1797,11 +1797,11 @@ fn no_reason_is_named_not_read_yet() {
 
 /// Compares `value`, serialized, with the snapshot at `at` (from this crate's folder);
 /// `REPOSMODEL_SNAPSHOT_BLESS=1` writes it again, and its diff is read before it is committed.
-fn assert_snapshot(at: &str, value: &impl Serialize) {
+pub(super) fn assert_snapshot(at: &str, value: &impl Serialize) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
     let mut now = serde_json::to_string_pretty(value).expect("the model serializes");
     now.push('\n');
-    if std::env::var_os("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
+    if crate::bless::var("REPOSMODEL_SNAPSHOT_BLESS").is_some() {
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder is made");
         std::fs::write(&path, &now).expect("the snapshot is written");
         return;
@@ -2034,6 +2034,8 @@ fn the_fixture_model() -> ReposModel {
         merge_watch: MergeWatchState::Ok { read_at: at(0) },
         generation: 7,
         view_is_mounted: false,
+        set_aside_notices: Vec::new(),
+        badge: 0,
     }
 }
 

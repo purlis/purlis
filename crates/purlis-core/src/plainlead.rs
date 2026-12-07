@@ -1,36 +1,38 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Fail closed near a vault path or a hook skip** (#8738 round 3).
+//! **Fail closed near a vault path or a hook skip, in two tiers** (ADR 0125, amended
+//! 2026-12-03).
 //!
 //! The leak arm and the hook-skip arm read a line through readers of each form a word in front
-//! of the program can take: an expansion that may give nothing (`$a cat <vault>`), a
-//! redirection, an assignment, a wrapper, a brace expansion. Every round of review found
-//! another form with a twin those readers pass and a real shell runs (`"$@" cat <vault>`,
-//! `env$a cat`, `{,} cat`, `a[$i]=1 cat`, `< <(true) cat`, nested escaped backquotes). A
-//! reader per form will always leave one.
+//! of the program can take, and every round of review found another form with a twin those
+//! readers pass and a real shell runs (#8757 to #8799). A reader per form will always leave one,
+//! so behind the arms stand two tiers that do not depend on the form. A line the arms let
+//! through is refused when either tier refuses it, so neither is weaker than the rule before it.
 //!
-//! So behind them stands one rule that does not depend on the form. **Where a line names a
-//! vault path, or `--no-verify` or `-n` with `commit`, each simple command in it must have a
-//! program word that is plain text, and every word in front of it must be plain too**: no `$`,
-//! quote, backslash, brace, glob, process substitution, array subscript or line continuation.
-//! That covers assignments, redirections and wrappers. A line where that does not hold, or that
-//! this cannot read to its end, is refused as unreadable. The per-form readers still run first
-//! and still name what they find; this is the backstop.
+//! **Tier 1, the allowlist** ([`allowlist`]). Where a line names a vault path (written out,
+//! hidden behind what the shell decides, or split by a blank), a hook skip on `git commit`, a
+//! hooks directory on a `git commit` line, git's config or an alias, or another git command that
+//! makes commits, the whole line must be in one small grammar: plain words, simple quotes,
+//! `;` `&&` `||`, plain redirections whose target names no vault, and the quoted
+//! commit-message heredoc. No `$`, backquote, backslash, pipe, glob, brace, other heredoc,
+//! reserved word, shell word, or assignment that changes how the shell reads. The triggers are
+//! text predicates on the folded line with its quotes ignored, so no quote or separator hides
+//! one. The refusal names the construct, where it stands and the trigger, and its tally key.
 //!
-//! A vault path also counts as named when it is built from braces or globs over the vault
-//! folder's name (`.charter/{vaults,x}`, `.charter/vault*`, `.purlis/v?ults`), and such a word
-//! is refused wherever it stands, since what it opens cannot be read from the text. So is any
-//! word with the state folder in it, or a glob that could match it (`.c*`), where the shell
-//! decides what entry of it comes next (#8741 round 4): an expansion, a substitution, a brace,
-//! or a glob that could match a guarded name, read past any `.`, `..` or empty segment
-//! (`.charter/$d`, `.charter/./v*`, `.c*/v*`, `.charter/f*.key`). A directory change or a symlink into the
-//! state folder is not read here (#8742).
+//! **Tier 2, the rule before it** ([`unread_near_a_vault`], [`unread_near_a_hook_skip`]), on
+//! its own broader triggers (a bare `vaults`, `-n` anywhere on a line with `commit`): each
+//! simple command must have a program word that is plain text, and every word in front of it
+//! too, and a vault path built from braces or globs is refused wherever it stands. Its scan
+//! reads each character once, substitutions, quotes and heredoc bodies and all. Its readers stop
+//! growing: a finding tier 1 misses moves its trigger into tier 1 instead, unless the ADR puts
+//! it out of scope (a directory change or a symlink into the state folder, a path a variable
+//! builds, #8742). The leak guard's arms read the first two, asking this module whether a path
+//! they joined onto a directory may name a secret (`could_name_a_secret`).
 //!
-//! The scan reads each character of the line once (substitutions, quotes, heredoc bodies and
-//! all), and the words in front of one program are placed once ([`shellwrap::split_env_chdir`]),
-//! so its time is in proportion to the line. `eval` and a shell handed a string are not read
-//! here (#8627).
+//! A program handed text it runs itself (a shell, `eval`, an interpreter's `-c`, a git alias,
+//! `awk`'s `getline`) is the ceiling: the grammar refuses the shells and `eval`, and the sandbox
+//! denies the rest their reads.
 
 use std::sync::OnceLock;
 
@@ -38,7 +40,22 @@ use regex::Regex;
 
 use crate::shellwrap;
 
-/// Whether `cmd` names a vault path and runs a command this cannot show to be plain: a program
+pub mod allowlist;
+
+pub use allowlist::{Refusal, Trigger, fold};
+
+/// Tier 1's refusal of a line that names a vault path and is not in the allowlist's grammar.
+pub fn refused_near_a_vault(cmd: &str) -> Option<Refusal> {
+    allowlist::refusal(cmd, allowlist::Guard::Leak)
+}
+
+/// Tier 1's refusal of a line that names a hook skip, a hooks directory, git's config or a git
+/// command that makes commits, and is not in the allowlist's grammar.
+pub fn refused_near_a_hook_skip(cmd: &str) -> Option<Refusal> {
+    allowlist::refusal(cmd, allowlist::Guard::Commit)
+}
+
+/// Tier 2: whether `cmd` names a vault path and runs a command this cannot show to be plain: a program
 /// word, or a word in front of it, that is not plain text, a part of the line that cannot be
 /// read, or a vault path built from braces or globs.
 pub fn unread_near_a_vault(cmd: &str) -> bool {
@@ -47,8 +64,8 @@ pub fn unread_near_a_vault(cmd: &str) -> bool {
         && Scan::run(cmd, Near::Vault).is_err()
 }
 
-/// Whether `cmd` names `--no-verify`, or `-n` with `commit`, and runs a command this cannot
-/// show to be plain, as [`unread_near_a_vault`] does for a vault path.
+/// Tier 2: whether `cmd` names `--no-verify`, or `-n` with `commit`, and runs a command this
+/// cannot show to be plain, as [`unread_near_a_vault`] does for a vault path.
 pub fn unread_near_a_hook_skip(cmd: &str) -> bool {
     names_a_hook_skip(cmd) && Scan::run(cmd, Near::HookSkip).is_err()
 }
@@ -1106,6 +1123,67 @@ fn naming(shape: &[char]) -> Naming {
         }
     }
     found
+}
+
+/// Whether `path`, one word the shell has already taken its quotes off, could name an entry of
+/// the state folder that holds a secret, written out or through text the shell decides
+/// (`.charter/v*/f.json`, `.charter/$d/f.json`): what [`naming`] reads in a word, asked by the
+/// leak guard of a path it has joined onto the directory a `cd` moved to (#8742).
+///
+/// The state folder must be a segment of its own, or one the shell completes
+/// (`.charter$d`, `.c*`): a folder such as `dev.purlis.app` only holds its letters.
+pub(crate) fn could_name_a_secret(path: &str) -> bool {
+    let shape = shape(path, Quotes::Ignored);
+    shape.split(|c| *c == '/').any(state_segment) && naming(&shape) != Naming::None
+}
+
+/// Whether a segment of a [`shape`] is the state folder by its whole name, or by a name the
+/// shell completes into it (`.c*`, `.charter$d`).
+fn state_segment(seg: &[char]) -> bool {
+    state_in(seg).is_some_and(|(start, end, glob)| {
+        glob || (start == 0 && (end == seg.len() || seg[end..].iter().any(|c| decided(*c))))
+    })
+}
+
+/// Whether the shell completes `source`, one word as written: a glob outside quotes, a brace, or
+/// an expansion in any quotes but single ones (#8742).
+pub(crate) fn written_to_be_completed(source: &str) -> bool {
+    shape(source, Quotes::Read).into_iter().any(decided)
+}
+
+/// Whether `path`, one word the shell has already taken its quotes off, may be the state folder
+/// itself: its last segment is the state folder's name, or one the shell completes into it
+/// (`.c*`, `.charter$d`), as a link's target may name it (#8742 round 2).
+pub(crate) fn could_be_the_state_folder(path: &str) -> bool {
+    let shape = shape(&crate::pypath::normpath(path), Quotes::Ignored);
+    shape
+        .split(|c| *c == '/')
+        .rfind(|seg| !seg.is_empty())
+        .is_some_and(state_segment)
+}
+
+/// Whether `name`, one path segment written out, is the whole name of an entry of the state
+/// folder that holds a secret ([`GUARDED`]), in any case: what a word read from a folder that
+/// cannot be known must name to be taken for one (#8742 round 2), so `fingerprint.md` is not.
+pub(crate) fn is_a_guarded_entry(name: &str) -> bool {
+    GUARDED.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+}
+
+/// Whether an expansion or a brace stands in a segment of `path` somewhere below the state
+/// folder's name (`.charter/workspaces/$ws/f.json`, `.charter/workspaces/{..,x}/v*`): a folder
+/// only the shell knows, which a value holding `..` turns into the vault folder (#8742). Read
+/// once, in the path's length.
+pub(crate) fn expands_below_state(path: &str) -> bool {
+    let shape = shape(path, Quotes::Ignored);
+    let mut below = false;
+    for seg in shape.split(|c| *c == '/') {
+        if below && seg.iter().any(|c| matches!(*c, EXPANSION | BRACE)) {
+            return true;
+        }
+        // The state folder by its whole name, or a glob that could be it: `.purlis-x` is not.
+        below = below || state_segment(seg);
+    }
+    false
 }
 
 /// A path into the state folder's vaults, read loosely ([`loosened`]): the state folder with

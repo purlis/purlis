@@ -4,7 +4,8 @@
 /**
  * **A name cut at whole words, and a row's parts giving way** (#8116; design D8.8, C81; map
  * #7990): the pure half of `CutWords`. A name is drawn whole while it fits its box; otherwise as
- * many whole words as fit, then "…". No cut lands inside a word, and none ends ",…" or ";…".
+ * many whole words as fit, then "…". No cut lands inside a word but a first word wider than its
+ * box, which is cut by characters (D28.30), and none ends ",…" or ";…".
  *
  * Nothing here reads layout. Every width comes from a {@link Measure}, the seam: `CutWords`
  * hands it the canvas's, which measures each text once in a font and keeps the answer, and a
@@ -24,25 +25,37 @@ const TRAILING = /[,;:.–—、。，；：！？…\s]+$/u;
 
 /** A name as it is drawn in a box. */
 export interface Cut {
-  /** The words drawn: the whole name, whole words of it then "…", or its first word alone. */
+  /** The words drawn: the whole name, whole words of it then "…", its first word alone, or the
+   *  start of a first word wider than the box then "…". Never empty. */
   drawn: string;
   /** Whether any of the name is not drawn, or is drawn past the box's edge: its tooltip and
    *  its reader then carry it whole. */
   cut: boolean;
-  /** Whether `drawn` is a first word wider than the box, drawn whole and clipped at its edge.
-   *  A first word drawn alone, with no "…", is either this or one with no room for its "…". */
+  /** Whether `drawn` is wider than the box and clipped at its edge: only a first character and
+   *  its "…" that the box cannot hold. */
   clipped: boolean;
   /** How wide `drawn` is. */
   width: number;
 }
+
+/** The grapheme segmenter, made the first time a word is cut by characters: most names never
+ *  are, and a module that loads makes none. */
+let segmenter: Intl.Segmenter | undefined;
+
+/** A word's characters as a reader sees them: grapheme clusters, so a cut never splits an emoji
+ *  from its modifier or a letter from its accent. */
+const charactersOf = (word: string): string[] => {
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return Array.from(segmenter.segment(word), (one) => one.segment);
+};
 
 /** A name's words, split at white space. */
 const wordsOf = (name: string): string[] => name.trim().split(/\s+/u).filter(Boolean);
 
 /**
  * **`name` cut to `room` px at a word**: whole while it fits; else the most whole words that fit
- * with "…" after them, their trailing punctuation trimmed; else its first word whole, clipped
- * where it is wider than the room.
+ * with "…" after them, their trailing punctuation trimmed; else its first word whole where it
+ * fits with no room for "…"; else as much of its first word as fits, by characters, then "…".
  * Prefix widths only grow with the words in them, so the most that fit is found by halving, and
  * a measurer that keeps its answers is asked each text once however often the room changes.
  */
@@ -76,12 +89,44 @@ export function wordCut(name: string, room: number, measure: Measure, font: stri
     if (text !== "")
       return { drawn: `${text}${ELLIPSIS}`, cut: true, clipped: false, width: drawnWidth };
   }
-  // The first whole word is always drawn (D8.8): never "…" alone, which says nothing of the
-  // name. Clipped at the box's edge only where it is wider than the box; either way the name is
-  // cut, so its row says it whole in its tooltip, as its reader does.
+  // The first whole word is drawn where it fits (D8.8): never "…" alone, which says nothing of
+  // the name. Either way the name is cut, so its row says it whole in its tooltip, as its reader
+  // does.
   const first = words[0] ?? "";
   const firstWidth = measure(first, font);
-  return { drawn: first, cut: true, clipped: firstWidth > room, width: firstWidth };
+  if (firstWidth <= room) return { drawn: first, cut: true, clipped: false, width: firstWidth };
+  return characterCut(first, room, measure, font, ellipsis);
+}
+
+/**
+ * **A first word wider than its box, cut by characters** (D28.30): as many of its characters as
+ * fit with "…", its trailing punctuation trimmed, and never fewer than one, so a name is never
+ * drawn empty. Clipped at the box's edge only where even one character and "…" do not fit.
+ */
+function characterCut(
+  word: string,
+  room: number,
+  measure: Measure,
+  font: string,
+  ellipsis: number,
+): Cut {
+  const characters = charactersOf(word);
+  const kept = (count: number) => {
+    const text = characters.slice(0, count).join("");
+    return text.replace(TRAILING, "") || characters[0];
+  };
+  // Prefix widths only grow with the characters in them: the most that fit, found by halving.
+  let fits = 1;
+  for (let low = 2, high = characters.length - 1; low <= high;) {
+    const middle = (low + high) >> 1;
+    if (measure(kept(middle), font) + ellipsis <= room) {
+      fits = middle;
+      low = middle + 1;
+    } else high = middle - 1;
+  }
+  const text = kept(fits);
+  const width = measure(text, font) + ellipsis;
+  return { drawn: `${text}${ELLIPSIS}`, cut: true, clipped: width > room, width };
 }
 
 /**

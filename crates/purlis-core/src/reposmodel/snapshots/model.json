@@ -8217,5 +8217,7 @@
     "read_at": "2025-11-24T16:00:00Z"
   },
   "generation": 7,
-  "view_is_mounted": false
+  "view_is_mounted": false,
+  "set_aside_notices": [],
+  "badge": 0
 }

@@ -26,6 +26,8 @@ use purlis_same_user::{HeldDirectory, PrivateDirectory};
 use super::super::support::Fixture;
 use super::{How, swept_as};
 
+mod a_copy_s_recovery_unlocks_a_registration_locked_for_a_mark_it_does_not_hold;
+pub mod a_crash_at_any_step_leaves_the_files_or_a_recoverable_mark;
 mod a_delete_that_waits_after_removed_is_counted;
 mod a_failed_rename_back_sets_the_entry_aside_with_its_manifest;
 mod a_folder_on_another_disk_is_left_for_the_person;
@@ -39,6 +41,10 @@ mod an_open_handle_is_retried_three_times_on_the_clock;
 mod every_fail_why_has_its_words_and_its_short_form;
 mod every_step_keeps_its_direction;
 mod finish_removing_rolls_forward_and_resets_the_count;
+mod recover_returns_what_it_settled_and_set_aside;
+mod recovery_and_its_run_count_a_failure_once;
+mod recovery_follows_its_table_row_for_row;
+mod recovery_leaves_a_live_child_s_mark;
 mod the_explorer_s_remove_of_a_set_aside_folder_says_where_it_is;
 mod the_explorer_s_remove_says_why_it_could_not_remove;
 mod three_failed_roll_forwards_set_the_entry_aside;
@@ -197,6 +203,7 @@ impl Bench {
             rename: &self.rename,
             deleter: &self.deleter,
             time: &self.clock,
+            queue: None,
         }
     }
 

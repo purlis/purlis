@@ -528,6 +528,7 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                     repo: repo.as_deref(),
                     dry_run: *dry_run,
                     keep_branches: *keep_branches,
+                    no_wait: false,
                     forge: crate::finished::Forge::asking(&crate::finished::merged::of_the_plane(
                         root,
                         &ask.workspace,

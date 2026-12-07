@@ -626,7 +626,7 @@ pub(crate) fn worktree_to_look_at(held: &Held, session: u32) -> Option<String> {
 /// **The chats open now, as a tidy reads them** (decision #7992: never a folder a live chat
 /// holds): each a branch folder's claim is judged against ([`crate::gitbroker::live_chats`]),
 /// the folder each open chat stands in, and whether a live one has no id its claim could be
-/// matched by, which keeps every folder.
+/// matched by, which keeps every folder a claim of a chat not open by its id names (#8867).
 pub(crate) fn tidy_open_chats(held: &Held) -> purlis_core::dispatchplace::OpenChats {
     let open = held.chats().open_now();
     purlis_core::dispatchplace::OpenChats {

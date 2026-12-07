@@ -62,6 +62,10 @@ pub struct Tally {
     pub wakeups: usize,
     /// Reads of a folder's stamp ([`note_a_stamp_read`]).
     pub stamp_reads: usize,
+    /// Files of git's read in this process for a branch's tip and last commit
+    /// ([`note_a_git_file_read`], #8995): each loose ref, `packed-refs`, loose object or pack
+    /// lookup.
+    pub git_file_reads: usize,
     /// Asks of the app's state cache for its folders' states ([`note_a_state_ask`]).
     pub state_asks: usize,
     /// Times a workspace's claims lock was taken and let go of on a counted thread
@@ -77,6 +81,11 @@ pub struct Tally {
     /// The longest a counted thread waited for a workspace's claims lock, in microseconds
     /// (R-532): evidence against design §12's 100 ms, never a gate.
     pub claims_wait_most_us: usize,
+    /// Scans of the open removal marks for the Repos view ([`note_a_mark_scan`], #8803).
+    pub mark_scans: usize,
+    /// Scans of the open removal marks made while this thread held a workspace's claims lock
+    /// (R-113): a mark's telling makes none.
+    pub mark_scans_under_claims: usize,
     /// What each program started was asked to run, its program and arguments, in the order the
     /// starts were noted: for a test to print what a count is made of.
     pub programs: Vec<String>,
@@ -95,6 +104,7 @@ impl Tally {
             doors: self.doors.saturating_sub(before.doors),
             wakeups: self.wakeups.saturating_sub(before.wakeups),
             stamp_reads: self.stamp_reads.saturating_sub(before.stamp_reads),
+            git_file_reads: self.git_file_reads.saturating_sub(before.git_file_reads),
             state_asks: self.state_asks.saturating_sub(before.state_asks),
             claims_windows: self.claims_windows.saturating_sub(before.claims_windows),
             started_under_claims: self
@@ -105,6 +115,10 @@ impl Tally {
                 .host_calls_under_claims
                 .saturating_sub(before.host_calls_under_claims),
             claims_wait_most_us: self.claims_wait_most_us,
+            mark_scans: self.mark_scans.saturating_sub(before.mark_scans),
+            mark_scans_under_claims: self
+                .mark_scans_under_claims
+                .saturating_sub(before.mark_scans_under_claims),
             programs: self
                 .programs
                 .get(before.programs.len()..)
@@ -125,12 +139,15 @@ struct Counts {
     doors: AtomicUsize,
     wakeups: AtomicUsize,
     stamp_reads: AtomicUsize,
+    git_file_reads: AtomicUsize,
     state_asks: AtomicUsize,
     claims_windows: AtomicUsize,
     started_under_claims: AtomicUsize,
     host_calls: AtomicUsize,
     host_calls_under_claims: AtomicUsize,
     claims_wait_most_us: AtomicUsize,
+    mark_scans: AtomicUsize,
+    mark_scans_under_claims: AtomicUsize,
     programs: std::sync::Mutex<Vec<String>>,
 }
 
@@ -148,12 +165,15 @@ impl Counts {
             doors: self.doors.load(Ordering::Relaxed),
             wakeups: self.wakeups.load(Ordering::Relaxed),
             stamp_reads: self.stamp_reads.load(Ordering::Relaxed),
+            git_file_reads: self.git_file_reads.load(Ordering::Relaxed),
             state_asks: self.state_asks.load(Ordering::Relaxed),
             claims_windows: self.claims_windows.load(Ordering::Relaxed),
             started_under_claims: self.started_under_claims.load(Ordering::Relaxed),
             host_calls: self.host_calls.load(Ordering::Relaxed),
             host_calls_under_claims: self.host_calls_under_claims.load(Ordering::Relaxed),
             claims_wait_most_us: self.claims_wait_most_us.load(Ordering::Relaxed),
+            mark_scans: self.mark_scans.load(Ordering::Relaxed),
+            mark_scans_under_claims: self.mark_scans_under_claims.load(Ordering::Relaxed),
             programs: self
                 .programs
                 .lock()
@@ -320,6 +340,29 @@ pub fn note_a_wakeup() {
 pub fn note_a_stamp_read() {
     #[cfg(any(test, feature = "test-support"))]
     note(|counts| &counts.stamp_reads);
+}
+
+/// A file of git's is being read in this process for a branch's tip or last commit (#8995).
+pub fn note_a_git_file_read() {
+    #[cfg(any(test, feature = "test-support"))]
+    note(|counts| &counts.git_file_reads);
+}
+
+/// **The open removal marks are being scanned for the Repos view** (#8803): one scan reads
+/// every mark file of the project's state. One made while this thread holds a claims lock
+/// counts apart (R-113).
+pub fn note_a_mark_scan() {
+    #[cfg(any(test, feature = "test-support"))]
+    HELD.with_borrow(|held| {
+        if let Some(counts) = held {
+            counts.mark_scans.fetch_add(1, Ordering::Relaxed);
+            if UNDER_CLAIMS.get() > 0 {
+                counts
+                    .mark_scans_under_claims
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    });
 }
 
 /// The app's state cache is being asked for its folders' states.

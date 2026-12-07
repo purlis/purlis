@@ -36,6 +36,7 @@ const TREES: &[&str] = &[
     "crates/purlis-core/src/clusterpool.rs",
     "crates/purlis-core/src/clusterpool",
     "crates/purlis-core/src/runners.rs",
+    "crates/purlis-core/src/forge/forwarding.rs",
     "crates/purlis-core/src/pools.rs",
     "crates/purlis-core/src/boundedrun.rs",
     "crates/purlis-core/src/profilestore/onrunner.rs",
@@ -820,6 +821,38 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "STALLS_AFTER",
         Internal,
         "how purlis waits or looks",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "MOST_CONNECTIONS",
+        Security,
+        "bounds what a runner's chat can make the runner and the desktop hold: each connection \
+         is a thread here and a stream on the link (#8734)",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "MOST_HEAD",
+        Security,
+        "bounds what a chat or a window can make the runner read of a head (#8734)",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "HEAD_WITHIN",
+        Security,
+        "bounds how long a chat or a window can hold a door's thread before its head (#8734)",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "ACCEPT_AGAIN_AFTER",
+        Internal,
+        "purlis's own pacing of a door whose accept failed, so it does not spin (#8734)",
+    ),
+    (
+        "crates/purlis-core/src/forge/forwarding.rs",
+        "ACCEPT_POLL",
+        Internal,
+        "purlis's own pacing of a door's accepts, which bounds how long its doors take to stop \
+         (#8734)",
     ),
     (
         "crates/session-protocol/src/forge.rs",

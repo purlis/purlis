@@ -96,7 +96,9 @@ pub fn working_kind(
                     _ => None,
                 }),
         }),
-        FolderState::Unfinished if facts.open_request => Some(WorkingKind::WaitingOnRequest),
+        FolderState::Unfinished if facts.open_request.is_some() => {
+            Some(WorkingKind::WaitingOnRequest)
+        }
         FolderState::Unfinished | FolderState::Gone => Some(idle()),
         FolderState::NotRead
         | FolderState::NeedsYou(_)
@@ -191,23 +193,35 @@ fn without_trailing_ticket(title: &str) -> String {
 /// A year a title may end on: 1900 to 2099.
 static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(19|20)\d\d$").expect("a pattern"));
 
-/// **A row's name** (D4.13): its title, as one plain line without a trailing ticket; else its
-/// branch as words; a folder on no branch, its own name as words.
+/// **A row's name** (D4.13), as [`folder_name`] makes it.
 fn name_of(row: &FolderRow) -> String {
-    let titled = row
-        .title
-        .as_deref()
+    folder_name(
+        row.title.as_deref(),
+        row.branch.as_deref(),
+        row.piece.as_deref(),
+    )
+}
+
+/// **What a folder is called, in every place that names it** (D4.13, D28.37): its title, as one
+/// plain line without a trailing ticket; else its branch as words; else, on no branch or one that
+/// says nothing, its own name as words; else [`UNNAMED`], so a name is never drawn empty
+/// (D28.30). A row's [`RowWords::name`] is this, and so is the name the Explorer's listing
+/// carries for its narrowed head, so the window cleans no name of its own (#8804).
+pub fn folder_name(title: Option<&str>, branch: Option<&str>, piece: Option<&str>) -> String {
+    // A name whose words strip to nothing ("_") is said as it is; one made only of what draws
+    // as nothing says nothing.
+    let said = |name: &str| one_line(&branch_words(name)).or_else(|| one_line(name));
+    title
         .and_then(one_line)
         .map(|title| without_trailing_ticket(&title))
-        .filter(|title| !title.is_empty());
-    titled.unwrap_or_else(|| {
-        // A branch whose words strip to nothing ("_") is named as it is.
-        let branch = row.branch.as_deref().or(row.piece.as_deref()).unwrap_or("");
-        one_line(&branch_words(branch))
-            .or_else(|| one_line(branch))
-            .unwrap_or_default()
-    })
+        .filter(|title| !title.is_empty())
+        .or_else(|| branch.and_then(said))
+        .or_else(|| piece.and_then(said))
+        .unwrap_or_else(|| UNNAMED.to_owned())
 }
+
+/// What a folder is called when neither its title, its branch nor its own name says anything.
+pub const UNNAMED: &str = "Unnamed folder";
 
 // ---------------------------------------------------------------------------------------------
 // The second line, the clamp, the act.
@@ -240,9 +254,7 @@ pub fn second_line(row: &FolderRow, _limits: &Limits, now: &Now) -> Option<Strin
     let said = match &row.state {
         FolderState::NotRead | FolderState::Removing { .. } | FolderState::Dormant { .. } => None,
         FolderState::NeedsYou(needs) => needs.first().map(|one| needs_said(one, now.at)),
-        FolderState::Finished(Removal::Held { by }) => Some(format!(
-            "“{by}” holds it. Close that chat, or mark the branch done."
-        )),
+        FolderState::Finished(Removal::Held { by }) => Some(super::reasons::held(by).sentence()),
         FolderState::Finished(_) if row.settling.is_some() => Some(SETTLING.to_owned()),
         FolderState::Finished(Removal::Due | Removal::Proposed(_)) => None,
         FolderState::Working => match &row.working {
@@ -333,16 +345,21 @@ pub enum NeedsAct {
     StartChat,
     WireAgain,
     MergeWorktree,
+    /// "Land the change…", in Merge's place on a branch of a `purlis change` (M2, R-611): never
+    /// a fact's own act, set by [`super::needs::in_change`].
+    LandChange,
 }
 
 impl NeedsAct {
-    /// Every act, in the order of [`FolderNeedsYou`]'s kinds.
-    pub const ALL: [NeedsAct; 5] = [
+    /// Every act: one per [`FolderNeedsYou`] kind, in their order, then the change's landing
+    /// that replaces Merge.
+    pub const ALL: [NeedsAct; 6] = [
         NeedsAct::Resolve,
         NeedsAct::OpenCheck,
         NeedsAct::StartChat,
         NeedsAct::WireAgain,
         NeedsAct::MergeWorktree,
+        NeedsAct::LandChange,
     ];
 
     /// The act `need` offers.
@@ -364,6 +381,7 @@ impl NeedsAct {
             NeedsAct::StartChat => "startChat",
             NeedsAct::WireAgain => "wireAgain",
             NeedsAct::MergeWorktree => "mergeWorktree",
+            NeedsAct::LandChange => "landChange",
         }
     }
 

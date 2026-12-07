@@ -77,6 +77,10 @@ pub struct TrashPath<'a> {
     pub rename: &'a dyn trash::Rename,
     pub deleter: &'a dyn deleter::Deleter,
     pub time: &'a dyn Time,
+    /// **Where a removed entry's deletion is handed on** (A4.1, D28.34): `None` deletes it in
+    /// this process through `deleter`, under the core's lock (tests); with a queue, the core lets
+    /// go of the lock once `removed` is written, and the deleting child takes it.
+    pub queue: Option<&'a dyn queue::Later>,
 }
 
 /// Off unix there is no trash path (R-622): nothing can name one.
@@ -421,6 +425,55 @@ pub struct Recovered {
     pub set_aside: Vec<String>,
 }
 
+/// **What recovery is run with** (A4.2, R-147, R-148, design §3.5 *Recovery*): the records, the
+/// trash path the marks that went through the trash are rolled forward on (none on an OS whose
+/// removals do not go through the trash, [`removes_through_the_trash`]), the limits, git's
+/// isolation, and R2.1's `restore::recover` of a mark whose restore record may be open (J-11):
+/// the sweeper's thread passes one over its [`restore::Restoring`], a test a spy.
+pub struct Recovering<'a> {
+    pub records: &'a dyn Records,
+    pub trash: Option<&'a TrashPath<'a>>,
+    pub limits: &'a Limits,
+    pub isolation: &'a git::Isolated,
+    pub restore: &'a (dyn Fn(&str, ulid::Ulid) + Sync),
+    /// **Whether it rolls forward the marks whose row is a roll-forward's**: false where a run
+    /// that settles them comes right after it (a prune, the sweeper's run), so a failed
+    /// roll-forward is tried, and counted, once a run (R-119).
+    pub rolls_forward: bool,
+}
+
+/// **Recovery** (A4.2, R-147, R-148, R-149, R-629, design §3.5's table): every mark of
+/// `workspaces` whose lock it can take, settled row for row as its last line that is not
+/// `forward_failed` and where its folder is say. A mark whose lock another holds (a run, the
+/// deleting child, another build's app) is left as it is. What it settled and set aside is
+/// counted by mark.
+pub fn recover(
+    plane: &std::path::Path,
+    workspaces: &[String],
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+) -> Recovered {
+    #[cfg(unix)]
+    {
+        removing::recovering::recover(plane, workspaces, with, now)
+    }
+    #[cfg(not(unix))]
+    {
+        // Off unix no removal goes through the trash (R-622): its marks are the guarded
+        // removal's, which a run's own roll-forward settles.
+        let _ = (plane, workspaces, with, now);
+        Recovered::default()
+    }
+}
+
+pub use here::{removes_through_the_trash, removes_through_the_trash_on};
+
+/// **Where the core hands a removed entry on** (D28.34): the mark's id, after the core has let go
+/// of its lock. [`queue::Queue`] is one, and so is the app's [`here::Deleting`].
+pub trait Later: Sync {
+    fn later(&self, mark: ulid::Ulid);
+}
+
 /// What `clear` cleared of build outputs (phase 4's D4).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cleared {}
@@ -432,8 +485,19 @@ pub struct Cleared {}
 pub enum Kept {
     /// Its task, as said: it has not ended, or its record cannot be read.
     Task(String),
-    /// An open chat holds it or stands in it, as said.
+    /// An open chat holds it or stands in it, as said, naming no chat: a reading kept before
+    /// F2.1, and a chat's own prune, which it stands in.
     Held(String),
+    /// An open chat holds it or stands in it: `by` names it, as [`Removal::Held`] does, and
+    /// `why` says it as prune does (F2.1, R-297).
+    HeldBy { by: String, why: String },
+    /// Whether a chat holds it cannot be told, as said, and, where it is who is open that is
+    /// not known, why (H1.1, R-630): every folder is then kept.
+    HeldNotKnown {
+        why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<crate::dispatchplace::HostUnknown>,
+    },
     /// It is not finished.
     Not(NotFinished),
     /// These folders link into it, each as `<repo> · <piece>`.
@@ -451,7 +515,10 @@ impl Kept {
     /// The reason, as a clause, as prune says it: "its task 'Fix it' has not ended".
     pub fn why(&self) -> String {
         match self {
-            Self::Task(why) | Self::Held(why) => why.clone(),
+            Self::Task(why)
+            | Self::Held(why)
+            | Self::HeldBy { why, .. }
+            | Self::HeldNotKnown { why, .. } => why.clone(),
             Self::Not(not) => not.why(),
             Self::Linked(by) => NotFinished::LinkedInto(by.clone()).why(),
             Self::Locked(None) => "git's record of it is locked".to_owned(),
@@ -473,6 +540,13 @@ pub enum PruneKept {
     UnreadDispatchRecord(String),
     /// A chat holds it open ([`piececlaim::held_open`]), as said.
     HeldOpen(String),
+    /// A chat holds it, named (`finished::held`'s reading).
+    HeldBy { by: String, why: String },
+    /// Whether a chat holds it cannot be told, and why where it is the session host's.
+    HeldNotKnown {
+        why: String,
+        host: Option<crate::dispatchplace::HostUnknown>,
+    },
     /// The asking chat stands in it.
     StandsIn,
     /// It is not finished; [`NotFinished::LinkedInto`] among them.
@@ -514,6 +588,8 @@ impl From<PruneKept> for Kept {
                  there, move that file out of its folder"
             )),
             PruneKept::HeldOpen(why) => Self::Held(why),
+            PruneKept::HeldBy { by, why } => Self::HeldBy { by, why },
+            PruneKept::HeldNotKnown { why, host } => Self::HeldNotKnown { why, host },
             PruneKept::StandsIn => Self::Held("this chat stands in it".to_owned()),
             PruneKept::NotFinished(NotFinished::LinkedInto(by)) => Self::Linked(by),
             PruneKept::NotFinished(not) => Self::Not(not),
@@ -1046,7 +1122,7 @@ impl Place {
     }
 
     /// This place's path below `root`, where it is a plain relative one.
-    fn below(&self, root: &std::path::Path) -> Option<std::path::PathBuf> {
+    pub(crate) fn below(&self, root: &std::path::Path) -> Option<std::path::PathBuf> {
         let below = std::path::Path::new(&self.path);
         let plain = below.components().next().is_some()
             && below
@@ -1078,6 +1154,43 @@ impl Place {
             return Err(refused());
         };
         purlis_same_user::HeldDirectory::open_below(root, parent)?.open_dir(last)
+    }
+
+    /// **The folder this place is in, opened below `root` by a held walk, and the place's own
+    /// name in it** (A4.1): as [`Place::open_held`] reaches it, stopping one part short, so the
+    /// deleter reads the place itself through its parent's descriptor, `AT_SYMLINK_NOFOLLOW`.
+    #[cfg(unix)]
+    pub fn open_held_parent(
+        &self,
+        root: &std::path::Path,
+    ) -> std::io::Result<(purlis_same_user::HeldDirectory, String)> {
+        let refused = || {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("{} is not a plain path below its root", self.path),
+            )
+        };
+        let below = self.below(root).ok_or_else(refused)?;
+        let below = below.strip_prefix(root).map_err(|_| refused())?;
+        let (Some(parent), Some(last)) =
+            (below.parent(), below.file_name().and_then(|n| n.to_str()))
+        else {
+            return Err(refused());
+        };
+        Ok((
+            purlis_same_user::HeldDirectory::open_below(root, parent)?,
+            last.to_owned(),
+        ))
+    }
+
+    /// **The root this place is relative to, among `places`** (A4.1).
+    #[cfg(unix)]
+    pub fn root_in<'p>(&self, places: &trash::Places<'p>) -> &'p std::path::Path {
+        match self.at {
+            PlaceRoot::State => places.state,
+            PlaceRoot::Project => places.project_state,
+            PlaceRoot::Plane => places.plane,
+        }
     }
 
     /// **This place among `places`**, the roots a trash path moves between (A3b.2).
@@ -1340,6 +1453,12 @@ pub trait Records: Sync {
     fn removed(&self, line: &RemovedLine) -> io::Result<()>;
     /// The marks of `ws` still open; `Err` where the intent record cannot be read.
     fn open_marks(&self, ws: &str) -> io::Result<Vec<Mark>>;
+    /// **Every mark of `ws` whose record reads, ended or not** (A4.2, R-148): what recovery
+    /// reads each row from, a `released` mark whose entry is in the trash among them. A store
+    /// that keeps no ended marks answers its open ones.
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        self.open_marks(ws)
+    }
     /// The mark's lock, where it can be taken; `None` where another holds it, and `Err` where
     /// it cannot be tried.
     fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>>;
@@ -1370,6 +1489,16 @@ pub trait Records: Sync {
     /// **A removal's branch, corrected in Removed** (`branch_for`, design §3.6): a `pending`
     /// delete that ended later.
     fn branch_for(&self, mark: &Mark, fate: BranchFate, now: jiff::Timestamp) -> io::Result<()>;
+    /// **The `freed_for` line of `mark`** (R-145, R-162): `bytes`, the deleter's own count of
+    /// what it deleted, joined to the mark's Removed line. A store that keeps no Removed answers
+    /// `Unsupported`, never a quiet success.
+    fn freed(&self, mark: &Mark, bytes: u64, now: jiff::Timestamp) -> io::Result<()> {
+        let _ = (mark, bytes, now);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this store keeps no Removed line to join what was freed to",
+        ))
+    }
     /// **Whether a Restore of `mark` has begun** (R-583, design §3.7): its restore record holds
     /// `restoring` or `restored`, which ends a `pending` delete as `kept`. `Err` where it cannot
     /// be read, and the branch is not deleted.
@@ -1588,6 +1717,44 @@ pub mod said {
     pub const DISK_FULL: &str =
         "The disk is too full for purlis to record a removal. Free about 1 MB, then try again.";
 
+    /// **The terminal's line for a removal it recorded** (R-157, design §3.6 *The person's
+    /// terminal prune*): `named` as prune names the folder, `bytes` its checkout's size (none
+    /// said where it is 0), its branch, what became of it, and the mark that kept its tip. Repos
+    /// is named only once [`super::view_is_mounted`] (D24.4).
+    pub fn removed(
+        named: &str,
+        bytes: u64,
+        branch: &str,
+        fate: super::BranchFate,
+        mark: ulid::Ulid,
+    ) -> String {
+        let sized = if bytes == 0 {
+            String::new()
+        } else {
+            format!(" · {}", crate::browserfiles::bytes_said(bytes))
+        };
+        // Until the Repos view is mounted (X1), nothing points at it (D24.4).
+        let mounted = super::view_is_mounted();
+        let back = match fate {
+            _ if branch.is_empty() && !mounted => return format!("Removed {named}{sized}."),
+            _ if branch.is_empty() => "You can restore it from Repos for 30 days.".to_owned(),
+            super::BranchFate::Kept if !mounted => {
+                format!("Cut it again with `purlis worktree add` on `{branch}`.")
+            }
+            super::BranchFate::Kept => format!(
+                "You can restore it from Repos for 30 days, or cut it again with `purlis \
+                 worktree add` on `{branch}`."
+            ),
+            // Gone before step 13 or deleted by it: its tip is kept by the hidden ref alone.
+            super::BranchFate::Deleted | super::BranchFate::Gone => format!(
+                "Its branch was deleted. To bring its commits back: `git branch {branch} \
+                 {}`.",
+                crate::worktree::standing::hidden_ref(mark)
+            ),
+        };
+        format!("Removed {named}{sized}. {back}")
+    }
+
     /// [`super::Removal::OtherDisk`] (R-138, design §3.5 *Where* 3): a folder on neither trash
     /// place's disk, which the sweep leaves for the person.
     pub const OTHER_DISK: &str = "It is on another disk, so purlis does not remove it by itself.";
@@ -1595,6 +1762,26 @@ pub mod said {
     /// What a mark ends `released` with where its folder changed while it was in the trash, and
     /// was put back (R-116, step 11).
     pub const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
+
+    /// What a mark ends `released` with where a chat started in its folder after it was marked
+    /// (R-114's step 6, R-157).
+    pub const CHAT_MEANWHILE: &str = "a chat started in it meanwhile";
+
+    /// **What the person's prune says of a folder it kept** (R-157): design §3.6's own line,
+    /// "Kept {x}: …." with no size, where the removal began and stopped for one of its two
+    /// reasons; any other reason as prune has always said it, `sized` after the name.
+    pub fn kept(named: &str, sized: &str, kept: &super::Kept) -> String {
+        use super::{Kept, NotFinished};
+        match kept {
+            Kept::Held(why) | Kept::HeldBy { why, .. } if why == CHAT_MEANWHILE => {
+                format!("Kept {named}: {why}.")
+            }
+            Kept::Not(NotFinished::Unread(why)) if why == CHANGED_WHILE_REMOVING => {
+                format!("Kept {named}: {why}.")
+            }
+            _ => format!("Kept {named}{sized}: {}", kept.why()),
+        }
+    }
 
     /// **The set-aside sentence** (design §7.1, spec.md's rows; B-2): an entry purlis stopped
     /// working on, `why`, standing at `path`. F2.1 later gives the same strings as the set-aside
@@ -1791,6 +1978,17 @@ pub enum Heard {
         ws: String,
         answers: Vec<(Folder, Result<Removal, Kept>)>,
     },
+    /// A workspace's open removal marks, as the intent record reads them now (F1.2's
+    /// `view_marks`; #8803, R-033): each folder a removal has marked, and how the Repos view
+    /// reads its mark. Kept by a sweeper's ordered reads ([`sweeper::MarksReads`]): one a
+    /// mark's start or end asks for ([`crate::marksmoved`]), and one as each run begins. A folder
+    /// it does not name has no open mark.
+    Marks {
+        ws: String,
+        marks: Vec<(Folder, crate::reposmodel::Marked)>,
+        /// Its standing set-aside marks, read in the same scan (R-628).
+        set_aside: Vec<crate::reposmodel::SetAsideNotice>,
+    },
 }
 
 /// **One folder of a workspace's listing** (V2.4): what a row is keyed and drawn by before
@@ -1803,6 +2001,14 @@ pub struct ListedFolder {
     pub path: std::path::PathBuf,
     /// Only git's record of it is left.
     pub gone: bool,
+    /// The commit its branch is at in the repo's clone, with its subject and its committer's
+    /// time, read from the clone's files as the run listed it (#8995,
+    /// [`crate::glrefresh::last_commit_of`]); `None` on no branch, for a folder gone, or where it
+    /// is not read for certain. Never kept in the folder readings (`sweep::kept`): a commit
+    /// kept from the last launch may be one the branch has left, so a kept listing has none
+    /// until the open sweep lists it again.
+    #[serde(skip)]
+    pub last_commit: Option<crate::reposmodel::Commit>,
 }
 
 /// How many times each of [`Records`]' calls was made.
@@ -1980,6 +2186,21 @@ pub struct Limits {
     pub coalesce_measuring: Duration,
     /// The Poller's prompt floor (design §4.1).
     pub prompt_floor: Duration,
+    /// **The first wait before a merged request's base is fetched again** after its fetch
+    /// failed (C3.1, R-217): each further failure doubles it, up to
+    /// [`Limits::merge_fetch_retry_cap`], and a fetch that is made clears it. Until then the
+    /// clone's folders stay due, and its repo's reads fetch nothing.
+    pub merge_fetch_retry: Duration,
+    /// The longest wait between those fetches.
+    pub merge_fetch_retry_cap: Duration,
+    /// **The first wait before GitHub's mergeability read is made again for requests it left
+    /// unsettled** (#8855): one listed in Conflict, or that GitHub has not worked out. Each
+    /// read that leaves one unsettled doubles it, up to [`Limits::mergeability_retry_cap`], and
+    /// one that settles them all clears it. A changed closed list reads at once whatever the
+    /// wait, and a request the read did not list is not unsettled.
+    pub mergeability_retry: Duration,
+    /// The longest wait between those reads.
+    pub mergeability_retry_cap: Duration,
     /// How often free space is read (design §5.4).
     pub free_space_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
@@ -2022,6 +2243,32 @@ pub struct Limits {
     /// How many failed roll-forwards set an entry aside as `CouldNotFinish` (design §3.4, *A
     /// roll-forward that keeps failing*, R-119).
     pub set_aside_after: usize,
+    /// The most paths a kept reason names in the window; the rest are counted, "and N more"
+    /// (F2.1, R-297).
+    pub reason_names_at_most: usize,
+    /// How many deleting children run at once (A4.1, R-142, design §3.5 *Deletion* 2).
+    pub deleters: usize,
+    /// How many run at once where the entries' disk is under [`Limits::floor`] (R-142).
+    pub deleters_at_floor: usize,
+    /// How long a mark whose lock another held waits before its child is started again, on
+    /// T1's clock; doubled at each lock held again (A4.1, D28.34).
+    pub deleter_lock_retry: Duration,
+    /// The longest that wait grows to.
+    pub deleter_lock_retry_most: Duration,
+    /// How often the queue looks at its running children, on T1's clock (A4.1).
+    pub deleter_poll: Duration,
+    /// The longest one deleting child runs before the queue stops it and its mark waits, as for
+    /// a held lock, on T1's clock (A4.1, the #8881 review).
+    pub deleter_runs_at_most: Duration,
+    /// The most bytes of a deleting child's standard error kept for the log (A4.1).
+    pub deleter_said_bytes: usize,
+    /// How long the queue waits, once a deleting child has ended, for the last of what it said,
+    /// on T1's clock (A4.1, the #8881 review).
+    pub deleter_said_wait: Duration,
+    /// The most bytes a folder's last commit is read for, from the clone's files: its loose
+    /// object's file, that object inflated, and a packed commit's size (#8995,
+    /// [`crate::glrefresh::last_commit_of`]). Past it the row shows no last commit.
+    pub last_commit_bytes: u64,
 }
 
 impl Limits {
@@ -2056,6 +2303,10 @@ impl Default for Limits {
             coalesce: Duration::from_millis(250),
             coalesce_measuring: Duration::from_secs(1),
             prompt_floor: MINUTE,
+            merge_fetch_retry: MINUTE,
+            merge_fetch_retry_cap: HOUR,
+            mergeability_retry: MINUTE,
+            mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
@@ -2072,6 +2323,16 @@ impl Default for Limits {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            reason_names_at_most: 5,
+            deleters: 1,
+            deleters_at_floor: 2,
+            deleter_lock_retry: Duration::from_secs(30),
+            deleter_lock_retry_most: MINUTE.saturating_mul(10),
+            deleter_poll: Duration::from_millis(500),
+            deleter_runs_at_most: HOUR,
+            deleter_said_bytes: 4096,
+            deleter_said_wait: Duration::from_secs(1),
+            last_commit_bytes: 1 << 20,
         }
     }
 }
@@ -2081,7 +2342,10 @@ impl Default for Limits {
 pub const TRASH: &str = "trash";
 
 #[cfg(unix)]
+pub mod child;
+#[cfg(unix)]
 pub mod deleter;
+pub mod here;
 #[cfg(unix)]
 pub mod intent;
 pub mod kept;
@@ -2089,7 +2353,10 @@ pub mod kept;
 pub mod manifest;
 #[cfg(any(test, feature = "test-support"))]
 mod memory;
+pub mod merges;
 pub mod mounts;
+#[cfg(unix)]
+pub mod queue;
 mod reading;
 #[cfg(unix)]
 pub mod removed;
@@ -2106,7 +2373,7 @@ pub mod trash;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
 #[cfg(unix)]
-pub use removing::moving::{Unfinished, failures, finish_removing};
+pub use removing::moving::{Ended, Unfinished, failures, finish_removing};
 #[cfg(all(unix, any(test, feature = "test-support")))]
 mod volume;
 pub use schedule::{Freshness, Pending, Schedule, Timestamp};

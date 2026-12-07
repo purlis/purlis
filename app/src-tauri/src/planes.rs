@@ -497,6 +497,15 @@ pub struct Held {
     /// which are finished, where the registry was told to start one
     /// ([`Planes::telling_sweeper`]). Stopped when the plane is let go of.
     sweeper: Mutex<Option<purlis_core::sweep::sweeper::Sweeper>>,
+    /// **Whether its app state has followed its arrival** (A4.2, R-147): set once
+    /// `appstate::follow_arrival` has run and its chats are back, and only then does its
+    /// sweeper's recovery read a mark ([`purlis_core::sweep::sweeper::Real::arrival_followed`]).
+    arrival_followed: Arc<std::sync::atomic::AtomicBool>,
+    /// **Its deleting queue** (A4.2, D28.34): started the first time a removal of it is handed
+    /// one, and shared by its sweeper and the explorer's Remove. `None` where its data home was
+    /// moved (the child could not find the mark), off unix, or where it did not start: such a
+    /// removal deletes in this process, under the core's lock.
+    deleting: std::sync::OnceLock<Option<Arc<dyn purlis_core::sweep::Later + Send + Sync>>>,
     /// **Who is open, as its sweeper reads it** (R-069, A2.4), on the app's clock: kept when its
     /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
     /// while it has no sweeper, and such a prune keeps every folder.
@@ -507,6 +516,12 @@ pub struct Held {
     repos_events: Mutex<Option<Arc<crate::reposevents::Emitter>>>,
     /// Its telling of the folders a cut or a claim moved (D28.15), while it has a sweeper.
     folders_told: Mutex<Option<purlis_core::foldermoved::Telling>>,
+    /// Its telling of the open removal marks a mark's start or end moved (#8803), while it
+    /// has a sweeper.
+    marks_told: Mutex<Option<purlis_core::marksmoved::Telling>>,
+    /// What its deleting queue tells once a child ended (R-628): its sweeper reads every
+    /// workspace's marks again. Set beside [`Self::marks_told`], once it has a sweeper.
+    reaped: Arc<Mutex<Option<purlis_core::sweep::here::Reaped>>>,
     /// Its Repos view's count of events, the registry's for this project (R-304).
     repos_generation: Arc<std::sync::atomic::AtomicU64>,
     /// How many folders a cut or a claim had its sweeper read again: for a test to see the
@@ -1688,6 +1703,9 @@ impl Held {
         // one that cannot has ended by itself (#1513). **It reads the dispatch records as they
         // are now**: a conversion of those records (#1519) runs when the project is opened
         // (`Planes::open`), before this, and must stay there.
+        // A refused record registers no chat it held: which of them sleep is not known
+        // (#8926's review), and the sweeper keeps their claims.
+        self.chats.put_back_unread(refused.is_some());
         let begun = crate::restored::begin(self, &record);
         // **A chat its record marks hibernated comes back hibernated** (SC-4e, #7634): put back
         // with no program by the first half, it is hibernated as the act would have left it,
@@ -3007,6 +3025,13 @@ impl Held {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
+        // Nor are its marks heard.
+        drop(
+            self.marks_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         // Its Repos view's events stop: nothing assembles the model past here. Its thread is
         // joined by whoever lets go of the emitter last.
         let events = self
@@ -3114,6 +3139,16 @@ impl Held {
             .collect()
     }
 
+    /// **The chats it holds that no program of theirs runs for** (#8926,
+    /// [`crate::chats::Chats::without_a_program`]): `None` where its record has not been read
+    /// into its chats, not yet or not at all, so which of them sleep is not known.
+    pub(crate) fn without_a_program(&self) -> Option<Vec<crate::chats::NoProgram>> {
+        if matches!(*lock_put_back(self), PutBack::NotAsked | PutBack::Unread) {
+            return None;
+        }
+        self.chats.without_a_program()
+    }
+
     /// **Whether its chats are back**: its record has been put back, every chat tried. Until
     /// then who is open is not known (R-069).
     pub(crate) fn chats_are_back(&self) -> bool {
@@ -3136,6 +3171,10 @@ impl Held {
     /// again, cache only, since its open sweep ran while who was open was not known. Phase 3's
     /// B2 (R-077) replaces this full re-read with a re-judge of the readings held.
     fn who_is_open_is_known(&self) {
+        // Its chats are back, after `follow_arrival` ran in `finish_reopen`: its sweeper's
+        // recovery may read the marks now (R-147), and the run handed below recovers first.
+        self.arrival_followed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(sweeper) = self
             .sweeper
             .lock()
@@ -3147,6 +3186,55 @@ impl Held {
                 purlis_core::sweep::sweeper::every_folder(&self.root),
             );
         }
+    }
+
+    /// **Its deleting queue**, started the first time it is asked for ([`Self::deleting`]'s
+    /// field says when there is none).
+    pub(crate) fn deleting(&self) -> Option<Arc<dyn purlis_core::sweep::Later + Send + Sync>> {
+        self.deleting
+            .get_or_init(|| {
+                #[cfg(unix)]
+                {
+                    let data = purlis_core::appstate::data_home(&self.root)?;
+                    let state = purlis_core::appstate::made(&self.root).ok()?;
+                    purlis_core::sweep::here::Deleting::start(&data, &state, self.reaped_telling())
+                        .map(|queue| {
+                            Arc::new(queue) as Arc<dyn purlis_core::sweep::Later + Send + Sync>
+                        })
+                }
+                #[cfg(not(unix))]
+                {
+                    None
+                }
+            })
+            .clone()
+    }
+
+    /// **What its deleting queue tells once a child ended** (R-628): the child's own lines tell
+    /// no one, so its sweeper reads every workspace's marks again, and the Repos view's model
+    /// follows where they changed (a set-aside notice comes or goes). Nothing until it has a
+    /// sweeper.
+    #[cfg(any(unix, test))]
+    fn reaped_telling(&self) -> purlis_core::sweep::here::Reaped {
+        let slot = Arc::clone(&self.reaped);
+        Arc::new(move || {
+            let tell = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            if let Some(tell) = tell {
+                tell();
+            }
+        })
+    }
+
+    /// **A deleting child of its queue ended**: the very telling [`Self::deleting`] hands its
+    /// queue, for a test that has no child to reap.
+    #[cfg(test)]
+    pub(crate) fn deleting_child_reaped(&self) {
+        self.reaped_telling()();
+    }
+
+    /// The flag its sweeper's recovery waits on ([`Self::who_is_open_is_known`] sets it).
+    pub(crate) fn arrival_followed(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.arrival_followed)
     }
 
     /// Keeps `time`, the app's clock its sweeper waits on ([`Self::app_clock`]).
@@ -3203,11 +3291,13 @@ impl Held {
     /// **`folder` moved: a cut made it, or a chat claimed it** (D28.15): its sweeper reads it
     /// again, at once. This is a refresh, not a project open: it is handed as
     /// `Trigger::ProjectOpened` only because that is the trigger that runs at once and cache
-    /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder. Phase 1's
-    /// sweeper only proposes, so the run writes no Removed line; and a folder its chat stands
-    /// in or claims is read as held, never proposed (D28.6). Its measure worker hears of it from
-    /// that reading (D2): a folder read for the first time is marked.
-    fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
+    /// only, asking no forge, as D28.9's re-read is. Scoped to the one folder. A pass it causes
+    /// does what the open sweep's does for that folder and no more: it reads, judges and
+    /// proposes; and a folder its chat stands in or claims is read as held, never proposed
+    /// (D28.6). `folder_why_kept` asks through [`Self::read_folder_once`] (F2.1, R-310). Its
+    /// measure worker hears of it from that reading (D2): a folder read for the first time is
+    /// marked.
+    pub(crate) fn read_folder_again(&self, folder: &purlis_core::sweep::Folder) {
         if let Some(sweeper) = self
             .sweeper
             .lock()
@@ -3222,6 +3312,27 @@ impl Held {
             self.read_again
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
+    }
+
+    /// **`folder` read again for the person's window** (F2.1, `folder_why_kept`): handed to its
+    /// sweeper as [`Self::read_folder_again`] hands it, unless a read of it is already waiting,
+    /// so quick asks are one pass.
+    pub(crate) fn read_folder_once(&self, folder: purlis_core::sweep::Folder) {
+        let handed = self
+            .sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|sweeper| {
+                sweeper.hand_once(purlis_core::sweep::Trigger::ProjectOpened, folder)
+            });
+        #[cfg(test)]
+        if handed {
+            self.read_again
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        #[cfg(not(test))]
+        let _ = handed;
     }
 
     /// How many folders a cut or a claim had its sweeper read again.
@@ -3350,9 +3461,7 @@ impl Held {
     }
 
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
-    /// has none.
-    // V2.4 reads it in the window; until then its tests do.
-    #[cfg(test)]
+    /// has none. A merge the watch saw hands it its `PrMergeSeen` (C3.1).
     pub fn hand_to_sweeper(
         &self,
         trigger: purlis_core::sweep::Trigger,
@@ -4761,6 +4870,42 @@ impl Planes {
                         }
                     }),
                 ));
+            // A mark's start or end reaches the Repos view's model (#8803): its line hands the
+            // workspace to the sweeper, which reads its marks in order and tells the model.
+            let told = Arc::downgrade(&held);
+            let teller = held
+                .sweeper
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|sweeper| {
+                    sweeper.marks_teller(Arc::new(move || {
+                        if let Some(held) = told.upgrade() {
+                            held.repos_model_moved();
+                        }
+                    }))
+                });
+            *held
+                .marks_told
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = teller
+                .map(|teller| purlis_core::marksmoved::tell_when_marks_move(held.root(), teller));
+            // A deleting child that ended tells no one by its own lines (R-628): its queue asks
+            // the sweeper to read every workspace's marks again. A `Weak`, so the queue's
+            // thread does not keep a closed plane alive.
+            let reread = Arc::downgrade(&held);
+            *held.reaped.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Arc::new(move || {
+                    if let Some(held) = reread.upgrade()
+                        && let Some(sweeper) = held
+                            .sweeper
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .as_ref()
+                    {
+                        sweeper.read_every_mark();
+                    }
+                }));
         }
         // The picker's first answer, read ahead on a thread of its own (h19): a `Weak`, so a
         // plane closed meanwhile is not kept alive for it.
@@ -5302,13 +5447,15 @@ impl Planes {
                     // (T1-10). One held as an ask is one once its ask leaves
                     // (`Chats::write_stops_with`).
                     if crate::taskblocks::held_of(&told).is_none() {
+                        // It raised no ask, so neither the chat's Chat log nor the chat that
+                        // asked for it is told one was, and it waits on nobody (#8904).
                         blocked_at_once(&strong, &told);
-                    }
-                    // The chat now waits on the person for this Notice, until its turn moves
-                    // on: what the chat that asked for it is told (#1663). purlis's own block
-                    // is a bug to report, which the chat is not told to wait on, and neither is
-                    // a block it only read back (#1884), whose quiet line nobody has to answer.
-                    if !told.ours && told.quiet.is_none() {
+                    } else if !told.ours && told.quiet.is_none() {
+                        // The chat now waits on the person for this Notice, until its turn
+                        // moves on: what the chat that asked for it is told (#1663). purlis's
+                        // own block is a bug to report, which the chat is not told to wait on,
+                        // and neither is a block it only read back (#1884), whose quiet line
+                        // nobody has to answer.
                         // R-229: an ask raised, in the chat's Chat log.
                         crate::chatlog::raised(
                             strong.hooks(),
@@ -7083,9 +7230,13 @@ impl Planes {
             start_answers,
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
+            arrival_followed: Arc::default(),
+            deleting: std::sync::OnceLock::new(),
             app_clock: Mutex::new(None),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
+            marks_told: Mutex::new(None),
+            reaped: Arc::default(),
             repos_generation,
             #[cfg(test)]
             read_again: std::sync::atomic::AtomicUsize::new(0),

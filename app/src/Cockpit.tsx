@@ -2,20 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from "react";
-import { ChevronRight, CircleCheck, FolderGit2, GitBranch, GitMerge } from "lucide-react";
 import { commands, type AheadBehind, type PlaneId } from "./bindings";
 import type { BranchRef, StatusRead } from "./branchStatus";
-import type { Catalogued, Offer } from "./actions";
 import type { Piece } from "./bindings";
 import type { Place } from "./pieceViews";
 import type { WorkspaceState } from "./workspaceState";
-import { Button } from "./ui/button/Button";
 
 /**
- * **The branch cockpit's own parts** (FM-5, #1108; #1103 V86 F2): what the explorer draws above
- * one branch once it is focused on it — a breadcrumb back out, and the branch's state with
- * Merge and Done. The chats and the files under them are the explorer's own rows
- * (`Explorer.tsx`), narrowed to the branch, so the cockpit's tree is the tree.
+ * **The branch cockpit's own reads** (FM-5, #1108; #1103 V86 F2): whether a narrowed place still
+ * stands, and how far its branch is from its base. What the narrowed Explorer draws above its
+ * files is its head (`ExplorerHead.tsx`, N2.1 #8179), in place of the breadcrumb and the header
+ * that stood here; the files under it are the explorer's own rows (`Explorer.tsx`).
  */
 
 /**
@@ -92,181 +89,4 @@ export const MOST_COUNTED = 10_000;
  *  count past it as "10,000+". */
 export function commitsSaid(n: number): string {
   return n > MOST_COUNTED ? `${MOST_COUNTED.toLocaleString("en")}+` : n.toLocaleString("en");
-}
-
-/** What the ahead/behind reads as. */
-function apartSaid(read: AheadBehindRead | undefined): string {
-  if (read === undefined) return "Counting…";
-  if (read.trouble !== undefined) return read.trouble;
-  const apart = read.apart;
-  if (apart === undefined || apart.base === null) return "No base recorded";
-  return `${commitsSaid(apart.ahead)} ahead, ${commitsSaid(apart.behind)} behind ${apart.base}`;
-}
-
-/** How many files the branch changed, from FM-4's status. */
-function changesSaid(read: StatusRead | undefined): string {
-  if (read === undefined) return "Reading changes…";
-  if (read.trouble !== undefined) return read.trouble;
-  const count = read.status?.folders.find((one) => one.folder === "")?.count ?? 0;
-  if (count === 0) return "No changes";
-  return `${count.toLocaleString("en")} ${count === 1 ? "change" : "changes"}`;
-}
-
-/**
- * The way back out: the workspace, the repo and the branch, the branch being where the explorer
- * is. The workspace and the repo each step back out to the whole workspace, as Esc does. On a
- * repo's own folder (#1152, `name` absent) the repo is where the explorer is.
- */
-export function Breadcrumb({
-  workspace,
-  repo,
-  name,
-  onLeave,
-}: {
-  workspace: string;
-  repo: string;
-  /** The branch; absent for the repo's own folder. */
-  name?: string;
-  onLeave: () => void;
-}) {
-  if (name === undefined)
-    return (
-      <nav className="cockpit-crumbs" aria-label="Breadcrumb">
-        <ol className="ui-text-meta">
-          <li>
-            <Button
-              size="sm"
-              variant="ghost"
-              onPress={onLeave}
-              tooltip="Back to the whole workspace (Esc)"
-            >
-              {workspace}
-            </Button>
-          </li>
-          <li>
-            <ChevronRight className="node-icon" />
-            <span aria-current="location">{repo}</span>
-          </li>
-        </ol>
-      </nav>
-    );
-  return (
-    <nav className="cockpit-crumbs" aria-label="Breadcrumb">
-      <ol className="ui-text-meta">
-        <li>
-          <Button
-            size="sm"
-            variant="ghost"
-            onPress={onLeave}
-            tooltip="Back to the whole workspace (Esc)"
-          >
-            {workspace}
-          </Button>
-        </li>
-        <li>
-          <ChevronRight className="node-icon" />
-          <Button
-            size="sm"
-            variant="ghost"
-            onPress={onLeave}
-            tooltip="Back to the whole workspace (Esc)"
-          >
-            {repo}
-          </Button>
-        </li>
-        <li>
-          <ChevronRight className="node-icon" />
-          <span aria-current="location">{name}</span>
-        </li>
-      </ol>
-    </nav>
-  );
-}
-
-/**
- * The branch's state: its name, how far it is from its base, how many files it changed, and the
- * explorer's own Merge and Done rows (`worktree.merge:` and `worktree.done:` in the catalogue),
- * pressed as the row menu presses them. A row the catalogue cannot run is drawn disabled, with
- * why.
- *
- * **On a repo's own folder** (#1152, `piece` null) it says the branch the clone has checked out
- * and how far that is from its upstream, and has no Merge or Done: both act on a branch folder
- * purlis cut, and the clone is the person's own checkout (D-1152-3).
- */
-export function CockpitHeader({
-  name,
-  repo,
-  piece,
-  apart,
-  status,
-  offers,
-  onPress,
-}: {
-  /** What the branch is called: git's branch name, or the folder's when it is on none. For a
-   *  repo's own folder, the branch it has checked out, where git said. */
-  name: string;
-  repo: string;
-  /** The branch folder, or `null` for the repo's own folder. */
-  piece: string | null;
-  apart: AheadBehindRead | undefined;
-  status: StatusRead | undefined;
-  offers: Catalogued;
-  onPress: (offer: Offer) => void;
-}) {
-  if (piece === null)
-    return (
-      <section className="cockpit-head" aria-label={`Repo ${repo}`}>
-        <h2 className="cockpit-name ui-text-body ui-text-strong">
-          <FolderGit2 className="node-icon" />
-          <span>{repo}</span>
-        </h2>
-        <p className="cockpit-facts ui-text-meta">
-          <ApartLine apart={apart} on={name === "" ? undefined : name} />
-          <span className="cockpit-changes">{changesSaid(status)}</span>
-        </p>
-      </section>
-    );
-  const at = `${repo}/${piece}`;
-  const action = (id: string, label: string, Icon: typeof GitMerge) => {
-    const offer = offers.get(id);
-    if (offer === undefined) return null;
-    return (
-      <Button
-        size="sm"
-        isDisabled={!offer.available}
-        tooltip={offer.available ? offer.title : offer.reason}
-        onPress={() => onPress(offer)}
-        className="cockpit-action"
-      >
-        <Icon className="node-icon" />
-        {label}
-      </Button>
-    );
-  };
-  return (
-    <section className="cockpit-head" aria-label={`Branch ${name}`}>
-      <h2 className="cockpit-name ui-text-body ui-text-strong">
-        <GitBranch className="node-icon" />
-        <span>{name}</span>
-      </h2>
-      <p className="cockpit-facts ui-text-meta">
-        <ApartLine apart={apart} />
-        <span className="cockpit-changes">{changesSaid(status)}</span>
-      </p>
-      <div className="cockpit-actions">
-        {action(`worktree.merge:${at}`, "Merge", GitMerge)}
-        {action(`worktree.done:${at}`, "Done", CircleCheck)}
-      </div>
-    </section>
-  );
-}
-
-/** How far the branch is from its base, an alert where it could not be read; on a repo's own
- *  folder, after the branch it has checked out (`on`, #1152). */
-function ApartLine({ apart, on }: { apart: AheadBehindRead | undefined; on?: string }) {
-  return (
-    <span className="cockpit-apart" role={apart?.trouble !== undefined ? "alert" : undefined}>
-      {on === undefined ? apartSaid(apart) : `on ${on} · ${apartSaid(apart)}`}
-    </span>
-  );
 }

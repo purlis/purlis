@@ -68,6 +68,7 @@ fn dry_run_of_the_mixed_workspace(keep_branches: bool) -> String {
             repo: None,
             dry_run: true,
             keep_branches,
+            no_wait: false,
             forge: purlis_core::finished::Forge::none(),
             open: &purlis_core::dispatchplace::OpenChats::nobody,
             records: &purlis_core::sweep::Memory::new().unwrap(),

@@ -36,7 +36,9 @@
 //!   host and the repo ([`OnHost`], Q277). A head the person viewed an older head of says how
 //!   many commits lie between, whichever path found the move ([`Holds::uncounted`]). A watch of
 //!   the forge retires an ask whose head moved, and redraws one whose facts changed at the same
-//!   head ([`Holds::watch`]). A merge takes two presses whatever they say ([`PRESSES`], Q268).
+//!   head ([`Holds::watch`]), and settles one whose request the forge already has queued or
+//!   merged at its head, merging nothing (#9038). A merge takes two presses whatever they say
+//!   ([`PRESSES`], Q268).
 //! - **A press is bound to every fact it was shown** (the follow-up Q269 named): the window
 //!   hands back the digest of what its row showed ([`Facts::digest`], [`Holds::shows`]), and a
 //!   press's own read that finds any fact changed asks once more.
@@ -50,6 +52,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use crate::forge::pr::Landing;
 use crate::harness::asks::{Answerer, HumanScope};
 
 mod looked;
@@ -197,6 +200,12 @@ pub struct Request {
     /// [`LandAs::Merge`], and the line it sends then has no such field, as before.
     #[serde(default, skip_serializing_if = "LandAs::is_merge")]
     pub act: LandAs,
+    /// **The head the chat pinned** (#9070): a held GraphQL merge's `expectedHeadOid` (GitLab:
+    /// `sha`), which it must name. The ask is raised only while the forge says the request is at
+    /// it ([`asked`]), so the head the person is shown, and the press merges, is the one the chat
+    /// named. A hook's merge command names none, and its line has no such field, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<HeadSha>,
 }
 
 /// **The act a held request asks for**, which the person's press performs and nothing else
@@ -538,6 +547,7 @@ fn merge_of(toks: &[String]) -> Option<Merge> {
                 repo,
                 number,
                 act: LandAs::Merge,
+                pin: None,
             }),
         _ => None,
     };
@@ -770,8 +780,14 @@ pub fn handed_said(request: &Request) -> String {
             "do not merge it or queue it another way",
         ),
     };
+    let pinned = if request.pin.is_some() {
+        " If a push moves its head before the person answers, the ask is put away: review the \
+         new head, then ask again pinned to it."
+    } else {
+        ""
+    };
     format!(
-        "The person is asked in Asks to {does} {}{}. Carry on with other work; {not}.",
+        "The person is asked in Asks to {does} {}{}. Carry on with other work; {not}.{pinned}",
         request.number_said(),
         request.repo_said()
     )
@@ -784,7 +800,8 @@ pub type Resolve<'a> = dyn Fn(&Request) -> Result<(MergeKey, Facts), String> + '
 /// **The app's half of a held merge**: `resolve` finds the request in the project and reads it
 /// from the forge, as the app's adapter does ([`MergeKey`], [`read`]), and chat `session`'s ask
 /// for it is held at `now`, with the facts the forge gave. Answers what became of it, or why
-/// nobody was asked.
+/// nobody was asked. A request the chat pinned ([`Request::pin`]) is asked only while the forge
+/// says it is at that head (#9070).
 pub fn asked(
     holds: &Holds,
     session: u32,
@@ -793,7 +810,25 @@ pub fn asked(
     now: u64,
 ) -> Result<(MergeKey, Raised), String> {
     let (key, facts) = resolve(request)?;
-    let raised = holds.raise_as(session, key.clone(), facts, request.act, now);
+    if let Some(pin) = &request.pin
+        && *pin != key.head
+    {
+        return Err(format!(
+            "the chat pinned head {}, but the forge says the request is at {} now, so a push \
+             landed after it was named and nobody was asked. Review the new head, then ask again \
+             pinned to it.",
+            pin.as_str(),
+            key.head.as_str()
+        ));
+    }
+    let raised = holds.raise_pinned(
+        session,
+        key.clone(),
+        facts,
+        request.act,
+        request.pin.clone(),
+        now,
+    );
     Ok((key, raised))
 }
 
@@ -944,6 +979,31 @@ pub fn read(
         },
         at,
     })
+}
+
+/// **Whether the forge has `key`'s request already queued or merged at `key`'s own head and
+/// into `key`'s own base** (#9038, #9056), or closed without merging at any head and into any
+/// base (#8659), read with the window's login
+/// ([`crate::forge::backend::Requests::landing_at`]): what [`Holds::watch`] settles an ask by.
+/// A read that fails is `None`, never landed.
+pub fn landed(
+    backend: &dyn crate::forge::backend::ForgeBackend,
+    path: &str,
+    key: &MergeKey,
+) -> Option<Landing> {
+    let pr = crate::forge::pr::Pr {
+        number: key.number,
+        url: String::new(),
+    };
+    backend
+        .landing_at(
+            &crate::forge::backend::Caller::window(),
+            path,
+            &pr,
+            key.head.as_str(),
+            key.base.as_str(),
+        )
+        .ok()
 }
 
 /// Runs `read` against `backend` on a thread of its own and hands back where its answer comes.
@@ -1132,6 +1192,11 @@ pub struct Waits {
     /// **What the person is asked to have done** (#7543), which a press performs at `key.head`
     /// and nothing else. A moved head keeps it for the ask at the new head.
     pub act: LandAs,
+    /// **The head the chat pinned** (#9070), which is `key.head` when the ask is raised. A
+    /// pinned ask whose head moves is retired, never raised again at the new head
+    /// ([`Refreshed::Retired`]): the chat reviewed the pinned head, not the new one. `None` for
+    /// a hook's merge command, which names no head and is asked again where the head moved.
+    pub pin: Option<HeadSha>,
     pub since: u64,
     /// **Asked once more** (Q269): the window read the request again and asked the person once
     /// more, of these facts. Only [`Reread::AsksOnceMore`] sets it, a raise whose facts show
@@ -1142,6 +1207,9 @@ pub struct Waits {
     /// Whether purlis recorded the asking chat pushing its head (R-124): said by
     /// [`Holds::every`] as it lists it. A head it did not is flagged.
     pub pushed_here: bool,
+    /// **A press of the ask is at the forge now** (#9023): the ask stays listed, and a second
+    /// press answers [`NotMerged::Performing`] instead of finding no ask.
+    pub performing: bool,
 }
 
 impl Facts {
@@ -1224,6 +1292,10 @@ pub enum Refreshed {
     /// The request moved to another head or base: the ask, which its head can no longer merge,
     /// is retired for one at where it is now (Q242).
     Moved,
+    /// The request moved to another head than the one the chat pinned (#9070): the ask is
+    /// retired and none is raised in its place, since the chat reviewed the pinned head and not
+    /// the new one. The chat asks again pinned to the new head.
+    Retired,
 }
 
 /// What became of a raise ([`Holds::raise`]).
@@ -1244,6 +1316,12 @@ pub enum NotMerged {
     /// No such ask waits: answered already, put away, or its chat gone.
     #[error("this merge is not waiting any more, so nothing was merged")]
     NotHeld,
+    /// An earlier press of this ask is still at the forge: its answer shows when it comes.
+    #[error(
+        "an earlier press of Merge on this ask is still being performed, so nothing more was \
+         done. Wait for its answer, which shows here"
+    )]
+    Performing,
     /// The forge refused it, in its words. The ask still waits.
     #[error("the forge did not merge it: {0}")]
     Forge(String),
@@ -1325,6 +1403,21 @@ impl Holds {
         act: LandAs,
         now: u64,
     ) -> Raised {
+        self.raise_pinned(session, key, facts, act, None, now)
+    }
+
+    /// [`Self::raise_as`] of a request the chat pinned to `pin` (#9070), which is `key.head`:
+    /// the ask keeps the pin, so a head that moves later retires it ([`Self::refresh`]). A try
+    /// again at the same head that names no pin keeps the pin the ask has.
+    pub fn raise_pinned(
+        &self,
+        session: u32,
+        key: MergeKey,
+        facts: Facts,
+        act: LandAs,
+        pin: Option<HeadSha>,
+        now: u64,
+    ) -> Raised {
         let mut held = self.lock();
         if let Some(at) = held
             .iter()
@@ -1334,6 +1427,9 @@ impl Holds {
                 if held[at].act != act {
                     held[at].act = act;
                     held[at].asked = false;
+                }
+                if pin.is_some() {
+                    held[at].pin = pin;
                 }
                 held[at].replace(facts);
                 return Raised::Already;
@@ -1348,10 +1444,12 @@ impl Holds {
             key,
             facts,
             act,
+            pin,
             since: now,
             asked: false,
             look: Look::NotViewed { since: None },
             pushed_here: false,
+            performing: false,
         });
         Raised::New
     }
@@ -1363,6 +1461,9 @@ impl Holds {
     /// that waits no more is never raised again by a re-read. An older read never replaces a
     /// newer (Q269). Read `why` [`Reread::AsksOnceMore`], the ask is marked asked where it shows
     /// what this read gave.
+    /// **A pinned ask whose head moved is retired, and nothing is raised** (#9070): the chat
+    /// reviewed the head it pinned, so no ask at another head is the person's to press
+    /// ([`Refreshed::Retired`]).
     pub fn refresh(
         &self,
         session: u32,
@@ -1394,6 +1495,11 @@ impl Holds {
         }
         let since = facts.read_at;
         let act = held[at].act;
+        let pin = held[at].pin.clone();
+        if pin.as_ref().is_some_and(|pin| *pin != now.head) {
+            held.remove(at);
+            return Ok(Refreshed::Retired);
+        }
         held.remove(at);
         held.retain(|one| !(one.session == session && one.key.same_request(&now)));
         // The ask at the new head is on the forge the old one was raised on.
@@ -1408,10 +1514,12 @@ impl Holds {
             key: now,
             facts,
             act,
+            pin,
             since,
             asked: false,
             look: Look::NotViewed { since: None },
             pushed_here: false,
+            performing: false,
         });
         Ok(Refreshed::Moved)
     }
@@ -1533,21 +1641,56 @@ impl Holds {
     /// ask keeps its asked mark only while every fact shows as it did; a moved head retires the
     /// ask for one at the new head (Q242). What the window must redraw is said: each ask that
     /// moved, and each whose facts changed at the same head (Q277).
-    pub fn watch(&self, read: &dyn Fn(&MergeKey) -> Option<(MergeKey, Facts)>) -> Vec<Watched> {
+    ///
+    /// **`landed` is read first** (#9038): whether the forge has the request already queued or
+    /// merged at the ask's own head and into its own base (#9056), or closed without merging at
+    /// any (#8659) ([`landed`]).
+    /// Where it has, the ask goes, and its chat's slot with it, and is said
+    /// [`Watched::Settled`], and nothing is merged or queued: the watch only reads. Where it says
+    /// open, or nothing, `read` is asked as before, so a head that moved is still asked again.
+    pub fn watch(
+        &self,
+        landed: &dyn Fn(&MergeKey) -> Option<crate::forge::pr::Landing>,
+        read: &dyn Fn(&MergeKey) -> Option<(MergeKey, Facts)>,
+    ) -> Vec<Watched> {
         let mut watched = Vec::new();
         let waiting = self.lock().clone();
         for one in waiting {
+            // A row whose press is at the forge is its press's to answer: the watch leaves it.
+            if one.performing {
+                continue;
+            }
+            if let Some(landing @ (Landing::Queued | Landing::Merged | Landing::Closed)) =
+                landed(&one.key)
+            {
+                let mut held = self.lock();
+                let before = held.len();
+                held.retain(|it| !(it.session == one.session && it.key == one.key));
+                if held.len() < before {
+                    watched.push(Watched::Settled {
+                        session: one.session,
+                        key: one.key,
+                        landing,
+                    });
+                }
+                continue;
+            }
             let Some((now, facts)) = read(&one.key) else {
                 continue;
             };
             let same = now == one.key;
-            if self
-                .refresh(one.session, &one.key, now.clone(), facts, Reread::Watches)
-                .is_err()
-            {
+            let Ok(refreshed) =
+                self.refresh(one.session, &one.key, now.clone(), facts, Reread::Watches)
+            else {
                 continue;
-            }
-            if !same {
+            };
+            if refreshed == Refreshed::Retired {
+                watched.push(Watched::Retired(HeadMoved {
+                    session: one.session,
+                    was: one.key,
+                    now,
+                }));
+            } else if !same {
                 watched.push(Watched::Moved(HeadMoved {
                     session: one.session,
                     was: one.key,
@@ -1587,14 +1730,17 @@ impl Holds {
             .map(|one| one.key.clone())
     }
 
-    /// **The person's press**: chat `session`'s ask for `key` is taken out, so a second press
-    /// merges nothing, the forge is read again, and asked to merge exactly `key` by the repo's
-    /// own method, only while it still merges into `key.base` (Q239). `seen` is the ruleset
+    /// **The person's press**: chat `session`'s ask for `key` stays listed, marked as being
+    /// performed (#9023), so a second press answers [`NotMerged::Performing`] and merges
+    /// nothing. The forge is read again, and asked to merge exactly `key` by the repo's own
+    /// method, only while it still merges into `key.base` (Q239). `seen` is the ruleset
     /// state the person's row showed: unless it is the one the ask holds, nothing is merged and
     /// the ask waits, showing what purlis read (R-150). Where the base moved or the forge
     /// refuses, the ask waits again, as it was, unless the chat's try again raised a newer ask
-    /// for the request meanwhile: then one row stands for it, the newer. `by` is the human who
-    /// pressed, which no chat can be.
+    /// for the request meanwhile: then one row stands for it, the newer. An ask that is gone when
+    /// the refusal comes (its chat closed, its head moved, the request settled) stays gone.
+    /// The performing mark is cleared on every exit, a panic in the forge call included. `by`
+    /// is the human who pressed, which no chat can be.
     pub fn press(
         &self,
         session: u32,
@@ -1609,13 +1755,23 @@ impl Holds {
                 .iter()
                 .position(|one| one.session == session && one.key == *key)
                 .ok_or(NotMerged::NotHeld)?;
+            if held[at].performing {
+                return Err(NotMerged::Performing);
+            }
             if !held[at].asked {
                 return Err(NotMerged::NotAsked);
             }
             if held[at].facts.ruleset.seen() != seen {
                 return Err(NotMerged::RulesetChanged);
             }
-            held.remove(at)
+            // The ask stays listed while the forge is called, marked as being performed.
+            held[at].performing = true;
+            held[at].clone()
+        };
+        let _performing = Performing {
+            holds: self,
+            session,
+            key,
         };
         let shown = taken.facts.squash;
         let act = taken.act;
@@ -1654,28 +1810,44 @@ impl Holds {
                 }
                 .map_err(NotMerged::Forge)
             });
+        let mut held = self.lock();
+        let at = held
+            .iter()
+            .position(|one| one.session == session && one.key == *key);
         match merged {
-            Ok(merged) => Ok((by.scope(), merged)),
+            Ok(merged) => {
+                if let Some(at) = at {
+                    held.remove(at);
+                }
+                Ok((by.scope(), merged))
+            }
             Err(why) => {
-                let mut held = self.lock();
-                if !held
-                    .iter()
-                    .any(|one| one.session == session && one.key.same_request(key))
-                {
-                    held.push(taken);
+                // Still listed: it waits again, as it was (with the method now shown). An ask
+                // gone meanwhile (its chat closed, its head moved, the request settled) stays
+                // gone.
+                if let Some(at) = at.filter(|_| !taken.asked) {
+                    held[at].facts.squash = taken.facts.squash;
+                    held[at].asked = false;
                 }
                 Err(why)
             }
         }
     }
 
-    /// **The person's Don't merge**: the ask waits no more and nothing is merged. Answers
-    /// whether it was waiting.
-    pub fn dont_merge(&self, session: u32, key: &MergeKey, _by: Answerer) -> bool {
+    /// **The person's Don't merge**: the ask waits no more and nothing is merged. An ask whose
+    /// press is at the forge is not taken back, its answer is still to come:
+    /// [`NotMerged::Performing`]. One that was not waiting answers [`NotMerged::NotHeld`].
+    pub fn dont_merge(&self, session: u32, key: &MergeKey, _by: Answerer) -> Result<(), NotMerged> {
         let mut held = self.lock();
-        let before = held.len();
-        held.retain(|one| !(one.session == session && one.key == *key));
-        held.len() != before
+        let at = held
+            .iter()
+            .position(|one| one.session == session && one.key == *key)
+            .ok_or(NotMerged::NotHeld)?;
+        if held[at].performing {
+            return Err(NotMerged::Performing);
+        }
+        held.remove(at);
+        Ok(())
     }
 
     /// Chat `session` has closed: none of its merge asks waits.
@@ -1686,6 +1858,24 @@ impl Holds {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(of, _, _)| *of != session);
+    }
+}
+
+/// **Clears an ask's performing mark on every exit of its press** (#9023), a panic in the forge
+/// call included, so the ask can be pressed and dismissed again.
+struct Performing<'a> {
+    holds: &'a Holds,
+    session: u32,
+    key: &'a MergeKey,
+}
+
+impl Drop for Performing<'_> {
+    fn drop(&mut self) {
+        for one in self.holds.lock().iter_mut() {
+            if one.session == self.session && one.key == *self.key {
+                one.performing = false;
+            }
+        }
     }
 }
 

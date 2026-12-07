@@ -199,7 +199,8 @@ fn by(mode: &Mode) -> &'static str {
 }
 
 /// **Who holds `at`, as a kept reason**, among the chats `open`: `None` where nothing does. Not
-/// knowing who is open, a chat with no id, and claims that cannot be read each hold it.
+/// knowing who is open and claims that cannot be read each hold it; a chat with no id holds it
+/// only beside a claim whose chat is not open by its id (#8867).
 fn holder(
     plane: &Path,
     asked: &Asked<'_>,
@@ -208,10 +209,25 @@ fn holder(
     open: &crate::dispatchplace::OpenChats,
 ) -> Option<PruneKept> {
     let me = asked.asker.who.chat.as_deref();
+    finished::held::held(plane, at, path, open, me).map(finished::held::Holder::kept)
+}
+
+/// **[`holder`], once the folder is marked** (R-157): a chat found there now started in it after
+/// it was judged, and is said so in design §3.6's words; who is open not known keeps its own.
+fn holder_since_marked(
+    plane: &Path,
+    asked: &Asked<'_>,
+    at: &Located,
+    path: Option<&Path>,
+    open: &crate::dispatchplace::OpenChats,
+) -> Option<PruneKept> {
+    let me = asked.asker.who.chat.as_deref();
     finished::held::held(plane, at, path, open, me).map(|holder| match holder {
-        finished::held::Holder::Chat { why, .. } | finished::held::Holder::NotKnown(why) => {
-            PruneKept::HeldOpen(why)
-        }
+        finished::held::Holder::Chat { by, .. } => PruneKept::HeldBy {
+            by,
+            why: super::said::CHAT_MEANWHILE.to_owned(),
+        },
+        not @ finished::held::Holder::NotKnown { .. } => not.kept(),
     })
 }
 
@@ -488,7 +504,7 @@ fn claim_for_a_chat(
     let _claims = piececlaim::locked_for(plane, &at.workspace, asked.who, now)
         .map_err(PruneKept::HeldOpen)?;
     open.live = piececlaim::live_with_claims_since(plane, &at.workspace, open.live, since);
-    if let Some(kept) = holder(plane, asked, at, path, &open) {
+    if let Some(kept) = holder_since_marked(plane, asked, at, path, &open) {
         return Err(kept);
     }
     // A chat with no id judges as any chat does, and takes no claim, having none to log.
@@ -497,9 +513,11 @@ fn claim_for_a_chat(
     }
     let judged = piececlaim::Judged::ByAChat(open.live.as_deref());
     piececlaim::take_for_removal(plane, at, asked.asker.who, judged, now).map_err(|not| match not {
-        piececlaim::NotTaken::Held(why) | piececlaim::NotTaken::Unrecorded(why) => {
-            PruneKept::HeldOpen(why)
+        // Another chat's claim, taken since the folder was marked.
+        piececlaim::NotTaken::Held(_) => {
+            PruneKept::HeldOpen(super::said::CHAT_MEANWHILE.to_owned())
         }
+        piececlaim::NotTaken::Unrecorded(why) => PruneKept::HeldOpen(why),
     })
 }
 
@@ -535,7 +553,7 @@ fn confirm_in_place(
     // Last, nearest the act: who is open and who holds it, so a chat that claims it while the
     // reads above take their time is still found.
     let after = super::who_is_open(asked);
-    holder(plane, asked, at, path, &after)
+    holder_since_marked(plane, asked, at, path, &after)
 }
 
 /// **The folders of `folder`'s workspace that link into it now**, each as `<repo> · <piece>`,
@@ -549,7 +567,8 @@ fn links_into(
 ) -> Result<Vec<String>, String> {
     let ws = folder.ws.as_str();
     let listed = finished::folders(plane, ws)?;
-    let (mut unread, paths) = finished::linkable(plane, ws, &listed);
+    let going = |one: &finished::Folder| super::reading::going_away(plane, asked.records, ws, one);
+    let (mut unread, paths) = finished::linkable(plane, ws, &listed, &going);
     let there = paths
         .into_iter()
         .map(|(one, real)| {
@@ -568,7 +587,7 @@ fn links_into(
             (one, real, targets)
         })
         .collect();
-    finished::linked(there, &mut unread)
+    finished::linked(there, &mut unread, &going)
         .map(|links| finished::linking_into(&links, &plain(folder)))
         .map_err(|unread| finished::unread_links(&unread))
 }
@@ -1362,6 +1381,37 @@ fn purlis_s_own(who: &Who) -> Who {
 /// lock this run can take; a lock naming an open mark, one whose mark cannot be read, and one
 /// anyone else wrote, each stay. Best-effort: what cannot be read is left, and said in the log.
 pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
+    unlock_where(
+        plane,
+        ws,
+        records,
+        &|steps| matches!(steps, Some(steps) if has_ended(steps)),
+    );
+}
+
+/// **Takes off the registration locks in `ws` whose mark these records do not hold** (A4.2b,
+/// R-152, design §3.5 *Moved and copied projects*): a copied project's clones carry the locks
+/// of the original's marks, and its own records start with none. A lock is taken off only
+/// where its reason names a mark of purlis's, that mark's lock can be taken (no removal of it is
+/// under way here), and no record of it is here; one whose mark is here is that mark's
+/// ([`unlock_ended`] and recovery's rows). Recovery's alone, once the project's arrival has
+/// been followed, so a move's marks are read where they now are.
+///
+/// It runs at every recovery, not only a copy's first: it also takes off the lock of a mark
+/// whose record has gone (R1.2's expiry, once it deletes) or that a move's carry left behind.
+/// Each is a registration whose folder purlis no longer removes, so only the lock goes.
+pub(crate) fn unlock_not_held(plane: &Path, ws: &str, records: &dyn Records) {
+    unlock_where(plane, ws, records, &|steps| steps.is_none());
+}
+
+/// The locks of purlis's in `ws` whose mark's lock can be taken and whose steps, as these
+/// records hold them (`None`: no record of the mark), `unlocks` answers true of, taken off.
+fn unlock_where(
+    plane: &Path,
+    ws: &str,
+    records: &dyn Records,
+    unlocks: &dyn Fn(Option<&[Step]>) -> bool,
+) {
     let repos = match crate::repos::clones(plane, ws) {
         Ok(clones) => clones.repos.into_iter().map(|repo| repo.name),
         Err(why) => {
@@ -1388,10 +1438,10 @@ pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
             let Ok(Some(_held)) = records.lock_mark(&mark) else {
                 continue;
             };
-            let Ok(Some(steps)) = records.steps_of(id) else {
+            let Ok(steps) = records.steps_of(id) else {
                 continue;
             };
-            if !has_ended(&steps) {
+            if !unlocks(steps.as_deref()) {
                 continue;
             }
             match worktree::unlock_registration(plane, ws, &repo, &piece.piece, id) {
@@ -1791,5 +1841,7 @@ pub(super) fn gone_branches(
 
 #[cfg(unix)]
 pub(in crate::sweep) mod moving;
+#[cfg(unix)]
+pub(in crate::sweep) mod recovering;
 #[cfg(test)]
 mod tests;

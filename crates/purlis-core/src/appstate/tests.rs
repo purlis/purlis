@@ -685,3 +685,176 @@ fn a_state_folder_beside_a_workspace_with_no_records_stays_unconfirmed_after_the
         Some(crate::skills::levels::UNCONFIRMED)
     );
 }
+
+/// A project at `old` with removal records of its own in `data`: an intent record, a trash
+/// entry holding a link, a Removed month, the folders seen, the sweep's consent and its clock.
+fn removals_at(data: &Path, old: &Path) -> crate::reopen::CloneSeat {
+    let was = made_in(data, old).unwrap();
+    write(
+        &was.join("removing/01KBX7Q3M2N4P5R6S7T8V9W0XY.jsonl"),
+        "{\"marked\":1}\n",
+    );
+    write(
+        &was.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one/README.md"),
+        "one\n",
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        "README.md",
+        was.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one/link"),
+    )
+    .unwrap();
+    write(
+        &was.join("removed-folders/alpha/2026-11.jsonl"),
+        "{\"old\":1}\n",
+    );
+    // The trash's own marker, which every trash place holds (macOS's indexer leaves it alone).
+    write(&was.join("trash/.metadata_never_index"), "");
+    write(&was.join("folders-seen.json"), "{\"seen\":1}");
+    write(&was.join("sweep-consent.json"), "{\"yes\":true}");
+    write(&was.join("clock.json"), "{\"at\":1}");
+    crate::reopen::CloneSeat::of(old, None)
+}
+
+/// **R-152, R-528: a move carries the removals under way and their records, and a copy none**
+/// (A4.2, #8160): the intent records and each trash entry whole, links and all, by one rename;
+/// Removed's months added to any of the same name; the folders seen. Never the person's consent
+/// to the sweep, which they give again, nor its clock.
+#[test]
+fn a_move_carries_the_removals_and_a_copy_keeps_none() {
+    let data = tempfile::tempdir().unwrap();
+    let old = project();
+    let was = removals_at(data.path(), old.path());
+    let new = moved_to(old.path());
+    std::fs::remove_dir_all(old.path()).unwrap();
+    let root = new.path();
+    // The new key already holds a Removed month of the same name, and a trash of its own, made
+    // by a terminal prune run there before the app opened it: its marker and another mark's
+    // entry.
+    let here = made_in(data.path(), root).unwrap();
+    write(
+        &here.join("removed-folders/alpha/2026-11.jsonl"),
+        "{\"new\":1}\n",
+    );
+    write(&here.join("trash/.metadata_never_index"), "");
+    write(
+        &here.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0ZZ/fix-two/README.md"),
+        "two\n",
+    );
+    let moved = follow_arrival_in(data.path(), root, &was, Arrived::Moved);
+    assert!(moved.left.is_empty(), "{:?}", moved.left);
+    assert!(
+        !in_data(data.path(), old.path()).exists(),
+        "the old app state is let go of once all of it is carried"
+    );
+    assert!(
+        here.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0ZZ/fix-two/README.md")
+            .is_file(),
+        "the new key's own entry stays"
+    );
+    assert!(
+        here.join("removing/01KBX7Q3M2N4P5R6S7T8V9W0XY.jsonl")
+            .is_file()
+    );
+    let entry = here.join("trash/01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one");
+    assert!(entry.join("README.md").is_file(), "{moved:?}");
+    #[cfg(unix)]
+    assert!(
+        std::fs::symlink_metadata(entry.join("link"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "a link in an entry moves as a link"
+    );
+    let month = std::fs::read_to_string(here.join("removed-folders/alpha/2026-11.jsonl")).unwrap();
+    assert!(
+        month.contains("{\"new\":1}") && month.contains("{\"old\":1}"),
+        "{month}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(here.join("folders-seen.json")).unwrap(),
+        "{\"seen\":1}"
+    );
+    assert!(
+        !here.join("sweep-consent.json").exists(),
+        "consent is asked again"
+    );
+    // As the sweep reads it: not given.
+    #[cfg(unix)]
+    assert_eq!(
+        crate::sweep::small::read::<serde_json::Value>(
+            &here,
+            crate::sweep::small::Small::SweepConsent
+        ),
+        serde_json::Value::Null,
+    );
+    assert!(!here.join("clock.json").exists());
+
+    // A copy: the original keeps every one of them, the copy none.
+    let data = tempfile::tempdir().unwrap();
+    let original = project();
+    let was = removals_at(data.path(), original.path());
+    let copy = moved_to(original.path());
+    made_in(data.path(), copy.path()).unwrap();
+    follow_arrival_in(data.path(), copy.path(), &was, Arrived::Copied);
+    let theirs = in_data(data.path(), original.path());
+    let mine = in_data(data.path(), copy.path());
+    for name in ["removing", "trash", "removed-folders", "folders-seen.json"] {
+        assert!(theirs.join(name).exists(), "the original keeps {name}");
+        assert!(!mine.join(name).exists(), "the copy has no {name}");
+    }
+}
+
+/// **The two lists a move carries share no path** (R-152): a store in both would be carried
+/// twice, once file by file and once whole.
+#[test]
+fn the_removals_a_move_carries_are_no_store_carried_otherwise() {
+    for name in REMOVALS_CARRIED_ON_A_MOVE {
+        assert!(
+            CARRIED_ON_A_MOVE
+                .iter()
+                .all(|(carried, _)| *carried != name),
+            "{name} is in both"
+        );
+    }
+}
+
+/// **The carry's name for the trash's marker is the trash's own**: a rename of one would carry
+/// the marker again, and a move into a key with a trash would refuse it for ever.
+#[cfg(unix)]
+#[test]
+fn the_carry_skips_the_trash_s_own_marker_by_its_name() {
+    assert_eq!(super::NEVER_INDEX, crate::sweep::trash::NEVER_INDEX);
+}
+
+/// **An entry of the old trash that cannot be read is said as left** (R-152; review of #9005,
+/// SHOULD 2): so the move keeps the old app state, with the entry inside, rather than removing
+/// it. The rest are carried; the marker is not.
+#[test]
+fn a_trash_entry_that_cannot_be_read_is_left_and_the_rest_carried() {
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("old"), dir.path().join("new"));
+    write(
+        &from.join("01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one/README.md"),
+        "one\n",
+    );
+    write(&from.join(".metadata_never_index"), "");
+    std::fs::create_dir_all(&to).unwrap();
+    let names = [
+        Ok("01KBX7Q3M2N4P5R6S7T8V9W0XY".into()),
+        Err(std::io::Error::other("an unreadable entry")),
+        Ok(".metadata_never_index".into()),
+    ];
+    let mut left = Vec::new();
+    super::trash_entries_carried(names.into_iter(), &from, &to, &mut left);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].contains("an unreadable entry"), "{left:?}");
+    assert!(
+        to.join("01KBX7Q3M2N4P5R6S7T8V9W0XY/fix-one/README.md")
+            .is_file()
+    );
+    assert!(
+        !to.join(".metadata_never_index").exists(),
+        "the marker stays"
+    );
+}

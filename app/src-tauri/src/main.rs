@@ -42,6 +42,12 @@ fn main() {
     if let Some(code) = purlis_core::files::serve_if_asked() {
         std::process::exit(code);
     }
+    // Started by the sweep's queue as a deleting child (A4.1, #8159), where the app's binary is
+    // the one running the queue: delete what the mark's record allows, and exit.
+    #[cfg(unix)]
+    if let Some(code) = purlis_core::sweep::child::delete_if_asked() {
+        std::process::exit(code);
+    }
     // Started again by git as purlis's credential helper, for a git the window runs (#752):
     // answer git from the forge account store and exit.
     if let Some(code) = purlis_core::forge::gitcredential::serve_if_asked() {

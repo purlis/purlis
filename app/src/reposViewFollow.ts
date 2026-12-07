@@ -1,7 +1,15 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { FolderRow, ReposModel, ReposModelChanged } from "./bindings";
+import {
+  commands,
+  REPOS_MODEL_CHANGED,
+  type FolderRow,
+  type PlaneId,
+  type ReposModel,
+  type ReposModelChanged,
+} from "./bindings";
+import { listen, untilStopped } from "./here";
 
 /**
  * **How the Repos view follows the core's model** (V3, #8135; R-304's window side, design §7.2):
@@ -34,6 +42,13 @@ export type Following = {
 
 /** What the view does next: what it now holds, and whether to ask the whole model again. */
 export type Step = { following: Following; ask: boolean };
+
+/** **How long a follower waits to ask again after a failed ask** (the project still opening,
+ *  when no event will come), doubling each time up to {@link LAST_RETRY_MS}. */
+export const FIRST_RETRY_MS = 1_000;
+
+/** The longest wait between two asks that failed. */
+export const LAST_RETRY_MS = 30_000;
 
 /** **At mount**: nothing held, and the first ask out. */
 export const ASKING: Following = { model: undefined, asking: true, out: true, held: [] };
@@ -127,4 +142,79 @@ export function applied(model: ReposModel, event: ReposModelChanged): ReposModel
     return { ...ws, repos };
   });
   return { ...event.head, generation: event.generation, workspaces };
+}
+
+/** Whether `answer` is a model with its list. A real core never answers otherwise; a stand-in
+ *  core in a test may answer `null`, which says nothing is held. */
+function isAModel(answer: unknown): answer is ReposModel {
+  return (
+    typeof answer === "object" &&
+    answer !== null &&
+    Array.isArray((answer as Partial<ReposModel>).set_aside_notices)
+  );
+}
+
+/**
+ * **The loop that follows `plane`'s model**, one copy for every part of the window that does
+ * (the Repos view, the Explorer's set-aside lines; #9134): asked once the window listens for
+ * the event, so none falls between the answer and the listener, then kept by each event in
+ * order. `onStep` is told what the follower now holds, each time it changes. An ask that fails
+ * leaves it as it was and is asked again after a wait that doubles each time, or at the next
+ * event, whichever comes first.
+ *
+ * @returns Its stop: nothing is told after it. The app is told the view is closed once the last
+ *   ask has settled (`repos_model` answers off the window's thread and this on it, so sent at
+ *   once it could land first and leave the window holding the plane, R-305). A window gone first
+ *   has let go already, so a close that cannot be sent is no loss.
+ */
+export function followModel(plane: PlaneId, onStep: (following: Following) => void): () => void {
+  let held: Following = ASKING;
+  let gone = false;
+  /** The last ask sent, settled or not: the close waits for it. */
+  let last: Promise<unknown> = Promise.resolve();
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  const step = ({ following, ask: again }: Step) => {
+    held = following;
+    onStep(held);
+    if (again) ask();
+  };
+  const fails = () => {
+    if (gone) return;
+    held = failed(held);
+    onStep(held);
+    const wait = Math.min(FIRST_RETRY_MS * 2 ** failures, LAST_RETRY_MS);
+    failures += 1;
+    retry = setTimeout(() => {
+      retry = undefined;
+      if (!gone) step(retried(held));
+    }, wait);
+  };
+  const ask = () => {
+    clearTimeout(retry);
+    retry = undefined;
+    last = commands.reposModel(plane).then((answer) => {
+      if (gone) return;
+      if (answer.status !== "ok") return fails();
+      failures = 0;
+      // An answer that is no model (a stand-in core's) holds nothing, and nothing more is asked.
+      if (!isAModel(answer.data)) return;
+      step(answered(held, answer.data));
+    }, fails);
+  };
+  const listening = listen<ReposModelChanged>(REPOS_MODEL_CHANGED, ({ payload }) => {
+    if (gone || payload.plane !== plane) return;
+    step(heard(held, payload));
+  });
+  const unlisten = untilStopped(listening);
+  listening.then(
+    () => !gone && ask(),
+    () => !gone && ask(),
+  );
+  return () => {
+    gone = true;
+    clearTimeout(retry);
+    unlisten();
+    void last.finally(() => commands.reposViewClosed(plane).catch(() => {}));
+  };
 }

@@ -129,6 +129,119 @@ fn the_window_is_told_a_chat_is_stopped_on_its_prompt_until_its_turn_ends() {
 }
 
 #[test]
+fn a_tool_its_own_run_begins_after_its_turn_ended_is_heard_as_the_prompt_the_app_missed() {
+    // #8904: a task's board stayed at Waiting while it ran commands, its prompt lost after a
+    // slow start. No harness runs a tool of its own outside a turn.
+    use purlis_core::doing::{Kind, Said};
+    use purlis_core::hookwire::Doing;
+    use purlis_core::state::{Event, Waits};
+    let line = |agent: Option<&str>, speaker, doing| Doing {
+        chat: 7,
+        doing,
+        agent: agent.map(str::to_owned),
+        speaker,
+    };
+    let began = || Said::Began {
+        kind: Kind::Command,
+        name: None,
+    };
+    let hooks = claude_code_chat(7);
+    // Mid-turn, nothing was missed.
+    assert!(a_prompt_it_missed(&hooks.board, &line(None, ours(), began())).is_none());
+    apply(
+        &hooks.board,
+        &hooks.plane,
+        &adopted(7, Event::Stop),
+        Waits::default(),
+    );
+    let turns = hooks.board().turns(7);
+
+    // A helper's tool, a nested harness's, a tool that came back and a helper begun are no
+    // turn of the chat's own.
+    for not_its_own in [
+        line(Some("helper-1"), ours(), began()),
+        line(None, speaker(9999, OUR_CONVERSATION), began()),
+        line(
+            None,
+            ours(),
+            Said::Ended {
+                kind: Some(Kind::Command),
+            },
+        ),
+        line(
+            None,
+            ours(),
+            Said::Began {
+                kind: Kind::Helper,
+                name: None,
+            },
+        ),
+    ] {
+        hooks.doing_as_the_socket_does(&not_its_own);
+        assert_eq!(hooks.board().state(7), purlis_core::state::State::Waiting);
+    }
+
+    hooks.doing_as_the_socket_does(&line(None, ours(), began()));
+
+    assert_eq!(hooks.board().state(7), purlis_core::state::State::Running);
+    assert_eq!(hooks.board().turns(7), turns + 1, "a turn counted");
+    // Once: the turn it began is running.
+    assert!(a_prompt_it_missed(&hooks.board, &line(None, ours(), began())).is_none());
+}
+
+#[test]
+fn two_tool_lines_that_each_found_the_prompt_missed_begin_its_turn_once() {
+    // #8904's review: each line checks the board, lets it go, and takes it again to begin the
+    // turn, so on a slow host both lines of one turn find the prompt missed before either
+    // begins it. The second, applied once the first has begun the turn, counts nothing.
+    use purlis_core::doing::{Kind, Said};
+    use purlis_core::state::{Event, Waits};
+    let hooks = claude_code_chat(7);
+    apply(
+        &hooks.board,
+        &hooks.plane,
+        &adopted(7, Event::Stop),
+        Waits::default(),
+    );
+    let turns = hooks.board().turns(7);
+    let began = purlis_core::hookwire::Doing {
+        chat: 7,
+        doing: Said::Began {
+            kind: Kind::Command,
+            name: None,
+        },
+        agent: None,
+        speaker: ours(),
+    };
+    let first = a_prompt_it_missed(&hooks.board, &began).expect("the prompt was missed");
+    let second = a_prompt_it_missed(&hooks.board, &began).expect("still missed for the second");
+
+    assert!(apply_missed(&hooks.board, &hooks.plane, &first, Waits::default()).is_some());
+    assert!(
+        apply_missed(&hooks.board, &hooks.plane, &second, Waits::default()).is_none(),
+        "the turn has begun"
+    );
+    assert_eq!(hooks.board().turns(7), turns + 1, "one turn counted");
+}
+
+#[test]
+fn a_chat_stopped_on_its_prompt_has_missed_no_prompt_when_a_tool_begins() {
+    // #1601 owns that case: the tool about to run may be the call the prompt asks about.
+    use purlis_core::doing::{Kind, Said};
+    let (hooks, _) = stopped_on_its_prompt(7);
+    let began = purlis_core::hookwire::Doing {
+        chat: 7,
+        doing: Said::Began {
+            kind: Kind::Command,
+            name: None,
+        },
+        agent: None,
+        speaker: ours(),
+    };
+    assert!(a_prompt_it_missed(&hooks.board, &began).is_none());
+}
+
+#[test]
 fn a_tool_of_its_own_that_came_back_takes_a_chat_past_its_prompt() {
     // #1601: the person answered the prompt in the task's own pane, which no hook says.
     use purlis_core::doing::{Kind, Said};
@@ -2098,6 +2211,91 @@ fn what_a_chat_is_doing_reaches_the_window_from_its_hooks_and_no_file_the_host_w
             }
         }
     }
+}
+
+#[test]
+fn a_tool_line_on_the_socket_begins_the_turn_whose_prompt_was_missed_and_records_nothing() {
+    // #8904's review: the listener's own wiring, not the test's twin
+    // (`Hooks::doing_as_the_socket_does`). The prompt the app missed begins the turn and is
+    // not written into the event log as a prompt a hook sent.
+    use purlis_core::doing::{Kind, Said};
+    use purlis_core::eventlog::{self, ArgsKey, Log, Recorder};
+    use purlis_core::hookwire::{Doing, send, tell_doing};
+    use purlis_core::state::{Event, State, Waits};
+    let dir = tempfile::tempdir().expect("a directory");
+    let at = Where {
+        within: dir.path().to_path_buf(),
+        socket: dir.path().join("app").join("hooks.sock"),
+    };
+    let plane: PlaneId = serde_json::from_str("\"/plane\"").expect("a plane id");
+    let hooks =
+        Hooks::listening_on(plane, &at, Arc::new(|_| {}), Arc::new(|_| {})).expect("listening");
+    let logs = dir.path().join("events");
+    hooks.record_into(Events::here(Recorder::new(
+        Log::open(&logs, "DEVICE").expect("a log"),
+        ArgsKey::open(&logs).expect("a key"),
+    )));
+    hooks.board().opened(
+        3,
+        Some(purlis_core::harness::Harness::ClaudeCode),
+        Some(OUR_CONVERSATION.to_owned()),
+    );
+    for event in [Event::SessionStart, Event::UserPromptSubmit] {
+        apply(
+            &hooks.board,
+            &hooks.plane,
+            &adopted(3, event),
+            Waits::default(),
+        );
+    }
+    let socket = hooks.socket().expect("a socket").to_path_buf();
+    let token = hooks.token_for(3);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let becomes = |state: State, why: &str| {
+        while hooks.board().state(3) != state {
+            assert!(std::time::Instant::now() < until, "{why}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let logged = || eventlog::read(&logs).map_or(0, |events| events.len());
+
+    // Its turn ends through the socket, so the log is seen to take a hook's report.
+    send(&socket, Some(&token), &adopted(3, Event::Stop)).expect("sent");
+    becomes(State::Waiting, "precondition: the stop reaches the board");
+    while logged() == 0 {
+        assert!(
+            std::time::Instant::now() < until,
+            "precondition: the stop is recorded"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let turns = hooks.board().turns(3);
+    let before = logged();
+
+    tell_doing(
+        &socket,
+        Some(&token),
+        &Doing {
+            chat: 3,
+            doing: Said::Began {
+                kind: Kind::Command,
+                name: None,
+            },
+            agent: None,
+            speaker: ours(),
+        },
+    )
+    .expect("told");
+
+    becomes(State::Running, "the missed prompt began the turn");
+    assert_eq!(hooks.board().turns(3), turns + 1, "a turn counted");
+    drop(hooks);
+    let kinds: Vec<String> = eventlog::read(&logs)
+        .expect("the log reads")
+        .into_iter()
+        .map(|event| event.kind)
+        .collect();
+    assert_eq!(kinds.len(), before, "nothing more was recorded: {kinds:?}");
 }
 
 #[test]

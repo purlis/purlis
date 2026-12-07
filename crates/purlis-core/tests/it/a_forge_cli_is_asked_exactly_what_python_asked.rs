@@ -1019,10 +1019,12 @@ mod child {
         );
     }
 
-    /// Python's `github._ROLLUP_QUERY`, byte for byte.
+    /// Python's `github._ROLLUP_QUERY`, byte for byte, but for the one field purlis adds: the
+    /// target's `oid`, the commit the rollup is about, which `gl-refresh` records (#8855).
+    /// What Python asked is otherwise asked as it was.
     const ROLLUP_QUERY: &str = "\nquery($owner:String!, $name:String!, $ref:String!) {\n  \
                                 repository(owner:$owner, name:$name) {\n    \
-                                ref(qualifiedName:$ref) { target { ... on Commit {\n      \
+                                ref(qualifiedName:$ref) { target { oid ... on Commit {\n      \
                                 statusCheckRollup { state } } } }\n  }\n}\n";
 
     pub(super) fn rollup(scene: &Scene, code: i32, out: &str) -> PathBuf {
@@ -1156,6 +1158,8 @@ mod child {
                 change: Some(42),
                 ci: Some("success".into()),
                 sigil: "#".into(),
+                // The answer names no commit, so the entry is Python's, field for field.
+                sha: None,
             }
         );
 

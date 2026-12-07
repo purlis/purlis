@@ -87,6 +87,53 @@ fn the_refusal_of_an_unquoted_field_value_names_the_quoted_form() {
     }
 }
 
+/// Quoting the field is named only where the whole call would then pass (#8418): beside another
+/// held word, or on a merge path, the quoted form is held all the same, so naming it would send
+/// the chat round in a circle. Each refusal still names the quoted form where it does pass.
+#[test]
+fn the_quoted_form_is_named_only_where_the_whole_call_would_then_pass() {
+    purlis_core::unsteered!();
+    let wrong: Vec<(&str, String)> = [
+        (
+            "gh api -X PATCH repos/o/r/issues/12 -f milestone=$m -f title=$T",
+            "gh api -X PATCH repos/o/r/issues/12 -f \"milestone=$m\" -f title=$T",
+        ),
+        (
+            "gh api -X PATCH repos/o/r/issues/12 -f milestone=$m --raw-field title=$(cat t)",
+            "gh api -X PATCH repos/o/r/issues/12 -f \"milestone=$m\" --raw-field title=$(cat t)",
+        ),
+        (
+            "gh api -X PUT repos/o/r/pulls/5/merge -f sha=$S",
+            "gh api -X PUT repos/o/r/pulls/5/merge -f \"sha=$S\"",
+        ),
+        (
+            "gh api -X PATCH repos/o/r/pulls/5 -f base=$B",
+            "gh api -X PATCH repos/o/r/pulls/5 -f \"base=$B\"",
+        ),
+        (
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=$S",
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -f \"sha=$S\"",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(cmd, quoted)| {
+        // The form a refusal could name is held: it is no way out.
+        assert!(merge_reason(quoted).is_some(), "not held: {quoted}");
+        let said = merge_reason(cmd).expect("held");
+        (said.contains("Quote the field whole") || said.contains("double-quoted"))
+            .then_some((cmd, said))
+    })
+    .collect();
+    assert!(
+        wrong.is_empty(),
+        "names a quoted form that is held: {wrong:#?}"
+    );
+    // Where quoting is no way out, the refusal says to write the value out.
+    let said = merge_reason("gh api -X PATCH repos/o/r/issues/12 -f milestone=$m -f title=$T")
+        .expect("held");
+    assert!(said.contains("Write the value out"), "{said}");
+}
+
 #[test]
 fn a_shell_filled_endpoint_method_or_field_name_stays_held() {
     purlis_core::unsteered!();

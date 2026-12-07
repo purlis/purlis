@@ -37,6 +37,7 @@ function piece(name: string): Piece {
     piece: name,
     path: `${PLANE}/${name}`,
     branch: name,
+    name: name,
     wired: true,
     stale: false,
     said: "",

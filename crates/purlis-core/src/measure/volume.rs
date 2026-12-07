@@ -106,3 +106,18 @@ pub fn mount(at: &Path) -> io::Result<Mount> {
         "free space is not read on Windows yet",
     ))
 }
+
+/// **This machine's filesystems** ([`super::Volume`]): [`free`] and [`mount`], as the system
+/// answers them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThisMachine;
+
+impl super::Volume for ThisMachine {
+    fn free(&self, at: &Path) -> io::Result<(u64, u64)> {
+        free(at)
+    }
+
+    fn mount(&self, at: &Path) -> io::Result<Mount> {
+        mount(at)
+    }
+}

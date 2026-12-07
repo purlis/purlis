@@ -256,6 +256,44 @@ fn a_chat_on_a_link_relayed_before_its_pool_moved_on_is_judged_by_the_runner_it_
     assert_eq!(draining.definition, new.definition, "the one pool");
 }
 
+/// **A link named as its host names it now, `<pool>/<runner>@<key>`** (#8734): it is judged by
+/// the runner kept under that name with that key, the key its link was pinned to, and one that
+/// names another key than the one kept is refused.
+#[test]
+fn a_chat_on_a_link_named_with_its_runners_key_is_judged_by_the_runner_kept_with_that_key() {
+    let config = a_pool_with_a_runner_draining();
+    let here = || Ok("/var/run/docker.sock".into());
+    let pinned = "12".repeat(32);
+
+    let draining = Bound::over_the_link_with(
+        here(),
+        config.path(),
+        "first",
+        Some(&format!("first/first@{pinned}")),
+    )
+    .unwrap();
+    let new = Bound::over_the_link_with(
+        here(),
+        config.path(),
+        "first",
+        Some(&format!("first/first-01234567@{pinned}")),
+    )
+    .unwrap();
+    assert_eq!(draining.runner, "01JB0DRAINING000000000000000");
+    assert_eq!(new.runner, "01JB0NEW00000000000000000000");
+
+    for reached in [
+        format!("first/first@{}", "ee".repeat(32)),
+        format!("first/first-01234567@{}", "ee".repeat(32)),
+        "first/first@".to_owned(),
+    ] {
+        assert!(
+            Bound::over_the_link_with(here(), config.path(), "first", Some(&reached)).is_err(),
+            "{reached}"
+        );
+    }
+}
+
 /// **A chat that ran without the sandbox on a Docker pool's runner bars tools and tokens there**,
 /// as it bars browser logins, whichever runner of the pool the link reached.
 #[test]
