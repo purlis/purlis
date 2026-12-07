@@ -727,6 +727,62 @@ describe("alerts the app raises, several at once", () => {
   });
 });
 
+describe("alerts the app raises, as they leave and return", () => {
+  it("counts no phantom answer when the one shown and a waiting one leave in the same commit", async () => {
+    function Three({ gone }: { gone: boolean }) {
+      return (
+        <>
+          <Asked raised={!gone} title="First policy" />
+          <Asked raised={!gone} title="Second policy" />
+          <Asked title="Third policy" />
+        </>
+      );
+    }
+    const { rerender } = render(<Three gone={false} />);
+    expect(await opened("First policy")).toHaveTextContent("1 of 3");
+    rerender(<Three gone />);
+    // The first was shown and is gone (one answered); the second never was: "2 of 2", not "3 of 3".
+    const third = await opened("Third policy");
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(third).toHaveTextContent("2 of 2");
+  });
+
+  it("keeps the order raised across several returns of a project, and counts right each time", async () => {
+    function Window({ front }: { front: boolean }) {
+      return (
+        <>
+          <ProjectShownProvider value={front}>
+            <Asked title="X1 policy" />
+            <Asked title="X2 policy" />
+          </ProjectShownProvider>
+          <Asked title="W policy" />
+        </>
+      );
+    }
+    const { rerender } = render(<Window front />);
+    expect(await opened("X1 policy")).toHaveTextContent("1 of 3");
+    for (let again = 0; again < 3; again += 1) {
+      rerender(<Window front={false} />);
+      const w = await opened("W policy");
+      expect(w).not.toHaveTextContent(/\d of \d/);
+      rerender(<Window front />);
+      await waitFor(() => expect(w).toHaveTextContent("1 of 3"));
+      expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
+    }
+  });
+
+  it("does not open on a keydown heard between its raise and the look a task later", async () => {
+    const { rerender } = render(<Asked raised={false} />);
+    rerender(<Asked raised />);
+    // The raise has joined the queue; its deferred look has not run yet.
+    fireEvent.keyDown(document.body, { key: "Enter", code: "Enter" });
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.keyUp(document.body, { key: "Enter", code: "Enter" });
+    await opened();
+  });
+});
+
 describe("what a raised alert gives a screen reader and the keyboard", () => {
   it("is busy while a press is in flight, and takes no second press meanwhile", async () => {
     let land: () => void = () => {};
