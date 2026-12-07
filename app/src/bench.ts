@@ -869,13 +869,15 @@ async function work(plan: Plan): Promise<unknown> {
       // A split redraws the pane it splits as well, so the pane being timed is the first one
       // to open for a session that was not already on screen.
       const showing = new Set(onScreen().keys());
+      let mine: typeof awaited;
       const opened = new Promise<number>((found) => {
-        awaited = (session) => {
+        mine = (session) => {
           if (showing.has(session)) return;
           awaited = undefined;
           subject = session;
           found(session);
         };
+        awaited = mine;
       });
       const from = performance.now();
       if (plan.kind === "switch") {
@@ -886,7 +888,11 @@ async function work(plan: Plan): Promise<unknown> {
       const session = await Promise.race([
         opened,
         sleep((plan.kind === "split" ? plan.patienceMs : undefined) ?? 30_000).then(() => {
-          awaited = undefined;
+          // **Only its own wait** (main's budget run, job 144880330642): this give-up runs out
+          // whether the pane came or not, and by then `awaited` can be a later job's. A switch
+          // answered thirty seconds before cleared the next `next pane`'s wait, whose shell
+          // opened in the tab in front and was never heard.
+          if (awaited === mine) awaited = undefined;
           return undefined;
         }),
       ]);

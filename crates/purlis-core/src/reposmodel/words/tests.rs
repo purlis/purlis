@@ -344,7 +344,7 @@ fn working_kind_places_each_row_in_its_sub_group() {
         })
     );
     let mut open = facts(None, vec![Kept::Not(NotFinished::Ahead)]);
-    open.open_request = true;
+    open.open_request = Some(8015);
     assert_eq!(kind(&open), Some(WorkingKind::WaitingOnRequest));
     for cause in [
         NotFinished::Ahead,
@@ -801,7 +801,8 @@ fn a_needs_you_row_s_act_is_named_from_the_one_list_m2_registers() {
             "openCheck",
             "startChat",
             "wireAgain",
-            "mergeWorktree"
+            "mergeWorktree",
+            "landChange"
         ]
     );
     let conflict = FolderNeedsYou::Conflict { request: 8005 };
@@ -892,4 +893,88 @@ fn text_anyone_could_write_loses_every_character_drawn_as_nothing() {
             hidden as u32
         );
     }
+}
+
+/// **A 120-character hyphenated branch, as a chat's cut names it** (#8804): its ticket, its words
+/// parted by hyphens, its id tail.
+pub(in crate::reposmodel) const A_LONG_HYPHENATED_BRANCH: &str = "8804-when-a-person-clicks-a-branch-in-the-repos-view-the-sidebar-file-list-opens-narrowed-to-that-branch-folder-g0kzqdjs";
+
+#[test]
+fn a_folder_is_named_as_its_row_with_a_title_without_one_and_on_a_long_branch() {
+    // D28.37: the listing the Explorer reads names a folder by the rule its row is named by.
+    let titled = FolderRow {
+        title: Some("Prototype the narrowed file list 7998".to_owned()),
+        ..a_row("7998-narrow-the-explorer-t7dxtpke", FolderState::Unfinished)
+    };
+    let plain = a_row("7998-narrow-the-explorer-t7dxtpke", FolderState::Unfinished);
+    let long = a_row(A_LONG_HYPHENATED_BRANCH, FolderState::Unfinished);
+    let detached = FolderRow {
+        branch: None,
+        ..a_row("repos-view-rows-0000", FolderState::Unfinished)
+    };
+    let empty = FolderRow {
+        branch: Some(String::new()),
+        ..a_row("repos-view-rows-0000", FolderState::Unfinished)
+    };
+    let unseen = FolderRow {
+        branch: Some("\u{200b}".to_owned()),
+        ..a_row("repos-view-rows-0000", FolderState::Unfinished)
+    };
+    for row in [&titled, &plain, &long, &detached, &empty, &unseen] {
+        assert_eq!(
+            folder_name(
+                row.title.as_deref(),
+                row.branch.as_deref(),
+                row.piece.as_deref()
+            ),
+            said(row).name,
+            "{:?}",
+            row.branch
+        );
+    }
+    assert_eq!(said(&titled).name, "Prototype the narrowed file list");
+    assert_eq!(said(&plain).name, "Narrow the explorer");
+    assert_eq!(said(&unseen).name, "Repos view rows 0000");
+}
+
+#[test]
+fn a_long_hyphenated_branch_is_named_in_words_that_end_at_a_word() {
+    let name = said(&a_row(A_LONG_HYPHENATED_BRANCH, FolderState::Unfinished)).name;
+    assert_eq!(
+        name,
+        "When a person clicks a branch in the repos view the sidebar file list opens…"
+    );
+}
+
+#[test]
+fn the_narrowed_head_s_story_reads_the_long_branch_s_name_as_core_makes_it() {
+    // The story draws the name core makes, never one cleaned in the window (#8804).
+    let name = said(&a_row(A_LONG_HYPHENATED_BRANCH, FolderState::Unfinished)).name;
+    crate::reposmodel::tests::assert_snapshot(
+        "../../app/src/aLongBranchNamed.json",
+        &serde_json::json!({ "branch": A_LONG_HYPHENATED_BRANCH, "name": name }),
+    );
+}
+
+#[test]
+fn a_folder_whose_branch_is_said_as_nothing_is_named_by_its_own_name() {
+    // D28.30: a name is never drawn empty; an empty branch is no branch, nor is one git accepts
+    // made only of what draws as nothing (#8930's review).
+    for branch in ["", "\u{200b}", "\u{200b}\u{feff}\u{2066}"] {
+        assert_eq!(
+            folder_name(None, Some(branch), Some("repos-view-rows")),
+            "Repos view rows",
+            "{branch:?}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_whose_branch_and_own_name_say_nothing_is_still_named() {
+    // D28.30: with nothing to say, the fixed word, never "".
+    assert_eq!(
+        folder_name(None, Some("\u{200b}"), Some("\u{200b}")),
+        "Unnamed folder"
+    );
+    assert_eq!(folder_name(None, None, None), "Unnamed folder");
 }

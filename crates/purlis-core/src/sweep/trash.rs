@@ -583,3 +583,260 @@ fn never_indexed(trash: &PrivateDirectory) -> io::Result<()> {
         other => other,
     }
 }
+
+/// **A folder in a trash place that no mark allows the deleter to touch** (R-141, design §3.5
+/// *Deletion* 1): no ULID, or one with no record in `<state>/removing/`. The automatic deleter
+/// leaves it whatever it holds; A4.2's doctor row lists it with its size and a command the
+/// person may run to delete it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leftover {
+    /// The folder, as its trash place names it.
+    pub path: std::path::PathBuf,
+    /// The bytes of the files below it, links not followed; `None` where some of it could not
+    /// be read, or it is deeper than the walk goes.
+    pub bytes: Option<u64>,
+    /// A command that deletes it, for the person to run.
+    pub command: String,
+    /// Where the entry itself could not be read, the system's why: it is listed all the same,
+    /// with no size, since purlis cannot tell it from a folder.
+    pub unread: Option<String>,
+}
+
+/// **The folder `below` in the trash place `root`'s `trash/`, held** (#8881 review): `trash/`
+/// opened and checked this user's alone, then each part of `below` opened `O_NOFOLLOW` through
+/// the descriptor of the one above it, starting from the very descriptor the check was made
+/// on, so a walk never descends through a `trash/` other than the one judged.
+pub(crate) fn held_in(root: &Path, below: &str) -> io::Result<HeldDirectory> {
+    let mut held = HeldDirectory::open_below(root, Path::new(""))?
+        .private_dir(DIR, false)?
+        .held()?;
+    for part in below.split('/').filter(|part| !part.is_empty()) {
+        held = held.open_dir(part)?;
+    }
+    Ok(held)
+}
+
+/// **One entry of a trash place as a leftover**: `read` is what reading it answered, and
+/// `bytes` its size, asked only of a folder. A file beside the mark folders is no entry (`None`);
+/// one gone since it was listed is none either; one that could not be read is listed with its
+/// why.
+fn leftover_of(
+    path: std::path::PathBuf,
+    read: io::Result<purlis_same_user::Stat>,
+    bytes: impl FnOnce() -> Option<u64>,
+) -> Option<Leftover> {
+    let unread = match read {
+        Ok(read) if read.kind == EntryKind::Folder => None,
+        Ok(_) => return None,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return None,
+        Err(why) => Some(why.to_string()),
+    };
+    let bytes = if unread.is_some() { None } else { bytes() };
+    let command = format!(
+        "rm -rf -- {}",
+        crate::shellseg::shell_quote(&path.to_string_lossy())
+    );
+    Some(Leftover {
+        path,
+        bytes,
+        command,
+        unread,
+    })
+}
+
+/// **The leftovers of the trash places `places`** ([`Leftover`]): each folder of their `trash/`
+/// whose name is not a mark with a record in `state`'s `removing/`. Read through held
+/// descriptors, `O_NOFOLLOW`; a trash place that is not there has none. Files beside the mark
+/// folders (the kept manifests, `.metadata_never_index`, the reserve) are not entries. An entry
+/// that cannot be read is listed with why, said in the log, and never hides the others; a size is
+/// walked no deeper than `depth` (`Limits::manifest_depth`).
+pub fn leftovers(places: &[&Path], state: &Path, depth: usize) -> io::Result<Vec<Leftover>> {
+    let records = state.join(super::intent::DIR);
+    let mut found = Vec::new();
+    for place in places {
+        let trash = match HeldDirectory::open_below(place, Path::new(DIR)) {
+            Ok(trash) => trash,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+            Err(why) => return Err(why),
+        };
+        for name in trash.names()? {
+            let marked = ulid::Ulid::from_string(&name).is_ok()
+                && std::fs::symlink_metadata(records.join(format!("{name}.jsonl")))
+                    .is_ok_and(|meta| meta.is_file());
+            if marked {
+                continue;
+            }
+            let path = trash.path().join(&name);
+            let read = trash.stat(&name);
+            if let Err(why) = &read {
+                tracing::warn!("purlis: a trash entry could not be read: {name}: {why}");
+            }
+            if let Some(left) = leftover_of(path, read, || bytes_of(&trash, &name, depth)) {
+                found.push(left);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// **What purlis left in its trash places** (R-501, design §10, D24.6): the entries no app of
+/// purlis's will delete by itself, and apart from them the set-aside ones, which the person is
+/// shown by their notice (R-628).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Left {
+    /// Each entry with no mark, or whose mark did not end `removed`, or cannot be read, or ended
+    /// `removed` where the deleting child refuses it ([`super::child::refuses`]), by path.
+    pub leftovers: Vec<Leftover>,
+    /// Where each set-aside entry stands, by path.
+    pub set_aside: Vec<std::path::PathBuf>,
+}
+
+/// **[`Left`] of the trash places `places`**, marks read from `records` and the deleting child
+/// asked of in the data home `data`. Read through held descriptors, `O_NOFOLLOW`; a trash place
+/// that is not there has none. An entry ended `removed` that the child will delete is waiting,
+/// not left. It writes nothing.
+pub fn left(
+    places: &[&Path],
+    records: &super::intent::StateRecords,
+    data: Option<&Path>,
+    depth: usize,
+) -> io::Result<Left> {
+    use super::StepKind;
+    use super::intent::MarkFile;
+
+    let mut left = Left::default();
+    for place in places {
+        let trash = match HeldDirectory::open_below(place, Path::new(DIR)) {
+            Ok(trash) => trash,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => continue,
+            Err(why) => return Err(why),
+        };
+        for name in trash.names()? {
+            if let Ok(id) = ulid::Ulid::from_string(&name)
+                && let Some(MarkFile::Lines(lines)) = records.read(id)?
+            {
+                let last = super::intent::last_step(&lines).map(|line| line.step.kind());
+                if matches!(last, Some(StepKind::SetAside | StepKind::DeleteAsked)) {
+                    let at = super::intent::last_set_aside(&lines).map(|(at, _)| at);
+                    // Its place, where it is plainly below its root; else the entry is
+                    // listed as it stands in the trash.
+                    if let Some(path) = at.and_then(|at| records.place_below(at)) {
+                        left.set_aside.push(path);
+                        continue;
+                    }
+                }
+                let removed = lines
+                    .iter()
+                    .any(|line| line.step.kind() == StepKind::Removed);
+                if removed
+                    && last != Some(StepKind::Deleted)
+                    && super::child::refuses(data, id).is_none()
+                {
+                    continue;
+                }
+            }
+            let path = trash.path().join(&name);
+            let read = trash.stat(&name);
+            if let Some(found) = leftover_of(path, read, || bytes_of(&trash, &name, depth)) {
+                left.leftovers.push(found);
+            }
+        }
+    }
+    left.leftovers.sort_by(|a, b| a.path.cmp(&b.path));
+    left.set_aside.sort();
+    Ok(left)
+}
+
+/// **The bytes below the folder at `path`**, walked as a trash entry's are, through held
+/// descriptors, never into another device, no deeper than `depth`: `None` where it cannot be
+/// told.
+pub fn size_of(path: &Path, depth: usize) -> Option<u64> {
+    let (above, name) = (path.parent()?, path.file_name()?.to_str()?);
+    let held = HeldDirectory::open_below(above, Path::new("")).ok()?;
+    bytes_of(&held, name, depth)
+}
+
+/// The bytes of the files below the folder `name` in `above`, walked through held descriptors,
+/// links not followed, never into another device, no deeper than `depth`. What waits is a
+/// folder's path below `name`, never an open handle, so a wide folder holds no more than a
+/// path's worth of descriptors open. `None` where any of it cannot be read, or is deeper.
+fn bytes_of(above: &HeldDirectory, name: &str, depth: usize) -> Option<u64> {
+    let top = above.open_dir(name).ok()?;
+    let dev = top.identity().ok()?.0;
+    let mut bytes: u64 = 0;
+    let mut waiting: Vec<Vec<String>> = vec![Vec::new()];
+    while let Some(rel) = waiting.pop() {
+        let opened = match rel.split_first() {
+            None => None,
+            Some((first, rest)) => {
+                let mut at = top.open_dir(first).ok()?;
+                for part in rest {
+                    at = at.open_dir(part).ok()?;
+                }
+                Some(at)
+            }
+        };
+        let dir = opened.as_ref().unwrap_or(&top);
+        for name in dir.names().ok()? {
+            let read = dir.stat(&name).ok()?;
+            match read.kind {
+                EntryKind::File => bytes = bytes.saturating_add(read.size),
+                EntryKind::Folder if read.dev == dev => {
+                    if rel.len() + 1 >= depth {
+                        return None;
+                    }
+                    let mut below = rel.clone();
+                    below.push(name);
+                    waiting.push(below);
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use purlis_same_user::{EntryKind, Stat};
+
+    #[test]
+    fn a_leftover_that_cannot_be_read_is_listed_with_why() {
+        // The #8881 review: a trash entry whose own stat fails is put in front of the person,
+        // with no size and the system's why, never only logged.
+        let stat = |kind| Stat {
+            dev: 1,
+            ino: 2,
+            kind,
+            size: 0,
+            ctime_ns: 0,
+            mtime_ns: 0,
+            links: 1,
+        };
+        let path = std::path::PathBuf::from("/s/trash/odd");
+        let refused = super::leftover_of(
+            path.clone(),
+            Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            || panic!("no size is asked of an entry that could not be read"),
+        )
+        .expect("listed");
+        assert_eq!(refused.bytes, None);
+        assert!(refused.unread.is_some(), "{refused:?}");
+        assert!(refused.command.starts_with("rm -rf -- "), "{refused:?}");
+        let folder = super::leftover_of(path.clone(), Ok(stat(EntryKind::Folder)), || Some(9))
+            .expect("listed");
+        assert_eq!((folder.bytes, folder.unread), (Some(9), None));
+        assert_eq!(
+            super::leftover_of(path.clone(), Ok(stat(EntryKind::File)), || Some(9)),
+            None,
+            "a file beside the mark folders is no entry"
+        );
+        assert_eq!(
+            super::leftover_of(path, Err(io::Error::from(io::ErrorKind::NotFound)), || None),
+            None,
+            "one gone since it was listed"
+        );
+    }
+}

@@ -230,7 +230,18 @@ pub struct HeadMoved {
 pub enum Watched {
     /// The head moved: the ask was retired for one at the new head.
     Moved(HeadMoved),
+    /// The head moved past the one the chat pinned (#9070): the ask was retired, and none was
+    /// raised at the new head. The chat asks again pinned to it.
+    Retired(HeadMoved),
     /// The head is where it was, and what the ask shows of it changed: chat `session`'s ask
     /// for `key` shows the new read.
     Changed { session: u32, key: MergeKey },
+    /// The forge said chat `session`'s request was already queued or merged at `key`'s head
+    /// (#9038): its ask went, with nothing merged or queued by the watch, and `landing` says
+    /// why.
+    Settled {
+        session: u32,
+        key: MergeKey,
+        landing: crate::forge::pr::Landing,
+    },
 }

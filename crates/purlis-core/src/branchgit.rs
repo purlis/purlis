@@ -139,16 +139,31 @@ pub fn unplaced_said(sub: &str) -> String {
 
 /// The refusal for `cmd`, run in `cwd` by a chat the app gave a sandbox, in the project at
 /// `root`: `(subcommand, sentence)`, or `None`.
+///
+/// A line that does not lex, and may name git or holds a `$`, is refused unread
+/// ([`unread_said`]) in a project with a branch folder ([`any_branch_folder`]): a git in it may
+/// write one.
 pub fn refusal(cmd: &str, cwd: &str, root: &str) -> Option<(String, String)> {
     let cdpath = || std::env::var_os("CDPATH").is_some_and(|it| !it.is_empty());
-    let first = found(cmd, cwd, root, Unplaced::Stop, &cdpath, |sub, post| {
+    let (found, unread) = found(cmd, cwd, root, Unplaced::Stop, &cdpath, |sub, post| {
         writes_the_index(sub, post).then_some(())
-    })
-    .0
-    .into_iter()
-    .next()?;
-    let why = said(&first.sub);
-    Some((first.sub, why))
+    });
+    if let Some(first) = found.into_iter().next() {
+        let why = said(&first.sub);
+        return Some((first.sub, why));
+    }
+    let sub = unread.filter(|_| any_branch_folder(Path::new(root)))?;
+    Some((sub, unread_said()))
+}
+
+/// What a sandboxed chat is told of a line that does not lex and may name git.
+pub fn unread_said() -> String {
+    "cannot read this command: a quote in it is never closed, or it ends in a backslash, so \
+     purlis cannot tell whether a `git` in it writes a branch folder's git record, which this \
+     chat's sandbox does not let it write. Close the quote, or write the script to a file and \
+     run the file. To commit in a branch folder, run `purlis worktree commit -m \"<message>\" \
+     <path>…` from inside the folder, in a call of its own."
+        .to_owned()
 }
 
 /// One `git` on a line, in a branch folder purlis made: what [`found`] reads a line into.
@@ -547,6 +562,13 @@ fn config_reads(post: &[String]) -> bool {
 /// [`Unplaced::Name`], it reads on and names the first git after it that `wanted` names a `T`
 /// for, or that may be an alias, which then runs in a folder it does not know. With
 /// [`Unplaced::Name`], an alias is read too ([`alias_of`]), and one it cannot read is named so.
+///
+/// A line that does not lex is not read. Where only the body lines read as commands for bash 3.2's
+/// hedge stop it lexing, the rest is read, and those lines as [`crate::heredoc::in_place_reading`]
+/// reads them: one of them it cannot read, or whose program the shell fills in, is named
+/// [`SOME_SUBCOMMAND`], unread. Otherwise, with [`Unplaced::Name`], the first git on it that may
+/// write is named ([`unreadable_may_write`]); with [`Unplaced::Stop`], where it may name git or
+/// holds a `$`, it is named [`SOME_SUBCOMMAND`], unread.
 fn found<T: Clone>(
     cmd: &str,
     cwd: &str,
@@ -555,21 +577,161 @@ fn found<T: Clone>(
     cdpath: &dyn Fn() -> bool,
     wanted: impl Fn(&str, &[String]) -> Option<T>,
 ) -> (Vec<InAFolder<T>>, Option<String>) {
-    let mut seen = Vec::new();
-    let mut lost: Option<String> = None;
-    if !shellwrap::prefilter_text(cmd).contains("git") {
+    if !crate::heredoc::may_run_git(cmd) {
+        return (Vec::new(), None);
+    }
+    found_at(cmd, cwd, root, unplaced, cdpath, &wanted, 0)
+}
+
+/// How many scripts a line hands a shell are read as lines of their own, at each level; past
+/// it the line is named [`SOME_SUBCOMMAND`], unread, where it may name git.
+const MOST_SCRIPTS_READ: usize = 64;
+
+/// [`found`] of `cmd`, a command line or a script a shell is handed `depth` levels in.
+fn found_at<T: Clone>(
+    cmd: &str,
+    cwd: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+    depth: usize,
+) -> (Vec<InAFolder<T>>, Option<String>) {
+    let unread = || SOME_SUBCOMMAND.to_owned();
+    if depth > crate::guardcaps::MAX_NESTING {
+        let lost = (shellwrap::may_name(cmd, "git") || cmd.contains('$')).then(unread);
+        return (Vec::new(), lost);
+    }
+    let (mut seen, mut lost) = found_on_its_lines(cmd, cwd, root, unplaced, cdpath, wanted);
+    // Each script a heredoc hands a shell is read as the lines that shell runs: where it
+    // stands inside a quote or a substitution, the line around it reads it as one word.
+    let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
+    if scripts.len() > MOST_SCRIPTS_READ {
+        lost = lost.or_else(|| shellwrap::may_name(cmd, "git").then(unread));
         return (seen, lost);
     }
+    for script in &scripts {
+        let (more, more_lost) = found_at(script, cwd, root, unplaced, cdpath, wanted, depth + 1);
+        seen.extend(more);
+        lost = lost.or(more_lost);
+    }
+    (seen, lost)
+}
+
+/// [`found_at`] of the lines of `cmd` itself, its scripts left to the caller.
+fn found_on_its_lines<T: Clone>(
+    cmd: &str,
+    cwd: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+) -> (Vec<InAFolder<T>>, Option<String>) {
     // A heredoc body no program that runs text is handed is data, and only the substitutions
     // of one the shell expands run (#6293).
-    let cmd = &crate::heredoc::commands_a_shell_runs(cmd);
-    let Some(segments) = shellseg::joined_argv(cmd) else {
-        // A line that does not tokenize cannot be followed, and a git in it may write.
-        if unplaced == Unplaced::Name {
-            lost = unreadable_may_write(cmd, &wanted);
-        }
+    let runs = crate::heredoc::commands_a_shell_runs(cmd);
+    if let Some(segments) = shellseg::joined_argv(&runs) {
+        // A body line a shell may run in place whose program the shell fills in may run git:
+        // it is read as git, as the floor reads it as each program it could be.
+        let (mut seen, mut lost) =
+            found_in_as_git_may(&runs, &segments, cwd, root, unplaced, cdpath, wanted);
+        let in_place = crate::heredoc::in_place_programs_built_as(cmd, "git");
+        let (more, more_lost) = found_in_texts(&in_place, cwd, root, unplaced, cdpath, wanted);
+        seen.extend(more);
+        lost = lost.or(more_lost);
         return (seen, lost);
+    }
+    // A body line read as a command only as bash 3.2's hedge may be prose with a quote left
+    // open: the line is read without those, and each of them on its own, as the shell that
+    // runs them does.
+    let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
+    // A line that does not tokenize cannot be followed, and a git in it may write: what the
+    // reading as words names is kept beside whatever the reading without the hedge finds.
+    let as_words = || match unplaced {
+        Unplaced::Name => unreadable_may_write(&runs, wanted),
+        Unplaced::Stop => None,
     };
+    let Some(segments) = shellseg::joined_argv(&unhedged) else {
+        let lost = match unplaced {
+            Unplaced::Name => as_words(),
+            Unplaced::Stop => (shellwrap::may_name(&runs, "git") || unhedged.contains('$'))
+                .then(|| SOME_SUBCOMMAND.to_owned()),
+        };
+        return (Vec::new(), lost);
+    };
+    let (mut seen, mut lost) =
+        found_in_as_git_may(&unhedged, &segments, cwd, root, unplaced, cdpath, wanted);
+    let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
+    for text in &hedged.texts {
+        if let Some(segments) = shellseg::joined_argv(text) {
+            let (more, more_lost) =
+                found_in_as_git_may(text, &segments, cwd, root, unplaced, cdpath, wanted);
+            seen.extend(more);
+            lost = lost.or(more_lost);
+        }
+    }
+    if hedged.unread_where_it_may_name(cmd, "git") {
+        lost = lost.or_else(|| Some(SOME_SUBCOMMAND.to_owned()));
+    }
+    (seen, lost.or_else(as_words))
+}
+
+/// [`found_in`] of `segments`, which `text` lexes to, and again of `text` with each program the
+/// shell builds written as git, where it may be ([`crate::heredoc::programs_built_as`]).
+fn found_in_as_git_may<T: Clone>(
+    text: &str,
+    segments: &[shellseg::JoinedSegment],
+    cwd: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+) -> (Vec<InAFolder<T>>, Option<String>) {
+    let (mut seen, lost) = found_in(segments, cwd, root, unplaced, cdpath, wanted);
+    let built = crate::heredoc::programs_built_as(text, "git");
+    let (more, more_lost) = found_in_texts(&built, cwd, root, unplaced, cdpath, wanted);
+    seen.extend(more);
+    (seen, lost.or(more_lost))
+}
+
+/// [`found_in`] of each text a line's built programs were written as git in; a text that does not
+/// lex, or a program the line did not place, is named [`SOME_SUBCOMMAND`], unread.
+fn found_in_texts<T: Clone>(
+    built: &crate::heredoc::BuiltAs,
+    cwd: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+) -> (Vec<InAFolder<T>>, Option<String>) {
+    let (mut seen, mut lost) = (Vec::new(), None);
+    for text in &built.texts {
+        match shellseg::joined_argv(text) {
+            Some(segments) => {
+                let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, wanted);
+                seen.extend(more);
+                lost = lost.or(more_lost);
+            }
+            None => lost = lost.or_else(|| Some(SOME_SUBCOMMAND.to_owned())),
+        }
+    }
+    if built.unread {
+        lost = lost.or_else(|| Some(SOME_SUBCOMMAND.to_owned()));
+    }
+    (seen, lost)
+}
+
+/// [`found`], over the line's `segments`, which lexed.
+fn found_in<T: Clone>(
+    segments: &[shellseg::JoinedSegment],
+    cwd: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+) -> (Vec<InAFolder<T>>, Option<String>) {
+    let mut seen = Vec::new();
+    let mut lost: Option<String> = None;
     // A `cd` carries over to the next command only where both run in this shell, in turn.
     let in_turn = |op: &Option<String>| {
         op.as_deref()
@@ -683,7 +845,7 @@ fn found<T: Clone>(
             // git handed to a shell as a string, or fed to one on its standard input, runs
             // where and how that shell says: one that may write a branch is named.
             if lost.is_none()
-                && let Some(sub) = in_a_nested_shell(&call.argv, &argvs, &mut line_read, &wanted, 0)
+                && let Some(sub) = in_a_nested_shell(&call.argv, &argvs, &mut line_read, wanted, 0)
             {
                 lost = Some(sub);
             }
@@ -698,7 +860,7 @@ fn found<T: Clone>(
         let words_added = adds_words(&call);
         if unplaced == Unplaced::Name && words_added {
             if lost.is_none() {
-                lost = may_write_unseen(&call.argv, &wanted, true);
+                lost = may_write_unseen(&call.argv, wanted, true);
             }
             continue;
         }

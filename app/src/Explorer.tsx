@@ -4,6 +4,7 @@
 import { LiveMark } from "./LiveDialog";
 import { NamedNotReadWords, namedNotRead, namedNotReadSaid } from "./ExplorerRefused";
 import { Notice } from "./Notice";
+import { SetAsideLines, useSetAsideNotices } from "./SetAsideLines";
 import {
   Fragment,
   memo,
@@ -501,6 +502,19 @@ export const Explorer = memo(function Explorer({
   if (cockpit !== undefined && !branches.some((one) => branchKey(one) === branchKey(cockpit.ref)))
     branches.push(cockpit.ref);
   const statuses = useBranchStatus(plane, workspace, branches);
+  // A folder purlis set aside, beside the read refusal's line (A4.3, R-641): until X1 mounts
+  // Repos, the only place the person learns of it.
+  const setAside = useSetAsideNotices(workspace === undefined ? undefined : plane);
+  const setAsideLines = workspace !== undefined && (
+    <SetAsideLines
+      notices={setAside.notices}
+      viewIsMounted={setAside.viewIsMounted}
+      workspace={workspace}
+      dismissed={setAside.dismissed}
+      onReveal={setAside.onReveal}
+      onDismiss={setAside.onDismiss}
+    />
+  );
   // A closed repo's row says how many files it changed (#3343), and none of them reads its
   // status for it (#3489): every closed row's count is one ask, which the core answers from what
   // it keeps per clone until the clone moves. An opened repo's status is read as a branch's is.
@@ -1142,6 +1156,7 @@ export const Explorer = memo(function Explorer({
             {state.trouble}
           </ReadRefused>
         )}
+        {part === "whole" && setAsideLines}
         {filterBox}
         {/* Named by the folder and its repo (#8179): a branch folder "Files of one in svc", a
             repo's own folder by the repo alone. */}
@@ -1240,6 +1255,7 @@ export const Explorer = memo(function Explorer({
           onPress={onPress}
           cloning={cloning}
           onReadAgain={onReadAgain}
+          setAside={setAsideLines}
         />
       )}
 
@@ -1634,6 +1650,7 @@ function ReposSection({
   onPress,
   cloning,
   onReadAgain,
+  setAside,
 }: {
   /** Drawn as a view of its own (#1737): its title is the view's, and it does not fold. */
   bare?: boolean;
@@ -1653,6 +1670,8 @@ function ReposSection({
   onPress: (offer: Offer) => void;
   cloning: Cloning | undefined;
   onReadAgain: () => void;
+  /** The set-aside lines, drawn beside the read refusal's (A4.3, R-641). */
+  setAside?: ReactNode;
 }) {
   const { panels, pieces, piecesRefused } = state;
   const clones = panels?.repos ?? [];
@@ -1671,6 +1690,7 @@ function ReposSection({
           {state.trouble}
         </ReadRefused>
       )}
+      {setAside}
 
       {/* The tree is the rows and what holds them. The sentences about the whole region — the
           trouble above, the pending and empty notes and what purlis would not read below —
@@ -3144,12 +3164,14 @@ function cockpitOf(
       path: state.panels?.paths[focus.repo],
     };
   const { piece } = stands;
-  // Named by its branch, or its folder on a detached HEAD; `on` is git's branch alone, which Copy
-  // branch name copies, never the folder's name (#8810).
-  const name = piece?.branch || focus.piece;
+  // Named as core names the folder's Repos row (`RowWords.name`, D28.37, #8804): its branch in
+  // words, cut at a word, or its own name on a detached HEAD; the repo's name alone while its
+  // listing is still to come, never the folder's raw name, which core would then word and the
+  // head would flip (#9089). `on` is git's branch alone, which Copy branch name copies,
+  // never the folder's name (#8810).
   return {
     ref: { repo: focus.repo, piece: focus.piece },
-    name,
+    name: piece?.name ?? focus.repo,
     on: piece?.branch ?? "",
     path: piece?.path,
   };

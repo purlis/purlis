@@ -289,6 +289,22 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
             "a chat that has not said it is done holds it".to_owned(),
         ),
         (
+            PruneKept::HeldBy {
+                by: "Fix it".to_owned(),
+                why: "an open chat stands in it".to_owned(),
+            },
+            "HeldBy",
+            "an open chat stands in it".to_owned(),
+        ),
+        (
+            PruneKept::HeldNotKnown {
+                why: "purlis does not know yet which chats are open".to_owned(),
+                host: Some(crate::dispatchplace::HostUnknown::LinkLost),
+            },
+            "HeldNotKnown",
+            "purlis does not know yet which chats are open".to_owned(),
+        ),
+        (
             PruneKept::StandsIn,
             "Held",
             "this chat stands in it".to_owned(),
@@ -362,6 +378,8 @@ fn each_of_prunes_kept_reasons_maps_onto_one_kept_variant() {
         let named = match &kept {
             Kept::Task(_) => "Task",
             Kept::Held(_) => "Held",
+            Kept::HeldBy { .. } => "HeldBy",
+            Kept::HeldNotKnown { .. } => "HeldNotKnown",
             Kept::Not(_) => "Not",
             Kept::Linked(_) => "Linked",
             Kept::Locked(_) => "Locked",
@@ -407,6 +425,10 @@ fn limits_default_holds_every_number_the_design_fixes() {
             coalesce: Duration::from_millis(250),
             coalesce_measuring: Duration::from_secs(1),
             prompt_floor: minute,
+            merge_fetch_retry: minute,
+            merge_fetch_retry_cap: hour,
+            mergeability_retry: minute,
+            mergeability_retry_cap: minute * 15,
             free_space_every: minute,
             git_timeout: 2 * minute,
             measure_at_most_every: 2 * minute,
@@ -423,6 +445,16 @@ fn limits_default_holds_every_number_the_design_fixes() {
             rename_retries: 3,
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
+            reason_names_at_most: 5,
+            deleters: 1,
+            deleters_at_floor: 2,
+            deleter_lock_retry: Duration::from_secs(30),
+            deleter_lock_retry_most: 10 * minute,
+            deleter_poll: Duration::from_millis(500),
+            deleter_runs_at_most: hour,
+            deleter_said_bytes: 4096,
+            deleter_said_wait: Duration::from_secs(1),
+            last_commit_bytes: 1024 * 1024,
         }
     );
     assert_eq!(
@@ -548,11 +580,13 @@ fn numbers_in(code: &str) -> Vec<(usize, String)> {
 /// The files that hold a number of [`Limits`] in their code, each checked outside
 /// `Limits::default`. A later ticket that adds `Schedule`, `Pressure` or the measure queue adds
 /// its file here.
-const LIMITED: [&str; 4] = [
+const LIMITED: [&str; 6] = [
     "src/sweep.rs",
+    "src/sweep/merges.rs",
     "src/measure/queue.rs",
     "src/measure/disks.rs",
     "src/reposmodel.rs",
+    "src/reposmodel/reasons.rs",
 ];
 
 /// The files that read or declare a settings key.
@@ -622,6 +656,10 @@ fn no_limit_literal_outside_limits() {
         "coalesce",
         "coalesce_measuring",
         "prompt_floor",
+        "merge_fetch_retry",
+        "merge_fetch_retry_cap",
+        "mergeability_retry",
+        "mergeability_retry_cap",
         "free_space_every",
         "git_timeout",
         "measure_at_most_every",
@@ -635,6 +673,8 @@ fn no_limit_literal_outside_limits() {
         "rename_retries",
         "rename_retry_over",
         "set_aside_after",
+        "reason_names_at_most",
+        "last_commit_bytes",
     ];
     let mut files = Vec::new();
     for place in SETTINGS {
@@ -789,6 +829,7 @@ fn each_commits_kind_deletes_or_keeps_its_branch() {
 fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
     // V2.4: an answer is the folder's only while the listing says the same of it. A folder
     // cut again under the same name on another branch, or gone since, is read afresh.
+    // One whose branch only gained a commit (#8995) is the same folder: its answer stays.
     let at = |s| jiff::Timestamp::from_second(s).unwrap();
     let folder = |piece: &str| Folder {
         ws: "alpha".to_owned(),
@@ -800,6 +841,7 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
         branch: Some(branch.to_owned()),
         path: std::path::PathBuf::from(format!("/p/{piece}")),
         gone,
+        last_commit: None,
     };
     let listing = |folders: Vec<ListedFolder>| Heard::Listed {
         ws: "alpha".to_owned(),
@@ -812,13 +854,14 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
             listed("same", "a", false),
             listed("recut", "old", false),
             listed("went", "w", false),
+            listed("moved", "m", false),
         ]),
         at(1),
     );
     seen.heard(
         Heard::Read {
             ws: "alpha".to_owned(),
-            answers: ["same", "recut", "went"]
+            answers: ["same", "recut", "went", "moved"]
                 .map(|piece| (folder(piece), Ok(Removal::Proposed(Because::NotChosenYet))))
                 .to_vec(),
         },
@@ -829,9 +872,137 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
             listed("same", "a", false),
             listed("recut", "feat", false),
             listed("went", "w", true),
+            ListedFolder {
+                last_commit: Some(crate::reposmodel::Commit {
+                    sha: "9f31e19d0c2b9f31e19d0c2b9f31e19d0c2b9f31".to_owned(),
+                    subject: "One more".to_owned(),
+                    at: at(3),
+                }),
+                ..listed("moved", "m", false)
+            },
         ]),
         at(3),
     );
     let kept: Vec<&str> = seen.answers.keys().map(|f| f.piece.as_str()).collect();
-    assert_eq!(kept, ["same"]);
+    assert_eq!(kept, ["moved", "same"]);
+}
+
+#[test]
+fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() {
+    // #8803, R-033: what the intent record last said of a workspace's open marks is what the
+    // Repos view's model reads; a mark that ended is gone from it, another workspace's stays.
+    let at = jiff::Timestamp::from_second(1).unwrap();
+    let folder = |ws: &str, piece: &str| Folder {
+        ws: ws.to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let removing = crate::reposmodel::Marked {
+        by_you: true,
+        set_aside: None,
+        path_gone: false,
+    };
+    let mut seen = sweeper::Seen::default();
+    seen.heard(
+        Heard::Marks {
+            ws: "alpha".to_owned(),
+            marks: vec![
+                (folder("alpha", "one"), removing.clone()),
+                (folder("alpha", "two"), removing.clone()),
+            ],
+            set_aside: Vec::new(),
+        },
+        at,
+    );
+    seen.heard(
+        Heard::Marks {
+            ws: "beta".to_owned(),
+            marks: vec![(folder("beta", "three"), removing.clone())],
+            set_aside: Vec::new(),
+        },
+        at,
+    );
+    seen.heard(
+        Heard::Marks {
+            ws: "alpha".to_owned(),
+            marks: vec![(folder("alpha", "two"), removing.clone())],
+            set_aside: Vec::new(),
+        },
+        at,
+    );
+    let open: Vec<&str> = seen.marks.keys().map(|f| f.piece.as_str()).collect();
+    assert_eq!(open, ["two", "three"]);
+}
+
+/// **A read of a workspace's open marks begun before another never undoes it** (#8803, R-033;
+/// the #8929 review's Must 2): a mark written and told while an older read is still scanning is
+/// kept by the newer read, and the older one, applied after it, changes nothing. The same for a
+/// release told while an older read that still holds the mark is out.
+#[test]
+fn a_read_of_the_open_marks_begun_earlier_never_undoes_a_later_one() {
+    use std::sync::{Mutex, mpsc};
+    let at = jiff::Timestamp::from_second(1).unwrap();
+    let one = Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "one".to_owned(),
+    };
+    let removing = crate::reposmodel::Marked {
+        by_you: true,
+        set_aside: None,
+        path_gone: false,
+    };
+    let alpha = ["alpha".to_owned()];
+    let open = |seen: &Mutex<sweeper::Seen>| -> Vec<Folder> {
+        seen.lock().unwrap().marks.keys().cloned().collect()
+    };
+    // `before` is what the earlier read scans; `after` what the later one, begun while the
+    // earlier was out, scans.
+    let reads = sweeper::MarksReads::default();
+    let interleaved = |seen: &Mutex<sweeper::Seen>,
+                       before: Vec<(Folder, crate::reposmodel::Marked)>,
+                       after: Vec<(Folder, crate::reposmodel::Marked)>| {
+        let (scanning, scanned) = mpsc::channel();
+        let (go, gone) = mpsc::channel();
+        let (wss, reads) = (&alpha, &reads);
+        std::thread::scope(|threads| {
+            let earlier = threads.spawn(move || {
+                reads.read(
+                    seen,
+                    wss,
+                    || {
+                        scanning.send(()).unwrap();
+                        gone.recv().unwrap();
+                        Ok(before.into())
+                    },
+                    at,
+                )
+            });
+            scanned.recv().unwrap();
+            assert!(
+                reads.read(seen, &alpha, || Ok(after.into()), at),
+                "the later read keeps its own"
+            );
+            go.send(()).unwrap();
+            assert!(
+                !earlier.join().unwrap(),
+                "the earlier read, applied last, changes nothing"
+            );
+        });
+    };
+
+    let seen = Mutex::new(sweeper::Seen::default());
+    interleaved(&seen, Vec::new(), vec![(one.clone(), removing.clone())]);
+    assert_eq!(
+        open(&seen),
+        std::slice::from_ref(&one),
+        "a mark told meanwhile stays"
+    );
+
+    interleaved(&seen, vec![(one.clone(), removing)], Vec::new());
+    assert_eq!(
+        open(&seen),
+        Vec::<Folder>::new(),
+        "a release told meanwhile stays"
+    );
 }

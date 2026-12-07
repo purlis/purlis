@@ -57,6 +57,7 @@ const ONE: Piece = {
   piece: "one",
   path: "/plane/workspaces/alpha/.worktrees/svc/one",
   branch: "fix/one",
+  name: "fix/one",
   wired: true,
   stale: false,
   said: "",
@@ -246,13 +247,51 @@ describe("the branch cockpit", () => {
     expect(writeText).toHaveBeenCalledWith("fix/one");
   });
 
+  it("names the place by the folder's name core made, and copies git's branch (#8804, D28.37)", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    core({ ahead: 0, behind: 0, base: "main" });
+    const branch = "8804-narrow-the-head-to-the-folder-s-name-t7dxtpke";
+    draw({
+      state: {
+        ...STATE,
+        pieces: { svc: [{ ...ONE, branch, name: "Narrow the head to the folder's name" }] },
+      },
+    });
+
+    const head = screen.getByRole("region", {
+      name: "Explorer: only Narrow the head to the folder's name, svc",
+    });
+    await userEvent.click(within(head).getByRole("button", { name: "Copy branch name" }));
+    expect(writeText).toHaveBeenCalledWith(branch);
+  });
+
+  it("never draws the folder's raw name before its repo's listing comes, only the repo's (#9089)", async () => {
+    core({ ahead: 0, behind: 0, base: "main" });
+    const view = draw({ state: { ...STATE, pieces: {} } });
+
+    // The listing is still to come: the head names the repo alone, not `one`, the folder's own
+    // name, which core would then word and so make the head flip.
+    expect(screen.getByRole("region", { name: "Explorer: only svc" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /only one/ })).toBeNull();
+
+    view.rerender(
+      cockpit({
+        plane: PLANE,
+        state: { ...STATE, pieces: { svc: [{ ...ONE, name: "Fix one" }] } },
+      }),
+    );
+    expect(screen.getByRole("region", { name: "Explorer: only Fix one, svc" })).toBeInTheDocument();
+  });
+
   it("copies nothing on a detached HEAD, never the folder's name (#8810)", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     core({ ahead: 0, behind: 0, base: "main" });
-    draw({ state: { ...STATE, pieces: { svc: [{ ...ONE, branch: null }] } } });
+    // Core names a folder on no branch by its own name, as words (D28.37).
+    draw({ state: { ...STATE, pieces: { svc: [{ ...ONE, branch: null, name: "One" }] } } });
 
-    const head = screen.getByRole("region", { name: "Explorer: only one, svc" });
+    const head = screen.getByRole("region", { name: "Explorer: only One, svc" });
     const copy = within(head).getByRole("button", { name: "Copy branch name" });
     expect(copy).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(copy);

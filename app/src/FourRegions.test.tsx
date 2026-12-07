@@ -93,7 +93,15 @@ function chat(session: number, name: string, cwd: string | null) {
 }
 
 function piece(name: string, on: Record<string, unknown> = {}) {
-  return { piece: name, path: `${CUT}/${name}`, branch: name, wired: true, stale: false, ...on };
+  return {
+    piece: name,
+    path: `${CUT}/${name}`,
+    branch: name,
+    name,
+    wired: true,
+    stale: false,
+    ...on,
+  };
 }
 
 /** The core, filing chats by the directory each one works in, as it really does.

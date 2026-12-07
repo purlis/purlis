@@ -89,7 +89,9 @@ pub enum ChatLogRow {
     },
     /// The chat raised an ask, by its group's word.
     AskRaised { at: Option<String>, ask: String },
-    /// The chat's ask was answered: `allowed` or `refused`, and by whom: `window` or `inbox`.
+    /// The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
+    /// settled, `already_queued`, `already_merged` or `already_closed`; and by whom: `window`,
+    /// `inbox` or `forge`.
     AskAnswered {
         at: Option<String>,
         ask: String,

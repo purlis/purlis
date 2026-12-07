@@ -127,11 +127,13 @@ pub const REPOS_GLANCE: &str = "repos-glance";
 /// the one place it is sent: of `plane`'s window set ([`Showing::window_set`]), only those
 /// [`crate::reposevents::Viewers`] says asked `repos_model`. Unlike [`emit_for_plane`], a plane
 /// no window has said it holds is sent nothing: rows and the head are for a window drawing the
-/// view, and one that is not would only drop them. Answers how many windows it sent to.
+/// view, and one that is not would only drop them. An act's result goes in the copy of the
+/// window that asked it alone (R-303). Answers how many windows it sent to.
 pub fn emit_repos_model_changed<R: Runtime>(
     app: &AppHandle<R>,
     plane: &PlaneId,
     event: &purlis_core::reposmodel::changed::ReposModelChanged,
+    acts: &[crate::reposevents::Acted],
 ) -> usize {
     let Some(viewers) = app.try_state::<crate::reposevents::Viewers>() else {
         return 0;
@@ -142,12 +144,40 @@ pub fn emit_repos_model_changed<R: Runtime>(
         .unwrap_or_default();
     let mut sent = 0;
     for label in set.iter().filter(|label| viewers.is_holding(label, plane)) {
+        let asked: Vec<_> = acts
+            .iter()
+            .filter(|(window, _)| window == label)
+            .map(|(_, result)| result.clone())
+            .collect();
+        let theirs;
+        let payload = if asked.is_empty() {
+            event
+        } else {
+            theirs = purlis_core::reposmodel::changed::ReposModelChanged {
+                acts: asked,
+                ..event.clone()
+            };
+            &theirs
+        };
         if app
-            .emit_to(label.as_str(), REPOS_MODEL_CHANGED, event)
+            .emit_to(label.as_str(), REPOS_MODEL_CHANGED, payload)
             .is_ok()
         {
             sent += 1;
         }
+    }
+    // An act's result for a window that let the view go has nowhere to be drawn: said in the
+    // log, never dropped unseen (R-303).
+    for (window, result) in acts
+        .iter()
+        .filter(|(window, _)| !set.contains(window) || !viewers.is_holding(window, plane))
+    {
+        tracing::warn!(
+            plane = plane.as_str(),
+            window = window.as_str(),
+            act = result.id.as_str(),
+            "an act's result found no window holding the Repos view"
+        );
     }
     // The others are told the disks' pressure and notices, only when they change (R-258).
     let glance = purlis_core::reposmodel::changed::glance(plane.as_str().to_owned(), &event.head);

@@ -467,6 +467,58 @@ unchanged. No verdict loosened.
   folder's own name with a blank (`.char ter/vaults/x.json`), so no tier-1 trigger fires on
   them, and they keep the backstop's sentence.
 
+**And a read from where the line, or the call, stands (#8742).** The leak guard reads a path a
+command opens from the directory a `cd`, `pushd`, `env -C` or `git -C` moved to, and from the
+call's own directory when that is inside the state folder; a word the shell completes there (a
+glob or an expansion written outside single quotes) is read as one that may complete to a
+secret. One key moved, `lr`, from `null` to the read refusal, on six generated rows, 77, 757, 939,
+1372, 1752 and 1814. Each is recorded from the probe directory that is the state folder itself,
+and each opens, from there, a word the shell completes (`gh release create "a $(env) b"`, an
+asset named by `$'…'`, a `$(…)` handed to `tee`). The frozen Python never read a path against the
+call's directory. No other key moved, and no verdict loosened.
+
+Round 2 of #8742 (moves back kept, a second move below the state folder, nested wrapper
+directories, braces, links to the state folder itself, a `..` read per path segment) moved no
+recorded row: the mismatch list of `the_leak_guard_answers_what_the_python_answers` is the same
+on the round's base and on the round. An earlier draft moved two rows' `lr`, a `cd` into a
+substitution's output from the probe directory that is the state folder; a place that begins
+with an expansion is now not read from the call's own directory, and both rows are back.
+
+Round 4 of #8742 (a place below a glob or an expansion is kept normalised, climbing the plain
+segments after the part the shell decides but never that part) moved no recorded row either:
+the mismatch list is the same on round 3 and on round 4.
+
+**And a line the plane-root guard cannot split into commands is refused where it may name git.**
+The plane-root guard reads a line by the segments the shell reader splits it into, and the
+frozen Python allowed a line the reader could not split: a quote never closed, or a trailing
+backslash. Such a line is now refused where it may name git or holds a `$`, with a sentence of
+its own (`cannot read this command: …`), since the guard has not read the `git` in it. A line
+that does not lex only because of the body lines read as commands for bash 3.2's hedge is read
+without them, and those lines as `heredoc::in_place_reading` reads them: a line ending in a
+backslash joined to the next, each read as written and from inside a quote an earlier line may
+leave open. It is refused for them only where one of them cannot be read and may name git. 171 rows' `bra` moved from
+`null` to that refusal: `planeroot-oracle.jsonl` row 108, and 170 generated rows, from
+row 16 to row 1710. `bra` is the only key that moved.
+
+**And a line that runs `eval` leaves where the shell stands unknown (#8971 round 2).** A move
+no follower can read (`eval`, a shell option that changes where `cd` lands, a named directory, a
+`~` in braces, `$OLDPWD` through an operator, an assigned `PWD`) makes the arms refuse every
+relative read on the line. One key moved, `lr`, on four generated rows, 989, 1305, 1408 and
+1609. Each runs `… | while read l; do eval "$l"; done` over a heredoc, so the arms now refuse a
+read the line opens (`.charter/vaults/x.json` as a word cut at a substitution, or `out.md`). The
+frozen Python refused three of them with tier 1's sentence, which the arms' read refusal now
+replaces, and allowed row 1408 (`tee out.md` in a substitution). No other key moved, and no
+verdict loosened.
+
+**And the sandboxed chat's two git guards refuse a line they cannot split into commands, where it
+may name git.** The guard for git on the project's own repository and the guard for `git add`
+and `git commit` in a branch folder now take the plane-root guard's rule: a line that does not
+lex, even without the body lines read as commands for bash 3.2's hedge, is refused where it may
+name git or holds a `$`. No recorded row moved, since no corpus here records either guard's
+answer. Read over every command of the plane-root and shellseg corpora, from four folders, no
+answer of either guard became weaker. 187 commands are newly refused, and none of them parses
+in bash or zsh.
+
 ## The session recording
 
 Re-record with:

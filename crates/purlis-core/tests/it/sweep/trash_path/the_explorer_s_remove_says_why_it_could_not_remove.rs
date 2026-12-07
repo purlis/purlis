@@ -38,6 +38,7 @@ pub fn removed_from_the_explorer(f: &Fixture, piece: &str, bench: &Bench) -> Res
                     open: &OpenChats::nobody,
                     isolation: &Isolated::default(),
                     now: jiff::Timestamp::from_second(super::super::RUN_AT).unwrap(),
+                    queue: None,
                 },
                 Some(&path),
             )

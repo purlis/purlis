@@ -11,7 +11,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, type FormEvent } from "react";
 import { expect, fn } from "storybook/test";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
-import { SignInStrip, type StripStep } from "./PoolSignIn";
+import { SignInStrip, type RunnerOffer, type StripStep } from "./PoolSignIn";
 
 const PAGE = "https://claude.ai/oauth/authorize?code=true";
 
@@ -23,11 +23,14 @@ function Strip({
   onPaste,
   harness = "Claude Code",
   quiet,
+  runner,
 }: {
   step: StripStep;
   onPaste: (code: string) => void;
   harness?: string;
   quiet?: boolean;
+  /** What the strip offers where the runner runs another version (#8650). */
+  runner?: RunnerOffer;
 }) {
   const [code, setCode] = useState("");
   return (
@@ -58,6 +61,12 @@ function Strip({
             : undefined
         }
         onDeviceCode={() => undefined}
+        runner={runner}
+        runnerActs={
+          runner === undefined
+            ? undefined
+            : { ask: () => undefined, cancel: () => undefined, replace: () => undefined }
+        }
       />
     </div>
   );
@@ -246,3 +255,47 @@ export const NotStarted: Story = {
 
 /** The login was ended; nothing changed on the runner. */
 export const Cancelled: Story = { args: { step: { at: "cancelled" } } };
+
+/** Why the core refuses a sign-in on a runner of another version (#8650). */
+const BEHIND: StripStep = {
+  at: "not-started",
+  why: "runner builds-462f87f1 runs purlis 0.5.2-dev.2685, and this desktop runs 0.5.2-dev.2719, so purlis signs nothing in or out there itself. Sign in with Open in terminal, or once the runner runs this desktop's version.",
+};
+
+/**
+ * The runner runs an older purlis, and this version's image is known: Replace the runner…,
+ * which asks first as everywhere a runner is replaced, takes Try again's place (#8650).
+ */
+export const RunnerOfAnotherVersion: Story = {
+  args: { step: BEHIND, runner: { state: "offered", at: "ready" } },
+  play: async ({ canvas }) => {
+    const replace = canvas.getByRole("button", { name: "Replace the runner…" });
+    replace.focus();
+    await expect(replace).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** The runner being replaced: its button busy until the new runner is made (#8650). */
+export const RunnerReplacing: Story = {
+  args: { step: BEHIND, runner: { state: "offered", at: "replacing" } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("button", { name: "Replacing…" })).toBeDisabled();
+  },
+};
+
+/** The runner was not replaced: why, and Replace the runner… again (#8650). */
+export const RunnerNotReplaced: Story = {
+  args: {
+    step: BEHIND,
+    runner: { state: "offered", at: "ready", refused: "Docker did not answer" },
+  },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText(
+        "The runner was not replaced, and nothing changed for its chats: Docker did not answer.",
+      ),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Replace the runner…" })).toBeEnabled();
+  },
+};

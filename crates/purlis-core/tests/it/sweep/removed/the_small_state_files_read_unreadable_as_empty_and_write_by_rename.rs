@@ -1,10 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The small files beside Removed** (R-161): a truncated `clock.json`, `folders-seen.json` and
-//! `sweep-consent.json` each read empty, and so do one not there and a link; each write goes to a
-//! temp file renamed over the file (the rename spy: the file is a new inode, whole, private, and
-//! nothing is left beside it).
+//! **The small files beside Removed** (R-161): a truncated `clock.json`, `folders-seen.json`,
+//! `sweep-consent.json` and `deleting-priority.json` each read empty, and so do one not there and
+//! a link; each write goes to a temp file renamed over the file (the rename spy: the file is a
+//! new inode, whole, private, and nothing is left beside it).
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
@@ -21,7 +21,12 @@ fn the_small_state_files_read_unreadable_as_empty_and_write_by_rename() {
     let names: Vec<&str> = Small::ALL.iter().map(|s| s.name()).collect();
     assert_eq!(
         names,
-        ["folders-seen.json", "sweep-consent.json", "clock.json"]
+        [
+            "folders-seen.json",
+            "sweep-consent.json",
+            "clock.json",
+            "deleting-priority.json"
+        ]
     );
     for which in Small::ALL {
         assert_eq!(small::read::<Map>(&state, which), Map::new(), "not there");

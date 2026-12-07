@@ -310,6 +310,12 @@ const PLACES: readonly Place[] = [
       /\b(?:pub )?fn (?:second_line|needs_said|trail_words|tip|held_short|still_here|put_away_stays|remove_stays|gb_said)\([^)]*\)[^{;]*\{/g,
   },
   {
+    file: "crates/purlis-core/src/reposmodel/reasons.rs",
+    what: "every kept reason in window words (F2.1, R-297, R-633)",
+    opener:
+      /\b(?:pub )?fn (?:said|of_kept|in_window|ahead_unasked|unread|linked_into|git_busy|held|held_not_known|gone|of_removal|restored|proposed|failed|set_aside_could_not_finish|set_aside_said)\([^)]*\)[^{;]*\{/g,
+  },
+  {
     file: "app/src-tauri/src/panels.rs",
     what: "purlis's own panels' empty states",
     opener: EMPTY,

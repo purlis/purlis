@@ -5,8 +5,8 @@
 //! each arrives once the folder's open marker stands, before anything moves (a task or a link
 //! as its `marked` is written, a chat as who is open is read again); the mark ends `released`,
 //! the marker goes, the folder stays and its branch with it. What cannot be read there keeps it
-//! the same way (fail closed): a host that did not answer, a chat with no id, a task record
-//! that does not read.
+//! the same way (fail closed): a host that did not answer, a chat with no id beside a claim
+//! whose chat is not open by its id (#8867), a task record that does not read.
 
 use std::path::Path;
 use std::sync::Once;
@@ -14,13 +14,13 @@ use std::sync::Once;
 use purlis_core::dispatchplace::{HostUnknown, OpenChats};
 use purlis_core::filelock::Held;
 use purlis_core::sweep::{
-    BranchFate, Folder, Kept, Mark, Memory, Records, RemovedLine, Step, StepKind, UnreadableMark,
-    Unrecorded,
+    BranchFate, Folder, Kept, Mark, Memory, Mode, Records, RemovedLine, Step, StepKind,
+    UnreadableMark, Unrecorded,
 };
 
 use super::super::super::support::{self, Fixture};
 use super::super::swept_with;
-use super::{cut, every, folder, kinds_of, you};
+use super::{claimed_by_a_chat_not_open, cut, every, folder, kinds_of, you};
 
 /// What arrives at step 6.
 #[derive(Clone, Copy, Debug)]
@@ -106,10 +106,20 @@ impl Records for Arriving<'_> {
 /// Runs a Remove of `done` beside a dirty `stays`, `what` arriving once `done`'s marker stands:
 /// what it was kept as and its marks' steps; or, where it went, `None`.
 fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String) {
+    arriving_in(what, you())
+}
+
+/// [`arriving`], the run in `mode`.
+fn arriving_in(what: Option<Arrives>, mode: Mode) -> (Option<Kept>, Vec<StepKind>, bool, String) {
     let f = support::plane_with_clone("api");
     let done = cut(&f, "done");
     let stays = cut(&f, "stays");
     std::fs::write(stays.join("README.md"), "changed\n").unwrap();
+    // A chat with no id holds only what a claim could name it the holder of (#8867): one by a
+    // chat not open by id, which reads as nothing holding it until that chat opens.
+    if matches!(what, Some(Arrives::NoId)) {
+        claimed_by_a_chat_not_open(&f, "done");
+    }
     let records = Memory::new().unwrap();
     let once = Once::new();
     let arrives = || arrive(&f, &done, &stays, what);
@@ -140,7 +150,7 @@ fn arriving(what: Option<Arrives>) -> (Option<Kept>, Vec<StepKind>, bool, String
             _ => OpenChats::nobody(),
         }
     };
-    let (swept, said) = swept_with(&f.plane, every(&f), you(), &arriving, &open);
+    let (swept, said) = swept_with(&f.plane, every(&f), mode, &arriving, &open);
     let said = format!("{}\n{swept:?}", said.join("\n"));
     let kept = swept
         .kept
@@ -204,16 +214,59 @@ fn releases(what: Arrives, kept_as: fn(&Kept) -> bool) {
 #[test]
 fn a_holder_task_or_link_found_at_step_six_releases_the_mark() {
     purlis_core::unsteered!();
-    releases(Arrives::StandingIn, |k| matches!(k, Kept::Held(_)));
+    releases(
+        Arrives::StandingIn,
+        |k| matches!(k, Kept::HeldBy { by, why } if by == "a chat" && why == "a chat started in it meanwhile"),
+    );
     releases(Arrives::RunningTask, |k| matches!(k, Kept::Task(_)));
     releases(Arrives::Link, |k| matches!(k, Kept::Linked(_)));
+}
+
+/// **R-157: a chat that started in the folder after it was judged** is said in design §3.6's
+/// words, by the person's prune too: the mark is released with them, and the terminal prints
+/// "Kept {x}: a chat started in it meanwhile." as the design has it.
+#[test]
+fn a_chat_found_at_step_six_is_said_to_have_started_meanwhile() {
+    purlis_core::unsteered!();
+    let (kept, _, _, said) = arriving(Some(Arrives::StandingIn));
+    assert_eq!(
+        kept,
+        Some(Kept::HeldBy {
+            by: "a chat".to_owned(),
+            why: "a chat started in it meanwhile".to_owned()
+        }),
+        "{said}"
+    );
+    let prune = Mode::Prune {
+        dry_run: false,
+        keep_branches: true,
+        repo: None,
+    };
+    let (_, steps, there, said) = arriving_in(Some(Arrives::StandingIn), prune);
+    assert!(there, "{said}");
+    assert_eq!(steps, [StepKind::Marked, StepKind::Released], "{said}");
+    assert!(
+        said.lines()
+            .any(|line| line == "Kept api · done: a chat started in it meanwhile."),
+        "{said}"
+    );
 }
 
 #[test]
 fn a_sweep_releases_the_mark_when_who_is_open_cannot_be_told_at_step_six() {
     purlis_core::unsteered!();
-    releases(Arrives::NoId, |k| matches!(k, Kept::Held(_)));
-    releases(Arrives::NotAnswered, |k| matches!(k, Kept::Held(_)));
+    releases(Arrives::NoId, |k| {
+        matches!(k, Kept::HeldNotKnown { host: None, .. })
+    });
+    releases(Arrives::NotAnswered, |k| {
+        matches!(
+            k,
+            Kept::HeldNotKnown {
+                host: Some(purlis_core::dispatchplace::HostUnknown::NotAnswered),
+                ..
+            }
+        )
+    });
 }
 
 #[test]

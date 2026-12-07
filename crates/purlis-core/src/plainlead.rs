@@ -27,7 +27,8 @@
 //! reads each character once, substitutions, quotes and heredoc bodies and all. Its readers stop
 //! growing: a finding tier 1 misses moves its trigger into tier 1 instead, unless the ADR puts
 //! it out of scope (a directory change or a symlink into the state folder, a path a variable
-//! builds, #8742).
+//! builds, #8742). The leak guard's arms read the first two, asking this module whether a path
+//! they joined onto a directory may name a secret (`could_name_a_secret`).
 //!
 //! A program handed text it runs itself (a shell, `eval`, an interpreter's `-c`, a git alias,
 //! `awk`'s `getline`) is the ceiling: the grammar refuses the shells and `eval`, and the sandbox
@@ -1122,6 +1123,67 @@ fn naming(shape: &[char]) -> Naming {
         }
     }
     found
+}
+
+/// Whether `path`, one word the shell has already taken its quotes off, could name an entry of
+/// the state folder that holds a secret, written out or through text the shell decides
+/// (`.charter/v*/f.json`, `.charter/$d/f.json`): what [`naming`] reads in a word, asked by the
+/// leak guard of a path it has joined onto the directory a `cd` moved to (#8742).
+///
+/// The state folder must be a segment of its own, or one the shell completes
+/// (`.charter$d`, `.c*`): a folder such as `dev.purlis.app` only holds its letters.
+pub(crate) fn could_name_a_secret(path: &str) -> bool {
+    let shape = shape(path, Quotes::Ignored);
+    shape.split(|c| *c == '/').any(state_segment) && naming(&shape) != Naming::None
+}
+
+/// Whether a segment of a [`shape`] is the state folder by its whole name, or by a name the
+/// shell completes into it (`.c*`, `.charter$d`).
+fn state_segment(seg: &[char]) -> bool {
+    state_in(seg).is_some_and(|(start, end, glob)| {
+        glob || (start == 0 && (end == seg.len() || seg[end..].iter().any(|c| decided(*c))))
+    })
+}
+
+/// Whether the shell completes `source`, one word as written: a glob outside quotes, a brace, or
+/// an expansion in any quotes but single ones (#8742).
+pub(crate) fn written_to_be_completed(source: &str) -> bool {
+    shape(source, Quotes::Read).into_iter().any(decided)
+}
+
+/// Whether `path`, one word the shell has already taken its quotes off, may be the state folder
+/// itself: its last segment is the state folder's name, or one the shell completes into it
+/// (`.c*`, `.charter$d`), as a link's target may name it (#8742 round 2).
+pub(crate) fn could_be_the_state_folder(path: &str) -> bool {
+    let shape = shape(&crate::pypath::normpath(path), Quotes::Ignored);
+    shape
+        .split(|c| *c == '/')
+        .rfind(|seg| !seg.is_empty())
+        .is_some_and(state_segment)
+}
+
+/// Whether `name`, one path segment written out, is the whole name of an entry of the state
+/// folder that holds a secret ([`GUARDED`]), in any case: what a word read from a folder that
+/// cannot be known must name to be taken for one (#8742 round 2), so `fingerprint.md` is not.
+pub(crate) fn is_a_guarded_entry(name: &str) -> bool {
+    GUARDED.iter().any(|entry| name.eq_ignore_ascii_case(entry))
+}
+
+/// Whether an expansion or a brace stands in a segment of `path` somewhere below the state
+/// folder's name (`.charter/workspaces/$ws/f.json`, `.charter/workspaces/{..,x}/v*`): a folder
+/// only the shell knows, which a value holding `..` turns into the vault folder (#8742). Read
+/// once, in the path's length.
+pub(crate) fn expands_below_state(path: &str) -> bool {
+    let shape = shape(path, Quotes::Ignored);
+    let mut below = false;
+    for seg in shape.split(|c| *c == '/') {
+        if below && seg.iter().any(|c| matches!(*c, EXPANSION | BRACE)) {
+            return true;
+        }
+        // The state folder by its whole name, or a glob that could be it: `.purlis-x` is not.
+        below = below || state_segment(seg);
+    }
+    false
 }
 
 /// A path into the state folder's vaults, read loosely ([`loosened`]): the state folder with

@@ -27,7 +27,7 @@ use purlis_core::forgewire::{self, ForgeKind, Inputs, Repo, SecretString};
 use purlis_core::harness::Harness;
 use purlis_core::sandbox::{self, Form, Machine, Os};
 
-use crate::a_chats_forge_listener_serves_the_real_gh_glab_and_git::{clean, make_forge, run, tool};
+use crate::a_chats_forge_listener_serves_the_real_gh_glab_and_git::{clean, run, tool};
 use crate::support::forge_listener::World;
 
 fn real(path: &Path) -> PathBuf {
@@ -97,7 +97,7 @@ fn gh_and_git_work_under_the_generated_profile_and_another_run_s_socket_is_refus
     // Two runs, each with its own folder, listener and socket, as the app makes them.
     let world = World::new();
     let mut other_world = World::new();
-    let forge = make_forge(temp.path());
+    let forge = fake_forge::FakeForge::new(temp.path());
     let mut wiring = world.wiring.clone();
     wiring.upstream = forge.clone();
     other_world.wiring.upstream = forge.clone();
@@ -205,7 +205,7 @@ fn gh_and_git_work_under_the_generated_profile_and_another_run_s_socket_is_refus
         "git ls-remote under the sandbox: {text}"
     );
     // The forge only ever saw the real token, never the sentinel.
-    for request in forge.seen.lock().unwrap().iter() {
+    for request in forge.seen().iter() {
         assert!(
             !format!("{request:?}").contains(world.sentinel.expose()),
             "the sentinel reached the forge"

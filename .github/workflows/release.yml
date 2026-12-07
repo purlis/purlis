@@ -2999,16 +2999,20 @@ jobs:
           # A runner binary is named by its version, which a dev build changes every time (#723).
           # The `dev` release keeps the last five dev builds' runner assets, this one's among them,
           # so a desktop a few dev builds behind still finds its own version's runner binary
-          # (`runnerinstall::asset_url`); older ones are removed the same way.
+          # (`runnerinstall::asset_url`); older ones are removed the same way. So is each build's
+          # own manifest, `dev-<version>.json`, kept for the same builds (#8650).
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases/tags/dev" --jq '.assets[] | {id, name}' \
             | jq -s . > "$RUNNER_TEMP/dev-assets.json"
           for id in $(node tools/dev-runner-assets.mjs "$VERSION" < "$RUNNER_TEMP/dev-assets.json"); do
             if ! out=$(gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" 2>&1); then
               grep -q 'HTTP 404' <<<"$out" || { echo "$out" >&2; exit 1; }
             fi
-            echo "removed a runner binary of a dev build older than the last five (asset $id)"
+            echo "removed a runner asset or own manifest of a dev build older than the last five (asset $id)"
           done
-          tools/replace-release-assets.sh dev dist/dev.json dist/dev-weekly.json
+          # With `dev.json`, the build's own manifest under a name that carries its version
+          # (#8650): it stays after later builds replace `dev.json`, so a desktop the channel has
+          # moved past still reads its own version's runner image (`Channel::release_endpoint`).
+          tools/replace-release-assets.sh dev dist/dev.json dist/dev-weekly.json dist/dev-$VERSION.json
           gh release edit dev --repo "$GITHUB_REPOSITORY" \
             --notes "The rolling dev channel. Now: purlis $VERSION, built from $SHA. Not a release — see the stable releases for those."
           {

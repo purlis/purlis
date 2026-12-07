@@ -10,6 +10,14 @@
 //! same reading as GraphQL's `search`, so a search of another repo, of none, or of two is refused.
 //! The advice about `gh pr create` and `gh pr update-branch` is said only for those mutations.
 //!
+//! #8084: `gh issue list --milestone <title>` is the same search, its query naming the milestone
+//! by its quoted title (`milestone:"M66 · UI system" repo:acme/app state:open type:issue`, gh's
+//! `SearchQueryBuild`), on the chat's own repo. It was refused as `GraphqlOtherRepo`: the reading
+//! took only printable ASCII, and the title's `·` is not. A quoted value may now hold a letter or
+//! digit of any script and a title's dot and dashes; outside a quote, or as a quote or a space of
+//! another form, such a character is still refused. The real gh is run on it in
+//! `a_chats_forge_listener_serves_the_real_gh_glab_and_git`.
+//!
 //! The GraphQL body is gh 2.69's `IssueSearch`, as its source builds it for `--search`.
 
 use purlis_core::forge::proxy::{Outcome, Refusal, TokenKind};
@@ -90,6 +98,11 @@ fn gh_issue_list_search_on_the_chats_repo_is_answered_with_its_type_in_a_variabl
     for q in [
         "repo:acme/app is:issue state:open duplicate in:title",
         "repo:Acme/App is:issue state:open",
+        // `gh issue list --milestone "M66 · UI system" --state open` (#8084).
+        r#"milestone:"M66 · UI system" repo:acme/app state:open type:issue"#,
+        r#"milestone:"Q1 – Über" repo:acme/app label:"überprüfen""#,
+        // Both readings at once: gh 2.106's group (#8081) and a quoted title beyond ASCII (#8084).
+        r#"( is:open ) milestone:"M66 · UI system" repo:acme/app type:issue"#,
     ] {
         let out = issue_search(&s, q, "ISSUE");
         assert!(matches!(out, Outcome::Forward(_)), "{q}: {out:?}");
@@ -109,6 +122,15 @@ fn a_graphql_search_of_another_repo_or_none_or_two_or_another_type_is_refused() 
         // Only a lower-case `repo:` is the forge's qualifier: any other casing is text to it.
         "REPO:acme/app is:issue",
         "Repo:acme/app is:issue",
+        // A character beyond ASCII is read only inside a quoted value, and only a letter, a
+        // digit or a title's dot or dash: never a space, a quote or a modifier that looks like
+        // one, which may end the quote or a term where this reading does not (#8084).
+        "repo:acme/app milestone:M66·UI",
+        "repo:acme/app\u{00A0}org:acme",
+        "repo:acme/app milestone:\"M66\u{201D} UI \u{201C}\"",
+        "repo:acme/app milestone:\"M66\u{02BA} UI \u{02BA}\"",
+        "repo:acme/app milestone:\"M66\u{200B}UI\"",
+        "repo:acme/app milestone:\"M66\u{3000}UI\"",
     ] {
         let out = issue_search(&s, q, "ISSUE");
         assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
@@ -140,6 +162,16 @@ fn a_rest_issue_search_on_the_chats_repo_is_answered() {
         (
             "/search/issues?q=repo:acme/app+label:%22a+b%22",
             "https://api.github.com/search/issues?q=repo%3Aacme%2Fapp+label%3A%22a+b%22",
+        ),
+        // The search #8078's steward runs before filing, by a milestone's quoted title.
+        (
+            "/search/issues?q=repo:acme/app+is:issue+milestone:%22M66+%C2%B7+UI+system%22",
+            "https://api.github.com/search/issues?q=repo%3Aacme%2Fapp+is%3Aissue+milestone%3A%22M66+%C2%B7+UI+system%22",
+        ),
+        // Both readings at once: a group (#8081) and a quoted title beyond ASCII (#8084).
+        (
+            "/search/issues?q=(+is:open+)+milestone:%22M66+%C2%B7+UI+system%22+repo:acme/app+type:issue",
+            "https://api.github.com/search/issues?q=%28+is%3Aopen+%29+milestone%3A%22M66+%C2%B7+UI+system%22+repo%3Aacme%2Fapp+type%3Aissue",
         ),
     ] {
         let out = get(&s, target);

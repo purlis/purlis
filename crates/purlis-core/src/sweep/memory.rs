@@ -40,10 +40,15 @@ struct Kept {
     markers: BTreeMap<Folder, ulid::Ulid>,
     /// Each `branch_for`, in order.
     corrected: Vec<(ulid::Ulid, BranchFate)>,
+    /// The `freed_for` lines, each mark's id and its bytes (A4.1).
+    freed: Vec<(ulid::Ulid, u64)>,
     /// The marks a Restore has begun on.
     restoring: Vec<ulid::Ulid>,
     /// Whether every read of a mark fails, as a record that cannot be read does.
     unreadable: bool,
+    /// The marks whose own file cannot be read, by their workspace: listed apart, never among
+    /// the marks.
+    garbled: Vec<(String, UnreadableMark)>,
     /// Each kept tree manifest, by its mark, in order.
     manifests: Vec<(ulid::Ulid, Vec<u8>)>,
     /// Whether keeping a manifest fails, as an unwritable trash does.
@@ -158,6 +163,12 @@ impl Memory {
         self.kept().unreadable = true;
     }
 
+    /// A mark of workspace `ws` whose own file cannot be read, as a torn or foreign line leaves
+    /// it: [`Records::unreadable_marks`] lists it, and no other read sees it.
+    pub fn garbled(&self, ws: &str, mark: UnreadableMark) {
+        self.kept().garbled.push((ws.to_owned(), mark));
+    }
+
     /// Fails where [`Memory::unreadable`] was called.
     fn read(&self) -> io::Result<std::sync::MutexGuard<'_, Kept>> {
         let kept = self.kept();
@@ -183,6 +194,11 @@ impl Memory {
     /// Every `branch_for` held, in the order written.
     pub fn corrected(&self) -> Vec<(ulid::Ulid, BranchFate)> {
         self.kept().corrected.clone()
+    }
+
+    /// The `freed_for` lines written, each mark's id and the bytes it freed (A4.1).
+    pub fn freed_lines(&self) -> Vec<(ulid::Ulid, u64)> {
+        self.kept().freed.clone()
     }
 
     /// The open markers standing, by folder.
@@ -301,6 +317,17 @@ impl Records for Memory {
         Ok(open)
     }
 
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        let kept = self.read()?;
+        let mut every: Vec<Mark> = Vec::new();
+        for (mark, _) in kept.steps.iter().filter(|(m, _)| m.folder.ws == ws) {
+            if !every.contains(mark) {
+                every.push(mark.clone());
+            }
+        }
+        Ok(every)
+    }
+
     fn lock_mark(&self, mark: &Mark) -> io::Result<Option<Held>> {
         let file = std::fs::OpenOptions::new()
             .read(true)
@@ -319,8 +346,14 @@ impl Records for Memory {
         Ok(false)
     }
 
-    fn unreadable_marks(&self, _: &str) -> io::Result<Vec<UnreadableMark>> {
-        Ok(Vec::new())
+    fn unreadable_marks(&self, ws: &str) -> io::Result<Vec<UnreadableMark>> {
+        Ok(self
+            .read()?
+            .garbled
+            .iter()
+            .filter(|(of, _)| of == ws)
+            .map(|(_, mark)| mark.clone())
+            .collect())
     }
 
     fn unrecorded(&self) -> Option<Unrecorded> {
@@ -355,6 +388,13 @@ impl Records for Memory {
         let mut kept = self.kept();
         self.write(&mut kept)?;
         kept.corrected.push((mark.id, fate));
+        Ok(())
+    }
+
+    fn freed(&self, mark: &Mark, bytes: u64, _: jiff::Timestamp) -> io::Result<()> {
+        let mut kept = self.kept();
+        self.write(&mut kept)?;
+        kept.freed.push((mark.id, bytes));
         Ok(())
     }
 

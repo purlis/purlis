@@ -17,7 +17,9 @@
 //! by the harness's own reads of each forge's own fields, not by the backend under test. The
 //! fixture itself is described in `crates/purlis-core/docs/forges.md`, "The live nightly".
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use purlis_core::forge::backend::{Visibility, workspace_label};
 use purlis_core::forge::http::{ApiRoot, Http, TokenSource};
@@ -30,10 +32,12 @@ use serde_json::Value;
 
 use super::Over;
 use super::native::NoCli;
-use super::scene::{SAVE, Scene};
+use super::scene::{PerRun, SAVE, Scene};
 
 /// The branch of the request that landed when the fixture was provisioned.
 pub const LANDED: &str = "charter/landed";
+/// The branch of the request whose one check fails with an annotation (GitHub's fixture only).
+pub const RED: &str = "charter/red";
 /// The title of the issue the `create` case opens; the sweep closes every open one.
 pub const ISSUE_TITLE: &str = "Port the picker";
 
@@ -219,6 +223,25 @@ pub fn discover(
         Kind::GitHub => Some(id("queue")?),
         Kind::GitLab => None,
     };
+    // `charter/red`, GitHub only: the one failed check run at its head, which the `annotations`
+    // case reads. A fixture without it leaves that case to say so, not the whole run.
+    let red = match kind {
+        Kind::GitHub => get(&format!(
+            "{api}/commits/{}/check-runs?per_page=100",
+            branch(RED)
+        ))
+        .ok()
+        .and_then(|runs| {
+            runs["check_runs"].as_array().and_then(|list| {
+                list.iter().find_map(|run| {
+                    (run["conclusion"].as_str() == Some("failure"))
+                        .then(|| Some((run["id"].as_u64()?, run["name"].as_str()?.to_string())))
+                        .flatten()
+                })
+            })
+        }),
+        Kind::GitLab => None,
+    };
     Ok(Scene {
         kind,
         host: host.to_string(),
@@ -245,19 +268,64 @@ pub fn discover(
         opened: None,
         created: None,
         queue: false,
+        base: "main".into(),
+        repo: "api".into(),
+        red,
     })
 }
+
+/// The pauses the sweep after a create takes, one before each listing after the first, while
+/// the forge's listing does not yet name the issue the case made: 20 s in all. A forge's issue
+/// list follows a create only eventually; GitHub's once answered the night's new issue's number
+/// absent, beside the one an earlier run left (run 47273428816).
+pub const PAUSES: [Duration; 6] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+    Duration::from_secs(4),
+    Duration::from_secs(5),
+    Duration::from_secs(5),
+];
 
 /// Close every open issue of `api` carrying the label `create` gives workspace `alpha`
 /// (`ws:alpha` on GitHub, `charter::ws::alpha` on GitLab) and titled [`ISSUE_TITLE`], by the numbers
 /// the forge's own listing names (GitHub's `number`, GitLab's `iid`), never a pull request, and
 /// answer the numbers closed. `create` runs it before and after itself, so an issue a failed run
 /// left behind is closed by the next.
+///
+/// With `made`, the number of the issue the case just opened, a listing that does not name it
+/// yet is asked again after each of [`PAUSES`] in turn, through `pause`, closing what each
+/// listing names that an earlier one did not, until `made` is among them or the pauses run out.
+/// It answers what it closed either way; the case says whether `made` was.
 pub fn sweep(
     kind: Kind,
     api: &str,
+    made: Option<u64>,
     get: &dyn Fn(&str) -> Result<Value, String>,
     close: &dyn Fn(u64) -> Result<(), String>,
+    pause: &dyn Fn(Duration),
+) -> Result<Vec<u64>, String> {
+    let mut closed = Vec::new();
+    let mut pauses = PAUSES.iter();
+    loop {
+        for n in listed(kind, api, get)? {
+            if !closed.contains(&n) {
+                close(n)?;
+                closed.push(n);
+            }
+        }
+        match (made, pauses.next()) {
+            (Some(made), Some(wait)) if !closed.contains(&made) => pause(*wait),
+            _ => return Ok(closed),
+        }
+    }
+}
+
+/// The numbers of the open issues [`sweep`] closes, as one listing of the forge names them.
+fn listed(
+    kind: Kind,
+    api: &str,
+    get: &dyn Fn(&str) -> Result<Value, String>,
 ) -> Result<Vec<u64>, String> {
     let label = workspace_label(kind, "alpha").replace(':', "%3A");
     let (path, number) = match kind {
@@ -274,18 +342,159 @@ pub fn sweep(
     let open = listed
         .as_array()
         .ok_or_else(|| format!("{path} answered no list: {listed}"))?;
-    let mut closed = Vec::new();
-    for issue in open {
-        if issue["title"].as_str() != Some(ISSUE_TITLE) || issue.get("pull_request").is_some() {
-            continue;
+    open.iter()
+        .filter(|issue| {
+            issue["title"].as_str() == Some(ISSUE_TITLE) && issue.get("pull_request").is_none()
+        })
+        .map(|issue| {
+            issue[number]
+                .as_u64()
+                .ok_or_else(|| format!("an issue with no {number}: {issue}"))
+        })
+        .collect()
+}
+
+/// How long a per-run branch or request is left before the sweep takes it: a day, so a night
+/// still running is never swept by another.
+pub const A_DAY: i64 = 86_400;
+
+/// What a mutating case needs made for it (spec §7, "Per-run requests").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plan {
+    /// The repo the case asks about: `api`, or `queue` for the one that goes through a merge
+    /// queue.
+    pub repo: &'static str,
+    /// Whether the run opens the request, or the case opens it itself (`open_draft`).
+    pub opens_request: bool,
+    /// Whether the request goes into `main` through the repo's merge queue, which lands it
+    /// later: nothing of it is closed or deleted at the end, and the sweep takes what is left.
+    pub through_queue: bool,
+}
+
+/// The per-run plan of `case` on GitHub, or `None` for a case that mutates nothing.
+pub fn plan(case: &str) -> Option<Plan> {
+    let own = |repo, opens_request, through_queue| {
+        Some(Plan {
+            repo,
+            opens_request,
+            through_queue,
+        })
+    };
+    match case {
+        "open_draft" => own("api", false, false),
+        "request_auto_merge" | "merge_when_ready" | "merge_at" | "comment" | "keep_images" => {
+            own("api", true, false)
         }
-        let n = issue[number]
-            .as_u64()
-            .ok_or_else(|| format!("an issue with no {number}: {issue}"))?;
-        close(n)?;
-        closed.push(n);
+        "enqueue_at" => own("queue", true, true),
+        _ => None,
     }
-    Ok(closed)
+}
+
+/// One `refs/heads/live/…` ref the forge lists, and when its tip was committed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedRef {
+    pub name: String,
+    pub tip_at: i64,
+}
+
+/// One item of the forge's list of requests and issues, in any state. `head` is the repo
+/// (`owner/name`) and branch a request is from, and `None` for an issue, a request whose head
+/// repo is gone, or one whose head repo is not the repo it asks to merge into. `base` is the
+/// branch it asks to merge into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedItem {
+    pub number: u64,
+    pub head: Option<(String, String)>,
+    pub base: Option<String>,
+    pub open: bool,
+    pub opened_at: i64,
+}
+
+/// What the sweep takes.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Sweeping {
+    /// The numbers of the requests to close.
+    pub close: Vec<u64>,
+    /// The refs to delete, each `refs/heads/live/…`.
+    pub delete: Vec<String>,
+}
+
+/// The prefix of the proof branch a request's browser proof is kept on.
+const PROOF_REFS: &str = "refs/heads/purlis/browser-proof/pr-";
+
+/// What the `finally` sweep takes of `fixture` (`owner/name`) at `now`, by what the forge
+/// lists: an open request whose head repo **is** the fixture and whose head branch starts
+/// `live/`, a ref that starts exactly `refs/heads/live/`, and a proof ref
+/// (`refs/heads/purlis/browser-proof/pr-<n>`) of a request that is such a one, each older than a
+/// day. A stranger's request (a fork's, whatever its branch is called) and any issue stay, and
+/// so does a proof ref whose request is not one of the run's.
+///
+/// A `live/` ref also stays while a request that stays names it as its head or its base, or
+/// while any ref of its own run (`live/<run>/…`) is young: a base's tip is `main`'s, which is
+/// old the day the run makes it.
+pub fn sweeping(fixture: &str, refs: &[ListedRef], items: &[ListedItem], now: i64) -> Sweeping {
+    let old = |at: i64| now - at > A_DAY;
+    // A request of the fixture's own, from a `live/` branch: the only kind the sweep may touch.
+    let ours = |item: &ListedItem| {
+        item.head.as_ref().is_some_and(|(repo, branch)| {
+            repo.eq_ignore_ascii_case(fixture) && branch.starts_with("live/")
+        })
+    };
+    let close: Vec<u64> = items
+        .iter()
+        .filter(|item| item.open && ours(item) && old(item.opened_at))
+        .map(|item| item.number)
+        .collect();
+    let stays = |item: &&ListedItem| item.open && !close.contains(&item.number);
+    // A branch a request that stays still names is not deleted from under it.
+    let held = |name: &str| {
+        let branch = name.strip_prefix("refs/heads/");
+        items.iter().filter(stays).any(|item| {
+            let head = ours(item)
+                && item
+                    .head
+                    .as_ref()
+                    .is_some_and(|(_, b)| Some(b.as_str()) == branch);
+            let base = branch.is_some_and(|b| item.base.as_deref() == Some(b));
+            head || base
+        })
+    };
+    let run_of = |name: &str| {
+        name.strip_prefix("refs/heads/live/")
+            .and_then(|rest| rest.split_once('/'))
+            .map(|(run, _)| run.to_string())
+    };
+    let run_is_young = |name: &str| {
+        run_of(name).is_some_and(|run| {
+            refs.iter()
+                .any(|r| run_of(&r.name).as_ref() == Some(&run) && !old(r.tip_at))
+        })
+    };
+    // The request a proof ref is of, when the ref is exactly `pr-<digits>`.
+    let proof_of = |name: &str| {
+        let digits = name.strip_prefix(PROOF_REFS)?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<u64>().ok()
+    };
+    let delete = refs
+        .iter()
+        .filter(|r| {
+            if r.name.starts_with("refs/heads/live/") {
+                return old(r.tip_at) && !held(&r.name) && !run_is_young(&r.name);
+            }
+            // A proof ref goes only with a request of the run's own kind, in any state.
+            old(r.tip_at)
+                && proof_of(&r.name).is_some_and(|n| {
+                    items
+                        .iter()
+                        .any(|item| item.number == n && ours(item) && !stays(&item))
+                })
+        })
+        .map(|r| r.name.clone())
+        .collect();
+    Sweeping { close, delete }
 }
 
 /// A plain `GET` through `http`, as JSON.
@@ -316,15 +525,347 @@ fn scene(kind: Kind, target: &Target, http: &Http) -> Scene {
     .unwrap_or_else(|e| panic!("the live fixture on {}: {e}", target.forge.host))
 }
 
-/// `kind`'s backend on the real forge, over the native transport, with the live scene.
-pub fn over(kind: Kind) -> Over {
+/// A write through `http`, as JSON (`null` for an answer with no body).
+fn write(http: &Http, forge: &Forge, call: &Call) -> Result<Value, String> {
+    let reply = http
+        .send(forge, call)
+        .map_err(|e| format!("{:?}: {}", call.endpoint, e.said()))?;
+    if !reply.ok() {
+        return Err(format!("{:?}: {}", call.endpoint, reply.said(forge.kind)));
+    }
+    if reply.out.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&reply.out).map_err(|e| format!("{:?}: not JSON: {e}", call.endpoint))
+}
+
+/// The run's id: the workflow run's, and its attempt, or the time on a machine of the person's.
+fn run_id() -> &'static str {
+    static RUN: OnceLock<String> = OnceLock::new();
+    RUN.get_or_init(|| match std::env::var("GITHUB_RUN_ID") {
+        Ok(id) if !id.trim().is_empty() => format!(
+            "{}-{}",
+            id.trim(),
+            std::env::var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".into())
+        ),
+        _ => format!("local-{}", jiff::Timestamp::now().as_second()),
+    })
+}
+
+/// The repos whose old leftovers this process has swept already: once each, by the first case
+/// to end.
+fn swept() -> &'static Mutex<HashSet<String>> {
+    static SWEPT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SWEPT.get_or_init(Mutex::default)
+}
+
+/// A case's own per-run branches and request, and what ends them: dropped when the case ends,
+/// however it ends (the `finally` of spec §7), it closes the request and deletes the branches,
+/// and then sweeps the repo's old leftovers once. A request that goes through a merge queue is
+/// left to the queue and to the sweep a day later: closing it would take it out of the queue.
+pub struct Finally {
+    http: Arc<Http>,
+    forge: Forge,
+    owner: String,
+    repo: String,
+    number: Option<u64>,
+    branches: Vec<String>,
+    through_queue: bool,
+}
+
+impl Finally {
+    fn told(&self, what: &str, done: Result<Value, String>) {
+        if let Err(e) = done {
+            use std::io::Write as _;
+            // A clean-up that failed is told, never a panic in a drop: the next night sweeps it.
+            let _ = writeln!(std::io::stderr(), "per-run clean-up, {what}: {e}");
+        }
+    }
+}
+
+impl Drop for Finally {
+    fn drop(&mut self) {
+        let api = repo_path(Kind::GitHub, &self.owner, &self.repo);
+        if !self.through_queue {
+            if let Some(number) = self.number {
+                let call = Call::write(
+                    Method::Patch,
+                    format!("{api}/pulls/{number}"),
+                    vec![Field::text("state", "closed")],
+                );
+                // A request that merged is closed already, and the forge says so: not a fault.
+                self.told("closing the request", write(&self.http, &self.forge, &call));
+            }
+            for name in &self.branches {
+                let call = Call::write(
+                    Method::Delete,
+                    format!("{api}/git/refs/heads/{name}"),
+                    vec![],
+                );
+                self.told("deleting a branch", write(&self.http, &self.forge, &call));
+            }
+        }
+        let first = swept()
+            .lock()
+            .map(|mut done| done.insert(format!("{}/{}", self.owner, self.repo)))
+            .unwrap_or(false);
+        if first {
+            self.told(
+                "sweeping the leftovers",
+                sweep_leftovers(&self.http, &self.forge, &self.owner, &self.repo)
+                    .map(|_| Value::Null),
+            );
+        }
+    }
+}
+
+/// The epoch second of an RFC 3339 time the forge wrote.
+fn epoch(text: &str) -> Result<i64, String> {
+    text.parse::<jiff::Timestamp>()
+        .map(|t| t.as_second())
+        .map_err(|e| format!("{text}: not a time: {e}"))
+}
+
+/// Close and delete what earlier runs left in `owner/repo` that is older than a day, by the
+/// forge's own lists (the newest five hundred requests, in any state), as [`sweeping`] chooses
+/// it. Answers what it took.
+fn sweep_leftovers(
+    http: &Http,
+    forge: &Forge,
+    owner: &str,
+    repo: &str,
+) -> Result<Sweeping, String> {
+    let api = repo_path(Kind::GitHub, owner, repo);
+    let mut listed = Vec::new();
+    // The run's own branches, and the proof branches the `keep_images` case writes.
+    for prefix in ["live/", "purlis/browser-proof/"] {
+        let refs = get(
+            http,
+            forge,
+            &format!("{api}/git/matching-refs/heads/{prefix}"),
+        )?;
+        for entry in refs.as_array().into_iter().flatten() {
+            let (Some(name), Some(sha)) = (entry["ref"].as_str(), entry["object"]["sha"].as_str())
+            else {
+                continue;
+            };
+            let commit = get(http, forge, &format!("{api}/git/commits/{sha}"))?;
+            let at = commit["committer"]["date"]
+                .as_str()
+                .ok_or_else(|| format!("{name}: its tip names no date"))?;
+            listed.push(ListedRef {
+                name: name.to_string(),
+                tip_at: epoch(at)?,
+            });
+        }
+    }
+    let mut items = Vec::new();
+    // At most five pages: the sweep takes what it can reach, and the next night takes the rest.
+    for page in 1..=5 {
+        let pulls = get(
+            http,
+            forge,
+            &format!("{api}/pulls?state=all&per_page=100&page={page}"),
+        )?;
+        let list = pulls.as_array().cloned().unwrap_or_default();
+        for pull in &list {
+            // From a repo other than the one it asks to merge into, it is a stranger's.
+            let same_repo = pull["head"]["repo"]["id"]
+                .as_u64()
+                .is_some_and(|id| pull["base"]["repo"]["id"].as_u64() == Some(id));
+            let head = pull["head"]["repo"]["full_name"]
+                .as_str()
+                .zip(pull["head"]["ref"].as_str())
+                .filter(|_| same_repo)
+                .map(|(repo, branch)| (repo.to_string(), branch.to_string()));
+            items.push(ListedItem {
+                number: pull["number"].as_u64().ok_or("a request with no number")?,
+                head,
+                base: pull["base"]["ref"].as_str().map(String::from),
+                open: pull["state"].as_str() == Some("open"),
+                opened_at: epoch(
+                    pull["created_at"]
+                        .as_str()
+                        .ok_or("a request with no date")?,
+                )?,
+            });
+        }
+        if list.len() < 100 {
+            break;
+        }
+    }
+    let taking = sweeping(
+        &format!("{owner}/{repo}"),
+        &listed,
+        &items,
+        jiff::Timestamp::now().as_second(),
+    );
+    for number in &taking.close {
+        let call = Call::write(
+            Method::Patch,
+            format!("{api}/pulls/{number}"),
+            vec![Field::text("state", "closed")],
+        );
+        write(http, forge, &call)?;
+    }
+    for name in &taking.delete {
+        let call = Call::write(Method::Delete, format!("{api}/git/{name}"), vec![]);
+        write(http, forge, &call)?;
+    }
+    Ok(taking)
+}
+
+/// The per-run branches and request of `case`, made on the fixture (spec §7): `live/<run>/
+/// <case>/base` at the repo's `main` and `live/<run>/<case>/head` one commit more, and unless
+/// the case opens it itself, the request from the head into the base, or into `main` where it
+/// goes through the merge queue. Everything made is held by the [`Finally`] at once, so a step
+/// that fails still cleans up.
+fn make_per_run(
+    http: &Arc<Http>,
+    forge: &Forge,
+    owner: &str,
+    case: &str,
+    plan: Plan,
+) -> Result<(PerRun, Finally), String> {
+    let api = repo_path(Kind::GitHub, owner, plan.repo);
+    let run = run_id();
+    let stem = format!("live/{run}/{case}");
+    let (base, head_branch) = (format!("{stem}/base"), format!("{stem}/head"));
+    let mut finally = Finally {
+        http: http.clone(),
+        forge: forge.clone(),
+        owner: owner.to_string(),
+        repo: plan.repo.to_string(),
+        number: None,
+        branches: Vec::new(),
+        through_queue: plan.through_queue,
+    };
+    let main = get(http, forge, &format!("{api}/git/ref/heads/main"))?;
+    let main = main["object"]["sha"]
+        .as_str()
+        .ok_or_else(|| format!("{owner}/{} has no main: {main}", plan.repo))?
+        .to_string();
+    let branch_at = |name: &str, sha: &str| {
+        write(
+            http,
+            forge,
+            &Call::write(
+                Method::Post,
+                format!("{api}/git/refs"),
+                vec![
+                    Field::text("ref", &format!("refs/heads/{name}")),
+                    Field::text("sha", sha),
+                ],
+            ),
+        )
+    };
+    let landing = if plan.through_queue {
+        "main".to_string()
+    } else {
+        branch_at(&base, &main)?;
+        finally.branches.push(base.clone());
+        base.clone()
+    };
+    branch_at(&head_branch, &main)?;
+    finally.branches.push(head_branch.clone());
+    // One commit more than the base, through the contents API, by the account under a
+    // `noreply` address: the file is the run's own and conflicts with nothing.
+    use base64::Engine as _;
+    let file = format!("live-{}-{case}.txt", run.replace('/', "-"));
+    let put = write(
+        http,
+        forge,
+        &Call::write(
+            Method::Put,
+            format!("{api}/contents/{file}"),
+            vec![
+                Field::text("message", &format!("Per-run request of {case}, run {run}")),
+                Field::text(
+                    "content",
+                    &base64::engine::general_purpose::STANDARD
+                        .encode(format!("the forge-live run {run}, case {case}\n")),
+                ),
+                Field::text("branch", &head_branch),
+                Field::text("committer[name]", "charter-forge-live"),
+                Field::text(
+                    "committer[email]",
+                    "charter-forge-live@users.noreply.github.com",
+                ),
+            ],
+        ),
+    )?;
+    let head = put["commit"]["sha"]
+        .as_str()
+        .ok_or_else(|| format!("the contents write named no commit: {put}"))?
+        .to_string();
+    let number = if plan.opens_request {
+        let opened = write(
+            http,
+            forge,
+            &Call::write(
+                Method::Post,
+                format!("{api}/pulls"),
+                vec![
+                    Field::text("title", &format!("forge-live {case} {run}")),
+                    Field::text("head", &head_branch),
+                    Field::text("base", &landing),
+                    Field::text(
+                        "body",
+                        "A per-run request of the nightly forge-live run: it closes it, or the \
+                         next night's sweep does.\n\n<!-- purlis-save -->",
+                    ),
+                ],
+            ),
+        )?;
+        let number = opened["number"]
+            .as_u64()
+            .ok_or_else(|| format!("the new request has no number: {opened}"))?;
+        finally.number = Some(number);
+        if case == "keep_images" {
+            // The proof branch the case writes, outside `live/**`: the run deletes it too.
+            finally
+                .branches
+                .push(format!("purlis/browser-proof/pr-{number}"));
+        }
+        Some(number)
+    } else {
+        None
+    };
+    Ok((
+        PerRun {
+            repo: plan.repo.to_string(),
+            base: landing,
+            head_branch,
+            head,
+            number,
+            queue: plan.through_queue,
+        },
+        finally,
+    ))
+}
+
+/// `kind`'s backend on the real forge, over the native transport, with the live scene, and for
+/// a case that mutates, the case's own per-run scene.
+pub fn over(kind: Kind, case: &str) -> Over {
     let target = target(kind);
     let host = target.forge.host.clone();
     let http = Arc::new(
         Http::new(kind, ApiRoot::of(kind, &host), target.tokens.clone())
             .unwrap_or_else(|e| panic!("the native transport to {host}: {e:?}")),
     );
-    let scene = scene(kind, &target, &http);
+    let mut scene = scene(kind, &target, &http);
+    let mut finally = None;
+    if let Some(plan) = plan(case) {
+        assert_eq!(
+            kind,
+            Kind::GitHub,
+            "{case}: only GitHub has a per-run scene until the GitLab fixture (#8842)"
+        );
+        let (run, guard) = make_per_run(&http, &target.forge, &target.owner, case, plan)
+            .unwrap_or_else(|e| panic!("the per-run scene of {case}: {e}"));
+        scene = scene.per_run(&run);
+        finally = Some(Box::new(guard) as Box<dyn std::any::Any>);
+    }
     let account = Account {
         kind,
         host: host.clone(),
@@ -350,8 +891,13 @@ pub fn over(kind: Kind) -> Over {
         host,
         scene,
         check: Box::new(|| {}),
+        peek: Box::new({
+            let (http, forge) = (http.clone(), target.forge.clone());
+            move |path| get(&http, &forge, path)
+        }),
+        _finally: finally,
         // The issues `create` opens are closed again, so the fixture does not grow a backlog.
-        sweep: Box::new(move || {
+        sweep: Box::new(move |made| {
             let close = |number: u64| -> Result<(), String> {
                 let call = match kind {
                     Kind::GitHub => Call::write(
@@ -377,7 +923,14 @@ pub fn over(kind: Kind) -> Over {
                     ))
                 }
             };
-            sweep(kind, &api, &|path| get(&http, &forge, path), &close)
+            sweep(
+                kind,
+                &api,
+                made,
+                &|path| get(&http, &forge, path),
+                &close,
+                &std::thread::sleep,
+            )
         }),
     }
 }

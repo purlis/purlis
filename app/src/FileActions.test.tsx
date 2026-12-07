@@ -96,6 +96,7 @@ function core({ refuse, chat = false }: { refuse?: string; chat?: boolean } = {}
           piece: "one",
           path: `${ALPHA}/.worktrees/svc/one`,
           branch: "one",
+          name: "one",
           wired: true,
           stale: false,
         },

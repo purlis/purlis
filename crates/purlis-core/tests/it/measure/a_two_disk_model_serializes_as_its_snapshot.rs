@@ -48,6 +48,8 @@ fn a_two_disk_model_serializes_as_its_snapshot() {
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: false,
+        set_aside_notices: Vec::new(),
+        badge: 0,
     };
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(SNAPSHOT);

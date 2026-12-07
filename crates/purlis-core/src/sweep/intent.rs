@@ -133,11 +133,26 @@ pub fn marks_its_folder(lines: &[IntentLine], gone: impl Fn(&Place) -> bool) -> 
 }
 
 /// A mark's last line that is a step: `forward_failed` is a count on the mark, not a step.
-fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
+pub(crate) fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
     lines
         .iter()
         .rev()
         .find(|line| line.step.kind() != StepKind::ForwardFailed)
+}
+
+/// **What the sweeper's marks read hands the Repos view** ([`StateRecords::view_of`]): the open
+/// marks with their folders, and the standing set-aside notices.
+pub type ViewOf = (
+    Vec<(Folder, crate::reposmodel::Marked)>,
+    Vec<crate::reposmodel::SetAsideNotice>,
+);
+
+/// Where and why a mark's lines last set it aside, if they ever did.
+pub(crate) fn last_set_aside(lines: &[IntentLine]) -> Option<(&Place, &super::SetAsideWhy)> {
+    lines.iter().rev().find_map(|line| match &line.step {
+        Step::SetAside { at, why, .. } => Some((at, why)),
+        _ => None,
+    })
 }
 
 /// **Whether a chat finds `folder` being removed** (R-106, D7.9): one `stat` of its open
@@ -174,6 +189,44 @@ pub fn marker_held_by(state: &Path, folder: &Folder) -> io::Result<Option<String
     StateRecords::at(state).marker_of(folder)
 }
 
+/// **Whether a mark expires now** (R-121, design §3.4, §3.6): its id's time more than
+/// `keep_for` before `now`, and the mark ended: its last step (a `forward_failed` aside) is
+/// `deleted` or `released`, or `set_aside` with its entry gone. A set-aside mark, and with it its
+/// kept manifest, never expires while its entry exists, at any age; nor does a mark still under
+/// way (a delete waiting on a full disk or a held lock), whose record the child still needs.
+/// R1.2's expiry asks this of each mark; an entry with no mark is never one, and stays for the
+/// person ([`super::trash::leftovers`]).
+pub fn mark_expires(
+    mark: ulid::Ulid,
+    steps: &[Step],
+    entry_there: bool,
+    now: jiff::Timestamp,
+    keep_for: std::time::Duration,
+) -> bool {
+    let Ok(born) = i64::try_from(mark.timestamp_ms()).map(jiff::Timestamp::from_millisecond) else {
+        return false;
+    };
+    let Ok(born) = born else {
+        return false;
+    };
+    let Ok(keep_for) = jiff::SignedDuration::try_from(keep_for) else {
+        return false;
+    };
+    if now.duration_since(born) <= keep_for {
+        return false;
+    }
+    match steps
+        .iter()
+        .rev()
+        .find(|step| step.kind() != StepKind::ForwardFailed)
+        .map(Step::kind)
+    {
+        Some(StepKind::Deleted | StepKind::Released) => true,
+        Some(StepKind::SetAside) => !entry_there,
+        _ => false,
+    }
+}
+
 /// **The intent records of one `<state>`** (see the module), and the real [`Records`].
 #[derive(Clone)]
 pub struct StateRecords {
@@ -182,6 +235,9 @@ pub struct StateRecords {
     project: Option<PathBuf>,
     /// The project's root, which a [`PlaceRoot::Plane`] place is relative to.
     plane: Option<PathBuf>,
+    /// Who is told a workspace's open marks moved (#8803), as the registry had it when
+    /// [`Self::with_plane`] named the project: none for records with no project root.
+    told: Option<crate::marksmoved::Told>,
     volume: Arc<dyn Volume>,
     reserve: u64,
 }
@@ -208,6 +264,7 @@ impl StateRecords {
             state: state.to_path_buf(),
             project: None,
             plane: None,
+            told: None,
             volume,
             reserve,
         }
@@ -222,9 +279,45 @@ impl StateRecords {
 
     /// The same records, with the project's root `plane`, which an entry set aside where it
     /// stands ([`PlaceRoot::Plane`], A3b.2) is read against.
+    ///
+    /// They also take who holds the project now ([`crate::marksmoved`]): each line that starts
+    /// or ends a mark tells it the workspace, with no lock and no read while the line is
+    /// written, which may be under the workspace's claims lock (R-113).
     pub fn with_plane(mut self, plane: &Path) -> Self {
+        self.told = crate::marksmoved::told_of(plane);
         self.plane = Some(plane.to_path_buf());
         self
+    }
+
+    /// The same records, telling no one when a mark starts or ends ([`crate::marksmoved`]):
+    /// the sweeper's own, whose marks the next run's read hears as it begins.
+    pub fn telling_no_one(mut self) -> Self {
+        self.told = None;
+        self
+    }
+
+    /// **The records in `state` of the project at `plane`, to read**: its places read against
+    /// the project's state folder and its root, and telling no one (a reader writes no line).
+    pub fn reading(state: &Path, plane: &Path) -> Self {
+        Self::at(state)
+            .with_project(&crate::names::state(plane))
+            .with_plane(plane)
+            .telling_no_one()
+    }
+
+    /// **Whether mark `id` has a folder in a trash place**, `trash/<id>` in `<state>` or in the
+    /// project's state folder, read without following a link. One that cannot be read may be
+    /// there.
+    fn in_trash(&self, id: ulid::Ulid) -> bool {
+        let name = id.to_string();
+        std::iter::once(&self.state)
+            .chain(self.project.as_ref())
+            .any(
+                |root| match root.join(super::trash::DIR).join(&name).symlink_metadata() {
+                    Ok(_) => true,
+                    Err(why) => why.kind() != io::ErrorKind::NotFound,
+                },
+            )
     }
 
     /// `<state>`.
@@ -401,15 +494,31 @@ impl StateRecords {
     /// R-629). A mark that cannot be read, where it names its folder, reads as that folder's
     /// open removal, never the person's (review of #8604).
     pub fn view_marks(&self, ws: &str) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
-        Ok(self
-            .marks()?
-            .into_iter()
+        self.view_marks_of(&[ws])
+    }
+
+    /// **[`Self::view_marks`] of each of `wss`, in one scan** (#8803): the open marks of every
+    /// workspace named, read once however many there are.
+    pub fn view_marks_of(
+        &self,
+        wss: &[&str],
+    ) -> io::Result<Vec<(Folder, crate::reposmodel::Marked)>> {
+        Ok(self.view_of(wss)?.0)
+    }
+
+    /// **[`Self::view_marks_of`] and [`Self::set_aside_notices_of`] of `wss`, from one scan**
+    /// of the record (counted once): what the sweeper's marks read hands the Repos view.
+    pub fn view_of(&self, wss: &[&str]) -> io::Result<ViewOf> {
+        crate::forklock::counting::note_a_mark_scan();
+        let marks = self.marks()?;
+        let open = marks
+            .iter()
             .filter_map(|(_, read)| match read {
-                MarkFile::Lines(lines) => self.view_mark(&lines),
+                MarkFile::Lines(lines) => self.view_mark(lines),
                 // A mark that cannot be read is an open removal of the folder it names, as
                 // far as the view knows: Removing, never Due. One that names no folder is
                 // recovery's to set aside.
-                MarkFile::Unreadable(folder) => folder.map(|folder| {
+                MarkFile::Unreadable(folder) => folder.clone().map(|folder| {
                     (
                         folder,
                         crate::reposmodel::Marked {
@@ -420,11 +529,165 @@ impl StateRecords {
                     )
                 }),
             })
-            .filter(|(folder, _)| folder.ws == ws)
-            .collect())
+            .filter(|(folder, _)| wss.contains(&folder.ws.as_str()))
+            .collect();
+        let notices = marks
+            .iter()
+            .filter_map(|(id, read)| match read {
+                MarkFile::Lines(lines) => self.set_aside_notice(*id, lines),
+                MarkFile::Unreadable(_) => None,
+            })
+            .filter(|notice| wss.contains(&notice.ws.as_str()))
+            .collect();
+        Ok((open, notices))
     }
 
-    /// One mark's lines as the view reads them; `None` where it is no open removal.
+    /// **Every standing set-aside mark of `wss`** (R-628, D24.6, D25.5): each mark whose last
+    /// step (a `forward_failed` aside) is `set_aside`, or `delete_asked` after one (it stays set
+    /// aside until **Delete it…** ends it), with the set-aside sentence for its why and where its
+    /// entry is, in the order of their ids. Read from the marks themselves, before `removed` or
+    /// after it, so the deleting child's set-asides and an earlier session's are listed: never
+    /// from what one recovery did. A mark whose entry is gone is not listed: recovery settles it
+    /// (R-629), and a notice would point at nothing. A mark that cannot be read is not one. It
+    /// only reads.
+    pub fn set_aside_notices_of(
+        &self,
+        wss: &[&str],
+    ) -> io::Result<Vec<crate::reposmodel::SetAsideNotice>> {
+        Ok(self.view_of(wss)?.1)
+    }
+
+    /// **The terminal's line for mark `id`, where it stands set aside** (R-628): its folder's
+    /// name, then the same sentence the window's notice says, with where it is. `None` where it
+    /// is not set aside, its entry is gone, or its record cannot be read.
+    pub fn set_aside_said(&self, id: ulid::Ulid) -> Option<String> {
+        let Ok(Some(MarkFile::Lines(lines))) = self.read(id) else {
+            return None;
+        };
+        let notice = self.set_aside_notice(id, &lines)?;
+        let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+            return None;
+        };
+        Some(format!(
+            "{} · {}: {}",
+            marked.repo, marked.piece, notice.sentence
+        ))
+    }
+
+    /// **Reveal in {Finder} of set-aside mark `mark` of `ws`** (R-124, design §7.3, #9115's
+    /// Reveal rule): `mark` must be a ULID, and a standing set-aside mark of `ws` (its last step
+    /// `set_aside`, or `delete_asked` after one); every path comes from the mark, none from the
+    /// caller. The place is opened by the held walk [`Self::gone`] uses ([`Place::open_held`]),
+    /// so a `..`, an absolute path, or a link anywhere on the way is refused, never followed.
+    ///
+    /// `reveal` is handed a path, since a file manager takes one: the held folder's path made
+    /// canonical, as the opener would make it, and only where that path names the very folder
+    /// held (its device and inode, read without following a link). A place changed between the
+    /// open and the hand-off is refused. What still stands: the file manager reads the path
+    /// again by name after `reveal` returns, so a change in that short window is not seen here.
+    /// Refused in a sentence.
+    #[cfg(unix)]
+    pub fn reveal_set_aside<T>(
+        &self,
+        ws: &str,
+        mark: &str,
+        reveal: impl FnOnce(&Path) -> T,
+    ) -> Result<T, String> {
+        self.reveal_set_aside_between(ws, mark, || {}, reveal)
+    }
+
+    /// [`Self::reveal_set_aside`], with `between` run after the place is opened and before the
+    /// path handed to `reveal` is checked: the seam a test changes the place through.
+    #[cfg(unix)]
+    #[doc(hidden)]
+    pub fn reveal_set_aside_between<T>(
+        &self,
+        ws: &str,
+        mark: &str,
+        between: impl FnOnce(),
+        reveal: impl FnOnce(&Path) -> T,
+    ) -> Result<T, String> {
+        use std::os::unix::fs::MetadataExt as _;
+        let not_one = || format!("purlis has no folder set aside as {mark} in {ws}.");
+        let id: ulid::Ulid = mark.parse().map_err(|_| not_one())?;
+        let Ok(Some(MarkFile::Lines(lines))) = self.read(id) else {
+            return Err(not_one());
+        };
+        let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+            return Err(not_one());
+        };
+        let standing = last_step(&lines).is_some_and(|last| {
+            matches!(last.step.kind(), StepKind::SetAside | StepKind::DeleteAsked)
+        });
+        if marked.ws != ws || !standing {
+            return Err(not_one());
+        }
+        let (at, _) = last_set_aside(&lines).ok_or_else(not_one)?;
+        let root = self.root_of(at).ok_or_else(not_one)?;
+        let could_not =
+            |why: io::Error| format!("purlis could not open the folder it set aside: {why}");
+        let held = at.open_held(root).map_err(could_not)?;
+        between();
+        let held_is = held.identity().map_err(could_not)?;
+        let canonical = std::fs::canonicalize(held.path()).map_err(could_not)?;
+        let there = std::fs::symlink_metadata(&canonical).map_err(could_not)?;
+        if (there.dev(), there.ino()) != held_is {
+            return Err(
+                "purlis did not show the folder it set aside: something else is in its place now."
+                    .to_owned(),
+            );
+        }
+        let shown = reveal(&canonical);
+        drop(held);
+        Ok(shown)
+    }
+
+    /// One mark's notice, where it stands set aside ([`Self::set_aside_notices_of`]): its
+    /// last step `set_aside` (or `delete_asked` after it), its entry not gone, and its place
+    /// plainly below its root ([`Self::place_below`]).
+    fn set_aside_notice(
+        &self,
+        id: ulid::Ulid,
+        lines: &[IntentLine],
+    ) -> Option<crate::reposmodel::SetAsideNotice> {
+        let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+            return None;
+        };
+        if !matches!(
+            last_step(lines)?.step.kind(),
+            StepKind::SetAside | StepKind::DeleteAsked
+        ) {
+            return None;
+        }
+        let (at, why) = last_set_aside(lines)?;
+        if self.gone(at) {
+            return None;
+        }
+        let path = self.place_below(at)?.display().to_string();
+        Some(crate::reposmodel::SetAsideNotice {
+            mark: id.to_string(),
+            ws: marked.ws.clone(),
+            sentence: super::said::set_aside(why, &path),
+            path,
+        })
+    }
+
+    /// **Tells whoever holds the project that `ws`'s open marks moved** (#8803,
+    /// [`crate::marksmoved`]), where a line of `kind` changes what [`Self::view_mark`] reads.
+    /// Only the name: no lock is taken and nothing is read, since a `marked` line is written
+    /// under the workspace's claims lock (R-113). Nothing where these records know no project
+    /// root or nobody held it when they were built.
+    fn tell_marks(&self, ws: &str, kind: StepKind) {
+        if !changes_the_view(kind) {
+            return;
+        }
+        if let Some(told) = &self.told {
+            told(ws);
+        }
+    }
+
+    /// One mark's lines as the view reads them; `None` where it is no open removal. What it
+    /// reads moves only with a line [`changes_the_view`] names: keep the two together.
     fn view_mark(&self, lines: &[IntentLine]) -> Option<(Folder, crate::reposmodel::Marked)> {
         let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
             return None;
@@ -441,17 +704,17 @@ impl StateRecords {
         ) {
             return None;
         }
-        // The last time purlis set it aside, where it did.
-        let aside = lines.iter().rev().find_map(|line| match &line.step {
-            Step::SetAside { at, why, .. } => Some((at, why)),
-            _ => None,
-        });
+        // The last time purlis set it aside, where it did. Its note names the place only where
+        // it is plainly below its root (#9115's Reveal rule): a shown path is never one outside
+        // purlis's places, and nothing acts on it.
+        let aside = last_set_aside(lines);
         let (set_aside, path_gone) = match aside {
             Some((at, why)) => (
-                Some(crate::reposmodel::SetAsideNote {
-                    why: why.clone(),
-                    path: self.place_path(at).display().to_string(),
-                }),
+                self.place_below(at)
+                    .map(|path| crate::reposmodel::SetAsideNote {
+                        why: why.clone(),
+                        path: path.display().to_string(),
+                    }),
                 self.gone(at),
             ),
             None => (None, false),
@@ -466,27 +729,25 @@ impl StateRecords {
         ))
     }
 
-    /// Where `place` is: below its root where the root is known, else as written.
-    fn place_path(&self, place: &Place) -> PathBuf {
-        let root = match place.at {
+    /// The root `place` is read against, where these records know it.
+    fn root_of(&self, place: &Place) -> Option<&Path> {
+        match place.at {
             PlaceRoot::State => Some(self.state.as_path()),
             PlaceRoot::Project => self.project.as_deref(),
             PlaceRoot::Plane => self.plane.as_deref(),
-        };
-        match root {
-            Some(root) => root.join(&place.path),
-            None => PathBuf::from(&place.path),
         }
+    }
+
+    /// **Where `place` is, only where it is plainly below its known root** (R-628): its path a
+    /// plain relative one, neither absolute nor climbing out with `..`. What a notice names, and
+    /// what the window would reveal, is never a place outside it.
+    pub(crate) fn place_below(&self, place: &Place) -> Option<PathBuf> {
+        place.below(self.root_of(place)?)
     }
 
     /// Whether a set-aside place is gone; one that cannot be told is not.
     fn gone(&self, place: &Place) -> bool {
-        let root = match place.at {
-            PlaceRoot::State => Some(self.state.as_path()),
-            PlaceRoot::Project => self.project.as_deref(),
-            PlaceRoot::Plane => self.plane.as_deref(),
-        };
-        let Some(root) = root else {
+        let Some(root) = self.root_of(place) else {
             return false;
         };
         // Only a plain path below its root is read, by a held walk: one that climbs out, is
@@ -588,6 +849,26 @@ impl StateRecords {
         self.lock_named(&format!("{id}.lock"))
     }
 
+    /// **Mark `id`'s lock, tried, by its id alone** (A4.1): what the deleting child takes before
+    /// it reads the mark's record. `None` where another holds it; `Err` where it cannot be
+    /// tried, a chat's sandbox denying the write among them.
+    pub fn lock_id(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
+        self.lock(id)
+    }
+
+    /// **Whether mark `id`'s record can be appended to** (A4.1, B-3): its file there, a
+    /// regular file this user's, opened to append through no link, nothing written. A chat's
+    /// sandbox denies it, so a child a chat starts acts on nothing.
+    pub fn appendable(&self, id: ulid::Ulid) -> io::Result<()> {
+        let dir = self.removing(false)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "there is no intent record here")
+        })?;
+        if dir.entry(&mark_file(id))?.kind != purlis_same_user::EntryKind::File {
+            return Err(io::Error::other("the mark's record is not a regular file"));
+        }
+        dir.append_file(&mark_file(id)).map(drop)
+    }
+
     /// **Appends one line to mark `id`'s restore record** (R-173, design §3.7):
     /// `<state>/removing/<mark>.restore.jsonl`, under the newline rule, synced, the reserve
     /// spent on a full disk as a mark's line is. Never the mark's own file.
@@ -628,6 +909,57 @@ impl StateRecords {
             .collect()
     }
 
+    /// **The files of `<state>/removing` that expire at `now`** (R-169, R-121, design §3.6), by
+    /// name: every file of each mark [`mark_expires`] says has expired, its record, its lock, its
+    /// kept manifest, and Restore's record and lock, which are kept while their mark is and go
+    /// with it. A mark's set-aside entry counts as there where its place is. Read only: R1.2's
+    /// expiry deletes them.
+    pub fn expired_files(
+        &self,
+        now: jiff::Timestamp,
+        keep_for: std::time::Duration,
+    ) -> io::Result<Vec<String>> {
+        let entries = match std::fs::read_dir(self.state.join("removing")) {
+            Ok(entries) => entries,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(why) => return Err(why),
+        };
+        let mut by_mark: std::collections::BTreeMap<ulid::Ulid, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(id) = name
+                .split_once('.')
+                .and_then(|(id, _)| ulid::Ulid::from_string(id).ok())
+            else {
+                continue;
+            };
+            by_mark.entry(id).or_default().push(name);
+        }
+        let mut going = Vec::new();
+        for (id, names) in by_mark {
+            let Some(MarkFile::Lines(lines)) = self.read(id)? else {
+                continue;
+            };
+            let steps: Vec<Step> = lines.iter().map(|line| line.step.clone()).collect();
+            let entry_there = lines.iter().rev().find_map(|line| match &line.step {
+                Step::SetAside { at, .. } => Some(!self.gone(at)),
+                _ => None,
+            });
+            if mark_expires(id, &steps, entry_there.unwrap_or(false), now, keep_for) {
+                going.extend(names);
+            }
+        }
+        going.sort();
+        Ok(going)
+    }
+
     /// **Restore's own lock on mark `id`** (R-173): `<state>/removing/<mark>.restore.lock`,
     /// tried; `None` where another Restore holds it. Never the mark's lock, so a deletion in
     /// flight and a Restore do not wait on each other.
@@ -654,7 +986,8 @@ impl Records for StateRecords {
     /// is taken on a disk with no room for it (R-134). Then its open marker is made or removed
     /// as its lines now say (R-106).
     fn step(&self, mark: &Mark, step: Step) -> io::Result<()> {
-        let first = matches!(step.kind(), StepKind::Marked | StepKind::Clearing);
+        let kind = step.kind();
+        let first = matches!(kind, StepKind::Marked | StepKind::Clearing);
         if first {
             self.ready()?;
         }
@@ -664,6 +997,9 @@ impl Records for StateRecords {
             step,
         };
         self.spending_reserve(|| self.append(&line))?;
+        // Written: whoever holds the project hears its open marks, where this line starts or
+        // ends one (#8803), whatever its marker comes to below.
+        self.tell_marks(&mark.folder.ws, kind);
         match self.read(mark.id)? {
             Some(MarkFile::Lines(lines)) => self.mark_as(mark.id, &lines),
             // The line is written, and a torn tail before it now reads as a whole line that
@@ -726,6 +1062,19 @@ impl Records for StateRecords {
             }
         }
         Ok(open)
+    }
+
+    fn every_mark(&self, ws: &str) -> io::Result<Vec<Mark>> {
+        let mut every = Vec::new();
+        for (id, read) in self.marks()? {
+            let MarkFile::Lines(lines) = read else {
+                continue;
+            };
+            if let Some(folder) = folder_of(&lines).filter(|folder| folder.ws == ws) {
+                every.push(Mark { id, folder });
+            }
+        }
+        Ok(every)
     }
 
     fn unreadable_marks(&self, ws: &str) -> io::Result<Vec<UnreadableMark>> {
@@ -800,6 +1149,11 @@ impl Records for StateRecords {
         self.spending_reserve(|| removed.branch_for(&mark.folder.ws, mark.id, fate, now))
     }
 
+    fn freed(&self, mark: &Mark, bytes: u64, now: jiff::Timestamp) -> io::Result<()> {
+        let removed = super::removed::Removed::at(&self.state);
+        self.spending_reserve(|| removed.freed(&mark.folder.ws, mark.id, bytes, now))
+    }
+
     /// Restore's own record, read as the intent record is: a torn tail dropped, a whole line
     /// that does not parse an error, so no branch is deleted on what cannot be read.
     fn restoring(&self, mark: &Mark) -> io::Result<bool> {
@@ -851,6 +1205,31 @@ impl Records for StateRecords {
 }
 
 /// The folder a mark's lines name: its `marked`'s or its `clearing`'s.
+/// **Whether a line of `kind` changes what the Repos view reads of its mark**
+/// (`StateRecords::view_mark`'s rules, #8803): `marked` opens it, a `removed` anywhere or a
+/// last `released` or `deleted` ends it, and `set_aside` gives it its note. Every other line
+/// leaves it as it was, and tells no one.
+pub fn changes_the_view(kind: StepKind) -> bool {
+    match kind {
+        StepKind::Marked
+        | StepKind::Removed
+        | StepKind::Released
+        | StepKind::Deleted
+        | StepKind::SetAside => true,
+        StepKind::GitRemoving
+        | StepKind::Moved
+        | StepKind::Branch
+        | StepKind::InPlace
+        | StepKind::Deleting
+        | StepKind::Emptied
+        | StepKind::ForwardFailed
+        | StepKind::DeleteAsked
+        | StepKind::Clearing
+        | StepKind::ClearingEntry
+        | StepKind::Cleared => false,
+    }
+}
+
 fn folder_of(lines: &[IntentLine]) -> Option<Folder> {
     match &lines.first()?.step {
         Step::Marked(marked) => Some(marked.folder()),
@@ -962,8 +1341,12 @@ pub fn recover_between(
             }
             None => continue,
         };
+        // A `marked` mark whose folder may be in the trash (a run that died between its rename
+        // and `moved`) is not released here: `sweep::recover` puts its folder back first.
         let settles = match lines.as_slice() {
-            [only] if only.step.kind() == StepKind::Marked => folder_of(&lines),
+            [only] if only.step.kind() == StepKind::Marked && !records.in_trash(id) => {
+                folder_of(&lines)
+            }
             _ => None,
         };
         let done = if let Some(folder) = settles {

@@ -41,3 +41,25 @@ fn every_channel_uploads_its_weekly_manifest_with_its_manifest_after_its_assets(
         );
     }
 }
+
+/// **A dev publish uploads the build's own manifest with `dev.json`, after its assets** (#8650):
+/// the name `Channel::release_endpoint` reads on the `dev` release, so a desktop the channel
+/// has moved past still finds its own version's runner image.
+#[test]
+fn a_dev_publish_uploads_its_own_manifest_with_the_channels() {
+    let workflow = release_yml();
+    let manifests = format!(
+        "tools/replace-release-assets.sh {DEV_TAG} dist/{} dist/{} dist/{}",
+        Channel::Dev.manifest(),
+        Channel::Dev.weekly_manifest(),
+        Channel::Dev.release_manifest("$VERSION"),
+    );
+    let at = workflow
+        .find(&manifests)
+        .unwrap_or_else(|| panic!("release.yml has no `{manifests}`"));
+    let assets = format!("tools/replace-release-assets.sh {DEV_TAG} \"${{assets[@]}}\"");
+    assert!(
+        workflow[..at].rfind(&assets).is_some(),
+        "the dev build's own manifest is uploaded before the assets it names"
+    );
+}

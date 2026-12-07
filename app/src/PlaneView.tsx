@@ -79,6 +79,7 @@ import {
   type ViewTab,
   type WindowDraft,
   type ArtifactFound,
+  type LandQuestion,
 } from "./bindings";
 import { READS, askRead } from "./reads";
 import {
@@ -569,6 +570,8 @@ import {
   type OpenAskPersona,
 } from "./AskPersona";
 import { FromTheProject } from "./FromTheProject";
+import { askLand, LandAsk } from "./ChangeActions";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   CHAT_NOTES,
   chatNote,
@@ -1262,6 +1265,12 @@ export const PlaneView = memo(function PlaneView({
   const [liveAsk, setLiveAsk] = useState<string>();
   /** The repo the "Remove from workspace" question is about, while it is open (#1228). */
   const [membershipAsk, setMembershipAsk] = useState<{ workspace: string; repo: string }>();
+  /** Land the change… pressed on a Repos row (M2, R-611): the change's own landing question. */
+  const [reposLanding, setReposLanding] = useState<{
+    workspace: string;
+    change: string;
+    question: LandQuestion;
+  }>();
   /**
    * The workspace the operator last PICKED, which is not always the one drawn.
    *
@@ -6913,6 +6922,81 @@ export const PlaneView = memo(function PlaneView({
   );
 
   /**
+   * **The Repos view's new acts** (M2, R-300), each its own command, each the core's answer said.
+   * Push never commits. A merge of a change's branch is refused by the core (R-611).
+   */
+  const reposActs = useMemo(() => {
+    const ran = async <T,>(
+      call: () => Promise<{ status: "ok"; data: T } | { status: "error"; error: string }>,
+    ): Promise<{ ok: true; data: T } | { ok: false; refused: string }> => {
+      const answer = await call().catch((err: unknown) => ({
+        status: "error" as const,
+        error: String(err),
+      }));
+      return answer.status === "error"
+        ? { ok: false, refused: answer.error }
+        : { ok: true, data: answer.data };
+    };
+    /** What a verb said, and the workspace read again, since the clone or folder moved. */
+    const said = (lines: string[] | string): Ran => {
+      setRereadWorkspace((asked) => asked + 1);
+      const words = typeof lines === "string" ? lines : lines.join(" ");
+      return words === "" ? { ok: true } : { ok: true, said: words };
+    };
+    return {
+      pushCommits: async (cut: Cut): Promise<Ran> => {
+        const answer = await ran(() =>
+          commands.repoFolderPush(plane, cut.workspace, cut.repo, cut.piece),
+        );
+        return answer.ok ? said(answer.data) : answer;
+      },
+      pullCommits: async (workspace: string, repo: string): Promise<Ran> => {
+        const answer = await ran(() => commands.repoClonePull(plane, workspace, repo));
+        return answer.ok ? said(answer.data) : answer;
+      },
+      wireAgain: async (cut: Cut): Promise<Ran> => {
+        const answer = await ran(() =>
+          commands.repoFolderWireAgain(plane, cut.workspace, cut.repo, cut.piece),
+        );
+        return answer.ok ? said(answer.data) : answer;
+      },
+      openCheck: async (workspace: string, repo: string, request: number): Promise<Ran> => {
+        const answer = await ran(() => commands.repoCheckPage(plane, workspace, repo, request));
+        if (!answer.ok) return answer;
+        return openUrl(answer.data).then(
+          (): Ran => ({ ok: true }),
+          (): Ran => ({ ok: false, refused: "The browser did not open. Try again." }),
+        );
+      },
+      mergeWhenChecksPass: async (
+        workspace: string,
+        repo: string,
+        branch: string,
+        seen: string,
+      ) => {
+        const answer = await ran(() =>
+          commands.repoBranchMergeWhenChecksPass(plane, workspace, repo, branch, seen),
+        );
+        return answer.ok ? said(answer.data) : answer;
+      },
+      landChange: async (workspace: string, repo: string, branch: string): Promise<Ran> => {
+        const found = await ran(() => commands.repoBranchChange(plane, workspace, repo, branch));
+        if (!found.ok) return found;
+        if (found.data === null)
+          return {
+            ok: false,
+            refused: `${branch} is part of no change, so there is none to land. Use Merge instead.`,
+          };
+        const change = found.data;
+        const asked = await askLand(plane, workspace, change, repo);
+        if ("refused" in asked) return { ok: false, refused: asked.refused };
+        setReposLanding({ workspace, change, question: asked.ok });
+        return { ok: true };
+      },
+    };
+  }, [plane]);
+
+  /**
    * Hands a key the palette claimed to the chat in front.
    *
    * **It writes the bytes the pane's own terminal would have written.** The palette takes
@@ -9133,6 +9217,7 @@ export const PlaneView = memo(function PlaneView({
       removeWorktree,
       mergeWorktree,
       declareWorktreeDone,
+      ...reposActs,
       // A clone picked from its menu is the explorer's own pick one level up: the same state,
       // so the explorer marks it and `New tab` starts there (charter-app#174).
       pickClone: (repo, path) => pickSpot({ repo, path }),
@@ -9236,6 +9321,7 @@ export const PlaneView = memo(function PlaneView({
       focusWorkspace,
       ignoreNeedsYou,
       mergeWorktree,
+      reposActs,
       newBranch,
       cloneMissing,
       declareWorktreeDone,
@@ -13257,6 +13343,19 @@ export const PlaneView = memo(function PlaneView({
                       });
                       // Read the plane again: the marks come from what is on disk, not from this press.
                       setReplan((asked) => asked + 1);
+                    }}
+                  />
+                )}
+
+                {reposLanding !== undefined && (
+                  <LandAsk
+                    plane={plane}
+                    workspace={reposLanding.workspace}
+                    change={reposLanding.change}
+                    question={reposLanding.question}
+                    onClose={(ran) => {
+                      setReposLanding(undefined);
+                      if (ran) rereadPanels();
                     }}
                   />
                 )}

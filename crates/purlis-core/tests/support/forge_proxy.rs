@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, Inbound, Kind, ObjectRepo, Outcome, PullHead, PullRef, RequestHead, Sentinel,
+    ForgeProxy, Inbound, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, RequestHead, Sentinel,
     TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
@@ -40,14 +40,40 @@ impl CredentialSource for Creds {
     }
 }
 
-/// Which repo each GraphQL object id is in.
+/// Which repo each GraphQL object id is in. Its type is the one the id says ([`typename_of`]).
 #[derive(Default)]
 pub struct Objects(pub HashMap<String, String>);
 
 impl ObjectRepo for Objects {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<String> {
-        self.0.get(id).cloned()
+    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
+        self.0.get(id).map(|repo| Node::new(repo, typename_of(id)))
     }
+}
+
+/// **The type a test's node id stands for** (#9100), as the forges' ids say it: GitHub's
+/// prefixes (`I_` an issue, `MI_` a milestone, `R_` a repository, `IC_` an issue comment,
+/// `PRR_` a review, `PRRT_` a review thread, `U_` a user), an issue's first form (`05:Issue…`
+/// in base64), `MR_` a merge request, GitLab's `gid://gitlab/<Type>/<n>`, and a pull request
+/// otherwise.
+pub fn typename_of(id: &str) -> String {
+    if let Some(rest) = id.strip_prefix("gid://gitlab/") {
+        return rest.split('/').next().unwrap_or_default().to_owned();
+    }
+    let typename = [
+        ("PRRT_", "PullRequestReviewThread"),
+        ("PRR_", "PullRequestReview"),
+        ("IC_", "IssueComment"),
+        ("MI_", "Milestone"),
+        ("MR_", "MergeRequest"),
+        ("I_", "Issue"),
+        ("R_", "Repository"),
+        ("U_", "User"),
+        ("MDU6SXNzdWU", "Issue"),
+    ]
+    .into_iter()
+    .find(|(prefix, _)| id.starts_with(prefix))
+    .map_or("PullRequest", |(_, typename)| typename);
+    typename.to_owned()
 }
 
 /// [`Objects`] that also say what each pull request's head is, by node id (`Node`) and by
@@ -61,6 +87,9 @@ pub struct ObjectsWithHeads {
     /// A branch's tip as the forge says it, keyed `owner/repo:branch`: a workflow dispatch's
     /// lookup (#8381). A branch not listed is one the forge could not say the tip of.
     pub branches: HashMap<String, String>,
+    /// Whether the forge deletes a pull request's head once merged, keyed as `heads` (#7848). A
+    /// pull request not listed is one the forge did not say of.
+    pub deletes: HashMap<String, bool>,
 }
 
 impl ObjectsWithHeads {
@@ -87,6 +116,14 @@ impl ObjectsWithHeads {
         self
     }
 
+    /// The forge says whether pull request `id` (number `number` of `repo`) deletes its head once
+    /// merged (#7848).
+    pub fn deleting(mut self, repo: &str, id: &str, number: u64, deletes: bool) -> Self {
+        self.deletes.insert(id.into(), deletes);
+        self.deletes.insert(format!("{repo}#{number}"), deletes);
+        self
+    }
+
     /// `branch` of `repo`, whose tip the forge says is `oid`.
     pub fn branch_at(mut self, repo: &str, branch: &str, oid: &str) -> Self {
         self.branches.insert(format!("{repo}:{branch}"), oid.into());
@@ -95,7 +132,7 @@ impl ObjectsWithHeads {
 }
 
 impl ObjectRepo for ObjectsWithHeads {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
         self.objects.repo_of(kind, host, id)
     }
 
@@ -108,6 +145,7 @@ impl ObjectRepo for ObjectsWithHeads {
             repo: repo.clone(),
             branch: branch.clone(),
             oid: oid.clone(),
+            deletes_on_merge: self.deletes.get(&key).copied(),
         })
     }
 
@@ -116,16 +154,34 @@ impl ObjectRepo for ObjectsWithHeads {
     }
 }
 
-/// [`Objects`] that count each ask: how often the proxy resolved a node id.
+/// The pull requests the merge tests merge, from a branch no chat of theirs pushed, which the
+/// forge says it keeps once merged, so a merge the merge routes carry deletes nothing (#7848):
+/// `acme/app`'s 7 (node `PR_kwDO_1`), and merge request 3 of `group/proj` and of `grp/sub/proj`.
+pub fn kept_pulls() -> ObjectsWithHeads {
+    ObjectsWithHeads::default()
+        .pull("acme/app", "PR_kwDO_1", 7, "acme/app", "topic")
+        .deleting("acme/app", "PR_kwDO_1", 7, false)
+        .pull("group/proj", "MR_3", 3, "group/proj", "topic")
+        .deleting("group/proj", "MR_3", 3, false)
+        .pull("grp/sub/proj", "MR_sub_3", 3, "grp/sub/proj", "topic")
+        .deleting("grp/sub/proj", "MR_sub_3", 3, false)
+}
+
+/// [`ObjectsWithHeads`] that count each ask of a node id's repo: how often the proxy resolved
+/// one.
 pub struct CountingObjects {
-    pub known: Objects,
+    pub known: ObjectsWithHeads,
     pub asked: Arc<AtomicUsize>,
 }
 
 impl ObjectRepo for CountingObjects {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<String> {
+    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.known.repo_of(kind, host, id)
+    }
+
+    fn pull_head(&self, kind: Kind, host: &str, pull: PullRef<'_>) -> Option<PullHead> {
+        self.known.pull_head(kind, host, pull)
     }
 }
 
@@ -269,7 +325,9 @@ impl Scene {
                 .unwrap()
                 .with_forge_id(purlis_core::forge::proxy::ForgeRepoId::for_a_test(42))
                 .with_own_branches(&[("work", &"1".repeat(40))]),
-            AllowedRepo::new(Kind::GitLab, GITLAB_SELF, 8443, "grp/sub/proj", "main").unwrap(),
+            AllowedRepo::new(Kind::GitLab, GITLAB_SELF, 8443, "grp/sub/proj", "main")
+                .unwrap()
+                .with_own_branches(&[("work", &"1".repeat(40))]),
         ];
         if ghes {
             a_repos.push(with_id(
