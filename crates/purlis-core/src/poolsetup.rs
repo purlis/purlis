@@ -1391,7 +1391,7 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
             CheckOf::Identity,
             Verdict::Skip,
             "Forge sign-in was skipped".to_owned(),
-            Some("Try it can't check gh or git push without it."),
+            Some("Setup didn't sign you in to your forge."),
         ),
         // C on #4469: with no repo there is nothing to check them against, signed in or not.
         _ if !repos => check(
@@ -1983,9 +1983,9 @@ pub const NO_IDENTITY_IN_THE_PICKER: &str =
 
 /// **What gh and git push use in a chat on a pool today** (#8244, ADR 0128 D9): the runner's token
 /// connection, until a runner's chat is paired with the desktop's proxy. Try it checks them
-/// itself, by a Probe on the pool's runner, where this desktop is paired with it (#8288).
-pub const POOL_CHATS_TODAY: &str = "Try it checks gh and git push where this machine is paired \
-     with the pool's runner. Until then a chat on a pool uses the runner's token connection.";
+/// itself, by a Probe on the pool's runner, where this machine is paired with it (#8288).
+pub const POOL_CHATS_TODAY: &str = "Try it checks gh and git push where your sign-in reaches the \
+     pool's runner. Until then a chat on a pool uses the runner's token connection.";
 
 /// What the picker says of a pool where a chat can't start.
 pub const CANNOT_START_IN_THE_PICKER: &str =

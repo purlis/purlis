@@ -1725,7 +1725,7 @@ fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
     assert_eq!(
         run(unreachable, &tmp),
         Some(purlis_session_protocol::probe::PUSH_FAILED),
-        "its clone's remote and rewrites, and the runner user's own, do not take the push"
+        "its clone's remote does not take the push, and it ignores every git config but its own"
     );
     assert_eq!(
         run(local_url, &tmp),

@@ -390,7 +390,7 @@ async fn a_running_probe_is_no_chat_in_what_the_host_lists() {
     );
 }
 
-/// **#8288 (PR 2): a Probe that is closed gives back the number it took**: it is no chat of the
+/// **#8288 (PR 2): a Probe leaves no gap in the numbers of the chats**: it is no chat of the
 /// window's, so the chat that is started after it is the pool's first, not its second.
 #[tokio::test]
 async fn a_closed_probe_leaves_no_gap_in_the_numbers_of_the_chats_after_it() {
@@ -409,6 +409,33 @@ async fn a_closed_probe_leaves_no_gap_in_the_numbers_of_the_chats_after_it() {
     linked
         .client
         .start_program(composed(None))
+        .await
+        .expect("a chat started");
+
+    let listed = linked.client.list().await.expect("listed");
+    assert_eq!(
+        listed.iter().map(|one| one.number).collect::<Vec<_>>(),
+        [Some(1)],
+        "the chat's number"
+    );
+}
+
+/// **#8288 (PR 2): a chat started while a Probe runs keeps the number its window dealt it**: a
+/// Probe holds none, where one it held would have the chat started under another and closed.
+#[tokio::test]
+async fn a_chat_started_while_a_probe_runs_keeps_the_number_its_window_dealt_it() {
+    let linked = linked().await;
+    linked
+        .client
+        .start_program(a_probe_on_work())
+        .await
+        .expect("a probe started");
+    let mut chat = composed(None);
+    chat.number = Some(1);
+
+    linked
+        .client
+        .start_program(chat)
         .await
         .expect("a chat started");
 

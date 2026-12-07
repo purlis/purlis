@@ -2493,32 +2493,36 @@ impl Hosting {
                     }
                 }
             }
-            let dealt = state.dealt.get(&at).copied().unwrap_or(0);
-            let number = match start.number {
-                Some(wanted) if wanted > 0 && !in_use(wanted, &state) => wanted,
-                _ => match dealt.checked_add(1) {
-                    Some(next) if !in_use(next, &state) => next,
-                    _ => return Err(no_number_left(&start.project)),
-                },
+            // **A Probe is dealt no number** (#8288): it is no chat, and a number it held would be
+            // one the window deals a chat while it runs. It runs as 0, which no chat is.
+            let number = if is_a_probe(start.kind) {
+                0
+            } else {
+                let dealt = state.dealt.get(&at).copied().unwrap_or(0);
+                let number = match start.number {
+                    Some(wanted) if wanted > 0 && !in_use(wanted, &state) => wanted,
+                    _ => match dealt.checked_add(1) {
+                        Some(next) if !in_use(next, &state) => next,
+                        _ => return Err(no_number_left(&start.project)),
+                    },
+                };
+                state.dealt.insert(at.clone(), dealt.max(number));
+                number
             };
-            state.dealt.insert(at.clone(), dealt.max(number));
             (program, number, at)
         };
         // Its token, issued by the project's hook channel and composed into its start: the
         // window's launch says where it runs, never where it reports (#2000).
-        let channel = self.channel(&at);
+        // A Probe has none of the channel (#8288): nothing it says is read, and it has no number
+        // of its own for a line, a token or an end to be kept under.
+        let channel = self.channel(&at).filter(|_| !is_a_probe(start.kind));
         let mut start = start;
         // Whether that id is its chat's own, as the start named it, before it is set below.
         let named = start.program.is_some();
         // The id it runs under, as its composition names it.
         start.program = Some(program.clone());
         let started_by = peer.scope();
-        // A Probe reports nothing (#8288): nothing it says is read, so it is issued no token.
-        let reporting = match channel
-            .as_ref()
-            .filter(|_| start.kind != ProgramKind::Probe)
-            .map(|channel| channel.report_to(number))
-        {
+        let reporting = match channel.as_ref().map(|channel| channel.report_to(number)) {
             Some(Ok(reporting)) => Some(reporting),
             Some(Err(why)) => {
                 self.end_confinements_of(&program);
@@ -2791,13 +2795,16 @@ impl Hosting {
             let stopped = *stopping
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            hosting.record().ended(&Ended {
-                project_path: &at.path,
-                number,
-                exit: exit.clone(),
-                stopped,
-                watched: hosting.watched(&at),
-            });
+            // A Probe leaves nothing to keep.
+            if !a_probe {
+                hosting.record().ended(&Ended {
+                    project_path: &at.path,
+                    number,
+                    exit: exit.clone(),
+                    stopped,
+                    watched: hosting.watched(&at),
+                });
+            }
             // With no window to tell its board, the board the host keeps is told (#2194).
             if let Some(channel) = channel.as_ref().filter(|_| !hosting.watched(&at)) {
                 channel.ended_with_no_window(number, &exit);
@@ -3642,14 +3649,6 @@ impl Hosting {
                 .remove(program)
                 .ok_or_else(|| no_such_program(program))?;
             stopping_by(&hosted.stopping, Stopped::Closed);
-            // A Probe is no chat of any window's, so the number it took is given back where no
-            // chat has taken a later one: the next chat is not numbered past it (#8288).
-            if is_a_probe(hosted.kind)
-                && let Some(dealt) = state.dealt.get_mut(&hosted.at)
-                && *dealt == hosted.number
-            {
-                *dealt = hosted.number.saturating_sub(1);
-            }
             state.closed.extend(hosted.process);
             let confinements = take_confinements(&mut state, |owner| {
                 *owner == Owner::Program(program.to_owned())
@@ -3657,7 +3656,9 @@ impl Hosting {
             (hosted, confinements)
         };
         // A line for it is not read from now on.
-        if let Some(channel) = self.channel(&hosted.at) {
+        if !is_a_probe(hosted.kind)
+            && let Some(channel) = self.channel(&hosted.at)
+        {
             channel.forget(hosted.number);
         }
         tokio::task::spawn_blocking(move || {

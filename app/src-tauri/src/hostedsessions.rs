@@ -5198,9 +5198,7 @@ impl HostedSessions {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     let ran_out = began.elapsed() >= runs_at_most;
                     if cancelled() || ran_out {
-                        link.send(Command::Stop {
-                            chat: program.clone(),
-                        });
+                        // Closing stops it: one command, so the two never arrive out of order.
                         link.send(Command::Close { program });
                         return Ok(if ran_out {
                             ProbeOutcome::Ended(Reading::DidNotFinish)

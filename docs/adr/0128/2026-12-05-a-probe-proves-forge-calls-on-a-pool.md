@@ -65,5 +65,6 @@ probe can reach the desktop's route only through that link.
 Pull request 1 (#8288) is the protocol and the runner. Pull request 2 is the desktop's Try it:
 the route of the probe's run, the Probe on the first clone of Try it's workspace that a forge
 serves, its exit read as two lines (gh, push), and what a pool still on a token connection, or a
-host before 1.108, says. Try it's own Cancel stops it. Pull request 3 runs the probe on a real
-Docker pool against a stand-in forge, and closes #8288 and #8734.
+host before 1.108, says. Try it's own Cancel stops it; a check that runs out of time says it did
+not finish, and the chat's proof is kept. A Probe is dealt no chat number. Pull request 3 runs
+the probe on a real Docker pool against a stand-in forge, and closes #8288 and #8734.
