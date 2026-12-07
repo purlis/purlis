@@ -1274,6 +1274,9 @@ pub struct LineGit {
     /// A word on the line is spelled like a redirection but quoted or escaped (`'>'`), so it is
     /// an operand, and a reader that drops redirections by their spelling would drop it too.
     pub quoted_redirection: bool,
+    /// The line may set `HOME` (its text names it, as a `cd` reads a line), so where the shell
+    /// sends a `~` is not known.
+    pub sets_home: bool,
 }
 
 /// [`plane_root_git`]'s walk, answering the invocations that act elsewhere too.
@@ -1289,6 +1292,7 @@ pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
         elsewhere: walk.elsewhere.unwrap_or_default(),
         too_deep: walk.too_deep,
         quoted_redirection,
+        sets_home: cmd.contains("HOME"),
     }
 }
 

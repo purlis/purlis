@@ -11,7 +11,8 @@
 //! - **A known act the policy doesn't allow**: a merge, a release or tag, a fork, read from the
 //!   act's own route, with the repo and why. A merge held only because this machine has not
 //!   accepted the project's policy says so, and names no family to loosen (ADR 0130 §7), on a
-//!   route accepting would open.
+//!   route accepting would open. A release or tag with no route after a repo (a GraphQL
+//!   mutation, a pushed tag) also says that no setting can allow it.
 //!
 //! **Nothing said here was held.** An exact merge, release, tag or fork is held for the person's
 //! press before it is refused (ADR 0128 D8), so a refusal said here raised no ask, and says so.
@@ -75,8 +76,8 @@ impl Place {
         super::rest::act_route(self.kind, method, rel)
     }
 
-    /// Whether the request is `floor`'s by its route. One with no path after a repo is GraphQL's,
-    /// whose refusal was read from the mutation's name.
+    /// Whether the request is `floor`'s by its route. A floor refusal of one with no path after a
+    /// repo is taken at its word: GraphQL's was read from the mutation's name.
     fn is_floor(&self, floor: Floor) -> bool {
         self.rel
             .as_deref()
@@ -113,8 +114,9 @@ impl Act {
     /// request refused as a merge or a release by a segment's name (a label named `merge`), or by
     /// a flag in its query, is a request purlis doesn't carry. So is a floor act: it is claimed
     /// only on a floor route ([`super::rest::is_floor_route`]), never for a label named `hooks`.
-    /// A GraphQL release or tag mutation has no route, and is the act its name says (#7854). The
-    /// refusal itself is unchanged.
+    /// A release or tag refusal of a request with no path after a repo is the act it says: a
+    /// GraphQL mutation, read from its name (#7854), or a tag pushed with git (`git-receive-pack`,
+    /// #9178). The refusal itself is unchanged.
     fn of(refusal: Refusal, place: &Place) -> Option<Self> {
         let floor = |floor, what, rule| {
             if place.is_floor(floor) {
@@ -271,11 +273,16 @@ pub(super) fn said(refusal: Refusal, place: &Place, merge: MergeHeld) -> Option<
         }
         Act::Known(ActRoute::ReleaseOrTag { holdable }) => refused(
             "A release or tag",
-            exact(
-                holdable,
-                "A release or tag purlis can hold for the person's press has no query and no \
-                 bot command in its body.",
-            ),
+            // A GraphQL mutation or a pushed tag has no form that is held.
+            if place.rel.is_none() {
+                " No setting can allow it.".to_owned()
+            } else {
+                exact(
+                    holdable,
+                    "A release or tag purlis can hold for the person's press has no query and no \
+                     bot command in its body.",
+                )
+            },
         ),
         Act::Known(ActRoute::Fork) => refused(
             "A fork",
