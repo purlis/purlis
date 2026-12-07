@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { StrictMode, useState, type ReactNode } from "react";
+import { StrictMode, useEffect, useState, type ReactNode } from "react";
 import { Button } from "../button/Button";
 import { Menu, MenuItem, MenuTrigger, MenuWords } from "../menu/Menu";
 import { Select } from "../select/Select";
@@ -723,6 +723,34 @@ describe("alerts the app raises, several at once", () => {
       rerender(<Two gone />);
     });
     const second = await opened("Second policy");
+    expect(second).not.toHaveTextContent("of");
+  });
+
+  it("counts no alert as answered that is let go in the commit an effect ends a composition in", async () => {
+    const field = document.createElement("input");
+    document.body.append(field);
+    fireEvent.compositionStart(field);
+    // A sibling's effect runs after the alert's cleanup in the same commit, and ends the composition then.
+    function EndsComposition({ when }: { when: boolean }) {
+      useEffect(() => {
+        if (when) window.dispatchEvent(new CompositionEvent("compositionend"));
+      }, [when]);
+      return null;
+    }
+    function Two({ gone }: { gone: boolean }) {
+      return (
+        <>
+          <Asked raised={!gone} title="First policy" />
+          <Asked title="Second policy" />
+          <EndsComposition when={gone} />
+        </>
+      );
+    }
+    const { rerender } = render(<Two gone={false} />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(<Two gone />);
+    const second = await opened("Second policy");
+    await act(() => new Promise((done) => setTimeout(done, 20)));
     expect(second).not.toHaveTextContent("of");
   });
 
