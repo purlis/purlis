@@ -267,7 +267,7 @@ pub(crate) fn parse(body: &[u8], content_type: Option<&str>) -> Result<Option<Bo
         .ok_or(Refusal::BodyUnreadable)?;
     match media.as_str() {
         "application/json" => {
-            let Strict(json) = serde_json::from_slice(body).map_err(|_| Refusal::BodyUnreadable)?;
+            let json = strict_json(body).ok_or(Refusal::BodyUnreadable)?;
             if json_has_credential_key(&json) {
                 return Err(Refusal::CredentialInBody);
             }
@@ -446,6 +446,14 @@ pub(crate) fn json_strings(json: &Json, out: &mut Vec<String>) {
 
 /// JSON read strictly: an object may not repeat a key.
 struct Strict(Json);
+
+/// `body` read as JSON whose objects give each key once, at any depth; `None` where it is not
+/// JSON or repeats a key. A key is compared as it decodes, so `"a"` and `"\u0061"` are one key.
+pub(super) fn strict_json(body: &[u8]) -> Option<Json> {
+    serde_json::from_slice::<Strict>(body)
+        .ok()
+        .map(|Strict(json)| json)
+}
 
 impl<'de> Deserialize<'de> for Strict {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {

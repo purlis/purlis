@@ -51,6 +51,8 @@ pub mod createdbranches;
 pub mod credential;
 pub mod device;
 pub mod etag;
+#[cfg(unix)]
+pub mod forwarding;
 pub mod gitcredential;
 mod github;
 mod gitlab;

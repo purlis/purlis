@@ -278,3 +278,35 @@ fn a_relation_write_on_gitlab_is_not_carried() {
     );
     assert!(is_refused(&out, Refusal::NotOnList), "{out:?}");
 }
+
+/// A forge that places every id in the chat's own repo, as a pull request.
+struct AllPullRequests;
+
+impl purlis_core::forge::proxy::ObjectRepo for AllPullRequests {
+    fn repo_of(
+        &self,
+        _: purlis_core::forge::proxy::Kind,
+        _: &str,
+        _: &str,
+    ) -> Option<purlis_core::forge::proxy::Node> {
+        Some(purlis_core::forge::proxy::Node::new(
+            "acme/app",
+            "PullRequest",
+        ))
+    }
+}
+
+/// #9100: a relation joins issues. An id the forge places in the chat's own repo, but says is a
+/// pull request, is not one of its issues, so the write is refused.
+#[test]
+fn a_relation_write_naming_a_pull_request_of_the_chats_own_repo_is_refused() {
+    purlis_core::unsteered!();
+    let s = Scene::tuned(AllPullRequests, |proxy| proxy);
+    for (method, target, body) in writes("acme/app", OWN) {
+        let out = send(&s, method, &target, body.clone());
+        assert!(
+            is_refused(&out, Refusal::OtherRepo),
+            "{method} {target} {body}: {out:?}"
+        );
+    }
+}

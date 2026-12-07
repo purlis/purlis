@@ -21,9 +21,9 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use purlis_session_protocol::forge::{Door, Header};
+use purlis_session_protocol::forge::{Door, Forwarded, Header, Repo};
 
-use super::{ForgeRoutes, RunnerPeer};
+use super::{ForgeRoutes, RouteGuard, RouteParams, RunnerPeer};
 
 /// **The most live routes one runner may hold on this desktop** (#8734): each holds two
 /// listeners, a folder and a relay here, so a runner can make this machine hold no more than
@@ -55,6 +55,82 @@ pub enum NotServed {
     NoRoutes,
     /// The look for the runner and its run did not finish (its blocking task failed).
     NotLookedUp,
+}
+
+/// **What a runner chat's start carries of its route** (1.107, #8734): the sentinel its forge
+/// programs send, the certificate authority they trust (read from the route's folder), the hosts
+/// the route serves and the repos recorded for its run. The runner opens its doors from it, and
+/// carries each connection to them back here on a forge stream.
+pub fn start_of(params: &RouteParams) -> std::io::Result<Forwarded> {
+    let inputs = &params.inputs;
+    Ok(Forwarded {
+        sentinel: params.sentinel.clone(),
+        ca: std::fs::read_to_string(&params.ca)?,
+        hosts: inputs.hosts.clone(),
+        repos: inputs
+            .repos
+            .iter()
+            .map(|repo| Repo {
+                host: repo.host().to_owned(),
+                owner: repo.owner().to_owned(),
+                name: repo.name().to_owned(),
+                kind: repo.kind().into(),
+            })
+            .collect(),
+    })
+}
+
+/// **What a runner chat's start is handed of `route`** (#8734): the route with what its start
+/// carries of it, or the route alone where it hands nothing (one still live for a chat put back).
+/// **A route that cannot be read into the start is let go of here**, so it holds no place of its
+/// runner's routes, and the chat keeps its token connections.
+pub fn read_into_its_start(route: RouteGuard<'_>) -> (Option<RouteGuard<'_>>, Option<Forwarded>) {
+    match route.params().map(start_of) {
+        None => (Some(route), None),
+        Some(Ok(forge)) => (Some(route), Some(forge)),
+        Some(Err(why)) => {
+            tracing::warn!(
+                "purlis: a runner chat's forge route could not be read ({why}); it keeps its \
+                 token connections"
+            );
+            (None, None)
+        }
+    }
+}
+
+/// **A route its runner's host read none of is let go of** (#8734): a host before 1.107 ignores
+/// what the start carried, so the route serves nothing, and holds no place of its runner's.
+pub fn unless_its_host_ignored(route: RouteGuard<'_>, ignored: bool) -> Option<RouteGuard<'_>> {
+    (!ignored).then_some(route)
+}
+
+/// **The runner one relayed link reached, looked up once for the link** (#8734): its forge
+/// streams are each served for it, and the runner store is read for the first of them, not for
+/// every one. A link that reached no runner this desktop pinned is looked up again at its next
+/// stream. Whether the runner is still paired is asked of each stream all the same
+/// ([`ForgeRoutes::forwarded`]), so a pairing removed while the link is up serves it nothing.
+pub struct LinkPeer {
+    resolve: Box<dyn Fn() -> Option<RunnerPeer> + Send + Sync>,
+    found: std::sync::OnceLock<RunnerPeer>,
+}
+
+impl LinkPeer {
+    /// A link whose runner `resolve` names.
+    pub fn new(resolve: impl Fn() -> Option<RunnerPeer> + Send + Sync + 'static) -> Self {
+        Self {
+            resolve: Box::new(resolve),
+            found: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The runner the link reached, where it reached one this desktop pinned.
+    pub fn peer(&self) -> Option<RunnerPeer> {
+        if let Some(found) = self.found.get() {
+            return Some(found.clone());
+        }
+        let found = (self.resolve)()?;
+        Some(self.found.get_or_init(|| found).clone())
+    }
 }
 
 impl ForgeRoutes {

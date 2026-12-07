@@ -40,3 +40,33 @@ export async function bringSideBack(region: SideRegion, view: string): Promise<v
   await $(`${bar(region)} [role="tab"][aria-label="${view}"]`).click();
   await $(openView(region)).waitForExist({ timeout: 20_000 });
 }
+
+/**
+ * **A side as a spec needs it, whatever an earlier spec left** (#8823): one app process serves a
+ * whole part, and the parts are dealt by time, so a spec cannot know which spec ran before it.
+ * Opens the side on `view` when it is away, or puts it away when it is open, and says what it
+ * did, for {@link sideAsFound} to put back.
+ */
+export async function sideAs(
+  region: SideRegion,
+  want: "open" | "away",
+  view: string,
+): Promise<SideAsFound> {
+  const away = await sideIsAway(region);
+  if (want === "open" && away) {
+    await bringSideBack(region, view);
+    return { region, opened: true, putAwayFrom: null };
+  }
+  if (want === "away" && !away)
+    return { region, opened: false, putAwayFrom: await putSideAway(region) };
+  return { region, opened: false, putAwayFrom: null };
+}
+
+/** What {@link sideAs} did to a side: opened it, or put it away from the view it was open on. */
+export type SideAsFound = { region: SideRegion; opened: boolean; putAwayFrom: string | null };
+
+/** Puts a side back as {@link sideAs} found it. */
+export async function sideAsFound({ region, opened, putAwayFrom }: SideAsFound): Promise<void> {
+  if (opened && !(await sideIsAway(region))) await putSideAway(region);
+  if (putAwayFrom !== null && (await sideIsAway(region))) await bringSideBack(region, putAwayFrom);
+}

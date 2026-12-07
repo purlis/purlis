@@ -340,6 +340,9 @@ serde_json = { workspace = true }
 # A test that writes a program and then runs it goes through this and nothing else
 # (charter-app#81).
 stand-in.workspace = true
+# The fake forge behind the real listener (spec-verified-forge §3.1): a dev-dependency only, which
+# `tools/release-features.mjs` holds.
+fake-forge.workspace = true
 tempfile.workspace = true
 # The recorded forge over HTTP (ADR 0070 §7): a server the native transport's tests talk to, which
 # answers only the requests a test mounted. It runs its own runtime on its own thread, so a
@@ -361,6 +364,12 @@ path = "tests/it/main.rs"
 
 [lints]
 workspace = true
+
+[target."cfg(unix)".dev-dependencies]
+# The time a test's own thread spends on the CPU (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`): the
+# guards' linear-time tests compare two sizes by it, which a loaded machine moves far less than it
+# moves the wall clock (#8868). The `rustix` below, with `time` too.
+rustix = { version = "1", features = ["time"] }
 
 [target."cfg(unix)".dependencies]
 # The session host's browsers (#2012): the engine and the host's seam it is started behind; and

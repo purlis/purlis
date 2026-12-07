@@ -653,8 +653,16 @@ version in the signature's trusted comment, as a bundle's is. `release-manifest`
 release whose line does not verify against the public key the app ships, is signed for another
 version, is not named by its digest, or is not purlis's own image.
 
-A while after each launch, and as often as it looks for updates, the app reads its channel's
-manifest for **its own** version and checks the image in it the same way. A Docker pool of
+A while after each launch, and as often as it looks for updates, the app reads the manifest of
+**its own** version's release and checks the image in it the same way. On stable that is
+`latest.json` on the `v<version>` release. On dev, whose `dev.json` moves with every build, each
+build also publishes its manifest as `dev-<version>.json` on the `dev` release, kept for the last
+20 builds, about a week of them, with their runner binaries (`tools/dev-runner-assets.mjs`), so a dev desktop a few
+builds behind still finds its own image (#8650). Where its own is gone, the app reads the
+channel's. A pool made in Pool setup is offered the same image, so it starts on the desktop's
+version. Where a sign-in is refused because a pool's runner runs another version, the sign-in
+offers **Replace the runner…**, which asks first, as everywhere a runner is replaced, then
+moves the pool as below and signs in again. A Docker pool of
 purlis's own image then gets a runner of that image beside its old one. New chats start on the
 new runner, and the old one keeps its chats until they end, then is removed once every project its
 chats ran for has brought back what they did there. Only a project open in a window does, so the

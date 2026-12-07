@@ -312,6 +312,8 @@ pub fn over(kind: &str, host: &str, recording: &str) -> Over {
         host: host.to_string(),
         scene: super::Scene::recorded(kind),
         check: Box::new(move || rt.block_on(server.verify())),
-        sweep: Box::new(|| Ok(Vec::new())),
+        sweep: Box::new(|_| Ok(Vec::new())),
+        peek: Box::new(|_| Err("a recording has no forge to read".into())),
+        _finally: None,
     }
 }

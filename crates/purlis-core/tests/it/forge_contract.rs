@@ -57,7 +57,7 @@ use scene::{MERGE, SAVE, SHA, Scene};
 const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
 
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-const CASES: [&str; 40] = [
+pub(crate) const CASES: [&str; 43] = [
     "owned",
     "about",
     "reachable",
@@ -67,6 +67,7 @@ const CASES: [&str; 40] = [
     "state",
     "body",
     "head",
+    "landing_at",
     "ruleset_protects",
     "reviews",
     "changes",
@@ -98,83 +99,151 @@ const CASES: [&str; 40] = [
     "open_draft_from_fork",
     "by_head_from_fork",
     "recently_closed",
+    "open_mergeability",
+    "ci_at",
 ];
 
-/// The cases the live run does not run, each with why and the ticket that will run it. Each one
-/// would merge or queue the fixture's one open request, which the read cases need open; running
-/// them needs a request opened afresh for each run.
-const NOT_LIVE: [(&str, &str); 16] = [
-    (
-        "open_draft",
-        "each run would leave one more draft on the fixture; it needs a request opened per run (#712)",
-    ),
-    (
-        "request_auto_merge",
-        "auto-merge would land the fixture's open request; it needs a request opened per run (#712)",
-    ),
-    (
-        "merge_when_ready",
-        "it merges the fixture's open request; it needs a request opened per run (#712)",
-    ),
-    (
-        "merge_at",
-        "it merges the fixture's open request; it needs a request opened per run (#712)",
-    ),
-    (
-        "enqueue_at",
-        "it needs a merge queue or train on the fixture, and a request opened per run (#712)",
-    ),
-    (
-        "annotations",
-        "it needs a failed check on the fixture's open request, which the read cases need green (#712)",
-    ),
+/// The cases the live run does not run on a forge, each with why and the ticket that will run
+/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is six.
+/// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
+/// tested.
+const NOT_LIVE: [(&str, Kind, &str); 20] = [
     (
         "read",
+        Kind::GitHub,
         "it needs a fixture issue with a type, a parent, a child, a blocker, a closing request \
-         and a board with a status and an iteration (#742)",
+         and a board with a status and an iteration (#8841)",
     ),
     (
         "search",
+        Kind::GitHub,
         "a forge's search index answers a fixture's issues only once it has indexed them, and in \
-         its own order; it needs fixture issues indexed under fixed words (#742)",
-    ),
-    (
-        "owners_to_create_under",
-        "the fixture account's organisations are the operator's to provision (#712)",
+         its own order; it needs fixture issues indexed under fixed words (#8841)",
     ),
     (
         "create_repo",
-        "it makes a repo on the fixture owner, which only a run that can delete it may (#712)",
+        Kind::GitHub,
+        "it makes a repo on the fixture owner, which a token that cannot delete one may not; it \
+         runs against the fake (#8845)",
     ),
     (
         "delete_created_repo",
-        "it deletes the repo a run made, which needs that repo and a token that may delete (#712)",
-    ),
-    (
-        "keep_images",
-        "it writes a proof branch or uploads to the fixture each run; it needs a request opened \
-         per run and what it kept removed after (#3395)",
-    ),
-    (
-        "comment",
-        "it comments on the fixture's open request each run; it needs a request opened per run \
-         (#3395)",
+        Kind::GitHub,
+        "it deletes the repo a run made, which needs a token with admin and delete rights; it \
+         runs against the fake (#8845)",
     ),
     (
         "make_fork",
-        "it makes a fork on the fixture account each run, which only a run that can delete it \
-         may (#712)",
+        Kind::GitHub,
+        "it makes a fork on the fixture account each run, which a token that cannot delete it \
+         may not; it runs against the fake (#8845)",
     ),
     (
         "open_draft_from_fork",
-        "each run would leave one more draft on the fixture, from a fork it does not have (#712)",
+        Kind::GitHub,
+        "each run would leave one more draft from a fork the account does not have; it runs \
+         against the fake (#8845)",
     ),
     (
-        "ruleset_protects",
-        "it needs a ruleset (GitHub) or a protected branch (GitLab) on the fixture's default \
-         branch, which the operator provisions (#712)",
+        "open_draft",
+        Kind::GitLab,
+        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
+    ),
+    (
+        "request_auto_merge",
+        Kind::GitLab,
+        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
+    ),
+    (
+        "merge_when_ready",
+        Kind::GitLab,
+        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
+    ),
+    (
+        "merge_at",
+        Kind::GitLab,
+        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
+    ),
+    (
+        "enqueue_at",
+        Kind::GitLab,
+        "a merge train is Premium, and the per-run scene needs the GitLab fixture (#8842)",
+    ),
+    (
+        "annotations",
+        Kind::GitLab,
+        "it needs a failed pipeline job on the GitLab fixture (#8842)",
+    ),
+    (
+        "read",
+        Kind::GitLab,
+        "it needs a fixture issue with a type, a parent, a child, a blocker, a closing request \
+         and a board with a status and an iteration, on the GitLab fixture (#8842, #8841)",
+    ),
+    (
+        "search",
+        Kind::GitLab,
+        "a forge's search index answers a fixture's issues only once it has indexed them; it \
+         needs the GitLab fixture (#8842, #8841)",
+    ),
+    (
+        "create_repo",
+        Kind::GitLab,
+        "it makes a repo on the fixture owner, which a token that cannot delete one may not; it \
+         runs against the fake (#8845)",
+    ),
+    (
+        "delete_created_repo",
+        Kind::GitLab,
+        "it deletes the repo a run made, which needs a token with delete rights; it runs \
+         against the fake (#8845)",
+    ),
+    (
+        "keep_images",
+        Kind::GitLab,
+        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
+    ),
+    (
+        "comment",
+        Kind::GitLab,
+        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
+    ),
+    (
+        "make_fork",
+        Kind::GitLab,
+        "it makes a fork on the fixture account each run, which a token that cannot delete it \
+         may not; it runs against the fake (#8845)",
+    ),
+    (
+        "open_draft_from_fork",
+        Kind::GitLab,
+        "each run would leave one more draft from a fork the account does not have; it runs \
+         against the fake (#8845)",
     ),
 ];
+
+/// The parts of a case that only a forge's paid tier can run, each with why and the ticket. They
+/// are never counted as tested (spec §7, "GitLab, free tier only").
+const UNVERIFIED_TIER: [(&str, Kind, &str); 2] = [
+    (
+        "enqueue_at",
+        Kind::GitLab,
+        "a merge train is Premium; the free tier cannot answer it (#8842)",
+    ),
+    (
+        "read",
+        Kind::GitLab,
+        "epics, iterations, board status and work-item status are Premium (#8842)",
+    ),
+];
+
+/// Why the live run leaves `case` out on `kind`, if it does.
+fn not_live(kind: Kind, case: &str) -> Option<&'static str> {
+    NOT_LIVE
+        .iter()
+        .find(|(c, k, _)| *c == case && *k == kind)
+        .map(|(_, _, why)| *why)
+}
 
 fn recordings() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/forge_contract")
@@ -207,8 +276,22 @@ pub struct Over {
     check: Box<dyn Fn()>,
     /// Closes every open issue the `create` case opened, by the forge's own listing, and answers
     /// their numbers: on a live forge, so the fixture keeps no backlog. Nothing on a recording.
-    sweep: Box<dyn Fn() -> Result<Vec<u64>, String>>,
+    /// Given the number of the issue the case just made, it waits, bounded, for the forge's
+    /// listing to name it ([`live::PAUSES`]).
+    sweep: Box<Sweep>,
+    /// One REST `GET` of the forge, as the harness's own read of what a case did (not the
+    /// backend's): an error on a recording.
+    peek: Box<Peek>,
+    /// What runs when the case ends, however it ends: on a live forge it closes the case's own
+    /// request and deletes its branches, then sweeps what earlier runs left ([`live::Finally`]).
+    _finally: Option<Box<dyn std::any::Any>>,
 }
+
+/// A harness read: a REST path of the forge, and its JSON.
+type Peek = dyn Fn(&str) -> Result<Value, String>;
+
+/// A backend's sweep: given the issue a case just made, if any, the numbers it closed.
+type Sweep = dyn Fn(Option<u64>) -> Result<Vec<u64>, String>;
 
 /// Every recorded exchange was asked for.
 pub trait Spent {
@@ -259,11 +342,11 @@ fn own_recording(file: &Path) -> Option<String> {
 fn over(kind: &str, case: &str, how: How) -> Option<Over> {
     let forge_kind = Kind::parse(kind).unwrap();
     if let How::Live = how {
-        if let Some((_, why)) = NOT_LIVE.iter().find(|(c, _)| *c == case) {
+        if let Some(why) = not_live(forge_kind, case) {
             println!("not run live on {kind}: {case}: {why}");
             return None;
         }
-        return Some(live::over(forge_kind));
+        return Some(live::over(forge_kind, case));
     }
     let text = recording(kind, case);
     Some(match how {
@@ -277,7 +360,9 @@ fn over(kind: &str, case: &str, how: How) -> Option<Over> {
                 host: forge.host.clone(),
                 scene: Scene::recorded(forge_kind),
                 check: Box::new(move || check.spent()),
-                sweep: Box::new(|| Ok(Vec::new())),
+                sweep: Box::new(|_| Ok(Vec::new())),
+                peek: Box::new(|_| Err("a recording has no forge to read".into())),
+                _finally: None,
             }
         }
         How::Native => native::over(kind, default_host(kind), &text),
@@ -329,9 +414,14 @@ mod cases {
             .backend
             .owned(&over.caller, &Owner::new(&scene.owner))
             .unwrap();
+        // GitHub's live fixture holds `queue` beside the two (spec §7).
+        let want: Vec<_> = [Some(scene.api()), scene.queue(), Some(scene.web())]
+            .into_iter()
+            .flatten()
+            .collect();
         assert_eq!(
             by_path(repos),
-            [scene.api(), scene.web()],
+            want,
             "every field typed; a null description is empty"
         );
         spent(&over);
@@ -346,9 +436,14 @@ mod cases {
             .backend
             .reachable(&over.caller, &Owner::new(&scene.owner))
             .unwrap();
+        // The account has Write on `queue` too where the owner holds it (spec §7).
+        let want: Vec<_> = [Some(scene.api()), scene.queue()]
+            .into_iter()
+            .flatten()
+            .collect();
         assert_eq!(
-            repos,
-            [scene.api()],
+            by_path(repos),
+            want,
             "only the declared owner's repos the account reaches"
         );
         spent(&over);
@@ -367,7 +462,8 @@ mod cases {
         assert_eq!(
             over.backend.about(&over.caller, &repo),
             Ok(About {
-                visibility: Visibility::Private,
+                // Private in the recordings; public on GitHub's live fixture (spec §7).
+                visibility: over.scene.api_visibility,
                 issues: Issues::Open,
                 // The account is no admin, so neither forge names the setting.
                 push_protection: PushProtection::Unknown,
@@ -434,14 +530,23 @@ mod cases {
             .backend
             .open_draft(
                 &over.caller,
-                &scene.path("api"),
+                &scene.target(),
                 &scene.opened_from,
-                "main",
+                &scene.base,
                 "Save",
                 "<!-- charter-save -->",
             )
             .unwrap();
-        assert_eq!(opened.number, 12);
+        // On a live forge the request's number is the forge's to give, and the harness reads
+        // that it is a draft, into the case's own base.
+        assert_eq!(opened.number, scene.opened.unwrap_or(opened.number));
+        if let How::Live = how {
+            assert_eq!(opened.url, scene.request_url(opened.number));
+            let read = (over.peek)(&format!("repos/{}/pulls/{}", scene.target(), opened.number))
+                .expect("the harness reads the request");
+            assert_eq!(read["draft"], Value::Bool(true), "{read}");
+            assert_eq!(read["base"]["ref"].as_str(), Some(scene.base.as_str()));
+        }
         spent(&over);
     }
 
@@ -495,14 +600,27 @@ mod cases {
         assert_eq!(
             over.backend
                 .head(&over.caller, &scene.path("api"), &open(scene)),
-            Ok(purlis_core::forge::pr::HeadAt {
-                sha: "0123456789abcdef0123456789abcdef01234567".to_string(),
-                base: "main".to_string(),
-                title: "Add the parser".to_string(),
-                author: "octo".to_string(),
-                // Both recordings are of a repo that merges only by squashing.
-                squash: true,
-            })
+            Ok(scene.head_at.clone())
+        );
+        spent(&over);
+    }
+
+    /// #9038: the fixture's open request, at its head and into its base, is neither merged nor
+    /// queued.
+    pub fn landing_at(kind: &str, how: How) {
+        let Some(over) = over(kind, "landing_at", how) else {
+            return;
+        };
+        let scene = &over.scene;
+        assert_eq!(
+            over.backend.landing_at(
+                &over.caller,
+                &scene.path("api"),
+                &open(scene),
+                &scene.head_at.sha,
+                &scene.head_at.base
+            ),
+            Ok(purlis_core::forge::pr::Landing::Open)
         );
         spent(&over);
     }
@@ -616,15 +734,51 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        let kept = over
-            .backend
-            .keep_images(
-                &over.caller,
-                &scene.path("api"),
-                &open(scene),
-                &proof_images(),
-            )
-            .unwrap();
+        let kept =
+            over.backend
+                .keep_images(&over.caller, &scene.target(), &open(scene), &proof_images());
+        if let How::Live = how {
+            // The proof branch is `purlis/browser-proof/pr-<n>`, outside `live/**`: the fixture's
+            // `only-live` ruleset leaves it to the token (the operator's ruling of 2026-12-06,
+            // spec §7), and the run deletes it with the request. The harness reads the ref, its
+            // commit and its tree itself, so a keep that wrote nothing is not taken for one.
+            let kept = kept.expect("the proof branch is the token's to write");
+            let repo = scene.target();
+            let branch = format!("purlis/browser-proof/pr-{}", scene.open);
+            let read = |path: String| (over.peek)(&path).expect("the harness reads the proof");
+            let reference = read(format!("repos/{repo}/git/ref/heads/{branch}"));
+            let commit = reference["object"]["sha"]
+                .as_str()
+                .expect("the kept ref names a commit");
+            let tree = read(format!("repos/{repo}/git/commits/{commit}"))["tree"]["sha"]
+                .as_str()
+                .expect("the kept commit names a tree")
+                .to_string();
+            let listing = read(format!("repos/{repo}/git/trees/{tree}"));
+            let held: Vec<(String, u64)> = listing["tree"]
+                .as_array()
+                .expect("the kept tree lists its files")
+                .iter()
+                .map(|e| {
+                    (
+                        e["path"].as_str().unwrap_or_default().to_string(),
+                        e["size"].as_u64().unwrap_or_default(),
+                    )
+                })
+                .collect();
+            let want: Vec<(String, u64)> = proof_images()
+                .iter()
+                .map(|i| (i.name.clone(), i.png.len() as u64))
+                .collect();
+            assert_eq!(held, want, "the kept ref holds the images");
+            let shown: Vec<String> = proof_images()
+                .iter()
+                .map(|i| format!("https://{}/{repo}/raw/{commit}/{}", over.host, i.name))
+                .collect();
+            assert_eq!(kept, shown);
+            return;
+        }
+        let kept = kept.unwrap();
         let commit = "6".repeat(40);
         let want = match kind {
             "github" => vec![
@@ -651,22 +805,29 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        let page = match kind {
-            "github" => "https://github.com/acme/api/pull/12",
-            _ => "https://gitlab.com/acme/api/-/merge_requests/12",
-        };
+        let page = scene.request_url(scene.open);
         let pr = Pr {
             number: scene.open,
-            url: page.to_string(),
+            url: page.clone(),
         };
         let said = over
             .backend
-            .comment(&over.caller, &scene.path("api"), &pr, "Browser proof");
-        let want = match kind {
-            "github" => "https://github.com/acme/api/pull/12#issuecomment-99",
-            _ => "https://gitlab.com/acme/api/-/merge_requests/12#note_99",
+            .comment(&over.caller, &scene.target(), &pr, "Browser proof");
+        let anchor = match kind {
+            "github" => "#issuecomment-",
+            _ => "#note_",
         };
-        assert_eq!(said, Ok(want.to_string()));
+        if let How::Live = how {
+            // The comment's id is the forge's to give: the page of the run's own request, and
+            // the anchor's start.
+            let said = said.expect("the comment is made");
+            assert!(
+                said.starts_with(&format!("{page}{anchor}")),
+                "{said} is no comment of {page}"
+            );
+        } else {
+            assert_eq!(said, Ok(format!("{page}{anchor}99")));
+        }
         spent(&over);
     }
 
@@ -694,9 +855,19 @@ mod cases {
             .unwrap()
             .expect("a request");
         assert_eq!(
-            (found.number, found.state, found.head.as_str()),
+            (found.number, found.state.clone(), found.head.as_str()),
             (scene.open, State::Open, scene.head.as_str())
         );
+        // How it merges, from what the same answer carries (M2, R-287, D28.32): GitLab's list
+        // says it; GitHub's does not, so it is not known, and no further request asks.
+        // A live merge request's status is the forge's of the day, so only the recordings pin it.
+        let said = match kind {
+            "gitlab" => purlis_core::forge::pr::Mergeable::Clean,
+            _ => purlis_core::forge::pr::Mergeable::Unknown,
+        };
+        if !matches!(how, How::Live) || kind != "gitlab" {
+            assert_eq!(found.mergeable, said);
+        }
         let _: Request = found;
         spent(&over);
     }
@@ -706,15 +877,30 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend.request_auto_merge(
-                &over.caller,
-                &scene.path("api"),
-                &open(scene),
-                &scene.head
-            ),
-            Ok(AutoMerge::Queued)
+        let asked = over.backend.request_auto_merge(
+            &over.caller,
+            &scene.target(),
+            &open(scene),
+            &scene.head,
         );
+        if let How::Live = how {
+            // The per-run base has no required check, so a clean request has nothing to wait
+            // for: GitHub refuses it with one of its "nothing to wait for" words, and the
+            // backend answers it as `NotQueued`. The fixture's `api` allows auto-merge (the
+            // wizard sets it), so "Auto merge is not allowed" is no answer here, nor is an
+            // error, and nothing is merged into `main`.
+            let Ok(AutoMerge::NotQueued(why)) = &asked else {
+                panic!("a clean request into an unprotected base is not queued: {asked:?}");
+            };
+            assert!(
+                ["clean status", "unstable status"]
+                    .iter()
+                    .any(|word| why.contains(word)),
+                "{why}"
+            );
+        } else {
+            assert_eq!(asked, Ok(AutoMerge::Queued));
+        }
         spent(&over);
     }
 
@@ -725,20 +911,38 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend.merge_when_ready(
-                &over.caller,
-                &scene.path("api"),
-                &open(scene),
-                &Pinned {
-                    sha: &scene.head,
-                    branch: "purlis/save/test",
-                    base: "main",
-                },
-                Gate::Checks { settled: true }
-            ),
-            Ok(Ready::Merged)
+        base_is_live(scene, how);
+        // On a live forge the request is the run's own: its head is `live/<run>/…/head`, which
+        // `merge_when_ready` holds to the save's own branch, and its body carries the save's
+        // marker, so it is ours.
+        let branch = match how {
+            How::Live => scene.opened_from.as_str(),
+            _ => "purlis/save/test",
+        };
+        let pinned = Pinned {
+            sha: &scene.head,
+            branch,
+            base: &scene.base,
+        };
+        // The forge's own words need time: the head is too new for "no check" to mean none, and
+        // `mergeStateStatus` is unknown until it is worked out. Asked again, a bounded number of
+        // times, while the answer is a wait.
+        let merged = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend.merge_when_ready(
+                    &over.caller,
+                    &scene.target(),
+                    &open(scene),
+                    &pinned,
+                    Gate::Checks { settled: true },
+                )
+            },
+            |got| !matches!(got, Ok(Ready::Waiting(_) | Ready::Stalled(_))),
         );
+        assert_eq!(merged, Ok(Ready::Merged));
+        landed_in_the_base(&over, how);
         spent(&over);
     }
 
@@ -750,6 +954,58 @@ mod cases {
             title: Some(format!("api-2: api ({sigil}{})", scene.open)),
             message: Some("bump the api\n\nCharter-Change: api-2".to_string()),
         }
+    }
+
+    /// How many times a live case asks while the forge's answer is one that time changes, and
+    /// how long it waits between: a count, not a wall-time assert, so a slow night is not red
+    /// for being slow, and a forge that never settles is.
+    const LIVE_ATTEMPTS: usize = 30;
+    const LIVE_PAUSE: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// `ask`, and on a live forge again, up to `attempts` times in all after a pause, until
+    /// `settled` holds of its answer. A recording answers once.
+    fn until<T>(
+        how: How,
+        attempts: usize,
+        mut ask: impl FnMut() -> T,
+        settled: impl Fn(&T) -> bool,
+    ) -> T {
+        let mut got = ask();
+        if let How::Live = how {
+            for _ in 1..attempts {
+                if settled(&got) {
+                    break;
+                }
+                std::thread::sleep(LIVE_PAUSE);
+                got = ask();
+            }
+        }
+        got
+    }
+
+    /// On a live forge, before a merge case asks anything, its base is a per-run one: a merge
+    /// lands in `live/**` only, never in `main`.
+    fn base_is_live(scene: &Scene, how: How) {
+        if let How::Live = how {
+            assert!(
+                scene.base.starts_with("live/"),
+                "a merge case lands in live/** only, not {}",
+                scene.base
+            );
+        }
+    }
+
+    /// On a live forge, the harness reads that the case's own request merged into its own
+    /// per-run base, and that no request of the run's reached `main`.
+    fn landed_in_the_base(over: &Over, how: How) {
+        let How::Live = how else {
+            return;
+        };
+        let scene = &over.scene;
+        let read = (over.peek)(&format!("repos/{}/pulls/{}", scene.target(), scene.open))
+            .expect("the harness reads the request");
+        assert_eq!(read["merged"], Value::Bool(true), "{read}");
+        assert_eq!(read["base"]["ref"].as_str(), Some(scene.base.as_str()));
     }
 
     pub fn lands_through_queue(kind: &str, how: How) {
@@ -770,16 +1026,24 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend.merge_at(
-                &over.caller,
-                &scene.path("api"),
-                &open(scene),
-                &scene.head,
-                &merge_as(scene)
-            ),
-            Ok(MergedAt::Now)
+        base_is_live(scene, how);
+        // GitHub answers 405 while it has not yet worked out whether the request merges.
+        let merged = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend.merge_at(
+                    &over.caller,
+                    &scene.target(),
+                    &open(scene),
+                    &scene.head,
+                    &merge_as(scene),
+                )
+            },
+            Result::is_ok,
         );
+        assert_eq!(merged, Ok(MergedAt::Now));
+        landed_in_the_base(&over, how);
         spent(&over);
     }
 
@@ -788,16 +1052,22 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend.enqueue_at(
-                &over.caller,
-                &scene.path("api"),
-                &open(scene),
-                &scene.head,
-                &merge_as(scene)
-            ),
-            Ok(())
+        // The queue takes a request only once the check it requires has passed at the head.
+        let queued = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend.enqueue_at(
+                    &over.caller,
+                    &scene.target(),
+                    &open(scene),
+                    &scene.head,
+                    &merge_as(scene),
+                )
+            },
+            Result::is_ok,
         );
+        assert_eq!(queued, Ok(()));
         spent(&over);
     }
 
@@ -824,12 +1094,30 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        let read_by = |run| FailedCheck::of(Some("lint"), None).read_by(run);
+        let (run, name) = scene
+            .red
+            .clone()
+            .expect("the fixture holds no failed check (charter/red, spec §7)");
+        let read_by = |run| FailedCheck::of(Some(&name), None).read_by(run);
         // What broke comes first, whatever order the forge lists its findings in.
         let found = over
             .backend
-            .annotations(&over.caller, &scene.path("api"), &read_by(Some(4)))
+            .annotations(&over.caller, &scene.path("api"), &read_by(Some(run)))
             .expect("the findings read");
+        if let How::Live = how {
+            // `charter/red`'s workflow prints one `::error file=src/lib.rs,line=1::` and
+            // nothing else, so the one finding is at that line; its words are the workflow's.
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].at.as_deref(), Some("src/lib.rs:1"), "{found:?}");
+            assert!(!found[0].message.is_empty(), "{found:?}");
+            assert_eq!(
+                over.backend
+                    .annotations(&over.caller, &scene.path("api"), &read_by(None)),
+                Ok(Vec::new())
+            );
+            spent(&over);
+            return;
+        }
         let first = match kind {
             "github" => Annotation {
                 title: Some("unused variable".into()),
@@ -959,6 +1247,33 @@ mod cases {
             return;
         };
         let owners = over.backend.owners_to_create_under(&over.caller).unwrap();
+        if let How::Live = how {
+            // The machine account first, then the owners it may make a repo under. On GitHub it
+            // is a member of the fixture org (`docs/forges.md`); on GitLab it is a Developer of
+            // `api` alone, not of the group, so the group is not among them.
+            let you = &owners[0];
+            assert_eq!(
+                you.kind,
+                OwnerKind::You,
+                "the account itself first: {owners:?}"
+            );
+            assert!(!you.name.is_empty() && you.id.is_some(), "{you:?}");
+            let fixture = owners
+                .iter()
+                .find(|o| o.name.eq_ignore_ascii_case(&over.scene.owner));
+            if kind == "github" {
+                let org = fixture.expect("GitHub lists the fixture org the account belongs to");
+                assert_eq!(org.kind, OwnerKind::Organisation, "{org:?}");
+                assert!(org.id.is_some(), "{org:?}");
+            } else {
+                assert_eq!(
+                    fixture, None,
+                    "the account is no member of the fixture group"
+                );
+            }
+            spent(&over);
+            return;
+        }
         let named: Vec<(&str, OwnerKind, Option<&str>)> = owners
             .iter()
             .map(|o| {
@@ -1170,13 +1485,78 @@ mod cases {
         spent(&over);
     }
 
+    /// **The branch's CI word and the commit it is about, in one read** (#8855): what
+    /// `gl-refresh` records, so a reader takes the word only for the commit it is about.
+    pub fn ci_at(kind: &str, how: How) {
+        let Some(over) = over(kind, "ci_at", how) else {
+            return;
+        };
+        let scene = &over.scene;
+        let ci = over
+            .backend
+            .ci_at(&over.caller, &scene.path("api"), SAVE)
+            .unwrap();
+        assert!(ci.word.is_some(), "a word: {ci:?}");
+        let at = ci.at.as_deref().expect("the commit the word is about");
+        assert!(
+            at.len() == 40 && at.bytes().all(|b| b.is_ascii_hexdigit()),
+            "a whole commit id: {at}"
+        );
+        // Live, the branch's CI and its commit are the forge's of the day.
+        if !matches!(how, How::Live) {
+            assert_eq!(ci.word.as_deref(), Some("success"));
+            assert_eq!(at, scene.head);
+        }
+        spent(&over);
+    }
+
+    /// **How each open request merges, in one read** (#8855): GitHub's answer lists the
+    /// fixture's open request, clean in the recording; GitLab's list of merge requests says it
+    /// already (D28.32), so nothing is asked of it, and it answers an error.
+    pub fn open_mergeability(kind: &str, how: How) {
+        let Some(over) = over(kind, "open_mergeability", how) else {
+            return;
+        };
+        let scene = &over.scene;
+        let said = over
+            .backend
+            .open_mergeability(&over.caller, &scene.path("api"));
+        if kind == "gitlab" {
+            assert!(said.is_err(), "GitLab is not asked: {said:?}");
+            return spent(&over);
+        }
+        let said = said.unwrap();
+        assert!(
+            said.iter().any(|merging| merging.number == scene.open),
+            "#{} is listed: {said:?}",
+            scene.open
+        );
+        // A live request's mergeability is GitHub's of the day, so only the recording pins it.
+        if !matches!(how, How::Live) {
+            assert_eq!(
+                said,
+                [purlis_core::forge::pr::Merging {
+                    number: scene.open,
+                    mergeable: purlis_core::forge::pr::Mergeable::Clean,
+                    head: Some(scene.head.clone()),
+                }]
+            );
+        }
+        spent(&over);
+    }
+
+    /// The issue number a created issue's page ends with.
+    fn number_of(url: &str) -> Option<u64> {
+        url.rsplit('/').next().and_then(|n| n.parse().ok())
+    }
+
     pub fn create(kind: &str, how: How) {
         let Some(over) = over(kind, "create", how) else {
             return;
         };
         let scene = &over.scene;
         // Swept before, for what an earlier run left, and after, whatever `create` answered.
-        (over.sweep)().unwrap_or_else(|e| panic!("sweeping before the case: {e}"));
+        (over.sweep)(None).unwrap_or_else(|e| panic!("sweeping before the case: {e}"));
         let made = over.backend.create(
             &over.caller,
             &scene.path("api"),
@@ -1186,7 +1566,7 @@ mod cases {
                 workspace_label: Some("alpha".into()),
             },
         );
-        let swept = (over.sweep)();
+        let swept = (over.sweep)(made.as_ref().ok().and_then(|made| number_of(&made.url)));
         let made = made.unwrap();
         let swept = swept.unwrap_or_else(|e| panic!("sweeping after the case: {e}"));
         // On a live forge the issue's number and id are the forge's to give: the number is read
@@ -1195,13 +1575,14 @@ mod cases {
         let (number, forge_ref) = match &scene.created {
             Some((number, forge_ref)) => (*number, Some(forge_ref.clone())),
             None => {
-                let number = made
-                    .url
-                    .rsplit('/')
-                    .next()
-                    .and_then(|n| n.parse().ok())
+                let number = number_of(&made.url)
                     .unwrap_or_else(|| panic!("no issue number ends {}", made.url));
-                assert!(swept.contains(&number), "{number} not among {swept:?}");
+                let waited: std::time::Duration = live::PAUSES.iter().sum();
+                assert!(
+                    swept.contains(&number),
+                    "#{number} was never listed open under the case's title, though the sweep \
+                     waited {waited:?} for it; it closed {swept:?}"
+                );
                 (number, None)
             }
         };
@@ -1240,7 +1621,7 @@ mod cases {
         let api = scene.path("api");
         // An issue of its own to comment on, opened as `create` opens one, so the sweep closes it
         // on a live forge and the case can run there without a fixture issue (#5694).
-        (over.sweep)().unwrap_or_else(|e| panic!("sweeping before the case: {e}"));
+        (over.sweep)(None).unwrap_or_else(|e| panic!("sweeping before the case: {e}"));
         let made = over.backend.create(
             &over.caller,
             &api,
@@ -1251,17 +1632,13 @@ mod cases {
             },
         );
         let number = made.as_ref().ok().map(|made| {
-            made.url
-                .rsplit('/')
-                .next()
-                .and_then(|n| n.parse::<u64>().ok())
-                .unwrap_or_else(|| panic!("no issue number ends {}", made.url))
+            number_of(&made.url).unwrap_or_else(|| panic!("no issue number ends {}", made.url))
         });
         let said = number.map(|number| {
             over.backend
                 .add_comment(&over.caller, &api, number, "Seen again on 0.42.0.")
         });
-        let swept = (over.sweep)();
+        let swept = (over.sweep)(number);
         let made = made.unwrap();
         let (number, said) = (number.unwrap(), said.unwrap().unwrap());
         swept.unwrap_or_else(|e| panic!("sweeping after the case: {e}"));
@@ -1334,6 +1711,18 @@ mod cases {
                 why.contains("does not read the milestones") && why.contains(&path),
                 "{why}"
             );
+            spent(&over);
+            return;
+        }
+        if let How::Live = how {
+            // The fixture provisions no milestones (`docs/forges.md`): whatever the repo holds,
+            // the listing reads, and holds only open ones, each on the repo's own page.
+            let read = read.expect("GitHub lists the open milestones");
+            let page = format!("https://{}/{path}/milestone/", over.host);
+            for m in &read.listed {
+                assert_eq!(m.state, "open", "{m:?}");
+                assert!(m.url.starts_with(&page), "{m:?}");
+            }
             spent(&over);
             return;
         }
@@ -1506,6 +1895,12 @@ macro_rules! contract {
             fn head_reads_the_commit_the_base_and_the_method_the_request_merges_by() {
                 purlis_core::unsteered!();
                 super::cases::head(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn landing_at_reads_an_open_request_at_its_head_as_neither_merged_nor_queued() {
+                purlis_core::unsteered!();
+                super::cases::landing_at(stringify!($forge), super::How::$how);
             }
             #[test]
             $(#[$attr])?
@@ -1698,6 +2093,18 @@ macro_rules! contract {
             fn recently_closed_lists_a_merged_request_of_the_recorded_page() {
                 purlis_core::unsteered!();
                 super::cases::recently_closed(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn ci_at_names_the_commit_the_word_is_about() {
+                purlis_core::unsteered!();
+                super::cases::ci_at(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn open_mergeability_reads_every_open_request_in_one_read() {
+                purlis_core::unsteered!();
+                super::cases::open_mergeability(stringify!($forge), super::How::$how);
             }
         }
     };
@@ -2133,22 +2540,447 @@ fn a_self_managed_override_that_cannot_be_read_fails_rather_than_falling_back() 
 }
 
 /// A case the live run does not run says why, and names the ticket that will run it (ADR 0070
-/// §7: a test is never skipped silently).
+/// §7: a test is never skipped silently). It is said per forge, each row once, and the paid-tier
+/// parts are said apart and never counted as tested.
 #[test]
 fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
     purlis_core::unsteered!();
     let ticket = regex::Regex::new(r"#\d+\b").unwrap();
-    for (case, why) in NOT_LIVE {
+    let mut seen = std::collections::HashSet::new();
+    for (case, kind, why) in NOT_LIVE {
         assert!(CASES.contains(&case), "{case} is no case of the contract");
+        assert!(
+            seen.insert((case, kind)),
+            "{case} is left out twice on {kind:?}"
+        );
+        assert!(!why.trim().is_empty(), "{case}: no reason");
         assert!(
             ticket.is_match(why),
             "{case}: the reason names no ticket: {why}"
         );
     }
-    assert!(
-        NOT_LIVE.len() < CASES.len() / 2,
-        "the live run leaves out most of the contract"
+    let mut tiered = std::collections::HashSet::new();
+    for (case, kind, why) in UNVERIFIED_TIER {
+        assert!(CASES.contains(&case), "{case} is no case of the contract");
+        assert!(
+            tiered.insert((case, kind)),
+            "{case} is a paid-tier part twice on {kind:?}"
+        );
+        assert!(!why.trim().is_empty(), "{case}: no paid-tier reason");
+        assert!(
+            ticket.is_match(why),
+            "{case}: the paid-tier reason names no ticket: {why}"
+        );
+        assert!(
+            not_live(kind, case).is_some(),
+            "{case} is a paid-tier part on {kind:?} and must stay out of the live run until its \
+             free-tier part runs"
+        );
+    }
+    for kind in [Kind::GitHub, Kind::GitLab] {
+        let left_out = NOT_LIVE.iter().filter(|(_, k, _)| *k == kind).count();
+        assert!(
+            left_out < CASES.len() / 2,
+            "the live run leaves out most of the contract on {kind:?}"
+        );
+    }
+}
+
+/// On GitHub the live run leaves out six cases (spec §7): the eight that need only the fixture
+/// went live with the per-run scene (A7b, #8839), and each has a plan or, for `annotations`, the
+/// fixture's `charter/red`.
+#[test]
+fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
+    purlis_core::unsteered!();
+    let mut left: Vec<_> = NOT_LIVE
+        .iter()
+        .filter(|(_, k, _)| *k == Kind::GitHub)
+        .map(|(c, _, _)| *c)
+        .collect();
+    left.sort_unstable();
+    assert_eq!(
+        left,
+        [
+            "create_repo",
+            "delete_created_repo",
+            "make_fork",
+            "open_draft_from_fork",
+            "read",
+            "search"
+        ]
     );
+    for case in [
+        "open_draft",
+        "merge_when_ready",
+        "merge_at",
+        "request_auto_merge",
+        "comment",
+        "keep_images",
+        "annotations",
+        "enqueue_at",
+    ] {
+        assert!(CASES.contains(&case));
+        assert_eq!(not_live(Kind::GitHub, case), None, "{case} is live");
+        assert_eq!(
+            live::plan(case).is_some(),
+            case != "annotations",
+            "{case}: a mutating case has a per-run plan, and annotations reads charter/red"
+        );
+    }
+    // Every case with a plan mutates, and none of them is left out on GitHub.
+    for case in CASES {
+        if live::plan(case).is_some() {
+            assert_eq!(not_live(Kind::GitHub, case), None, "{case}");
+        }
+    }
+}
+
+/// The per-run scene asks about the run's own request, base and head, and nothing of the
+/// fixture's open request: the base is never `main` unless the request goes through a queue.
+#[test]
+fn a_per_run_scene_names_the_runs_own_request_base_and_head() {
+    purlis_core::unsteered!();
+    let fixture = Scene::recorded(Kind::GitHub);
+    let own = scene::PerRun {
+        repo: "api".into(),
+        base: "live/77/merge_at/base".into(),
+        head_branch: "live/77/merge_at/head".into(),
+        head: "9".repeat(40),
+        number: Some(31),
+        queue: false,
+    };
+    let scene = fixture.per_run(&own);
+    assert_eq!(
+        (
+            scene.target().as_str(),
+            scene.base.as_str(),
+            scene.opened_from.as_str(),
+            scene.head.as_str(),
+            scene.open,
+            scene.opened
+        ),
+        (
+            "acme/api",
+            "live/77/merge_at/base",
+            "live/77/merge_at/head",
+            "9".repeat(40).as_str(),
+            31,
+            Some(31)
+        )
+    );
+    assert_eq!(scene.head_at.base, "live/77/merge_at/base");
+    assert_eq!(scene.head_at.sha, scene.head);
+    assert_eq!(scene.request_url(31), "https://github.com/acme/api/pull/31");
+    // The fixture's own request is unchanged by it.
+    assert_eq!((fixture.open, fixture.base.as_str()), (12, "main"));
+    // A request the case opens itself has no number to give, and the scene keeps the old one.
+    let draft = fixture.per_run(&scene::PerRun {
+        number: None,
+        ..own.clone()
+    });
+    assert_eq!((draft.open, draft.opened), (12, Some(12)));
+    // Through a queue the request goes into `main` of `queue`.
+    let queued = fixture.per_run(&scene::PerRun {
+        repo: "queue".into(),
+        base: "main".into(),
+        queue: true,
+        ..own
+    });
+    assert_eq!(queued.target(), "acme/queue");
+    assert!(queued.queue);
+    assert_eq!(
+        queued.request_url(31),
+        "https://github.com/acme/queue/pull/31"
+    );
+}
+
+/// The `finally` sweep (spec §7): a pure choice over what the forge lists, so a stranger's
+/// request and issue are shown to survive without a forge.
+mod the_sweep {
+    use super::live::{A_DAY, ListedItem, ListedRef, Sweeping, sweeping};
+
+    const NOW: i64 = 100 * A_DAY;
+    const FIXTURE: &str = "fixture/api";
+
+    fn old() -> i64 {
+        NOW - A_DAY - 1
+    }
+
+    fn young() -> i64 {
+        NOW - A_DAY / 2
+    }
+
+    fn listed(name: &str, tip_at: i64) -> ListedRef {
+        ListedRef {
+            name: name.into(),
+            tip_at,
+        }
+    }
+
+    fn item(number: u64, repo: &str, branch: &str, opened_at: i64) -> ListedItem {
+        ListedItem {
+            number,
+            head: Some((repo.into(), branch.into())),
+            base: Some("main".into()),
+            open: true,
+            opened_at,
+        }
+    }
+
+    /// A request from the fixture's own `head`, open, into `base`.
+    fn into(number: u64, head: &str, base: &str, opened_at: i64) -> ListedItem {
+        ListedItem {
+            base: Some(base.into()),
+            ..item(number, FIXTURE, head, opened_at)
+        }
+    }
+
+    /// The same request, closed or merged.
+    fn closed(item: ListedItem) -> ListedItem {
+        ListedItem {
+            open: false,
+            ..item
+        }
+    }
+
+    #[test]
+    fn it_closes_an_old_request_from_a_live_branch_of_the_fixture_and_deletes_the_old_ref() {
+        purlis_core::unsteered!();
+        let refs = [listed("refs/heads/live/5/merge_at/head", old())];
+        let items = [item(8, "fixture/api", "live/5/merge_at/head", old())];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &items, NOW),
+            Sweeping {
+                close: vec![8],
+                delete: vec!["refs/heads/live/5/merge_at/head".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn a_stranger_s_fork_request_survives_even_from_a_branch_named_live() {
+        purlis_core::unsteered!();
+        let items = [
+            item(9, "stranger/api", "live/5/merge_at/head", old()),
+            item(10, "stranger/api", "live/anything", old()),
+        ];
+        assert_eq!(
+            sweeping(FIXTURE, &[], &items, NOW),
+            Sweeping::default(),
+            "a fork's request is never closed"
+        );
+    }
+
+    #[test]
+    fn a_stranger_s_issue_and_a_request_with_no_head_repo_survive() {
+        purlis_core::unsteered!();
+        let items = [
+            ListedItem {
+                number: 11,
+                head: None,
+                base: None,
+                open: true,
+                opened_at: old(),
+            },
+            ListedItem {
+                number: 12,
+                head: None,
+                base: None,
+                open: true,
+                opened_at: old(),
+            },
+        ];
+        assert_eq!(sweeping(FIXTURE, &[], &items, NOW), Sweeping::default());
+    }
+
+    #[test]
+    fn a_request_from_a_branch_outside_live_survives_even_from_the_fixture() {
+        purlis_core::unsteered!();
+        let items = [
+            item(13, "fixture/api", "charter/save", old()),
+            item(14, "fixture/api", "livex/1", old()),
+            item(15, "fixture/api", "xlive/1", old()),
+        ];
+        assert_eq!(sweeping(FIXTURE, &[], &items, NOW), Sweeping::default());
+    }
+
+    #[test]
+    fn it_takes_only_refs_that_start_exactly_refs_heads_live_slash() {
+        purlis_core::unsteered!();
+        let refs = [
+            listed("refs/heads/live/1/a/head", old()),
+            listed("refs/heads/live", old()),
+            listed("refs/heads/livex/1", old()),
+            listed("refs/heads/charter/save", old()),
+            listed("refs/heads/main", old()),
+            listed("refs/tags/live/1", old()),
+            listed("refs/heads/x/refs/heads/live/1", old()),
+        ];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &[], NOW).delete,
+            ["refs/heads/live/1/a/head"]
+        );
+    }
+
+    #[test]
+    fn nothing_younger_than_a_day_is_taken() {
+        purlis_core::unsteered!();
+        let refs = [listed("refs/heads/live/6/a/head", young())];
+        let items = [item(16, "fixture/api", "live/6/a/head", young())];
+        assert_eq!(sweeping(FIXTURE, &refs, &items, NOW), Sweeping::default());
+        // To the second: exactly a day old is not yet older than a day.
+        let edge = [listed("refs/heads/live/6/b/head", NOW - A_DAY)];
+        assert_eq!(sweeping(FIXTURE, &edge, &[], NOW), Sweeping::default());
+    }
+
+    #[test]
+    fn an_old_ref_that_a_young_request_still_names_stays() {
+        purlis_core::unsteered!();
+        let refs = [listed("refs/heads/live/7/a/head", old())];
+        let items = [item(17, "fixture/api", "live/7/a/head", young())];
+        assert_eq!(sweeping(FIXTURE, &refs, &items, NOW), Sweeping::default());
+    }
+
+    #[test]
+    fn an_old_base_beside_a_young_head_of_its_own_run_stays() {
+        purlis_core::unsteered!();
+        // A base's tip is main's, old the day it is made; its head is made a moment later.
+        let refs = [
+            listed("refs/heads/live/9/a/base", old()),
+            listed("refs/heads/live/9/a/head", young()),
+        ];
+        assert_eq!(sweeping(FIXTURE, &refs, &[], NOW), Sweeping::default());
+        // The same base of another run, with no young ref of its own, goes.
+        let others = [
+            listed("refs/heads/live/9/a/base", old()),
+            listed("refs/heads/live/10/a/head", young()),
+        ];
+        assert_eq!(
+            sweeping(FIXTURE, &others, &[], NOW).delete,
+            ["refs/heads/live/9/a/base"]
+        );
+    }
+
+    #[test]
+    fn an_old_base_that_a_request_which_stays_names_stays() {
+        purlis_core::unsteered!();
+        let refs = [listed("refs/heads/live/11/a/base", old())];
+        // A young request of the run into it, even from a stranger's fork.
+        let from_us = [into(20, "live/11/a/head", "live/11/a/base", young())];
+        assert_eq!(sweeping(FIXTURE, &refs, &from_us, NOW), Sweeping::default());
+        let stranger = [ListedItem {
+            head: Some(("stranger/api".into(), "work".into())),
+            ..into(21, "x", "live/11/a/base", old())
+        }];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &stranger, NOW),
+            Sweeping::default()
+        );
+        // A request that is closed names nothing, and one the sweep closes now neither.
+        let gone = [closed(into(22, "live/11/a/head", "live/11/a/base", old()))];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &gone, NOW).delete,
+            ["refs/heads/live/11/a/base"]
+        );
+        let closing = [into(23, "live/11/a/head", "live/11/a/base", old())];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &closing, NOW),
+            Sweeping {
+                close: vec![23],
+                delete: vec!["refs/heads/live/11/a/base".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn a_proof_ref_goes_only_with_a_request_of_the_run_s_own_kind() {
+        purlis_core::unsteered!();
+        let refs = [
+            listed("refs/heads/purlis/browser-proof/pr-30", old()),
+            listed("refs/heads/purlis/browser-proof/pr-31", old()),
+            listed("refs/heads/purlis/browser-proof/pr-32", old()),
+            listed("refs/heads/purlis/browser-proof/pr-33", old()),
+            listed("refs/heads/purlis/browser-proof/pr-34", young()),
+            listed("refs/heads/purlis/browser-proof/pr-77", old()),
+            listed("refs/heads/purlis/browser-proof/pr-3x", old()),
+            listed("refs/heads/purlis/browser-proof/pr-+30", old()),
+            listed("refs/heads/purlis/browser-proof/pr-30/extra", old()),
+            listed("refs/heads/purlis/browser-proof/pr-", old()),
+            listed("refs/heads/purlis/other/pr-30", old()),
+        ];
+        let items = [
+            // A merged request of an earlier live run: its proof goes.
+            closed(into(
+                30,
+                "live/1/keep_images/head",
+                "live/1/keep_images/base",
+                old(),
+            )),
+            // One of this run, still open and young: its proof stays while it does.
+            into(
+                34,
+                "live/2/keep_images/head",
+                "live/2/keep_images/base",
+                young(),
+            ),
+            // A stranger's request, and one of the fixture's from a branch outside `live/`.
+            closed(ListedItem {
+                head: Some(("stranger/api".into(), "live/1/x/head".into())),
+                ..item(31, "x", "x", old())
+            }),
+            closed(item(32, "fixture/api", "charter/save", old())),
+            // An issue, or a request whose head repo is gone.
+            ListedItem {
+                head: None,
+                ..closed(item(33, "x", "x", old()))
+            },
+        ];
+        // `pr-77` names a request the list does not hold: a stranger's, so it stays.
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &items, NOW).delete,
+            ["refs/heads/purlis/browser-proof/pr-30"]
+        );
+    }
+
+    #[test]
+    fn the_fixture_is_matched_without_regard_to_case() {
+        purlis_core::unsteered!();
+        let items = [item(18, "Fixture/API", "live/8/a/head", old())];
+        assert_eq!(sweeping(FIXTURE, &[], &items, NOW).close, [18]);
+    }
+
+    #[test]
+    fn a_mix_takes_the_run_s_leftovers_and_nothing_else() {
+        purlis_core::unsteered!();
+        let refs = [
+            listed("refs/heads/live/1/a/base", old()),
+            listed("refs/heads/live/1/a/head", old()),
+            listed("refs/heads/live/2/a/head", young()),
+            listed("refs/heads/main", old()),
+        ];
+        let items = [
+            item(1, "fixture/api", "live/1/a/head", old()),
+            item(2, "fixture/api", "live/2/a/head", young()),
+            item(3, "stranger/api", "live/1/a/head", old()),
+            ListedItem {
+                number: 4,
+                head: None,
+                base: None,
+                open: true,
+                opened_at: old(),
+            },
+        ];
+        assert_eq!(
+            sweeping(FIXTURE, &refs, &items, NOW),
+            Sweeping {
+                close: vec![1],
+                delete: vec![
+                    "refs/heads/live/1/a/base".into(),
+                    "refs/heads/live/1/a/head".into()
+                ],
+            }
+        );
+    }
 }
 
 /// GitLab statuses its own documentation lists that the Python port did not (GitLab 19.4
@@ -2771,10 +3603,13 @@ mod network_log {
             // a count of commits between two (T1-41, Q277) are one call each on GitHub and none on
             // GitLab, and their scenes nine more on GitHub: a page each of kinds and a bad commit,
             // two pages, three full ones, and two compares. A repo's closed list (R-212) is one
-            // call on each, and its recorded 304 one more.
+            // call on each, and its recorded 304 one more. Whether a request landed at its head
+            // (#9038) is two calls on GitLab, the request and its merge train entry, and none on
+            // GitHub, which asks it in one GraphQL query. A branch's CI word and the commit it is
+            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL.
             let expected = match kind {
                 "github" => 114,
-                _ => 113,
+                _ => 116,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
             for path in paths {
@@ -3009,12 +3844,17 @@ mod the_live_scene {
 
     fn github(landed: Value) -> Vec<(String, Value)> {
         vec![
-            ("repos/fixture/api".into(), json!({"id": 101, "full_name": "fixture/api"})),
+            (
+                "repos/fixture/api".into(),
+                json!({"id": 101, "full_name": "fixture/api", "private": false}),
+            ),
             ("repos/fixture/web".into(), json!({"id": 102, "full_name": "fixture/web"})),
+            ("repos/fixture/queue".into(), json!({"id": 103, "full_name": "fixture/queue"})),
             (
                 "repos/fixture/api/pulls?state=open&head=fixture:charter%2Fsave&base=main&per_page=1"
                     .into(),
-                json!([{"number": 2, "state": "open", "head": {"ref": "charter/save", "sha": SHA}}]),
+                json!([{"number": 2, "state": "open", "title": "Add one CI job",
+                        "user": {"login": "ana"}, "head": {"ref": "charter/save", "sha": SHA}}]),
             ),
             (
                 "repos/fixture/api/pulls?state=closed&head=fixture:charter%2Flanded&per_page=1"
@@ -3040,6 +3880,21 @@ mod the_live_scene {
             ("101", "102", "101")
         );
         assert_eq!((scene.open, scene.head.as_str()), (2, SHA));
+        assert_eq!(
+            scene.head_at,
+            purlis_core::forge::pr::HeadAt {
+                sha: SHA.into(),
+                base: "main".into(),
+                title: "Add one CI job".into(),
+                author: "ana".into(),
+                squash: false,
+            }
+        );
+        assert_eq!(
+            (scene.queue_id.as_deref(), scene.api_visibility),
+            (Some("103"), Visibility::Public),
+            "the fixture's `queue`, and `api` by its private flag"
+        );
         assert_eq!((scene.merged, scene.merge.as_str()), (1, MERGE));
         assert_eq!(scene.opened_from, live::OPENED_FROM);
         assert_eq!(
@@ -3050,6 +3905,35 @@ mod the_live_scene {
             scene.request_url(2),
             "https://github.com/fixture/api/pull/2"
         );
+    }
+
+    #[test]
+    fn github_names_the_failed_check_run_of_charter_red_and_gitlab_names_none() {
+        purlis_core::unsteered!();
+        let landed = json!([{"number": 1, "state": "closed",
+                             "merged_at": "2026-10-04T00:00:00Z", "merge_commit_sha": MERGE}]);
+        let mut answers = github(landed);
+        answers.push((
+            "repos/fixture/api/commits/charter%2Fred/check-runs?per_page=100".into(),
+            json!({"total_count": 2, "check_runs": [
+                {"id": 70, "name": "check", "conclusion": "success"},
+                {"id": 71, "name": "lint", "conclusion": "failure"}]}),
+        ));
+        let scene =
+            live::discover(Kind::GitHub, "github.com", "fixture", &answering(answers)).unwrap();
+        assert_eq!(scene.red, Some((71, "lint".to_string())));
+        assert_eq!((scene.base.as_str(), scene.repo.as_str()), ("main", "api"));
+        // A fixture that has no `charter/red` leaves the other cases their scene.
+        let landed = json!([{"number": 1, "state": "closed",
+                             "merged_at": "2026-10-04T00:00:00Z", "merge_commit_sha": MERGE}]);
+        let bare = live::discover(
+            Kind::GitHub,
+            "github.com",
+            "fixture",
+            &answering(github(landed)),
+        )
+        .unwrap();
+        assert_eq!(bare.red, None);
     }
 
     #[test]
@@ -3066,12 +3950,16 @@ mod the_live_scene {
     fn gitlab_reads_iids_and_escapes_the_repo_as_one_segment() {
         purlis_core::unsteered!();
         let get = answering(vec![
-            ("projects/fixture%2Fapi".into(), json!({"id": 201})),
+            (
+                "projects/fixture%2Fapi".into(),
+                json!({"id": 201, "visibility": "private"}),
+            ),
             ("projects/fixture%2Fweb".into(), json!({"id": 202})),
             (
                 "projects/fixture%2Fapi/merge_requests?state=opened&source_branch=charter%2Fsave&target_branch=main&per_page=1"
                     .into(),
-                json!([{"id": 9001, "iid": 2, "sha": SHA}]),
+                json!([{"id": 9001, "iid": 2, "sha": SHA, "title": "Add one CI job",
+                        "author": {"username": "ana"}}]),
             ),
             (
                 "projects/fixture%2Fapi/merge_requests?state=merged&source_branch=charter%2Flanded&per_page=1"
@@ -3085,6 +3973,19 @@ mod the_live_scene {
             ("201", "202")
         );
         assert_eq!((scene.open, scene.head.as_str()), (2, SHA));
+        assert_eq!(
+            (
+                scene.head_at.title.as_str(),
+                scene.head_at.author.as_str(),
+                scene.head_at.squash
+            ),
+            ("Add one CI job", "ana", false)
+        );
+        assert_eq!(
+            (scene.queue_id.clone(), scene.api_visibility),
+            (None, Visibility::Private),
+            "no `queue` on GitLab; `api` by its visibility word"
+        );
         assert_eq!((scene.merged, scene.merge.as_str()), (1, MERGE));
         assert_eq!(
             scene.issue_url(5),
@@ -3115,7 +4016,15 @@ mod the_live_scene {
             closed.borrow_mut().push(number);
             Ok(())
         };
-        let swept = live::sweep(Kind::GitHub, "repos/fixture/api", &list, &close).unwrap();
+        let swept = live::sweep(
+            Kind::GitHub,
+            "repos/fixture/api",
+            None,
+            &list,
+            &close,
+            &|_| panic!("no number to wait for"),
+        )
+        .unwrap();
         assert_eq!(swept, [7, 10]);
         assert_eq!(*closed.borrow(), [7, 10]);
 
@@ -3126,16 +4035,89 @@ mod the_live_scene {
             );
             Ok(json!([{"id": 5001, "iid": 3, "title": live::ISSUE_TITLE}]))
         };
-        let swept =
-            live::sweep(Kind::GitLab, "projects/fixture%2Fapi", &gitlab, &|_| Ok(())).unwrap();
+        let swept = live::sweep(
+            Kind::GitLab,
+            "projects/fixture%2Fapi",
+            None,
+            &gitlab,
+            &|_| Ok(()),
+            &|_| panic!("no number to wait for"),
+        )
+        .unwrap();
         assert_eq!(swept, [3], "by its iid, not its id");
+    }
+
+    /// A forge's issue list follows a create only eventually: the nightly of 2026-12-04 listed
+    /// the issue an earlier run left and not the one just made. The sweep after a create lists
+    /// again, after a pause, until the new one is named, and closes the stale one too, once.
+    #[test]
+    fn the_sweep_after_a_create_waits_for_the_listing_to_name_the_new_issue() {
+        purlis_core::unsteered!();
+        let asked = std::cell::Cell::new(0);
+        let stale_then_fresh = |_: &str| -> Result<Value, String> {
+            asked.set(asked.get() + 1);
+            Ok(match asked.get() {
+                1 | 2 => json!([{"number": 3, "title": live::ISSUE_TITLE}]),
+                _ => json!([
+                    {"number": 3, "title": live::ISSUE_TITLE},
+                    {"number": 4, "title": live::ISSUE_TITLE},
+                ]),
+            })
+        };
+        let closed = std::cell::RefCell::new(Vec::new());
+        let close = |number: u64| -> Result<(), String> {
+            closed.borrow_mut().push(number);
+            Ok(())
+        };
+        let paused = std::cell::RefCell::new(Vec::new());
+        let pause = |d: std::time::Duration| paused.borrow_mut().push(d);
+        let swept = live::sweep(
+            Kind::GitHub,
+            "repos/fixture/api",
+            Some(4),
+            &stale_then_fresh,
+            &close,
+            &pause,
+        )
+        .unwrap();
+        assert_eq!(swept, [3, 4], "the stale issue and the new one");
+        assert_eq!(*closed.borrow(), [3, 4], "each closed once");
+        assert_eq!(
+            *paused.borrow(),
+            live::PAUSES[..2],
+            "two pauses, then named"
+        );
+
+        // One that is never named is waited for no longer than the pauses, then answered absent.
+        paused.borrow_mut().clear();
+        let always_stale = |_: &str| -> Result<Value, String> {
+            Ok(json!([{"number": 3, "title": live::ISSUE_TITLE}]))
+        };
+        let swept = live::sweep(
+            Kind::GitHub,
+            "repos/fixture/api",
+            Some(4),
+            &always_stale,
+            &|_| Ok(()),
+            &pause,
+        )
+        .unwrap();
+        assert_eq!(swept, [3]);
+        assert_eq!(*paused.borrow(), live::PAUSES);
+        assert!(
+            live::PAUSES.iter().sum::<std::time::Duration>() <= std::time::Duration::from_secs(20)
+        );
     }
 
     #[test]
     fn a_fixture_with_no_open_request_says_which_one_it_lacks() {
         purlis_core::unsteered!();
         let mut answers = github(json!([]));
-        answers[2].1 = json!([]);
+        answers
+            .iter_mut()
+            .find(|(path, _)| path.contains("state=open"))
+            .expect("the open request's listing")
+            .1 = json!([]);
         let refused =
             live::discover(Kind::GitHub, "github.com", "fixture", &answering(answers)).unwrap_err();
         assert!(

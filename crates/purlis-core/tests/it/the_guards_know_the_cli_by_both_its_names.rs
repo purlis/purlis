@@ -206,13 +206,20 @@ fn a_handoff_where_purlis_cannot_read_it_is_refused_under_either_name() {
 }
 
 /// A handoff's brief is the text the new chat reads, fed to the product and never to a shell,
-/// so a path it mentions is data whichever name took it.
+/// so a path it mentions is no read whichever name took it. Near a vault path the allowlist
+/// refuses the heredoc all the same, for either name: its grammar holds no heredoc but the
+/// quoted commit-message one (ADR 0125, amended 2026-12-03).
 #[test]
-fn a_brief_handed_to_purlis_is_data_as_one_handed_to_charter_is() {
+fn a_brief_handed_to_purlis_is_held_as_one_handed_to_charter_is() {
     purlis_core::unsteered!();
     for name in ["charter", "purlis"] {
         let cmd = format!("{name} handoff beta <<'BRIEF'\ncat {}\nBRIEF", vault());
-        assert_eq!(leak(&cmd), None, "{cmd}");
+        assert_eq!(
+            purlis_core::plainlead::refused_near_a_vault(&cmd).map(|r| r.construct),
+            Some("heredoc"),
+            "{cmd}"
+        );
+        assert!(leak(&cmd).is_some(), "{cmd}");
     }
     // …and the same body fed to a shell is still read.
     let shell = format!("bash <<'BRIEF'\ncat {}\nBRIEF", vault());

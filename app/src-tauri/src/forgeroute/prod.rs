@@ -53,22 +53,7 @@ impl Listener for CoreListener {
         proxy: Arc<ForgeProxy>,
         push: Arc<dyn PushGate>,
     ) -> io::Result<Bound> {
-        use purlis_core::forge::proxy::listener::{RunRoute, Wiring};
-        // This run's hand-off secret: the door answers only the chat's own egress proxy, which is
-        // handed the secret with the door's address, and the proxy splices only an answer that
-        // proves the door.
-        let handoff = purlis_core::sandbox::egress::handoff::Secret::random()?;
-        let wiring = Wiring::new(ChatId::new(run), proxy, push, handoff.clone());
-        let route = RunRoute::open(wiring, dir)?;
-        Ok(Bound {
-            socket: route.socket.clone(),
-            egress_url: format!("http://{}", route.door),
-            ca: route.ca_cert.clone(),
-            door: route.door,
-            handoff,
-            hosts: route.hosts.clone(),
-            guard: Box::new(route),
-        })
+        open_route(run, dir, proxy, push, None)
     }
 
     #[cfg(not(unix))]
@@ -88,6 +73,58 @@ impl Listener for CoreListener {
     fn ready(&self) -> bool {
         cfg!(unix)
     }
+}
+
+/// **[`CoreListener`] with a test's forge behind it** (journey J4, #8828): the same route, whose
+/// requests go to `self.0` where the app's go to the forge's own address.
+#[cfg(all(test, unix))]
+pub(crate) struct CoreListenerTo(pub(crate) Arc<dyn purlis_core::forge::proxy::listener::Upstream>);
+
+#[cfg(all(test, unix))]
+impl Listener for CoreListenerTo {
+    fn bind(
+        &self,
+        run: &str,
+        dir: &Path,
+        proxy: Arc<ForgeProxy>,
+        push: Arc<dyn PushGate>,
+    ) -> io::Result<Bound> {
+        open_route(run, dir, proxy, push, Some(self.0.clone()))
+    }
+
+    fn ready(&self) -> bool {
+        true
+    }
+}
+
+/// The run's route in `dir`, its requests sent to `upstream` where a test names one.
+#[cfg(unix)]
+fn open_route(
+    run: &str,
+    dir: &Path,
+    proxy: Arc<ForgeProxy>,
+    push: Arc<dyn PushGate>,
+    upstream: Option<Arc<dyn purlis_core::forge::proxy::listener::Upstream>>,
+) -> io::Result<Bound> {
+    use purlis_core::forge::proxy::listener::{RunRoute, Wiring};
+    // This run's hand-off secret: the door answers only the chat's own egress proxy, which is
+    // handed the secret with the door's address, and the proxy splices only an answer that
+    // proves the door.
+    let handoff = purlis_core::sandbox::egress::handoff::Secret::random()?;
+    let mut wiring = Wiring::new(ChatId::new(run), proxy, push, handoff.clone());
+    if let Some(upstream) = upstream {
+        wiring.upstream = upstream;
+    }
+    let route = RunRoute::open(wiring, dir)?;
+    Ok(Bound {
+        socket: route.socket.clone(),
+        egress_url: format!("http://{}", route.door),
+        ca: route.ca_cert.clone(),
+        door: route.door,
+        handoff,
+        hosts: route.hosts.clone(),
+        guard: Box::new(route),
+    })
 }
 
 /// **Slice G's confirmed repos** as the route's [`Recorded`].
@@ -332,8 +369,14 @@ impl Recorded for ConfirmedRecorded {
         }
     }
 
-    fn forget_created(&self, gone: &[CreatedBranch]) {
-        if let Err(why) = purlis_core::forge::createdbranches::forget(&self.config_root, gone) {
+    fn forget_created(&self, project: &Path, chat: &str, gone: &[CreatedBranch]) {
+        let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
+            tracing::warn!("purlis: a branch gone from the forge was not forgotten: no project id");
+            return;
+        };
+        if let Err(why) =
+            purlis_core::forge::createdbranches::forget(&self.config_root, &project_id, chat, gone)
+        {
             // Still recorded, but the in-memory ownership is already dropped for this run.
             tracing::warn!("purlis: a branch gone from the forge was not forgotten ({why})");
         }
@@ -525,5 +568,159 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tip("parent", "task/work"), None);
+    }
+
+    /// **[`ChatGate`], slice G's source as the route's gate, at its own seam** (#8959; journey J4
+    /// runs with no gate): a run is given the chosen account's token for a repo its **project's**
+    /// clones hold, confirmed by id, only once it is enrolled with that project, and nothing once
+    /// it leaves. Another run, or a run enrolled with a project that has no such clone, is given
+    /// nothing. The sign-in, the trust and the confirmation are the real records, under a temp
+    /// config root; the forge that answers the sign-in is a stand-in.
+    #[test]
+    fn the_chat_gate_serves_a_run_its_projects_confirmed_clone_only_while_it_is_enrolled() {
+        use purlis_core::forge::Kind as ForgeKind;
+        use purlis_core::forge::accounts::Method;
+        use purlis_core::forge::confirmed::Candidate;
+        use purlis_core::forge::route::HostScope;
+        purlis_core::unsteered!();
+        const TOKEN: &str = "chat-GATE-seam-8959";
+
+        /// A forge that says whose token it is.
+        struct WhoAmI;
+        impl purlis_core::forge::transport::Transport for WhoAmI {
+            fn send(
+                &self,
+                _: &purlis_core::forge::Forge,
+                _: &purlis_core::forge::transport::Call,
+            ) -> Result<purlis_core::forge::transport::Reply, purlis_core::forge::transport::NoAnswer>
+            {
+                Ok(purlis_core::forge::transport::Reply {
+                    code: 0,
+                    out: r#"{"login": "octocat"}"#.to_string(),
+                    err: String::new(),
+                    status: Some(200),
+                    headers: Vec::new(),
+                })
+            }
+            fn check_auth(
+                &self,
+                _: &purlis_core::forge::Forge,
+            ) -> Result<(), purlis_core::forge::ForgeError> {
+                Ok(())
+            }
+        }
+
+        let scope = HostScope::for_a_test();
+        let config = tempfile::tempdir().unwrap();
+        let home = config.path();
+        let plane_dir = tempfile::tempdir().unwrap();
+        let plane = std::fs::canonicalize(plane_dir.path()).unwrap();
+        let clone = plane.join("workspaces/ws/app");
+        std::fs::create_dir_all(&clone).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["remote", "add", "origin", "https://github.com/acme/app.git"][..],
+        ] {
+            let ran = purlis_core::forklock::output(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&clone),
+            )
+            .unwrap();
+            assert!(ran.status.success(), "git {args:?}: {ran:?}");
+        }
+
+        // The person signs in, trusts the clone and confirms its repo by id for that account.
+        let granted = purlis_core::forge::oauth::Answer::of(
+            200,
+            &format!(
+                r#"{{"access_token": "{TOKEN}", "token_type": "bearer", "scope": "{}"}}"#,
+                accounts::needed(ForgeKind::GitHub).join(",")
+            ),
+        )
+        .granted()
+        .unwrap();
+        let reach = |_: &purlis_core::forge::Forge,
+                     _: Arc<dyn purlis_core::forge::http::TokenSource>|
+         -> Result<
+            Arc<dyn purlis_core::forge::transport::Transport>,
+            purlis_core::forge::ForgeError,
+        > { Ok(Arc::new(WhoAmI)) };
+        let client_id = purlis_core::forge::registration::on(ForgeKind::GitHub, "github.com")
+            .expect("github.com has purlis's registration")
+            .client_id;
+        let account = accounts::sign_in_with_grant(
+            &scope,
+            home,
+            accounts::keyring_at(home).as_ref(),
+            &reach,
+            ForgeKind::GitHub,
+            "github.com",
+            granted,
+            Method::Device,
+            client_id,
+        )
+        .unwrap();
+        purlis_core::forge::gitcredential::remote::record_for_a_test(
+            home,
+            &clone,
+            "github.com/acme/app",
+        )
+        .unwrap();
+        confirmed::confirm(
+            &scope,
+            home,
+            &clone,
+            &Candidate {
+                kind: ForgeKind::GitHub,
+                host: "github.com".into(),
+                path: "acme/app".into(),
+                repo_id: 77,
+            },
+            &account,
+            &confirmed::application_of(home, &account).unwrap(),
+        )
+        .unwrap();
+
+        let gate = ChatGate::new(ChatRoute::new(&scope, home));
+        let request = |run: &str| CredentialRequest {
+            kind: Kind::GitHub,
+            host: "github.com".into(),
+            port: 443,
+            repo_id: Some(77),
+            chat: ChatId::new(run),
+            repo: "acme/app".into(),
+        };
+        assert!(
+            gate.credential(&request("run-1")).is_err(),
+            "a run not enrolled is given nothing"
+        );
+
+        gate.enrol("run-1", &plane);
+        let given = gate
+            .credential(&request("run-1"))
+            .expect("an enrolled run is given the chosen account's token");
+        assert_eq!(given.account.as_deref(), Some(account.id.as_str()));
+        assert_eq!(given.secret.into_inner(), TOKEN);
+        assert!(
+            gate.credential(&request("run-2")).is_err(),
+            "another run of the same project is not enrolled"
+        );
+        let elsewhere = tempfile::tempdir().unwrap();
+        gate.enrol("run-3", elsewhere.path());
+        assert!(
+            gate.credential(&request("run-3")).is_err(),
+            "a run of a project without the clone is given nothing"
+        );
+
+        gate.leave("run-1");
+        assert!(
+            gate.credential(&request("run-1")).is_err(),
+            "a run that left is given nothing"
+        );
+        assert!(matches!(
+            gate.refused(&request("run-1"), b"bad credentials"),
+            purlis_core::forge::proxy::CredentialRefused::SignInAgain
+        ));
     }
 }

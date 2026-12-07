@@ -204,6 +204,7 @@ mod loginitems;
 mod mcpfailed;
 mod measure;
 mod memories;
+mod mergeseen;
 mod mergewatch;
 pub mod nativecrash;
 mod nativewindow;
@@ -248,6 +249,10 @@ mod removalasks;
 mod repolist;
 mod reportconsent;
 mod reportdrafts;
+// Read by tests alone until an act of the Repos view is built (F2.1, #8152).
+#[cfg(test)]
+mod personcommands;
+mod reposacts;
 mod reposevents;
 mod reposmodel;
 mod restored;
@@ -273,6 +278,7 @@ mod secretfills;
 #[cfg(unix)]
 mod sessionhost;
 mod sessions;
+mod setaside;
 mod settings;
 mod silence;
 mod slowstart;
@@ -3880,6 +3886,13 @@ fn commands() -> Builder<tauri::Wry> {
             "POOL_SIGN_IN_NEXT_WITHIN_SECS",
             purlis_core::profilestore::sign_in::driven::NEXT_WITHIN.as_secs(),
         )
+        // What helps a pool whose runner runs an older purlis, where the window can't move it
+        // (#5175, #8650): the core's own words, so the step and the sign-in say it once.
+        .constant(
+            "OLDER_RUNNER_OWN_IMAGE",
+            poolsetuptab::OLDER_RUNNER_OWN_IMAGE,
+        )
+        .constant("OLDER_RUNNER_CLUSTER", poolsetuptab::OLDER_RUNNER_CLUSTER)
         // The one rule for a character a reader does not see (SK-51, #3202): the window marks
         // what it draws itself from the core's own tables, never from a list of its own.
         .constant(unicoderule::UNICODE_RULE, unicoderule::rule())
@@ -5007,14 +5020,20 @@ pub fn run() {
                 });
             app.manage(batches.clone());
             // The merge watches (C2): one per forge account, on the one clock every project's
-            // sweeper waits on, hidden until a window says what it shows. What a changed list
-            // makes due is C3.1's; until then each answer is handed on unread.
+            // sweeper waits on, hidden until a window says what it shows. Each answer is heard
+            // by what a changed list makes due (C3.1), which hands each project's sweeper its
+            // merges and asks the forge for its fresh runs.
             let app_clock: std::sync::Arc<dyn purlis_core::forge::budget::Time> =
                 std::sync::Arc::new(purlis_core::forge::budget::SystemClock::new());
+            let merges_seen = mergeseen::MergesSeen::for_the_app(
+                std::sync::Arc::clone(&app_clock),
+                purlis_core::sweep::Limits::default(),
+            );
             let merge_watches = mergewatch::MergeWatches::for_the_app(
                 std::sync::Arc::clone(&app_clock),
-                std::sync::Arc::new(|_, _| {}),
+                merges_seen.hears(),
             );
+            merges_seen.attach(&merge_watches);
             mergewatch::hold_for_the_app(&merge_watches);
             app.manage(sweeper::AppClock(std::sync::Arc::clone(&app_clock)));
             app.manage(std::sync::Arc::clone(&merge_watches));
@@ -5409,12 +5428,14 @@ pub fn run() {
                         let window = app.handle().clone();
                         std::sync::Arc::new(
                             move |plane: &PlaneId,
-                                  event: &purlis_core::reposmodel::changed::ReposModelChanged| {
-                                windows::emit_repos_model_changed(&window, plane, event);
+                                  event: &purlis_core::reposmodel::changed::ReposModelChanged,
+                                  acts: &[reposevents::Acted]| {
+                                windows::emit_repos_model_changed(&window, plane, event, acts);
                             },
                         )
                     },
                     merge_watches,
+                    merges_seen,
                 ))
                 .telling_activity({
                     let window = app.handle().clone();

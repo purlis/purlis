@@ -70,7 +70,14 @@
                     }
                   }
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "kind": "held",
+                    "in_window": "Chat 1 holds it.",
+                    "next_step": "Close that chat, or mark the branch done.",
+                    "act": null
+                  }
+                ],
                 "size": {
                   "kind": "not_measured"
                 },
@@ -86,7 +93,7 @@
                 "words": {
                   "name": "Held",
                   "short": "Held by “chat 1”",
-                  "second": "“chat 1” holds it. Close that chat, or mark the branch done.",
+                  "second": "Chat 1 holds it. Close that chat, or mark the branch done.",
                   "clamp": 2,
                   "trail": null,
                   "act": null,
@@ -114,7 +121,14 @@
                     }
                   }
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "kind": "proposed",
+                    "in_window": "Finished. purlis is waiting for your answer above.",
+                    "next_step": null,
+                    "act": null
+                  }
+                ],
                 "size": {
                   "kind": "not_measured"
                 },
@@ -158,7 +172,14 @@
                     }
                   }
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "kind": "proposed",
+                    "in_window": "Finished. purlis is waiting for your answer above.",
+                    "next_step": null,
+                    "act": null
+                  }
+                ],
                 "size": {
                   "kind": "not_measured"
                 },
@@ -218,7 +239,14 @@
                 "state": {
                   "kind": "unfinished"
                 },
-                "reasons": [],
+                "reasons": [
+                  {
+                    "kind": "uncommitted",
+                    "in_window": "Has uncommitted changes (`notes.txt`).",
+                    "next_step": "Commit or discard them.",
+                    "act": null
+                  }
+                ],
                 "size": {
                   "kind": "not_measured"
                 },
@@ -234,7 +262,7 @@
                 "words": {
                   "name": "Dirty",
                   "short": null,
-                  "second": null,
+                  "second": "Has uncommitted changes (`notes.txt`).",
                   "clamp": 1,
                   "trail": null,
                   "act": null,
@@ -376,7 +404,9 @@
       "kind": "not_yet"
     },
     "generation": 1,
-    "view_is_mounted": false
+    "view_is_mounted": false,
+    "set_aside_notices": [],
+    "badge": 0
   },
   "events": [
     {
@@ -402,7 +432,14 @@
                 }
               }
             },
-            "reasons": [],
+            "reasons": [
+              {
+                "kind": "held",
+                "in_window": "Chat 1 holds it.",
+                "next_step": "Close that chat, or mark the branch done.",
+                "act": null
+              }
+            ],
             "size": {
               "kind": "not_measured"
             },
@@ -418,7 +455,7 @@
             "words": {
               "name": "Held",
               "short": "Held by “chat 1”",
-              "second": "“chat 1” holds it. Close that chat, or mark the branch done.",
+              "second": "Chat 1 holds it. Close that chat, or mark the branch done.",
               "clamp": 2,
               "trail": null,
               "act": null,
@@ -449,7 +486,14 @@
                 }
               }
             },
-            "reasons": [],
+            "reasons": [
+              {
+                "kind": "proposed",
+                "in_window": "Finished. purlis is waiting for your answer above.",
+                "next_step": null,
+                "act": null
+              }
+            ],
             "size": {
               "kind": "not_measured"
             },
@@ -496,7 +540,14 @@
                 }
               }
             },
-            "reasons": [],
+            "reasons": [
+              {
+                "kind": "proposed",
+                "in_window": "Finished. purlis is waiting for your answer above.",
+                "next_step": null,
+                "act": null
+              }
+            ],
             "size": {
               "kind": "not_measured"
             },
@@ -537,7 +588,14 @@
             "state": {
               "kind": "unfinished"
             },
-            "reasons": [],
+            "reasons": [
+              {
+                "kind": "uncommitted",
+                "in_window": "Has uncommitted changes (`notes.txt`).",
+                "next_step": "Commit or discard them.",
+                "act": null
+              }
+            ],
             "size": {
               "kind": "not_measured"
             },
@@ -553,7 +611,7 @@
             "words": {
               "name": "Dirty",
               "short": null,
-              "second": null,
+              "second": "Has uncommitted changes (`notes.txt`).",
               "clamp": 1,
               "trail": null,
               "act": null,
@@ -783,7 +841,9 @@
           "kind": "not_yet"
         },
         "generation": 1,
-        "view_is_mounted": false
+        "view_is_mounted": false,
+        "set_aside_notices": [],
+        "badge": 0
       },
       "acts": []
     }

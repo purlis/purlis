@@ -31,17 +31,20 @@ mod a_re_cut_at_a_folder_git_is_removing_is_refused;
 mod a_re_cut_folder_s_claim_survives_a_roll_forward;
 mod a_record_that_cannot_be_read_keeps_the_folder;
 mod a_roll_forward_records_the_mark_s_own_actor;
+mod a_sibling_another_removal_is_taking_is_read_as_going;
 mod a_start_and_a_mark_never_both_proceed;
 mod an_older_purlis_tidies_beside_the_new_records;
 mod being_removed_refuses_a_chat_s_git;
 mod each_reader_gets_its_being_removed_sentence;
 mod every_claim_act_on_a_marked_folder_is_refused;
 mod every_removal_path_takes_the_mark_the_line_and_the_hidden_ref;
+mod production_removes_in_place_until_the_trash_is_on;
 mod steps_two_to_five_start_no_process_and_ask_no_host;
 mod ten_concurrent_removals_all_finish;
 mod the_claims_lock_is_held_over_no_process;
 mod the_explorer_s_remove_refuses_an_unfinished_folder_and_keeps_its_ignored_files;
 mod the_explorer_s_remove_takes_the_protocol_and_keeps_the_branch;
+mod the_terminal_says_a_recorded_removal_in_the_design_s_words;
 
 /// The person's Remove of a finished folder.
 pub fn you() -> Mode {
@@ -62,6 +65,27 @@ pub fn folder(f: &support::Fixture, piece: &str) -> Folder {
 /// A plain folder `name` of `f`'s clone, cut from its HEAD: finished, on its base.
 pub fn cut(f: &support::Fixture, name: &str) -> PathBuf {
     super::cut(&f.plane, &f.ws, &f.repo, name)
+}
+
+/// `f`'s folder `piece` claimed by a chat no app names as open: one a chat with no id open
+/// could have made, so such a chat keeps it (#8867).
+pub fn claimed_by_a_chat_not_open(f: &support::Fixture, piece: &str) {
+    purlis_core::piececlaim::take(
+        &f.plane,
+        &purlis_core::worktree::Located {
+            workspace: f.ws.clone(),
+            repo: f.repo.clone(),
+            piece: piece.to_owned(),
+        },
+        &purlis_core::pieces::Who {
+            chat: Some("01NOTOPENBYID".to_owned()),
+            ..purlis_core::pieces::Who::here(None, None, None)
+        },
+        None,
+        purlis_core::piececlaim::Act::Update,
+        jiff::Timestamp::from_second(1_764_000_000).unwrap(),
+    )
+    .expect("the chat claims it");
 }
 
 /// Every folder of `f`'s workspace.

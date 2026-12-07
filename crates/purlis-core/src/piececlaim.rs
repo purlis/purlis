@@ -277,7 +277,7 @@ pub fn held_open(
     me: Option<&str>,
     live: Option<&[Live]>,
 ) -> Option<String> {
-    claim_hold(plane, at, me, live).map(Hold::why)
+    claim_hold(plane, at, me, live).and_then(Hold::why)
 }
 
 /// **How a chat's claim holds a branch folder** ([`claim_hold`]).
@@ -293,13 +293,18 @@ pub(crate) enum Hold {
     /// A chat may hold it, and which, or whether it is open, cannot be told: the reason as a
     /// clause.
     NotKnown(String),
+    /// A claim names a chat that is not open by its id among `live`: it holds nothing by
+    /// itself, but an open chat with no id may be the one that made it (#8867).
+    NotOpen,
 }
 
 impl Hold {
-    /// The reason, as a clause: [`held_open`]'s answer.
-    pub(crate) fn why(self) -> String {
+    /// The reason, as a clause: [`held_open`]'s answer. `None` for [`Hold::NotOpen`], which
+    /// keeps nothing.
+    pub(crate) fn why(self) -> Option<String> {
         match self {
-            Self::Chat { why, .. } | Self::NotKnown(why) => why,
+            Self::Chat { why, .. } | Self::NotKnown(why) => Some(why),
+            Self::NotOpen => None,
         }
     }
 }
@@ -347,7 +352,7 @@ pub(crate) fn claim_hold(
             "{} holds it and has declared neither done nor abandoned",
             chat(one.chat.or(holder.number))
         ))),
-        (Some(_), None) => None,
+        (Some(_), None) => Some(Hold::NotOpen),
     }
 }
 

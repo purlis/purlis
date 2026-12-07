@@ -634,6 +634,33 @@ pub struct Serving {
 pub mod handoff;
 pub mod relay;
 
+/// **What a forge door says to a head it does not read** (#8734): the desktop's listener and
+/// door relay and a runner's doors answer alike, so a chat reads one refusal whichever it met.
+pub const NOT_A_REQUEST: &str = "not a request purlis reads";
+/// What a forge door says to a request that is not a `CONNECT`.
+pub const ONLY_CONNECT: &str = "this port carries CONNECT to a forge and nothing else";
+/// What a forge door says to a `CONNECT` that does not prove the run's hand-off.
+pub const NOT_ITS_PROXY: &str = "this port takes the chat's own egress proxy and nothing else";
+/// What a forge door says to a `CONNECT` to a host the chat's route does not serve.
+pub const NOT_A_FORGE_OF_ITS_REPOS: &str =
+    "purlis carries this connection to a forge of the chat's repos only";
+/// What a forge door says to a `CONNECT` whose target is not a host and port it reads
+/// ([`connect_authority`]).
+pub const NOT_A_HOST_AND_PORT: &str = "not a host and port";
+
+/// **`host:port`, the way a forge door reads a `CONNECT`** (#8734): no scheme, no path, no
+/// userinfo, no bracketed address, a host of letters, digits, `.` and `-` alone, and a port that
+/// is not 0. The desktop's listener and a runner's doors read it alike.
+pub fn connect_authority(target: &str) -> Option<(String, u16)> {
+    let (host, port) = target.rsplit_once(':')?;
+    let port: u16 = port.parse().ok().filter(|p| *p != 0)?;
+    (!host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
+    .then(|| (host.to_string(), port))
+}
+
 /// A chat's forge route as its egress proxy sees it: the loopback address of the listener that
 /// terminates a forge connection, and the hosts it serves.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -44,6 +44,8 @@ mod harnesses;
 mod host_log;
 mod inventory;
 mod layer;
+#[cfg(unix)]
+mod left;
 mod mcp;
 mod memory;
 mod news;
@@ -610,6 +612,8 @@ impl Doctor {
         rows.extend(repos_folder::rows(self));
         #[cfg(unix)]
         rows.extend(removed::rows(self));
+        #[cfg(unix)]
+        rows.extend(left::rows(self));
         rows.extend(clones::hidden_agents_md(self));
         rows.extend(clones::clone_git_config(self));
         rows.extend(clones::unrecorded_clones(self));

@@ -1,0 +1,120 @@
+/* Copyright 2026 Purlis */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* **The explorer-head family's default** (N2.1 #8179, R-382, G-7; ADR 0104): the narrowed
+   Explorer's head, one quiet surface down to a rule (`ui/explorer-head/ExplorerHeadSurface.tsx`).
+   Keyed on the wrapper's attributes alone.
+
+   **Its role and its steps** (`crates/purlis-core/src/theme/parts_explorer_head.rs`): the surface
+   at rest is `explorer-head`, the list's selected ground the narrowed row wears; a button on it
+   takes `explorer-head-hover` under the pointer and `explorer-head-pressed` while pressed: a quiet
+   fill and an edge at least 3:1 against the surface in every shipped theme (D28.29). The ghost's
+   own hover alone was about 1.0:1 there (K7998 §1).
+
+   In the `components` layer (`styles.css`), above the button family's. */
+
+[data-scope="explorer-head"][data-part="root"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  /* Flush with the Explorer's own padding, out to the sidebar's edges, down to a rule. */
+  margin: calc(var(--space-4) * -1) calc(var(--space-4) * -1) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-block-end: var(--separator-width) solid var(--border-subtle);
+  color: var(--text-primary);
+  background-color: var(--list-selected);
+}
+
+[data-scope="explorer-head"]:is([data-part="title-row"], [data-part="line"]) {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-inline-size: 0;
+  min-block-size: var(--size-chrome);
+}
+
+/* The title row wraps (D28.30): the title asks six chromes' room before the count and Collapse
+   all, which at the text's own size leaves one line, and at twice it puts them on a second, at its
+   end, rather than leave the name no room. The chrome is in rem, so it grows with the text. */
+[data-scope="explorer-head"][data-part="title-row"] {
+  flex-wrap: wrap;
+}
+
+[data-scope="explorer-head"][data-part="title-row"] > h2 {
+  display: flex;
+  flex: 1 1 calc(var(--size-chrome) * 6);
+  gap: var(--space-2);
+  align-items: center;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+/* The mark: a branch's or a folder's, in the accent's words. */
+[data-scope="explorer-head"][data-part="title-row"] > h2 > svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+/* "Only", then the name in the room that is left, cut at a word by L2's `CutWords`. */
+[data-scope="explorer-head"][data-part="name"] {
+  display: flex;
+  flex: 1 1 0;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  white-space: nowrap;
+}
+
+[data-scope="explorer-head"][data-part="name"] > [data-part="cut-room"] {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+/* The chat count's room, one width whatever it holds and kept with no chats: the title is cut the
+   same with none, one or twelve (R-439, R-471). As wide as a two-figure count's small button. */
+[data-scope="explorer-head"][data-part="count"] {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  inline-size: calc(var(--size-chrome) * 2.25);
+  margin-inline-start: auto;
+}
+
+/* Line two's facts take the room the buttons leave; the buttons never give way. */
+[data-scope="explorer-head"][data-part="line"] > p {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+[data-scope="explorer-head"][data-part="line-end"] {
+  display: flex;
+  flex: none;
+}
+
+/* **The steps** (R-382, D28.29): a button on the head under the pointer (or holding its menu
+   open), and pressed. Each is the ghost's quiet fill with the primary words on it, and a 1px edge
+   on the button's own border, in a word role at least 3:1 against the head's role: the muted tier
+   under the pointer, the secondary pressed (`parts_explorer_head.rs`'s `EDGES`). A theme's
+   `explorer-head.hover` and `explorer-head.pressed` reach these rules (`parts::targets`). */
+[data-scope="explorer-head"][data-part="root"]
+  [data-scope="button"][data-part="root"]:is([data-hovered], [data-open]):not([data-disabled]) {
+  border-color: var(--text-muted);
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
+}
+
+[data-scope="explorer-head"][data-part="root"]
+  [data-scope="button"][data-part="root"][data-pressed]:not([data-disabled]) {
+  border-color: var(--text-secondary);
+  color: var(--text-primary);
+  background-color: var(--surface-hover);
+}
+
+/* **Line three** (D28.30): its buttons are a `ButtonRow` that wraps, spaced as the head's own
+   lines are, so at the text's own size they share one line and at twice it go onto two. */
+[data-scope="explorer-head"][data-part="line"] > [data-scope="button-row"] {
+  flex: 1 1 auto;
+  gap: var(--space-1) var(--space-2);
+}

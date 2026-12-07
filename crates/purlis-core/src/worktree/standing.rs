@@ -316,6 +316,13 @@ pub fn drop_if_merged(plane: &Path, ws: &str, repo: &str, branch: &str) -> bool 
 /// write it.
 pub const REMOVED: &str = "refs/purlis/removed/";
 
+/// **The hidden ref of the removal whose mark is `id`** (R-158): [`REMOVED`]`<id>`, derived
+/// from the mark's id alone, on every platform, for the words that name it as well as for
+/// Restore and expiry ([`crate::sweep::removed`]).
+pub fn hidden_ref(id: ulid::Ulid) -> String {
+    format!("{REMOVED}{id}")
+}
+
 /// What [`drop_carried`] did with a branch (design §3.4 step 13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dropped {
@@ -564,7 +571,7 @@ pub(crate) fn drop_in_clone(
 /// Whether any folder of the clone at `clone`, the clone's own checkout included, is on the
 /// branch whose full ref is `heads`; `Err` where git would not list them.
 fn open_in_a_folder(clone: &Path, heads: &str) -> Result<bool, String> {
-    let listed = git::run(clone, &["worktree", "list", "--porcelain"], git::READ)
+    let listed = super::walk::run(clone, &["worktree", "list", "--porcelain"], git::READ)
         .map_err(|why| why.to_string())?;
     if !listed.ok() {
         return Err(format!(
