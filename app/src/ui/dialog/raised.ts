@@ -80,7 +80,8 @@ function composingStarted(event: Event) {
   composingIn = new MutationObserver(() => {
     if (field.isConnected) return;
     composed();
-    promote();
+    // A task later, as `leave` does: this microtask can land between a commit's `letGo.add` and its leave.
+    promoteLater();
   });
   composingIn.observe(field.ownerDocument ?? document, { childList: true, subtree: true });
 }

@@ -739,8 +739,11 @@ describe("alerts the app raises, several at once", () => {
     render(<Two />);
     await opened("First policy");
     passes(SETTLE_MS);
-    await userEvent.click(answer("Keep my current rules"));
-    // The leave has run; the next alert's turn is a task away.
+    act(() => {
+      fireEvent.click(answer("Keep my current rules"));
+    });
+    // Let the leave's microtask run: the next alert's turn is a task away, and a key goes down first.
+    await act(() => Promise.resolve());
     fireEvent.keyDown(document.body, { key: "a", code: "KeyA" });
     await act(() => new Promise((done) => setTimeout(done, 20)));
     expect(screen.queryByRole("alertdialog", { name: "Second policy" })).toBeNull();
