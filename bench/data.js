@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796646333653,
+  "lastUpdate": 1796651864570,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -71904,6 +71904,48 @@ window.BENCHMARK_DATA = {
             "value": 101.972197,
             "unit": "ms",
             "extra": "median of 5 runs: 101.071, 101.154, 101.972, 102.700, 103.125 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0ad09301bdc1786b3696f5bb0073e24cdcd5091c",
+          "message": "A GitHub branch vouches only by rulesets that name it (#8735) (#9186)\n\nrules/branches applies a ruleset's conditions but does not say how it matched, so a ~ALL or\nrelease/* ruleset counted like one naming the branch. Each pull_request, update and creation\nrule now counts only where its ruleset's ref_name include spells out refs/heads/<branch> and\nexclude does not. A ruleset that cannot be read counts for nothing.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97QY1S8CYB2DX37JCM6FY20\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T12:35:16Z",
+          "tree_id": "f38d381c194046c735936b3a07b6c5636367509c",
+          "url": "https://github.com/purlis/purlis/commit/0ad09301bdc1786b3696f5bb0073e24cdcd5091c"
+        },
+        "date": 1796651856083,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5232840000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.510, 0.516, 0.523, 0.534, 0.536 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3054365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.189, 16.214, 16.305, 16.329, 16.439 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0045685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.626, 100.693, 101.005, 101.458, 102.442 ms"
           }
         ]
       }
