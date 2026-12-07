@@ -4977,8 +4977,10 @@ write into this folder cannot make its own text arrive as the person's.
   (`purlis-seal/spare`, account `answers`), which the next read makes the key where the press
   stopped between the old key's delete and the new one's write.
 - **Status:** **internal** — **purlis only**.
-- **Tier:** Keyring — device-bound; never synced, never backed up. Lost, every sealed answer
-  counts as none, and the shipped default stands until the person accepts again.
+- **Tier:** Keyring — device-bound; never synced, never backed up. Lost, no sealed answer holds:
+  a grant or an acceptance counts as none, a policy's acceptance reads as broken (strict mode),
+  and sealed nevers read as **unread**, which refuses every dispatch across personas, until the
+  person makes a new key and answers again.
 - **Written by:** `purlis_core::secrets::seal`, in the app's own process alone
   (`keyhold::is_the_app`), the first time the app seals. On macOS the Keychain then lets that one
   program read it without asking. **Its service is outside purlis's own prefixes**, so the app's
@@ -4993,10 +4995,17 @@ write into this folder cannot make its own text arrive as the person's.
   (macOS asks the person to allow it), keeps a new key and seals this plane's acceptance. Where
   macOS refuses, nothing is accepted, and the manual step stays: delete every keychain item whose
   name starts with `purlis-seal` (keeping the two lists below) in Keychain Access, and the next
-  Accept reads the keychain again and makes a new
-  key, with no restart
-  (#7073). An item made to let every program in (`-A`) is not caught yet
-  (#7007). **A write of the key cut short** between its delete and its add leaves the key at
+  Accept reads the keychain again, with no restart
+  (#7073): it makes a new key where nothing else is kept under `purlis-seal`, and offers Make a
+  new key and accept where the lists are. A list from before that macOS will not delete is left
+  once the new one names its planes (#9193). An item made to let every program in (`-A`) is not
+  caught yet
+  (#7007). **Nor is a race of two processes of the app's own** (#9193): the check's delete proves
+  the app owns the item that is there at the delete, not the value read before it. Were one app to
+  read a planted value and stall, the planter to delete its item, and a second process of the same
+  build to make a key before the first one's delete, the first would keep the planted value as its
+  own. It needs the single-instance guard bypassed and a window of milliseconds; the check of the
+  item's access rule parked in #7007, which deletes nothing, would close it. **A write of the key cut short** between its delete and its add leaves the key at
   rest in its spare item (`purlis-seal/spare`, account `answers`): with no key item and the
   app's own spare, the app makes the spare the key again, so every seal still holds; a spare
   another program made is treated as that program's key. **The check that the app owns the
@@ -5012,7 +5021,13 @@ write into this folder cannot make its own text arrive as the person's.
   way (#7734's round 4). **A probe spare's own probe takes the other spare of a pair**, never one
   more segment: `<service>/spare-proven-again`, whose own probe takes the first, so the key's
   read and the press's sweep cover every depth (#7734's round 5). A kill between the delete and
-  the spare's write loses the key: every sealed answer then counts as none.
+  the spare's write loses the key. Where the spare's write and the item's both fail, the running
+  app still holds the value: it seals nothing with it, and writes it back once the keychain takes
+  it (#9193).
+  **With no key item, no spare, and an anchor or a list still under `purlis-seal`, the key was
+  lost** (#9193): no new one is made in silence, every sealed answer reads as broken, and Make a
+  new key and accept makes one and keeps the projects on the list. Off macOS no item can be
+  listed, so only a list tells it, and an anchor alone is not seen.
   Make a new key and accept also reads the lists of replaced planes under a key at rest in the
   check's spare, so one a displaced key sealed is still taken for purlis's own.
   **An older build's probe spares are never a key** (#7830): `<service>/spare-of-the-probe` and
