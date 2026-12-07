@@ -1346,26 +1346,26 @@ pub fn crowded_substitutions(line: &Line) -> HashSet<usize> {
         }
         i += 1;
     }
+    debug_assert!(openers.windows(2).all(|w| w[0].start < w[1].start));
+    // The spans are outermost and ascending, and so are the openers: each span's openers are the
+    // next ones past the last span's, and one walk goes on from opener to opener over the whole
+    // line, so neither a span nor an opener reads the line from its front again (#8861).
+    let mut walk = OpenerWalker::new(line);
+    let mut next = 0usize;
     for (lo, hi) in spans {
-        let inside: Vec<usize> = openers
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| lo < m.start && m.start < hi)
-            .map(|(k, _)| k)
-            .collect();
+        while next < openers.len() && openers[next].start <= lo {
+            next += 1;
+        }
+        let first = next;
+        while next < openers.len() && openers[next].start < hi {
+            next += 1;
+        }
+        let inside = first..next;
         if inside.len() < 2 {
             continue;
         }
-        // One walk goes on from opener to opener: a walk begun at the front for each read the
-        // line's start as many times as the substitution holds openers (#8861).
-        let mut walk = OpenerWalker::new(line);
-        let mut last = 0usize;
-        if inside.iter().any(|&k| {
+        if inside.clone().any(|k| {
             let at = openers[k].start;
-            if at < last {
-                walk = OpenerWalker::new(line);
-            }
-            last = at;
             walk.advance(at);
             let words = Some(walk.words(at)).filter(|w| !w.is_empty());
             let prog = opener_program(words.as_deref()).unwrap_or_default();
@@ -2123,6 +2123,17 @@ impl SubstitutionContext {
             i += 1;
         }
         note(usize::MAX, &self.stack, &mut open_at, &mut quoted_alone);
+        // The first newline at or after each offset, found in one pass from the right, so asking
+        // whether a close is on an offset's own line costs a comparison, not a scan of the line
+        // from every opener to the close (#8861).
+        let mut newline_from = vec![n; n + 1];
+        for k in (0..n).rev() {
+            newline_from[k] = if chars[k] == '\n' {
+                k
+            } else {
+                newline_from[k + 1]
+            };
+        }
         let enclosed = at
             .iter()
             .zip(open_at)
@@ -2133,7 +2144,7 @@ impl SubstitutionContext {
                 let closes_here = around.iter().any(|(_, id)| {
                     closed_at
                         .get(id)
-                        .is_some_and(|&hi| !chars[a..hi].contains(&'\n'))
+                        .is_some_and(|&hi| newline_from[a.min(n)] >= hi)
                 });
                 let inside = |frame: Frame| around.iter().any(|&(f, _)| f == frame);
                 match (closes_here, inside(Frame::Sub), inside(Frame::Tick)) {

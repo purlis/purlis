@@ -1015,10 +1015,14 @@ fn the_family_allowance_fails_a_square_that_is_a_fraction_of_a_second_at_64_kb()
         "the steps alone were the hole"
     );
     assert!(!passes(square), "a square at 64 KB, over the two steps");
-    // A square from 5 ms at 16 KB (80 ms at 64 KB) is under the slack and left to the clock.
+    // A square under about 67 ms at 64 KB is the hole left: it stays inside the slack of both
+    // checks and is left to the clock.
     // A linear reading, with noise, passes.
     assert!(passes([ms(1), ms(4), ms(16)]));
-    assert!(passes([ms(1), ms(7), ms(49)]), "the 7 times a step CI has read");
+    assert!(
+        passes([ms(1), ms(7), ms(49)]),
+        "the 7 times a step CI has read"
+    );
     assert!(passes([ms(0), ms(1), ms(4)]));
 
     // The real workloads, timed as the family test times a guard.
