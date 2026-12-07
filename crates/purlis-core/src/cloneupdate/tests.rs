@@ -2523,40 +2523,59 @@ fn an_empty_source_is_left_to_git_and_a_branch_over_broken_objects_is_not() {
     );
 }
 
+/// A source that `scalar` made, or any partial clone with its objects present, is judged as its
+/// files say: its config names a promisor and a file system monitor, and neither makes it
+/// unreadable.
 #[test]
-fn a_source_whose_config_names_a_program_git_would_start_is_not_asked() {
-    use std::os::unix::fs::PermissionsExt;
+fn a_partial_clone_and_a_source_with_a_monitor_are_judged_as_their_files_say() {
     let f = a_repository();
     let sources = format!("{}/sources", f.root);
+    let here = Path::new(&f.root);
+    let partial = a_bare_copy(&f, &sources, "partial.git");
+    let other = a_bare_copy(&f, &sources, "remote.git");
+    let plain = Asked.cloned(Path::new(&partial), None);
+    let Cloned::Tracks(files) = &plain else {
+        panic!("a plain source was not read: {plain:?}");
+    };
+    assert!(files.iter().any(|path| path == "README.md"), "{files:?}");
+    let named = format!("--git-dir={partial}");
+    for (key, value) in [
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.partialCloneFilter", "blob:none"),
+        ("remote.origin.url", other.as_str()),
+    ] {
+        git(here, &[&named, "config", key, value]);
+    }
+    assert_eq!(Asked.cloned(Path::new(&partial), None), plain);
+    assert_eq!(Asked.cloned(Path::new(&partial), Some("main")), plain);
+    // `scalar register` sets this; the judge's calls turn it off, so it starts nothing.
+    git(here, &[&named, "config", "core.fsmonitor", "true"]);
+    assert_eq!(Asked.cloned(Path::new(&partial), None), plain);
+}
+
+/// A source's own config can name a monitor or an alternates command that is a program. The
+/// judge's calls set them off, so a program the config names is never started.
+#[test]
+fn a_program_a_sources_config_names_is_not_started_by_the_judge() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = a_repository();
     let marker = format!("{}/marker", f.root);
     let script = format!("{}/touch-marker.sh", f.root);
     std::fs::write(&script, format!("#!/bin/sh\ntouch {marker}\nexit 1\n")).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A promisor remote whose `uploadpack` is the script, over objects that are gone: the
-    // first read of a tree would fetch them, and a file system monitor beside it.
-    let bare = a_bare_copy(&f, &sources, "promisor.git");
+    let bare = a_bare_copy(&f, &format!("{}/sources", f.root), "programs.git");
     let named = format!("--git-dir={bare}");
-    let here = Path::new(&f.root);
-    let other = a_bare_copy(&f, &sources, "remote.git");
-    for (key, value) in [
-        ("extensions.partialClone", "origin"),
-        ("remote.origin.promisor", "true"),
-        ("remote.origin.url", other.as_str()),
-        ("remote.origin.uploadpack", script.as_str()),
-        ("core.fsmonitor", script.as_str()),
-    ] {
-        git(here, &[&named, "config", key, value]);
+    for key in ["core.fsmonitor", "core.alternateRefsCommand", "core.pager"] {
+        git(
+            Path::new(&f.root),
+            &[&named, "config", key, script.as_str()],
+        );
     }
-    std::fs::remove_dir_all(format!("{bare}/objects")).unwrap();
-    std::fs::create_dir_all(format!("{bare}/objects/pack")).unwrap();
-    assert_eq!(
+    assert!(matches!(
         Asked.cloned(Path::new(&bare), None),
-        Cloned::Unread(NO_ANSWER)
-    );
-    assert_eq!(
-        Asked.cloned(Path::new(&bare), Some("main")),
-        Cloned::Unread(NO_ANSWER)
-    );
+        Cloned::Tracks(_)
+    ));
     assert!(
         std::fs::symlink_metadata(&marker).is_err(),
         "a program the source's config names was started"
