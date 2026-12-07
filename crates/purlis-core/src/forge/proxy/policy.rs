@@ -102,6 +102,10 @@ pub enum Refusal {
     /// window lets this chat push it ([`crate::windowonly::Control::LetChatPush`]); nothing else
     /// about the push has changed. A push with any other refusal in it is that refusal.
     NotYourBranch,
+    /// A push that makes a branch under a name the app's record holds as another chat's (#7848):
+    /// the forge no longer lists it (a merge deleted it, say), and making it again would end that
+    /// chat's record without the person's press.
+    AnothersBranchName,
     /// A push that carries push options, which a forge reads as commands (`merge_request.*`).
     PushOption,
     /// A push whose ref commands were not read, or a request body that is too big or missing.
@@ -230,6 +234,9 @@ impl Refusal {
             ),
             Self::ProtectedPullHead => Some(
                 "open the pull request from your feature branch into the default branch, never the other way round, and run update-branch or a rebase only on a pull request whose head is one of this chat's own branches in this repo, at the tip this chat pushed (push it first; an update-branch or rebase moves the head, so push again from the new tip). A branch the person pushed for this chat, from a branch folder this chat cut and holds at that very commit, takes only the merge form: `gh api -X PUT repos/OWNER/REPO/pulls/N/update-branch`, never a rebase",
+            ),
+            Self::AnothersBranchName => Some(
+                "push your commits to a branch with another name; or ask the person to make this one on the forge, then push to it and answer the ask Let this chat push it",
             ),
             Self::UnownedPullHead => Some(
                 "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. Ask the person to open a pull request from another chat's branch. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
@@ -676,6 +683,8 @@ pub struct ChatPolicy {
     /// Where a pull request's head is asked whether this chat holds it in a branch folder of its
     /// own (#8356), when the record names no tip of the chat's on it.
     held: Option<HeldHeads>,
+    /// Where a branch name a push makes is asked whether its record is another chat's (#7848).
+    held_names: Option<HeldNames>,
     /// Where the workflows a chat may dispatch in a repo are read, at each dispatch (#8381).
     dispatchable: Option<DispatchableWorkflows>,
 }
@@ -698,6 +707,12 @@ pub type RecordedBranches = Arc<dyn Fn(&str, u64) -> Vec<String> + Send + Sync>;
 /// chat as the branch's owner: a branch the person pushed from their own terminal for the chat.
 /// `None`, or no, refuses as before.
 pub type HeldHeads = Arc<dyn Fn(&str, u64, &str, &str) -> bool + Send + Sync>;
+
+/// **Whether the app's record of a branch name is another chat's**, `(host, forge repo id,
+/// branch)`: asked at **every** push that makes a branch, and never kept. The app answers yes
+/// where the record names an owner that is neither this chat nor its ended task, or does not read
+/// ([`crate::forge::createdbranches::held_by_another`]).
+pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> bool + Send + Sync>;
 
 /// **The workflows a chat may dispatch in a repo** (#8381), `(host, lower-case repo path)`, by
 /// file name (`stories.yml`): asked at **every** dispatch and never kept, so a workflow the
@@ -748,6 +763,7 @@ impl ChatPolicy {
             recorded: None,
             advertised: Mutex::new(HashMap::new()),
             held: None,
+            held_names: None,
             dispatchable: None,
         }
     }
@@ -757,6 +773,14 @@ impl ChatPolicy {
     #[must_use]
     pub fn with_held_heads(mut self, held: HeldHeads) -> Self {
         self.held = Some(held);
+        self
+    }
+
+    /// Ask `held` whether a branch name a push makes is recorded as another chat's
+    /// ([`HeldNames`], #7848).
+    #[must_use]
+    pub fn with_held_names(mut self, held: HeldNames) -> Self {
+        self.held_names = Some(held);
         self
     }
 
@@ -1605,7 +1629,8 @@ impl ChatPolicy {
 
     /// A push's commands against the repo: every ref a branch, none the default, a protected one,
     /// a deploy trigger or a pages branch; no ref deleted; a branch may be made if the proxy knows
-    /// from the repo's advertisement that it does not exist, and a branch may be moved only from
+    /// from the repo's advertisement that it does not exist and the app's record of the name is not
+    /// another chat's ([`HeldNames`], #7848), and a branch may be moved only from
     /// the tip this chat last put on it (the record's last line, read at every update). Any other
     /// old id is refused: a branch someone else made or moved, or one made again after it was
     /// gone. The forge refuses the old id if the ref is no longer there, so together the two
@@ -1687,6 +1712,13 @@ impl ChatPolicy {
             // Exact, and case-folded too: a `Fix` beside a colleague's `fix` is not made.
             if known.iter().any(|b| b.eq_ignore_ascii_case(branch)) {
                 return Err(Refusal::ProtectedRef);
+            }
+            // The forge no longer lists it, and the record may still name another chat (a merge
+            // deleted its branch): the confirmed push would end that record, so it is not sent.
+            if let (Some(held), Some(repo_id)) = (&self.held_names, repo.project_id)
+                && held(&repo.host, repo_id, branch)
+            {
+                return Err(Refusal::AnothersBranchName);
             }
             Ok(Some((
                 CreatedBranch {
@@ -1934,7 +1966,7 @@ fn push_severity(refusal: Refusal) -> u8 {
         // every other command is fine: any other refusal in the push is the push's.
         Refusal::NotYourBranch => 0,
         Refusal::ReleaseOrTag => 1,
-        Refusal::NoAdvertisement => 2,
+        Refusal::NoAdvertisement | Refusal::AnothersBranchName => 2,
         _ => 3,
     }
 }
