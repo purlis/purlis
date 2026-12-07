@@ -892,11 +892,10 @@ fn update_pull_request_branch_merges_the_base_into_the_head() {
 
 /// The documents transcribed from `gh`'s source (`gh.json`, `gh-detect-status-create.json`):
 /// each executes, answering GitHub's own `NOT_FOUND` or `UNPROCESSABLE` where the seeded repo
-/// makes it, and the census of what the fake does not model is this one search term, a free word,
-/// which A2a2's matcher leaves to a later ticket (REST's `search/issues` answers it the same way).
-/// `review-requested:` is modelled since #9041.
+/// makes it, and the census of what the fake does not model is empty: a free word is searched for
+/// since #8834, and `review-requested:` since #9041.
 #[test]
-fn the_transcribed_documents_execute_and_leave_only_one_search_term_unmodelled() {
+fn the_transcribed_documents_execute_and_leave_nothing_unmodelled() {
     let mut unknown = Vec::new();
     for file in ["gh.json", "gh-detect-status-create.json"] {
         let fx = Fx::new();
@@ -925,10 +924,7 @@ fn the_transcribed_documents_execute_and_leave_only_one_search_term_unmodelled()
         }
         unknown.extend(fx.forge.unknown());
     }
-    assert_eq!(
-        unknown,
-        ["POST api.github.com/graphql Query.search: the search terms fix"]
-    );
+    assert_eq!(unknown, [""; 0]);
 }
 
 // ---- round 2 (the Fable review of #8998) ----

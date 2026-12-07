@@ -367,6 +367,38 @@ fn a_redirect_to_actions_log_and_artifact_storage_is_followed_once_with_no_crede
     }
 }
 
+/// `gh run download` follows an artifact's `archive_download_url`, which names
+/// `api.github.com` itself, and sends it on the socket as it sends any address it follows (#7679):
+/// its `302` is followed for the chat as one asked of `github.localhost` is, or the chat, which
+/// cannot reach the storage host, never has the file.
+#[test]
+fn an_artifact_asked_by_the_forges_own_address_on_the_socket_has_its_redirect_followed() {
+    purlis_core::unsteered!();
+    let signed = "https://productionresultssa7.blob.core.windows.net/actions-results/a.zip?sig=abc";
+    let w = World::new();
+    w.fake
+        .answer(Answer::ok("").status(302).with_header("Location", signed));
+    w.fake.answer(Answer::ok("ZIPBYTES"));
+    let request = format!(
+        "GET /repos/acme/app/actions/artifacts/5/zip HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {}\r\n\r\n",
+        sentinel(&w)
+    );
+    let reply = plain(&w, request.as_bytes());
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.body, b"ZIPBYTES");
+    let seen = w.fake.requests();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].url, signed);
+    assert!(
+        seen[1]
+            .headers
+            .iter()
+            .all(|(n, _)| !n.eq_ignore_ascii_case("authorization")),
+        "the credential followed the redirect: {:?}",
+        seen[1].headers
+    );
+}
+
 #[test]
 fn a_redirect_to_a_storage_account_that_is_not_actions_results_is_not_followed() {
     purlis_core::unsteered!();

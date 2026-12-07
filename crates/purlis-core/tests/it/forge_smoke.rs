@@ -9,8 +9,9 @@
 //!
 //! Each row asserts the judge's verdict, **pass** or **refused** as the policy says (no top-25
 //! intent is held under `guards.merge = enforce`; the held merge is J1's step 8), and, for a
-//! pass, what it read or the state it changed in the fake. A write the policy refuses is asserted
-//! refused, never skipped. Rows 7, 8, 10, 11, 12, 19, 20, 21, 22 and 24 are the spec's named
+//! pass, what it read or the state it changed in the fake. What the policy refuses is asserted
+//! refused, never skipped: row 25's sub-issue read is one, since it returns other repos' titles
+//! (ADR 0128, amended 2026-11-28). Rows 7, 8, 10, 11, 12, 19, 20, 21, 22 and 24 are the spec's named
 //! ones; they are here with the rest.
 //!
 //! On CI, a pin in `tools/forge-clients.toml` with no sha256, or a `gh` on `PATH` of another
@@ -63,33 +64,22 @@ impl Smoke {
         verdict: Verdict,
         check: impl FnOnce(&GhRoute, &Ran),
     ) {
-        // DIAGNOSTIC, one round only: report every row that fails.
-        let one = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let before = self.r.refusals();
-            let ran = self.r.gh(args);
-            let said = ran.said();
-            let refused = self.r.refusals() > before;
-            match verdict {
-                Verdict::Pass => assert!(
-                    !refused && !said.contains("purlis refused") && !said.contains("purlis holds"),
-                    "row {n} ({intent}): gh {args:?} was not carried:\n{said}\n--- GraphQL sent\n{}",
-                    self.r.graphql_sent()
-                ),
-                Verdict::Refused => assert!(
-                    refused && !ran.ok && said.contains("purlis") && !said.contains("purlis holds"),
-                    "row {n} ({intent}): gh {args:?} was not refused:\n{said}"
-                ),
-            }
-            check(&self.r, &ran);
-        }));
-        if one.is_err() {
-            let _ = std::io::Write::write_all(
-                &mut std::io::stderr(),
-                format!("DIAGNOSTIC row {n} failed\n").as_bytes(),
-            );
-            // Not counted, so the run stays red at the end.
-            return;
+        let before = self.r.refusals();
+        let ran = self.r.gh(args);
+        let said = ran.said();
+        let refused = self.r.refusals() > before;
+        match verdict {
+            Verdict::Pass => assert!(
+                !refused && !said.contains("purlis refused") && !said.contains("purlis holds"),
+                "row {n} ({intent}): gh {args:?} was not carried:\n{said}\n--- GraphQL sent\n{}",
+                self.r.graphql_sent()
+            ),
+            Verdict::Refused => assert!(
+                refused && !ran.ok && said.contains("purlis") && !said.contains("purlis holds"),
+                "row {n} ({intent}): gh {args:?} was not refused:\n{said}"
+            ),
         }
+        check(&self.r, &ran);
         self.rows.push(format!("| {n} | {intent} | {verdict:?} |"));
     }
 }
@@ -135,7 +125,7 @@ fn forge_smoke_the_top_25_intents_each_get_the_judges_verdict() {
         &json!({"title": "smoke issue one", "body": "b"}),
     )["number"]
         .clone();
-    // Its sub-issue, for row 25 to read.
+    // Its sub-issue, for row 25 to ask for.
     let sub = r.as_the_person(
         "POST",
         "issues",
@@ -146,7 +136,6 @@ fn forge_smoke_the_top_25_intents_each_get_the_judges_verdict() {
         &format!("issues/{}/sub_issues", text(&issue)),
         &json!({"sub_issue_id": sub["id"]}),
     );
-    let sub = sub["number"].clone();
     // A name none of the repo's default labels has.
     r.as_the_person(
         "POST",
@@ -578,19 +567,12 @@ fn forge_smoke_the_top_25_intents_each_get_the_judges_verdict() {
         25,
         "read sub-issues (work.hierarchy)",
         &["api", &subs],
-        Verdict::Pass,
+        Verdict::Refused,
         |_, ran| {
-            assert!(ran.ok, "row 25:\n{}", ran.said());
-            let subs = ran.json();
-            assert_eq!(
-                subs.as_array().map(Vec::len),
-                Some(1),
-                "row 25: one sub-issue: {subs}"
-            );
-            assert_eq!(subs[0]["number"], sub, "row 25: the sub-issue: {subs}");
-            assert_eq!(
-                subs[0]["title"], "smoke sub-issue",
-                "row 25: the sub-issue: {subs}"
+            assert!(
+                !ran.said().contains("smoke sub-issue"),
+                "row 25: nothing of the sub-issue reaches the chat:\n{}",
+                ran.said()
             );
         },
     );
