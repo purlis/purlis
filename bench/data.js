@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796681863081,
+  "lastUpdate": 1796684185255,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72450,6 +72450,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0066115,
             "unit": "ms",
             "extra": "median of 5 runs: 101.634, 101.694, 102.007, 102.161, 102.647 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f933bb898ef3e156d6f2375d9b49a497f7ce9e62",
+          "message": "CI: install the pinned gh 2.106.0 for the forge journeys (A3) (#9213)\n\n* CI: install the pinned gh 2.106.0 for the forge journeys (A3, #8825)\n\nThe J1 journey and the usage smoke (#9185) refuse any gh but the pinned 2.106.0\n(tools/forge-clients.toml), so they must not depend on the runner image's gh.\nA composite action installs that release, checked against its sha256, in ci.yml,\nmutants.yml and the proxy-listener workflow (fedora gets python3 too), and\ndependabot stops proposing a different gh.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* CI: pinned gh checks its sum with -c -, which macOS 15's sha256sum takes\n\nmacOS 15 ships a BSD sha256sum with no --check long option, so the action\nfailed on every Mac runner before installing anything (#9213 review).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-07T22:07:23Z",
+          "tree_id": "31e84a8d474b44d53c32677e594af5ae2e04d48e",
+          "url": "https://github.com/purlis/purlis/commit/f933bb898ef3e156d6f2375d9b49a497f7ce9e62"
+        },
+        "date": 1796684172676,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.335638,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.306, 0.306, 0.336, 0.341, 0.348 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.655238499999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.001, 16.069, 16.655, 16.717, 16.831 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.53840199999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.995, 101.133, 101.538, 101.925, 102.094 ms"
           }
         ]
       }
