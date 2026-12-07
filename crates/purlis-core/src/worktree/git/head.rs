@@ -237,6 +237,12 @@ impl Head {
         &self.repo
     }
 
+    /// The work tree's top and the git directory, canonical: what a git call is pinned to so
+    /// that it reads this repository and discovers no other (`--work-tree`, `--git-dir`).
+    pub(crate) fn held(&self) -> (PathBuf, PathBuf) {
+        (self.top.clone(), self.git_dirs[0].clone())
+    }
+
     /// `file`'s path from the top of the work tree, as git names `./<file>` asked in the folder
     /// `file` is in: that folder as the kernel names it, below the top. None where it is not
     /// below the top, where it is at or below the git directory, which git refuses, and where

@@ -217,8 +217,9 @@ fn is_commit_id(said: &str) -> bool {
 /// program.
 ///
 /// **Only from the repository the project's record holds, as found** (#8761, #8978): the read
-/// is of [`crate::enforcement::held_repository`]'s repository, git pinned to its git directory
-/// and its top, as the committed policy is read. Where the `.git` at an anchored root is not the
+/// is of the repository [`crate::worktree::git::head::open_own`] opened for the stamp (or, with
+/// no stamp, [`crate::enforcement::held_repository`]'s), git pinned to its git directory and its
+/// top, as the committed policy is read. Where the `.git` at an anchored root is not the
 /// one recorded, or one stands between a nested project and the repository it is in, no commit
 /// is the project's, so none turns the sandbox off, as none of its committed policy is read.
 fn arrival(root: &Path) -> Option<Arrival> {
@@ -227,8 +228,14 @@ fn arrival(root: &Path) -> Option<Arrival> {
     if let Some(arrival) = stamp.as_ref().and_then(|stamp| kept::kept(root, stamp)) {
         return arrival;
     }
-    // Asked only on a read: a kept answer starts no program (#7901).
-    let held = crate::enforcement::held_repository(root).ok()??;
+    // The repository the stamp was read from, as `open_own` checked it in this process, which
+    // is the check the committed policy's own in-process read makes; git is asked to find it
+    // only where nothing was stamped, and only on a read: a kept answer starts no program
+    // (#7901, #9173).
+    let held = match &stamp {
+        Some(stamp) => stamp.held.clone(),
+        None => crate::enforcement::held_repository(root).ok()??,
+    };
     // The read asks for what was stamped, by its ids.
     let history = History::read_from(root, stamp.as_ref(), &held);
     let arrival = arrival_read(&history);

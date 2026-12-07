@@ -61,6 +61,11 @@ pub(super) struct Stamp {
     pub(super) grafts: bool,
     /// The SHA-256 of the `shallow` file, or none where the repository is not shallow.
     pub(super) shallow: Option<[u8; 32]>,
+    /// The repository all of this was read from, its top and git directory, as
+    /// [`crate::worktree::git::head::open_own`] opened and checked it: the project's own, and at
+    /// an anchored root the `.git` purlis recorded. The history read is pinned to it (#9173), so
+    /// git is not asked again to find what this read already found.
+    pub(super) held: (PathBuf, PathBuf),
 }
 
 /// An arrival as it was read (none where no commit turns the sandbox off), and what from.
@@ -94,6 +99,7 @@ pub(super) fn stamp(root: &Path) -> Option<Stamp> {
         upstream: super::super::local::fetched_upstream(root),
         grafts: repo.common_dir().join("info/grafts").try_exists().ok()?,
         shallow,
+        held: head.held(),
     })
 }
 
