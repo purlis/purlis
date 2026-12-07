@@ -142,6 +142,11 @@ export function HeldActRow({
   );
 }
 
+/** Whether `ask` is listed and waits on the sign-in that allows CI files. */
+function waitsOnSignIn(listed: HeldActShown[], ask: number): boolean {
+  return listed.some((one) => one.ask === ask && one.ci_sign_in !== null);
+}
+
 /** `record` without `key`. */
 function without<T>(record: Record<number, T>, key: number): Record<number, T> {
   return Object.fromEntries(Object.entries(record).filter(([one]) => Number(one) !== key));
@@ -163,7 +168,7 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
   const [acts, setActs] = useState<readonly HeldActShown[]>([]);
   const [firsts, setFirsts] = useState<Record<number, FirstPress>>({});
   const [refusals, setRefusals] = useState<Record<number, string>>({});
-  /** Refusals that ended their ask with the press (a dead second sign-in), until dismissed. */
+  /** Refusals that ended their ask with the press (a push the forge refused), until dismissed. */
   const [ended, setEnded] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState<number>();
   /** What the last act made, said where its row was: the ask is gone once it is made. */
@@ -219,6 +224,10 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
                 !listed.data.some((one) => one.ask === act.ask);
               if (gone) setEnded((was) => ({ ...was, [act.ask]: said }));
               else setRefusals((was) => ({ ...was, [act.ask]: said }));
+              // An ask that now waits on the second sign-in starts over, with both presses
+              // (#8852).
+              if (listed.status === "ok" && waitsOnSignIn(listed.data, act.ask))
+                setFirsts((was) => without(was, act.ask));
             })
             .catch(() => setRefusals((was) => ({ ...was, [act.ask]: said })));
         }

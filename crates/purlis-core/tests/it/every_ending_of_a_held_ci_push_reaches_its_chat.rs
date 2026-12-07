@@ -203,26 +203,42 @@ fn an_approved_push_the_forge_refuses_ends_failed_with_the_reason_and_the_chat_i
 }
 
 #[test]
-fn an_approved_push_whose_ci_file_sign_in_expired_tells_the_chat_it_failed_and_why() {
+fn an_approved_push_whose_ci_file_sign_in_is_refused_waits_and_is_pushed_once_allowed_again() {
     purlis_core::unsteered!();
+    // #8852: the forge refused the second sign-in hours after it was made. Nothing was sent, so
+    // the approved ask is not lost: the person allows CI files again and presses the same ask.
     let s = scene();
     s.forge
         .with(|f| f.second_refused = Some("Bad credentials (HTTP 401)".to_owned()));
     let id = s.ask(10);
-    let refused = s.press_twice(id).unwrap_err();
+    let (second, rec, trees) = (Second::there(), Rec::acme(), s.trees());
+    let w = world(&s.forge, &trees, &second, &rec);
+    let (_, digest) = s.held.shown(id).unwrap();
+    let Ok(Pressed::AsksOnceMore { nonce, .. }) = s.held.press(&w, id, &digest, None, the_person())
+    else {
+        panic!("asks once more")
+    };
+    let refused = s
+        .held
+        .press(&w, id, &digest, Some(&nonce), the_person())
+        .unwrap_err();
     assert!(
         matches!(refused, NotDone::SecondSignInRefused { .. }),
         "{refused:?}"
     );
-    let told = s.told();
-    let [Answer::Failed { why }] = told.as_slice() else {
-        panic!("told it failed: {told:?}")
-    };
+    assert!(s.held.shown(id).is_some(), "the ask waits");
+    assert!(s.told().is_empty(), "nothing ended: {:?}", s.told());
+
+    // Allowed again: the forge takes the new sign-in.
+    s.forge.with(|f| f.second_refused = None);
+    // The ask starts over: the refused press's nonce pushes nothing by itself.
+    let again = s.held.press(&w, id, &digest, Some(&nonce), the_person());
     assert!(
-        why.contains("refused the sign-in that allows CI files")
-            && why.contains("Bad credentials (HTTP 401)"),
-        "{why}"
+        matches!(again, Ok(Pressed::AsksOnceMore { .. })),
+        "{again:?}"
     );
+    assert!(matches!(s.press_twice(id), Ok(Pressed::Done(_))));
+    assert_eq!(s.told(), vec![Answer::Done { pushed: true }]);
 }
 
 #[test]
