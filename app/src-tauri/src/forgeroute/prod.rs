@@ -313,11 +313,24 @@ impl Recorded for ConfirmedRecorded {
         repo_id: u64,
         branch: &str,
     ) -> bool {
+        self.name_hold(project, chat, host, repo_id, branch)
+            .is_some()
+    }
+
+    fn name_hold(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Option<purlis_core::forge::createdbranches::NameHold> {
+        use purlis_core::forge::createdbranches::NameHold;
         // No project id is no way to tell whose the record is: the name is not made.
         let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
-            return true;
+            return Some(NameHold::ProjectIdUnread);
         };
-        purlis_core::forge::createdbranches::held_by_another(
+        purlis_core::forge::createdbranches::name_hold(
             &self.config_root,
             &project_id,
             chat,
@@ -523,6 +536,17 @@ mod tests {
         assert!(!held("chat-1", project.path()));
         assert!(held("chat-2", project.path()));
         assert!(held("chat-1", other.path()));
+        // A project whose id can't be read holds every name, and says that is why.
+        assert_eq!(
+            recorded.name_hold(
+                &project.path().join("gone"),
+                "chat-1",
+                "github.com",
+                7,
+                "free"
+            ),
+            Some(purlis_core::forge::createdbranches::NameHold::ProjectIdUnread)
+        );
         recorded.forget_created(project.path(), "chat-2", &branch);
         recorded.forget_created(other.path(), "chat-1", &branch);
         assert_eq!(owner().as_deref(), Some("chat-1"));
