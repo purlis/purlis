@@ -2862,6 +2862,8 @@ fn proved_within(
                 }
                 if began.elapsed() >= within {
                     ran_out.store(true, Ordering::SeqCst);
+                    // SWITCHED OFF (#8288): running out of time reads as the person's Cancel
+                    person.store(true, Ordering::SeqCst);
                     cancel.store(true, Ordering::SeqCst);
                     return;
                 }
