@@ -3404,3 +3404,78 @@ fn bundled_and_abbreviated_options_are_read_as_git_reads_them() {
         assert!(said.contains(CLONE_OPTION_UNREAD), "{line}: {said}");
     }
 }
+
+/// `eval` joins its words and the shell reads them again, so a word quoted on the line is
+/// bare when it runs: bash and zsh clone `/src/upm` for `eval git clone '/src/up[m]' next`
+/// (#9227). On a line that runs `eval`, no quoted pattern is taken for a name.
+#[test]
+fn a_quoted_pattern_on_a_line_that_runs_eval_is_refused() {
+    let f = folders();
+    let none = Fake::default();
+    for line in [
+        "eval git clone '/src/up[m]' next",
+        "eval git clone \"/src/up[m]\" next",
+        "eval git clone '/src/up{m,}'",
+        "builtin eval git clone '/src/up[m]' next",
+        "command eval git clone '/src/up[m]' next",
+        "sh -c \"eval git clone '/src/up[m]' next\"",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &none)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(said.contains("Spell the source out"), "{line}: {said}");
+    }
+}
+
+/// git reads `--end-of-options` as it reads `--`: every word after it is an operand (#9227).
+#[test]
+fn a_source_after_end_of_options_is_judged() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "git clone --end-of-options /src/upstream out",
+        "git clone -q --end-of-options /src/upstream",
+        "git clone -b main --end-of-options /src/upstream out",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+}
+
+/// An option that writes no tree is read by any start of its name git takes, `--naked`
+/// (git's hidden `--bare`) too, and the last of it and its negation wins, as in git (#9227).
+#[test]
+fn a_clone_that_writes_no_tree_is_read_as_git_reads_its_options() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "git clone --no-ch /src/upstream out",
+        "git clone --no-checkou /src/upstream out",
+        "git clone --bar /src/upstream out",
+        "git clone --mir /src/upstream out",
+        "git clone --naked /src/upstream out",
+        "git clone --nak /src/upstream out",
+        "git clone --bare --no-mirror /src/upstream out",
+        "git clone --mirror --no-bare /src/upstream out",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
+    }
+    // Undone by a later negation, it writes the tree after all.
+    for line in [
+        "git clone --bare --no-bare /src/upstream out",
+        "git clone --bar --no-bar /src/upstream out",
+        "git clone --mirror --no-mirror /src/upstream out",
+        "git clone -n --checkout /src/upstream out",
+        "git clone --no-ch --che /src/upstream out",
+        "git clone --naked --no-bare /src/upstream out",
+        "git clone --nak --no-nak /src/upstream out",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+}

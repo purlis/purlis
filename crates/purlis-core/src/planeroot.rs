@@ -1306,8 +1306,9 @@ const MAX_PATTERN_DEPTH: usize = 4;
 
 /// The words holding a `[` or `{` that `cmd` quotes whole wherever it spells them, read off
 /// the source, where quoting is still known (#9214). A string a shell may be handed (a word
-/// with a blank in it) is read as a line too. A line the lexer refuses, or one nested deeper
-/// than [`MAX_PATTERN_DEPTH`], quotes none: each such word is then one the shell may fill.
+/// with a blank in it) is read as a line too. A line the lexer refuses, one nested deeper
+/// than [`MAX_PATTERN_DEPTH`], or one that runs `eval` quotes none: each such word is then one
+/// the shell may fill.
 fn quoted_patterns(cmd: &str) -> std::collections::BTreeSet<String> {
     let mut quoted = std::collections::BTreeSet::new();
     let mut bare = std::collections::BTreeSet::new();
@@ -1332,6 +1333,11 @@ fn pattern_spellings(
     };
     let source: Vec<char> = cmd.chars().collect();
     for tok in toks {
+        // `eval` joins its words and the shell reads them again, so a word quoted here is
+        // bare when it runs (#9227): a line that runs it quotes none.
+        if shellwrap::basename(&tok.text) == "eval" {
+            return false;
+        }
         if !tok.text.contains(['[', '{']) {
             continue;
         }

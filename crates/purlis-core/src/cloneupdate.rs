@@ -158,7 +158,7 @@ enum Takes {
 /// Every long option of `git clone`, as `git clone -h` lists it, and what each takes. git
 /// takes any start of one that starts no other for it, and `--no-…` for a negation, which
 /// takes nothing ([`clone_long_option`]).
-const CLONE_LONG_OPTS: [(&str, Takes); 42] = [
+const CLONE_LONG_OPTS: [(&str, Takes); 43] = [
     ("verbose", Takes::Nothing),
     ("quiet", Takes::Nothing),
     ("progress", Takes::Nothing),
@@ -166,6 +166,8 @@ const CLONE_LONG_OPTS: [(&str, Takes); 42] = [
     ("no-checkout", Takes::Nothing),
     ("checkout", Takes::Nothing),
     ("bare", Takes::Nothing),
+    // Hidden from `git clone -h`: `--bare` by another name.
+    ("naked", Takes::Nothing),
     ("mirror", Takes::Nothing),
     ("local", Takes::Nothing),
     ("no-hardlinks", Takes::Nothing),
@@ -235,8 +237,47 @@ fn clone_long_option(name: &str) -> Option<(&'static str, Takes)> {
     }
 }
 
-/// Options of `git clone` that write no working tree.
-const CLONE_NO_TREE: [&str; 4] = ["-n", "--no-checkout", "--bare", "--mirror"];
+/// The settings of `git clone` that write no working tree, as its options leave them: the last
+/// of an option and its negation wins, and git writes no tree where any is on.
+#[derive(Default)]
+struct NoTree {
+    bare: bool,
+    mirror: bool,
+    no_checkout: bool,
+}
+
+impl NoTree {
+    /// Reads the long option `name` (after `--`, before any `=`), whose full name is `full`
+    /// ([`clone_long_option`]). A negation is read by any start of the name it negates, and
+    /// one that may negate `--bare` or `--mirror` is taken to: so a clone is taken to write a
+    /// tree wherever git may read it so.
+    fn read_long(&mut self, name: &str, full: &str) {
+        match full {
+            "bare" | "naked" => self.bare = true,
+            "mirror" => self.mirror = true,
+            "no-checkout" => self.no_checkout = true,
+            "checkout" => self.no_checkout = false,
+            _ => {}
+        }
+        let Some(negated) = name.strip_prefix("no-") else {
+            return;
+        };
+        // `--no-c` is also the start of `--no-config`, and git refuses it.
+        if negated.len() >= 2 && "checkout".starts_with(negated) {
+            self.no_checkout = true;
+        }
+        if "bare".starts_with(negated) || "naked".starts_with(negated) {
+            self.bare = false;
+        }
+        if "mirror".starts_with(negated) {
+            self.mirror = false;
+        }
+    }
+
+    fn writes_none(&self) -> bool {
+        self.bare || self.mirror || self.no_checkout
+    }
+}
 
 /// The most tracked paths asked of git one by one ([`Asks::changed`]).
 pub const MAX_ASKED_PATHS: usize = 64;
@@ -2041,16 +2082,15 @@ fn judged_clone_from(
     // Whether it was `-b` that named it: a revision is read as written.
     let mut branch = false;
     let mut words: Vec<&String> = Vec::new();
+    let mut no_tree = NoTree::default();
     let mut i = 0;
     while i < post.len() {
         let arg = &post[i];
         i += 1;
-        if arg == "--" {
+        // git reads `--end-of-options` as `--`: every word after it is an operand.
+        if arg == "--" || arg == "--end-of-options" {
             words.extend(&post[i..]);
             break;
-        }
-        if CLONE_NO_TREE.contains(&arg.as_str()) {
-            return None;
         }
         // A long option, by any start of its name git takes for it.
         if let Some(long) = arg.strip_prefix("--") {
@@ -2061,6 +2101,7 @@ fn judged_clone_from(
             let Some((full, takes)) = clone_long_option(name) else {
                 return Some(CLONE_OPTION_UNREAD.to_string());
             };
+            no_tree.read_long(name, full);
             let value = match (takes, attached) {
                 (Takes::Value, Some(value)) => Some(value.to_string()),
                 (Takes::Value, None) => {
@@ -2080,7 +2121,8 @@ fn judged_clone_from(
         if let Some(letters) = arg.strip_prefix('-').filter(|letters| !letters.is_empty()) {
             for (at, letter) in letters.char_indices() {
                 if letter == 'n' {
-                    return None;
+                    no_tree.no_checkout = true;
+                    continue;
                 }
                 if CLONE_SHORT_FLAGS.contains(&letter) {
                     continue;
@@ -2104,6 +2146,9 @@ fn judged_clone_from(
             continue;
         }
         words.push(arg);
+    }
+    if no_tree.writes_none() {
+        return None;
     }
     let source = words.first()?;
     // A repository on this machine named as a URL is one all the same.
