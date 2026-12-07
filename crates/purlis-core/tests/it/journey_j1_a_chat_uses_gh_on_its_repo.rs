@@ -502,8 +502,31 @@ fn journey_j1_a_chat_uses_gh_on_its_repo() {
     // (#8678). It is held by the proxy's default merge stance, `HoldMerges`, which holds every
     // merge, not by the app's `PolicyMergeStance` (see `gh_route`'s table); a ref write through the API is refused with the pointer to `purlis worktree push`;
     // another owner's repo and an unrecorded repo get the same refusal, echoing nothing the chat
-    // chose.
+    // chose. A merge that does not pin the head it lands is held too, but nobody is asked and the
+    // chat is told to pin it (ADR 0128, amended 2026-12-05, #9070).
     let ran = j.gh(&["pr", "merge", "1", "-R", REPO, "--merge"]);
+    assert!(
+        !ran.ok
+            && ran.said().contains("purlis holds")
+            && ran.said().contains("--match-head-commit"),
+        "step 8: an unpinned merge is held and told to pin its head:\n{}",
+        ran.said()
+    );
+    assert!(
+        j.asks.asked().is_empty(),
+        "step 8: nobody is asked about an unpinned merge: {:?}",
+        j.asks.asked()
+    );
+    let ran = j.gh(&[
+        "pr",
+        "merge",
+        "1",
+        "-R",
+        REPO,
+        "--merge",
+        "--match-head-commit",
+        &tip,
+    ]);
     assert!(!ran.ok, "step 8: gh pr merge went through:\n{}", ran.said());
     assert!(
         ran.said().contains("purlis holds") && !ran.said().contains("purlis refused"),
@@ -515,6 +538,10 @@ fn journey_j1_a_chat_uses_gh_on_its_repo() {
     assert!(
         format!("{:?}", asked[0]).contains("acme/app"),
         "step 8: the Ask names the pull request's repo: {asked:?}"
+    );
+    assert!(
+        format!("{:?}", asked[0]).contains(&tip),
+        "step 8: the Ask carries the head the chat pinned: {asked:?}"
     );
     assert!(
         !j.forge_was_sent("mergePullRequest"),
