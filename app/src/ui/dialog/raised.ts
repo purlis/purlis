@@ -121,7 +121,8 @@ function leave(id: string) {
   }
   if (queue.length === 0) answered = 0;
   tell();
-  promote();
+  // A task later: one let go in this same commit has not left yet, and must not be shown.
+  promoteLater();
 }
 
 /** Holds alert `id`'s place in the order raised while it is raised; gives it up by what this returns. */
