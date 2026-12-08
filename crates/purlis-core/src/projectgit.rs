@@ -282,7 +282,10 @@ fn locking(
             let runs_in = if call.chdir.is_empty() {
                 cwd.to_owned()
             } else {
-                Path::new(cwd).join(&call.chdir).to_string_lossy().into_owned()
+                Path::new(cwd)
+                    .join(&call.chdir)
+                    .to_string_lossy()
+                    .into_owned()
             };
             if let Some(found) = scripts
                 .iter()

@@ -401,7 +401,14 @@ const RUNS_A_STRING: [(&str, &[&str]); 2] = [
 /// a shell. Where one does, it is not read through: it stays the program, and the string is the
 /// script it hands a shell ([`shell_scripts_of`]), read by every guard that reads one, as
 /// `eval`'s words are ([`handed_scripts`]).
-const STRING_RUNNERS: [&str; 6] = ["watch", "flock", "script", "parallel", "sem", "env_parallel"];
+const STRING_RUNNERS: [&str; 6] = [
+    "watch",
+    "flock",
+    "script",
+    "parallel",
+    "sem",
+    "env_parallel",
+];
 
 /// `base` as GNU parallel where it is one of parallel's other names: `sem` is
 /// `parallel --semaphore`, and `env_parallel` is parallel that also hands its shell the
@@ -530,7 +537,11 @@ fn string_run(base: &str, argv: &[String]) -> Runs {
                         inputs_from(at)
                             .iter()
                             .map(|input| {
-                                format!("{} {}", joined(template, " "), crate::handoff::quote(input))
+                                format!(
+                                    "{} {}",
+                                    joined(template, " "),
+                                    crate::handoff::quote(input)
+                                )
                             })
                             .collect::<Vec<_>>()
                             .join(" ; "),
@@ -1875,8 +1886,17 @@ pub fn handed_scripts_in(
         // redirections out of `argv`.
         let runs_a_file = runs_a_script_file(prog) || prog.contains(['$', '`']);
         if !out.is_empty() || (runs_a_file && segment.argv.iter().any(|w| w == "<")) {
+            // A printed word that is itself a substitution (`echo "$(cat <<E …)"`) prints what
+            // that substitution prints: the word as written is no line the shell reads.
             for s in &substitutions {
-                more.extend(crate::floorguard::fed_lines(&s.argv));
+                for line in crate::floorguard::fed_lines(&s.argv) {
+                    if line.contains("$(") || line.contains('`') {
+                        more.extend(printed_by_command_substitutions(&line));
+                    }
+                    if !is_one_substitution(&line) {
+                        more.push(line);
+                    }
+                }
             }
         }
         // `$(which sh) -c '…'` lexes as `$`, the substitution's words, and the shell's own.
@@ -1907,6 +1927,36 @@ pub fn handed_scripts_in(
         }
     }
     out
+}
+
+/// Whether `line` is one command substitution and nothing else (`$(…)`, `` `…` ``): what the
+/// shell reads of it is what that substitution prints.
+fn is_one_substitution(line: &str) -> bool {
+    let line = line.trim();
+    let (Some(first), Some(last)) = (line.chars().next(), line.chars().last()) else {
+        return false;
+    };
+    if first == '`' {
+        return line.len() > 1 && last == '`' && line[1..line.len() - 1].find('`').is_none();
+    }
+    line.starts_with("$(") && !line.starts_with("$((") && last == ')' && {
+        let mut depth = 0usize;
+        let mut closes_at_end = true;
+        for (i, c) in line.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 && i + 1 < line.len() {
+                        closes_at_end = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        closes_at_end
+    }
 }
 
 /// `toks` from where the body of the function definitions in front of it starts
@@ -2018,10 +2068,7 @@ fn commands_after_a_runner(argv: &[String]) -> Vec<String> {
 /// are no option, each alone and all of them joined, since which option takes a value is not
 /// read.
 fn tmux_scripts(argv: &[String]) -> Vec<String> {
-    let Some(at) = argv
-        .iter()
-        .position(|w| TMUX_RUNS.contains(&w.as_str()))
-    else {
+    let Some(at) = argv.iter().position(|w| TMUX_RUNS.contains(&w.as_str())) else {
         return Vec::new();
     };
     let words: Vec<String> = argv[at + 1..]
