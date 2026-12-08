@@ -1577,7 +1577,10 @@ pub fn shell_scripts(toks: &[String]) -> Vec<String> {
 /// reader that has split the segment for its own reasons and need not split it again (#1355).
 pub fn shell_scripts_of(prog: &str, argv: &[String]) -> Vec<String> {
     if basename(prog) == "eval" {
-        return vec![argv.iter().skip(1).cloned().collect::<Vec<_>>().join(" ")];
+        // bash and zsh take a leading `--` as the end of `eval`'s options (#9236).
+        let script = argv.iter().skip(1);
+        let script = script.skip(usize::from(argv.get(1).is_some_and(|w| w == "--")));
+        return vec![script.cloned().collect::<Vec<_>>().join(" ")];
     }
     let base = base_lower(prog);
     // `trap 'cmd' EXIT` runs its first operand as a script at the signal, or before each command
@@ -2375,6 +2378,11 @@ mod tests {
         assert_eq!(it.argv, ["git", "log --oneline"]);
         // Plain words are the program a shell would run, and are read as it.
         assert!(shell_scripts_of("watch", &words("watch -n 2 git status")).is_empty());
+        // `eval` takes a leading `--` as the end of its options (#9236).
+        assert_eq!(
+            shell_scripts_of("eval", &words("eval -- git status")),
+            ["git status"]
+        );
         // And `parallel` with no command runs each line it reads as one: a shell on stdin.
         let it = split_words(&["parallel", "-j", "2"]);
         assert!(takes_its_script_from_stdin(&it.prog, &it.argv), "{it:?}");
