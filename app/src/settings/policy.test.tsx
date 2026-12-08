@@ -242,6 +242,23 @@ describe("the project's policy in Settings", () => {
     expect(screen.getByText(/keeps these enforced/)).toBeTruthy();
   });
 
+  it("keeps what a press answered where a read asked before it answers after it", async () => {
+    const shown = { ...WATCH, digest: "shown", waiting: WAITS };
+    const core = moving(shown, () => ({ ...shown, waiting: [] }));
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    const accept = await screen.findByRole("button", { name: "Accept" });
+    let late: (state: PolicyState) => void = () => {};
+    core.answers(new Promise<PolicyState>((resolve) => (late = resolve)));
+    await act(async () => {
+      await emit("plane-changed", { plane: PLANE, changes: [], answers: null });
+    });
+    await waitFor(() => expect(core.reads()).toBe(2));
+    await userEvent.click(accept);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Accept" })).toBeNull());
+    await act(async () => late(shown));
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+
   it("says the Keychain refused where the key is still foreign after the new key press", async () => {
     core({ ...WATCH, unsealed: true, key_foreign: true }, undefined, () => {
       throw "purlis could not keep your acceptance on this machine: refused";

@@ -715,6 +715,92 @@ fn sweep_leftovers(
     Ok(taking)
 }
 
+/// Makes the branch `name` of the GitHub repo at `api` (`repos/<owner>/<repo>`) point at `sha`,
+/// through `get` and `write`.
+///
+/// GitHub refuses a new ref with a bare `Reference update failed` (HTTP 422) for more than one
+/// cause, and the night of 2026-12-07 had nothing more to read (run 47858550461). So a refusal is
+/// looked into. A branch of the same name, which an earlier try left, is moved to `sha`. Anything
+/// else is named for the person to clear on the fixture: a branch named as a folder above it (git
+/// holds a name as a branch or as a folder of branches, never both), or a rule that applies to
+/// it. Nothing on the fixture is deleted here.
+pub fn branch_at(
+    api: &str,
+    name: &str,
+    sha: &str,
+    get: &dyn Fn(&str) -> Result<Value, String>,
+    write: &dyn Fn(&Call) -> Result<Value, String>,
+) -> Result<(), String> {
+    let made = write(&Call::write(
+        Method::Post,
+        format!("{api}/git/refs"),
+        vec![
+            Field::text("ref", &format!("refs/heads/{name}")),
+            Field::text("sha", sha),
+        ],
+    ));
+    let refused = match made {
+        Ok(_) => return Ok(()),
+        Err(refused) => refused,
+    };
+    let repo = api.strip_prefix("repos/").unwrap_or(api);
+    // `git/ref/` answers only the exact name; its `ref` is checked all the same.
+    let held = |branch: &str| {
+        get(&format!("{api}/git/ref/heads/{branch}"))
+            .is_ok_and(|r| r["ref"].as_str() == Some(format!("refs/heads/{branch}").as_str()))
+    };
+    if held(name) {
+        return write(&Call::write(
+            Method::Patch,
+            format!("{api}/git/refs/heads/{name}"),
+            vec![Field::text("sha", sha), Field::typed("force", "true")],
+        ))
+        .map(drop)
+        .map_err(|e| {
+            format!(
+                "{refused}: `{name}` is on {repo} already, and moving it to {sha} was refused \
+                 too: {e}"
+            )
+        });
+    }
+    let parts: Vec<&str> = name.split('/').collect();
+    for end in 1..parts.len() {
+        let above = parts[..end].join("/");
+        if held(&above) {
+            return Err(format!(
+                "{refused}: the branch `{above}` is on {repo}, and git cannot make `{name}` \
+                 under a branch of that name. An admin of the fixture deletes `{above}` (the \
+                 token may not: only-live refuses it any branch outside live/**)"
+            ));
+        }
+    }
+    if let Ok(rules) = get(&format!("{api}/rules/branches/{name}")) {
+        let named: Vec<String> = rules
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                format!(
+                    "{} (ruleset {})",
+                    r["type"].as_str().unwrap_or("a rule"),
+                    r["ruleset_id"]
+                )
+            })
+            .collect();
+        if !named.is_empty() {
+            return Err(format!(
+                "{refused}: rules apply to `{name}` on {repo}: {}. only-live must leave \
+                 live/** out: read the rulesets back with `wizard-forge-live-github.sh --rotate`",
+                named.join(", ")
+            ));
+        }
+    }
+    Err(format!(
+        "{refused}: no branch of that name or above it is on {repo}, and no rule applies to it: \
+         check that the token still has Contents write on {repo}"
+    ))
+}
+
 /// The per-run branches and request of `case`, made on the fixture (spec §7): `live/<run>/
 /// <case>/base` at the repo's `main` and `live/<run>/<case>/head` one commit more, and unless
 /// the case opens it itself, the request from the head into the base, or into `main` where it
@@ -746,18 +832,9 @@ fn make_per_run(
         .ok_or_else(|| format!("{owner}/{} has no main: {main}", plan.repo))?
         .to_string();
     let branch_at = |name: &str, sha: &str| {
-        write(
-            http,
-            forge,
-            &Call::write(
-                Method::Post,
-                format!("{api}/git/refs"),
-                vec![
-                    Field::text("ref", &format!("refs/heads/{name}")),
-                    Field::text("sha", sha),
-                ],
-            ),
-        )
+        branch_at(&api, name, sha, &|path| get(http, forge, path), &|call| {
+            write(http, forge, call)
+        })
     };
     let landing = if plan.through_queue {
         "main".to_string()
