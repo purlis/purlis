@@ -170,6 +170,8 @@ struct Side {
     #[allow(dead_code, reason = "held so the CONNECT door stays open")]
     connect: ForgeListener,
     dir: tempfile::TempDir,
+    /// Git's own words for each push that failed, by step: a status of 1 alone says nothing.
+    refused_pushes: std::sync::Mutex<Vec<String>>,
 }
 
 fn folder() -> tempfile::TempDir {
@@ -237,6 +239,7 @@ impl Side {
             relay,
             ca_file,
             local,
+            refused_pushes: std::sync::Mutex::default(),
             socket,
             connect,
             dir,
@@ -411,9 +414,9 @@ impl Side {
         }
     }
 
-    /// Commits `commit` on the scenario's local repo and pushes it to `branch`. The answer is
-    /// the exit status.
-    fn push(&self, commit: &str, branch: &str) -> Result<u16, Stopped> {
+    /// Commits `commit` on the scenario's local repo and pushes it to `branch`, for `step`. The
+    /// answer is the exit status; git's words for a failed push are kept ([`refused_push`]).
+    fn push(&self, step: &str, commit: &str, branch: &str) -> Result<u16, Stopped> {
         if !self.local.exists() {
             std::fs::create_dir_all(&self.local).unwrap();
             git_ok(&self.local, &["init", "-q", "-b", "main"]);
@@ -432,8 +435,39 @@ impl Side {
                 first_line(&said)
             )));
         }
+        if !ok {
+            let words = refused_push(&said).replace(&self.vars.run_id, "<run>");
+            if let Ok(mut kept) = self.refused_pushes.lock() {
+                kept.push(format!("step `{step}`: {words}"));
+            }
+        }
         Ok(u16::from(!ok))
     }
+}
+
+/// What git says about a push that failed: the forge's own lines (`remote:`, ` ! [...]`) and
+/// git's `error:` and `fatal:` ones, or its last line when it says none of those. Git is never
+/// handed the token (the listener holds it), so its words cannot carry it.
+fn refused_push(said: &str) -> String {
+    let lines: Vec<&str> = said
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut kept: Vec<String> = lines
+        .iter()
+        .filter(|l| {
+            ["remote:", "!", "error:", "fatal:"]
+                .iter()
+                .any(|p| l.starts_with(p))
+        })
+        .take(8)
+        .map(|l| l.chars().take(300).collect())
+        .collect();
+    if kept.is_empty() {
+        kept.extend(lines.last().map(|l| l.chars().take(300).collect()));
+    }
+    kept.join(" / ")
 }
 
 fn first_line(text: &str) -> &str {
@@ -550,7 +584,7 @@ fn run(scenario: &Scenario, side: &Side) -> Result<Capture, Stopped> {
         let (status, headers, body, projection) = match step.action {
             Do::GitPush => {
                 let commit = text(&step.commit).unwrap_or_default();
-                let status = side.push(&commit, &branch)?;
+                let status = side.push(&step.name, &commit, &branch)?;
                 (status, Vec::new(), Vec::new(), Projection::Whole)
             }
             Do::Rest | Do::WaitUntil => {
@@ -657,6 +691,19 @@ fn compare(scenario: &Scenario, real: &Side, fake: &Side) -> (Outcome, Option<Ca
         }
     };
     let mut found = differences(&scenario.name, &real_run, &fake_run);
+    if !found.is_empty() {
+        for (side, word) in [(real, "real forge"), (fake, "fake")] {
+            let kept = side
+                .refused_pushes
+                .lock()
+                .map(|k| k.clone())
+                .unwrap_or_default();
+            found
+                .extend(kept.into_iter().map(|said| {
+                    format!("scenario {}, the {word}'s push at {said}", scenario.name)
+                }));
+        }
+    }
     if let Some(forge) = &fake.forge {
         found.extend(
             forge
@@ -771,6 +818,14 @@ mod offline {
                 .any(|d| d.contains(&format!("scenario {}", scenario.name))
                     && d.contains("step `first push makes the branch`")
                     && d.contains("/status: real 0, fake 1")),
+            "{found:#?}"
+        );
+        // Git's own words for the refusal come with it: the night of 2026-12-07 read only
+        // `/status: real 1`, with nothing to say why.
+        assert!(
+            found.iter().any(|d| d.contains("the fake's push")
+                && d.contains("first push makes the branch")
+                && d.contains("refused by the test")),
             "{found:#?}"
         );
     }
