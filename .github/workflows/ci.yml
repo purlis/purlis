@@ -543,6 +543,11 @@ jobs:
           tauri: true
           packages: bubblewrap socat mold
       - uses: ./.github/actions/rust-toolchain
+      # The `gh` journey J1 and the usage smoke run (spec-verified-forge §6.3, §6.4, #8834): the
+      # version `tools/forge-clients.toml` pins, from its release tarball. They are core `it`
+      # tests, so they run in whichever part the partition puts them, and fail there, rather than
+      # skip, on any other `gh`.
+      - uses: ./.github/actions/pinned-gh
       # `rust-build` saves the Rust cache (on `main`) and a part only restores it, so what a test
       # builds for itself (a program that is not in the archive, `cargo metadata`'s registry)
       # starts warm, as it did when each part built the workspace. The tests' own binaries come
@@ -2408,7 +2413,7 @@ jobs:
             curl wget file openssl openssl-devel webkit2gtk4.1-devel libxdo-devel \
             libappindicator-gtk3-devel librsvg2-devel \
             xorg-x11-server-Xvfb xauth dbus-daemon dbus-x11 mesa-dri-drivers bubblewrap socat \
-            nmap-ncat openssh-clients
+            nmap-ncat openssh-clients python3
           test -x /usr/bin/nc
           test -x /usr/bin/ssh
           openssl version
@@ -2422,6 +2427,8 @@ jobs:
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
+      # The core's tests below hold J1 and the usage smoke, which fail on CI on any other gh.
+      - uses: ./.github/actions/pinned-gh
       # A user to build and test as, owning the checkout, with its own rustup.
       - name: A normal user, with Rust
         run: |
@@ -2518,6 +2525,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
+      # J1 and the usage smoke, in whichever part holds them, fail on CI on any other gh.
+      - uses: ./.github/actions/pinned-gh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false

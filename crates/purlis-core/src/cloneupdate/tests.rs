@@ -209,6 +209,19 @@ fn place(alone: bool) -> Place<'static> {
     }
 }
 
+/// The answer for `git clone <post…>` run in `dir`, with the home folder the shell's and no
+/// word on the line quoted.
+fn judged_clone(post: &[String], dir: &str, place: &Place<'_>, asks: &dyn Asks) -> Option<String> {
+    judged_clone_from(
+        post,
+        dir,
+        place,
+        asks,
+        home().as_deref(),
+        &Default::default(),
+    )
+}
+
 /// The arm's answer for `git <words>` in the clone, as the only git on the line.
 fn judge(words: &str, fake: &Fake) -> Option<String> {
     judge_on(words, fake, true)
@@ -3291,5 +3304,103 @@ fn a_source_only_the_shell_can_name_is_refused() {
         "git clone --no-checkout $SRC next",
     ] {
         assert_eq!(f.asked_in(line, &f.scratch, &none), None, "{line}");
+    }
+}
+
+/// A `[…]` or `{…}` the shell sees unquoted is a pattern it fills in, as `*` and `?` are:
+/// bash and zsh clone `/src/upstream` for `/src/upstrea[m]` and `/src/upstrea{m,}` (#9214).
+/// Quoted wherever the line spells it, the word is a name, and is judged as one.
+#[test]
+fn a_source_with_a_bracket_or_brace_the_shell_fills_is_refused() {
+    let f = folders();
+    let none = Fake::default();
+    for line in [
+        "git clone /src/upstrea[m] next",
+        "git clone /src/upstrea{m,} next",
+        "git clone /src/{upstream} next",
+        "git clone /src/\"upstrea\"[m] next",
+        "git clone -- /src/upstrea[m] next",
+        "sh -c 'git clone /src/upstrea[m] next'",
+        "sh -c \"git clone /src/upstrea{m,} next\"",
+        // Quoted once, and bare where it counts.
+        "echo '/src/upstrea[m]'; git clone /src/upstrea[m] next",
+        "git clone ''/src/upstrea[m]'' next",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &none)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(said.contains("Spell the source out"), "{line}: {said}");
+    }
+    // Quoted, the brackets are part of its name.
+    let literal = tasks_at("/src/up[m]".to_string());
+    for line in [
+        "git clone '/src/up[m]' next",
+        "git clone \"/src/up[m]\" next",
+        "sh -c \"git clone '/src/up[m]' next\"",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &literal)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+    assert_eq!(
+        f.asked_in("git clone '/src/up[m]' next", &f.scratch, &none),
+        None
+    );
+}
+
+/// A stand-in whose source at `/src/upstream` tracks an editor's tasks on `main` too.
+fn tasks_on_main() -> Fake {
+    let tasks = vec!["README.md", "app/.vscode/tasks.json"];
+    Fake {
+        there: vec!["/src/upstream"],
+        tracked: vec![("HEAD", tasks.clone()), ("main", tasks)],
+        ..Fake::default()
+    }
+}
+
+/// git reads bundled short options and any unambiguous prefix of a long one, so neither may
+/// hide the source from the judge (#9214).
+#[test]
+fn bundled_and_abbreviated_options_are_read_as_git_reads_them() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "git clone -qb main /src/upstream out",
+        "git clone -qbmain /src/upstream out",
+        "git clone -vqj 4 /src/upstream out",
+        "git clone -lo up /src/upstream",
+        "git clone --bran main /src/upstream out",
+        "git clone --bran=main /src/upstream out",
+        "git clone --dep 1 /src/upstream",
+        "git clone --reference-if /x /src/upstream",
+        "git clone --orig up /src/upstream",
+        "git clone --rec /src/upstream out",
+        "git clone --no-lo /src/upstream out",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+    // A bundled `-n` checks nothing out.
+    assert_eq!(
+        f.asked_in("git clone -qn /src/upstream out", &f.scratch, &tasks),
+        None
+    );
+    // One purlis cannot read as git does is refused, whatever the source.
+    for line in [
+        "git clone --re main /src/upstream",
+        "git clone --sha main /src/upstream",
+        "git clone -x main /src/upstream",
+        "git clone -qx main /src/upstream",
+        "git clone --frobnicate main /src/upstream",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &Fake::default())
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(said.contains(CLONE_OPTION_UNREAD), "{line}: {said}");
     }
 }
