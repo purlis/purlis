@@ -1551,7 +1551,7 @@ const WALKS: usize = 3;
 /// own read.
 ///
 /// **A folder that goes in that moment ends the walk** (#1130): gix reads it, fails, and the
-/// whole walk fails with it. So when the walk fails and a folder it was let into no longer
+/// walk fails with it ([`untracked_walk`] fails one gix skipped the folder in). So when the walk fails and a folder it was let into no longer
 /// opens, it is begun again — up to [`WALKS`] times — and the next walk does not find it or
 /// holds it back as one entry. A walk that fails while every folder it was let into still
 /// opens fails as before: walking again would only fail again.
@@ -1669,7 +1669,19 @@ fn untracked_walk(
         options,
         &mut delegate,
     );
+    // Since gix 0.91 (gix-dir 0.33) a walk not made for deletion skips a folder it cannot
+    // read, as git does, and only counts it: taken as done, a folder that went mid-walk, or a
+    // tracked folder that does not open, would hide the files in it with no mark in their
+    // place. So a skipped folder fails this walk, as it did before, and the walk is begun
+    // again or the read fails ([`untracked_files_entering`]).
     match walked {
+        Ok(outcome) if outcome.dirwalk.read_dir_errors > 0 => Err((
+            format!(
+                "{} folder(s) in the working tree could not be read",
+                outcome.dirwalk.read_dir_errors
+            ),
+            delegate.entered,
+        )),
         Ok(_) => Ok(delegate.found),
         Err(e) => Err((e.to_string(), delegate.entered)),
     }
