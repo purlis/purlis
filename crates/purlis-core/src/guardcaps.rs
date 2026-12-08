@@ -67,17 +67,20 @@ pub const MAX_COMMAND_DEPTH: usize = 16;
 /// wrappers after that, each standing where the program would. Only words in command position
 /// count, so prose a command carries in quotes is one word and never a layer.
 ///
+/// Each round reads the words the wrappers left ([`shellwrap::Invocation::argv`]), never an
+/// index into `segment`: `env -S` unpacks one word into several, so what the walk took is no
+/// count of the segment's words (#9251).
+///
 /// Linear in the segment: every round takes one layer at least, and it stops past the cap.
 fn too_many_layers(segment: &[String]) -> bool {
     let mut layers = 0usize;
-    let mut at = 0usize;
+    let mut words = segment.to_vec();
     loop {
-        let it = shellwrap::split_env_chdir(&segment[at..]);
+        let mut it = shellwrap::split_env_chdir(&words);
         layers += it.layers.len();
         if it.too_deep || layers > MAX_LAYERS {
             return true;
         }
-        at += it.taken.len();
         let base = shellwrap::base_lower(&it.prog);
         let past = if base == "eval" {
             1
@@ -103,7 +106,8 @@ fn too_many_layers(segment: &[String]) -> bool {
         if layers > MAX_LAYERS {
             return true;
         }
-        at += past;
+        it.argv.drain(..past);
+        words = it.argv;
     }
 }
 
@@ -191,5 +195,74 @@ mod tests {
         // Words that are not where a program stands are not layers.
         let prose = format!("echo {}", "env nice eval bash -c ".repeat(MAX_LAYERS));
         assert!(!too_many_layers(&words(&prose)));
+    }
+}
+
+/// `env -S` unpacks a word into more words in front of the program (#9251): the layers it
+/// packs are counted, and no reading of them runs past the segment's end.
+#[cfg(test)]
+mod split_string_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn owned(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| (*w).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_shell_packed_into_env_s_is_one_layer_and_the_reading_stops_at_the_segment_s_end() {
+        assert!(!too_many_layers(&owned(&["env", "-S", "sh -c"])));
+        assert!(!too_many_layers(&owned(&["env", "-S", "bash -lc", "ls"])));
+    }
+
+    #[test]
+    fn layers_packed_into_env_s_count_toward_the_cap() {
+        let packed = "eval ".repeat(MAX_LAYERS);
+        assert!(too_many_layers(&owned(&["env", "-S", &packed, "ls"])));
+        let under = "eval ".repeat(MAX_LAYERS - 2);
+        assert!(!too_many_layers(&owned(&["env", "-S", &under, "ls"])));
+    }
+
+    /// The words a segment with `env -S` in it may hold: wrappers, shells with `-c`, packed
+    /// strings that hold more of them, and plain words.
+    fn word() -> impl Strategy<Value = String> {
+        prop::sample::select(vec![
+            "env",
+            "-S",
+            "-iS",
+            "-S-i",
+            "sh -c",
+            "bash -lc",
+            "sh",
+            "-c",
+            "-lc",
+            "eval",
+            "eval eval",
+            "nice",
+            "env -S",
+            "env -S sh\\_-c",
+            "-S sh -c",
+            "zsh -c x",
+            "x",
+            "ls",
+            "-i",
+            "--",
+            "a=b",
+            "nice -n 1",
+            "timeout 5",
+            "'sh -c'",
+            "",
+        ])
+        .prop_map(str::to_owned)
+    }
+
+    proptest! {
+        #[test]
+        fn no_segment_with_env_s_makes_the_layer_count_panic(
+            words in prop::collection::vec(word(), 0..12)
+        ) {
+            let _ = too_many_layers(&words);
+            let _ = refusal(&words.join(" "));
+        }
     }
 }
