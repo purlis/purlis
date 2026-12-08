@@ -686,6 +686,23 @@ pub struct CiAt {
     pub at: Option<String>,
 }
 
+/// **What the forge's own rules say of a branch** (#9296), as
+/// [`Requests::forge_protects_branch`] reads them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchRules {
+    /// A rule of the forge covers the branch: a chat does not make or move it.
+    Protected,
+    /// No rule of the forge covers it.
+    Open,
+    /// **The sign-in may not read the forge's rules, and the branch is not made yet**: GitLab
+    /// answers `401` or `403` on `protected_branches` to a sign-in below Maintainer. purlis's own
+    /// list (the default branch, the built-in names, the project's) decides, and the route marks
+    /// the repo as one whose forge rules are unread. It is safe to let through: a sign-in that
+    /// cannot read the rules is no Maintainer, so it cannot bypass them, and GitLab enforces
+    /// them on its server.
+    Unreadable,
+}
+
 /// Pull requests, merge requests on GitLab: opening, reading, merging and their checks.
 pub trait Requests {
     /// Open a request from `head` into `base` in the repo at `path`, or update charter's own
@@ -827,14 +844,16 @@ pub trait Requests {
     /// - GitLab: any protected branch rule whose name covers it (`protected_branches`, an
     ///   inherited group rule included), matched as GitLab matches a wildcard: `*` alone.
     ///
-    /// **Strict**: a read that fails or is refused, and an answer purlis cannot read whole, is an
-    /// error, never "not protected"; the route refuses the push on it.
+    /// **Strict**: a read that fails, and an answer purlis cannot read whole, is an error, never
+    /// "not protected"; the route refuses the push on it. The one exception is GitLab's `401` or
+    /// `403` on its rules, which a sign-in below Maintainer gets: the branch's own `protected`
+    /// answers then, and for a name not made yet, [`BranchRules::Unreadable`].
     fn forge_protects_branch(
         &self,
         caller: &Caller,
         path: &str,
         branch: &str,
-    ) -> Result<bool, ForgeError>;
+    ) -> Result<BranchRules, ForgeError>;
 
     /// The description `pr` holds, whole: GitHub's `body`, GitLab's `description`. A request
     /// with none is the empty string (ADR 0060: `charter change push` splices its block in).

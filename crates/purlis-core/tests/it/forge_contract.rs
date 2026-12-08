@@ -30,7 +30,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use purlis_core::forge::backend::{About, Issues, NewWorkItem, PushProtection, Visibility};
+use purlis_core::forge::backend::{
+    About, BranchRules, Issues, NewWorkItem, PushProtection, Visibility,
+};
 use purlis_core::forge::checks::{Annotation, Checks, Ci, FailedCheck};
 use purlis_core::forge::pr::Asking;
 use purlis_core::forge::pr::{
@@ -652,7 +654,7 @@ mod cases {
         assert_eq!(
             over.backend
                 .forge_protects_branch(&over.caller, &scene.path("api"), "main"),
-            Ok(true)
+            Ok(BranchRules::Protected)
         );
         spent(&over);
     }
@@ -2484,7 +2486,7 @@ fn every_method_of_the_seam_has_a_case_on_both_forges() {
 
 /// The recordings of one forge's own scene beside a case's, each read by a test of its own:
 /// `<case>.<scene>.json`.
-const SCENES: [(&str, &str, &str); 50] = [
+const SCENES: [(&str, &str, &str); 54] = [
     ("github", "reviews", "kinds"),
     ("github", "reviews", "bad_commit"),
     ("github", "reviews", "pages"),
@@ -2506,9 +2508,13 @@ const SCENES: [(&str, &str, &str); 50] = [
     ("github", "forge_protects_branch", "not_admin"),
     ("github", "forge_protects_branch", "unprotected"),
     ("github", "forge_protects_branch", "failed"),
+    ("github", "forge_protects_branch", "workflows"),
+    ("github", "forge_protects_branch", "code_scanning"),
     ("gitlab", "forge_protects_branch", "wildcard"),
     ("gitlab", "forge_protects_branch", "none"),
     ("gitlab", "forge_protects_branch", "failed"),
+    ("gitlab", "forge_protects_branch", "forbidden"),
+    ("gitlab", "forge_protects_branch", "forbidden_new"),
     ("github", "keep_images", "first"),
     ("github", "keep_images", "planted"),
     ("github", "keep_images", "merge"),
@@ -5466,7 +5472,7 @@ mod forge_protects_branch_scenes {
             let (backend, me, check) = scene("github", "creation", how);
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "hotfix/1"),
-                Ok(true)
+                Ok(BranchRules::Protected)
             );
             check();
         }
@@ -5481,7 +5487,7 @@ mod forge_protects_branch_scenes {
             let (backend, me, check) = scene("github", "classic", how);
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "main"),
-                Ok(true)
+                Ok(BranchRules::Protected)
             );
             check();
         }
@@ -5495,7 +5501,7 @@ mod forge_protects_branch_scenes {
             let (backend, me, check) = scene("github", "new", how);
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "task"),
-                Ok(false)
+                Ok(BranchRules::Open)
             );
             check();
         }
@@ -5510,15 +5516,33 @@ mod forge_protects_branch_scenes {
             let (backend, me, check) = scene("github", "not_admin", how);
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "main"),
-                Ok(true)
+                Ok(BranchRules::Protected)
             );
             check();
             let (backend, me, check) = scene("github", "unprotected", how);
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "task"),
-                Ok(false)
+                Ok(BranchRules::Open)
             );
             check();
+        }
+    }
+
+    /// A ruleset that requires a workflow, or code scanning results, before a merge keeps the
+    /// branch from a chat: an admin's bypass skips either as it skips a review.
+    #[test]
+    fn a_github_ruleset_that_requires_workflows_or_code_scanning_protects_the_branch() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            for name in ["workflows", "code_scanning"] {
+                let (backend, me, check) = scene("github", name, how);
+                assert_eq!(
+                    backend.forge_protects_branch(&me, "acme/api", "main"),
+                    Ok(BranchRules::Protected),
+                    "{name}"
+                );
+                check();
+            }
         }
     }
 
@@ -5540,7 +5564,7 @@ mod forge_protects_branch_scenes {
             let (backend, me, check) = scene("gitlab", "wildcard", how);
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "hotfix/1"),
-                Ok(true)
+                Ok(BranchRules::Protected)
             );
             check();
         }
@@ -5553,7 +5577,7 @@ mod forge_protects_branch_scenes {
             let (backend, me, check) = scene("gitlab", "none", how);
             assert_eq!(
                 backend.forge_protects_branch(&me, "acme/api", "task/x"),
-                Ok(false)
+                Ok(BranchRules::Open)
             );
             check();
         }
@@ -5566,6 +5590,37 @@ mod forge_protects_branch_scenes {
             let (backend, me, check) = scene("gitlab", "failed", how);
             let got = backend.forge_protects_branch(&me, "acme/api", "task/x");
             assert!(got.is_err(), "{got:?}");
+            check();
+        }
+    }
+
+    /// GitLab answers `403` on its protected branch rules to a sign-in below Maintainer, which
+    /// is no failure: the branch's own `protected`, which a Developer reads, answers for one
+    /// that exists.
+    #[test]
+    fn below_maintainer_gitlabs_own_protected_on_the_branch_answers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "forbidden", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "hotfix/1"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
+    /// For a name not made yet, a sign-in below Maintainer cannot learn the rules: the answer
+    /// says so, and purlis's own list decides. GitLab enforces its rules on such a sign-in.
+    #[test]
+    fn below_maintainer_a_gitlab_name_not_made_yet_has_unreadable_rules() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "forbidden_new", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "task/x"),
+                Ok(BranchRules::Unreadable)
+            );
             check();
         }
     }

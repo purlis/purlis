@@ -89,7 +89,7 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::ForgeProtected => {
             "purlis: the forge's own rules protect this branch, so a chat does not make or move it; push under another name, or ask the person to push it"
         }
-        Refusal::ForgeRulesUnread => {
+        Refusal::ForgeRulesUnread(_) => {
             "purlis: whether the forge protects this branch could not be read, so nothing was sent; try again in a minute, or ask the person to push it"
         }
         Refusal::ReleaseOrTag => "purlis: a chat does not push tags or releases; ask the person",

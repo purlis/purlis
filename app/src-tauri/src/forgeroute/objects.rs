@@ -209,7 +209,11 @@ impl ForgeLookup {
 /// **Whether the forge's rules protect a branch** (#9296), read with the run's credential through
 /// the forge seam's own read, so the route and the contract suite ask the same calls.
 impl super::protection::ProtectionReads for ForgeLookup {
-    fn protects(&self, request: &CredentialRequest, branch: &str) -> Result<bool, String> {
+    fn protects(
+        &self,
+        request: &CredentialRequest,
+        branch: &str,
+    ) -> Result<purlis_core::forge::backend::BranchRules, String> {
         let forge = Forge {
             kind: match request.kind {
                 purlis_core::forge::proxy::Kind::GitHub => ForgeKind::GitHub,

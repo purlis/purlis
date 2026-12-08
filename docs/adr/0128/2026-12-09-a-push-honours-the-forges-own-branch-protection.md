@@ -25,7 +25,7 @@ not asked about.
   covers the name, made yet or not; GitHub applies the patterns (`~ALL`, fnmatch, exclusions),
   and purlis matches none itself. A rule that restricts who makes, updates or merges the branch
   counts (`creation`, `update`, `pull_request`, `required_status_checks`,
-  `required_deployments`, `merge_queue`). Rules that only shape a write (deletion, force pushes,
+  `required_deployments`, `merge_queue`, `workflows`, `code_scanning`). Rules that only shape a write (deletion, force pushes,
   linear history, signatures, message patterns) do not: GitHub holds the chat to them as anyone,
   and a `~ALL` ruleset of them would otherwise keep every branch from every chat. Then classic
   protection, `branches/{branch}/protection`: any protection counts; `404 Branch not protected`
@@ -37,15 +37,32 @@ not asked about.
   included. Any rule whose name covers the branch counts, whoever it lets push: GitLab gives every
   protected branch the protected variables and runners. A name is matched as GitLab documents its
   wildcards, `*` for any run of characters, slashes included, and nothing else special: the
-  matcher the held-CI read already uses.
+  matcher the held-CI read already uses. GitLab answers `401` or `403` there to a sign-in below
+  Maintainer; that is not a failure (below).
 - **Tags** need no read: a chat never pushes a tag (they are held for the person's press). A
   branch is never renamed through the route (the rename route is refused as administration).
 
-**It fails closed.** A read that fails or is refused, an answer that is not the shape asked for,
-and a page of rules that may have more behind it refuse the write (`ForgeRulesUnread`), and the
-chat is told to try again or ask the person to push. Showing the gap as open in the lock view and
+**It fails closed.** A read that fails, an answer that is not the shape asked for, and a page of
+rules that may have more behind it refuse the write (`ForgeRulesUnread`, which names the forge),
+and the chat is told to try again or ask the person to push: on GitHub, that the rules may need a
+repo admin's sign-in; on GitLab, a Maintainer's. Showing the gap as open in the lock view and
 letting the push through was the other choice; it was not taken, because the push would already
 have happened by the time anyone read the view.
+
+**Except a GitLab sign-in that may not read the rules.** GitLab answers `401` or `403` on
+`protected_branches` to a sign-in below Maintainer. Refusing on it would keep every Developer's
+chat from pushing anything. So for a branch that exists, its own `protected` on
+`repository/branches/{branch}` (which a Developer reads) answers, as GitLab computes it from
+every rule; for a name not made yet, purlis's own list (the default branch, the built-in names,
+the project's) decides, and the route marks the repo as one whose forge rules are unread. This
+is safe: a sign-in that cannot read the rules is no Maintainer, so it cannot bypass them, and
+GitLab enforces them on its server. purlis has no lock view of a run's route yet, so the mark is
+shown in the doctor's `forge route` row. A `5xx`, a timeout, a rate limit and an answer of the
+wrong shape still refuse.
+
+**A refused head write says why.** update-branch, a rebase and a workflow dispatch on a head the
+forge's rules keep are refused with `ForgeProtected` or `ForgeRulesUnread`, not as a head the
+chat does not own.
 
 **Kept briefly.** Each answer is kept for one minute per repo and branch in the run's memory, so
 a branch pushed again within seconds does not ask twice, and a rule the person adds is seen within a

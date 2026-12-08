@@ -10,7 +10,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use purlis_core::forge::proxy::{ForgeRules, HeldHeads, Outcome, Refusal};
+use purlis_core::forge::proxy::{ForgeRules, HeldHeads, Kind, Outcome, Refusal};
 
 use crate::support::forge_proxy::{Objects, ObjectsWithHeads, Scene, is_refused, push_body};
 
@@ -118,13 +118,34 @@ fn a_branch_whose_forge_rules_could_not_be_read_is_refused() {
     ] {
         let out = push(&s, "github.com", "acme/app", &cmds);
         assert!(
-            is_refused(&out, Refusal::ForgeRulesUnread),
+            is_refused(&out, Refusal::ForgeRulesUnread(Kind::GitHub)),
             "{cmds:?}: {out:?}"
         );
     }
-    // The chat is told why, and what to do.
-    let advice = Refusal::ForgeRulesUnread.advice().unwrap();
-    assert!(advice.contains("try again"), "{advice}");
+    let out = push(
+        &s,
+        "gitlab.com",
+        "group/proj",
+        &[("create", "refs/heads/task/x")],
+    );
+    assert!(
+        is_refused(&out, Refusal::ForgeRulesUnread(Kind::GitLab)),
+        "{out:?}"
+    );
+    // The chat is told why, and what to do, in its forge's terms: who reads the rules is a repo
+    // admin on GitHub and a Maintainer on GitLab.
+    let github = Refusal::ForgeRulesUnread(Kind::GitHub).advice().unwrap();
+    assert!(
+        github.contains("try again") && github.contains("admin"),
+        "{github}"
+    );
+    assert!(!github.contains("Maintainer"), "{github}");
+    let gitlab = Refusal::ForgeRulesUnread(Kind::GitLab).advice().unwrap();
+    assert!(
+        gitlab.contains("try again") && gitlab.contains("Maintainer"),
+        "{gitlab}"
+    );
+    assert!(!gitlab.contains("admin"), "{gitlab}");
     assert!(
         Refusal::ForgeProtected
             .advice()
@@ -152,7 +173,8 @@ fn a_push_that_moves_one_forge_protected_branch_among_others_is_refused_whole() 
 }
 
 /// update-branch writes the base into the head: a head the forge's rules protect is not written,
-/// though the chat holds it in its own folder; opening a pull request from it moves nothing.
+/// though the chat holds it in its own folder; opening a pull request from it moves nothing. The
+/// chat is told the forge's rule, not that the head is not its own.
 #[test]
 fn an_update_branch_of_a_head_a_forge_rule_covers_is_refused() {
     purlis_core::unsteered!();
@@ -169,5 +191,28 @@ fn an_update_branch_of_a_head_a_forge_rule_covers_is_refused() {
         "/repos/Acme/App/pulls/13/update-branch",
         b"",
     );
-    assert!(is_refused(&out, Refusal::ProtectedPullHead), "{out:?}");
+    assert!(is_refused(&out, Refusal::ForgeProtected), "{out:?}");
+}
+
+/// A head whose forge rules could not be read is refused for that, in its forge's terms.
+#[test]
+fn an_update_branch_of_a_head_whose_forge_rules_are_unread_says_so() {
+    purlis_core::unsteered!();
+    let objects =
+        ObjectsWithHeads::default().pull("acme/app", "PR_develop", 13, "acme/app", "develop");
+    let heads: HeldHeads = Arc::new(|_, _, branch, _| branch == "develop");
+    let rules: ForgeRules = Arc::new(|_, _, _| Err("the forge answered 503".to_owned()));
+    let s = Scene::with_github_ids(objects, &[], false, &[("github.com", 4242)], move |proxy| {
+        proxy.with_held_heads(heads).with_forge_rules(rules)
+    });
+    let out = s.send(
+        "PUT",
+        "api.github.com",
+        "/repos/Acme/App/pulls/13/update-branch",
+        b"",
+    );
+    assert!(
+        is_refused(&out, Refusal::ForgeRulesUnread(Kind::GitHub)),
+        "{out:?}"
+    );
 }

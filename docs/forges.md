@@ -64,7 +64,10 @@ are purlis's, and why they err toward no:
   changes, anything under `/user` or `/orgs` that writes, and a push to the default branch or a
   protected one. Protected means purlis's own list and the forge's own rules: before a push makes
   or moves a branch, purlis asks GitHub (rulesets and branch protection) or GitLab (protected
-  branches) whether a rule covers it. When it can't read them, the push is refused too.
+  branches) whether a rule covers it. When it can't read them, the push is refused too, with one
+  exception: GitLab shows its protected branches only to a Maintainer, so for a sign-in below
+  that, purlis reads an existing branch's own `protected` flag and, for a new name, only its own
+  list. Such a sign-in can't bypass GitLab's rules, so GitLab still enforces them.
 - **Other repos.** Anything the chat names that is not one of its repos: another repo's issues,
   a search across repos, your other pull requests, a user's profile. A related repo that a
   pull request points at shows its name and nothing else.

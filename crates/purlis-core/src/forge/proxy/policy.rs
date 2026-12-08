@@ -11,6 +11,7 @@
 //! host and port and the path as the policy read it: the chat's request-target, `Host` and
 //! encoding never reach the forge.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -113,8 +114,9 @@ pub enum Refusal {
     ForgeProtected,
     /// **A push that makes or moves a branch whose forge protection could not be read** (#9296):
     /// the read failed, was refused, or gave an answer purlis cannot read whole. Refused, never
-    /// let through on a guess.
-    ForgeRulesUnread,
+    /// let through on a guess. It names the repo's forge, whose advice differs: who may read the
+    /// rules is a Maintainer on GitLab and a repo admin on GitHub.
+    ForgeRulesUnread(Kind),
     /// A push that carries push options, which a forge reads as commands (`merge_request.*`).
     PushOption,
     /// A push whose ref commands were not read, or a request body that is too big or missing.
@@ -217,8 +219,10 @@ pub(super) const COMMIT_WRITE_ADVICE: &str = "a commit reaches a branch by a pus
 
 /// What a chat refused [`Refusal::ForgeProtected`] is told to do instead (#9296).
 const FORGE_PROTECTED_ADVICE: &str = "the forge's own rules protect this branch (a ruleset, branch protection or a protected branch rule covers its name), so a chat does not make or move it: push your commits to a branch with another name, or ask the person to push this one";
-/// What a chat refused [`Refusal::ForgeRulesUnread`] is told to do instead (#9296).
-const FORGE_RULES_UNREAD_ADVICE: &str = "purlis could not read whether the forge protects this branch, so the push was not sent: try again in a minute. If it keeps failing, the person's sign-in may not read the repo's protection (GitHub shows a branch's classic protection only to a repo admin); ask the person to push it";
+/// What a chat refused [`Refusal::ForgeRulesUnread`] on GitHub is told to do instead (#9296).
+const GITHUB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitHub protects this branch, so the push was not sent: try again in a minute. If it keeps failing, the person's sign-in may not read the repo's protection (GitHub shows a branch's classic protection only to a repo admin); ask the person to push it";
+/// What a chat refused [`Refusal::ForgeRulesUnread`] on GitLab is told to do instead (#9296).
+const GITLAB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitLab protects this branch, so the push was not sent: try again in a minute. If it keeps failing, ask the person to push it, or to check the project's protected branches (GitLab shows them to a Maintainer)";
 
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.
@@ -256,7 +260,8 @@ impl Refusal {
                 "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. Ask the person to open a pull request from another chat's branch. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
             ),
             Self::ForgeProtected => Some(FORGE_PROTECTED_ADVICE),
-            Self::ForgeRulesUnread => Some(FORGE_RULES_UNREAD_ADVICE),
+            Self::ForgeRulesUnread(Kind::GitHub) => Some(GITHUB_RULES_UNREAD_ADVICE),
+            Self::ForgeRulesUnread(Kind::GitLab) => Some(GITLAB_RULES_UNREAD_ADVICE),
             Self::RefWrite => Some(REF_WRITE_ADVICE),
             Self::RefDelete => Some(REF_DELETE_ADVICE),
             Self::RefTag => Some(REF_TAG_ADVICE),
@@ -1480,14 +1485,17 @@ impl ChatPolicy {
             if document.json.is_none() {
                 return Err(Refusal::GraphqlParse);
             }
+            // A head the forge's own rules keep is refused for that rule, not as another's.
+            let forge = Cell::new(None);
             let decided = graphql::decide(
                 kind,
                 &candidates,
                 &document.canonical,
                 objects,
-                &|r, h, w| self.owns_head(r, h, w),
+                &|r, h, w| self.owns_head_noting(r, h, w, &forge),
                 merging,
-            )?;
+            )
+            .map_err(|refusal| forge.take().unwrap_or(refusal))?;
             // Every id in the document was tied to one of the chat's repos, and the credential is
             // asked for each of them, not for the first: a document naming repo B is never sent
             // with repo A's token. One that touches none is a request outside a repo.
@@ -1544,6 +1552,8 @@ impl ChatPolicy {
             } else {
                 commands::parse(body, head.content_type.as_deref())?
             };
+            // A head the forge's own rules keep is refused for that rule, not as another's.
+            let forge = Cell::new(None);
             let class = rest::decide(
                 kind,
                 method,
@@ -1552,10 +1562,11 @@ impl ChatPolicy {
                 parsed.as_ref(),
                 repo,
                 objects,
-                &|r, h, w| self.owns_head(r, h, w),
+                &|r, h, w| self.owns_head_noting(r, h, w, &forge),
                 &|r, file| self.dispatches(r, file),
                 merging,
-            )?;
+            )
+            .map_err(|refusal| forge.take().unwrap_or(refusal))?;
             let mut parsed = parsed;
             // A dispatch's `ref` is sent as `refs/heads/<branch>`, the branch that was checked
             // (#8381, N1).
@@ -1813,7 +1824,7 @@ impl ChatPolicy {
         match rules(&repo.host, &repo.path, branch) {
             Ok(false) => Ok(()),
             Ok(true) => Err(Refusal::ForgeProtected),
-            Err(_) => Err(Refusal::ForgeRulesUnread),
+            Err(_) => Err(Refusal::ForgeRulesUnread(repo.kind)),
         }
     }
 
@@ -1856,12 +1867,26 @@ impl ChatPolicy {
     }
 
     fn owns_head(&self, repo: &AllowedRepo, head: &PullHead, write: HeadWrite) -> bool {
+        self.owns_head_noting(repo, head, write, &Cell::new(None))
+    }
+
+    /// [`Self::owns_head`], noting in `forge` the refusal of a head the forge's own rules keep
+    /// ([`Refusal::ForgeProtected`] or [`Refusal::ForgeRulesUnread`], #9296), so the chat is told
+    /// that rule rather than that the branch is not its own.
+    fn owns_head_noting(
+        &self,
+        repo: &AllowedRepo,
+        head: &PullHead,
+        write: HeadWrite,
+        forge: &Cell<Option<Refusal>>,
+    ) -> bool {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
             return false;
         }
         // A write moves the head (#9296); opening a pull request from it moves nothing.
         let opening = matches!(write, HeadWrite::Open | HeadWrite::OpenToDelete);
-        if !opening && self.check_forge_rules(repo, &head.branch).is_err() {
+        if !opening && let Err(refusal) = self.check_forge_rules(repo, &head.branch) {
+            forge.set(Some(refusal));
             return false;
         }
         // Opening a pull request reads only who owns the branch (#7848); every other write is to
@@ -2021,7 +2046,7 @@ fn push_severity(refusal: Refusal) -> u8 {
         // every other command is fine: any other refusal in the push is the push's.
         Refusal::NotYourBranch => 0,
         Refusal::ReleaseOrTag => 1,
-        Refusal::NoAdvertisement | Refusal::AnothersBranchName | Refusal::ForgeRulesUnread => 2,
+        Refusal::NoAdvertisement | Refusal::AnothersBranchName | Refusal::ForgeRulesUnread(_) => 2,
         _ => 3,
     }
 }

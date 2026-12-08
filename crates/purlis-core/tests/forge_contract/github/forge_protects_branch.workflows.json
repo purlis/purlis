@@ -1,0 +1,21 @@
+{
+  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest, repos/rules: Get rules for a branch (a ruleset requires a workflow to pass before merging)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rules/branches/main?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"type\": \"workflows\", \"parameters\": {\"do_not_enforce_on_create\": false, \"workflows\": [{\"path\": \".github/workflows/ci.yml\", \"repository_id\": 1, \"ref\": \"refs/heads/main\"}]}, \"ruleset_source_type\": \"Repository\", \"ruleset_source\": \"acme/api\", \"ruleset_id\": 43}]",
+        "err": ""
+      }
+    }
+  ]
+}

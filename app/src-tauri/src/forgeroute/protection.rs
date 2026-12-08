@@ -14,16 +14,22 @@
 //!   GitHub's rules for the branch and its classic protection, GitLab's protected branch rules.
 //! - **Fail closed.** A repo the run has no record of, a forge that could not be asked and an
 //!   answer that cannot be read are an `Err`, and the core refuses the push.
+//! - **Rules the sign-in may not read** ([`BranchRules::Unreadable`]: GitLab's `401` or `403`
+//!   below Maintainer, for a name not made yet) protect nothing here: purlis's own list, which
+//!   the core reads first, decides. The repo is noted as one whose forge rules are unread
+//!   ([`RunProtection::rules_unread`]), and the doctor's `forge route` row names it. GitLab
+//!   still enforces its rules on such a sign-in, which cannot bypass them.
 //! - **Kept briefly** ([`KEPT_FOR`]), per repo and branch: a push names a branch again within
 //!   seconds (a retry, a fix pushed on top), and a rule the person adds is seen within a
 //!   minute. A read that failed is not kept, so the next push asks again.
 //!
 //! **Tier** (ADR 0069): nothing is stored. The cache is this run's memory.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use purlis_core::forge::backend::BranchRules;
 use purlis_core::forge::proxy::{AllowedRepo, ChatId, CredentialRequest};
 
 /// How long an answer of the forge is kept.
@@ -35,9 +41,9 @@ const MOST_KEPT: usize = 256;
 /// What asks the forge whether its rules protect a branch. A trait so a test stands where the
 /// network would.
 pub trait ProtectionReads: Send + Sync {
-    /// `Ok(true)` where a rule of the forge covers `branch` of `request`'s repo, `Ok(false)`
-    /// where none does, `Err` where the forge could not be asked or its answer read.
-    fn protects(&self, request: &CredentialRequest, branch: &str) -> Result<bool, String>;
+    /// What the forge's rules say of `branch` of `request`'s repo; `Err` where the forge could
+    /// not be asked or its answer read.
+    fn protects(&self, request: &CredentialRequest, branch: &str) -> Result<BranchRules, String>;
 }
 
 /// Each answer the forge gave, by `(host, repo path, branch)`, with when it was read.
@@ -49,6 +55,8 @@ pub struct RunProtection {
     repos: Vec<AllowedRepo>,
     reads: Arc<dyn ProtectionReads>,
     kept: Mutex<Kept>,
+    /// `host/path` of each repo whose rules the sign-in could not read.
+    unread: Mutex<BTreeSet<String>>,
 }
 
 impl RunProtection {
@@ -58,6 +66,7 @@ impl RunProtection {
             repos,
             reads,
             kept: Mutex::new(HashMap::new()),
+            unread: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -89,13 +98,34 @@ impl RunProtection {
         };
         // Not held across the network: another push may ask meanwhile, and both answers are
         // the forge's.
-        let protected = self.reads.protects(&request, branch)?;
+        let protected = match self.reads.protects(&request, branch)? {
+            BranchRules::Protected => true,
+            BranchRules::Open => false,
+            BranchRules::Unreadable => {
+                self.unread
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(format!("{}/{}", key.0, key.1));
+                false
+            }
+        };
         let mut kept = self.kept();
         kept.retain(|_, (at, _)| at.elapsed() < KEPT_FOR);
         if kept.len() < MOST_KEPT {
             kept.insert(key, (Instant::now(), protected));
         }
         Ok(protected)
+    }
+
+    /// `host/path` of each of the run's repos whose forge rules its sign-in could not read: there
+    /// only purlis's own list held a chat's new branches.
+    pub fn rules_unread(&self) -> Vec<String> {
+        self.unread
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
@@ -111,18 +141,18 @@ mod tests {
 
     struct Answers {
         asked: AtomicUsize,
-        answer: Result<bool, String>,
+        answer: Result<BranchRules, String>,
     }
 
     impl ProtectionReads for Answers {
-        fn protects(&self, request: &CredentialRequest, _: &str) -> Result<bool, String> {
+        fn protects(&self, request: &CredentialRequest, _: &str) -> Result<BranchRules, String> {
             assert_eq!(request.repo, "acme/app");
             self.asked.fetch_add(1, Ordering::SeqCst);
             self.answer.clone()
         }
     }
 
-    fn run(answer: Result<bool, String>) -> (RunProtection, Arc<Answers>) {
+    fn run(answer: Result<BranchRules, String>) -> (RunProtection, Arc<Answers>) {
         let answers = Arc::new(Answers {
             asked: AtomicUsize::new(0),
             answer,
@@ -136,7 +166,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_kept_for_the_next_push_of_the_branch() {
-        let (run, answers) = run(Ok(true));
+        let (run, answers) = run(Ok(BranchRules::Protected));
         assert_eq!(run.protects("github.com", "acme/app", "hotfix/1"), Ok(true));
         assert_eq!(run.protects("GitHub.com", "Acme/App", "hotfix/1"), Ok(true));
         assert_eq!(answers.asked.load(Ordering::SeqCst), 1);
@@ -152,8 +182,19 @@ mod tests {
 
     #[test]
     fn a_repo_the_run_has_no_record_of_is_refused_unasked() {
-        let (run, answers) = run(Ok(false));
+        let (run, answers) = run(Ok(BranchRules::Open));
         assert!(run.protects("github.com", "acme/other", "x").is_err());
         assert_eq!(answers.asked.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn rules_the_sign_in_may_not_read_leave_purlis_own_list_to_decide_and_mark_the_repo() {
+        let (run, _) = run(Ok(BranchRules::Unreadable));
+        assert!(run.rules_unread().is_empty());
+        assert_eq!(
+            run.protects("github.com", "acme/app", "task/new"),
+            Ok(false)
+        );
+        assert_eq!(run.rules_unread(), ["github.com/acme/app"]);
     }
 }

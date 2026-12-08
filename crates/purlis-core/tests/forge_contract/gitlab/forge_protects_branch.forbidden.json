@@ -1,0 +1,38 @@
+{
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, refused (403) to a sign-in below Maintainer, and branches.md: Get a single repository branch (protected), which a Developer reads",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/protected_branches?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\": \"403 Forbidden\"}",
+        "err": "glab: 403 Forbidden (HTTP 403)",
+        "status": 403
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/repository/branches/hotfix%2F1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"name\": \"hotfix/1\", \"merged\": false, \"protected\": true, \"default\": false, \"developers_can_push\": false, \"developers_can_merge\": false, \"can_push\": false, \"web_url\": \"https://gitlab.example.com/acme/api/-/tree/hotfix/1\", \"commit\": {\"id\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}",
+        "err": ""
+      }
+    }
+  ]
+}

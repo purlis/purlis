@@ -538,8 +538,8 @@ impl protection::ProtectionReads for NoForgeRules {
         &self,
         _: &purlis_core::forge::proxy::CredentialRequest,
         _: &str,
-    ) -> Result<bool, String> {
-        Ok(false)
+    ) -> Result<purlis_core::forge::backend::BranchRules, String> {
+        Ok(purlis_core::forge::backend::BranchRules::Open)
     }
 }
 
@@ -813,6 +813,9 @@ struct Live {
     /// `(host, path)` of each repo the route covers: what a chat this one starts is held to
     /// ([`ForgeRoutes::guard_handed`], #7870).
     repos: Vec<(String, String)>,
+    /// What the forge's own rules say of the run's branches (#9296), and which repos' rules its
+    /// sign-in could not read.
+    protection: Arc<protection::RunProtection>,
 }
 
 /// Which session each committed run is, and the sessions whose program ended while a start was
@@ -989,9 +992,10 @@ impl ForgeRoutes {
             .with_pin(pin.clone())
             .with_merge_stance((self.seams.merges)(project, floors))
             .with_refusals(refusals_counted_in(project.to_owned()))
-            .with_forge_rules(Arc::new(move |host, path, branch| {
-                protection.protects(host, path, branch)
-            }));
+            .with_forge_rules({
+                let protection = protection.clone();
+                Arc::new(move |host, path, branch| protection.protects(host, path, branch))
+            });
         // Each branch the forge confirms this chat's push made is recorded by the app, under this
         // chat's id: the brokered `purlis worktree push` goes through this same route.
         {
@@ -1171,6 +1175,7 @@ impl ForgeRoutes {
                 inputs,
                 relay,
                 repos: repo_view,
+                protection,
             },
         );
         Ok(Started::Route(Some(params)))
@@ -1848,8 +1853,22 @@ impl ForgeRoutes {
         }
     }
 
-    /// The doctor's `forge route` row for `project`: the proxy up, and a sign-in for every
-    /// recorded host.
+    /// `host/path` of each repo whose forge rules a running chat of `project` could not read with
+    /// its sign-in (#9296): the open side of the route's lock on new branches.
+    fn forge_rules_unread(&self, project: &Path) -> Vec<String> {
+        let mut unread: Vec<String> = self
+            .live()
+            .values()
+            .filter(|live| live.project == project)
+            .flat_map(|live| live.protection.rules_unread())
+            .collect();
+        unread.sort();
+        unread.dedup();
+        unread
+    }
+
+    /// The doctor's `forge route` row for `project`: the proxy up, a sign-in for every recorded
+    /// host, and any repo whose forge rules a running chat's sign-in could not read.
     pub fn row(&self, project: &Path) -> RouteRow {
         let repos = self.seams.recorded.repos(project);
         if repos.is_empty() {
@@ -1875,10 +1894,22 @@ impl ForgeRoutes {
             .cloned()
             .collect();
         if without.is_empty() {
-            RouteRow::ok(&format!(
+            let mut row = RouteRow::ok(&format!(
                 "the proxy is up and signed in on {}",
                 hosts.join(", ")
-            ))
+            ));
+            let unread = self.forge_rules_unread(project);
+            if !unread.is_empty() {
+                row.detail.push_str(&format!(
+                    "; the sign-in could not read the forge's own branch rules of {}, so only \
+                     purlis's own list holds a chat's new branches there",
+                    unread.join(", ")
+                ));
+                row.hint = "the forge still enforces its rules on a sign-in that cannot read \
+                            them; a Maintainer's sign-in would let purlis read them too"
+                    .to_owned();
+            }
+            row
         } else {
             RouteRow::problem(
                 format!("no usable sign-in on {}", without.join(", ")),
@@ -2142,7 +2173,7 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::ForgeProtected => {
             "the push is to a branch the forge's own rules protect: push under another name"
         }
-        Refusal::ForgeRulesUnread => {
+        Refusal::ForgeRulesUnread(_) => {
             "whether the forge protects the branch could not be read, so the push was not sent"
         }
         Refusal::OAuthFlow => "signing in at the forge is not allowed from a chat",

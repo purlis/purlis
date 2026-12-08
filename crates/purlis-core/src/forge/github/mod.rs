@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 use super::backend::{
-    About, Asker, Caller, Capabilities, Capability, Fork, Issues, NewWorkItem, Owner,
+    About, Asker, BranchRules, Caller, Capabilities, Capability, Fork, Issues, NewWorkItem, Owner,
     PushProtection, Reach, Reason, RepoRecord, Repos, Requests, Support, Tier, Unavailable,
     UnknownWhy, Visibility, WorkItems,
 };
@@ -588,15 +588,19 @@ const BRANCH_NOT_FOUND: &str = "Branch not found";
 /// classic protection, protected or not (Q252).
 const NOT_FOUND: &str = "Not Found";
 
-/// The rule types that keep a branch from a chat (#9296): every [`MERGE_GATES`] rule, and one
-/// that restricts who may make the branch.
-const WRITE_GATES: [&str; 6] = [
+/// The rule types that keep a branch from a chat (#9296): every [`MERGE_GATES`] rule, one that
+/// restricts who may make the branch, and the two that gate a merge on a workflow's or a code
+/// scan's result (`workflows`, `code_scanning`), which an admin's bypass skips as it skips the
+/// others.
+const WRITE_GATES: [&str; 8] = [
     "pull_request",
     "required_status_checks",
     "required_deployments",
     "merge_queue",
     "update",
     "creation",
+    "workflows",
+    "code_scanning",
 ];
 
 /// How many of a branch's rules purlis asks GitHub for on one page: a page this full may have a
@@ -886,7 +890,7 @@ impl Requests for GitHub {
         caller: &Caller,
         path: &str,
         branch: &str,
-    ) -> Result<bool, ForgeError> {
+    ) -> Result<BranchRules, ForgeError> {
         let (owner, name) = owner_name(path);
         let repo = format!("repos/{}/{}", quote(owner), quote(name));
         let api = format!(
@@ -902,7 +906,7 @@ impl Requests for GitHub {
             .iter()
             .any(|rule| WRITE_GATES.contains(&rule["type"].as_str().unwrap_or_default()))
         {
-            return Ok(true);
+            return Ok(BranchRules::Protected);
         }
         if rules.len() >= RULES_PER_PAGE {
             return Err(ForgeError::new(format!(
@@ -925,22 +929,24 @@ impl Requests for GitHub {
             refused
         };
         if self.0.found(caller, &api, &doing, missing)?.is_some() {
-            return Ok(true);
+            return Ok(BranchRules::Protected);
         }
         if !not_admin.get() {
-            return Ok(false);
+            return Ok(BranchRules::Open);
         }
         let api = format!("{repo}/branches/{}", quote(branch));
         let doing = format!("reading whether {branch} is protected in {path}");
         let gone = |reply: &super::transport::Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
         let Some(record) = self.0.found(caller, &api, &doing, gone)? else {
-            return Ok(false);
+            return Ok(BranchRules::Open);
         };
-        record["protected"].as_bool().ok_or_else(|| {
-            ForgeError::new(format!(
+        match record["protected"].as_bool() {
+            Some(true) => Ok(BranchRules::Protected),
+            Some(false) => Ok(BranchRules::Open),
+            None => Err(ForgeError::new(format!(
                 "{doing}: GitHub did not say whether it is protected"
-            ))
-        })
+            ))),
+        }
     }
 
     /// The pull request's reviews, oldest first, as GitHub lists them: each one's login, the
