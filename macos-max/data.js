@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796760705027,
+  "lastUpdate": 1796768006782,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -19858,6 +19858,126 @@ window.BENCHMARK_DATA = {
             "value": 132,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 121, 127, 143, 143, 119, 126, 139, 131, 147 ms; worst 147 ms; commit 07b671c75514e63ee76079281d2e2bb8e0a6749d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b11d19d21dce45c7d78679b1bd7dc30338b87448",
+          "message": "Guards read a git write in a double-quoted command substitution, and fail closed where they cannot read one (#9253) (#9290)\n\n* Guards read a git write inside a double-quoted command substitution as an unquoted one (#9253)\n\nA substitution in double quotes still runs its commands; the segment walk\nkept it inside its word. The shared substitution scanner now marks those,\nand the plane-root, project and branch git walks read each one as a line\nof its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* A substitution left open is not read apart: a shell runs nothing of such a text (#9253)\n\nReading one would read the rest of the text again at every one nested in\nit, which the linear-time test caught.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* A quoted arithmetic expansion runs no command, and hash-object is git's own (#9253)\n\nThe replay found two over-refusals the quoted reading reached. A\n\"$(( … ))\" is read for the substitutions inside it, not as a command.\ngit hash-object, which no alias can stand for, joins the plumbing that\nis not looked up as an alias after a writer, which the unquoted reading\nhad over-refused too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* A program a substitution builds and names is read as unread (#9253)\n\n$(echo git …) and a string built the same way for eval, a shell's -c or\na runner may print git's arguments with it, which reading the word as\ngit alone never saw. Where the substitution building a program that may\nbe git names git, the guards that read built programs refuse it unread.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* An eval whose program a substitution builds and names is read as unread (#9253)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* Read an eval's program only on a segment that holds an eval (#9253)\n\nThe eval reading split every segment's wrappers, which the leak guard's\nlinear-time test on a long run of relocations caught.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* Guards read a quoted substitution the scanner used to misread, and fail closed where it cannot read one (#9253)\n\nRound 2 of #9265. Drops #9265's reading of a program a substitution builds\n(#9272 covers that class), which turned four tests red and over-refused\nsubstitutions whose text names .git or github, and $(which git).\n\nThe scanner reads an unquoted backtick's body, a $(( that closes early, a #\nafter an escaped character, a << shift in arithmetic, a case after a\nsubstitution's close, a substitution glued to a quoted word, and an escaped\nopener in a double-quoted string handed to a shell, eval or a runner. Where\nit cannot read the line as written to its end, a line that names git is\nrefused as unread.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ABBV44B19YNX1ZJ1R1VSEB\nPurlis-Persona: steward\n\n* A text left open says so, a quoted heredoc script is read once a level, and the new scanning is timed (#9253, #9265)\n\nThe fail-closed doubt for a text the scanner finds left open now says\nit cannot tell where the text ends, not that it is nested too deeply.\nRe-records bra on the 23 generated plane-root rows that end in an\nunclosed substitution and name git (fixtures/corpora/README.md).\n\nA script a heredoc in a quoted substitution feeds a shell is read inside\nthat substitution's body only, not again as the outer text's script, so\neach nesting level reads it once (was twice). Adds linear-time shapes\nfor the escaped re-read with a runner, the backtick body re-read and the\nnested heredoc-in-quoted-substitution case.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BC4YAW003022CPJSH1KM6M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T20:25:32Z",
+          "tree_id": "a7cf1ec9eb0db6ef5992bc52f867f97b1f176334",
+          "url": "https://github.com/purlis/purlis/commit/b11d19d21dce45c7d78679b1bd7dc30338b87448"
+        },
+        "date": 1796767996039,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 40, 36, 38, 42, 40, 41, 42, 50 ms; worst 50 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 46, 41, 44, 43, 43, 44, 42, 47, 43 ms; worst 52 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 66, 50, 51, 50, 52, 50, 52, 50, 52 ms; worst 66 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 50, 54, 50, 49, 50, 47, 51, 46, 51 ms; worst 59 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 49, 49, 39, 51, 37, 47, 41, 49, 48 ms; worst 51 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 307,
+            "unit": "ms",
+            "extra": "median of 10 switches: 301, 300, 304, 305, 309, 324, 317, 305, 310, 309 ms; worst 324 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 46, 40, 41, 47, 49, 66, 45, 39, 51 ms; worst 66 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 123,
+            "unit": "ms",
+            "extra": "median of 10 switches: 124, 141, 126, 121, 128, 101, 123, 116, 123, 123 ms; worst 141 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 39, 41, 47, 41, 42, 38, 42, 44 ms; worst 47 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 35, 38, 43, 39, 38, 39, 39, 38, 40, 38 ms; worst 43 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 46, 43, 44, 41, 44, 43, 43, 42, 44 ms; worst 46 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 34, 41, 47, 38, 43, 40, 44, 39, 43 ms; worst 59 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 41, 52, 48, 44, 47, 44, 41, 46 ms; worst 52 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 277, 264, 265, 278, 255, 265, 268, 263, 262, 257 ms; worst 278 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 45, 41, 52, 38, 52, 68, 51, 71, 41 ms; worst 71 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 137, 125, 144, 129, 127, 120, 124, 126, 131, 129 ms; worst 144 ms; commit b11d19d21dce45c7d78679b1bd7dc30338b87448, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
