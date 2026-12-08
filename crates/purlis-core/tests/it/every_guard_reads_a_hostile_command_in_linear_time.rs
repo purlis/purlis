@@ -736,6 +736,20 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
         ),
         (
+            // Options a wrapper's grammar cannot place, each holding a substitution: the
+            // command was placed again at each substitution, each placing read every option
+            // before it, and each option reported all the words after it (#9240: 4.3 s at 8 KB
+            // and over two minutes at 64 KB in release).
+            "options holding substitutions behind a wrapper",
+            Box::new(|b| format!("env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // And with no substitution: each option still reported all the words after it
+            // (#9240: 7.9 s at 64 KB in release).
+            "options no grammar places behind a wrapper",
+            Box::new(|b| format!("sudo {}", fill("-x ", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(

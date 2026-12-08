@@ -110,21 +110,35 @@ struct Named {
     stands: bool,
 }
 
-/// [`Named`] of `words`, which no redirection leads, and `last` after them, and what words after
-/// those can change.
-fn placed(words: &[String], last: Option<String>) -> (Named, shellwrap::MoreWords) {
+/// [`Named`] of `words`, which no redirection leads, and `last` after them, what words after
+/// those can change, and the wrapper whose options the walk was reading when they ran out.
+fn placed(words: &[String], last: Option<String>) -> (Named, shellwrap::MoreWords, Option<Options>) {
     let mut words = words.to_vec();
     words.extend(last);
     let words = without_leading_redirections(&words);
     if words.is_empty() {
-        return (Named::default(), shellwrap::MoreWords::MayChangeIt);
+        return (Named::default(), shellwrap::MoreWords::MayChangeIt, None);
     }
-    let it = shellwrap::split_env_chdir(&words);
+    let (it, open) = shellwrap::split_env_chdir_open(&words);
     let named = Named {
         name: program_named(&it),
         stands: !it.prog.is_empty(),
     };
-    (named, shellwrap::more_words(&it))
+    let options = open.map(|wrapper| Options {
+        wrapper,
+        unplaced: it.unplaced,
+        named: named.clone(),
+    });
+    (named, shellwrap::more_words(&it), options)
+}
+
+/// The words of a command ran out among a wrapper's options ([`shellwrap::split_env_chdir_open`]).
+struct Options {
+    wrapper: String,
+    /// [`shellwrap::Invocation::unplaced`] of the words.
+    unplaced: bool,
+    /// [`Named`] of the words, which an option after them does not change.
+    named: Named,
 }
 
 /// Whether the walk to the program takes `word` as an assignment and nothing else.
@@ -261,6 +275,16 @@ struct Program {
     asked: Option<usize>,
     /// The last answer for `words` and a word after them: how many there were, and that word.
     last: Option<(usize, String, Named)>,
+    /// Where `words` end among a wrapper's options, as they were last placed: a word after them
+    /// that is an option changing nothing the walk names is left out of them, as a third
+    /// assignment is ([`Program::left_out`]). A command of many options, each holding a
+    /// substitution, was placed whole at each of them, and each placing was as long as the
+    /// command (#9240).
+    options: Option<Options>,
+    /// The word being read is the value of an option left out, and is left out with it.
+    value_next: bool,
+    /// How many `words` there were when they were last placed to find [`Self::options`].
+    probed: usize,
 }
 
 impl Program {
@@ -294,7 +318,8 @@ impl Program {
         // Settled on the whole words alone: the last may be one cut short.
         if self.settled.is_none() && self.asked != Some(self.words.len()) {
             self.asked = Some(self.words.len());
-            let (named, more) = placed(rest, None);
+            let (named, more, options) = placed(rest, None);
+            self.options = options;
             match more {
                 shellwrap::MoreWords::MayChangeIt => {}
                 shellwrap::MoreWords::ChangeNothing => self.settled = Some((named, false)),
@@ -308,6 +333,12 @@ impl Program {
                 return named.clone();
             }
         }
+        // The prefix ends in the value of an option left out, which names nothing either.
+        if self.value_next
+            && let Some(options) = &self.options
+        {
+            return options.named.clone();
+        }
         let last = self.kept(tail);
         if let Some((words, word, named)) = &self.last
             && *words == self.words.len()
@@ -315,7 +346,7 @@ impl Program {
         {
             return named.clone();
         }
-        let named = placed(rest, Some(last.clone()).filter(|w| !w.is_empty())).0;
+        let (named, _, _) = placed(rest, Some(last.clone()).filter(|w| !w.is_empty()));
         self.last = Some((self.words.len(), last, named.clone()));
         named
     }
@@ -335,6 +366,9 @@ impl Program {
         if word == "--" && matches!(self.settled, Some((_, true))) {
             self.settled = None;
         }
+        if self.left_out(&word) {
+            return;
+        }
         if let [.., one, two] = self.words.as_slice()
             && assigns(one)
             && assigns(two)
@@ -343,10 +377,47 @@ impl Program {
             return;
         }
         self.words.push(word);
+        self.options = None;
         if self.redirected < self.words.len()
             && let Some(taken) = redirection_takes(&self.words[self.redirected])
         {
             self.redirected += taken;
+        }
+    }
+}
+
+impl Program {
+    /// Whether `word`, read after `words`, changes nothing the walk names from them and the
+    /// words after it: an option of the wrapper `words` end among the options of, taken alone or
+    /// with its value, that moves where the program runs or what it may open and no more
+    /// ([`shellwrap::OptionWord`]). The walk reads on among the same options after it, so what
+    /// was true of `words` is true again of the next word.
+    fn left_out(&mut self, word: &str) -> bool {
+        if std::mem::take(&mut self.value_next) {
+            return true;
+        }
+        if self.settled.is_some() || self.redirected >= self.words.len() {
+            return false;
+        }
+        // Words read all at once, with no answer asked between them (a join read again from
+        // its start), were never placed: an option among them places them, once the words
+        // have doubled since they last were, so all such placings come to a few times the
+        // command's length.
+        if self.options.is_none() && word.starts_with('-') && self.words.len() >= 2 * self.probed
+        {
+            self.probed = self.words.len();
+            self.options = placed(&self.words[self.redirected..], None).2;
+        }
+        let Some(options) = &self.options else {
+            return false;
+        };
+        match shellwrap::option_word(&options.wrapper, word, options.unplaced) {
+            shellwrap::OptionWord::Counts => false,
+            shellwrap::OptionWord::Alone => true,
+            shellwrap::OptionWord::WithItsValue => {
+                self.value_next = true;
+                true
+            }
         }
     }
 }
@@ -488,7 +559,7 @@ mod tests {
     }
 
     /// Words the walk to a program reads, and the headers the executor scan cuts.
-    const PIECES: [&str; 90] = [
+    const PIECES: [&str; 99] = [
         "env",
         "sudo",
         "timeout",
@@ -580,9 +651,19 @@ mod tests {
         "su",
         "$(x)",
         "`x`",
+        // Options a wrapper's grammar places, alone or with a value, and ones it cannot (#9240).
+        "-i",
+        "-C",
+        "-n",
+        "-iu",
+        "-ix",
+        "--chdir",
+        "--unset",
+        "--preserve-env",
+        "-0",
     ];
 
-    const FRONTS: [&str; 16] = [
+    const FRONTS: [&str; 19] = [
         "",
         "env ",
         "watch ",
@@ -599,6 +680,9 @@ mod tests {
         "> f ",
         "2 ",
         "{fd} ",
+        "env -x ",
+        "sudo -u root ",
+        "nice -n 5 ",
     ];
 
     proptest! {
@@ -633,6 +717,37 @@ mod tests {
                     "{:?} from {} to {}", text, saved, at
                 );
                 at += steps.next().expect("a cycle");
+            }
+        }
+    }
+
+    /// A command of many options, each holding a substitution, is placed at each of them, and
+    /// each placing read all the options before it, and each option the rest after it (#9240).
+    /// The options change nothing the walk names, so they are left out of the words placed.
+    #[test]
+    fn options_that_change_no_program_are_left_out_of_the_words_placed() {
+        for front in ["env ", "sudo ", "env -x ", "sudo -u root env "] {
+            for unit in ["-x$(a<<A) ", "-i$(a<<A) ", "-u $(a<<A) ", "-u x$(a<<A) "] {
+                let text = format!("{front}{}", unit.repeat(400));
+                let line = Line::of(&text);
+                let mut handed = Handed::new(0);
+                let mut answers = 0usize;
+                for at in 0..line.len() {
+                    if line.starts_with(at, "$(") {
+                        assert_eq!(
+                            handed.runs(&line, at, false),
+                            read_whole(&line, 0, at, false),
+                            "{front}{unit} at {at}"
+                        );
+                        answers += 1;
+                    }
+                }
+                assert_eq!(answers, 400);
+                assert!(
+                    handed.program.words.len() <= 8,
+                    "{front}{unit}: {} words placed",
+                    handed.program.words.len()
+                );
             }
         }
     }
