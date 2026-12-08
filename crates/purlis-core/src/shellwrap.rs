@@ -1629,6 +1629,21 @@ pub fn shell_scripts_of(prog: &str, argv: &[String]) -> Vec<String> {
     out
 }
 
+/// Every script a segment, already read by [`split_env`], hands a shell to run where the segment
+/// runs: [`shell_scripts_of`]'s (a shell's `-c`, `eval`'s words, the string a runner such as
+/// `watch`, `flock -c`, `script -c` or GNU parallel hands `sh -c`) and a here-string's
+/// ([`here_string_script_of`]). For a guard that walks a line segment by segment and reads such
+/// a script as a line of its own, from the place the walk has reached (#9244).
+pub fn scripts_handed_on(prog: &str, argv: &[String]) -> Vec<String> {
+    let mut out = shell_scripts_of(prog, argv);
+    if let Some(script) = here_string_script_of(prog, argv)
+        && !out.contains(&script)
+    {
+        out.push(script);
+    }
+    out
+}
+
 /// The long options the shells document as taking the next word as their value.
 const SHELL_LONG_VALUE: [&str; 3] = ["--rcfile", "--init-file", "--emulate"];
 
