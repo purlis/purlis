@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796703751861,
+  "lastUpdate": 1796707851666,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -18300,6 +18300,126 @@ window.BENCHMARK_DATA = {
             "value": 133.5,
             "unit": "ms",
             "extra": "median of 10 switches: 138, 138, 151, 122, 141, 140, 125, 129, 128, 128 ms; worst 151 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "109946db2766d07d0c8e36dbb9a63930451371e5",
+          "message": "Guards that explain a git write read a script handed to a shell where it runs (#9244) (#9257)\n\n* Guards that explain a git write read a script handed to a shell where it runs (#9244)\n\nThe project-git and branch-folder arms read a line segment by segment, and\nnever read a script a segment hands a shell: a shell's -c, eval's words, or\nthe string a runner such as watch hands sh -c. They now read each as a line\nof its own, from where the walk has reached (shellwrap::scripts_handed_on).\nThe heredoc reader also counts the string runners among the programs that\nrun a substitution they are handed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99FGWFRG6BCR96K38B3ZZ22\nPurlis-Persona: steward\n\n* Format (#9244)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99FGWFRG6BCR96K38B3ZZ22\nPurlis-Persona: steward\n\n* Name the guards a handed string reaches, and hold eval -- through the new reader (#9244)\n\nThe test file and the changes note said every guard and wherever the string is; they now say\nthe project and branch git guards. Adds a test that eval -- followed by a quoted git write is\nrefused, now that #9245's eval -- reading and scripts_handed_on are both in.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99T783GHF9NGNBXD2BANE3D\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T04:29:06Z",
+          "tree_id": "fcbb2ceaeff5773d471978c634c3ec7196be6370",
+          "url": "https://github.com/purlis/purlis/commit/109946db2766d07d0c8e36dbb9a63930451371e5"
+        },
+        "date": 1796707844240,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 42, 39, 41, 40, 43, 40, 39, 45 ms; worst 47 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 43, 56, 45, 42, 43, 42, 44, 42 ms; worst 56 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 52, 49, 48, 57, 51, 52, 49, 51, 49 ms; worst 57 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 54, 51, 47, 51, 48, 47, 47, 47, 45 ms; worst 54 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 39, 50, 50, 41, 37, 40, 41, 39, 39 ms; worst 50 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 305.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 310, 305, 317, 297, 306, 305, 316, 303, 303, 311 ms; worst 317 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 51, 40, 43, 41, 51, 42, 46, 47 ms; worst 51 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 131,
+            "unit": "ms",
+            "extra": "median of 10 switches: 141, 151, 130, 147, 150, 131, 131, 125, 125, 131 ms; worst 151 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 41, 42, 43, 39, 41, 40, 39, 46 ms; worst 47 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 41, 37, 38, 37, 39, 39, 37, 41 ms; worst 41 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 40, 41, 40, 42, 40, 43, 40, 44 ms; worst 44 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 41, 39, 45, 41, 40, 43, 43, 41 ms; worst 45 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 36, 43, 40, 54, 39, 41, 37, 49, 36 ms; worst 54 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 261,
+            "unit": "ms",
+            "extra": "median of 10 switches: 271, 261, 258, 286, 284, 258, 257, 261, 260, 280 ms; worst 286 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 41, 53, 48, 68, 45, 62, 47, 65, 45 ms; worst 68 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 149, 127, 131, 145, 122, 126, 127, 157, 133, 128 ms; worst 157 ms; commit 109946db2766d07d0c8e36dbb9a63930451371e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
