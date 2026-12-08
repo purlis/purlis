@@ -586,7 +586,7 @@ impl<W: notify::Watcher + Send + 'static> BranchWatch<W> {
         let handle = Arc::downgrade(&self.inner);
         let reader = self.reader.clone();
         let told = Arc::clone(&self.told);
-        let config = self.config;
+        let config = self.config.clone();
         let how_of = self.how_of;
         let wanted = wanted.clone();
         let _ = std::thread::Builder::new()
@@ -669,7 +669,13 @@ impl<W: notify::Watcher + Send + 'static> BranchWatch<W> {
     /// each branch that something moved in to its worker. The thread ends when the watcher is
     /// dropped, which drops the sending half it reads.
     fn start(&self, trees: Trees) -> Result<W, String> {
-        start::<W>(&self.inner, &self.reader, &self.told, self.config, trees)
+        start::<W>(
+            &self.inner,
+            &self.reader,
+            &self.told,
+            self.config.clone(),
+            trees,
+        )
     }
 }
 

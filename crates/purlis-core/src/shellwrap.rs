@@ -1454,8 +1454,11 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<Open>) {
                         .unwrap_or_else(|_| shellseg::py_split(&value));
                     // The words go in front: only the ones behind them were read already.
                     covered = covered.min(toks.len());
-                    for (k, word) in unpacked.into_iter().enumerate() {
-                        toks.insert(k, word);
+                    // Pushed onto the front from the last word back, each in constant time: put
+                    // in place one by one, each moved the words after it, so a long packed
+                    // string before a long tail cost their product (#9258).
+                    for word in unpacked.into_iter().rev() {
+                        toks.push_front(word);
                     }
                     continue;
                 }
