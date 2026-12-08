@@ -36,6 +36,11 @@ pins the tauri behaviour.
 - `src/lib.rs`: the module, declared.
 - `Cargo.toml`: tauri's `unstable` feature, which `Manager::webviews` and `Manager::get_webview`
   need. The app turns it on already, for `add_child`.
+- `Cargo.toml`: on Linux, the gtk-rs stack tauri 2.13 is built on (gtk 0.19, glib and cairo-rs
+  0.22, webkit2gtk 3, javascriptcore-rs 2) in place of 1.5.1's (gtk 0.18, webkit2gtk 2), since
+  only one copy of each GTK library may be linked. These are the versions upstream's
+  2.0.0-next.1 asks for, and its calls into them in `src/platform/linux.rs` are the same as
+  1.5.1's, so the source needs no change for it.
 
 Child webviews are still not offered as window handles, as upstream intended. The window they
 are in is.
