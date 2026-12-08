@@ -64,7 +64,6 @@ import {
   SubmenuTrigger as AriaSubmenuTrigger,
   Text as AriaText,
   type Key,
-  type KeyboardEvent as AriaKeyboardEvent,
   type MenuItemProps as AriaMenuItemProps,
   type MenuProps as AriaMenuProps,
   type MenuSectionProps as AriaMenuSectionProps,
@@ -348,7 +347,6 @@ export function Menu<T extends object = object>({
   footer,
   filter,
   listRef,
-  onKeyDown,
   onPointerEnter,
   onPointerLeave,
   className,
@@ -412,18 +410,6 @@ export function Menu<T extends object = object>({
                     ? { autoFocus: false }
                     : {})}
                   {...(labelledBy === null ? (NOT_BY_ITS_TRIGGER as object) : {})}
-                  // **The owner's key goes on to the menu's surface**: React Aria hears a menu's
-                  // own `onKeyDown` through `useKeyboard` (react-aria 3.54), which stops a key
-                  // there unless told to go on, and Escape would then never reach the popover
-                  // that closes on it.
-                  {...(onKeyDown === undefined
-                    ? {}
-                    : {
-                        onKeyDown: (event: AriaKeyboardEvent) => {
-                          event.continuePropagation();
-                          onKeyDown(event);
-                        },
-                      })}
                   {...(filter === undefined
                     ? {}
                     : {
