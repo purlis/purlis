@@ -1845,6 +1845,21 @@ pub fn shell_scripts_of(prog: &str, argv: &[String]) -> Vec<String> {
     out
 }
 
+/// Every script a segment, already read by [`split_env`], hands a shell to run where the segment
+/// runs: [`shell_scripts_of`]'s (a shell's `-c`, `eval`'s words, the string a runner such as
+/// `watch`, `flock -c`, `script -c` or GNU parallel hands `sh -c`) and a here-string's
+/// ([`here_string_script_of`]). For a guard that walks a line segment by segment and reads such
+/// a script as a line of its own, from the place the walk has reached (#9244).
+pub fn scripts_handed_on(prog: &str, argv: &[String]) -> Vec<String> {
+    let mut out = shell_scripts_of(prog, argv);
+    if let Some(script) = here_string_script_of(prog, argv)
+        && !out.contains(&script)
+    {
+        out.push(script);
+    }
+    out
+}
+
 /// The long options the shells document as taking the next word as their value.
 const SHELL_LONG_VALUE: [&str; 3] = ["--rcfile", "--init-file", "--emulate"];
 
@@ -1878,6 +1893,13 @@ pub(crate) fn shell_options(
     argv: &[String],
     unknown_takes_a_value: bool,
 ) -> (bool, Option<&String>) {
+    let (dash_c, at) = shell_options_end(argv, unknown_takes_a_value);
+    (dash_c, argv.get(at))
+}
+
+/// [`shell_options`], with where its first operand stands: an index into `argv`, which may be
+/// past its end where the options take every word (`bash -c`, `bash -o`).
+pub(crate) fn shell_options_end(argv: &[String], unknown_takes_a_value: bool) -> (bool, usize) {
     let mut dash_c = false;
     let mut i = 1;
     while let Some(a) = argv.get(i) {
@@ -1907,7 +1929,7 @@ pub(crate) fn shell_options(
         }
         i += 1;
     }
-    (dash_c, argv.get(i))
+    (dash_c, i)
 }
 
 /// fish's keywords that run the command after them: `true; and git push`, `false; or git

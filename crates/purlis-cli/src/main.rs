@@ -2461,8 +2461,8 @@ fn payload_within(limit: Duration) -> Option<String> {
 /// The rule a refused tool hook word this binary does not answer is recorded under.
 const UNKNOWN_HOOK_RULE: &str = "unknown-hook";
 
-/// The rule a tool call refused because its guard crashed is recorded under.
-pub(crate) const GUARD_CRASHED_RULE: &str = "guard-crashed";
+/// The rule a tool call refused because its guard crashed is recorded under: the gate's own.
+pub(crate) const GUARD_CRASHED_RULE: &str = purlis_core::toolgate::CRASHED;
 
 /// The rule a tool call refused because its guard did not answer in time is recorded under.
 const GUARD_UNANSWERED_RULE: &str = "guard-unanswered";

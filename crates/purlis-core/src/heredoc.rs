@@ -1457,10 +1457,12 @@ pub fn heredoc_could_run(line: &Line, start: usize) -> bool {
     CouldRun::new(line).at(start)
 }
 
-/// Programs that run an argument as a shell command line — `su -c`, `runuser`, `script -c` —
-/// and are no shell or interpreter themselves. Kept to [`handed::Handed::runs`] for the
-/// reason [`SOURCING`] is: `script` names a file far more often than it runs one.
-const RUNS_ITS_ARGUMENTS: [&str; 3] = ["su", "runuser", "script"];
+/// Programs that run an argument as a shell command line — `su -c`, `runuser`, `script -c`,
+/// and the runners [`shellwrap`] reads a string of (`watch`, which hands `sh -c` its words,
+/// `flock -c` and GNU `parallel`, #9244) — and are no shell or interpreter themselves. Kept to
+/// [`handed::Handed::runs`] for the reason [`SOURCING`] is: `script` names a file far more often
+/// than it runs one.
+const RUNS_ITS_ARGUMENTS: [&str; 6] = ["su", "runuser", "script", "watch", "flock", "parallel"];
 
 /// `words` with the redirections in front of the program removed, target and all.
 ///
@@ -4315,6 +4317,28 @@ mod tests {
             );
         }
         assert!(scripts_a_shell_reads("echo \"$(cat <<'E'\ngit add -A\nE\n)\" | wc -l").is_empty());
+    }
+
+    /// A substitution a string runner is handed runs, as one `script -c` is handed does: `watch`
+    /// hands `sh -c` its words, and `flock -c` and GNU parallel run theirs through a shell
+    /// (#9244). The body of one `echo` is handed is data.
+    #[test]
+    fn a_body_a_string_runner_is_handed_runs() {
+        for front in [
+            "watch",
+            "watch -n 5",
+            "flock /tmp/l -c",
+            "script -q -c",
+            "parallel",
+        ] {
+            let cmd = format!("{front} \"$(cat <<'E'\ngit add -A\nE\n)\"");
+            assert!(
+                commands_a_shell_runs(&cmd).contains("git add -A"),
+                "{cmd:?}"
+            );
+        }
+        let data = "echo \"$(cat <<'E'\ngit add -A\nE\n)\"";
+        assert!(!commands_a_shell_runs(data).contains("git add -A"));
     }
 
     #[test]
