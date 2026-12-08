@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796697283477,
+  "lastUpdate": 1796703751861,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -18180,6 +18180,126 @@ window.BENCHMARK_DATA = {
             "value": 130.5,
             "unit": "ms",
             "extra": "median of 10 switches: 149, 136, 146, 133, 127, 128, 128, 138, 127, 126 ms; worst 149 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a",
+          "message": "Substitutions in one env -S word or one option are read in linear time (#9204) (#9252)\n\n* A command's substitutions are each asked about a prefix of its words, read once (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* Linear-time rows for substitutions of two heredocs each, and a long word read once (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* coproc's name settles only once the word after it is read; changelog (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* Substitutions behind a wrapper, coproc's name or a descriptor are read in linear time (#9194)\n\nA long word with a substitution in it is handed to the walk as a short word it reads the\nsame, and the walk's answer is kept until the words or that stand-in change. A descriptor\nwith a whole word after it that is no redirection settles as the program. The prefix test\nis a proptest.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98B63J67Q1ZTDT3VYFXPSYZ\nPurlis-Persona: steward\n\n* WIP, not ready: spell a substitution-filled word for env -S and env -x in linear time (#9204)\n\nThe equivalence test still fails on some quote and backslash forms. Do not push or merge.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98HVP99CYHZC3K6RTHGF0NN\nPurlis-Persona: steward\n\n* Substitutions in one env -S word or one option are read in linear time (#9204)\n\nA word full of substitutions was handed to the walk whole once an option that\nsplits a string had been read, and whenever it was an option. Both now have a\nshort spelling when they hold no quote and no backslash, and the unchanged front\nof a long word is no longer copied to ask whether the answer is the last one.\nQuoted and backslashed forms are read as before (#9219).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98HVP99CYHZC3K6RTHGF0NN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T03:13:59Z",
+          "tree_id": "8880962a6cac3073fcb1a89c598335b5a5bfb26c",
+          "url": "https://github.com/purlis/purlis/commit/bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a"
+        },
+        "date": 1796703744612,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 40, 41, 42, 40, 41, 41, 39, 41 ms; worst 47 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 44, 45, 45, 43, 41, 44, 43, 43, 42 ms; worst 56 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 50, 46, 51, 51, 52, 47, 52, 48, 51 ms; worst 52 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 50, 49, 50, 50, 48, 50, 51, 49 ms; worst 51 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 37, 47, 41, 47, 36, 53, 40, 44, 37 ms; worst 53 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 310.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 313, 309, 310, 319, 306, 310, 322, 311, 310, 323 ms; worst 323 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 38, 43, 41, 41, 53, 43, 55, 41 ms; worst 55 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130,
+            "unit": "ms",
+            "extra": "median of 10 switches: 146, 132, 131, 140, 128, 132, 128, 125, 129, 126 ms; worst 146 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 39, 39, 38, 41, 39, 39, 40, 46 ms; worst 46 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 38, 38, 41, 39, 40, 38, 38, 41 ms; worst 42 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 43, 40, 43, 40, 42, 42, 43, 41, 43 ms; worst 43 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 37, 40, 41, 44, 42, 40, 43, 44, 41 ms; worst 44 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 38, 44, 40, 43, 41, 40, 40, 46, 42 ms; worst 49 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 266.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 271, 269, 262, 277, 281, 259, 259, 264, 258, 279 ms; worst 281 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 51, 41, 46, 42, 42, 37, 67, 36, 50 ms; worst 67 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 133.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 138, 138, 151, 122, 141, 140, 125, 129, 128, 128 ms; worst 151 ms; commit bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
