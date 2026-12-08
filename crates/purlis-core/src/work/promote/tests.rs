@@ -280,7 +280,7 @@ fn an_issue_promoted_on_a_public_repo_carries_no_label_and_stays_the_workspaces_
     let folded = log::fold(root);
     assert_eq!(
         folded.items_of("alpha"),
-        [issue.clone()],
+        std::slice::from_ref(&issue),
         "the workspace still holds the item, as the issue it became"
     );
     let listed = list::of(&ws, &folded).unwrap();
