@@ -1922,20 +1922,6 @@ pub struct HandedScript {
     pub by_find: bool,
 }
 
-/// Programs that run the command after their own words without being one of [`WRAPPERS`] every
-/// guard reads through: a candidate for the command is each later word that names a shell, a
-/// runner, a wrapper or git ([`commands_after_a_runner`]).
-const RUNS_A_COMMAND_AFTER: [&str; 8] = [
-    "chronic",
-    "strace",
-    "ltrace",
-    "systemd-run",
-    "nsenter",
-    "chroot",
-    "unshare",
-    "screen",
-];
-
 /// tmux's commands that hand `sh -c` a string ([`tmux_scripts`]).
 const TMUX_RUNS: [&str; 10] = [
     "new-session",
@@ -1950,8 +1936,8 @@ const TMUX_RUNS: [&str; 10] = [
     "run",
 ];
 
-/// How many later words of a program in [`RUNS_A_COMMAND_AFTER`] are each read as the start of
-/// the command it runs. Keeps the reading linear in the segment.
+/// How many later words of a program that name a shell are each read as the start of the
+/// command it may run ([`commands_after_a_runner`]). Keeps the reading linear in the segment.
 const MOST_COMMAND_STARTS: usize = 4;
 
 /// **Every script a segment hands a shell to run** (#9254), already read by [`split_env`]: the
@@ -1966,12 +1952,18 @@ const MOST_COMMAND_STARTS: usize = 4;
 /// - the command a `find -exec`, `-execdir`, `-ok` or `-okdir` runs, as a command line;
 /// - the `-c` script of a shell the shell names from a value (`$SHELL -c`, `"$SHELL" -c`,
 ///   `S=sh; $S -c`), read as bash reads its options: it may be any shell;
-/// - the command a program such as `chronic`, `strace` or `chroot` runs after its own words
-///   ([`RUNS_A_COMMAND_AFTER`]), the string `tmux new-session` hands `sh -c`, and the string
-///   `npx -c` and `npm exec -c` run;
+/// - the shell any other program may run after its own words (`chronic`, `strace`, `chroot`,
+///   `uv run`, `nix develop -c`, …): each later word that names a shell is read as the start of
+///   a command ([`commands_after_a_runner`]), the class and not a list of runners; the string
+///   `tmux new-session` hands `sh -c`, and the string `npx -c` and `npm exec -c` run;
 /// - and, for each script above that holds a command substitution (`bash -c "$(echo …)"`),
 ///   what each command in it could print ([`crate::floorguard::fed_lines`]), read as a script
 ///   too: the string the shell builds may be that.
+///
+/// Each is read from the words as the lexer split them and again with each run of words a `$(`
+/// leaves open joined back ([`rejoined_at_open_substitutions`]): inside a double-quoted `$( … )`
+/// an inner double quote is read as closing the outer one, so `bash -c "$(echo "…")"` reaches
+/// this as the words `$(echo …`, its words and `…)`.
 ///
 /// What a pipe feeds a shell reading its stdin, and what a substitution the lexer split off the
 /// words prints, are the line's: [`handed_scripts_in`] adds them. A wrapper's own chdir is the
@@ -1983,6 +1975,47 @@ const MOST_COMMAND_STARTS: usize = 4;
 /// another machine (`ssh host '…'`) and what runs in a container (`docker run … sh -c`). Each
 /// is a language or a machine of its own, not a shell on this one.
 pub fn handed_scripts(prog: &str, argv: &[String]) -> Vec<HandedScript> {
+    let mut out = handed_scripts_as_split(prog, argv);
+    if let Some(words) = rejoined_at_open_substitutions(argv) {
+        for script in handed_scripts_as_split(prog, &words) {
+            if !out.iter().any(|h| h.text == script.text) {
+                out.push(script);
+            }
+        }
+    }
+    out
+}
+
+/// `argv` with each run of words that a `$(` leaves open joined back into one word, through the
+/// word that closes it (or the last), or `None` where no word leaves one open.
+fn rejoined_at_open_substitutions(argv: &[String]) -> Option<Vec<String>> {
+    let open = |w: &str| w.matches('(').count() as isize - w.matches(')').count() as isize;
+    let mut out = Vec::with_capacity(argv.len());
+    let mut joined = false;
+    let mut words = argv.iter();
+    while let Some(word) = words.next() {
+        let mut depth = open(word);
+        if !word.contains("$(") || depth <= 0 {
+            out.push(word.clone());
+            continue;
+        }
+        let mut text = word.clone();
+        while depth > 0 {
+            let Some(next) = words.next() else {
+                break;
+            };
+            text.push(' ');
+            text.push_str(next);
+            depth += open(next);
+        }
+        joined = true;
+        out.push(text);
+    }
+    joined.then_some(out)
+}
+
+/// [`handed_scripts`] of `argv` as it is split.
+fn handed_scripts_as_split(prog: &str, argv: &[String]) -> Vec<HandedScript> {
     let mut texts: Vec<String> = Vec::new();
     let push = |texts: &mut Vec<String>, text: String| {
         if !texts.contains(&text) {
@@ -2008,7 +2041,9 @@ pub fn handed_scripts(prog: &str, argv: &[String]) -> Vec<HandedScript> {
     for script in built_shell_scripts(prog, argv) {
         push(&mut texts, script);
     }
-    if RUNS_A_COMMAND_AFTER.contains(&base.as_str()) {
+    // A shell, `eval`, git and `find` are read by their own grammar above; any other program
+    // with a shell among its words may run it.
+    if !is_string_shell(prog) && !matches!(base.as_str(), "eval" | "git" | "find") {
         for script in commands_after_a_runner(argv) {
             push(&mut texts, script);
         }
@@ -2253,21 +2288,16 @@ fn built_shell_scripts(prog: &str, argv: &[String]) -> Vec<String> {
     out
 }
 
-/// The command a program in [`RUNS_A_COMMAND_AFTER`] runs, as a command line, from each of its
-/// first [`MOST_COMMAND_STARTS`] later words that names a shell, `eval`, `source`, git, one of
-/// [`WRAPPERS`] or [`STRING_RUNNERS`]: where its own options take a value is not read, so each
-/// such word may be where the command starts.
+/// The command a program may run after its own words, as a command line, from each of its first
+/// [`MOST_COMMAND_STARTS`] later words that names a shell (`chronic sh -c '…'`,
+/// `uv run bash -c '…'`): which of its options take a value, and where its command starts, is
+/// not read, so each such word may be where the command starts. The class, as the heredoc reader
+/// asks it of a line ([`crate::heredoc::line_runs_text`]), not a list of runners (#9254).
 fn commands_after_a_runner(argv: &[String]) -> Vec<String> {
     argv.iter()
         .enumerate()
         .skip(1)
-        .filter(|(_, w)| {
-            let base = base_lower(w);
-            is_string_shell(w)
-                || matches!(base.as_str(), "eval" | "git" | "source" | ".")
-                || WRAPPERS.contains(&base.as_str())
-                || STRING_RUNNERS.contains(&base.as_str())
-        })
+        .filter(|(_, w)| is_string_shell(w))
         .take(MOST_COMMAND_STARTS)
         .map(|(at, _)| quoted_line(&argv[at..]))
         .collect()
@@ -2597,7 +2627,9 @@ pub fn runs_a_script_file(prog: &str) -> bool {
 pub fn here_string_script_of(prog: &str, argv: &[String]) -> Option<String> {
     let at = argv.iter().position(|t| t == "<<<")?;
     let sourced = SOURCING.contains(&prog) && takes_its_script_from_stdin(prog, &argv[..at]);
-    let script = (is_string_shell(prog) || sourced)
+    // A shell the shell names from a value (`$SHELL <<< '…'`) may be any shell.
+    let built = built_program_takes_its_script_from_stdin(prog, &argv[..at]);
+    let script = (is_string_shell(prog) || sourced || built)
         .then(|| argv.get(at + 1).cloned())
         .flatten()?;
     Some(if base_lower(prog) == "fish" {

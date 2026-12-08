@@ -153,19 +153,32 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str) -> Option<(String, String)> {
         return Some((first.sub, why));
     }
     let sub = unread.filter(|_| any_branch_folder(Path::new(root)))?;
+    if sub == NESTED_UNREAD {
+        return Some((SOME_SUBCOMMAND.to_owned(), unread_nested_said()));
+    }
     Some((sub, unread_said()))
 }
 
-/// What a sandboxed chat is told of a line that may name git and is not read: one that does not
-/// lex, or one that hands a shell a script nested deeper, or more scripts, than [`found`] reads,
-/// or one in a folder the shell fills in (#9254).
+/// What a sandboxed chat is told of a line that may name git and does not lex.
 pub fn unread_said() -> String {
-    "cannot read this command: a quote in it is never closed or it ends in a backslash, or it \
-     hands a shell a script nested deeper than purlis reads or in a folder the shell fills in, \
-     so purlis cannot tell whether a `git` in it writes a branch folder's git record, which \
-     this chat's sandbox does not let it write. Close the quote, or write the script to a file \
-     and run the file. To commit in a branch folder, run `purlis worktree commit -m \"<message>\" \
+    "cannot read this command: a quote in it is never closed or it ends in a backslash, so \
+     purlis cannot tell whether a `git` in it writes a branch folder's git record, which this \
+     chat's sandbox does not let it write. Close the quote, or write the script to a file and \
+     run the file. To commit in a branch folder, run `purlis worktree commit -m \"<message>\" \
      <path>…` from inside the folder, in a call of its own."
+        .to_owned()
+}
+
+/// What a sandboxed chat is told of a line that may write a branch folder's git record and is
+/// not read: one that hands a shell a script nested deeper, or more scripts, than [`found`]
+/// reads, or one in a folder the shell fills in (#9254).
+pub fn unread_nested_said() -> String {
+    "cannot read this command: it hands a shell a script nested deeper, or more scripts, than \
+     purlis reads, or runs one in a folder the shell fills in, so purlis cannot tell whether a \
+     `git` in it writes a branch folder's git record, which this chat's sandbox does not let it \
+     write. Write the script to a file and run the file, or name the folder. To commit in a \
+     branch folder, run `purlis worktree commit -m \"<message>\" <path>…` from inside the \
+     folder, in a call of its own."
         .to_owned()
 }
 
@@ -214,6 +227,13 @@ fn branch_write_where(cmd: &str, cwd: &str, root: &str, cdpath: &dyn Fn() -> boo
         || {
             let (found, unplaced) =
                 found(cmd, cwd, root, Unplaced::Name, cdpath, writes_the_branch);
+            let unplaced = unplaced.map(|sub| {
+                if sub == NESTED_UNREAD {
+                    SOME_SUBCOMMAND.to_owned()
+                } else {
+                    sub
+                }
+            });
             BranchWrites { found, unplaced }
         },
         |mut first, old| {
@@ -347,6 +367,20 @@ pub fn any_branch_folder(root: &Path) -> bool {
             repos.flatten().any(|repo| {
                 std::fs::read_dir(repo.path()).is_ok_and(|mut pieces| pieces.next().is_some())
             })
+        })
+    })
+}
+
+/// The first branch folder purlis made in the project at `root` that a listing finds, or `None`.
+fn a_branch_folder(root: &Path) -> Option<PathBuf> {
+    let workspaces = std::fs::read_dir(root.join("workspaces")).ok()?;
+    workspaces.flatten().find_map(|ws| {
+        let repos = std::fs::read_dir(ws.path().join(WORKTREES)).ok()?;
+        repos.flatten().find_map(|repo| {
+            let mut pieces = std::fs::read_dir(repo.path()).ok()?;
+            pieces
+                .find_map(|piece| piece.ok())
+                .map(|piece| piece.path())
         })
     })
 }
@@ -627,7 +661,7 @@ fn found_at<T: Clone>(
     wanted: &impl Fn(&str, &[String]) -> Option<T>,
     nest: Nest,
 ) -> (Vec<InAFolder<T>>, Option<String>) {
-    let unread = || SOME_SUBCOMMAND.to_owned();
+    let unread = || NESTED_UNREAD.to_owned();
     if nest.depth > crate::guardcaps::MAX_NESTING {
         let lost = (shellwrap::may_name(cmd, "git") || cmd.contains('$')).then(unread);
         return (Vec::new(), lost);
@@ -647,6 +681,29 @@ fn found_at<T: Clone>(
         lost = lost.or(more_lost);
     }
     (seen, lost)
+}
+
+/// Whether `script`, handed on in a folder the shell fills in, holds a git that `wanted` names
+/// or that cannot be read, read in a branch folder of the project at `root` and from the root:
+/// a folder that cannot be named may be either. Where the project has no branch folder, it is
+/// asked whether the script may name git at all.
+fn may_write_anywhere<T: Clone>(
+    script: &str,
+    root: &str,
+    unplaced: Unplaced,
+    cdpath: &dyn Fn() -> bool,
+    wanted: &impl Fn(&str, &[String]) -> Option<T>,
+    nest: Nest,
+) -> bool {
+    let Some(folder) = a_branch_folder(Path::new(root)) else {
+        return shellwrap::may_name(script, "git");
+    };
+    [folder.to_string_lossy().into_owned(), root.to_owned()]
+        .iter()
+        .any(|place| {
+            let (seen, lost) = found_at(script, place, root, unplaced, cdpath, wanted, nest);
+            !seen.is_empty() || lost.is_some()
+        })
 }
 
 /// [`found_at`] of the lines of `cmd` itself, its scripts left to the caller.
@@ -896,13 +953,23 @@ fn found_in<T: Clone>(
             let scripts = shellwrap::handed_scripts_in(segments, i, &call.prog, &call.argv);
             if !scripts.is_empty() {
                 let inner = nest.inward(here.len());
-                if here.is_empty()
-                    || inner.breadth > MOST_PLACES
-                    || projectgit::unplaceable(&call.chdir)
-                {
+                if here.is_empty() || inner.breadth > MOST_PLACES {
                     if lost.is_none() && scripts.iter().any(|s| shellwrap::may_name(&s.text, "git"))
                     {
-                        lost = Some(SOME_SUBCOMMAND.to_owned());
+                        lost = Some(NESTED_UNREAD.to_owned());
+                    }
+                    continue;
+                }
+                // From a folder the shell fills in, it may run in any branch folder: it is read
+                // in one, and from the project's root, and one with a git that writes there is
+                // named unread. One that only reads, or only names git, runs.
+                if projectgit::unplaceable(&call.chdir) {
+                    if lost.is_none()
+                        && scripts.iter().any(|s| {
+                            may_write_anywhere(&s.text, root, unplaced, cdpath, wanted, inner)
+                        })
+                    {
+                        lost = Some(NESTED_UNREAD.to_owned());
                     }
                     continue;
                 }
@@ -1126,6 +1193,11 @@ fn work_tree(cwd: &Path, pre: &[String], env: &[String]) -> Option<PathBuf> {
 
 /// What an unplaced git is named by where its subcommand cannot be read.
 const SOME_SUBCOMMAND: &str = "<subcommand>";
+
+/// [`SOME_SUBCOMMAND`] where what is not read is a script nested deeper, or more scripts, than
+/// [`found`] reads, or one in a folder the shell fills in: [`refusal`] says so
+/// ([`unread_nested_said`]), and both readers name it [`SOME_SUBCOMMAND`].
+const NESTED_UNREAD: &str = "<nested subcommand>";
 
 /// The wrappers that add words of their own to the command they run.
 const ADDS_WORDS: &[&str] = &["xargs", "parallel"];

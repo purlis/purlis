@@ -1558,3 +1558,24 @@ fn a_line_that_does_not_lex_is_read_body_line_by_body_line() {
         assert!(l.ask(cmd, &l.folder).is_some(), "{cmd:?}");
     }
 }
+
+/// A line refused unread says why: a quote left open, or a script nested deeper than the guard
+/// reads or handed on in a folder the shell fills in. Neither is told of the other's cause.
+#[test]
+fn a_line_refused_unread_is_told_its_own_cause() {
+    let l = Layout::new();
+    let deep = format!(
+        "{}git add -A",
+        "eval ".repeat(crate::guardcaps::MAX_NESTING + 2)
+    );
+    for cmd in [deep.as_str(), "env -C \"$d\" sh -c 'git add -A'"] {
+        let (_, why) = l.ask(cmd, &l.folder).expect("refused unread");
+        assert!(!why.contains("quote"), "{cmd}: {why}");
+        assert!(why.contains("nested deeper"), "{cmd}: {why}");
+    }
+    let (_, why) = l
+        .ask("git commit -m \"never closed", &l.folder)
+        .expect("refused unread");
+    assert!(why.contains("quote"), "{why}");
+    assert!(!why.contains("nested deeper"), "{why}");
+}

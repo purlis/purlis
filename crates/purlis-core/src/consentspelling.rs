@@ -854,8 +854,9 @@ fn piped_into_a_shell(source: &str) -> Vec<String> {
 }
 
 /// What a pipe feeds segment `k` of `segments` when it is a command that reads its script from
-/// stdin ([`shellwrap::takes_its_script_from_stdin`], or `at` and `batch`), else nothing: what each command in front
-/// of it on the pipeline could print ([`floorguard::fed_lines`]), read back over a group or a
+/// stdin ([`shellwrap::takes_its_script_from_stdin`], a shell the shell names from a value, or
+/// `at` and `batch`), else nothing: what each command in front of it on the pipeline could
+/// print ([`floorguard::fed_lines`]), read back over a group or a
 /// subshell's commands as far as [`FEEDERS_READ`]. Fed to fish, each line is read as fish reads
 /// it too, its keywords read past ([`shellwrap::as_sh_reads_fish`], #1325). Shared with the
 /// project-root guard, so the two read one pipeline alike.
@@ -868,7 +869,11 @@ pub(crate) fn fed_on_its_stdin(segments: &[shellseg::JoinedSegment], k: usize) -
     let (prog, _env, argv) = shellwrap::split_env(&reader.argv[at..]);
     // `at` and `batch` run the commands their stdin holds through a shell, later (#9254).
     let schedules = matches!(shellwrap::base_lower(&prog).as_str(), "at" | "batch");
-    if !shellwrap::takes_its_script_from_stdin(&prog, &argv) && !schedules {
+    // A shell the shell names from a value (`… | $SHELL`) may be any shell (#9254).
+    if !shellwrap::takes_its_script_from_stdin(&prog, &argv)
+        && !shellwrap::built_program_takes_its_script_from_stdin(&prog, &argv)
+        && !schedules
+    {
         return Vec::new();
     }
     let fish = shellwrap::base_lower(&prog) == "fish";

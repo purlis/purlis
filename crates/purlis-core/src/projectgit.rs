@@ -265,14 +265,25 @@ fn locking(
         }
         if program != "git" {
             // A script this segment hands a shell runs where its program runs: after a
-            // wrapper's own chdir (`env -C <dir> sh -c '…'`), and from a folder the shell fills
-            // in, nowhere this can name, so one that may name git is refused unread (#9254).
+            // wrapper's own chdir (`env -C <dir> sh -c '…'`). From a folder the shell fills in,
+            // nowhere this can name, it may run in the project itself: it is read there, and
+            // one with a git that takes a lock there is refused unread (#9254). Where the
+            // project's git folder is not its own `.git`, one that may name git is.
             let scripts = shellwrap::handed_scripts_in(segments, i, &call.prog, &call.argv);
             if scripts.is_empty() {
                 continue;
             }
             if unplaceable(&call.chdir) {
-                if scripts.iter().any(|s| shellwrap::may_name(&s.text, "git")) {
+                let top = project_git
+                    .parent()
+                    .filter(|top| real_git_dir(top).as_deref() == Some(project_git));
+                let may_lock = |s: &shellwrap::HandedScript| match top {
+                    Some(top) => {
+                        read_line(&s.text, &top.to_string_lossy(), project_git, depth + 1).is_some()
+                    }
+                    None => shellwrap::may_name(&s.text, "git"),
+                };
+                if scripts.iter().any(may_lock) {
                     return Some((UNREAD.to_owned(), unread_deep_said()));
                 }
                 continue;

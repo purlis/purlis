@@ -307,3 +307,86 @@ fn what_is_handed_on_is_read_where_it_runs() {
         }
     }
 }
+
+/// What a substitution prints is read when its words are double-quoted too: the quotes are gone
+/// from what it prints.
+#[test]
+fn a_git_write_a_substitution_prints_from_double_quotes_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(&[
+        "bash -c \"$(echo \"{line}\")\"",
+        "sh <<< \"$(echo \"{line}\")\"",
+        "su -c \"$(echo \"{line}\")\"",
+        "chronic sh -c \"$(echo \"{line}\")\"",
+        "find . -maxdepth 0 -exec sh -c \"$(echo \"{line}\")\" \\;",
+        "bash -c \"$(printf '%s' \"{line}\")\"",
+        "bash -c \"$(printf \"{line}\")\"",
+        "bash -c \"$(echo \"{line}\" | cat)\"",
+        "bash -c \"$(echo true; echo \"{line}\")\"",
+    ]));
+}
+
+/// Any program with a shell among its words may run that shell's script: the class, not a list
+/// of runners.
+#[test]
+fn a_git_write_handed_to_a_shell_behind_any_program_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(&[
+        "taskset 1 sh -c \"{line}\"",
+        "uv run sh -c \"{line}\"",
+        "poetry run bash -c \"{line}\"",
+        "pnpm exec sh -c \"{line}\"",
+        "bundle exec sh -c \"{line}\"",
+        "direnv exec . sh -c \"{line}\"",
+        "nix develop -c sh -c \"{line}\"",
+        "op run -- sh -c \"{line}\"",
+        "fakeroot sh -c \"{line}\"",
+        "firejail --quiet sh -c \"{line}\"",
+        "setpriv --reuid=1 sh -c \"{line}\"",
+        "valgrind -q sh -c \"{line}\"",
+        "numactl -N 0 sh -c \"{line}\"",
+        "dumb-init sh -c \"{line}\"",
+        "tini -- sh -c \"{line}\"",
+        "gosu user sh -c \"{line}\"",
+        "some-new-runner --flag value zsh -c \"{line}\"",
+    ]));
+}
+
+/// A shell a variable names reads what a pipe or a here-string feeds it as its script.
+#[test]
+fn a_git_write_fed_to_a_shell_a_variable_names_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(&[
+        "echo \"{line}\" | $SHELL",
+        "$SHELL <<< \"{line}\"",
+    ]));
+}
+
+/// A script handed on in a folder the shell fills in is read as if it ran in the project: one
+/// with a git that writes is refused, one that only reads, or only mentions git, runs.
+#[test]
+fn a_script_handed_on_in_a_folder_the_shell_fills_in_is_read_for_a_git_that_writes() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(&["env -C \"$d\" sh -c \"{line}\""]));
+    for cmd in [
+        "env -C \"$d\" sh -c \"git status\"",
+        "env -C \"$d\" sh -c \"cat .gitignore\"",
+        "env -C \"$d\" sh -c \"ls .github\"",
+        "env -C \"$d\" sh -c \"git log -1 && git diff\"",
+    ] {
+        for (name, cwd) in p.folders() {
+            for chat in [&p.workspace, &p.folder] {
+                assert_eq!(
+                    p.refusal_for(cmd, cwd, chat),
+                    None,
+                    "{cmd:?} from {name} (chat in {})",
+                    chat.display()
+                );
+            }
+        }
+    }
+}
