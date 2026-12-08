@@ -146,6 +146,24 @@ pub(crate) fn past_function_headers(toks: &[String]) -> Option<usize> {
     found.then_some(at)
 }
 
+/// Whether a segment opens with a NAMED function definition (`f ( ) …`, `function f …`), which
+/// runs nothing until the line calls it. Two things [`past_function_headers`] also steps over
+/// run on the spot: an empty array assignment in front of a command (`a=( ) cd …`, whose word
+/// before `( )` holds a `=`), and zsh's anonymous function (`function { … }`,
+/// `function ( ) …`, with no name after `function`).
+pub(crate) fn opens_a_named_definition(toks: &[String]) -> bool {
+    let word = |k: usize| toks.get(k).map(String::as_str);
+    let mut at = 0;
+    while word(at).is_some_and(|w| w != "function" && SHELL_KEYWORDS.contains(&w)) {
+        at += 1;
+    }
+    match word(at) {
+        Some("function") => word(at + 1).is_some_and(|name| name != "{" && name != "("),
+        Some(name) => !name.contains('=') && word(at + 1) == Some("(") && word(at + 2) == Some(")"),
+        None => false,
+    }
+}
+
 /// Long wrapper flags that take NO value, per wrapper (#7423, round 7). A long flag no table lists
 /// is unplaced, so a read behind one that takes nothing is held until it is listed here.
 const WRAPPER_NOVALUE_LONG: [(&str, &[&str]); 5] = [

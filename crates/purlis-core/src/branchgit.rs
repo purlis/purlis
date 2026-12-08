@@ -894,10 +894,10 @@ fn found_in<T: Clone>(
             &segment.argv,
         )));
         let program = base_lower(&call.prog);
-        // A move in a function's body moves the shell only where the line calls the function:
-        // the definition is no move of the line's own.
+        // A move in a named function's body moves the shell only where the line calls the
+        // function: the definition is no move of the line's own.
         if matches!(program.as_str(), "cd" | "pushd" | "popd")
-            && shellwrap::past_function_headers(&segment.argv).is_some()
+            && shellwrap::opens_a_named_definition(&segment.argv)
         {
             continue;
         }

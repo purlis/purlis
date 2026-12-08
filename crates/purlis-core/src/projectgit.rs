@@ -260,9 +260,9 @@ fn locking(
         let call = shellwrap::split_env_chdir(shellwrap::past_function_header_words(&segment.argv));
         let program = base_lower(&call.prog);
         if matches!(program.as_str(), "cd" | "pushd" | "popd") {
-            // A move in a function's body moves the shell only where the line calls the
-            // function: the definition is no move of the line's own.
-            if shellwrap::past_function_headers(&segment.argv).is_some() {
+            // A move in a named function's body moves the shell only where the line calls
+            // the function: the definition is no move of the line's own.
+            if shellwrap::opens_a_named_definition(&segment.argv) {
                 continue;
             }
             // Where the rest of the line runs is no longer `cwd`: fail open.

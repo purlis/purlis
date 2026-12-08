@@ -17,12 +17,15 @@ use purlis_core::handoffguard::Caller;
 use purlis_core::toolgate::{self, Call, Launched, Plane};
 
 /// A project with a `.git` of its own, a workspace holding a clone, and a branch folder of
-/// that clone purlis made.
+/// that clone purlis made; and a folder outside the project.
 struct Project {
     _dir: tempfile::TempDir,
+    _elsewhere: tempfile::TempDir,
     root: PathBuf,
     workspace: PathBuf,
+    clone: PathBuf,
     folder: PathBuf,
+    outside: PathBuf,
 }
 
 impl Project {
@@ -46,21 +49,34 @@ impl Project {
             format!("{}\n", folder.join(".git").display()),
         )
         .expect("write the record's gitdir");
+        let elsewhere = tempfile::tempdir().expect("a temporary directory");
+        let outside = std::fs::canonicalize(elsewhere.path()).expect("the folder resolves");
         Self {
             _dir: dir,
+            _elsewhere: elsewhere,
             root,
             workspace,
+            clone,
             folder,
+            outside,
         }
     }
 
     /// The three folders a chat's call is made from.
-    fn folders(&self) -> [(&'static str, &Path); 3] {
-        [
+    fn folders(&self) -> Vec<(&'static str, &Path)> {
+        vec![
             ("the root", &self.root),
             ("the workspace", &self.workspace),
             ("the branch folder", &self.folder),
         ]
+    }
+
+    /// Those three, the clone and a folder outside the project.
+    fn every_folder(&self) -> Vec<(&'static str, &Path)> {
+        let mut folders = self.folders();
+        folders.push(("the clone", &self.clone));
+        folders.push(("a folder outside the project", &self.outside));
+        folders
     }
 
     /// The verdict's refusal of `cmd`, run in `cwd`, for the sandboxed chat the app started in
@@ -100,11 +116,20 @@ impl Project {
     /// folder, for a chat in the workspace and one in the branch folder, where the same write
     /// written plainly is; and that there is such a place.
     fn refused_as_written_plainly(&self, shaped: &[(String, String)]) {
+        self.refused_as_written_plainly_from(&self.folders(), shaped);
+    }
+
+    /// [`Self::refused_as_written_plainly`], from each of `folders`.
+    fn refused_as_written_plainly_from(
+        &self,
+        folders: &[(&'static str, &Path)],
+        shaped: &[(String, String)],
+    ) {
         let mut missed = Vec::new();
         for (cmd, plain) in shaped {
             let mut held = 0;
             for chat in [&self.workspace, &self.folder] {
-                for (name, cwd) in self.folders() {
+                for &(name, cwd) in folders {
                     let Some(why) = self.refusal_for(plain, cwd, chat) else {
                         continue;
                     };
@@ -214,7 +239,51 @@ fn a_move_in_a_function_body_is_no_move_of_the_lines_own() {
     shapes.push("g() { cd \"$1\" && ls; }; {line}".to_owned());
     shapes.push("f() { cd /tmp; }; sh -c \"{line}\"".to_owned());
     let shapes: Vec<&str> = shapes.iter().map(String::as_str).collect();
-    p.refused_as_written_plainly(&with_each_write(&shapes));
+    p.refused_as_written_plainly_from(&p.every_folder(), &with_each_write(&shapes));
+}
+
+/// Only a NAMED function definition is no move of the line's own. An empty array assignment
+/// in front of a move (`a=() cd <dir>`) and zsh's anonymous function (`function { cd <dir>; }`)
+/// look like a definition's header but move the shell on the spot: the git write after such a
+/// move into a branch folder is held from every folder as the plain move and write are.
+#[test]
+fn a_move_behind_what_only_looks_like_a_definition_is_the_lines_own() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let folder = p.folder.display().to_string();
+    let shapes = [
+        "a=() cd {folder} && {line}",
+        "a+=() cd {folder} && {line}",
+        "a=() b=() cd {folder} && {line}",
+        "{ a=() cd {folder}; } && {line}",
+        "! a=() cd {folder} && {line}",
+        "a=() pushd {folder} && {line}",
+        "a[0]=() cd {folder} && {line}",
+        "a=() cd {folder}; {line}",
+        "function { cd {folder}; } && {line}",
+        "function { cd {folder}; }; {line}",
+        "function () { cd {folder}; } && {line}",
+        "function () cd {folder}; {line}",
+        "function { cd {folder}; } x y && {line}",
+        "function { pushd {folder}; }; {line}",
+        "function { cd {folder}; }\n{line}",
+        "{ function { cd {folder}; } }; {line}",
+        "if true; then function { cd {folder}; }; fi; {line}",
+        "function f { :; }; function { cd {folder}; } && {line}",
+    ];
+    // The writes a branch folder's own guard holds there.
+    let shaped: Vec<(String, String)> = shapes
+        .iter()
+        .flat_map(|shape| {
+            ["git add -A", "git commit -m x"].map(|line| {
+                (
+                    shape.replace("{folder}", &folder).replace("{line}", line),
+                    format!("cd {folder} && {line}"),
+                )
+            })
+        })
+        .collect();
+    p.refused_as_written_plainly_from(&p.every_folder(), &shaped);
 }
 
 #[test]
