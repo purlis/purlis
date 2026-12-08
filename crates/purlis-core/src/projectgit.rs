@@ -134,10 +134,12 @@ fn read_line(cmd: &str, cwd: &str, project_git: &Path, depth: usize) -> Option<(
     let found = match shellseg::joined_argv(&runs) {
         // A body line a shell may run in place whose program the shell fills in may run git:
         // it is read as git, as the floor reads it as each program it could be.
-        Some(segments) => locking_as_git_may(&runs, &segments, cwd, project_git).or_else(|| {
-            let in_place = crate::heredoc::in_place_programs_built_as(cmd, "git");
-            locking_of_texts(&in_place, cwd, project_git)
-        }),
+        Some(segments) => {
+            locking_as_git_may(&runs, &segments, cwd, project_git, depth).or_else(|| {
+                let in_place = crate::heredoc::in_place_programs_built_as(cmd, "git");
+                locking_of_texts(&in_place, cwd, project_git, depth)
+            })
+        }
         None => {
             // A body line read as a command only as bash 3.2's hedge may be prose with a quote
             // left open: the line is read without those, and those as the shell that runs them
@@ -149,14 +151,14 @@ fn read_line(cmd: &str, cwd: &str, project_git: &Path, depth: usize) -> Option<(
                 Some(segments) => {
                     let hedged =
                         crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
-                    locking_as_git_may(&unhedged, &segments, cwd, project_git)
+                    locking_as_git_may(&unhedged, &segments, cwd, project_git, depth)
                         .or_else(|| {
                             hedged
                                 .texts
                                 .iter()
                                 .filter_map(|text| Some((text, shellseg::joined_argv(text)?)))
                                 .find_map(|(text, segments)| {
-                                    locking_as_git_may(text, &segments, cwd, project_git)
+                                    locking_as_git_may(text, &segments, cwd, project_git, depth)
                                 })
                         })
                         .or_else(|| hedged.unread_where_it_may_name(cmd, "git").then(unread))
@@ -184,10 +186,11 @@ fn locking_as_git_may(
     segments: &[shellseg::JoinedSegment],
     cwd: &str,
     project_git: &Path,
+    depth: usize,
 ) -> Option<(String, String)> {
-    locking(segments, cwd, project_git).or_else(|| {
+    locking(segments, cwd, project_git, depth).or_else(|| {
         let built = crate::heredoc::programs_built_as(text, "git");
-        locking_of_texts(&built, cwd, project_git)
+        locking_of_texts(&built, cwd, project_git, depth)
     })
 }
 
@@ -197,13 +200,14 @@ fn locking_of_texts(
     built: &crate::heredoc::BuiltAs,
     cwd: &str,
     project_git: &Path,
+    depth: usize,
 ) -> Option<(String, String)> {
     let unread = || (UNREAD.to_owned(), unread_said());
     built
         .texts
         .iter()
         .find_map(|text| match shellseg::joined_argv(text) {
-            Some(segments) => locking(&segments, cwd, project_git),
+            Some(segments) => locking(&segments, cwd, project_git, depth),
             None => Some(unread()),
         })
         .or_else(|| built.unread.then(unread))
@@ -222,11 +226,18 @@ pub fn unread_said() -> String {
 }
 
 /// The first git among the line's `segments`, run in `cwd`, that takes a lock in the
-/// repository `project_git`: `(subcommand, sentence)`, or `None`.
+/// repository `project_git`: `(subcommand, sentence)`, or `None`. The line is a script a shell
+/// is handed `depth` levels in.
+///
+/// A script a segment hands a shell to run where it runs (`sh -c`, `eval`'s words, the string a
+/// runner such as `watch` hands `sh -c`, [`shellwrap::scripts_handed_on`]) is read as a line of
+/// its own, from `cwd`, in its turn (#9244). What the line exports to it is not carried in: a
+/// `GIT_DIR` that points it elsewhere is read as the discovery from `cwd` it replaces.
 fn locking(
     segments: &[shellseg::JoinedSegment],
     cwd: &str,
     project_git: &Path,
+    depth: usize,
 ) -> Option<(String, String)> {
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let exported = shellwrap::exported_env_shared(&argvs);
@@ -238,7 +249,16 @@ fn locking(
         if matches!(program.as_str(), "cd" | "pushd" | "popd") {
             return None;
         }
-        if program != "git" || !call.chdir.is_empty() {
+        if !call.chdir.is_empty() {
+            continue;
+        }
+        if program != "git" {
+            if let Some(found) = shellwrap::scripts_handed_on(&call.prog, &call.argv)
+                .iter()
+                .find_map(|script| read_line(script, cwd, project_git, depth + 1))
+            {
+                return Some(found);
+            }
             continue;
         }
         let (pre, rest) = shellwrap::git_globals(&call.argv);

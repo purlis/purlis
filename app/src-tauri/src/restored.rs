@@ -314,6 +314,8 @@ pub(crate) fn finish(
             .filter_map(|chat| chat.identity.id.clone())
             .collect();
         crate::dispatched::only_these_came_back(held, &back);
+        // And an earlier chat's branch names the forge no longer lists are freed (#9196).
+        held.chats().free_ended_names();
         // And a chat purlis no longer has any record of keeps no browser answer (#7190): not
         // one that merely closed, which may be resumed, and never another window's live chat.
         let open_here = |id: &str| held.chats().id_is_open(id);

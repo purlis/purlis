@@ -1407,10 +1407,9 @@ fn read_twice<T>(
     if BRACES_OFF.get() {
         return judge();
     }
-    let outer = SPLIT_IN_BRACES.replace(false);
+    let _restore = KeepsOuter::new(&SPLIT_IN_BRACES);
     let first = judge();
     let split = SPLIT_IN_BRACES.get();
-    SPLIT_IN_BRACES.set(outer || split);
     if !split || settled(&first) {
         return first;
     }
@@ -1441,6 +1440,29 @@ impl BracesOff {
 impl Drop for BracesOff {
     fn drop(&mut self) {
         BRACES_OFF.set(false);
+    }
+}
+
+/// **A flag one scope reports to the scope around it** ([`read_twice`], [`unread_within`]):
+/// cleared while this lives, then set again where it was set before or the scope set it. A
+/// panic's unwinding puts back only what was there before, so a reading a panic ended leaves
+/// nothing behind for the next one on the thread (#9256).
+struct KeepsOuter {
+    flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>,
+    outer: bool,
+}
+
+impl KeepsOuter {
+    fn new(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>) -> Self {
+        let outer = flag.replace(false);
+        Self { flag, outer }
+    }
+}
+
+impl Drop for KeepsOuter {
+    fn drop(&mut self) {
+        let inner = !std::thread::panicking() && self.flag.get();
+        self.flag.set(self.outer || inner);
     }
 }
 
@@ -1480,15 +1502,9 @@ pub fn too_deep_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
 /// [`too_deep_within`], saying why the line was not read whole: a part of it whose end could
 /// not be found, where any walk met one, and otherwise a nesting too deep.
 pub fn unread_within<T>(read: impl FnOnce() -> T) -> (T, Option<Unread>) {
-    let before = (
-        TOO_DEEP.with(|flag| flag.replace(false)),
-        NO_END.with(|flag| flag.replace(false)),
-    );
+    let _restore = (KeepsOuter::new(&TOO_DEEP), KeepsOuter::new(&NO_END));
     let answer = read();
-    let met = (
-        TOO_DEEP.with(|flag| flag.replace(before.0 || flag.get())),
-        NO_END.with(|flag| flag.replace(before.1 || flag.get())),
-    );
+    let met = (TOO_DEEP.get(), NO_END.get());
     let unread = match met {
         (_, true) => Some(Unread::NoEnd),
         (true, false) => Some(Unread::TooDeep),

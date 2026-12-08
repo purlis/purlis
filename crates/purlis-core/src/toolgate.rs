@@ -524,8 +524,10 @@ pub fn judged(
     modes: &dyn Fn(Family) -> Mode,
 ) -> Judged {
     // A relative path in the line is read against the payload's directory (#7195).
-    floorguard::in_directory(call.cwd, || {
-        judged_in_its_directory(call, plane, modes, None)
+    refused_on_a_panic(|| {
+        floorguard::in_directory(call.cwd, || {
+            judged_in_its_directory(call, plane, modes, None)
+        })
     })
 }
 
@@ -553,8 +555,10 @@ pub fn judged_under(
         merits: &merits,
         said: crate::enforcement::unaccepted_said(on),
     };
-    floorguard::in_directory(call.cwd, || {
-        judged_in_its_directory(call, plane, &modes, Some(&cause))
+    refused_on_a_panic(|| {
+        floorguard::in_directory(call.cwd, || {
+            judged_in_its_directory(call, plane, &modes, Some(&cause))
+        })
     })
 }
 
@@ -751,8 +755,41 @@ fn unreadable() -> Verdict {
     )
 }
 
+/// The reason a call is refused under where a guard panicked while judging it (#9251).
+pub const CRASHED: &str = "guard-crashed";
+
+/// **A guard that panics refuses the call** (#9251), in every mode: a guard that could not
+/// answer has shown nothing clear. The hook process refuses on any panic too, from its panic
+/// hook (`purlis-cli`'s `refuse_on_a_crash`), which runs before anything here unwinds; this is
+/// the same answer for every other caller of the gate, a build that unwinds and catches.
+fn refused_on_a_panic(judge: impl FnOnce() -> Judged) -> Judged {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(judge)).unwrap_or_else(|_| Judged {
+        refused: Some(Verdict::new(
+            Arm::Caps,
+            CRASHED,
+            None,
+            "this tool call is refused because purlis's guard crashed before it could answer, \
+             and a guard that could not answer does not allow.",
+        )),
+        logged: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// Set by a test, the arms panic before they read the call: the seam that shows a panic
+    /// in the guard path refuses ([`refused_on_a_panic`]).
+    pub(crate) static PANICS_ON_PURPOSE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// [`verdict`]'s arms, in order, on a command inside every cap.
 fn arms(call: &Call<'_>, plane: Option<&Plane<'_>>, gate: &Gate<'_>) -> Option<Verdict> {
+    #[cfg(test)]
+    assert!(
+        !PANICS_ON_PURPOSE.get(),
+        "a guard panics on purpose (a test's seam)"
+    );
     let cmd = call.command;
 
     // A: a secret would leak into the conversation → hard DENY (a real safety invariant).
@@ -827,11 +864,13 @@ fn arms(call: &Call<'_>, plane: Option<&Plane<'_>>, gate: &Gate<'_>) -> Option<V
         //
         // The two are asked of one reading of the line: the walk is the costly part of each,
         // and the same walk answers both.
-        if plane.launched.sandboxed && crate::heredoc::may_run_git(cmd) {
+        let may_run_git = crate::heredoc::may_run_git(cmd);
+        if plane.launched.sandboxed && (may_run_git || cloneupdate::may_clone(cmd)) {
             let chat_dir = plane.chat_dir();
             let root = planeroot::plane_root(plane.root);
             let line = planeroot::line_git(cmd, call.cwd, &root);
-            if gate.runs(Arm::RootUpdate)
+            if may_run_git
+                && gate.runs(Arm::RootUpdate)
                 && let Some((sub, why)) = rootupdate::refusal_of(
                     &line.root,
                     call.cwd,
@@ -1127,6 +1166,83 @@ mod tests {
 
     fn verdict_of(cmd: &str, fix: &Fixture, in_a_plane: bool) -> Option<Verdict> {
         verdict_as(cmd, fix, in_a_plane, attended())
+    }
+
+    #[test]
+    fn a_guard_that_panics_refuses_the_call_in_every_mode() {
+        // #9251: a panic anywhere in the guard path is a refusal, never a let-through.
+        let state = std::env::temp_dir();
+        let call = Call {
+            command: "echo hello",
+            cwd: "",
+            state_dir: &state,
+            caller: attended(),
+        };
+        assert_eq!(verdict(&call, None), None, "the line itself is clear");
+        PANICS_ON_PURPOSE.set(true);
+        let refused = verdict(&call, None);
+        let logged_only = judged(&call, None, &|_| Mode::Log);
+        let off = judged(&call, None, &|_| Mode::Off);
+        PANICS_ON_PURPOSE.set(false);
+        for (mode, refused) in [
+            ("enforce", refused),
+            ("log", logged_only.refused),
+            ("off", off.refused),
+        ] {
+            let refused = refused.unwrap_or_else(|| panic!("{mode}: a panicking guard allowed"));
+            assert_eq!(refused.reason, CRASHED, "{mode}");
+            assert_eq!(refused.arm, Some(Arm::Caps), "{mode}");
+        }
+        assert_eq!(
+            verdict(&call, None),
+            None,
+            "the next call is judged as before"
+        );
+    }
+
+    #[test]
+    fn a_reading_a_panic_ended_leaves_the_next_line_judged_as_on_a_fresh_thread() {
+        // #9256: the floor's meter and its sole-call answer are put back on a panic's unwinding,
+        // so a line that is not one sole call never has its body read after one that was.
+        let dir = tempfile::tempdir().expect("a directory");
+        std::fs::write(dir.path().join("body.json"), "{\"title\": \"T\"}\n").expect("a body");
+        let root = dir.path().display().to_string();
+        let state = dir.path().join("state");
+        let judge = |command| {
+            let forges = forges();
+            let plane = Plane {
+                root: &root,
+                forges: &forges,
+                session_dir: "",
+                launched: Launched::default(),
+            };
+            let call = Call {
+                command,
+                cwd: &root,
+                state_dir: &state,
+                caller: Caller {
+                    permission_mode: Some(crate::attendance::PROMPTS_OFF),
+                    ..attended()
+                },
+            };
+            let judged = judged(&call, Some(&plane), &|_| Mode::Enforce);
+            judged.refused.map(|v| v.reason)
+        };
+        let sole = "gh api -X PATCH repos/o/r/pulls/5 --input body.json";
+        let not_sole = "echo hi; gh api -X PATCH repos/o/r/pulls/5 --input body.json";
+        assert_eq!(judge(sole), None, "a sole call's readable body is read");
+        let fresh = std::thread::scope(|s| s.spawn(|| judge(not_sole)).join().expect("judged"));
+        assert!(
+            fresh.is_some(),
+            "the body of a line that is not one sole call is unread"
+        );
+
+        crate::floorguard::PANICS_IN_THE_READING.set(true);
+        let crashed = judge(sole);
+        crate::floorguard::PANICS_IN_THE_READING.set(false);
+        assert_eq!(crashed.as_deref(), Some(CRASHED), "the panic refused");
+
+        assert_eq!(judge(not_sole), fresh, "judged as on a fresh thread");
     }
 
     fn verdict_as(

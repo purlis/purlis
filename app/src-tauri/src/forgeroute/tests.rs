@@ -111,6 +111,8 @@ struct FakeRecorded {
     /// Reads of repos under way now, and the most there were at once.
     reading: AtomicUsize,
     most_reading: AtomicUsize,
+    /// The ended chats each sweep was told of ([`Recorded::free_ended`]).
+    ended: Mutex<Vec<BTreeSet<String>>>,
 }
 
 impl FakeRecorded {
@@ -167,6 +169,9 @@ impl FakeRecorded {
 }
 
 impl Recorded for FakeRecorded {
+    fn free_ended(&self, _project: &Path, ended: &dyn Fn() -> BTreeSet<String>) {
+        lock(&self.ended).push(ended());
+    }
     fn own_tip(
         &self,
         project: &Path,
@@ -3952,4 +3957,91 @@ fn a_runner_chat_put_back_and_owed_a_restart_has_a_route_carried_on_its_restarts
 
     assert!(!carried.sentinel.is_empty());
     assert!(!restart.leaves_its_program_without_a_route());
+}
+
+/// A closed chat `closed` and an open chat `open`, as the project at `root` records them.
+fn chats_recorded(root: &Path, closed: &[&str], open: &str) {
+    purlis_core::reopen::write(
+        root,
+        &purlis_core::reopen::Record {
+            chats: vec![purlis_core::reopen::Chat {
+                program: "claude".into(),
+                identity: purlis_core::reopen::Identity {
+                    id: Some(open.into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    )
+    .expect("the record of open chats is written");
+    for (number, id) in (1..).zip(closed) {
+        purlis_core::chatrecords::keep(
+            root,
+            &purlis_core::chatrecords::ChatRecord {
+                number,
+                id: (*id).to_owned(),
+                title: "Closed".into(),
+                started: "2026-12-01T10:00:00Z".into(),
+                ended: "2026-12-01T11:00:00Z".into(),
+                started_by: purlis_core::chatrecords::StartedBy::Person,
+                place: "project root".into(),
+                earlier: Vec::new(),
+                chat: None,
+            },
+        )
+        .expect("its close is kept");
+    }
+}
+
+#[test]
+fn an_ended_chat_is_one_closed_for_good_and_open_nowhere() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const REOPENED: &str = "01JA0AAAAA0000000000000002";
+    const HELD: &str = "01JA0AAAAA0000000000000003";
+    // A chat in no record is not named: nothing says it ended.
+    let project = tempfile::tempdir().expect("a temp dir");
+    chats_recorded(project.path(), &[CLOSED, REOPENED, HELD], REOPENED);
+
+    let ended = ended_chats(project.path(), &HashSet::from([HELD.to_owned()]));
+
+    assert_eq!(ended, BTreeSet::from([CLOSED.to_owned()]));
+}
+
+#[test]
+fn a_sweep_counts_a_chat_with_a_live_route_as_not_ended() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const ROUTED: &str = "01JA0AAAAA0000000000000004";
+    let scene = Scene::new();
+    let project = tempfile::tempdir().expect("a temp dir");
+    let root = project.path();
+    let named = root.to_str().expect("a plain path");
+    chats_recorded(root, &[CLOSED, ROUTED], "01JA0AAAAA0000000000000002");
+    scene
+        .recorded
+        .record(named, vec![(Kind::GitHub, "github.com", "acme/app")]);
+    scene.start(ROUTED, "run-1", named);
+
+    scene.routes.free_ended_names(root, &HashSet::new);
+
+    assert_eq!(
+        lock(&scene.recorded.ended).clone(),
+        vec![BTreeSet::from([CLOSED.to_owned()])]
+    );
+}
+
+#[test]
+fn no_chat_has_ended_where_a_record_of_chats_does_not_read() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const OPEN: &str = "01JA0AAAAA0000000000000002";
+    for broken in [
+        purlis_core::reopen::path as fn(&Path) -> PathBuf,
+        purlis_core::chatrecords::path,
+    ] {
+        let project = tempfile::tempdir().expect("a temp dir");
+        chats_recorded(project.path(), &[CLOSED], OPEN);
+        std::fs::write(broken(project.path()), "not json").expect("broken");
+        assert!(ended_chats(project.path(), &HashSet::new()).is_empty());
+    }
 }

@@ -45,9 +45,10 @@ impl Handed {
     /// substitution cuts short (`fish -c "$(true; cat <<'EOF' … )"`). Yes for a remote shell,
     /// which runs its arguments as a command line on the other machine, for `source` and `.`
     /// ([`SOURCING`]), and for a program that cannot be resolved to a name (`$SHELL -c "$( … )"`).
-    /// Yes for `su`, `runuser` and `script` ([`RUNS_ITS_ARGUMENTS`]), and for a shell anywhere in
-    /// the command's words ([`line_runs_text`]), which `docker exec c sh -c "$( … )"`,
-    /// `kubectl exec p -- sh -c` and `find . -exec sh -c` hand the text to.
+    /// Yes for `su`, `runuser`, `script` and the string runners `watch`, `flock` and `parallel`
+    /// ([`RUNS_ITS_ARGUMENTS`]), and for a shell anywhere in the command's words
+    /// ([`line_runs_text`]), which `docker exec c sh -c "$( … )"`, `kubectl exec p -- sh -c` and
+    /// `find . -exec sh -c` hand the text to.
     ///
     /// The program is named as [`opener_program`] names an opener's, and where it names none the
     /// answer is yes, as it is for an opener — with one exception. A substitution that continues
@@ -110,21 +111,38 @@ struct Named {
     stands: bool,
 }
 
-/// [`Named`] of `words`, which no redirection leads, and `last` after them, and what words after
-/// those can change.
-fn placed(words: &[String], last: Option<String>) -> (Named, shellwrap::MoreWords) {
+/// [`Named`] of `words`, which no redirection leads, and `last` after them, what words after
+/// those can change, and the wrapper whose options the walk was reading when they ran out.
+fn placed(
+    words: &[String],
+    last: Option<String>,
+) -> (Named, shellwrap::MoreWords, Option<Options>) {
     let mut words = words.to_vec();
     words.extend(last);
     let words = without_leading_redirections(&words);
     if words.is_empty() {
-        return (Named::default(), shellwrap::MoreWords::MayChangeIt);
+        return (Named::default(), shellwrap::MoreWords::MayChangeIt, None);
     }
-    let it = shellwrap::split_env_chdir(&words);
+    let (it, open) = shellwrap::split_env_chdir_open(&words);
     let named = Named {
         name: program_named(&it),
         stands: !it.prog.is_empty(),
     };
-    (named, shellwrap::more_words(&it))
+    let options = open.map(|open| Options {
+        open,
+        unplaced: it.unplaced,
+        named: named.clone(),
+    });
+    (named, shellwrap::more_words(&it), options)
+}
+
+/// The words of a command ran out among a wrapper's options ([`shellwrap::split_env_chdir_open`]).
+struct Options {
+    open: shellwrap::Open,
+    /// [`shellwrap::Invocation::unplaced`] of the words.
+    unplaced: bool,
+    /// [`Named`] of the words, which an option after them does not change.
+    named: Named,
 }
 
 /// Whether the walk to the program takes `word` as an assignment and nothing else.
@@ -190,11 +208,34 @@ struct Word {
     /// Where the part after its last `/` starts, and whether that part holds one of those.
     base: usize,
     marked_base: bool,
+    /// Whether it holds a quote or a backslash.
+    quoted: bool,
+    /// How much of a marked option is kept as it is written: up to the last place at which a
+    /// character stands that a reading of the option asks for (see [`Word::stand_in`]).
+    cut: usize,
+    /// Which of those characters have stood since the first mark, a bit each.
+    asked: u8,
 }
 
 impl Word {
     fn then(&mut self, c: char) {
         self.head = self.head.then(c);
+        self.quoted |= matches!(c, '\'' | '"' | '\\');
+        if self.marked {
+            // `=`, an element's `]=` or `]+=`, `watch`'s `-x` up to its `-n` or `-q`, and the
+            // `S` of an option that splits a string.
+            if let Some(bit) = "=]xnqS".find(c)
+                && self.asked & (1 << bit) == 0
+            {
+                self.asked |= 1 << bit;
+                let end = self.len + if c == ']' { 3 } else { 1 };
+                self.cut = self.cut.max(end);
+            }
+        } else if matches!(c, '$' | '`' | '(') {
+            // Three characters from the mark, so that neither the word nor a value glued to
+            // the option is cut to one the walk knows whole (`$`, `(`, `((`).
+            self.cut = self.len + 3;
+        }
         self.len += 1;
         self.equals |= c == '=';
         if c == '/' {
@@ -206,18 +247,44 @@ impl Word {
         }
     }
 
-    /// `word`, which this has read, or a short word that [`placed`] reads the same: a run of
+    /// `word`, which this has read, or a short word that [`placed`] reads the same, in two
+    /// pieces: how many of its first characters are kept, and what stands after them. A run of
     /// substitutions with no blank in it is one word, as long as the command, and the walk is
-    /// asked about it at each of them (#8861, #9194).
+    /// asked about it at each of them (#8861, #9194, #9204). The front is not copied here, so
+    /// that asking costs nothing for the length of it.
     ///
     /// A word with a mark in it is no word the walk knows by its whole spelling, but for the
     /// shortest ones (`$`, `(`, `((`). Of any other it asks what it opens as (an assignment,
     /// an element's, a redirection), whether it holds a `=` or ends in one, and what its base
-    /// names, which is nothing where the base holds a mark. An option is read letter by
-    /// letter, and is left as it is.
-    fn stand_in(&self, word: &[char]) -> String {
-        if !self.marked || word.len() <= 2 || word[0] == '-' {
-            return word.iter().collect();
+    /// names, which is nothing where the base holds a mark.
+    ///
+    /// An option is read letter by letter up to the one that takes its value, which stands no
+    /// later than the first mark, and a value that `env -S` splits is read as a word of its
+    /// own. So an option is kept up to the last character in it that is asked for ([`Word::cut`]).
+    ///
+    /// `split` says that an option which splits a string has been read, so that the word may be
+    /// split too. `shlex` takes a word with no quote and no backslash as it stands, so such a
+    /// word has the same short spellings. **A word with one of those is kept whole** where it
+    /// is an option or may be split: what it splits into is not what it is spelled as, so that
+    /// reading is still a square of the line's length (#9219).
+    fn stand_in(&self, word: &[char], split: bool) -> (usize, String) {
+        let option = word.first() == Some(&'-');
+        let whole = || (0, word.iter().collect());
+        if !self.marked || word.len() <= 2 || (self.quoted && (split || option)) {
+            return whole();
+        }
+        let base: String = match (self.marked_base, word.last()) {
+            // A base with no mark lies after the last one, so no two such copies overlap.
+            (false, _) => word[self.base..].iter().collect(),
+            (true, Some('=')) => "$=".to_owned(),
+            (true, _) => "$".to_owned(),
+        };
+        if option {
+            return if word.len() <= self.cut {
+                whole()
+            } else {
+                (self.cut, format!("/{base}"))
+            };
         }
         let opens = match (self.head, self.equals) {
             (Head::Assigns, _) => "a=$",
@@ -227,22 +294,22 @@ impl Word {
             (_, false) => "$",
             (_, true) => "$=",
         };
-        let base: String = match (self.marked_base, word.last()) {
-            // A base with no mark lies after the last one, so no two such copies overlap.
-            (false, _) => word[self.base..].iter().collect(),
-            (true, Some('=')) => "$=".to_owned(),
-            (true, _) => "$".to_owned(),
-        };
-        format!("{opens}/{base}")
+        (0, format!("{opens}/{base}"))
     }
 }
+
+/// What an answer was asked of: how many whole words, where the word after them starts, and
+/// that word's [`Word::stand_in`].
+type Asked = (usize, usize, (usize, String));
 
 /// [`Named`] for the prefixes of one join, shortest first.
 #[derive(Default)]
 struct Program {
     /// The whole words read, each as its [`Word::stand_in`], without a third assignment or
     /// later in a run of them: the walk to the program takes each such word and nothing else
-    /// from it.
+    /// from it. A run keeps the words that are not plain until two of them stand in a row,
+    /// since `watch` and `parallel` read that of all their words, and the first of the two may
+    /// be an option's value, which they do not.
     words: Vec<String>,
     /// How many of `words`, and of the words after them, the leading redirections take.
     redirected: usize,
@@ -253,14 +320,25 @@ struct Program {
     /// What the characters of that word seen so far say about it.
     word: Word,
     /// Whether an option that splits a string into words (`env -S`) has been read. What it
-    /// unpacks may take a later word as its value, so from there on every word is kept whole.
+    /// unpacks may take a later word as its value, so from there on a word with a quote or a
+    /// backslash is kept whole.
     unpacks: bool,
     /// The answer no later word changes, and whether a `--` among them would.
     settled: Option<(Named, bool)>,
     /// How many `words` there were when they were last placed alone and settled nothing.
     asked: Option<usize>,
-    /// The last answer for `words` and a word after them: how many there were, and that word.
-    last: Option<(usize, String, Named)>,
+    /// The last answer for `words` and a word after them.
+    last: Option<(Asked, Named)>,
+    /// Where `words` end among a wrapper's options, as they were last placed: a word after them
+    /// that is an option changing nothing the walk names is left out of them, as a third
+    /// assignment is ([`Program::left_out`]). A command of many options, each holding a
+    /// substitution, was placed whole at each of them, and each placing was as long as the
+    /// command (#9240).
+    options: Option<Options>,
+    /// The word being read is the value of an option left out, and is left out with it.
+    value_next: bool,
+    /// How many `words` there were when they were last placed to find [`Self::options`].
+    probed: usize,
 }
 
 impl Program {
@@ -270,6 +348,7 @@ impl Program {
             let c = chars[self.seen];
             if c == ' ' {
                 let word = self.kept(&chars[self.next..self.seen]);
+                let word = spelled(&chars[self.next..self.seen], &word);
                 self.next = self.seen + 1;
                 self.push(word);
                 self.word = Word::default();
@@ -294,7 +373,8 @@ impl Program {
         // Settled on the whole words alone: the last may be one cut short.
         if self.settled.is_none() && self.asked != Some(self.words.len()) {
             self.asked = Some(self.words.len());
-            let (named, more) = placed(rest, None);
+            let (named, more, options) = placed(rest, None);
+            self.options = options;
             match more {
                 shellwrap::MoreWords::MayChangeIt => {}
                 shellwrap::MoreWords::ChangeNothing => self.settled = Some((named, false)),
@@ -308,25 +388,27 @@ impl Program {
                 return named.clone();
             }
         }
-        let last = self.kept(tail);
-        if let Some((words, word, named)) = &self.last
-            && *words == self.words.len()
-            && *word == last
+        // The prefix ends in the value of an option left out, which names nothing either.
+        if self.value_next
+            && let Some(options) = &self.options
+        {
+            return options.named.clone();
+        }
+        let asked = (self.words.len(), self.next, self.kept(tail));
+        if let Some((last, named)) = &self.last
+            && *last == asked
         {
             return named.clone();
         }
-        let named = placed(rest, Some(last.clone()).filter(|w| !w.is_empty())).0;
-        self.last = Some((self.words.len(), last, named.clone()));
+        let last = spelled(tail, &asked.2);
+        let (named, _, _) = placed(rest, Some(last).filter(|w| !w.is_empty()));
+        self.last = Some((asked, named.clone()));
         named
     }
 
     /// The word being read, as [`placed`] is handed it.
-    fn kept(&self, word: &[char]) -> String {
-        if self.unpacks {
-            word.iter().collect()
-        } else {
-            self.word.stand_in(word)
-        }
+    fn kept(&self, word: &[char]) -> (usize, String) {
+        self.word.stand_in(word, self.unpacks)
     }
 
     fn push(&mut self, word: String) {
@@ -335,20 +417,72 @@ impl Program {
         if word == "--" && matches!(self.settled, Some((_, true))) {
             self.settled = None;
         }
+        if self.left_out(&word) {
+            return;
+        }
+        // A word the walk takes and nothing else is still read by `watch` and `parallel`, which
+        // hand a shell their words once one is not plain: so a run keeps one that is not. Of
+        // two such words in a row, the first may be an option's value, which they do not read
+        // as one of their words, but the second is not (#9255).
         if let [.., one, two] = self.words.as_slice()
             && assigns(one)
             && assigns(two)
             && assigns(&word)
+            && (shellwrap::a_plain_word(&word)
+                || (!shellwrap::a_plain_word(one) && !shellwrap::a_plain_word(two)))
         {
             return;
         }
         self.words.push(word);
+        self.options = None;
         if self.redirected < self.words.len()
             && let Some(taken) = redirection_takes(&self.words[self.redirected])
         {
             self.redirected += taken;
         }
     }
+}
+
+impl Program {
+    /// Whether `word`, read after `words`, changes nothing the walk names from them and the
+    /// words after it: an option of the wrapper `words` end among the options of, taken alone or
+    /// with its value, that moves where the program runs or what it may open and no more
+    /// ([`shellwrap::OptionWord`]). The walk reads on among the same options after it, so what
+    /// was true of `words` is true again of the next word.
+    fn left_out(&mut self, word: &str) -> bool {
+        if std::mem::take(&mut self.value_next) {
+            return true;
+        }
+        if self.settled.is_some() || self.redirected >= self.words.len() {
+            return false;
+        }
+        // Words read all at once, with no answer asked between them (a join read again from
+        // its start), were never placed: an option among them places them, once the words
+        // have doubled since they last were, so all such placings come to a few times the
+        // command's length.
+        if self.options.is_none() && word.starts_with('-') && self.words.len() >= 2 * self.probed {
+            self.probed = self.words.len();
+            self.options = placed(&self.words[self.redirected..], None).2;
+        }
+        let Some(options) = &self.options else {
+            return false;
+        };
+        match options.open.word(word, options.unplaced) {
+            shellwrap::OptionWord::Counts => false,
+            shellwrap::OptionWord::Alone => true,
+            shellwrap::OptionWord::WithItsValue => {
+                self.value_next = true;
+                true
+            }
+        }
+    }
+}
+
+/// The word [`placed`] is handed for `word`: its [`Word::stand_in`], the two pieces joined.
+fn spelled(word: &[char], (front, rest): &(usize, String)) -> String {
+    let mut spelled: String = word[..*front].iter().collect();
+    spelled.push_str(rest);
+    spelled
 }
 
 /// [`line_runs_text`] of the prefixes of one join, shortest first: the walk of
@@ -488,7 +622,7 @@ mod tests {
     }
 
     /// Words the walk to a program reads, and the headers the executor scan cuts.
-    const PIECES: [&str; 90] = [
+    const PIECES: [&str; 123] = [
         "env",
         "sudo",
         "timeout",
@@ -580,9 +714,86 @@ mod tests {
         "su",
         "$(x)",
         "`x`",
+        // Options a wrapper's grammar places, alone or with a value, and ones it cannot (#9240).
+        "-i",
+        "-C",
+        "-n",
+        "-iu",
+        "-ix",
+        "--chdir",
+        "--unset",
+        "--preserve-env",
+        "-0",
+        // What `env -S` splits, and what an option's short spelling keeps and leaves out.
+        r"\_",
+        r"\\",
+        r"\/",
+        r"\=",
+        "\"\"",
+        "''",
+        "]",
+        "+",
+        "$(a<<A)",
+        "bash",
+        "-iS",
+        "-x",
+        "--exec",
+        "--split-string=",
+        "--preserve-env=",
+        "-0v",
+        "n",
+        "/x=",
+        // Assignments a runner that reads every word sees, plain or not (CI job 146980896026).
+        "x=1'",
+        "x=\\",
+        "x=*",
+        "x=$(x)",
+        "x=\"",
+        "x=1;",
     ];
 
-    const FRONTS: [&str; 16] = [
+    /// Every prefix of `text`, from its start, answered both ways.
+    fn each_prefix_agrees(text: &str, own_word: bool) {
+        let line = Line::of(text);
+        let mut handed = Handed::new(0);
+        for at in 0..=line.len() {
+            assert_eq!(
+                handed.runs(&line, at, own_word),
+                read_whole(&line, 0, at, own_word),
+                "{text:?} to {at}"
+            );
+        }
+    }
+
+    /// A word that is not plain, read as an option's value, is no word a runner hands a shell,
+    /// so the run of assignments after it still has to keep one that is not plain (#9255).
+    #[test]
+    fn a_run_whose_first_word_not_plain_is_an_options_value_keeps_one_that_is_not() {
+        for own_word in [true, false] {
+            each_prefix_agrees("watch -n x=$(x) x=1 x=$(x) ", own_word);
+            each_prefix_agrees("watch -n x=1' x=1 x=1' x=1 ", own_word);
+            each_prefix_agrees("parallel -a x=1' x=1 x=\\v d=", own_word);
+        }
+    }
+
+    /// `watch` and `parallel` hand a shell their words once one of them is not plain, so an
+    /// assignment the walk would take and nothing else is still read by them: a run of them
+    /// keeps one that is not plain (the proptest's find in CI, job 146980896026).
+    #[test]
+    fn a_runner_still_reads_an_assignment_that_is_not_plain_late_in_a_run() {
+        for own_word in [true, false] {
+            each_prefix_agrees("watch sudo=script x=1 x=1' x=1 ", own_word);
+            each_prefix_agrees("watch x=1 x=1 x=1' x=1", own_word);
+            each_prefix_agrees("parallel x=1 x=1 x=\"v\" d=", own_word);
+            each_prefix_agrees("parallel -j1 a=1 b=2 c=\\v d=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=3 d=\"4 e=5 f=", own_word);
+            each_prefix_agrees("parallel a=1 b=2 c=3 d=4;x e=5 f=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=$(x) d=5 e=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=3 d=4 e='5 f=6 g=", own_word);
+        }
+    }
+
+    const FRONTS: [&str; 38] = [
         "",
         "env ",
         "watch ",
@@ -599,6 +810,31 @@ mod tests {
         "> f ",
         "2 ",
         "{fd} ",
+        "env -S ",
+        "env -S",
+        "env --split-string=",
+        "env --split-string ",
+        "env -iS",
+        "env -x",
+        "sudo -S ",
+        "watch -",
+        "watch x=1 x=1 ",
+        "parallel x=1 x=1 ",
+        "watch -n 1 a=1 b=2 c=3 ",
+        "parallel -j1 a=1 b=2 c=3 ",
+        "env -x ",
+        "sudo -u root ",
+        "nice -n 5 ",
+        // A run whose first word that is not plain is an option's value, which a runner that
+        // reads every word does not read as one of them (#9255).
+        "watch -n x=$(x) x=1 ",
+        "parallel -a x=1' x=1 ",
+        "watch -n x=1' ",
+        // Options read behind a coprocess and a runner that reads every word (#9255).
+        "coproc env -i ",
+        "watch -x ",
+        "parallel -x ",
+        "watch parallel -i ",
     ];
 
     proptest! {
@@ -632,7 +868,109 @@ mod tests {
                     read_whole(&line, saved, at, own_word),
                     "{:?} from {} to {}", text, saved, at
                 );
+                // And the program is named as the words read whole name it.
+                let upto = handed.lengths[at - saved];
+                let named = handed.program.at(&handed.joined, upto);
+                let said = shellseg::py_split(&line.slice(saved, at));
+                let words = without_leading_redirections(&said);
+                prop_assert_eq!(
+                    (named.name, named.stands),
+                    (
+                        opener_program(Some(&words)),
+                        !shellwrap::split_env(&words).0.is_empty()
+                    ),
+                    "{:?} from {} to {}", text, saved, at
+                );
                 at += steps.next().expect("a cycle");
+            }
+        }
+    }
+
+    /// Behind a coprocess and a runner that reads every word, the options are left out too, where
+    /// what the coprocess and the runner read of them is the same without them (#9255). Each of
+    /// these was placed whole at each substitution: 14 s and 31 s at 64 KB in release.
+    #[test]
+    fn options_behind_a_coprocess_or_a_runner_are_left_out_where_it_reads_the_same() {
+        for own_word in [true, false] {
+            each_prefix_agrees("watch -x$(a) -n 1 -x x ", own_word);
+            each_prefix_agrees("watch -n 1 -c -x$(a) x ", own_word);
+            each_prefix_agrees("watch -c -i -x x$(a) ", own_word);
+            each_prefix_agrees("watch env -i -i -x$(a) ", own_word);
+            each_prefix_agrees("parallel -x -j1 -u x ::: ", own_word);
+            each_prefix_agrees("parallel -x -0 -a $(a) x ", own_word);
+            each_prefix_agrees("parallel env -i -u x -i ::: -x$(a) ", own_word);
+            each_prefix_agrees("flock -x -c$(a) x ", own_word);
+            each_prefix_agrees("flock f -x -s env -i x ", own_word);
+            each_prefix_agrees("coproc env -i -i$(a) x ", own_word);
+            each_prefix_agrees("coproc -i { x; }", own_word);
+            each_prefix_agrees("coproc N -i -i x ", own_word);
+        }
+        for (front, unit) in [
+            ("coproc env ", "-x$(a<<A) "),
+            ("coproc sudo env ", "-i$(a<<A) "),
+            ("parallel ", "-x$(a<<A) "),
+            ("parallel -j1 ", "-u$(a<<A) "),
+            ("watch ", "-x$(a<<A) "),
+            ("watch -n 1 ", "-c$(a<<A) "),
+            ("watch parallel ", "-i "),
+            ("flock -x f ", "-x$(a<<A) "),
+        ] {
+            let text = format!("{front}{}", unit.repeat(400));
+            let line = Line::of(&text);
+            let mut handed = Handed::new(0);
+            for at in 0..line.len() {
+                if line.starts_with(at, "$(") || line.starts_with(at, "-i") {
+                    assert_eq!(
+                        handed.runs(&line, at, false),
+                        read_whole(&line, 0, at, false),
+                        "{front}{unit} at {at}"
+                    );
+                }
+            }
+            each_prefix_agrees(&text[..text.len().min(400)], false);
+            assert!(
+                handed.program.words.len() <= 8,
+                "{front}{unit}: {} words placed",
+                handed.program.words.len()
+            );
+        }
+    }
+
+    /// A command of many options, each holding a substitution, is placed at each of them, and
+    /// each placing read all the options before it, and each option the rest after it (#9240).
+    /// The options change nothing the walk names, so they are left out of the words placed.
+    #[test]
+    fn options_that_change_no_program_are_left_out_of_the_words_placed() {
+        // Behind a runner that reads the words after it, only where it reads them the same (the
+        // proptest's find).
+        for own_word in [true, false] {
+            each_prefix_agrees("parallel env --chdir= ' ", own_word);
+            each_prefix_agrees("watch env -x -x$(a<<A) -u x ", own_word);
+            each_prefix_agrees("coproc env -i -i { x; }", own_word);
+        }
+        for front in ["env ", "sudo ", "env -x ", "sudo -u root env "] {
+            for unit in ["-x$(a<<A) ", "-i$(a<<A) ", "-u $(a<<A) ", "-u x$(a<<A) "] {
+                let text = format!("{front}{}", unit.repeat(400));
+                let line = Line::of(&text);
+                let mut handed = Handed::new(0);
+                let mut answers = 0usize;
+                for at in 0..line.len() {
+                    if line.starts_with(at, "$(") {
+                        assert_eq!(
+                            handed.runs(&line, at, false),
+                            read_whole(&line, 0, at, false),
+                            "{front}{unit} at {at}"
+                        );
+                        answers += 1;
+                    }
+                }
+                assert_eq!(answers, 400);
+                each_prefix_agrees(&text[..text.len().min(400)], false);
+                assert!(
+                    handed.program.words.len() <= 8,
+                    "{front}{unit}: {} words placed",
+                    handed.program.words.len()
+                );
             }
         }
     }

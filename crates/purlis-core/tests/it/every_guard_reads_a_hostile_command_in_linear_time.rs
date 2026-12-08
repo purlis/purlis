@@ -52,6 +52,19 @@ fn shapes(deep: usize) -> Vec<Shape> {
             }),
         ),
         (
+            // `eval --` and a shell's option values are read past to what runs (#9256).
+            "eval -- and shells with option values on every line",
+            Box::new(|b| {
+                fill(
+                    &format!(
+                        "{}ls\n",
+                        "eval -- bash -o pipefail -c ".repeat(MAX_LAYERS / 3)
+                    ),
+                    b,
+                )
+            }),
+        ),
+        (
             // busybox and `coproc` are read through to what they run (#1325).
             "busybox and coproc in front of every command",
             Box::new(|b| {
@@ -734,6 +747,42 @@ fn shapes(deep: usize) -> Vec<Shape> {
             // so all the words before each substitution were placed again.
             "substitutions in words after a descriptor",
             Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
+        ),
+        (
+            // Options a wrapper's grammar cannot place, each holding a substitution: the
+            // command was placed again at each substitution, each placing read every option
+            // before it, and each option reported all the words after it (#9240: 4.3 s at 8 KB
+            // and over two minutes at 64 KB in release).
+            "options holding substitutions behind a wrapper",
+            Box::new(|b| format!("env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // And with no substitution: each option still reported all the words after it
+            // (#9240: 7.9 s at 64 KB in release).
+            "options no grammar places behind a wrapper",
+            Box::new(|b| format!("sudo {}", fill("-x ", b))),
+        ),
+        (
+            // Those options behind a coprocess and behind a runner that reads every word, where
+            // they were placed whole at each substitution all the same (#9255: 14 s and 31 s at
+            // 64 KB in release).
+            "options holding substitutions behind a coprocess",
+            Box::new(|b| format!("coproc env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            "options holding substitutions behind a runner",
+            Box::new(|b| format!("parallel {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // One word of substitutions where `env -S` splits it, or in an option of `env`'s:
+            // both were kept whole, so each substitution copied and read all before it (#9204:
+            // 15 s at 64 KB in a debug build, and 1.1 s in a release one).
+            "substitutions in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one option of env's",
+            Box::new(|b| format!("env -x{}", fill("$(a<<A)", b))),
         ),
         (
             "heredocs in one substitution, piped into a shell",
@@ -1952,6 +2001,57 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             t_large < t_small * 10 + Duration::from_millis(100),
             "the leak guard on a run of relocations, {shape}: 16 KB took {t_small:?}, 64 KB \
              took {t_large:?}"
+        );
+    }
+}
+
+/// What `env -S` unpacks is put in front of the words after it in time proportional to both:
+/// each unpacked word was put in its place one at a time, moving the words already there, so a
+/// long packed string in front of a long tail cost their product (#9258: 0.23 s at 20 KB and
+/// 5 s at 120 KB for the whole verdict, in a debug build). Asked of the reading of a wrapper
+/// alone, which every guard that names a program shares, so that it costs milliseconds here
+/// rather than a whole verdict's seconds; in each spelling of the flag, and inside `env -S`
+/// itself. At 128 KB and 512 KB, past the caps a hook holds a command to, because this one
+/// reading is quick: the square took 0.3 s at 128 KB in a debug build, where the 100 ms the
+/// ratio allows for the clock would hide it at 16 KB.
+#[test]
+fn what_env_s_unpacks_is_placed_in_front_of_a_long_tail_in_time_proportional_to_both() {
+    purlis_core::unsteered!();
+    for (shape, flag) in [
+        ("env -S", vec!["-S"]),
+        ("env --split-string", vec!["--split-string"]),
+        ("env -iS", vec!["-iS"]),
+        ("env -S inside env -S", vec!["-S"]),
+    ] {
+        let words = |bytes: usize| -> Vec<String> {
+            let half = bytes / 2;
+            let mut packed = fill("a ", half);
+            if shape == "env -S inside env -S" {
+                packed = format!("env -S '{packed}'");
+            }
+            let mut toks = vec!["env".to_string()];
+            toks.extend(flag.iter().map(|f| f.to_string()));
+            toks.push(packed);
+            toks.extend(std::iter::repeat_n("b".to_string(), half / 2));
+            toks
+        };
+        let time = |bytes: usize| {
+            let toks = words(bytes);
+            (0..3)
+                .map(|_| {
+                    let began = Instant::now();
+                    let it = purlis_core::shellwrap::split_env_chdir(&toks);
+                    let took = began.elapsed();
+                    assert_eq!(it.prog, "a", "{shape}");
+                    took
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(128 * 1024), time(512 * 1024));
+        assert!(
+            t_large < t_small * 10 + Duration::from_millis(100),
+            "{shape} before a long tail: 128 KB took {t_small:?}, 512 KB took {t_large:?}"
         );
     }
 }

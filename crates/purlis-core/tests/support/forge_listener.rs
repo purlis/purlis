@@ -624,14 +624,15 @@ pub fn client_config(ca_pem: &str) -> Arc<rustls::ClientConfig> {
     roots
         .add(rustls::pki_types::CertificateDer::from(der))
         .expect("a certificate");
+    // Deprecated upstream; `ring` is still the provider purlis uses (`tlsroute::ring_provider`).
+    #[expect(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
     Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth(),
+        rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
     )
 }
 

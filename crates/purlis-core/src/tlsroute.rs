@@ -712,6 +712,15 @@ fn alert_waiting(tls: &mut rustls::ClientConnection, tcp: &mut impl Read) -> Opt
     None
 }
 
+/// The `ring` crypto provider every TLS configuration here is built with. rustls 0.23.48
+/// deprecates it for having no post-quantum key exchange; moving to another provider changes
+/// what is linked and what is offered on the wire, so it is a decision of its own and not part of
+/// a version bump.
+#[expect(deprecated)]
+pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn client_config(
     host: &str,
     files: &Files,
@@ -737,7 +746,7 @@ fn client_config(
         file: key_named(files),
         why: "holds no private key in PEM".to_owned(),
     })?;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|why| Finding::Here(format!("purlis couldn't set up TLS: {why}")))?

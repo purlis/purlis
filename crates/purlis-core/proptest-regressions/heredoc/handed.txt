@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 74c45b92706e55048acd684470bddf7e5d57aee6a61711e00f4fdf75cefc6b53 # shrinks to front = 3, pieces = [(0, 0), (83, 0), (36, 0)], blanks = 1, from = None, own_word = false, steps = [1]
+cc de13ddb54608bc8a3f1c1aafd4c28e6de9b06a66ebbdfd9f89f24e7f2935bf29 # shrinks to "watch sudo=script x=1 x=1' x=1 " from 0 to 29 (CI job 146980896026)
+cc b8a82fda5b27f2080d12876ddf2c97321093337b35ede5351081515cb6207d24 # shrinks to front = 23, pieces = [(102, 0), (64, 0)], blanks = 1, from = None, own_word = false, steps = [1]

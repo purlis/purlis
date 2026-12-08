@@ -269,7 +269,7 @@ fn ref_name(name: &str) -> Result<(), String> {
 
 /// A path's segments, each quoted: a branch's slashes stay slashes. Only for a name [`ref_name`]
 /// has passed.
-fn quoted_path(name: &str) -> String {
+pub(super) fn quoted_path(name: &str) -> String {
     name.split('/').map(quote).collect::<Vec<_>>().join("/")
 }
 
