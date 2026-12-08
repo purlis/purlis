@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796711491077,
+  "lastUpdate": 1796714857678,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72744,6 +72744,48 @@ window.BENCHMARK_DATA = {
             "value": 101.617133,
             "unit": "ms",
             "extra": "median of 5 runs: 100.929, 101.051, 101.617, 102.166, 102.368 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5501059d4d6ff7efb90d3af775a0338330e1089c",
+          "message": "What env -S unpacks is placed in front of a long tail in linear time (#9258) (#9263)\n\nEach unpacked word was inserted into the deque at its index, moving the\nwords already there, so a long packed string before a long tail cost\ntheir product. They are now pushed onto the front from the last word\nback. A linear-time it test asks the wrapper reading alone at 128 KB and\n512 KB, in each spelling of the flag and nested.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99ZMB509KGS80JZ2R0NX3VR\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T06:37:57Z",
+          "tree_id": "ad2ac6f5d5d4f3cd8194e0e989130b303737c5d0",
+          "url": "https://github.com/purlis/purlis/commit/5501059d4d6ff7efb90d3af775a0338330e1089c"
+        },
+        "date": 1796714849625,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6883025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.682, 0.685, 0.688, 0.700, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.631834499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.317, 16.623, 16.632, 16.635, 16.710 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.01027450000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.403, 101.639, 102.010, 102.484, 102.771 ms"
           }
         ]
       }
