@@ -1107,6 +1107,7 @@ mod cases {
         if let How::Live = how {
             // `charter/red`'s workflow prints one `::error file=src/lib.rs,line=1::` and
             // nothing else, so the one finding is at that line; its words are the workflow's.
+            // GitHub's own `.github` line, "Process completed with exit code 1.", is left out.
             assert_eq!(found.len(), 1, "{found:?}");
             assert_eq!(found[0].at.as_deref(), Some("src/lib.rs:1"), "{found:?}");
             assert!(!found[0].message.is_empty(), "{found:?}");
@@ -1131,6 +1132,14 @@ mod cases {
             },
         };
         assert_eq!(found.first(), Some(&first), "{found:?}");
+        // GitHub's own line for a job that failed says only that it failed, which the check's
+        // conclusion says already: it is no finding (the night of 2026-12-07).
+        assert!(
+            found
+                .iter()
+                .all(|a| !a.message.starts_with("Process completed with exit code")),
+            "{found:?}"
+        );
         // A check the forge reads nothing by (a commit status) is not asked about.
         assert_eq!(
             over.backend
@@ -3823,6 +3832,163 @@ fn the_native_contract_passes_with_no_forge_cli_on_path() {
         said.contains(&format!("{} passed", 4 * CASES.len())),
         "the child did not run every native case:\n{said}"
     );
+}
+
+/// The live run's per-run branches (`live.rs`, spec §7), made against a fixture that answers as
+/// GitHub's REST API `2022-11-28` does: `git/refs` makes one, and when GitHub refuses with its
+/// bare `Reference update failed`, the run either moves a branch an earlier try left at the same
+/// name or says what on the fixture blocks it. The night of 2026-12-07 went red on that bare 422
+/// with nothing more to read (run 47858550461).
+mod the_per_run_branch {
+    use super::*;
+    use purlis_core::forge::transport::{Call, Endpoint, Field, Method};
+    use std::cell::RefCell;
+
+    const API: &str = "repos/fixture/api";
+    const NAME: &str = "live/7-1/comment/base";
+    const AT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const REFUSED: &str = "Reference update failed (HTTP 422)";
+
+    /// A fixture: `refs` are the branches it holds, `rules` what `rules/branches/<name>`
+    /// answers, and a new branch is refused when `refuse` says so. It keeps every write.
+    struct Fixture {
+        refs: Vec<&'static str>,
+        rules: Value,
+        refuse: bool,
+        writes: RefCell<Vec<Call>>,
+    }
+
+    impl Fixture {
+        fn new(refs: Vec<&'static str>, rules: Value, refuse: bool) -> Self {
+            Self {
+                refs,
+                rules,
+                refuse,
+                writes: RefCell::default(),
+            }
+        }
+
+        fn get(&self, path: &str) -> Result<Value, String> {
+            if let Some(name) = path.strip_prefix(&format!("{API}/git/ref/heads/")) {
+                return self
+                    .refs
+                    .iter()
+                    .find(|r| **r == name)
+                    .map(|r| json!({"ref": format!("refs/heads/{r}"), "object": {"sha": "f00d"}}))
+                    .ok_or_else(|| format!("{path}: Not Found (HTTP 404)"));
+            }
+            if path == format!("{API}/rules/branches/{NAME}") {
+                return Ok(self.rules.clone());
+            }
+            Err(format!("nothing answers {path}"))
+        }
+
+        fn write(&self, call: &Call) -> Result<Value, String> {
+            self.writes.borrow_mut().push(call.clone());
+            let Endpoint::Rest { method, path } = &call.endpoint else {
+                return Err("not REST".into());
+            };
+            match (method, path.as_str()) {
+                (Some(Method::Post), p) if p == format!("{API}/git/refs") => {
+                    if self.refuse {
+                        Err(format!("{:?}: {REFUSED}", call.endpoint))
+                    } else {
+                        Ok(json!({"ref": format!("refs/heads/{NAME}")}))
+                    }
+                }
+                (Some(Method::Patch), p) if p == format!("{API}/git/refs/heads/{NAME}") => {
+                    Ok(json!({"ref": format!("refs/heads/{NAME}")}))
+                }
+                _ => Err(format!("nothing answers {path}")),
+            }
+        }
+
+        fn make(&self) -> Result<(), String> {
+            live::branch_at(API, NAME, AT, &|p| self.get(p), &|c| self.write(c))
+        }
+
+        fn methods(&self) -> Vec<Option<Method>> {
+            self.writes
+                .borrow()
+                .iter()
+                .map(|c| match &c.endpoint {
+                    Endpoint::Rest { method, .. } => *method,
+                    Endpoint::Graphql => None,
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_branch_the_fixture_takes_is_made_once_at_the_commit() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Vec::new(), json!([]), false);
+        assert_eq!(fixture.make(), Ok(()));
+        let writes = fixture.writes.borrow();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert_eq!(
+            writes[0].fields,
+            vec![
+                Field::text("ref", &format!("refs/heads/{NAME}")),
+                Field::text("sha", AT)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_branch_an_earlier_try_left_at_the_same_name_is_moved_to_the_commit() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(vec![NAME], json!([]), true);
+        assert_eq!(fixture.make(), Ok(()));
+        assert_eq!(
+            fixture.methods(),
+            vec![Some(Method::Post), Some(Method::Patch)]
+        );
+        assert_eq!(
+            fixture.writes.borrow()[1].fields,
+            vec![Field::text("sha", AT), Field::typed("force", "true")]
+        );
+    }
+
+    #[test]
+    fn a_branch_named_as_a_folder_above_it_is_named_as_what_blocks_the_scene() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(vec!["live"], json!([]), true);
+        let said = fixture.make().unwrap_err();
+        assert!(said.contains(REFUSED), "{said}");
+        assert!(
+            said.contains("`live`") && said.contains("fixture/api") && said.contains("admin"),
+            "{said}"
+        );
+        assert_eq!(
+            fixture.methods(),
+            vec![Some(Method::Post)],
+            "nothing is deleted"
+        );
+    }
+
+    #[test]
+    fn a_rule_that_applies_to_the_branch_is_named_with_its_ruleset() {
+        purlis_core::unsteered!();
+        let rules = json!([{"type": "creation", "ruleset_source_type": "Repository",
+                            "ruleset_source": "fixture/api", "ruleset_id": 42}]);
+        let fixture = Fixture::new(Vec::new(), rules, true);
+        let said = fixture.make().unwrap_err();
+        assert!(said.contains(REFUSED), "{said}");
+        assert!(
+            said.contains("creation") && said.contains("42") && said.contains("only-live"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn with_no_blocker_to_be_found_the_token_is_what_is_left_to_check() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Vec::new(), json!([]), true);
+        let said = fixture.make().unwrap_err();
+        assert!(said.contains(REFUSED), "{said}");
+        assert!(said.contains("Contents"), "{said}");
+    }
 }
 
 /// The live run reads its scene from each forge's own fields (`live.rs`): the two repos' ids, the

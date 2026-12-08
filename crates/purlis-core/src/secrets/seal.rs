@@ -215,8 +215,9 @@ impl KeyCache {
 }
 
 /// **A key only this process holds, kept again** (#9193): made the item where there is none.
-/// An item there now is judged as any other. While the keyring does not answer, the key stays
-/// held.
+/// An item there now is judged as any other, and one purlis cannot prove its own leaves the key
+/// held, never given up (L3 of #9222): it is written back once that item goes. While the
+/// keyring does not answer, the key stays held too.
 fn write_back(items: &dyn KeyItems, key: zeroize::Zeroizing<Vec<u8>>) -> Found {
     let found = match items.read(SERVICE, ACCOUNT) {
         Ok(None) => {
@@ -229,7 +230,16 @@ fn write_back(items: &dyn KeyItems, key: zeroize::Zeroizing<Vec<u8>>) -> Found {
                 }
             }
         }
-        Ok(Some(_)) => read_or_make(items),
+        Ok(Some(_)) => match read_or_make(items) {
+            Found::Foreign => {
+                tracing::warn!(
+                    "purlis: an item purlis cannot prove its own is where the seal's key goes, \
+                     so the key stays held in memory until that item goes"
+                );
+                Found::Unread
+            }
+            other => other,
+        },
         Err(_) => Found::Unread,
     };
     match found {
@@ -646,11 +656,23 @@ fn of_kinds(account: &str, kinds: &[&str]) -> bool {
 }
 
 /// **The new key a press cut short left at rest in the app's own spare** (F6 of #7734's
-/// review), to be used again, so a list it sealed still holds.
+/// review), to be used again, so a list it sealed still holds. **One its check deleted and
+/// neither the item nor the check's spare took back** is the app's, proven by that delete, and
+/// only this process holds it (L3 of #9222): it is made at rest where it was again, and used
+/// even where that write fails, since a new key in its place would leave it lost for sure.
 fn pending(items: &dyn KeyItems, spare: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
-    let hex = items.read(spare, ACCOUNT).ok()??;
+    let hex = zeroize::Zeroizing::new(items.read(spare, ACCOUNT).ok()??);
     let key = decode(&hex).filter(|key| key.len() == KEY_BYTES)?;
-    matches!(items.owned_here(spare, ACCOUNT, &hex), Ok(true)).then_some(key)
+    match items.owned_here(spare, ACCOUNT, &hex) {
+        Ok(true) => Some(key),
+        Err(NotChecked::OnlyHeld(_)) => {
+            if let Err(why) = items.make_own(spare, ACCOUNT, &hex) {
+                tracing::warn!("purlis: a new seal key was not kept at rest again ({why})");
+            }
+            Some(key)
+        }
+        Ok(false) | Err(NotChecked::AtRest(_)) => None,
+    }
 }
 
 /// **The old items under [`SERVICE`] replaced and a new key made** (#7714). In this order, so a
@@ -764,10 +786,13 @@ pub(crate) fn renew(items: &dyn KeyItems, kinds: &[&str]) -> Result<Found, &'sta
         }
         let a_list = *service == SERVICE && REPLACED.contains(&account.as_str());
         match items.delete(service, account) {
-            // A list before that macOS will not delete is left: the new one names its planes, and
-            // stopping here would trap a press after the manual step, which keeps the lists
-            // (#9193).
-            Err(Removal::Refused) if a_list && written.is_some() => {
+            // A list before that macOS will not delete is left: stopping here would trap a press
+            // after the manual step, which keeps the lists (#9193). Where a new list was
+            // written, it names the old one's planes. Where none was (L1 of #9222), no anchor is
+            // kept and no list there names a plane, so leaving it loses nothing; and no key of
+            // purlis's seals it (an old key's seal stops holding once this press replaces that
+            // key), so it is never vouched for, and the window names it to delete.
+            Err(Removal::Refused) if a_list => {
                 tracing::warn!("purlis: an old list of replaced planes was left in the keyring");
             }
             answer => removed(answer)?,
@@ -2876,6 +2901,55 @@ mod tests {
         assert_eq!(held(read_or_make(&items)), key);
         let new = items.0.value_at(SERVICE, REPLACED[1]).expect("the list");
         assert!(new.contains("k:a"), "{new}");
+    }
+
+    #[test]
+    fn a_list_naming_nothing_macos_will_not_delete_never_stops_the_press_nor_is_vouched_for() {
+        // L1 of #9222: no anchor, and the one list names no plane, so no new list is written.
+        // Leaving that list loses nothing, and no key of purlis's seals it.
+        let items = Refusing(Items::default().with_at(SERVICE, REPLACED[0], &stale(&[]), false));
+        assert!(matches!(read_or_make(&items), Found::Foreign));
+        let key = held(renew(&items, &["k"]).expect("a new key"));
+        assert_eq!(held(read_or_make(&items)), key);
+        let left = items.0.value_at(SERVICE, REPLACED[0]).expect("left");
+        assert_eq!(list_read(&left, &[&key]), (Entries::new(), false));
+        assert_eq!(items.0.value_at(SERVICE, REPLACED[1]), None, "none written");
+    }
+
+    #[test]
+    fn a_new_key_its_own_probe_left_only_in_memory_is_kept_and_made_by_the_press() {
+        // L3 of #9222: the press's probe of the spare its new key waits in deleted it, and
+        // neither the probe's spare nor the spare took it back. The probe proved it the app's,
+        // so the press keeps it rather than making another.
+        let waiting = "cd".repeat(KEY_BYTES);
+        let (at, probes) = (spare(), super::super::keyhold::probe_spare_of(&spare()));
+        let failed = std::cell::Cell::new(0);
+        let items = FailingAt::new(
+            Items::default()
+                .with(SERVICE, &"ab".repeat(KEY_BYTES), false)
+                .with(&spare(), &waiting, true)
+                .with_at(SERVICE, "policy-accepted:aaaa", "00", false),
+            move |what, service, _| {
+                let cut =
+                    what == "make" && (service == probes || service == at) && failed.get() < 2;
+                failed.set(failed.get() + usize::from(cut));
+                cut
+            },
+        );
+        let key = held(renew(&items, KINDS).expect("a new key"));
+        assert_eq!(
+            crate::extension::hex(&key),
+            waiting,
+            "the key the probe proved"
+        );
+        assert_eq!(held(read_or_make(&items.items)), key);
+        assert_eq!(
+            the_list(&items.items, &key),
+            (
+                Entries::from([("policy-accepted:aaaa".to_owned(), true)]),
+                true
+            )
+        );
     }
 
     #[test]

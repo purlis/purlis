@@ -749,15 +749,50 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
         ),
         (
-            // The same word where `env -S` splits it, or in an option of `env`'s: both were
-            // kept whole, so each substitution copied and read all before it (#9204: 15 s at
-            // 64 KB in a debug build, and 1.1 s in a release one).
+            // Options a wrapper's grammar cannot place, each holding a substitution: the
+            // command was placed again at each substitution, each placing read every option
+            // before it, and each option reported all the words after it (#9240: 4.3 s at 8 KB
+            // and over two minutes at 64 KB in release).
+            "options holding substitutions behind a wrapper",
+            Box::new(|b| format!("env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // And with no substitution: each option still reported all the words after it
+            // (#9240: 7.9 s at 64 KB in release).
+            "options no grammar places behind a wrapper",
+            Box::new(|b| format!("sudo {}", fill("-x ", b))),
+        ),
+        (
+            // Those options behind a coprocess and behind a runner that reads every word, where
+            // they were placed whole at each substitution all the same (#9255: 14 s and 31 s at
+            // 64 KB in release).
+            "options holding substitutions behind a coprocess",
+            Box::new(|b| format!("coproc env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            "options holding substitutions behind a runner",
+            Box::new(|b| format!("parallel {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // One word of substitutions where `env -S` splits it, or in an option of `env`'s:
+            // both were kept whole, so each substitution copied and read all before it (#9204:
+            // 15 s at 64 KB in a debug build, and 1.1 s in a release one).
             "substitutions in one word that env -S splits",
             Box::new(|b| format!("env -S x{}", fill("$(a<<A)", b))),
         ),
         (
             "substitutions in one option of env's",
             Box::new(|b| format!("env -x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            // And quoted, or with quotes and backslashes among them: kept whole, those were
+            // still read at each substitution (#9219: 1.7 s at 64 KB in a release build).
+            "substitutions in one quoted word that env -S splits",
+            Box::new(|b| format!("env -S \"x{}\"", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions between quotes and backslashes in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)\"\"\\a", b))),
         ),
         (
             "heredocs in one substitution, piped into a shell",
@@ -934,9 +969,53 @@ fn family_time(root: &Path, which: usize, cmd: &str) -> Duration {
     })
 }
 
+/// Makes one `#[test]` a family, each timing the family it names, and [`TIMED_ONE_A_TEST`], the
+/// names in the order given, from the one list: a name cannot be listed without its test, nor a
+/// test written without its name.
+macro_rules! one_linear_time_test_a_family {
+    ($($test:ident => $family:literal,)*) => {
+        /// The families the tests below time, in [`families`]' order: one test a family, so they
+        /// run in parallel and each stays well inside the module's `slow-timeout`, where one test
+        /// of them all took 483 s of its 900 on a runner (#9271).
+        const TIMED_ONE_A_TEST: &[&str] = &[$($family),*];
+
+        $(
+            #[test]
+            fn $test() {
+                purlis_core::unsteered!();
+                the_family_reads_every_hostile_shape_in_time_proportional_to_its_length($family);
+            }
+        )*
+    };
+}
+
 #[test]
-fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length() {
+fn every_guard_family_has_a_linear_time_test_of_its_own() {
     purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let names: Vec<&str> = families(dir.path()).iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, TIMED_ONE_A_TEST);
+}
+
+one_linear_time_test_a_family! {
+    the_leak_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the leak guard",
+    the_line_with_its_defaults_taken_is_read_in_time_proportional_to_its_length => "the line with its defaults taken",
+    the_one_credential_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the one-credential guard",
+    the_project_root_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the project-root guards",
+    the_release_floor_reads_a_hostile_command_in_time_proportional_to_its_length => "the release floor",
+    the_substitution_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the substitution guards",
+    the_handoff_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the handoff guard",
+    the_consent_spelling_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the consent-spelling guard",
+    the_hook_skip_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the hook-skip guard",
+    the_project_lock_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the project-lock guard",
+    the_clone_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the clone update guard",
+    the_project_root_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the project-root update guard",
+}
+
+/// The family named `family` of [`families`] reads every hostile shape in time proportional to
+/// its length: each of the two steps within [`FAMILY_ALLOWANCE`], and the two together within
+/// [`FAMILY_SPAN_ALLOWANCE`].
+fn the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(named: &str) {
     let dir = tempfile::tempdir().expect("a directory");
     let root = dir.path();
     // A project root with a git directory and a chat folder in it, so the project-lock guard
@@ -947,6 +1026,7 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
     // the project's and the clone update guard reads it (qw349).
     std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
     let names: Vec<&str> = families(root).iter().map(|(name, _)| *name).collect();
+    assert!(names.contains(&named), "no family is named {named}");
     // At the nesting cap: the deepest a command any guard reads may go. Two pairs of sizes: the
     // square of a line read in a fraction of a millisecond at 16 KB hides under the allowance,
     // and shows at four times that (#7709, round 4). Each shape's commands are made here: a
@@ -959,7 +1039,7 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
         // Inside the caps, so it is the guards that are measured.
         assert_eq!(guardcaps::refusal(&sizes[2]), None, "{shape}");
         let mut wrong = Vec::new();
-        for (which, family) in names.iter().enumerate() {
+        for (which, family) in names.iter().enumerate().filter(|(_, name)| **name == named) {
             // The project-root and hook-skip guards read this one faster than linearly on main
             // as well (b013530d94, in release: about 18 ms at 16 KB and 179 ms at 64 KB, and 14
             // ms and 155 ms, the same as here), so it is #7838's to fix, not #7709's. Every
