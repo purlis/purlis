@@ -134,10 +134,12 @@ fn read_line(cmd: &str, cwd: &str, project_git: &Path, depth: usize) -> Option<(
     let found = match shellseg::joined_argv(&runs) {
         // A body line a shell may run in place whose program the shell fills in may run git:
         // it is read as git, as the floor reads it as each program it could be.
-        Some(segments) => locking_as_git_may(&runs, &segments, cwd, project_git, depth).or_else(|| {
-            let in_place = crate::heredoc::in_place_programs_built_as(cmd, "git");
-            locking_of_texts(&in_place, cwd, project_git, depth)
-        }),
+        Some(segments) => {
+            locking_as_git_may(&runs, &segments, cwd, project_git, depth).or_else(|| {
+                let in_place = crate::heredoc::in_place_programs_built_as(cmd, "git");
+                locking_of_texts(&in_place, cwd, project_git, depth)
+            })
+        }
         None => {
             // A body line read as a command only as bash 3.2's hedge may be prose with a quote
             // left open: the line is read without those, and those as the shell that runs them

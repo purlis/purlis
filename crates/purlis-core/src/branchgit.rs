@@ -638,7 +638,8 @@ fn found_at<T: Clone>(
         return (seen, lost);
     }
     for script in &scripts {
-        let (more, more_lost) = found_at(script, cwd, root, unplaced, cdpath, wanted, nest.inward(1));
+        let (more, more_lost) =
+            found_at(script, cwd, root, unplaced, cdpath, wanted, nest.inward(1));
         seen.extend(more);
         lost = lost.or(more_lost);
     }
@@ -664,7 +665,8 @@ fn found_on_its_lines<T: Clone>(
         let (mut seen, mut lost) =
             found_in_as_git_may(&runs, &segments, cwd, root, unplaced, cdpath, wanted, nest);
         let in_place = crate::heredoc::in_place_programs_built_as(cmd, "git");
-        let (more, more_lost) = found_in_texts(&in_place, cwd, root, unplaced, cdpath, wanted, nest);
+        let (more, more_lost) =
+            found_in_texts(&in_place, cwd, root, unplaced, cdpath, wanted, nest);
         seen.extend(more);
         lost = lost.or(more_lost);
         return (seen, lost);
@@ -687,8 +689,9 @@ fn found_on_its_lines<T: Clone>(
         };
         return (Vec::new(), lost);
     };
-    let (mut seen, mut lost) =
-        found_in_as_git_may(&unhedged, &segments, cwd, root, unplaced, cdpath, wanted, nest);
+    let (mut seen, mut lost) = found_in_as_git_may(
+        &unhedged, &segments, cwd, root, unplaced, cdpath, wanted, nest,
+    );
     let hedged = crate::heredoc::in_place_reading(cmd, crate::heredoc::Bodies::EveryLine);
     for text in &hedged.texts {
         if let Some(segments) = shellseg::joined_argv(text) {
@@ -739,7 +742,8 @@ fn found_in_texts<T: Clone>(
     for text in &built.texts {
         match shellseg::joined_argv(text) {
             Some(segments) => {
-                let (more, more_lost) = found_in(&segments, cwd, root, unplaced, cdpath, wanted, nest);
+                let (more, more_lost) =
+                    found_in(&segments, cwd, root, unplaced, cdpath, wanted, nest);
                 seen.extend(more);
                 lost = lost.or(more_lost);
             }
