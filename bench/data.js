@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796759257154,
+  "lastUpdate": 1796767338444,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73164,6 +73164,48 @@ window.BENCHMARK_DATA = {
             "value": 99.8501225,
             "unit": "ms",
             "extra": "median of 5 runs: 99.594, 99.683, 99.850, 101.363, 101.557 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b11d19d21dce45c7d78679b1bd7dc30338b87448",
+          "message": "Guards read a git write in a double-quoted command substitution, and fail closed where they cannot read one (#9253) (#9290)\n\n* Guards read a git write inside a double-quoted command substitution as an unquoted one (#9253)\n\nA substitution in double quotes still runs its commands; the segment walk\nkept it inside its word. The shared substitution scanner now marks those,\nand the plane-root, project and branch git walks read each one as a line\nof its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* A substitution left open is not read apart: a shell runs nothing of such a text (#9253)\n\nReading one would read the rest of the text again at every one nested in\nit, which the linear-time test caught.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* A quoted arithmetic expansion runs no command, and hash-object is git's own (#9253)\n\nThe replay found two over-refusals the quoted reading reached. A\n\"$(( … ))\" is read for the substitutions inside it, not as a command.\ngit hash-object, which no alias can stand for, joins the plumbing that\nis not looked up as an alias after a writer, which the unquoted reading\nhad over-refused too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* A program a substitution builds and names is read as unread (#9253)\n\n$(echo git …) and a string built the same way for eval, a shell's -c or\na runner may print git's arguments with it, which reading the word as\ngit alone never saw. Where the substitution building a program that may\nbe git names git, the guards that read built programs refuse it unread.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* An eval whose program a substitution builds and names is read as unread (#9253)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* Read an eval's program only on a segment that holds an eval (#9253)\n\nThe eval reading split every segment's wrappers, which the leak guard's\nlinear-time test on a long run of relocations caught.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M99TANBJX2M6WFCFE93SSKSH\nPurlis-Persona: steward\n\n* Guards read a quoted substitution the scanner used to misread, and fail closed where it cannot read one (#9253)\n\nRound 2 of #9265. Drops #9265's reading of a program a substitution builds\n(#9272 covers that class), which turned four tests red and over-refused\nsubstitutions whose text names .git or github, and $(which git).\n\nThe scanner reads an unquoted backtick's body, a $(( that closes early, a #\nafter an escaped character, a << shift in arithmetic, a case after a\nsubstitution's close, a substitution glued to a quoted word, and an escaped\nopener in a double-quoted string handed to a shell, eval or a runner. Where\nit cannot read the line as written to its end, a line that names git is\nrefused as unread.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ABBV44B19YNX1ZJ1R1VSEB\nPurlis-Persona: steward\n\n* A text left open says so, a quoted heredoc script is read once a level, and the new scanning is timed (#9253, #9265)\n\nThe fail-closed doubt for a text the scanner finds left open now says\nit cannot tell where the text ends, not that it is nested too deeply.\nRe-records bra on the 23 generated plane-root rows that end in an\nunclosed substitution and name git (fixtures/corpora/README.md).\n\nA script a heredoc in a quoted substitution feeds a shell is read inside\nthat substitution's body only, not again as the outer text's script, so\neach nesting level reads it once (was twice). Adds linear-time shapes\nfor the escaped re-read with a runner, the backtick body re-read and the\nnested heredoc-in-quoted-substitution case.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BC4YAW003022CPJSH1KM6M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T20:25:32Z",
+          "tree_id": "a7cf1ec9eb0db6ef5992bc52f867f97b1f176334",
+          "url": "https://github.com/purlis/purlis/commit/b11d19d21dce45c7d78679b1bd7dc30338b87448"
+        },
+        "date": 1796767330095,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.571466,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.545, 0.568, 0.571, 0.572, 0.593 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.613017499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.538, 16.553, 16.613, 16.618, 16.772 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.930829,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.414, 102.697, 102.931, 103.084, 103.182 ms"
           }
         ]
       }
