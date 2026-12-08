@@ -28,11 +28,14 @@ repos (D7). On GitLab that changes the shape of the route the lock design descri
 
 - **A pipeline on a chat's branch runs as the person.** The person's user is the one who pushed
   (D3a), so the pipeline's triggering user, its job token and every "who" check GitLab makes
-  (protected environment deploy access, approvals by the triggering user) are the person's.
-  **A setting that decides by *who* cannot tell the chat from the person.** Only settings that
-  decide by **which ref** separate them, and only because the proxy keeps a chat off every
-  protected ref (D3f: it pushes only to branches it created, never to the default branch, a
-  protected branch or a tag).
+  (protected environment deploy access, approvals by the triggering user) are the person's
+  [verify]. **A setting that decides by *who* cannot tell the chat from the person.** Only
+  settings that decide by **which ref** separate them, and only as far as the proxy keeps a chat
+  off the refs those settings protect. On a branch create the proxy checks only its own list
+  (D3f, `repo.protects`): the default branch, purlis's built-in names and prefixes, and the
+  project's committed `[risk] protected_branches`. The forge read carries no branch-protection
+  rules (`app/src-tauri/src/forgeroute/prod.rs`), so a GitLab protected-branch pattern outside
+  that list is **not known to the proxy** (#9296). It pushes no tag.
 - **The chat cannot edit the pipeline file without a press.** The lock design said the chat
   "can edit the file itself with Developer". Since D8.3, a push that adds, changes or deletes any
   `.yml` or `.yaml`, `.gitlab-ci.yml` or the project's `ci_config_path` is held for the person.
@@ -46,16 +49,17 @@ repos (D7). On GitLab that changes the shape of the route the lock design descri
 What reaches code the chat wrote, on an unprotected branch, is then:
 
 1. **CI/CD variables that are not protected**, at the project, every ancestor group and the
-   instance.
-2. **Runners that take jobs from unprotected refs**, and whatever their hosts hold between jobs.
+   instance [verify].
+2. **Runners that take jobs from unprotected refs**, and whatever their hosts hold between jobs
+   [verify].
 3. **The job token**, issued to the job as the person, with its own short list of endpoints and
-   the other projects that let this one in.
+   the other projects that let this one in [verify].
 4. **Environment-scoped variables** of an environment whose deploy jobs the existing pipeline runs
-   on any branch, where the environment is not protected.
+   on any branch, where the environment is not protected [verify].
 
-**Masking is not a closure.** A masked variable is hidden in the job log only. Code in the job
-reads its value, so a masked unprotected variable is open [verify: the "hidden" variant of 17.x
-changes only who can see the value in the UI and API].
+**Masking is not a closure.** A masked variable is hidden in the job log only [verify]. Code in
+the job reads its value, so a masked unprotected variable is open [verify: the "hidden" variant of
+17.x changes only who can see the value in the UI and API].
 
 ## 2. The table
 
@@ -64,7 +68,7 @@ States: **closed** (the setting, as read, keeps that class of thing away from a 
 know). **Cannot read is never shown as closed.** Rows whose tier may be paid say
 `UNVERIFIED_TIER` until a probe on a Free project shows otherwise.
 
-| # | Setting | API call and field that shows it [verify all] | Least role that reads it [verify] | Tier [verify] | State it gives |
+| # | Setting | API call and field that shows it [verify all] | Least role that reads it [verify] | Tier [verify] | State it gives [verify] |
 |---|---|---|---|---|---|
 | 1 | **CI/CD on for the project** | `GET /projects/:id` → `builds_access_level` (`disabled`, `private`, `enabled`) | Reporter (field present on the project read) | Free | `disabled`: the **whole route is closed**, skip every other row. Otherwise open, read on. Field absent: cannot read |
 | 2 | **Project variables protected** | `GET /projects/:id/variables` → per variable `protected`, `masked`, `environment_scope` (never read `value`) | Maintainer | Free | Every variable `protected: true`, or none: closed. Any `protected: false`: **open**, listed by key only. 403: cannot read |
@@ -78,15 +82,15 @@ know). **Cannot read is never shown as closed.** Rows whose tier may be paid say
 | 10 | **Who can reach this project with their job token** | `GET /projects/:id/job_token_scope` → `inbound_enabled`; `.../allowlist`, `.../groups_allowlist`; fine-grained `job_token_policies` per entry (18.x) | Maintainer | Free; fine-grained permissions `UNVERIFIED_TIER` | Not the chat's route, the reverse one: other pipelines reaching this repo. `inbound_enabled: true` with a short list: closed for outsiders. `false`: open. Shown for completeness; G11 may drop it |
 | 11 | **The job token's own reach in its project** | None: the endpoint list is fixed by GitLab (releases, packages, registry, deployments, some job reads [verify]) | — | Free | **Open, and no project setting closes it** except row 1 and row 8. A release or tag the job token creates is checked against the **person's** protected-tag rights, so the CI route reaches D8.2's class of act as the person [verify]. Named as a residual (section 4) |
 | 12 | **Protected environments** | `GET /projects/:id/protected_environments` → `deploy_access_levels`, `required_approval_count`, `approval_rules`; group level: `GET /groups/:id/protected_environments` | Maintainer (Owner at group level) | `UNVERIFIED_TIER` (Premium) | Deploy access decides by **who**, so it does not separate the chat from the person. **Closed for that environment's scoped variables only where approvals are required** and the proxy refuses the approval call (D3e refuses approvals as the person). No protected environments: **open** for environment-scoped variables. 403, or a Free project: cannot read |
-| 13 | **Protected branch and tag patterns** | `GET /projects/:id/protected_branches` → `name`, `push_access_levels`, `merge_access_levels`; `GET /projects/:id/protected_tags` → `name`, `create_access_levels` | Developer for branches (`tools/land.mjs` reads them through the proxy, amendment of 2026-11-22); Maintainer for tags | Free (roles); groups and users in a rule `UNVERIFIED_TIER` | Not a closure on its own: it says **which refs** rows 2 to 5 protect. A wildcard pattern a chat's new branch could match is refused by the proxy (D3f), so it stays closed. **No protected tag pattern: protected variables also reach every tag** the person's job token can make (row 11) |
+| 13 | **Protected branch and tag patterns** | `GET /projects/:id/protected_branches` → `name`, `push_access_levels`, `merge_access_levels`; `GET /projects/:id/protected_tags` → `name`, `create_access_levels` | Developer for branches (`tools/land.mjs` reads them through the proxy, amendment of 2026-11-22); Maintainer for tags | Free (roles); groups and users in a rule `UNVERIFIED_TIER` | Not a closure on its own: it says **which refs** rows 2 to 5 protect. **Closed for the default branch, purlis's built-in names and the project's committed list** (`[risk] protected_branches`), which the proxy refuses a chat's new branch on (D3f). A forge pattern outside those is not known to the proxy (#9296), so G11 must compare the two and show a difference as **open**. Tags: protected variables reach only protected refs [verify]. **A protected tag pattern the person may create tags under** makes a tag the job token creates as the person (row 11) a protected ref, which gets the protected variables and protected runners [verify]. No protected tag pattern: a tag is unprotected and gets only what an unprotected branch gets |
 | 14 | **The runner host's own credentials** | None: files, cloud roles and sockets on a self-managed runner's machine are not in any API | — | — | **Cannot read**, always. Closed only by row 5 (no unprotected runner shares that host) |
 
 **Who reads.** Under ADR 0128 the reader is **the app, with the person's sign-in**, on the person's
 press or at the readiness check (D10.1), never a chat and never a chat's token. The proxy does not
 carry `variables` (amendment of 2026-11-22, item 3), and nothing here adds a chat route. A person
-below **Maintainer** gets "cannot read" on rows 2, 3, 5, 7, 8, 10 and 12. That is the usual case
-for a contributor, and the readiness view says so: *"Only a Maintainer can see whether this
-project's CI keeps its secrets from your branches."*
+below **Maintainer** gets "cannot read" on rows 2, 3, 5, 7, 8, 10, 12 and 13's protected tags
+[verify]. That is the usual case for a contributor, and the readiness view says so: *"Only a
+Maintainer can see whether this project's CI keeps its secrets from your branches."*
 
 ## 3. What G11 should read, in order
 
@@ -95,9 +99,9 @@ G11 is the GitLab side of the readiness check (D10). It reads, as the person:
 1. **`GET /projects/:id`** (1 call; already made for D8.3's `ci_config_path`). It gives row 1, and
    rows 6, 7 and 8. It also gives the person's access level (`permissions`), the ancestor groups
    (`namespace.full_path`) and the tier where the host reports it. **CI off ends the read.** **Below
-   Maintainer, mark rows 2, 3, 5, 7, 8 and 12 "cannot read" without calling them.** The status is
-   still the forge's: the probe's Developer column says whether that shortcut matches what GitLab
-   answers.
+   Maintainer, mark rows 2, 3, 5, 7, 8, 10, 12 and 13's protected tags "cannot read" without
+   calling them**, the same list as section 2. The status is still the forge's: the probe's
+   Developer column says whether that shortcut matches what GitLab answers.
 2. **`GET /projects/:id/variables`** (1 call, more if paginated): row 2, keys and flags only.
 3. **`GET /projects/:id/runners`**, then **`GET /runners/:id`** for each non-instance runner (1 + r):
    row 5.
@@ -105,19 +109,20 @@ G11 is the GitLab side of the readiness check (D10). It reads, as the person:
    mark the row "cannot read".
 5. **`GET /projects/:id/protected_environments`** (1): row 12. A 403 or 404 on a Free project is
    "cannot read", not "none".
-6. **`GET /projects/:id/protected_branches`** and **`/protected_tags`** (2, shared with the
-   proxy's own branch read): row 13.
-7. **`GET /projects/:id/job_token_scope`** (1): row 10, only if the person wants the reverse
-   direction shown.
+6. **`GET /projects/:id/protected_branches`** (1, Developer [verify]) and, for a Maintainer only,
+   **`/protected_tags`** (1): row 13. The branch patterns are compared with the proxy's own list
+   (row 13); a pattern the proxy does not know is shown as open.
+7. **`GET /projects/:id/job_token_scope`** (1, Maintainer): row 10, only if the person wants the
+   reverse direction shown.
 
 Rows 4, 9, 11 and 14 are **not called**. They are stated: 4 and 14 as "cannot read" (row 4 on
 self-hosted only), 9 as "cannot read", and 11 as the residual.
 
 **Cost per repo:** Maintainer, CI on: **6 + r + g** calls (7 + r + g with row 10), plus pages.
-With r = 2 runners and g = 2 groups, that is 10. Below Maintainer: **1** call, plus 2 for row 13
-if the proxy has not already read them. CI off: **1**. Rows 3 and 12 at group level repeat per
-group and can be cached per group for the check's run. They are never cached across runs, because
-a setting the person changes must show on **Check again** (D10.3).
+With r = 2 runners and g = 2 groups, that is 10. Below Maintainer: **2** calls (the project and
+its protected branches), never `protected_tags`. CI off: **1**. Rows 3 and 12 at group level
+repeat per group and can be cached per group for the check's run. They are never cached across
+runs, because a setting the person changes must show on **Check again** (D10.3).
 
 **What the readiness view says.** The overall state is **open** if any row is open. It is **cannot
 read** if no row is open and any row cannot be read. It is **closed** only when every called row
@@ -130,8 +135,8 @@ variables, protect runners, set pipeline variables to no one, turn off the job t
 - **Row 11, the job token as the person.** Every pipeline on a chat's branch gets a job token with
   the person's identity and GitLab's fixed endpoint list. No project setting narrows that list
   within the project [verify]. What it can reach is bounded by the person's own rights, including
-  protected tags. A project whose people have tag-creating rights should protect its tag patterns
-  for a role above the people who use purlis, or accept this.
+  protected tags [verify]. A project whose people have tag-creating rights should protect its tag
+  patterns for a role above the people who use purlis, or accept this.
 - **Row 9, other projects.** What this project's job token reaches elsewhere is set by the other
   projects, which the person may not maintain.
 - **Row 14, a runner's host.** Nothing in the API says what a self-managed runner's machine holds.
@@ -143,8 +148,10 @@ variables, protect runners, set pipeline variables to no one, turn off the job t
 
 The person runs it, **twice**: once with the fixture's owner token, once with its Developer user's
 token. It makes **GET requests only** and writes `answers.tsv` (row, HTTP status, a filtered
-summary). **It never writes a variable's value**: each variables answer goes through `jq` straight
-into keys and flags, and the raw body is deleted. Needs `curl` and `jq`.
+summary). **It never writes a variable's value**: each answer goes through `jq` straight into a
+list of named fields, and the raw body is deleted. The token is handed to `curl` in a config file
+in a private temporary folder, never on its command line. Needs `curl` and `jq`; runs on macOS's
+bash 3.2.
 
 ```bash
 #!/usr/bin/env bash
@@ -155,21 +162,25 @@ set -euo pipefail
 : "${API:?}" "${TOKEN:?}" "${PROJECT:?}" "${AS:?}"
 OUT="${OUT:-answers-$AS.tsv}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# The token goes to curl through a config file (printf is a builtin), not its argv.
+( umask 077; printf 'header = "PRIVATE-TOKEN: %s"\n' "$TOKEN" > "$TMP/auth" )
 printf 'as\trow\tpath\tstatus\tsummary\n' > "$OUT"
 
 get() { # get <row> <path> <jq filter>
   local row="$1" path="$2" filter="$3" code summary
-  code="$(curl -sS -o "$TMP/body" -w '%{http_code}' -H "PRIVATE-TOKEN: $TOKEN" "$API$path")"
+  : > "$TMP/body"
+  code="$(curl -sS -K "$TMP/auth" -o "$TMP/body" -w '%{http_code}' "$API$path")" || code="${code:-000}"
   if [ "$code" = 200 ]; then
     summary="$(jq -c "$filter" < "$TMP/body" 2>/dev/null || echo 'unparsed')"
   else
-    summary="$(jq -c '.message // .error // empty' < "$TMP/body" 2>/dev/null | head -c 200)"
+    summary="$( (jq -c '.message // .error // empty' < "$TMP/body" 2>/dev/null || true) | head -c 200)"
   fi
   rm -f "$TMP/body"
   printf '%s\t%s\t%s\t%s\t%s\n' "$AS" "$row" "$path" "$code" "$summary" >> "$OUT"
 }
 
 P="/projects/$PROJECT"
+get v  "/version" '{version, revision, enterprise}'
 get 1  "$P" '{builds_access_level, shared_runners_enabled, group_runners_enabled,
   ci_pipeline_variables_minimum_override_role, restrict_user_defined_variables,
   ci_push_repository_for_job_token_allowed, ci_config_path,
@@ -179,19 +190,22 @@ get 5a "$P/runners?per_page=100" '[.[] | {id, runner_type, status, is_shared}]'
 get 12 "$P/protected_environments" '[.[] | {name, deploy_access_levels, required_approval_count}]'
 get 13a "$P/protected_branches" '[.[] | {name, push_access_levels, merge_access_levels}]'
 get 13b "$P/protected_tags" '[.[] | {name, create_access_levels}]'
-get 10 "$P/job_token_scope" '.'
+get 10 "$P/job_token_scope" '{inbound_enabled, outbound_enabled}'
 get 10b "$P/job_token_scope/allowlist" '[.[] | .path_with_namespace]'
 get 4  "/admin/ci/variables" '[.[] | {key, protected, masked}]'
 
 # Row 5b: each runner the project lists, by id.
-for id in $(awk -F'\t' '$2 == "5a" { print $5 }' "$OUT" | jq -r '.[]?.id' 2>/dev/null); do
+# If row 1 or 5a was not a 200, their summary is a message, and these lists come out empty.
+for id in $(awk -F'\t' '$2 == "5a" { print $5 }' "$OUT" | jq -r '.[]?.id' 2>/dev/null || true); do
   get 5b "/runners/$id" '{id, runner_type, access_level, run_untagged, locked, tag_list}'
 done
 # Row 3: each ancestor group, from the namespace row 1 returned.
-NS="$(awk -F'\t' '$2 == "1" { print $5 }' "$OUT" | jq -r '.namespace // empty' 2>/dev/null)"
+NS="$(awk -F'\t' '$2 == "1" { print $5 }' "$OUT" | jq -r '.namespace? // empty' 2>/dev/null || true)"
 G=""
-IFS='/' read -r -a parts <<< "$NS"
-for part in "${parts[@]}"; do
+parts=()
+[ -n "$NS" ] && IFS='/' read -r -a parts <<< "$NS"
+# bash 3.2 under set -u calls an empty "${parts[@]}" unbound; the +-form expands to nothing.
+for part in ${parts[@]+"${parts[@]}"}; do
   G="${G:+$G%2F}$part"
   get 3 "/groups/$G/variables?per_page=100" '[.[] | {key, protected, masked, environment_scope}]'
   get 12g "/groups/$G/protected_environments" '[.[] | {name, deploy_access_levels}]'
@@ -208,6 +222,7 @@ chat could not reach the fixture, and does not guess its answers.
 
 | Row | Call | Owner: status | Owner: what it showed | Developer: status | Developer: what it showed | [verify] settled? |
 |---|---|---|---|---|---|---|
+| v | `GET /version` | | | | | |
 | 1 | `GET /projects/:id` | | | | | |
 | 2 | `GET /projects/:id/variables` | | | | | |
 | 3 | `GET /groups/:id/variables` (each) | | | | | |
@@ -222,5 +237,6 @@ chat could not reach the fixture, and does not guess its answers.
 | 13b | `GET /projects/:id/protected_tags` | | | | | |
 
 Also record the fixture's **GitLab version and tier** (`GET /version` as the owner, and the plan
-shown on the group's or namespace's billing page). Several fields above appeared in a particular
-release, and a field missing on an older instance is "cannot read", not "closed".
+shown on the group's or namespace's billing page; the probe's row `v` gives the version). Several
+fields above appeared in a particular release, and a field missing on an older instance is
+"cannot read", not "closed".
