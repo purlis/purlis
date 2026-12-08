@@ -209,7 +209,9 @@ fn host_of(url: &url::Url) -> Option<String> {
 }
 
 /// Whether `url` is the page, over https, of issue or pull request `number` of `repo`, on a forge
-/// the project knows, as GitHub's `/issues/N` and `/pull/N` and GitLab's `/-/issues/N` are.
+/// the project knows, as GitHub's `/issues/N` and `/pull/N` and GitLab's `/-/issues/N` are, and
+/// GitLab's `/-/work_items/N`, which gitlab.com names an issue's page since issues became work
+/// items.
 pub(super) fn is_page_of(url: &url::Url, repo: &str, number: u64, project: Option<&Path>) -> bool {
     if url.scheme() != "https" {
         return false;
@@ -221,7 +223,7 @@ pub(super) fn is_page_of(url: &url::Url, repo: &str, number: u64, project: Optio
         return false;
     }
     let path = url.path().trim_matches('/');
-    ["issues", "pull", "-/issues"]
+    ["issues", "pull", "-/issues", "-/work_items"]
         .iter()
         .any(|kind| path.eq_ignore_ascii_case(&format!("{repo}/{kind}/{number}")))
 }

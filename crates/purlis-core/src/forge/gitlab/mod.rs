@@ -314,6 +314,8 @@ impl Repos for GitLab {
             }
             page += 1;
         }
+        // GitLab lists a tree's folders before its files; the contract's order is the names'.
+        out.sort_unstable();
         Ok(out)
     }
 
