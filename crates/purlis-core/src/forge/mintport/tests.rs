@@ -92,7 +92,7 @@ fn a_port(
     key: &str,
     answers: impl Fn(&str, &[u8]) -> String + Send + Sync + 'static,
 ) -> (String, Arc<Mutex<Vec<String>>>) {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::tlsroute::ring_provider());
     let config = Arc::new(
         rustls::ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])

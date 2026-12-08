@@ -168,13 +168,12 @@ impl ChatCa {
             host: host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase(),
             leaf,
         };
-        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .ok()?
-        .with_no_client_auth()
-        .with_cert_resolver(Arc::new(resolver));
+        let mut config =
+            rustls::ServerConfig::builder_with_provider(Arc::new(crate::tlsroute::ring_provider()))
+                .with_safe_default_protocol_versions()
+                .ok()?
+                .with_no_client_auth()
+                .with_cert_resolver(Arc::new(resolver));
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Some(Arc::new(config))
     }

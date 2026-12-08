@@ -1268,8 +1268,11 @@ fn place(toks: &[String], exact: bool) -> Invocation {
                     let value = value.replace("\\_", " ");
                     let unpacked = shellseg::posix_split(&value)
                         .unwrap_or_else(|_| shellseg::py_split(&value));
-                    for (k, word) in unpacked.into_iter().enumerate() {
-                        toks.insert(k, word);
+                    // Pushed onto the front from the last word back, each in constant time: put
+                    // in place one by one, each moved the words after it, so a long packed
+                    // string before a long tail cost their product (#9258).
+                    for word in unpacked.into_iter().rev() {
+                        toks.push_front(word);
                     }
                     continue;
                 }
@@ -1680,6 +1683,13 @@ pub(crate) fn shell_options(
     argv: &[String],
     unknown_takes_a_value: bool,
 ) -> (bool, Option<&String>) {
+    let (dash_c, at) = shell_options_end(argv, unknown_takes_a_value);
+    (dash_c, argv.get(at))
+}
+
+/// [`shell_options`], with where its first operand stands: an index into `argv`, which may be
+/// past its end where the options take every word (`bash -c`, `bash -o`).
+pub(crate) fn shell_options_end(argv: &[String], unknown_takes_a_value: bool) -> (bool, usize) {
     let mut dash_c = false;
     let mut i = 1;
     while let Some(a) = argv.get(i) {
@@ -1709,7 +1719,7 @@ pub(crate) fn shell_options(
         }
         i += 1;
     }
-    (dash_c, argv.get(i))
+    (dash_c, i)
 }
 
 /// fish's keywords that run the command after them: `true; and git push`, `false; or git
