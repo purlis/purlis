@@ -100,7 +100,7 @@ sha2 = "0.11"
 # another process made. notify is the standard cross-platform watcher (FSEvents, inotify,
 # ReadDirectoryChangesW). Its events are folded into bursts by hand (`watchset.rs`), not by
 # notify-debouncer-full, which drops a file made and removed inside one fold (#1139).
-notify = "8.2"
+notify = "9.0"
 
 # The theme specimen's picture (#2330, `specimen.rs`): WebKit's own snapshot of the hidden
 # window's webview, as a PNG. The crates and versions wry already brings in on macOS, with the
@@ -139,7 +139,8 @@ rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 zbus = "5.19"
 # Whose charter the instance lock is (`instance.rs`), by user id: rustix, under unix above.
 # The theme specimen's picture (#2330, `specimen.rs`): WebKitGTK's snapshot of the hidden
-# window's webview, written as a PNG by cairo. The versions wry and GTK already bring in.
+# window's webview, written as a PNG by cairo. webkit2gtk is pinned to the release Cargo.lock
+# resolves for wry's "3"; cairo-rs is the 0.22 that webkit2gtk and GTK already bring in.
 webkit2gtk = "=3.1.0"
 cairo-rs = { version = "0.22", features = ["png"] }
 
