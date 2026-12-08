@@ -1936,7 +1936,7 @@ const TMUX_RUNS: [&str; 10] = [
     "run",
 ];
 
-/// How many later words of a program that name a shell are each read as the start of the
+/// How many later words of a program that name a shell are each asked whether they start the
 /// command it may run ([`commands_after_a_runner`]). Keeps the reading linear in the segment.
 const MOST_COMMAND_STARTS: usize = 4;
 
@@ -2289,16 +2289,24 @@ fn built_shell_scripts(prog: &str, argv: &[String]) -> Vec<String> {
 }
 
 /// The command a program may run after its own words, as a command line, from each of its first
-/// [`MOST_COMMAND_STARTS`] later words that names a shell (`chronic sh -c '…'`,
-/// `uv run bash -c '…'`): which of its options take a value, and where its command starts, is
-/// not read, so each such word may be where the command starts. The class, as the heredoc reader
-/// asks it of a line ([`crate::heredoc::line_runs_text`]), not a list of runners (#9254).
+/// [`MOST_COMMAND_STARTS`] later words that names a shell and hands it a script (`chronic sh -c
+/// '…'`, `uv run bash -lc '…'`): which of its options take a value, and where its command starts,
+/// is not read, so each such word may be where the command starts. The class, as the heredoc
+/// reader asks it of a line ([`crate::heredoc::line_runs_text`]), not a list of runners (#9254).
+/// A shell word with no script of its own (`the way bash does`) starts nothing: prose a heredoc
+/// body hands a hedged reading is full of them.
 fn commands_after_a_runner(argv: &[String]) -> Vec<String> {
+    let hands_a_script = |at: usize| {
+        [false, true]
+            .into_iter()
+            .any(|unknown| matches!(shell_options(&argv[at..], unknown), (true, Some(_))))
+    };
     argv.iter()
         .enumerate()
         .skip(1)
         .filter(|(_, w)| is_string_shell(w))
         .take(MOST_COMMAND_STARTS)
+        .filter(|(at, _)| hands_a_script(*at))
         .map(|(at, _)| quoted_line(&argv[at..]))
         .collect()
 }
