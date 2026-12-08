@@ -83,22 +83,18 @@ fn too_many_layers(segment: &[String]) -> bool {
         }
         let base = shellwrap::base_lower(&it.prog);
         let past = if base == "eval" {
-            1
+            // bash and zsh take a leading `--` as the end of `eval`'s options, as the readers
+            // do (#9236).
+            1 + usize::from(it.argv.get(1).is_some_and(|w| w == "--"))
         } else if shellwrap::is_string_shell(&base) {
-            // The shell's own options, and among them a `-c`, alone or in a cluster (`-lc`).
-            let options = it
-                .argv
-                .iter()
-                .skip(1)
-                .take_while(|w| w.starts_with('-') || w.starts_with('+'))
-                .count();
-            let runs_a_string = it.argv[1..=options]
-                .iter()
-                .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'));
+            // The shell's own options as the readers walk them, a value an option takes
+            // included (`-o pipefail`, `--rcfile rc`), and among them a `-c`, alone or in a
+            // cluster (`-lc`).
+            let (runs_a_string, operand) = shellwrap::shell_options_end(&it.argv, false);
             if !runs_a_string {
                 return false;
             }
-            1 + options
+            operand
         } else {
             return false;
         };
@@ -106,7 +102,7 @@ fn too_many_layers(segment: &[String]) -> bool {
         if layers > MAX_LAYERS {
             return true;
         }
-        it.argv.drain(..past);
+        it.argv.drain(..past.min(it.argv.len()));
         words = it.argv;
     }
 }
@@ -195,6 +191,29 @@ mod tests {
         // Words that are not where a program stands are not layers.
         let prose = format!("echo {}", "env nice eval bash -c ".repeat(MAX_LAYERS));
         assert!(!too_many_layers(&words(&prose)));
+    }
+
+    #[test]
+    fn an_evals_end_of_options_and_a_shells_option_values_are_read_past() {
+        // #9256: `eval --` runs what follows it, as every reader takes it since #9236.
+        let ends = format!("{}ls", "eval -- ".repeat(MAX_LAYERS + 1));
+        assert!(too_many_layers(&words(&ends)));
+        // An option's value is no program: `-o pipefail`, `-O extglob`, `--rcfile rc`.
+        for shell in [
+            "bash -o pipefail -c ",
+            "bash -euo pipefail -c ",
+            "bash -O extglob -c ",
+        ] {
+            let deep = format!("{}ls", shell.repeat(MAX_LAYERS + 1));
+            assert!(too_many_layers(&words(&deep)), "{shell}");
+        }
+        let rc = format!("{}ls", "bash --rcfile rc -c ".repeat(MAX_LAYERS + 1));
+        assert!(too_many_layers(&words(&rc)));
+        // At the cap, still inside it; and a dangling option takes no word that is not there.
+        let at_the_cap = format!("{}ls", "bash -o pipefail -c ".repeat(MAX_LAYERS));
+        assert!(!too_many_layers(&words(&at_the_cap)));
+        assert!(!too_many_layers(&words("bash -c -o")));
+        assert!(!too_many_layers(&words("eval --")));
     }
 }
 

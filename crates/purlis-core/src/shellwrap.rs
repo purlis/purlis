@@ -1665,6 +1665,13 @@ pub(crate) fn shell_options(
     argv: &[String],
     unknown_takes_a_value: bool,
 ) -> (bool, Option<&String>) {
+    let (dash_c, at) = shell_options_end(argv, unknown_takes_a_value);
+    (dash_c, argv.get(at))
+}
+
+/// [`shell_options`], with where its first operand stands: an index into `argv`, which may be
+/// past its end where the options take every word (`bash -c`, `bash -o`).
+pub(crate) fn shell_options_end(argv: &[String], unknown_takes_a_value: bool) -> (bool, usize) {
     let mut dash_c = false;
     let mut i = 1;
     while let Some(a) = argv.get(i) {
@@ -1694,7 +1701,7 @@ pub(crate) fn shell_options(
         }
         i += 1;
     }
-    (dash_c, argv.get(i))
+    (dash_c, i)
 }
 
 /// fish's keywords that run the command after them: `true; and git push`, `false; or git

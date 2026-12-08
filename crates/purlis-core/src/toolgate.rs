@@ -1200,6 +1200,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_reading_a_panic_ended_leaves_the_next_line_judged_as_on_a_fresh_thread() {
+        // #9256: the floor's meter and its sole-call answer are put back on a panic's unwinding,
+        // so a line that is not one sole call never has its body read after one that was.
+        let dir = tempfile::tempdir().expect("a directory");
+        std::fs::write(dir.path().join("body.json"), "{\"title\": \"T\"}\n").expect("a body");
+        let root = dir.path().display().to_string();
+        let state = dir.path().join("state");
+        let judge = |command| {
+            let forges = forges();
+            let plane = Plane {
+                root: &root,
+                forges: &forges,
+                session_dir: "",
+                launched: Launched::default(),
+            };
+            let call = Call {
+                command,
+                cwd: &root,
+                state_dir: &state,
+                caller: Caller {
+                    permission_mode: Some(crate::attendance::PROMPTS_OFF),
+                    ..attended()
+                },
+            };
+            let judged = judged(&call, Some(&plane), &|_| Mode::Enforce);
+            judged.refused.map(|v| v.reason)
+        };
+        let sole = "gh api -X PATCH repos/o/r/pulls/5 --input body.json";
+        let not_sole = "echo hi; gh api -X PATCH repos/o/r/pulls/5 --input body.json";
+        assert_eq!(judge(sole), None, "a sole call's readable body is read");
+        let fresh = std::thread::scope(|s| s.spawn(|| judge(not_sole)).join().expect("judged"));
+        assert!(
+            fresh.is_some(),
+            "the body of a line that is not one sole call is unread"
+        );
+
+        crate::floorguard::PANICS_IN_THE_READING.set(true);
+        let crashed = judge(sole);
+        crate::floorguard::PANICS_IN_THE_READING.set(false);
+        assert_eq!(crashed.as_deref(), Some(CRASHED), "the panic refused");
+
+        assert_eq!(judge(not_sole), fresh, "judged as on a fresh thread");
+    }
+
     fn verdict_as(
         cmd: &str,
         fix: &Fixture,
