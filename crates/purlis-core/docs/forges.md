@@ -774,14 +774,23 @@ org role `member`, never owner) and these rulesets, each **active**, each with a
 |---|---|---|---|
 | `protect-main` | `api` | branch `main` | requires the check `check`; the live `ruleset_protects` case reads it |
 | `merge-queue` | `queue` | branch `main` | requires a merge queue and the check `check` |
-| `only-live` | `api`, `queue` | every branch but `live/**` and `purlis/browser-proof/**` (on `queue` also not `main`, which the merge queue already closes, nor `gh-readonly-queue/**`, which the queue makes) | restricts creations, updates and deletions |
+| `only-live` | `api`, `queue` | every branch but `live/**/*` and `purlis/browser-proof/**` (on `queue` also not `main`, which the merge queue already closes, nor `gh-readonly-queue/**/*`, which the queue makes) | restricts creations, updates and deletions |
 | `tags-locked` | `api`, `queue` | every tag | restricts creations, updates and deletions |
 
-So the token can make, move and delete only `live/**` and `purlis/browser-proof/**` branches, never a tag, never `api`'s
-`main`, and nothing outside the two repos. Each other permission is bounded by what it is: Merge
-queues read and write can queue a request only through the checks the rulesets still require;
-Commit statuses and Actions are read only; the org's Projects and Members are read only.
-Fine-grained tokens have no Checks permission; a public repo's check runs are read without one.
+So the token can make, move and delete only branches under `live/` and `purlis/browser-proof/`, never
+a tag, never `api`'s `main`, and nothing outside the two repos.
+
+The `live/` and `gh-readonly-queue/` excludes end in `/**/*`, never a bare `/**`. GitHub matches
+a ruleset's ref pattern with `File.fnmatch` and `FNM_PATHNAME`, where a trailing `**` is only `*`
+and does not cross a `/`: `refs/heads/live/**` leaves out `live/x` but not
+`live/<run>/<case>/base`, so `only-live` would refuse every per-run branch with GH013.
+`live/**/*` matches at any depth, and so does `gh-readonly-queue/**/*` for the queue's `gh-readonly-queue/main/pr-<n>-<sha>`.
+`purlis/browser-proof/**` is enough, because the proof branch `pr-<n>` is one level under it.
+
+Each other permission is bounded by what it is: Merge queues read and write can queue a request
+only through the checks the rulesets still require; Commit statuses and Actions are read only;
+the org's Projects and Members are read only. Fine-grained tokens have no Checks permission; a
+public repo's check runs are read without one.
 
 The wizard (`work-handoff/wizard-forge-live-github.sh`) reads each ruleset back in detail
 (`repos/<org>/<repo>/rulesets/<id>`, not only the list's names) before it hands over a token:
