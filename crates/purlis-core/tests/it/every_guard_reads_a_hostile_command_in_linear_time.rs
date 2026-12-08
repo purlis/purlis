@@ -785,6 +785,16 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("env -x{}", fill("$(a<<A)", b))),
         ),
         (
+            // And quoted, or with quotes and backslashes among them: kept whole, those were
+            // still read at each substitution (#9219: 1.7 s at 64 KB in a release build).
+            "substitutions in one quoted word that env -S splits",
+            Box::new(|b| format!("env -S \"x{}\"", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions between quotes and backslashes in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)\"\"\\a", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(
