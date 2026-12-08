@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796740535559,
+  "lastUpdate": 1796753155269,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73080,6 +73080,48 @@ window.BENCHMARK_DATA = {
             "value": 102.179565,
             "unit": "ms",
             "extra": "median of 5 runs: 101.584, 101.600, 102.180, 102.310, 103.213 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08df48cad6200ff4baf512adb06fc5687a051250",
+          "message": "CI: the clippy job saves its cache when cut short, and gets 45 minutes (#9285)\n\nOn main, rust (fmt, clippy) is cancelled at 30 minutes in its last clippy\nsince the rust and Tauri 2.13 bumps (#9246, #9268). A cancelled run saved\nno cache, so every run stayed cold. cache-on-failure lets a cut-short run\nsave what it compiled, and 45 minutes lets a cold run finish.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9B5TYV7S33ME5F2D8WR6AZH\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T17:13:32Z",
+          "tree_id": "52c5946e9f7755d3867831e75037d1cec4512500",
+          "url": "https://github.com/purlis/purlis/commit/08df48cad6200ff4baf512adb06fc5687a051250"
+        },
+        "date": 1796753145065,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4605545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.458, 0.460, 0.461, 0.469, 0.475 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.38201,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.264, 16.329, 16.382, 16.487, 16.503 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7774065,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.526, 101.624, 101.777, 102.086, 102.235 ms"
           }
         ]
       }
