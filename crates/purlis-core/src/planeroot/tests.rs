@@ -2935,3 +2935,50 @@ fn everyday_bodies_naming_git_in_quotes_and_parentheses_are_read_as_before() {
         assert_eq!(branch(&f, cmd), None, "{cmd:?}");
     }
 }
+
+/// A value the line sets before a function's body is not the value the body runs with, since
+/// the body runs later, when it is called (#9247 round 2).
+#[test]
+fn a_function_body_is_not_read_with_a_value_set_before_its_definition() {
+    let f = fixture();
+    let cmd = "G=echo; f() { $G checkout -b x; }; G=git; f";
+    assert!(branch(&f, cmd).is_some(), "{cmd:?}");
+    let cmd = "G=echo; f() { $G reset --hard HEAD~1; }; G=git; f";
+    assert!(reset(&f, cmd).is_some(), "{cmd:?}");
+}
+
+/// A name the shell gives a value of its own is not read as the value the line assigns it
+/// (#9247 round 2).
+#[test]
+fn a_name_the_shell_gives_its_own_value_is_not_read_as_the_line_set_it() {
+    let f = fixture();
+    for name in [
+        "SECONDS", "LINENO", "RANDOM", "OPTIND", "HISTCMD", "_", "SHLVL", "PPID", "UID",
+    ] {
+        let cmd = format!("{name}=main; git checkout ${name}");
+        assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
+        let cmd = format!("{name}=--help; git reset --hard ${name}");
+        assert!(reset(&f, &cmd).is_some(), "{cmd:?}");
+        let cmd = format!("{name}=echo; ${name} checkout -b x");
+        assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
+    }
+}
+
+/// A program the line sets in the command right after is read as its value, and its branch
+/// move judged as written (#9247 round 2).
+#[test]
+fn a_program_the_line_sets_just_before_is_read_as_its_value() {
+    let f = fixture();
+    let said = branch(&f, "G=git; \"$G\" checkout feature").unwrap();
+    assert!(said.starts_with("would switch to 'feature'"), "{said}");
+    assert_eq!(branch(&f, "G=echo; \"$G\" checkout feature"), None);
+    // Not where it may not run at once, or runs again.
+    for cmd in [
+        "G=echo; { $G checkout feature; }",
+        "G=echo; ( $G checkout feature )",
+        "G=echo; true; $G checkout feature",
+        "G=echo; $G x; $G checkout feature",
+    ] {
+        assert!(branch(&f, cmd).is_some(), "{cmd:?}");
+    }
+}

@@ -1189,6 +1189,7 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
         the_root: std::cell::OnceCell::new(),
         aliases: AliasBook::of(root),
         disk: std::cell::RefCell::default(),
+        may_clone: may_clone(cmd),
     };
     let mut walk = Walk {
         made: Made::default(),
@@ -1409,6 +1410,8 @@ struct Shared<'a> {
     the_root: std::cell::OnceCell<TheRoot>,
     aliases: AliasBook<'a>,
     disk: std::cell::RefCell<Disk>,
+    /// The line spells `clone` somewhere, quoting aside ([`may_clone`]).
+    may_clone: bool,
 }
 
 /// What the disk said of the directories the gits on one line may run in: asked once for the
@@ -1810,9 +1813,11 @@ fn walk_line_as_written(
         let (prog, env, args, chdir) = (call.prog, call.env, call.argv, call.chdir);
         // A program only the shell names, or a function the line defines, may be git or a
         // command in front of it (`eval`): a clone among its words is one the walk cannot read
-        // (#9236).
+        // (#9236). Only on a line that spells `clone` somewhere (#9247 round 2).
         if (prog.contains('$') || walk.functions.contains(&prog))
-            && let Some(words) = words_of_an_unread_clone(args.get(1..).unwrap_or(&[]))
+            && shared.may_clone
+            && let Some(words) =
+                words_of_an_unread_clone(args.get(1..).unwrap_or(&[]), !prog.contains('$'))
         {
             unread_clone(
                 &mut walk.unread_clones,
@@ -1981,8 +1986,9 @@ fn walk_line_as_written(
             // the words after it is judged as written; else the command is unread.
             let filled = shell_fills_the_command(&pre, &rest);
             // Its command word may be `clone`, whose source is then the word after it
-            // (#9247), unless the line spells clone out.
-            if filled {
+            // (#9247), where the line spells `clone` anywhere (#9247 round 2): elsewhere the
+            // word is left to the other guards, as it was.
+            if filled && shared.may_clone {
                 let after = words_after_clone(&rest)
                     .unwrap_or_else(|| rest.get(1..).unwrap_or(&[]).to_vec());
                 unread_clone(
@@ -2337,8 +2343,10 @@ fn words_after_clone(words: &[String]) -> Option<Vec<String>> {
 /// a `clone` among them is git's where git may be the one to read it: right after the
 /// program, or after a git or another word only the shell names. After any other word it is
 /// that program's (`"$GH" repo clone o/r`). Where no word is `clone`, a command word the shell
-/// fills in may be one, and the words after it are the clone's (#9247).
-fn words_of_an_unread_clone(words: &[String]) -> Option<Vec<String>> {
+/// fills in may be one, and the words after it are the clone's (#9247), where git may be the
+/// one to read it in the same way, except that right after a function the line defines
+/// (`function`) it is the function's argument (#9247 round 2).
+fn words_of_an_unread_clone(words: &[String], function: bool) -> Option<Vec<String>> {
     let split: Vec<&str> = words.iter().flat_map(|w| w.split_whitespace()).collect();
     let git_may_read = |before: &[&str]| {
         before.is_empty()
@@ -2346,12 +2354,13 @@ fn words_of_an_unread_clone(words: &[String]) -> Option<Vec<String>> {
                 .iter()
                 .any(|w| shellwrap::base_lower(w) == "git" || shell_fills(w))
     };
+    let after = |at: usize| split[at + 1..].iter().map(|w| w.to_string()).collect();
     match split.iter().position(|w| *w == "clone") {
-        Some(at) => git_may_read(&split[..at])
-            .then(|| split[at + 1..].iter().map(|w| w.to_string()).collect()),
+        Some(at) => git_may_read(&split[..at]).then(|| after(at)),
         None => {
             let at = split.iter().position(|w| shell_fills(w))?;
-            Some(split[at + 1..].iter().map(|w| w.to_string()).collect())
+            let before = &split[..at];
+            (git_may_read(before) && !(function && before.is_empty())).then(|| after(at))
         }
     }
 }
@@ -2381,13 +2390,17 @@ fn only_forwards_to_git(cmd: &str) -> bool {
         && defines.find_iter(cmd).count() == forwards.find_iter(cmd).count()
 }
 
-/// `segments` with the plain assignments the line opens with read into the segment right
-/// after them (#9247): `G=git; "$G" clone …` runs git. Each of those assignments runs, in
-/// order, before that segment, and nothing else runs between, so an exact `$NAME` or
-/// `${NAME}` word in it is the value, where the value is a word the shell neither splits nor
-/// fills (letters, digits, `_./+-`). A later segment may follow something that sets the
-/// variable again (a function, `read`, `eval`, a sourced file) and is left as written, as is
-/// every segment of a line that sets `IFS`, which splits an unquoted value.
+/// `segments` with the program word of the simple command right after the plain assignments
+/// the line opens with read as the value it names (#9247): `G=git; "$G" clone …` runs git.
+/// Each of those assignments runs, in order, at once before that command, and nothing else
+/// runs between, so its program word, where it is exactly `$NAME` or `${NAME}`, is the value,
+/// where the value is a word the shell neither splits nor fills (letters, digits, `_./+-`).
+///
+/// Only that one word of that one command is read, and by lookup, so the cost stays linear in
+/// the line. Nothing else is: not another word of it, not a function's body, a loop's, a
+/// group's or a subshell's, which may run later or again with another value, not a later
+/// segment, which may follow something that sets the variable again, and not a name the shell
+/// gives a value of its own ([`SHELL_OWN_NAMES`]). A line that sets `IFS` is left as written.
 fn read_as_the_line_set(
     mut segments: Vec<shellseg::JoinedSegment>,
 ) -> Vec<shellseg::JoinedSegment> {
@@ -2397,7 +2410,10 @@ fn read_as_the_line_set(
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_./+-".contains(&b))
     };
-    let mut set: Vec<(String, String)> = Vec::new();
+    let runs_at_once = |seg: &shellseg::JoinedSegment| {
+        !seg.enclosed && !seg.substituted && seg.subshells == 0 && seg.groups == 0
+    };
+    let mut set: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
     let mut opened = 0usize;
     for seg in &segments {
         let [word] = seg.argv.as_slice() else {
@@ -2410,28 +2426,140 @@ fn read_as_the_line_set(
             && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
         let unconditional = matches!(seg.after.as_deref(), Some(";" | "&&" | "\n"))
             && matches!(seg.before.as_deref(), None | Some(";" | "&&" | "\n"));
-        if !named || !plain(value) || !unconditional || seg.enclosed || seg.subshells > 0 {
+        if !named || !unconditional || !runs_at_once(seg) {
             break;
         }
-        set.retain(|(n, _)| n != name);
-        set.push((name.to_string(), value.to_string()));
+        set.insert(name, value);
         opened += 1;
     }
-    if set.is_empty() || set.iter().any(|(name, _)| name == "IFS") {
+    if set.is_empty() || set.contains_key("IFS") {
         return segments;
     }
-    if let Some(next) = segments.get_mut(opened) {
-        for word in &mut next.argv {
-            let name = word
-                .strip_prefix("${")
+    let value = segments
+        .get(opened)
+        .filter(|next| runs_at_once(next))
+        .and_then(|next| next.argv.first())
+        .and_then(|word| {
+            word.strip_prefix("${")
                 .and_then(|w| w.strip_suffix('}'))
-                .or_else(|| word.strip_prefix('$'));
-            if let Some((_, value)) = name.and_then(|n| set.iter().find(|(set, _)| set == n)) {
-                *word = value.clone();
-            }
-        }
+                .or_else(|| word.strip_prefix('$'))
+        })
+        .filter(|name| !SHELL_OWN_NAMES.contains(name))
+        .and_then(|name| set.get(name))
+        .filter(|value| plain(value))
+        .map(|value| value.to_string());
+    if let Some(value) = value
+        && let Some(program) = segments.get_mut(opened).and_then(|s| s.argv.first_mut())
+    {
+        *program = value;
     }
     segments
+}
+
+/// The names bash or zsh give a value of their own, whatever a line assigns them, refuse an
+/// assignment to, or read the line by: [`read_as_the_line_set`] never reads one as the value
+/// the line set.
+const SHELL_OWN_NAMES: &[&str] = &[
+    "_",
+    "ARGC",
+    "BASH",
+    "BASHOPTS",
+    "BASHPID",
+    "BASH_ALIASES",
+    "BASH_ARGC",
+    "BASH_ARGV",
+    "BASH_ARGV0",
+    "BASH_CMDS",
+    "BASH_COMMAND",
+    "BASH_LINENO",
+    "BASH_REMATCH",
+    "BASH_SOURCE",
+    "BASH_SUBSHELL",
+    "BASH_VERSINFO",
+    "BASH_VERSION",
+    "COLUMNS",
+    "COMP_CWORD",
+    "COMP_KEY",
+    "COMP_LINE",
+    "COMP_POINT",
+    "COMP_TYPE",
+    "COMP_WORDBREAKS",
+    "COMP_WORDS",
+    "DIRSTACK",
+    "EGID",
+    "EPOCHREALTIME",
+    "EPOCHSECONDS",
+    "ERRNO",
+    "EUID",
+    "FUNCNAME",
+    "GID",
+    "GROUPS",
+    "HISTCHARS",
+    "HISTCMD",
+    "HOSTNAME",
+    "HOSTTYPE",
+    "IFS",
+    "KEYBOARD_HACK",
+    "LINENO",
+    "LINES",
+    "MACHTYPE",
+    "OLDPWD",
+    "OPTARG",
+    "OPTIND",
+    "OSTYPE",
+    "PIPESTATUS",
+    "PPID",
+    "PWD",
+    "RANDOM",
+    "READLINE_LINE",
+    "READLINE_POINT",
+    "REPLY",
+    "SECONDS",
+    "SHELLOPTS",
+    "SHLVL",
+    "SRANDOM",
+    "TRY_BLOCK_ERROR",
+    "TRY_BLOCK_INTERRUPT",
+    "TTYIDLE",
+    "UID",
+    "USERNAME",
+    "ZSH_ARGZERO",
+    "ZSH_EVAL_CONTEXT",
+    "ZSH_NAME",
+    "ZSH_PATCHLEVEL",
+    "ZSH_SUBSHELL",
+    "ZSH_VERSION",
+    "aliases",
+    "argv",
+    "builtins",
+    "commands",
+    "dirstack",
+    "funcstack",
+    "functions",
+    "histchars",
+    "history",
+    "options",
+    "parameters",
+    "pipestatus",
+    "signals",
+    "status",
+    "zsh_eval_context",
+];
+
+/// Whether the commands `cmd` runs (a heredoc body nothing runs left out) spell the word
+/// `clone` anywhere, once quotes and backslashes are taken out (`C=clone`, `cl""one`,
+/// `$(echo clone)`): a git command word the shell fills in is read as
+/// a clone the walk cannot read only on such a line (#9247 round 2). A word built from parts
+/// the line never spells together is not seen; that ceiling is base's.
+fn may_clone(cmd: &str) -> bool {
+    let bare: Vec<u8> = crate::heredoc::commands_a_shell_runs(cmd)
+        .bytes()
+        .filter(|b| !matches!(b, b'\'' | b'"' | b'\\'))
+        .collect();
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-';
+    bare.windows(5).enumerate().any(|(at, w)| {
+        w == b"clone" && !(at > 0 && word(&bare[at - 1])) && !bare.get(at + 5).is_some_and(word)
+    })
 }
 
 /// The first command of a function's body, where `argv` defines one (`f() { …`, `f() ( …`,

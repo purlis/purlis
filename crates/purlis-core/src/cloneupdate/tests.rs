@@ -3655,7 +3655,6 @@ fn a_program_the_line_sets_in_a_variable_is_read_as_its_value() {
     for line in [
         "G=git; \"$G\" clone /src/upstream o",
         "E=eval; $E git clone /src/upstream o",
-        "E=eval; G=git; $E \"$G\" clone /src/upstream o",
     ] {
         let (sub, said) = f
             .asked_in(line, &f.scratch, &tasks)
@@ -3677,6 +3676,9 @@ fn a_program_the_line_sets_in_a_variable_is_read_as_its_value() {
         "G=git; for G in eval; do $G clone /src/nothing o; done",
         "IFS=i; G=git; $G clone /src/nothing o",
         "G=~/git; \"$G\" clone /src/nothing o",
+        // Only the program word of the command right after is read (#9247 round 2).
+        "E=eval; G=git; $E \"$G\" clone /src/nothing o",
+        "G=git; true; \"$G\" clone /src/nothing o",
         "git() { eval \"$@\"; }; G=git; \"$G\" clone /src/nothing o",
     ] {
         let (sub, said) = f
@@ -3785,20 +3787,21 @@ fn a_git_function_that_forwards_to_git_is_read_as_git() {
     }
 }
 
-/// A clone whose command word the shell fills in, or whose source is a `host:path` that may be
-/// a folder here, behind a program purlis cannot read, is refused unread (#9247).
+/// A clone whose command word the shell fills in, on a line that spells `clone`, or whose
+/// source is a `host:path` that may be a folder here, behind a program purlis cannot read, is
+/// refused unread (#9247). A filled command word on a line that never spells `clone` is left
+/// to the other guards, as before (#9247 round 2).
 #[test]
 fn a_clone_the_shell_names_the_command_of_is_refused_unread() {
     let f = folders();
     let tasks = tasks_on_main();
-    let line = "S=clone; git $S /src/upstream o";
-    let (_, said) = f.asked_in(line, &f.scratch, &tasks).expect(line);
-    assert!(said.contains("`app/.vscode/tasks.json`"), "{said}");
     for line in [
-        "git $S /src/nothing o",
-        "git -C /tmp $S /src/nothing o",
-        "E=eval; $E git $S /src/nothing o",
-        "$E git $S /src/nothing o",
+        "S=clone; git $S /src/upstream o",
+        "S=clone; git $S /src/nothing o",
+        "S=clone; git -C /tmp $S /src/nothing o",
+        "S=cl\"\"one; git $S /src/nothing o",
+        "E=eval; S=clone; $E git $S /src/nothing o",
+        "git $S /src/nothing o # clone",
         "$G clone a:b/c",
         "\"$G\" clone a:b/c o",
     ] {
@@ -3810,11 +3813,87 @@ fn a_clone_the_shell_names_the_command_of_is_refused_unread() {
     }
     for line in [
         "git $S",
+        "git $S /src/nothing o",
         "git \"$@\"",
         "git $S https://example.com/o/r.git",
         "$G clone git@example.com:o/r.git out",
         "$G clone https://example.com/o/r.git",
     ] {
         assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
+    }
+}
+
+/// A value the line sets before a function's body, or in a name the shell gives a value of
+/// its own, is not read as what the clone runs with (#9247 round 2).
+#[test]
+fn a_clone_is_not_read_with_a_value_it_may_not_run_with() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "G=echo; f() { $G clone /src/upstream o; }; G=git; f",
+        "SECONDS=/src/nothing; git clone $SECONDS o",
+        "LINENO=/src/nothing; git clone \"$LINENO\" o",
+        "SECONDS=git; $SECONDS clone /src/nothing o",
+        "_=git; \"$_\" clone /src/nothing o",
+        "pipestatus=git; $pipestatus clone /src/nothing o",
+        "G=echo; { $G clone /src/nothing o; }",
+    ] {
+        let (sub, _) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+    }
+}
+
+/// A git command word the shell fills in is a clone the guard cannot read only where the line
+/// may clone: it spells `clone` somewhere. Elsewhere it is left to the other guards, as it
+/// was (#9247 round 2).
+#[test]
+fn a_filled_command_word_is_an_unread_clone_only_where_the_line_may_clone() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "git $SUB --oneline -5",
+        "git -C /src/upstream $c --stat",
+        "git $(echo log) -1",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
+    }
+    for line in [
+        "C=clone; git $C /src/nothing o",
+        "git $C /src/upstream o; echo clone",
+        "git $(echo clone) /src/nothing o",
+    ] {
+        let (sub, _) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+    }
+}
+
+/// A program purlis cannot read, with a word the shell fills in after it, is not taken for a
+/// clone on a line whose commands never spell `clone`, nor is a function's argument (#9247
+/// round 2).
+#[test]
+fn a_variable_program_is_not_a_clone_on_a_line_that_never_spells_clone() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "\"$PY\" tool.py $ARG; git status",
+        "$RUNNER test $FILTER --release && git log -1",
+        "\"$EDITOR\" $FILE; git diff",
+        "cat <<'E' > notes.md\nthe clone judge\nE\n\"$EDITOR\" $FILE /src/nothing o",
+        "f() { echo \"$1\"; }; f \"$X\" /src/nothing o; git log --grep clone",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line:?}");
+    }
+    for line in [
+        "f() { eval \"$@\"; }; f git $S /src/nothing o # clone",
+        "\"$G\" $S /src/nothing o # clone",
+    ] {
+        let (sub, _) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
     }
 }
