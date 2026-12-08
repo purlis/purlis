@@ -633,9 +633,11 @@ fn found_at<T: Clone>(
     // Each script a heredoc hands a shell is read as the lines that shell runs: where it
     // stands inside a quote or a substitution, the line around it reads it as one word. So is
     // each substitution in double quotes, which runs as an unquoted one does (#9253).
+    let quoted = crate::shellsubst::in_double_quotes(cmd);
     let mut scripts = crate::heredoc::scripts_a_shell_reads(cmd);
-    scripts.extend(crate::shellsubst::in_double_quotes(cmd));
-    if scripts.len() > MOST_SCRIPTS_READ {
+    scripts.extend(quoted.bodies);
+    // What the scanner cannot read to its end is unread where the line names git (#9265).
+    if (nest.depth == 0 && quoted.unread) || scripts.len() > MOST_SCRIPTS_READ {
         lost = lost.or_else(|| shellwrap::may_name(cmd, "git").then(unread));
         return (seen, lost);
     }

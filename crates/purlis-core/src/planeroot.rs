@@ -1744,7 +1744,11 @@ fn walk_line_as_written(
     // Every substitution in double quotes runs as an unquoted one does, and the segments keep
     // it in its word (#9253): each is read as a line of its own, from every directory the shell
     // is in at some point of the line, as a heredoc body is.
-    let mut in_quotes = crate::shellsubst::in_double_quotes(cmd);
+    let quoted = crate::shellsubst::in_double_quotes(cmd);
+    // What the scanner cannot read to its end is unread where the line names git (#9265): the
+    // line as written, since bash 3.2's reading of a body line may leave a quote open in prose.
+    walk.too_deep |= depth == 0 && quoted.unread && shellwrap::may_name(cmd, "git");
+    let mut in_quotes = quoted.bodies;
     let mut ever = here.clone();
     // The bare assignments an `eval` made: shell variables a later `export NAME` exports.
     let mut evals_set: Vec<String> = Vec::new();

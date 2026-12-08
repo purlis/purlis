@@ -213,37 +213,72 @@ fn a_quoted_substitution_that_runs_no_git_write_is_let_through() {
     }
 }
 
-/// A string a shell, `eval` or a runner is handed that a substitution builds is known only when
-/// the shell runs it: where what builds it names git, it is refused unread, as a program the
-/// shell names is.
+/// A string handed to a shell in double quotes, its quotes and `$` escaped, is the script the
+/// shell runs, and a substitution in double quotes in that script runs as it does on a line of
+/// its own (#9265).
 #[test]
-fn a_string_a_substitution_builds_for_a_shell_to_run_is_held_where_it_may_name_git() {
+fn a_git_write_in_a_quoted_substitution_inside_a_handed_string_is_held() {
     purlis_core::unsteered!();
     let p = Project::new();
     p.refused_as_written_plainly(&with_each_write(&[
-        "$(echo {line})",
-        "`echo {line}`",
-        "true; $(printf '%s ' {line})",
-        "bash -c \"$(echo {line})\"",
-        "bash -c \"`echo {line}`\"",
-        "eval $(echo {line})",
-        "eval \"$(echo {line})\"",
-        "eval \"$(printf '%s' '{line}')\"",
-        "watch \"$(echo {line})\"",
-        "sh -c \"$(printf '%s\\n' '{line}')\"",
+        "sh -c \"echo \\\"\\$({line})\\\"\"",
+        "sh -c \"x=\\\"\\$({line})\\\"\"",
+        "bash -c \"echo \\\"\\$({line})\\\"\"",
+        "watch \"echo \\\"\\$({line})\\\"\"",
+        "sh -c \"echo \\$({line})\"",
+        "sh -c \"echo \\`{line}\\`\"",
     ]));
 }
 
-/// …and one built from a command that names no git is read as what it is: a program that sets
-/// the shell up, as `eval "$(ssh-agent -s)"` does.
+/// What the substitution scanner could misread is read as the shell reads it, or, where it
+/// cannot tell, refused unread on a line that names git: a backtick's body, a `$((` that is no
+/// arithmetic, a `#` a backslash keeps in its word, a shift in arithmetic, a `case` that is a
+/// word, a substitution left open, and an unquoted one glued to a quoted word (#9265).
 #[test]
-fn a_string_a_substitution_builds_from_no_git_is_let_through() {
+fn a_git_write_where_the_scanner_could_misread_the_line_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(&[
+        "echo `echo \"$({line})\"`",
+        "echo `echo \"${x:-$({line})}\"`",
+        "echo `echo \"\\`{line}\\`\"`",
+        "echo \"$(echo `echo \"$({line})\"`)\"",
+        "echo \"$(({line}) ; (true))\"",
+        "echo \"$(({line}) | (cat))\"",
+        "x=\"$(({line}) && (true))\"",
+        "echo \\ # \"$({line})\"",
+        "echo \\;# \"$({line})\"",
+        "echo \\(# \"$({line})\"",
+        "echo a\\\n#\"$({line})\"",
+        "echo \"$(echo \\ #; {line})\"",
+        "echo $((1<<2))\necho \"$({line})\"",
+        "(( x = 1 << 2 ))\necho \"$({line})\"",
+        "echo \"$(echo $((1<<2))\n{line})\"",
+        "echo \"$(echo $(date) case in x; {line})\"",
+        "echo \"$({line}\ncase)\"",
+        "echo \"a \\\\\"$({line})",
+        "echo \"a\"$({line})",
+        "echo 'a'$({line})",
+        "echo \"a\"`{line}`",
+    ]));
+}
+
+/// A substitution that prints git alone, or no word the line spells, is read as what it is:
+/// the program it names is judged exactly, and a script it reads from a file or the network is
+/// not taken for git because its path names `.git` or `github` (#9265).
+#[test]
+fn a_substitution_that_names_git_only_in_a_path_or_prints_git_alone_is_let_through() {
     purlis_core::unsteered!();
     let p = Project::new();
     for cmd in [
-        "eval \"$(ssh-agent -s)\"",
-        "eval \"$(direnv export bash)\"",
-        "bash -c \"$(cat ./setup.sh)\"",
+        "sh -c \"$(curl -fsSL https://raw.githubusercontent.com/o/r/main/install.sh)\"",
+        "bash -c \"$(cat .github/scripts/setup.sh)\"",
+        "eval \"$(cat .git/hooks/env)\"",
+        "$(which git) status",
+        "\"$(command -v git)\" log -1",
+        "$(echo git) log --oneline -3",
+        "echo \"# $(git rev-parse HEAD)\"",
+        "echo $((1<<2)); git status",
     ] {
         for (name, cwd) in p.folders() {
             assert_eq!(
