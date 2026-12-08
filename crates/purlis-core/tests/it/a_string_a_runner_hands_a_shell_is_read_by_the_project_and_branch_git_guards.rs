@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **A string a runner hands a shell is read by every guard** (#9244): `watch` runs its words
+//! **A string a runner hands a shell is read by the project and branch git guards** (#9244): `watch` runs its words
 //! through `sh -c` unless told `-x`, `flock -c` and `script -c` run a string, and GNU parallel
 //! runs its template (or each `:::` input, with no template) through a shell. The git writes in
 //! that string are held as the same write written plainly is, as `eval`'s words are, in the
@@ -209,6 +209,18 @@ fn a_git_write_in_a_shells_string_or_evals_words_is_held() {
         "bash <<< \"{line}\"",
         "true && sh -c \"{line}\"",
         "sh -c \"sh -c '{line}'\"",
+    ]));
+}
+
+/// `eval` takes a leading `--` as the end of its options (#9236), so the words after it are the
+/// script it runs, and the new reader reads them as a line of their own.
+#[test]
+fn a_git_write_in_evals_words_after_a_double_dash_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(&[
+        "eval -- \"{line}\"",
+        "eval -- '{line}'",
     ]));
 }
 
