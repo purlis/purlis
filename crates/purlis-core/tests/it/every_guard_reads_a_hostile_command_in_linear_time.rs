@@ -750,6 +750,17 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("sudo {}", fill("-x ", b))),
         ),
         (
+            // Those options behind a coprocess and behind a runner that reads every word, where
+            // they were placed whole at each substitution all the same (#9255: 14 s and 31 s at
+            // 64 KB in release).
+            "options holding substitutions behind a coprocess",
+            Box::new(|b| format!("coproc env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            "options holding substitutions behind a runner",
+            Box::new(|b| format!("parallel {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(

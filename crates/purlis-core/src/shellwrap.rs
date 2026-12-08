@@ -440,9 +440,27 @@ enum Runs {
     Files(Vec<String>),
 }
 
+/// Where [`string_read`] was when a runner's words ran out, and so what one more word does to
+/// what the runner read ([`Open::word`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunnerEnd {
+    /// Among its own options: one more word is read as one of them, if it is one. `exec` is
+    /// whether `watch` was told `-x`, and `starved` whether the last option waits for a value.
+    Options { exec: bool, starved: bool },
+    /// Among the words it hands a shell once one of them is not plain.
+    Template,
+    /// Past every word it reads: the rest are its inputs, or it runs its program as it is.
+    Beyond,
+}
+
 /// [`Runs`] for `base`, one of [`STRING_RUNNERS`]: its options read with the wrapper grammar
 /// ([`wrapper_option`]), its leading operand stepped over, and then its words as it runs them.
 fn string_run(base: &str, argv: &[String]) -> Runs {
+    string_read(base, argv).0
+}
+
+/// [`string_run`], and where its reading ended.
+fn string_read(base: &str, argv: &[String]) -> (Runs, RunnerEnd) {
     let mut leading = table(&WRAPPER_LEADING_OPERANDS, base).unwrap_or(0);
     let mut exec = false;
     let mut i = 1;
@@ -456,11 +474,8 @@ fn string_run(base: &str, argv: &[String]) -> Runs {
             } else {
                 opt.value
             };
-            if table(&RUNS_A_STRING, base)
-                .unwrap_or(&[])
-                .contains(&opt.name.as_str())
-            {
-                return Runs::AString(value);
+            if runs_a_string(base, &opt.name) {
+                return (Runs::AString(value), RunnerEnd::Beyond);
             }
             i += 1;
             continue;
@@ -473,6 +488,30 @@ fn string_run(base: &str, argv: &[String]) -> Runs {
         break;
     }
     let words = argv.get(i..).unwrap_or(&[]);
+    let end = if words.is_empty() {
+        RunnerEnd::Options {
+            exec,
+            starved: i > argv.len(),
+        }
+    } else {
+        match base {
+            "watch" if !exec => RunnerEnd::Template,
+            "parallel" if !words.iter().any(|w| PARALLEL_INPUTS.contains(&w.as_str())) => {
+                RunnerEnd::Template
+            }
+            _ => RunnerEnd::Beyond,
+        }
+    };
+    (string_runs(base, exec, words), end)
+}
+
+/// Whether `name`, an option of `base`, hands a shell a string ([`RUNS_A_STRING`]).
+fn runs_a_string(base: &str, name: &str) -> bool {
+    table(&RUNS_A_STRING, base).unwrap_or(&[]).contains(&name)
+}
+
+/// [`string_run`] of the words after a runner's options.
+fn string_runs(base: &str, exec: bool, words: &[String]) -> Runs {
     let joined = |words: &[String], by: &str| words.to_vec().join(by);
     match base {
         "watch" if !exec && !words.iter().all(|w| a_plain_word(w)) => {
@@ -1029,11 +1068,68 @@ pub fn split_env_chdir(toks: &[String]) -> Invocation {
 
 /// [`split_env_chdir`], and the wrapper whose options the walk was reading when the words ran
 /// out, if it was: the next word is read as one of its options, if it is one, or as its operand
-/// or the program ([`option_word`]). `None` where the walk stopped anywhere else, where the last
-/// option waits for its value, and behind `coproc` or one of the [`STRING_RUNNERS`] anywhere on
-/// the way, which read the words after them before their options are walked.
-pub(crate) fn split_env_chdir_open(toks: &[String]) -> (Invocation, Option<String>) {
+/// or the program ([`Open::word`]). `None` where the walk stopped anywhere else, where the last
+/// option waits for its value, and where `coproc` on the way may yet read the next word.
+pub(crate) fn split_env_chdir_open(toks: &[String]) -> (Invocation, Option<Open>) {
     place(toks, false)
+}
+
+/// Where [`split_env_chdir_open`]'s walk ran out of words among a wrapper's options, and what
+/// the runners on the way read of one more word there (#9255).
+///
+/// A runner ([`STRING_RUNNERS`]) reads all the words after it before the walk reads its options:
+/// a word the walk leaves out has to be one it reads the same without, or the program it names
+/// may change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Open {
+    /// The wrapper whose options they are.
+    pub(crate) wrapper: String,
+    /// The wrapper is a runner, and the words are its options in its own reading too: `Some`
+    /// of whether `watch` was told `-x`.
+    runner: Option<bool>,
+    /// Whether the walk read the options, or the runner stopped it first, reading its stdin
+    /// (GNU parallel with neither a command nor inputs): it is the program, whatever they are.
+    walked: bool,
+    /// A runner on the way hands a shell the words once one of them is not plain.
+    plain: bool,
+}
+
+impl Open {
+    /// [`OptionWord`] of `word` read next. `unplaced` is [`Invocation::unplaced`] of the words
+    /// before it.
+    pub(crate) fn word(&self, word: &str, unplaced: bool) -> OptionWord {
+        let read = self.read(word, unplaced);
+        // A runner's template reads the value too, which is left out unseen.
+        if self.plain && (read == OptionWord::WithItsValue || !a_plain_word(word)) {
+            return OptionWord::Counts;
+        }
+        read
+    }
+
+    /// [`Self::word`], but for a runner's template.
+    fn read(&self, word: &str, unplaced: bool) -> OptionWord {
+        if let Some(exec) = self.runner {
+            if !(word.starts_with('-') && word.chars().count() > 1) {
+                return OptionWord::Counts;
+            }
+            // `watch -x` runs its words as they are, and the first one tells it so.
+            if self.wrapper == "watch" && !exec && watch_exec(word) {
+                return OptionWord::Counts;
+            }
+            let opt = wrapper_option(&self.wrapper, word);
+            if runs_a_string(&self.wrapper, &opt.name) {
+                return OptionWord::Counts;
+            }
+            if !self.walked {
+                return if opt.wants_next {
+                    OptionWord::WithItsValue
+                } else {
+                    OptionWord::Alone
+                };
+            }
+        }
+        option_word(&self.wrapper, word, unplaced)
+    }
 }
 
 /// [`split_env_chdir`] of words whose redirections are already gone (#7423): the caller read
@@ -1147,7 +1243,7 @@ pub(crate) fn more_words(it: &Invocation) -> MoreWords {
     MoreWords::ChangeNothing
 }
 
-fn place(toks: &[String], exact: bool) -> (Invocation, Option<String>) {
+fn place(toks: &[String], exact: bool) -> (Invocation, Option<Open>) {
     let mut env: Vec<String> = Vec::new();
     let mut chdir = String::new();
     let mut unplaced = false;
@@ -1165,11 +1261,14 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<String>) {
     // How many of the last words of `toks` are in `reads` already ([`read_the_rest`]).
     let mut covered = 0usize;
     // [`split_env_chdir_open`]'s wrapper.
-    let mut open: Option<String> = None;
+    let mut open: Option<Open> = None;
     // A wrapper on the way reads the words after it before its options are walked: `coproc`
-    // looks at its next two, and a string runner at all of them. Leaving a word out changes
-    // what it read, so no wrapper is open behind one.
+    // looks at its next two, and a string runner at all of them. Where one more word may change
+    // what it read, no wrapper is open behind it (#9255).
     let mut read_ahead = false;
+    // A runner on the way reads its words as a template, which a word that is not plain makes
+    // a string it hands a shell.
+    let mut plain = false;
 
     // The front word is borrowed, not copied: each arm below is done with it before it takes a
     // word off the front (#8790).
@@ -1246,7 +1345,10 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<String>) {
         if !SHELL_KEYWORDS.contains(&front) && !WRAPPERS.contains(&base.as_str()) {
             break;
         }
-        read_ahead |= front == "coproc" || STRING_RUNNERS.contains(&base.as_str());
+        // `coproc` looks at its next two words, and a word after them is no word it reads.
+        read_ahead |= front == "coproc" && toks.len() < 3;
+        // The runner's own reading ended among its options: one more word is one of them.
+        let mut own: Option<bool> = None;
         if front == "coproc"
             && toks.get(1).is_some_and(|name| is_shell_name(name))
             && toks
@@ -1258,16 +1360,38 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<String>) {
             take(&mut toks, &mut taken);
         }
         if STRING_RUNNERS.contains(&base.as_str()) {
-            match string_run(&base, toks.make_contiguous()) {
+            let (runs, end) = string_read(&base, toks.make_contiguous());
+            match end {
+                RunnerEnd::Options { exec, starved } => {
+                    read_ahead |= starved;
+                    own = Some(exec);
+                }
+                RunnerEnd::Template => plain = true,
+                RunnerEnd::Beyond => {}
+            }
+            match runs {
                 Runs::TheProgram => {}
                 Runs::Files(files) => {
                     // No program on the line: the files it runs commands from are what it opens.
                     reads.extend(files);
                     break;
                 }
+                // Each line of its stdin is a script: it is the program, and every word after
+                // it is one of its options, which one more option leaves so.
+                Runs::ItsStdin => {
+                    if !read_ahead && own.is_some() {
+                        open = Some(Open {
+                            wrapper: base,
+                            runner: own,
+                            walked: false,
+                            plain,
+                        });
+                    }
+                    break;
+                }
                 // It hands a shell a string, which is its script ([`shell_scripts_of`]): the
                 // program is the wrapper itself, as it is for `eval`.
-                Runs::AString(_) | Runs::ItsStdin => break,
+                Runs::AString(_) => break,
             }
         }
         if WRAPPERS.contains(&base.as_str()) {
@@ -1380,7 +1504,16 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<String>) {
             break;
         }
         if toks.is_empty() && !starved && !read_ahead {
-            open = Some(base);
+            open = Some(Open {
+                wrapper: base,
+                runner: own,
+                walked: true,
+                plain,
+            });
+        } else if own.is_some() {
+            // The runner read all the words as its options and the walk did not: no reading of
+            // one more word is trusted past here.
+            read_ahead = true;
         }
     }
     let argv = Vec::from(toks);
@@ -2683,18 +2816,49 @@ mod tests {
     #[test]
     fn the_walk_names_the_wrapper_whose_options_it_stopped_among() {
         let open = |line: &str| split_env_chdir_open(&words(line)).1;
-        assert_eq!(open("env -x").as_deref(), Some("env"));
-        assert_eq!(open("sudo env -i").as_deref(), Some("env"));
-        assert_eq!(open("timeout -k 5").as_deref(), Some("timeout"));
-        // The last option waits for its value, the program is named, or a runner reads on.
-        assert_eq!(open("env -u"), None);
-        assert_eq!(open("env -x cat"), None);
-        assert_eq!(open("watch -x"), None);
-        assert_eq!(open("coproc -x"), None);
-        assert_eq!(open("parallel env -x"), None);
-        assert_eq!(open("coproc env -x"), None);
+        let wrapper = |line: &str| open(line).map(|open| open.wrapper);
+        assert_eq!(wrapper("env -x").as_deref(), Some("env"));
+        assert_eq!(wrapper("sudo env -i").as_deref(), Some("env"));
+        assert_eq!(wrapper("timeout -k 5").as_deref(), Some("timeout"));
+        // The last option waits for its value, the program is named, or `coproc` may yet read
+        // the next word.
+        assert_eq!(wrapper("env -u"), None);
+        assert_eq!(wrapper("env -x cat"), None);
+        assert_eq!(wrapper("coproc -x"), None);
+        assert_eq!(wrapper("watch -n"), None);
+        assert_eq!(wrapper("parallel -a"), None);
+        // Behind `coproc` past the two words it reads, and behind a runner (#9255).
+        assert_eq!(wrapper("coproc env -x").as_deref(), Some("env"));
+        assert_eq!(wrapper("watch -x").as_deref(), Some("watch"));
+        assert_eq!(wrapper("parallel env -x").as_deref(), Some("env"));
+        assert_eq!(wrapper("parallel -x").as_deref(), Some("parallel"));
 
         use OptionWord::{Alone, Counts, WithItsValue};
+        let next = |line: &str, word: &str| {
+            let (it, open) = split_env_chdir_open(&words(line));
+            open.expect("an open wrapper").word(word, it.unplaced)
+        };
+        // A runner's template keeps a word that is not plain.
+        assert_eq!(next("parallel env -i", "-i"), Alone);
+        assert_eq!(next("parallel env -i", "-i$(x)"), Counts);
+        assert_eq!(next("watch env -i", "-i'"), Counts);
+        assert_eq!(next("parallel env -i", "-u"), Counts);
+        // Among the inputs, and behind `watch -x`, it reads no more of them.
+        assert_eq!(next("parallel env -u ::: -i", "-u$(x)"), Alone);
+        assert_eq!(next("watch -x env -i", "-u$(x)"), Alone);
+        // Its own options: one that hands a shell a string, or tells `watch` `-x`, counts.
+        assert_eq!(next("watch -n 1", "-x"), Counts);
+        assert_eq!(next("watch -x", "-x"), Alone);
+        assert_eq!(next("watch -n 1", "-n"), WithItsValue);
+        assert_eq!(next("flock -x f", "-c"), Counts);
+        assert_eq!(next("flock -x f", "--command"), Counts);
+        assert_eq!(next("flock -x f", "-s"), Alone);
+        // GNU parallel reading its stdin is the program, whatever its options.
+        assert_eq!(next("parallel -x", "-x$(x)"), Alone);
+        assert_eq!(next("parallel -x", "-a"), WithItsValue);
+        assert_eq!(next("parallel -x", "x"), Counts);
+        assert_eq!(next("parallel -x", ":::"), Counts);
+
         assert_eq!(option_word("env", "-i", false), Alone);
         assert_eq!(option_word("env", "--", false), Alone);
         assert_eq!(option_word("env", "-x", false), Counts);
