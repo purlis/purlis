@@ -412,10 +412,9 @@ fn tracking_ref(fetch: &[String], merged: &str) -> Option<String> {
         })
         .collect();
     let full = format!("refs/heads/{merged}");
-    let null = gix::ObjectId::null(gix::hash::Kind::Sha1);
     let item = gix::refspec::match_group::Item {
         full_ref_name: full.as_bytes().as_bstr(),
-        target: &null,
+        target: None,
         object: None,
     };
     let group = gix::refspec::MatchGroup::from_fetch_specs(specs.iter().map(|spec| spec.to_ref()));
