@@ -173,7 +173,7 @@ impl Scan {
     /// commands inside it run all the same. These are the ones a walk of the segments has to
     /// read again: one held by an unquoted substitution among them, since that one's segments
     /// keep it in a word too, and none held by another of them, which is read when the one
-    /// holding it is.
+    /// holding it is. One left open is not listed, nor any it holds.
     pub(crate) fn in_double_quotes(&self) -> Vec<String> {
         let mut out = Vec::new();
         // The substitutions open around the one at hand: where each closes, and whether it or
@@ -186,7 +186,9 @@ impl Scan {
             }
             let held = open.last().is_some_and(|&(_, quoted)| quoted);
             let quoted = self.found.in_quotes.contains(&from);
-            if quoted && !held {
+            // One left open runs nothing: a shell refuses the whole text. Reading it would read
+            // the rest of the text again at each one nested in it.
+            if quoted && !held && self.found.closes.contains_key(&from) {
                 out.push(self.body(from, to, opened));
             }
             open.push((to, held || quoted));
@@ -865,6 +867,11 @@ mod tests {
         );
         assert_eq!(in_double_quotes("echo \"\\$(a)\""), Vec::<String>::new());
         assert_eq!(in_double_quotes("echo $(b)"), Vec::<String>::new());
+        // A shell runs nothing of a text with one left open.
+        assert_eq!(
+            in_double_quotes("echo \"$(a \"$(b)\" \"$(c"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
