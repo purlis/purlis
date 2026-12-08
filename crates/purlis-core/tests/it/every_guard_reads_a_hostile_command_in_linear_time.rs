@@ -52,6 +52,19 @@ fn shapes(deep: usize) -> Vec<Shape> {
             }),
         ),
         (
+            // `eval --` and a shell's option values are read past to what runs (#9256).
+            "eval -- and shells with option values on every line",
+            Box::new(|b| {
+                fill(
+                    &format!(
+                        "{}ls\n",
+                        "eval -- bash -o pipefail -c ".repeat(MAX_LAYERS / 3)
+                    ),
+                    b,
+                )
+            }),
+        ),
+        (
             // busybox and `coproc` are read through to what they run (#1325).
             "busybox and coproc in front of every command",
             Box::new(|b| {
