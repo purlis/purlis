@@ -2615,6 +2615,17 @@ pub fn built_program_takes_its_script_from_stdin(prog: &str, argv: &[String]) ->
     prog.contains(['$', '`']) && takes_its_script_from_stdin("bash", argv)
 }
 
+/// Whether `prog` is the user's shell as the shell fills it in from `SHELL` (`$SHELL`,
+/// `${SHELL}`, `${SHELL:-bash}`): a shell, whichever one it is. Another program a value names
+/// (`… | $PAGER`) is no shell this can tell, so what it is fed is not read as a script.
+pub fn names_the_users_shell(prog: &str) -> bool {
+    let prog = prog.trim_matches('"');
+    prog == "$SHELL"
+        || prog
+            .strip_prefix("${SHELL")
+            .is_some_and(|rest| rest.starts_with(['}', ':', '-']))
+}
+
 /// True when `prog` is a program that runs a file handed to it as a script: a shell, or
 /// `source` and `.`. A process substitution among its words (`bash <( … )`) is such a file.
 pub fn runs_a_script_file(prog: &str) -> bool {
@@ -2627,8 +2638,9 @@ pub fn runs_a_script_file(prog: &str) -> bool {
 pub fn here_string_script_of(prog: &str, argv: &[String]) -> Option<String> {
     let at = argv.iter().position(|t| t == "<<<")?;
     let sourced = SOURCING.contains(&prog) && takes_its_script_from_stdin(prog, &argv[..at]);
-    // A shell the shell names from a value (`$SHELL <<< '…'`) may be any shell.
-    let built = built_program_takes_its_script_from_stdin(prog, &argv[..at]);
+    // The user's shell, as the shell fills it in (`$SHELL <<< '…'`), may be any shell.
+    let built =
+        names_the_users_shell(prog) && built_program_takes_its_script_from_stdin(prog, &argv[..at]);
     let script = (is_string_shell(prog) || sourced || built)
         .then(|| argv.get(at + 1).cloned())
         .flatten()?;
@@ -3400,5 +3412,23 @@ mod tests {
         assert_eq!(option_word("env", "-iSx", true), Counts);
         assert_eq!(option_word("env", "-", true), Counts);
         assert_eq!(option_word("env", "cat", true), Counts);
+    }
+
+    /// Only the user's `$SHELL` is read as a shell a value names; another program a value names
+    /// is no shell this can tell.
+    #[test]
+    fn the_users_shell_is_the_one_shell_a_value_names() {
+        for prog in [
+            "$SHELL",
+            "${SHELL}",
+            "${SHELL:-bash}",
+            "\"$SHELL\"",
+            "${SHELL-sh}",
+        ] {
+            assert!(names_the_users_shell(prog), "{prog}");
+        }
+        for prog in ["$B", "$req", "${PAGER}", "$SHELLX", "${SHELLS}", "sh", "$S"] {
+            assert!(!names_the_users_shell(prog), "{prog}");
+        }
     }
 }

@@ -1792,6 +1792,9 @@ fn walk_line_as_written(
         let before = exported_chain.freeze(&exported);
         let assigned_before = assigned_chain.freeze(&assigned);
         walk.configures_git |= seg.argv.iter().any(|w| sets_git_configuration(w));
+        // What the line had written before this segment: a script a program the shell fills in
+        // hands a shell is read after it, not after the git that program may be instead.
+        let written_before = (walk.wrote, walk.changed);
         let (out, made) = (&mut walk.out, &mut walk.made);
         let (elsewhere, wrote, changed, git_wrote, configures_git) = (
             &mut walk.elsewhere,
@@ -2160,6 +2163,15 @@ fn walk_line_as_written(
         // `eval` leaves this shell is where they run.
         let mut evaled = Left::at(Whereabouts::default());
         if let Some((runs_at, gives)) = handed {
+            // A program the shell fills in that hands a shell a script (`$sh -c '…'`) is that
+            // shell, or a git that runs no script: the script is read after what came before the
+            // segment, and its own redirections, never after a write of git's (#9254).
+            let filled_in = prog.contains(['$', '`']);
+            let as_git = (walk.wrote, walk.changed);
+            if filled_in {
+                walk.wrote = written_before.0 || writes;
+                walk.changed = written_before.1 || writes;
+            }
             for script in &scripts {
                 let left = walk_line(script, runs_at.clone(), &gives, depth + 1, shared, walk);
                 if evals {
@@ -2178,6 +2190,10 @@ fn walk_line_as_written(
                     shared,
                     walk,
                 );
+            }
+            if filled_in {
+                walk.wrote |= as_git.0;
+                walk.changed |= as_git.1;
             }
         }
         // What an `eval` exported and assigned is this shell's from here on (#1325), and a

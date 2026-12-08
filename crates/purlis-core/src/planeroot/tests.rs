@@ -2982,3 +2982,24 @@ fn a_program_the_line_sets_just_before_is_read_as_its_value() {
         assert!(branch(&f, cmd).is_some(), "{cmd:?}");
     }
 }
+
+/// A program the shell fills in that hands a shell a script (`$sh -c '…'`) is that shell, or a
+/// git that runs no script: the script is read as the shell's, not after a write of the git it
+/// may be instead (#9254). A move in the script is still read.
+#[test]
+fn a_script_a_shell_named_by_a_value_runs_is_not_read_after_the_git_it_may_be() {
+    let s = scratch(true);
+    for cmd in ["$sh -c '\"$@\" echo a'", "$SHELL -c '$(f) echo a'"] {
+        assert_eq!(
+            plane_root_branch_reason(cmd, &s.root, &s.root),
+            None,
+            "{cmd}"
+        );
+    }
+    for cmd in ["$sh -c 'git checkout b'", "$SHELL -c 'git switch b'"] {
+        assert!(
+            plane_root_branch_reason(cmd, &s.root, &s.root).is_some(),
+            "{cmd} was let through"
+        );
+    }
+}
