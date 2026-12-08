@@ -3866,6 +3866,10 @@ pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
     // outside the names of its assignments (`GIT_DIR=x $CARGO build` names no git).
     let names_it = names_outside_assignments(text, program);
     for reading in shellseg::segment_readings(text) {
+        // `eval $(echo git …)`: the script's first word is its program, built the same way.
+        if evals_a_named_print(&reading, program) {
+            out.unread = true;
+        }
         let Some(built) =
             built_program(&reading, program).filter(|b| b.may_be && (names_it || !b.one_variable))
         else {
@@ -3935,6 +3939,23 @@ pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
 /// arguments, which no reading of the word as the program alone sees.
 fn prints_a_named_program(word: &str, program: &str) -> bool {
     (word.contains("$(") || word.contains('`')) && shellwrap::may_name(word, program)
+}
+
+/// Whether `reading` is an `eval` whose script's first word, the program it runs, is one a
+/// substitution builds and names `program` in ([`prints_a_named_program`]).
+fn evals_a_named_print(reading: &shellseg::Reading, program: &str) -> bool {
+    let (prog, ..) = shellwrap::split_env(&reading.own);
+    if shellwrap::basename(&prog) != "eval" {
+        return false;
+    }
+    let Some(at) = reading.own.iter().position(|w| *w == prog) else {
+        return false;
+    };
+    let first = at + 1 + usize::from(reading.own.get(at + 1).is_some_and(|w| w == "--"));
+    reading
+        .own_source
+        .get(first)
+        .is_some_and(|word| prints_a_named_program(word, program))
 }
 
 /// Whether `text` may name `name` in a word other than the name of an assignment
