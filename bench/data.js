@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796753155269,
+  "lastUpdate": 1796759257154,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73122,6 +73122,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7774065,
             "unit": "ms",
             "extra": "median of 5 runs: 101.526, 101.624, 101.777, 102.086, 102.235 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "07b671c75514e63ee76079281d2e2bb8e0a6749d",
+          "message": "Seal: a leftover list never stops the last project's unlist, and a press past another program's item offers a new key (Closes #9225) (#9228)\n\n* Seal key: no ownership probe off macOS, a key only held is never given up, an empty undeletable list never stops the press (#9222)\n\nL2: off macOS owned_here answers owned without the delete-and-add probe\n(gated on cfg!(target_os = \"macos\")), which removes the loss window.\nL3: write_back keeps a key only the process holds when a foreign item is\nwhere it goes; pending keeps an OnlyHeld key and makes it at rest again.\nL1: a list of replaced planes macOS will not delete is left even where no\nnew list was written: then no list names a plane, and none is vouched for.\nNit: Settings > Policy numbers a press's answer like the reads.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M993YPPN87V2SVM1FV1R36KJ\nPurlis-Persona: steward\n\n* Seal: a leftover list never stops the last project's unlist, and a press past another program's item offers a new key (Closes #9225)\n\nM1: unlist deletes every slot, and names a refused slot whose seal does not hold\n(LIST_NOT_DELETED) instead of UNLIST_CUT_SHORT.\nL1: at the press, write_back answers Foreign where another program's item keeps a\nheld key out, so the window offers Make a new key.\nL2/L3: plane-format says the ownership check does not run off macOS, and that a\npending key whose write-back fails is used with nothing at rest.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M996QPBCR32BCT7DERTZ7QP2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T19:03:02Z",
+          "tree_id": "221f950b29730066cc5a305b645132f3e98f4121",
+          "url": "https://github.com/purlis/purlis/commit/07b671c75514e63ee76079281d2e2bb8e0a6749d"
+        },
+        "date": 1796759244632,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5537565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.551, 0.554, 0.558, 0.566 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1573555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.069, 16.142, 16.157, 16.217, 16.261 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 99.8501225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.594, 99.683, 99.850, 101.363, 101.557 ms"
           }
         ]
       }
