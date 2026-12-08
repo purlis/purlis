@@ -145,31 +145,95 @@ const STOPPABLE: [&str; 4] = ["rebase", "cherry-pick", "revert", "am"];
 /// are harmless to a move: read here, where the root's branch guard refuses them outright.
 const BRANCHING_FLAGS: [&str; 5] = ["-t", "--track", "--guess", "--discard-changes", "-l"];
 
-/// Options of `git clone` that take the next word as their value.
-const CLONE_VALUE_OPTS: [&str; 22] = [
-    "--revision",
-    "--bundle-uri",
-    "--server-option",
-    "--ref-format",
-    "-b",
-    "--branch",
-    "-o",
-    "--origin",
-    "--depth",
-    "--reference",
-    "--reference-if-able",
-    "--separate-git-dir",
-    "-c",
-    "--config",
-    "--template",
-    "-u",
-    "--upload-pack",
-    "--shallow-since",
-    "--shallow-exclude",
-    "--filter",
-    "-j",
-    "--jobs",
+/// What a `git clone` option takes after its name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Nothing,
+    /// A value: attached with `=`, or the next word.
+    Value,
+    /// A value only attached with `=` (`--recurse-submodules[=<pathspec>]`).
+    Attached,
+}
+
+/// Every long option of `git clone`, as `git clone -h` lists it, and what each takes. git
+/// takes any start of one that starts no other for it, and `--no-…` for a negation, which
+/// takes nothing ([`clone_long_option`]).
+const CLONE_LONG_OPTS: [(&str, Takes); 42] = [
+    ("verbose", Takes::Nothing),
+    ("quiet", Takes::Nothing),
+    ("progress", Takes::Nothing),
+    ("reject-shallow", Takes::Nothing),
+    ("no-checkout", Takes::Nothing),
+    ("checkout", Takes::Nothing),
+    ("bare", Takes::Nothing),
+    ("mirror", Takes::Nothing),
+    ("local", Takes::Nothing),
+    ("no-hardlinks", Takes::Nothing),
+    ("hardlinks", Takes::Nothing),
+    ("shared", Takes::Nothing),
+    ("recurse-submodules", Takes::Attached),
+    ("recursive", Takes::Attached),
+    ("jobs", Takes::Value),
+    ("template", Takes::Value),
+    ("reference", Takes::Value),
+    ("reference-if-able", Takes::Value),
+    ("dissociate", Takes::Nothing),
+    ("origin", Takes::Value),
+    ("branch", Takes::Value),
+    ("revision", Takes::Value),
+    ("upload-pack", Takes::Value),
+    ("depth", Takes::Value),
+    ("shallow-since", Takes::Value),
+    ("shallow-exclude", Takes::Value),
+    ("single-branch", Takes::Nothing),
+    ("tags", Takes::Nothing),
+    ("shallow-submodules", Takes::Nothing),
+    ("separate-git-dir", Takes::Value),
+    ("ref-format", Takes::Value),
+    ("config", Takes::Value),
+    ("server-option", Takes::Value),
+    ("ipv4", Takes::Nothing),
+    ("ipv6", Takes::Nothing),
+    ("filter", Takes::Value),
+    ("also-filter-submodules", Takes::Nothing),
+    ("remote-submodules", Takes::Nothing),
+    ("sparse", Takes::Nothing),
+    ("bundle-uri", Takes::Value),
+    ("help", Takes::Nothing),
+    ("help-all", Takes::Nothing),
 ];
+
+/// The short options of `git clone` that take a value: the rest of their word, or the next.
+const CLONE_SHORT_VALUES: [char; 5] = ['o', 'b', 'u', 'c', 'j'];
+
+/// The short options of `git clone` that take nothing, `-n` aside.
+const CLONE_SHORT_FLAGS: [char; 7] = ['v', 'q', 's', 'l', '4', '6', 'h'];
+
+/// The long option of `git clone` that `name` (after `--`, before any `=`) is, as git reads
+/// it: its full name where one is named (empty for a negation, or for one of several that
+/// all take nothing, which git either refuses or reads as taking nothing), and what it
+/// takes. `None` where git knows no such option, or where its start is shared with one that
+/// takes a value: which word is the source then is not known.
+fn clone_long_option(name: &str) -> Option<(&'static str, Takes)> {
+    if let Some(&exact) = CLONE_LONG_OPTS.iter().find(|(full, _)| *full == name) {
+        return Some(exact);
+    }
+    if name.starts_with("no-") {
+        return Some(("", Takes::Nothing));
+    }
+    let started: Vec<_> = CLONE_LONG_OPTS
+        .iter()
+        .filter(|(full, _)| full.starts_with(name))
+        .collect();
+    match started.as_slice() {
+        [] => None,
+        [one] => Some(**one),
+        many => many
+            .iter()
+            .all(|(_, takes)| *takes != Takes::Value)
+            .then_some(("", Takes::Nothing)),
+    }
+}
 
 /// Options of `git clone` that write no working tree.
 const CLONE_NO_TREE: [&str; 4] = ["-n", "--no-checkout", "--bare", "--mirror"];
@@ -441,15 +505,21 @@ const HOST_IN_PATH: &str = "its path holds `@[…]`, which git reads as a host n
 /// Why a `file://` URL whose `%XX` escapes spell no text is not judged.
 const URL_NOT_TEXT: &str = "its URL's `%` escapes spell a path purlis cannot read";
 
+/// What a clone with an option purlis cannot read as git does is told: which word is the
+/// source then depends on whether that option takes the next one.
+const CLONE_OPTION_UNREAD: &str = "`git clone` is given an option purlis cannot read as git \
+     does (one it does not know, or the start of more than one), so it cannot tell which word \
+     is the source. Nothing was run. Spell the option out in full.";
+
 /// What a clone whose source only the shell can name is told. The source is not repeated: it
 /// is not yet the name of anything.
 const SOURCE_UNNAMED: &str = "`git clone` names its source in a way only the shell fills in (a \
-     variable, a command substitution, `*` or `?`, `~user`, or `~` on a line that may set \
-     HOME), so purlis cannot tell which repository it would check out. Where that is one on \
+     variable, a command substitution, `*` or `?`, an unquoted `[…]` or `{…}`, `~user`, or \
+     `~` on a line that may set HOME), so purlis cannot tell which repository it would check out. Where that is one on \
      this machine that tracks a file this chat's sandbox does not let it write (an editor's \
      tasks, a hook, an agent's settings), the sandbox stops the checkout partway and leaves \
-     the clone half-made. Nothing was run. Spell the source out (a path, `~/…`, or a URL with \
-     its scheme), and purlis checks what it would write.";
+     the clone half-made. Nothing was run. Spell the source out (a path, quoted where it holds \
+     `[` or `{`, `~/…`, or a URL with its scheme), and purlis checks what it would write.";
 
 /// The commit a working tree is at, as far as git said.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1920,19 +1990,6 @@ fn host_end(url: &str) -> usize {
         .map_or(0, |at| open + 1 + at)
 }
 
-/// The refusal a `git clone <post…>` run in `dir` earns, or `None`: only where its source is a
-/// repository on this machine, which can be asked what it tracks before anything is fetched.
-/// A clone from a URL cannot be asked, and is left to run. One whose source only the shell
-/// can name may be either, and is refused.
-pub fn judged_clone(
-    post: &[String],
-    dir: &str,
-    place: &Place<'_>,
-    asks: &dyn Asks,
-) -> Option<String> {
-    judged_clone_from(post, dir, place, asks, home().as_deref())
-}
-
 /// The folder the shell puts in place of a `~`.
 fn home() -> Option<String> {
     std::env::var("HOME")
@@ -1940,30 +1997,44 @@ fn home() -> Option<String> {
         .filter(|home| Path::new(home).is_absolute())
 }
 
-/// Whether a word holds what the shell replaces before git reads it.
+/// Whether a word holds what the shell replaces before git reads it, quoted or not.
 fn filled_by_the_shell(word: &str) -> bool {
     word.contains(['$', '`', '*', '?'])
+}
+
+/// Whether a word holds a `[…]` or `{…}` the shell fills in where it stands unquoted (bash
+/// and zsh clone `src/upstream` for `src/upstrea[m]` and `src/upstrea{m,}`), as a `cd` reads
+/// one. Quoted, it is a character of the name.
+fn patterned(word: &str) -> bool {
+    word.contains(['[', '{'])
 }
 
 /// Whether `source` is written out as a remote as far as its host: `<scheme>://…`, or
 /// `user@host:…` with something for the shell to fill in after it. Neither can be asked.
 fn written_as_remote(source: &str) -> bool {
+    let fills = |word: &str| filled_by_the_shell(word) || patterned(word);
     if let Some((scheme, _)) = source.split_once("://") {
-        return !filled_by_the_shell(scheme);
+        return !fills(scheme);
     }
-    filled_by_the_shell(source)
-        && source.split_once(':').is_some_and(|(host, _)| {
-            host.contains('@') && !host.contains('/') && !filled_by_the_shell(host)
-        })
+    fills(source)
+        && source
+            .split_once(':')
+            .is_some_and(|(host, _)| host.contains('@') && !host.contains('/') && !fills(host))
 }
 
-/// [`judged_clone`], where a `~` is `home`: `None` where the shell's is not known.
+/// The refusal a `git clone <post…>` run in `dir` earns, or `None`: only where its source is a
+/// repository on this machine, which can be asked what it tracks before anything is fetched.
+/// A clone from a URL cannot be asked, and is left to run. One whose source only the shell
+/// can name may be either, and is refused, as is one whose options purlis cannot read as git
+/// does. A `~` is `home`: `None` where the shell's is not known. `quoted` holds the words
+/// the line quotes whole ([`planeroot::LineGit::quoted_patterns`]).
 fn judged_clone_from(
     post: &[String],
     dir: &str,
     place: &Place<'_>,
     asks: &dyn Asks,
     home: Option<&str>,
+    quoted: &std::collections::BTreeSet<String>,
 ) -> Option<String> {
     // The commit checked out: the branch or the revision asked for, however it is attached.
     let mut commit: Option<String> = None;
@@ -1981,25 +2052,58 @@ fn judged_clone_from(
         if CLONE_NO_TREE.contains(&arg.as_str()) {
             return None;
         }
-        let attached = ["--branch=", "--revision="]
-            .iter()
-            .find_map(|opt| arg.strip_prefix(opt))
-            .or_else(|| {
-                arg.strip_prefix("-b")
-                    .filter(|rest| !rest.is_empty() && !arg.starts_with("--"))
-            });
-        if let Some(named) = attached {
-            commit = Some(named.to_string());
-            branch = !arg.starts_with("--revision=");
-        } else if CLONE_VALUE_OPTS.contains(&arg.as_str()) {
-            if matches!(arg.as_str(), "-b" | "--branch" | "--revision") {
-                commit = post.get(i).cloned();
-                branch = arg != "--revision";
+        // A long option, by any start of its name git takes for it.
+        if let Some(long) = arg.strip_prefix("--") {
+            let (name, attached) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            let Some((full, takes)) = clone_long_option(name) else {
+                return Some(CLONE_OPTION_UNREAD.to_string());
+            };
+            let value = match (takes, attached) {
+                (Takes::Value, Some(value)) => Some(value.to_string()),
+                (Takes::Value, None) => {
+                    i += 1;
+                    post.get(i - 1).cloned()
+                }
+                _ => None,
+            };
+            if matches!(full, "branch" | "revision") {
+                commit = value;
+                branch = full == "branch";
             }
-            i += 1;
-        } else if !arg.starts_with('-') {
-            words.push(arg);
+            continue;
         }
+        // Short options, bundled: one that takes a value takes the rest of the word, or the
+        // next word where nothing is left.
+        if let Some(letters) = arg.strip_prefix('-').filter(|letters| !letters.is_empty()) {
+            for (at, letter) in letters.char_indices() {
+                if letter == 'n' {
+                    return None;
+                }
+                if CLONE_SHORT_FLAGS.contains(&letter) {
+                    continue;
+                }
+                if !CLONE_SHORT_VALUES.contains(&letter) {
+                    return Some(CLONE_OPTION_UNREAD.to_string());
+                }
+                let rest = &letters[at + letter.len_utf8()..];
+                let value = if rest.is_empty() {
+                    i += 1;
+                    post.get(i - 1).cloned()
+                } else {
+                    Some(rest.to_string())
+                };
+                if letter == 'b' {
+                    commit = value;
+                    branch = true;
+                }
+                break;
+            }
+            continue;
+        }
+        words.push(arg);
     }
     let source = words.first()?;
     // A repository on this machine named as a URL is one all the same.
@@ -2009,7 +2113,7 @@ fn judged_clone_from(
     if written_as_remote(path) {
         return None;
     }
-    if filled_by_the_shell(path) {
+    if filled_by_the_shell(path) || (patterned(path) && !quoted.contains(source.as_str())) {
         return Some(SOURCE_UNNAMED.to_string());
     }
     // The paths the source may be, as git is handed it.
@@ -2454,7 +2558,14 @@ pub fn refusal_of(
                 return Some((sub, TOO_MANY_FOLDERS.to_string()));
             }
             let found = if clone {
-                judged_clone_from(&post, dir, &place, asks, home.as_deref())
+                judged_clone_from(
+                    &post,
+                    dir,
+                    &place,
+                    asks,
+                    home.as_deref(),
+                    &line.quoted_patterns,
+                )
             } else if unread_alias {
                 judged_unread_alias(&sub, dir, &place, asks)
             } else {
@@ -2494,7 +2605,14 @@ pub fn refusal_of(
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| cwd.to_string());
-            if let Some(why) = judged_clone_from(&post, &dir, &place, asks, home.as_deref()) {
+            if let Some(why) = judged_clone_from(
+                &post,
+                &dir,
+                &place,
+                asks,
+                home.as_deref(),
+                &line.quoted_patterns,
+            ) {
                 return Some((sub, why));
             }
             continue;
