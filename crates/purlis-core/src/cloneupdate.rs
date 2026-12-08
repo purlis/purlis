@@ -568,15 +568,18 @@ const SOURCE_UNNAMED: &str = "`git clone` names its source in a way only the she
      `[` or `{`, `~/…`, or a URL with its scheme), and purlis checks what it would write.";
 
 /// What a clone run through a program the walk cannot read is told: a word only the shell
-/// names, or a function the line defines ([`planeroot::LineGit::unread_clones`]).
-const CLONE_PROGRAM_UNREAD: &str = "`git clone` is run through a word purlis cannot read \
-     before the shell runs it (a variable, a command substitution, or a function this line \
-     defines), which may be git or a command that runs the words after it, such as `eval`, so \
-     purlis cannot tell which repository it would check out. Where that is one on this machine \
-     that tracks a file this chat's sandbox does not let it write (an editor's tasks, a hook, \
-     an agent's settings), the sandbox stops the checkout partway and leaves the clone \
-     half-made. Nothing was run. Spell git out, and the source, and purlis checks what it \
-     would write.";
+/// names, or a function the line defines, or a command word the shell fills in
+/// ([`planeroot::LineGit::unread_clones`]). The program may not be git at all (#9247).
+const CLONE_PROGRAM_UNREAD: &str = "This command may run `git clone` through a word purlis \
+     cannot read before the shell runs it: the program (a variable, a command substitution, \
+     or a function this line defines), or git's command word. That word may be git, or a \
+     command that runs the words after it, such as `eval`, so purlis cannot tell whether it \
+     clones, or which repository it would check out. Where that is one on this machine that \
+     tracks a file this chat's sandbox does not let it write (an editor's tasks, a hook, an \
+     agent's settings), the sandbox stops the checkout partway and leaves the clone \
+     half-made. Nothing was run. Where it is git, write out git, its command and the source, \
+     and purlis checks what it would write. Where it is another program, such as purlis's own \
+     CLI (`purlis clone`) or `gh`, call it by its name, not through a variable.";
 
 /// What a clone sent to a folder only the shell names, from a source named from there, is
 /// told.
@@ -2186,11 +2189,15 @@ fn clone_read(post: &[String]) -> Option<CloneRead<'_>> {
 /// does. A `~` is `home`: `None` where the shell's is not known. `quoted` holds the words
 /// the line quotes whole ([`planeroot::LineGit::quoted_patterns`]). Where `placed` is false,
 /// `dir` is only where the line starts: git runs in a folder only the shell names, and a
-/// source named from there is refused ([`CLONE_UNPLACED`]).
+/// source named from there is refused ([`CLONE_UNPLACED`]). A `~/` source is the home
+/// folder there too, unless `literal_tilde`: the line shows a `~` quoted, which stays a
+/// folder named `~` (#9247).
+#[allow(clippy::too_many_arguments)]
 fn judged_clone_from(
     post: &[String],
     dir: &str,
     placed: bool,
+    literal_tilde: bool,
     place: &Place<'_>,
     asks: &dyn Asks,
     home: Option<&str>,
@@ -2220,7 +2227,7 @@ fn judged_clone_from(
         return Some(SOURCE_UNNAMED.to_string());
     }
     // The paths the source may be, as git is handed it.
-    let readings: Vec<String> = match url {
+    let mut readings: Vec<String> = match url {
         // With no path after the host, git stops itself.
         Some(url) => match file_url_path(url) {
             Ok(read) => vec![read?],
@@ -2237,8 +2244,14 @@ fn judged_clone_from(
         }
         None => vec![path.to_string()],
     };
-    if !placed && readings.iter().any(|read| !Path::new(read).is_absolute()) {
-        return Some(CLONE_UNPLACED.to_string());
+    if !placed {
+        // The reading of a `~` the shell leaves alone is relative to that folder.
+        if !literal_tilde && url.is_none() {
+            readings.retain(|read| !read.starts_with('~'));
+        }
+        if readings.iter().any(|read| !Path::new(read).is_absolute()) {
+            return Some(CLONE_UNPLACED.to_string());
+        }
     }
     readings.iter().find_map(|read| {
         // What git names the folder after, where the line names none.
@@ -2296,8 +2309,10 @@ fn judged_unread_clone(post: &[String]) -> Option<String> {
         return None;
     }
     let source = read.words.first()?;
-    // A URL with a scheme, or `host:path` as git reads one (a `:` before any `/`), whose host
-    // nothing fills in.
+    // A URL with a scheme, or `user@host:path` as git reads one (a `:` before any `/`), whose
+    // host nothing fills in. git clones a folder here by any name it is there under first, so
+    // a `host:path` with no user may be one (`a:b/c`), from a folder purlis cannot name
+    // (#9247).
     let fills = |word: &str| filled_by_the_shell(word) || patterned(word);
     let host = match source.split_once("://") {
         Some((scheme, rest)) if scheme != "file" && !fills(scheme) => rest.split('/').next(),
@@ -2305,7 +2320,7 @@ fn judged_unread_clone(post: &[String]) -> Option<String> {
         None => source
             .split_once(':')
             .map(|(host, _)| host)
-            .filter(|host| !host.contains('/')),
+            .filter(|host| host.contains('@') && !host.contains('/')),
     };
     if host.is_some_and(|host| !host.is_empty() && !fills(host)) {
         return None;
@@ -2704,6 +2719,7 @@ pub fn refusal_of(
                     &post,
                     dir,
                     true,
+                    line.quotes_tilde,
                     &place,
                     asks,
                     home.as_deref(),
@@ -2762,6 +2778,7 @@ pub fn refusal_of(
                 &post,
                 &dir,
                 !inv.unnamed,
+                line.quotes_tilde,
                 &place,
                 asks,
                 home.as_deref(),
