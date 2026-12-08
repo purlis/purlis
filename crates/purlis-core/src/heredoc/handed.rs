@@ -112,7 +112,10 @@ struct Named {
 
 /// [`Named`] of `words`, which no redirection leads, and `last` after them, what words after
 /// those can change, and the wrapper whose options the walk was reading when they ran out.
-fn placed(words: &[String], last: Option<String>) -> (Named, shellwrap::MoreWords, Option<Options>) {
+fn placed(
+    words: &[String],
+    last: Option<String>,
+) -> (Named, shellwrap::MoreWords, Option<Options>) {
     let mut words = words.to_vec();
     words.extend(last);
     let words = without_leading_redirections(&words);
@@ -403,8 +406,7 @@ impl Program {
         // its start), were never placed: an option among them places them, once the words
         // have doubled since they last were, so all such placings come to a few times the
         // command's length.
-        if self.options.is_none() && word.starts_with('-') && self.words.len() >= 2 * self.probed
-        {
+        if self.options.is_none() && word.starts_with('-') && self.words.len() >= 2 * self.probed {
             self.probed = self.words.len();
             self.options = placed(&self.words[self.redirected..], None).2;
         }
