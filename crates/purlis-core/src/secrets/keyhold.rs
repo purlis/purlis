@@ -1516,6 +1516,37 @@ mod tests {
     }
 
     #[test]
+    fn a_press_while_another_programs_item_keeps_a_held_key_out_offers_a_new_key() {
+        // L1 of #9225: unlocking the keychain would change nothing there, so the press answers
+        // as for another program's key, and the window offers Make a new key, as a restart does.
+        let store = keeping(
+            SealStore::default().with(seal::SERVICE, &mine(), true),
+            ANCHOR,
+            "a seal",
+        );
+        store.adds_fail.set(true);
+        let mut cache = seal::KeyCache::default();
+        let start = std::time::Instant::now();
+        assert!(held_hex(cache.found_at(false, true, start, &store)).is_none());
+        store.adds_fail.set(false);
+        store.items.borrow_mut().insert(
+            (seal::SERVICE.to_owned(), SEAL_ACCOUNT.to_owned()),
+            (theirs(), false),
+        );
+        assert!(matches!(
+            cache.found_at(true, true, start, &store),
+            seal::Found::Foreign
+        ));
+        assert!(
+            matches!(
+                cache.found_at(false, true, start, &store),
+                seal::Found::Foreign
+            ),
+            "never vouched for, nor taken for the app's own"
+        );
+    }
+
+    #[test]
     fn off_macos_the_ownership_check_deletes_nothing_and_answers_owned() {
         // L2 of #9222: no keyring but macOS's says which program owns an item, so the delete
         // that proves it there would only open a moment where nothing holds the key.
