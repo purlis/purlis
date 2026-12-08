@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796707190740,
+  "lastUpdate": 1796711491077,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72702,6 +72702,48 @@ window.BENCHMARK_DATA = {
             "value": 101.73066550000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.447, 101.671, 101.731, 102.221, 102.723 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f96ad0de6d5eb13696c3631d591c0d56d05898c8",
+          "message": "Guard caps: read env -S's unpacked words without a panic, and refuse on any guard panic (#9260)\n\n* Guard caps: read env -S's unpacked words without a panic, and refuse on any guard panic (Closes #9251)\n\nThe layer count indexed back into the segment by how many words the\nwrapper walk took, which env -S makes larger than the segment. Each round\nnow reads the words the walk left. toolgate's judged and judged_under\nrefuse the call if a guard panics, in every mode.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99R53CQGCVWDAJKEW9C1M0R\nPurlis-Persona: steward\n\n* Guard caps: a reading a panic ended leaves no state behind, and the layer count reads eval -- and shell option values\n\nThe floor's meter, its sole-call answer and the readers' flags are put\nback by Drop guards, so a caught panic leaves the next line judged as on\na fresh thread. The layer cap walks a shell's options as the readers do\nand counts eval -- as a layer. The CLI uses the gate's crash rule name.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99WC67T3F1XRFYZTZ56PVP0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T05:42:06Z",
+          "tree_id": "cb561a980511dc21df4fda37de94f9e606de4c4e",
+          "url": "https://github.com/purlis/purlis/commit/f96ad0de6d5eb13696c3631d591c0d56d05898c8"
+        },
+        "date": 1796711482551,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.694041,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.674, 0.682, 0.694, 0.701, 0.703 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.403143,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.277, 16.315, 16.403, 16.575, 16.702 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.617133,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.929, 101.051, 101.617, 102.166, 102.368 ms"
           }
         ]
       }
