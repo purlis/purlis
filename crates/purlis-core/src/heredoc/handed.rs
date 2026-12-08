@@ -45,9 +45,10 @@ impl Handed {
     /// substitution cuts short (`fish -c "$(true; cat <<'EOF' … )"`). Yes for a remote shell,
     /// which runs its arguments as a command line on the other machine, for `source` and `.`
     /// ([`SOURCING`]), and for a program that cannot be resolved to a name (`$SHELL -c "$( … )"`).
-    /// Yes for `su`, `runuser` and `script` ([`RUNS_ITS_ARGUMENTS`]), and for a shell anywhere in
-    /// the command's words ([`line_runs_text`]), which `docker exec c sh -c "$( … )"`,
-    /// `kubectl exec p -- sh -c` and `find . -exec sh -c` hand the text to.
+    /// Yes for `su`, `runuser`, `script` and the string runners `watch`, `flock` and `parallel`
+    /// ([`RUNS_ITS_ARGUMENTS`]), and for a shell anywhere in the command's words
+    /// ([`line_runs_text`]), which `docker exec c sh -c "$( … )"`, `kubectl exec p -- sh -c` and
+    /// `find . -exec sh -c` hand the text to.
     ///
     /// The program is named as [`opener_program`] names an opener's, and where it names none the
     /// answer is yes, as it is for an opener — with one exception. A substitution that continues
