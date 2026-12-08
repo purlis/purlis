@@ -520,11 +520,34 @@ pub fn make_own(service: &str, account: &str, value: &str) -> Result<Held, Vault
 /// after the delete does the probe's own spare ([`probe_spare_of`]) hold it, until the item is
 /// there again. A kill between the delete and that copy loses the value: the seal then reads it
 /// as a key that was lost ([`super::seal::read_or_make`]).
+///
+/// **Off macOS it is `true`, and nothing is deleted** (L2 of #9222): no keyring there tells one
+/// program's item from another's ([`OWNERS_MATTER`]).
 pub fn owned_here(service: &str, account: &str, value: &str) -> Result<bool, NotChecked> {
     if crate::fence::FENCED {
         return Err(NotChecked::AtRest(fenced(service)));
     }
-    probe(&OsItems, service, account, value)
+    owned_where(OWNERS_MATTER, &OsItems, service, account, value)
+}
+
+/// Whether the keyring tells one program's item from another's: only macOS's Keychain does.
+const OWNERS_MATTER: bool = cfg!(target_os = "macos");
+
+/// [`owned_here`] where `owners_matter` says whether ownership means anything.
+fn owned_where(
+    owners_matter: bool,
+    items: &dyn Items,
+    service: &str,
+    account: &str,
+    value: &str,
+) -> Result<bool, NotChecked> {
+    if !owners_matter {
+        // A keyring off macOS lets every program of the person's in, so no item is another
+        // program's: the check would prove nothing, and its delete would only open a moment
+        // where nothing holds the value (L2 of #9222).
+        return Ok(true);
+    }
+    probe(items, service, account, value)
 }
 
 /// Why [`owned_here`] could not say, and where the value is now.
@@ -1455,6 +1478,62 @@ mod tests {
             Some(mine())
         );
         assert!(store.ours_holds(&mine()), "at rest again");
+    }
+
+    #[test]
+    fn a_key_only_the_app_holds_stays_held_while_another_programs_item_is_where_it_goes() {
+        // L3 of #9222: the key's item went with the check, and another program's item is there
+        // when the app writes the key back. The value is the app's alone, so it is kept.
+        let store = keeping(
+            SealStore::default().with(seal::SERVICE, &mine(), true),
+            ANCHOR,
+            "a seal",
+        );
+        store.adds_fail.set(true);
+        let mut cache = seal::KeyCache::default();
+        let start = std::time::Instant::now();
+        let later = |seconds| start + std::time::Duration::from_secs(seconds);
+        assert!(held_hex(cache.found_at(false, true, start, &store)).is_none());
+        store.adds_fail.set(false);
+        store.items.borrow_mut().insert(
+            (seal::SERVICE.to_owned(), SEAL_ACCOUNT.to_owned()),
+            (theirs(), false),
+        );
+        assert!(
+            matches!(
+                cache.found_at(false, true, later(10), &store),
+                seal::Found::Unkept(_)
+            ),
+            "still held"
+        );
+        assert!(cache.unread_due(later(1000)), "tried again by itself");
+        store.they_delete_their_key();
+        assert_eq!(
+            held_hex(cache.found_at(false, true, later(1000), &store)),
+            Some(mine())
+        );
+        assert!(store.ours_holds(&mine()), "at rest again");
+    }
+
+    #[test]
+    fn off_macos_the_ownership_check_deletes_nothing_and_answers_owned() {
+        // L2 of #9222: no keyring but macOS's says which program owns an item, so the delete
+        // that proves it there would only open a moment where nothing holds the key.
+        let store = SealStore::default().with(seal::SERVICE, &mine(), true);
+        store.killed_before.set(Some("delete"));
+        assert!(matches!(
+            owned_where(false, &store, seal::SERVICE, SEAL_ACCOUNT, &mine()),
+            Ok(true)
+        ));
+        assert!(!store.dead.get(), "nothing was deleted");
+        assert_eq!(
+            seal::KeyItems::read(&store, seal::SERVICE, SEAL_ACCOUNT).ok(),
+            Some(Some(mine())),
+            "the item is as it was"
+        );
+        // Where owners count, the probe still runs, and the kill reaches it.
+        assert!(owned_where(true, &store, seal::SERVICE, SEAL_ACCOUNT, &mine()).is_err());
+        assert_eq!(OWNERS_MATTER, cfg!(target_os = "macos"));
     }
 
     #[test]
