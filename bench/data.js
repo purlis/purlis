@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796716476115,
+  "lastUpdate": 1796727045636,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72828,6 +72828,48 @@ window.BENCHMARK_DATA = {
             "value": 118.7031535,
             "unit": "ms",
             "extra": "median of 5 runs: 116.203, 116.460, 118.703, 123.555, 128.896 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "843c9f5a73e26f4e2dd61b3d424150cb149dfbd2",
+          "message": "Guards read a wrapper's many options in linear time, behind a coprocess or a runner too (#9269)\n\n* Guards read a wrapper with many options in linear time (#9240)\n\nEach option a wrapper's grammar could not place reported all the words\nafter it as files the command may open, so a run of them cost its\nsquare; the rest is now reported once. And a command holding a\nsubstitution in each of many options was placed whole again at each\nsubstitution; options that change nothing the walk names are now left\nout of the words placed, as a third assignment already was. Every\nverdict is unchanged (a 1.9M-line differential against main).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99CP6PFVJKBM7007A4HQ59J\nPurlis-Persona: steward\n\n* Format handed.rs (#9240)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99CP6PFVJKBM7007A4HQ59J\nPurlis-Persona: steward\n\n* No wrapper is open behind a runner that reads the words after it (#9240)\n\ncoproc and the string runners read the words after them before their\noptions are walked, so leaving a later option out could change what\nthey read. Found by the prefix proptest; its seed is kept.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99CP6PFVJKBM7007A4HQ59J\nPurlis-Persona: steward\n\n* Options behind a coprocess or a runner are read in linear time, and a run of assignments keeps one after an option's value (#9255)\n\nBehind coproc and a runner that reads every word (watch, parallel, flock,\nscript), the walk no longer switches off leaving options out: it leaves one\nout only where what the coprocess and the runner read of the words is the\nsame without it. A run of assignments drops a word that is not plain only\nafter two that are not, since the first may be an option's value.\n\nCloses #9255\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99TEYZB8ASAKJYBJN4ZT7T6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T09:58:42Z",
+          "tree_id": "6a2c6996942d5cb139ab2688b72827291a792f44",
+          "url": "https://github.com/purlis/purlis/commit/843c9f5a73e26f4e2dd61b3d424150cb149dfbd2"
+        },
+        "date": 1796727031626,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5621849999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.559, 0.562, 0.572, 0.582 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.412901,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.326, 16.355, 16.413, 16.414, 16.478 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0530805,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.511, 100.625, 101.053, 102.631, 103.845 ms"
           }
         ]
       }
