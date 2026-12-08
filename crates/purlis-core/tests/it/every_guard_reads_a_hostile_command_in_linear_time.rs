@@ -821,6 +821,27 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 fill(&format!("G=git\n{unit}\n"), b)
             }),
         ),
+        // A string in double quotes handed to a runner is read again with its escaped openers
+        // unescaped, and an unquoted backtick's body again as a text of its own (#9265).
+        (
+            "escaped substitutions in strings handed to a runner",
+            Box::new(|b| fill("sh -c \"echo \\\"\\$(git status)\\\" \\`ls\\`\"; ", b)),
+        ),
+        (
+            "quoted substitutions in backtick bodies",
+            Box::new(|b| fill("echo `echo \"$(git status)\"`; ", b)),
+        ),
+        (
+            // A script a heredoc in a quoted substitution feeds a shell is read once a level,
+            // inside the substitution's body, not again as the outer text's script (#9265).
+            "heredocs fed to shells in quoted substitutions, nested",
+            Box::new(move |b| {
+                let unit = (0..deep).fold("git status".to_string(), |inner, k| {
+                    format!("echo \"$(bash <<'E{k}'\n{inner}\nE{k}\n)\"")
+                });
+                fill(&format!("{unit}\n"), b)
+            }),
+        ),
     ]
 }
 

@@ -167,12 +167,18 @@ fn read_line(cmd: &str, cwd: &str, project_git: &Path, depth: usize) -> Option<(
         }
     };
     // Each script a heredoc hands a shell is read as the lines that shell runs: where it
-    // stands inside a quote or a substitution, the line around it reads it as one word.
+    // stands inside a quote or a substitution, the line around it reads it as one word. So is
+    // each substitution in double quotes, which runs as an unquoted one does (#9253).
     found.or_else(|| {
-        let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
-        if scripts.len() > MOST_SCRIPTS_READ {
+        let quoted = crate::shellsubst::in_double_quotes(cmd);
+        let heredocs = crate::heredoc::scripts_a_shell_reads(cmd);
+        // What the scanner cannot read to its end is unread where the line names git (#9265).
+        if (depth == 0 && quoted.unread) || heredocs.len() + quoted.bodies.len() > MOST_SCRIPTS_READ
+        {
             return shellwrap::may_name(cmd, "git").then(unread);
         }
+        let mut scripts = crate::shellsubst::not_read_in(heredocs, &quoted.bodies);
+        scripts.extend(quoted.bodies);
         scripts
             .iter()
             .find_map(|script| read_line(script, cwd, project_git, depth + 1))

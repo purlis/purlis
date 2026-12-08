@@ -38,8 +38,8 @@ use purlis_core::forge::pr::{
 };
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::{
-    Caller, Capability, Forge, ForgeBackend, ForgeRef, Fork, ForkPlace, Kind, MadeRepo, NewRepo,
-    Owner, OwnerKind, Reach, RepoOwner, Support,
+    Caller, Capability, Failure, Forge, ForgeBackend, ForgeRef, Fork, ForkPlace, Kind, MadeRepo,
+    NewRepo, Owner, OwnerKind, Reach, RepoOwner, Support,
 };
 use purlis_core::work;
 use serde_json::{Value, json};
@@ -470,8 +470,12 @@ mod cases {
                 push_protection: PushProtection::Unknown,
                 // GitHub's `permissions.push`; GitLab's Developer access.
                 can_push: Some(true),
-                // Neither recording names GitLab's setting, and GitHub has none.
-                uploads_need_sign_in: None,
+                // GitLab's `enforce_auth_checks_on_uploads`, which gitlab.com turns on for a new
+                // project and names to a Developer (the live run of 2026-12-08); GitHub has none.
+                uploads_need_sign_in: match kind {
+                    "github" => None,
+                    _ => Some(true),
+                },
             })
         );
         spent(&over);
@@ -1028,11 +1032,18 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend
-                .lands_through_queue(&over.caller, &scene.path("api"), &open(scene)),
-            Ok(scene.queue)
-        );
+        let said = over
+            .backend
+            .lands_through_queue(&over.caller, &scene.path("api"), &open(scene));
+        if scene.queue_named {
+            assert_eq!(said, Ok(scene.queue));
+        } else {
+            // A forge that does not say may hide a queue: never "no queue", always a refusal
+            // that leaves the landing to a person.
+            let refused = said.expect_err("a queue the forge does not name is never read as none");
+            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+            assert!(refused.said().contains("landed by a person"), "{refused}");
+        }
         spent(&over);
     }
 
@@ -3711,7 +3722,6 @@ mod github_personal_account {
 /// user. A group is still asked first, and only a not-found answer falls back.
 mod gitlab_user_namespace {
     use super::*;
-    use purlis_core::forge::Failure;
 
     const GROUP: &str = "groups/solo/projects?per_page=100&page=1&include_subgroups=true\
                          &archived=false&with_shared=false";
@@ -4185,7 +4195,7 @@ mod the_live_scene {
         assert_eq!((scene.merged, scene.merge.as_str()), (1, MERGE));
         assert_eq!(
             scene.issue_url(5),
-            "https://gitlab.com/fixture/api/-/issues/5"
+            "https://gitlab.com/fixture/api/-/work_items/5"
         );
     }
 

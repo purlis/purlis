@@ -62,6 +62,11 @@ pub struct Scene {
     pub created: Option<(u64, String)>,
     /// Whether `main` lands through a merge queue or train.
     pub queue: bool,
+    /// Whether the forge tells the account the cases run as whether `main` has a queue. GitLab's
+    /// free tier has no merge train, and its project answer to a Developer names no
+    /// `merge_trains_enabled`, so `lands_through_queue` on its live fixture cannot prove there is
+    /// none and refuses, as it must (`docs/forges.md`).
+    pub queue_named: bool,
     /// The branch the scene's request lands in: `main`, or on a live forge a case's own
     /// per-run base ([`Scene::per_run`]).
     pub base: String,
@@ -126,6 +131,7 @@ impl Scene {
                 .into(),
             )),
             queue: true,
+            queue_named: true,
             base: "main".into(),
             repo: "api".into(),
             red: Some((4, "lint".into())),
@@ -209,17 +215,15 @@ impl Scene {
         }
     }
 
-    /// The page of issue `number` of `api`.
+    /// The page of issue `number` of `api`, as the forge names it: GitHub's `/issues/N`, and
+    /// GitLab's `/-/work_items/N`, which gitlab.com gives an issue's `web_url` since issues
+    /// became work items (the GitLab live run of 2026-12-08).
     pub fn issue_url(&self, number: u64) -> String {
-        let sep = match self.kind {
-            Kind::GitHub => "",
-            Kind::GitLab => "-/",
+        let page = match self.kind {
+            Kind::GitHub => "issues",
+            Kind::GitLab => "-/work_items",
         };
-        format!(
-            "https://{}/{}/{sep}issues/{number}",
-            self.host,
-            self.path("api")
-        )
+        format!("https://{}/{}/{page}/{number}", self.host, self.path("api"))
     }
 
     /// The tracker key of issue `number` of `api`.

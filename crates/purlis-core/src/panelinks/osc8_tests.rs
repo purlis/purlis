@@ -1228,6 +1228,22 @@ fn an_issue_ref_as_the_words_names_a_target_so_another_page_asks() {
 }
 
 #[test]
+fn a_gitlab_issue_s_words_over_its_issue_or_work_item_page_open() {
+    // gitlab.com names an issue's page `/-/work_items/N` since issues became work items, and
+    // still serves the older `/-/issues/N`: both are the page `team/app#5` names.
+    for page in [
+        "https://gitlab.com/team/app/-/issues/5",
+        "https://gitlab.com/team/app/-/work_items/5",
+    ] {
+        assert!(opens("team/app#5", page), "{page}");
+    }
+    assert_eq!(
+        asks_saying("team/app#5", "https://gitlab.com/team/other/-/work_items/5"),
+        "its text says team/app#5"
+    );
+}
+
+#[test]
 fn an_issue_s_words_over_its_path_on_another_host_ask() {
     assert_eq!(
         asks_saying(

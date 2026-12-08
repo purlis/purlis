@@ -429,7 +429,7 @@ impl Repos for GitHub {
                 "GitHub API returned malformed JSON (tree {path}@{git_ref}): {e}"
             ))
         })?;
-        Ok(data
+        let mut names: Vec<String> = data
             .get("tree")
             .and_then(Value::as_array)
             .map(|entries| {
@@ -440,7 +440,9 @@ impl Repos for GitHub {
                     .map(str::to_string)
                     .collect()
             })
-            .unwrap_or_default())
+            .unwrap_or_default();
+        names.sort_unstable();
+        Ok(names)
     }
 
     fn about(&self, caller: &Caller, repo: &RepoRecord) -> Result<About, ForgeError> {
