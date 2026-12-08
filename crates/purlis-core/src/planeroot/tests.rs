@@ -377,6 +377,39 @@ fn a_string_handed_on_past_the_cap_is_refused_where_it_may_be_git() {
     assert_eq!(plane_root_branch_reason(&deep("ls"), &root, &root), None);
 }
 
+/// A line whose text the scanner finds left open is refused where it may name git, and says
+/// that where the text ends is not known: it is no nesting past the cap (#9265).
+#[test]
+fn a_line_left_open_is_refused_as_one_whose_end_is_not_known() {
+    let (_dir, root, _elsewhere) = bare_root();
+    for cmd in ["git log '' $(", "git log 'a b' `x"] {
+        let said = plane_root_branch_reason(cmd, &root, &root).unwrap();
+        assert!(
+            said.contains("cannot tell where this command's text ends"),
+            "{said}"
+        );
+        assert!(!said.contains("too deeply nested"), "{said}");
+    }
+}
+
+/// A git in a heredoc fed to a shell inside a substitution in double quotes is read at every
+/// depth, though the script is read once a level, inside the substitution's body (#9265).
+#[test]
+fn a_heredoc_in_a_quoted_substitution_is_read_at_every_depth() {
+    let (_dir, root, _elsewhere) = bare_root();
+    for deep in 1..=4 {
+        let cmd = (0..deep).fold("git checkout feature".to_owned(), |inner, k| {
+            format!("echo \"$(bash <<'E{k}'\n{inner}\nE{k}\n)\"")
+        });
+        assert!(
+            plane_root_git(&cmd, &root, &root)
+                .iter()
+                .any(|inv| inv.sub == "checkout"),
+            "{cmd:?}"
+        );
+    }
+}
+
 /// A git a shell is fed on its stdin (a pipe, a heredoc), or a `find -exec` runs, is read as a
 /// line of its own, from where that shell or that `find` runs (#1325). fish's keywords are read
 /// past in what fish is fed. A pipe into a program that runs nothing, and a git that moves no

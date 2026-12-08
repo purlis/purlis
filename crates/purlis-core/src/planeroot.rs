@@ -1174,11 +1174,11 @@ pub fn plane_root_git(cmd: &str, cwd: &str, root: &str) -> Vec<RootInvocation> {
 }
 
 /// [`plane_root_git`]'s invocations, whether a string a shell is handed was nested past what
-/// the walk reads while it may name git, and whether a line it read did not lex while it may
-/// name git.
-fn read_line(cmd: &str, cwd: &str, root: &str) -> (Vec<RootInvocation>, bool, bool) {
+/// the walk reads while it may name git, whether a line it read did not lex while it may name
+/// git, and whether the line's text is left open while it may name git.
+fn read_line(cmd: &str, cwd: &str, root: &str) -> (Vec<RootInvocation>, bool, bool, bool) {
     let walk = walked(cmd, cwd, root, None);
-    (walk.out, walk.too_deep, walk.unlexed)
+    (walk.out, walk.too_deep, walk.unlexed, walk.left_open)
 }
 
 /// The walk of `cmd`, gathering the git invocations that act elsewhere too where `elsewhere`
@@ -1208,6 +1208,7 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
         configures_git: false,
         too_deep: false,
         unlexed: false,
+        left_open: false,
         budget: STRING_BUDGET_PER_BYTE
             .saturating_mul(cmd.len())
             .saturating_add(STRING_BUDGET_FLOOR),
@@ -1319,7 +1320,7 @@ pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
     LineGit {
         root: walk.out,
         elsewhere: walk.elsewhere.unwrap_or_default(),
-        too_deep: walk.too_deep,
+        too_deep: walk.too_deep || walk.left_open,
         quoted_redirection,
         sets_home: cmd.contains("HOME"),
         quoted_patterns: quoted_patterns(cmd),
@@ -1545,6 +1546,10 @@ struct Walk {
     /// A line or a string handed on did not lex (a quote is never closed), where it may name
     /// git: the walk could not read it, so it is refused unread.
     unlexed: bool,
+    /// The line holds a quote, a substitution, a heredoc body or a `case` the scanner finds left
+    /// open, where it may name git: where its text ends is not known, so it is refused unread
+    /// (#9265).
+    left_open: bool,
     /// The bytes of handed-on strings the walk may still read ([`STRING_BUDGET_PER_BYTE`]).
     budget: usize,
     /// The names of the functions the line defines, as met ([`function_body`]).
@@ -1747,7 +1752,13 @@ fn walk_line_as_written(
     let quoted = crate::shellsubst::in_double_quotes(cmd);
     // What the scanner cannot read to its end is unread where the line names git (#9265): the
     // line as written, since bash 3.2's reading of a body line may leave a quote open in prose.
-    walk.too_deep |= depth == 0 && quoted.unread && shellwrap::may_name(cmd, "git");
+    if depth == 0 && quoted.unread && shellwrap::may_name(cmd, "git") {
+        if quoted.left_open {
+            walk.left_open = true;
+        } else {
+            walk.too_deep = true;
+        }
+    }
     let mut in_quotes = quoted.bodies;
     let mut ever = here.clone();
     // The bare assignments an `eval` made: shell variables a later `export NAME` exports.
@@ -2272,6 +2283,9 @@ fn walk_line_as_written(
             walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
             in_quotes.truncate(MAX_FED_BODIES);
         }
+        // A script a body in double quotes hands a shell is read when that body is, and only
+        // there: read here as well, each level of nesting would read it twice (#9265).
+        let mut bodies = crate::shellsubst::not_read_in(bodies, &in_quotes);
         bodies.extend(in_quotes);
         let gives = Outer {
             exported: outer
@@ -3725,10 +3739,19 @@ pub fn plane_root_branch_reason(cmd: &str, cwd: &str, root: &str) -> Option<Stri
 /// [`plane_root_branch_reason`], each git question asked once.
 fn branch_reason(cmd: &str, cwd: &str, root: &str) -> Option<String> {
     let root = plane_root(root);
-    let (invocations, too_deep, unlexed) = read_line(cmd, cwd, &root);
+    let (invocations, too_deep, unlexed, left_open) = read_line(cmd, cwd, &root);
     if too_deep {
         // A git in a string handed on past what the walk reads may move the root (#1325).
         return Some(guardcaps::too_deep_refusal());
+    }
+    if left_open {
+        // A git in a text whose end the scanner cannot find may move the root (#9265).
+        return Some(format!(
+            "cannot tell where this command's text ends: a quote, a command substitution, a \
+             heredoc or a `case` in it is left open, so purlis cannot tell whether a `git` in it \
+             moves the branch. Close it, or write the script to a file and run the file. {}",
+            root_tail(default_branch(&root).as_deref())
+        ));
     }
     if unlexed {
         // A line the walk could not split into commands may hold a git that moves the root.

@@ -122,6 +122,27 @@ pub(crate) struct InQuotes {
     /// What a shell runs of such a text is not known here, so a guard of a program the text
     /// names reads it as unread, failing closed (#9265).
     pub(crate) unread: bool,
+    /// Whether that is because something in the text is left open, so where the text ends is
+    /// not known, rather than nested too deep.
+    pub(crate) left_open: bool,
+}
+
+/// `scripts`, the scripts heredocs in a text hand a shell, without each one that a body in
+/// `quoted` hands a shell itself: reading that body as a line reads the script again, so it is
+/// read there alone, once at each level of nesting rather than twice (#9265).
+pub(crate) fn not_read_in(scripts: Vec<String>, quoted: &[String]) -> Vec<String> {
+    if scripts.is_empty() || !quoted.iter().any(|body| body.contains("<<")) {
+        return scripts;
+    }
+    let inside: std::collections::HashSet<String> = quoted
+        .iter()
+        .filter(|body| body.contains("<<"))
+        .flat_map(|body| crate::heredoc::scripts_a_shell_reads(body))
+        .collect();
+    scripts
+        .into_iter()
+        .filter(|script| !inside.contains(script))
+        .collect()
 }
 
 /// `text` read once, as a shell reads it, for what a guard needs beside its segments
@@ -195,6 +216,7 @@ impl Scan {
         let mut out = InQuotes {
             bodies: Vec::new(),
             unread: self.found.unclosed,
+            left_open: self.found.unclosed,
         };
         // The substitutions open around the one at hand: where each closes, and how the one at
         // hand stands for being in them. Each is pushed and popped once.
@@ -275,6 +297,7 @@ impl Scan {
             .collect();
         let inner = in_double_quotes_at(&unescaped, depth + 1);
         out.unread |= inner.unread;
+        out.left_open |= inner.left_open;
         let known: std::collections::HashSet<String> = out.bodies.iter().cloned().collect();
         out.bodies.extend(
             inner
@@ -300,6 +323,7 @@ impl Scan {
         }
         let inner = in_double_quotes_at(&self.body(from, to, opened), depth + 1);
         out.unread |= inner.unread;
+        out.left_open |= inner.left_open;
         out.bodies.extend(inner.bodies);
     }
 
