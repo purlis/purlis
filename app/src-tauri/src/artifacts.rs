@@ -610,7 +610,7 @@ async fn forget_web_data<R: Runtime>(app: &tauri::AppHandle<R>, host: &str) {
     #[cfg(target_os = "macos")]
     if stores_of_their_own() {
         let mut tries = 0;
-        while let Err(why) = app.remove_data_store(_store).await {
+        while let Err(why) = app.remove_profile(_store).await {
             tries += 1;
             if tries == 5 {
                 tracing::warn!("purlis: unpinned an artifact, but what its page kept stays: {why}");
@@ -1506,7 +1506,7 @@ fn lay(
     // forgotten (#6697).
     #[cfg(target_os = "macos")]
     let builder = match store {
-        Some(store) => builder.data_store_identifier(store),
+        Some(store) => builder.profile_identifier(store),
         None => builder,
     };
     #[cfg(not(target_os = "macos"))]
