@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796767508510,
+  "lastUpdate": 1796768559005,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73248,6 +73248,48 @@ window.BENCHMARK_DATA = {
             "value": 100.8585815,
             "unit": "ms",
             "extra": "median of 5 runs: 100.193, 100.655, 100.859, 102.316, 103.095 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "711040ea99999f8ffb16df981fe70805fad0fa68",
+          "message": "GitLab live contract: follow gitlab.com on four drifts (part of #8842) (#9288)\n\n- about: the GitLab recording names enforce_auth_checks_on_uploads, as\n  gitlab.com tells a Developer; the adapter already read it.\n- create: gitlab.com gives an issue's web_url as /-/work_items/N. The\n  adapter keeps the URL GitLab returns; the scene and recordings follow,\n  and panelinks reads a /-/work_items/N page as the issue's own page.\n- lands_through_queue: a Developer on gitlab.com Free is told no\n  merge_trains_enabled, and nothing it can read proves no train exists,\n  so the refusal stays; the live scene expects it (Scene::queue_named),\n  and docs/forges.md no longer says an absent field is no.\n- top_level: names come back in byte order on both forges; GitLab lists\n  folders first, and its recording now does too.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BDZHYDM28PF1FV5CZ213CV\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T21:33:12Z",
+          "tree_id": "d6ab3e2be00a2ee57af7226e0c27fb0b1cceeea0",
+          "url": "https://github.com/purlis/purlis/commit/711040ea99999f8ffb16df981fe70805fad0fa68"
+        },
+        "date": 1796768550589,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5722695,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.566, 0.571, 0.572, 0.595, 0.629 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.333218,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.311, 16.333, 16.377, 16.400 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5192245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.154, 101.438, 101.519, 101.797, 102.445 ms"
           }
         ]
       }
