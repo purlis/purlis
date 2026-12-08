@@ -272,6 +272,11 @@ impl NoTree {
         if "mirror".starts_with(negated) {
             self.mirror = false;
         }
+        // `--no-checkout` is an option of its own name, so git negates it too, by any start:
+        // `--no-no-checkout`, `--no-no-ch` (#9236).
+        if !negated.is_empty() && "no-checkout".starts_with(negated) {
+            self.no_checkout = false;
+        }
     }
 
     fn writes_none(&self) -> bool {
@@ -561,6 +566,27 @@ const SOURCE_UNNAMED: &str = "`git clone` names its source in a way only the she
      tasks, a hook, an agent's settings), the sandbox stops the checkout partway and leaves \
      the clone half-made. Nothing was run. Spell the source out (a path, quoted where it holds \
      `[` or `{`, `~/…`, or a URL with its scheme), and purlis checks what it would write.";
+
+/// What a clone run through a program the walk cannot read is told: a word only the shell
+/// names, or a function the line defines ([`planeroot::LineGit::unread_clones`]).
+const CLONE_PROGRAM_UNREAD: &str = "`git clone` is run through a word purlis cannot read \
+     before the shell runs it (a variable, a command substitution, or a function this line \
+     defines), which may be git or a command that runs the words after it, such as `eval`, so \
+     purlis cannot tell which repository it would check out. Where that is one on this machine \
+     that tracks a file this chat's sandbox does not let it write (an editor's tasks, a hook, \
+     an agent's settings), the sandbox stops the checkout partway and leaves the clone \
+     half-made. Nothing was run. Spell git out, and the source, and purlis checks what it \
+     would write.";
+
+/// What a clone sent to a folder only the shell names, from a source named from there, is
+/// told.
+const CLONE_UNPLACED: &str = "`git clone` runs in a folder named only when the shell runs it \
+     (a variable, a command substitution, a glob, `~user`, `cd -`), and names its source from \
+     there, so purlis cannot tell which repository it would check out. Where that is one on \
+     this machine that tracks a file this chat's sandbox does not let it write (an editor's \
+     tasks, a hook, an agent's settings), the sandbox stops the checkout partway and leaves \
+     the clone half-made. Nothing was run. Spell the folder out, or the source from `/` or \
+     `~/`, and purlis checks what it would write.";
 
 /// The commit a working tree is at, as far as git said.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2063,20 +2089,20 @@ fn written_as_remote(source: &str) -> bool {
             .is_some_and(|(host, _)| host.contains('@') && !host.contains('/') && !fills(host))
 }
 
-/// The refusal a `git clone <post…>` run in `dir` earns, or `None`: only where its source is a
-/// repository on this machine, which can be asked what it tracks before anything is fetched.
-/// A clone from a URL cannot be asked, and is left to run. One whose source only the shell
-/// can name may be either, and is refused, as is one whose options purlis cannot read as git
-/// does. A `~` is `home`: `None` where the shell's is not known. `quoted` holds the words
-/// the line quotes whole ([`planeroot::LineGit::quoted_patterns`]).
-fn judged_clone_from(
-    post: &[String],
-    dir: &str,
-    place: &Place<'_>,
-    asks: &dyn Asks,
-    home: Option<&str>,
-    quoted: &std::collections::BTreeSet<String>,
-) -> Option<String> {
+/// The words of a `git clone <post…>`, as git reads its options.
+struct CloneRead<'a> {
+    /// The commit checked out: the branch or the revision asked for, however it is attached.
+    commit: Option<String>,
+    /// Whether it was `-b` that named it: a revision is read as written.
+    branch: bool,
+    /// Its operands: the source, then where it lands.
+    words: Vec<&'a String>,
+    no_tree: NoTree,
+}
+
+/// [`CloneRead`] for `post`, or `None` where an option is one purlis cannot read as git does
+/// ([`CLONE_OPTION_UNREAD`]).
+fn clone_read(post: &[String]) -> Option<CloneRead<'_>> {
     // The commit checked out: the branch or the revision asked for, however it is attached.
     let mut commit: Option<String> = None;
     // Whether it was `-b` that named it: a revision is read as written.
@@ -2098,9 +2124,7 @@ fn judged_clone_from(
                 Some((name, value)) => (name, Some(value)),
                 None => (long, None),
             };
-            let Some((full, takes)) = clone_long_option(name) else {
-                return Some(CLONE_OPTION_UNREAD.to_string());
-            };
+            let (full, takes) = clone_long_option(name)?;
             no_tree.read_long(name, full);
             let value = match (takes, attached) {
                 (Takes::Value, Some(value)) => Some(value.to_string()),
@@ -2128,7 +2152,7 @@ fn judged_clone_from(
                     continue;
                 }
                 if !CLONE_SHORT_VALUES.contains(&letter) {
-                    return Some(CLONE_OPTION_UNREAD.to_string());
+                    return None;
                 }
                 let rest = &letters[at + letter.len_utf8()..];
                 let value = if rest.is_empty() {
@@ -2147,6 +2171,40 @@ fn judged_clone_from(
         }
         words.push(arg);
     }
+    Some(CloneRead {
+        commit,
+        branch,
+        words,
+        no_tree,
+    })
+}
+
+/// The refusal a `git clone <post…>` run in `dir` earns, or `None`: only where its source is a
+/// repository on this machine, which can be asked what it tracks before anything is fetched.
+/// A clone from a URL cannot be asked, and is left to run. One whose source only the shell
+/// can name may be either, and is refused, as is one whose options purlis cannot read as git
+/// does. A `~` is `home`: `None` where the shell's is not known. `quoted` holds the words
+/// the line quotes whole ([`planeroot::LineGit::quoted_patterns`]). Where `placed` is false,
+/// `dir` is only where the line starts: git runs in a folder only the shell names, and a
+/// source named from there is refused ([`CLONE_UNPLACED`]).
+fn judged_clone_from(
+    post: &[String],
+    dir: &str,
+    placed: bool,
+    place: &Place<'_>,
+    asks: &dyn Asks,
+    home: Option<&str>,
+    quoted: &std::collections::BTreeSet<String>,
+) -> Option<String> {
+    let Some(CloneRead {
+        commit,
+        branch,
+        words,
+        no_tree,
+    }) = clone_read(post)
+    else {
+        return Some(CLONE_OPTION_UNREAD.to_string());
+    };
     if no_tree.writes_none() {
         return None;
     }
@@ -2179,6 +2237,9 @@ fn judged_clone_from(
         }
         None => vec![path.to_string()],
     };
+    if !placed && readings.iter().any(|read| !Path::new(read).is_absolute()) {
+        return Some(CLONE_UNPLACED.to_string());
+    }
     readings.iter().find_map(|read| {
         // What git names the folder after, where the line names none.
         let named_by = if url.is_some() { path } else { read };
@@ -2221,6 +2282,35 @@ fn judged_clone_from(
         denied.retain(|path| denies.path(path, &nothing_there));
         (!denied.is_empty()).then(|| said_clone(&denied))
     })
+}
+
+/// The refusal a clone the walk cannot read earns ([`planeroot::LineGit::unread_clones`]):
+/// `post` are the words after `clone`, which may be git's or a runner's (`eval`). One whose
+/// source is a URL, or that writes no tree, is left to run; any other may check out any
+/// repository, and is refused.
+fn judged_unread_clone(post: &[String]) -> Option<String> {
+    let Some(read) = clone_read(post) else {
+        return Some(CLONE_PROGRAM_UNREAD.to_string());
+    };
+    if read.no_tree.writes_none() {
+        return None;
+    }
+    let source = read.words.first()?;
+    // A URL with a scheme, or `host:path` as git reads one (a `:` before any `/`), whose host
+    // nothing fills in.
+    let fills = |word: &str| filled_by_the_shell(word) || patterned(word);
+    let host = match source.split_once("://") {
+        Some((scheme, rest)) if scheme != "file" && !fills(scheme) => rest.split('/').next(),
+        Some(_) => None,
+        None => source
+            .split_once(':')
+            .map(|(host, _)| host)
+            .filter(|host| !host.contains('/')),
+    };
+    if host.is_some_and(|host| !host.is_empty() && !fills(host)) {
+        return None;
+    }
+    Some(CLONE_PROGRAM_UNREAD.to_string())
 }
 
 /// [`Asks`] for a folder a clone has not made yet: nothing is in it.
@@ -2416,12 +2506,19 @@ pub fn refusal_with(
     chat_dir: Option<&Path>,
     asks: &dyn Asks,
 ) -> Option<(String, String)> {
-    if !crate::heredoc::may_run_git(cmd) {
+    if !may_clone(cmd) {
         return None;
     }
     let root = planeroot::plane_root(root);
     let line = planeroot::line_git(cmd, cwd, &root);
     refusal_of(&line, cwd, &root, chat_dir, asks)
+}
+
+/// Whether `cmd` may run git, or a clone through a program only the shell names, which a line
+/// that names no git may still run (`"$G" clone …`, [`planeroot::LineGit::unread_clones`]):
+/// the lines this arm reads.
+pub fn may_clone(cmd: &str) -> bool {
+    crate::heredoc::may_run_git(cmd) || cmd.contains("clone")
 }
 
 /// The options any move may carry and still be judged by its folder's sparse checkout.
@@ -2606,6 +2703,7 @@ pub fn refusal_of(
                 judged_clone_from(
                     &post,
                     dir,
+                    true,
                     &place,
                     asks,
                     home.as_deref(),
@@ -2619,6 +2717,15 @@ pub fn refusal_of(
             if let Some(why) = found {
                 return Some((shape(sub, unread_alias), why));
             }
+        }
+    }
+    // A clone behind a program the walk cannot read (#9236).
+    if line.too_many_unread_clones {
+        return Some(("clone".to_string(), CLONE_PROGRAM_UNREAD.to_string()));
+    }
+    for post in &line.unread_clones {
+        if let Some(why) = judged_unread_clone(post) {
+            return Some(("clone".to_string(), why));
         }
     }
     let place = Place {
@@ -2636,9 +2743,10 @@ pub fn refusal_of(
         if unread_alias {
             continue;
         }
-        // A clone run inside the project's own tree makes a repository of its own there.
+        // A clone run inside the project's own tree makes a repository of its own there. One
+        // whose program only the shell names is the line's unread clones' to answer for.
         if sub == "clone" {
-            if inv.unnamed {
+            if inv.program_unnamed {
                 continue;
             }
             moves_asked += 1;
@@ -2653,6 +2761,7 @@ pub fn refusal_of(
             if let Some(why) = judged_clone_from(
                 &post,
                 &dir,
+                !inv.unnamed,
                 &place,
                 asks,
                 home.as_deref(),

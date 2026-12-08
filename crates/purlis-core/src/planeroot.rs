@@ -1203,6 +1203,9 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
         budget: STRING_BUDGET_PER_BYTE
             .saturating_mul(cmd.len())
             .saturating_add(STRING_BUDGET_FLOOR),
+        functions: std::collections::HashSet::new(),
+        unread_clones: Vec::new(),
+        too_many_unread_clones: false,
     };
     walk_line(
         cmd,
@@ -1281,7 +1284,18 @@ pub struct LineGit {
     /// spells them, in its own text and in each string a shell is handed ([`quoted_patterns`]).
     /// The shell leaves the pattern in such a word alone; any other may be one it fills in.
     pub quoted_patterns: std::collections::BTreeSet<String>,
+    /// The words after `clone` in each segment whose program the walk cannot read: a word only
+    /// the shell names (`$E`, `"$G"`, `$(…)`) or a function the line defines, which may be git
+    /// or a command in front of it (`eval`, `command`), so whether it clones, and what, is not
+    /// known (#9236). A word holding a blank is read as the words an `eval` would make of it.
+    /// At most [`MAX_UNREAD_CLONES`] are listed.
+    pub unread_clones: Vec<Vec<String>>,
+    /// The line has more of those than [`Self::unread_clones`] lists.
+    pub too_many_unread_clones: bool,
 }
+
+/// The most [`LineGit::unread_clones`] one line lists.
+pub const MAX_UNREAD_CLONES: usize = 16;
 
 /// [`plane_root_git`]'s walk, answering the invocations that act elsewhere too.
 pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
@@ -1298,6 +1312,8 @@ pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
         quoted_redirection,
         sets_home: cmd.contains("HOME"),
         quoted_patterns: quoted_patterns(cmd),
+        unread_clones: walk.unread_clones,
+        too_many_unread_clones: walk.too_many_unread_clones,
     }
 }
 
@@ -1510,6 +1526,12 @@ struct Walk {
     unlexed: bool,
     /// The bytes of handed-on strings the walk may still read ([`STRING_BUDGET_PER_BYTE`]).
     budget: usize,
+    /// The names of the functions the line defines, as met ([`function_body`]).
+    functions: std::collections::HashSet<String>,
+    /// [`LineGit::unread_clones`].
+    unread_clones: Vec<Vec<String>>,
+    /// [`LineGit::too_many_unread_clones`].
+    too_many_unread_clones: bool,
 }
 
 /// How many bytes of strings handed on the walk reads for each byte of the line, plus
@@ -1722,6 +1744,10 @@ fn walk_line_as_written(
         // A function's body runs wherever, and with whatever arguments, the shell calls it:
         // read as a line of its own from a directory the guard cannot name.
         if let Some(body) = function_body(&seg.argv) {
+            let keyword = seg.argv.first().is_some_and(|word| word == "function");
+            if let Some(name) = seg.argv.get(usize::from(keyword)) {
+                walk.functions.insert(name.clone());
+            }
             let line: Vec<String> = body.iter().map(|w| crate::handoff::quote(w)).collect();
             walk_line(
                 &line.join(" "),
@@ -1754,6 +1780,19 @@ fn walk_line_as_written(
             _ => shellwrap::split_env_chdir(&seg.argv),
         };
         let (prog, env, args, chdir) = (call.prog, call.env, call.argv, call.chdir);
+        // A program only the shell names, or a function the line defines, may be git or a
+        // command in front of it (`eval`): a clone among its words is one the walk cannot read
+        // (#9236).
+        if (prog.contains('$') || walk.functions.contains(&prog))
+            && let Some(words) = words_after_clone(args.get(1..).unwrap_or(&[]))
+            && !walk.unread_clones.contains(&words)
+        {
+            if walk.unread_clones.len() < MAX_UNREAD_CLONES {
+                walk.unread_clones.push(words);
+            } else {
+                walk.too_many_unread_clones = true;
+            }
+        }
         // What this segment makes, read where it runs and taken in once it is read.
         let makes = Made::of(&seg.argv, &prog, &args, &here);
         // The segment's own assignments: the only line-set configuration git surely sees
@@ -2243,6 +2282,14 @@ fn touches_only_files(sub: &str, post: &[String], root: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// The words after the first `clone` among `words`, each word holding a blank read as the
+/// words an `eval` would make of it (#9236). `None` where no word is `clone`.
+fn words_after_clone(words: &[String]) -> Option<Vec<String>> {
+    let mut split = words.iter().flat_map(|word| word.split_whitespace());
+    split.by_ref().find(|word| *word == "clone")?;
+    Some(split.map(str::to_string).collect())
 }
 
 /// The first command of a function's body, where `argv` defines one (`f() { …`, `f() ( …`,
