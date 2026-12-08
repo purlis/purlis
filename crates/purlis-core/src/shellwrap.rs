@@ -401,7 +401,7 @@ const PARALLEL_INPUTS: [&str; 4] = [":::", ":::+", "::::", "::::+"];
 
 /// Whether a word is the same to `sh -c` as to a program it is handed as its own argument: no
 /// blank and nothing the shell reads as an operator, a quote, an expansion or a comment.
-fn a_plain_word(word: &str) -> bool {
+pub(crate) fn a_plain_word(word: &str) -> bool {
     !word.is_empty()
         && !word.chars().any(|c| {
             c.is_whitespace()
