@@ -894,6 +894,13 @@ fn found_in<T: Clone>(
             &segment.argv,
         )));
         let program = base_lower(&call.prog);
+        // A move in a function's body moves the shell only where the line calls the function:
+        // the definition is no move of the line's own.
+        if matches!(program.as_str(), "cd" | "pushd" | "popd")
+            && shellwrap::past_function_headers(&segment.argv).is_some()
+        {
+            continue;
+        }
         match program.as_str() {
             // A move to a literal folder, on a line run in one shell, is followed; anything
             // else is out of sight.

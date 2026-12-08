@@ -259,8 +259,13 @@ fn locking(
         // A function's body runs where the line calls it, here (`f() { git add -A; }; f`).
         let call = shellwrap::split_env_chdir(shellwrap::past_function_header_words(&segment.argv));
         let program = base_lower(&call.prog);
-        // Where the rest of the line runs is no longer `cwd`: fail open.
         if matches!(program.as_str(), "cd" | "pushd" | "popd") {
+            // A move in a function's body moves the shell only where the line calls the
+            // function: the definition is no move of the line's own.
+            if shellwrap::past_function_headers(&segment.argv).is_some() {
+                continue;
+            }
+            // Where the rest of the line runs is no longer `cwd`: fail open.
             return None;
         }
         if program != "git" {

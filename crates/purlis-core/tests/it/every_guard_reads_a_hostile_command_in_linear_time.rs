@@ -107,6 +107,18 @@ fn shapes(deep: usize) -> Vec<Shape> {
             }),
         ),
         (
+            // A shell behind any program is handed its script by the class rule, and a script
+            // handed on in a folder the shell fills in is read from the project's root (#9254).
+            "shells behind programs and in folders the shell fills in, nested",
+            Box::new(move |b| {
+                let unit = (0..deep).fold("git status".to_string(), |inner, k| match k % 2 {
+                    0 => format!("some-runner --flag v sh -c {inner:?}; git log"),
+                    _ => format!("env -C \"$d\" bash -c {inner:?}"),
+                });
+                fill(&format!("{unit}\n"), b)
+            }),
+        ),
+        (
             // What a line exports and assigns is handed to every string a shell runs in it,
             // and joined only where a git may read it (#1325).
             "assignments and exports before many strings handed to shells",

@@ -188,6 +188,35 @@ fn a_git_write_handed_on_in_a_function_body_is_held() {
     ]));
 }
 
+/// A move in a function's body moves the shell only where the line calls the function: a
+/// definition that is never called is no move of the line's own, so the git write after it
+/// still runs where the line does.
+#[test]
+fn a_move_in_a_function_body_is_no_move_of_the_lines_own() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut shapes = Vec::new();
+    for body in [
+        "f() { cd /tmp; }",
+        "f() { pushd /tmp; }",
+        "f() { popd; }",
+        "function f { cd /tmp; }",
+        "function f() { cd /tmp; }",
+        "f() ( cd /tmp )",
+        "f() { cd \"$x\"; }",
+        "a() { b() { cd /tmp; }; }",
+    ] {
+        for join in ["; ", " && ", " || ", " | ", " & ", "\n"] {
+            shapes.push(format!("{body}{join}{{line}}"));
+        }
+    }
+    shapes.push("f() { cd /tmp; } 2>/dev/null; {line}".to_owned());
+    shapes.push("g() { cd \"$1\" && ls; }; {line}".to_owned());
+    shapes.push("f() { cd /tmp; }; sh -c \"{line}\"".to_owned());
+    let shapes: Vec<&str> = shapes.iter().map(String::as_str).collect();
+    p.refused_as_written_plainly(&with_each_write(&shapes));
+}
+
 #[test]
 fn a_git_write_in_a_string_a_substitution_prints_is_held() {
     purlis_core::unsteered!();
