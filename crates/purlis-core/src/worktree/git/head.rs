@@ -97,8 +97,12 @@ fn lenient(dir: &Path) -> Option<Link> {
 /// What decides a plane's committed policy in this process opens it here, and nowhere else.
 ///
 /// **The folder is walked once** (#9230): what gitoxide finds is compared with the link
-/// [`link::of_own`] read, never with a second, lenient walk's, so a `.git` swapped after the
-/// check for one [`link::of`] follows and `of_own` refuses is never read as the plane's.
+/// [`link::of_own`] read, never with a second, lenient walk's. After gitoxide has found the
+/// repository, its work tree and git directory must resolve to that link's, and the `.git`
+/// at the link's top must still be what `of_own` takes there, looked at without following
+/// it: a folder for a clone, a file for a linked worktree. So a `.git` swapped after the walk
+/// for a symlink, or for a file `of_own` refuses, is not read as the plane's. These are
+/// checks of paths made after the open, not of what gitoxide holds open.
 pub(crate) fn open_own(root: &Path) -> Option<Head> {
     let head = open_as(root, sudo(), |root| link::of_own(root).ok())?;
     crate::secrets::answers::opened_as_recorded(root, &head.top).ok()?;
@@ -130,15 +134,23 @@ fn open_as(dir: &Path, sudo: bool, walk: impl FnOnce(&Path) -> Option<Link>) -> 
     let top = std::fs::canonicalize(repo.workdir()?).ok()?;
     let git_dir = std::fs::canonicalize(repo.git_dir()).ok()?;
     let common_dir = std::fs::canonicalize(repo.common_dir()).ok()?;
+    // What stands at `.git` now, not followed: `of_own` takes a folder for a clone and a file
+    // for a linked worktree, never a symlink, so neither may have become one since.
+    let standing = |top: &Path| std::fs::symlink_metadata(top.join(".git")).ok();
     let as_git_reads = match link {
         Link::Clone { top: clone } => {
             std::fs::canonicalize(&clone).ok()? == top
                 && std::fs::canonicalize(clone.join(".git")).ok()? == git_dir
+                && standing(&clone)?.is_dir()
         }
         Link::Linked {
             top: linked,
             git_dir: checked,
-        } => std::fs::canonicalize(&linked).ok()? == top && checked == git_dir,
+        } => {
+            std::fs::canonicalize(&linked).ok()? == top
+                && checked == git_dir
+                && standing(&linked)?.is_file()
+        }
         Link::None => false,
     };
     if !as_git_reads {

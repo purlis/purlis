@@ -303,3 +303,103 @@ fn a_git_swapped_after_the_planes_own_walk_is_never_read_as_the_planes() {
         "a .git swapped after the plane's own walk was read"
     );
 }
+
+#[cfg(unix)]
+/// Whether [`open_own`] reads `plane` when, after the plane's own walk and before the
+/// repository is found, its `.git` is moved to `kept` and a symlink to it stands in its place.
+fn opened_with_git_symlinked_after_the_walk(plane: &Path, kept: &Path) -> bool {
+    let (dot_git, kept) = (plane.join(".git"), kept.to_path_buf());
+    let mut swapped = false;
+    crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |point| {
+        if point == "discover" && !swapped {
+            swapped = true;
+            std::fs::rename(&dot_git, &kept).expect("the .git moved away");
+            std::os::unix::fs::symlink(&kept, &dot_git).expect("the symlink");
+        }
+    })));
+    let opened = open_own(plane).is_some();
+    crate::secrets::answers::rootgit_seam::set(None);
+    let looked = std::fs::symlink_metadata(plane.join(".git")).expect("a .git stands");
+    assert!(looked.file_type().is_symlink(), "the seam swapped the .git");
+    opened
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_folder_swapped_for_a_symlink_into_the_plane_after_its_walk_is_never_read() {
+    // `link::of_own` refuses a `.git` that is a symlink, wherever it points: one into a folder
+    // the plane's chat writes most of all. A `.git` folder that stands at that walk and is a
+    // symlink to such a folder when the repository is found must not be read as the plane's.
+    let dir = tempfile::tempdir().expect("a folder");
+    let plane = std::fs::canonicalize(dir.path())
+        .expect("resolves")
+        .join("plane");
+    std::fs::create_dir(&plane).expect("the plane");
+    committed_at(&plane, OPEN);
+    assert!(open_own(&plane).is_some(), "unswapped, it is read");
+    assert!(
+        !opened_with_git_symlinked_after_the_walk(&plane, &plane.join("kept")),
+        "a .git symlinked into the plane after its walk was read"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_folder_swapped_for_a_symlink_elsewhere_after_its_walk_is_never_read() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let real = std::fs::canonicalize(dir.path()).expect("resolves");
+    let plane = real.join("plane");
+    std::fs::create_dir(&plane).expect("the plane");
+    committed_at(&plane, OPEN);
+    assert!(open_own(&plane).is_some(), "unswapped, it is read");
+    assert!(
+        !opened_with_git_symlinked_after_the_walk(&plane, &real.join("elsewhere.git")),
+        "a .git symlinked elsewhere after the plane's walk was read"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worktrees_git_file_swapped_for_a_symlink_after_its_walk_is_never_read() {
+    // A linked worktree's `.git` is a file the walk reads; a symlink there is refused by it.
+    let dir = a_repository(OPEN);
+    let linked = tempfile::tempdir().expect("a folder");
+    let at = std::fs::canonicalize(linked.path())
+        .expect("resolves")
+        .join("linked");
+    git(
+        dir.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            at.to_str().expect("a path"),
+        ],
+    );
+    assert!(open_own(&at).is_some(), "unswapped, it is read");
+    let named = std::fs::read_to_string(at.join(".git")).expect("the .git file");
+    let admin = std::path::PathBuf::from(named.trim().trim_start_matches("gitdir: "));
+    let (dot_git, kept) = (at.join(".git"), admin);
+    let mut swapped = false;
+    crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |point| {
+        if point == "discover" && !swapped {
+            swapped = true;
+            std::fs::remove_file(&dot_git).expect("the .git file gone");
+            std::os::unix::fs::symlink(&kept, &dot_git).expect("the symlink");
+        }
+    })));
+    let opened = open_own(&at).is_some();
+    crate::secrets::answers::rootgit_seam::set(None);
+    assert!(
+        std::fs::symlink_metadata(at.join(".git"))
+            .expect("a .git stands")
+            .file_type()
+            .is_symlink(),
+        "the seam swapped the .git"
+    );
+    assert!(
+        !opened,
+        "a worktree's .git symlinked after its walk was read"
+    );
+}
