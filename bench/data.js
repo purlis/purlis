@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796735763141,
+  "lastUpdate": 1796737356000,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72996,6 +72996,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2058665,
             "unit": "ms",
             "extra": "median of 5 runs: 100.705, 101.115, 101.206, 101.280, 102.459 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ef6ba6827b1ff6f62d5845df1dee8bb30183c892",
+          "message": "Split the guard linear-time family test into one macro-made test a family (#9271) (#9278)\n\n* Split the guard linear-time family test into one test a family (#9271)\n\nThe family test took 483 s of its 900 s limit on a runner, with retries = 0.\nEach family now has its own test, sharing one helper with the same shapes,\nsizes, allowances and exemptions, so they run in parallel; a further test\nfails if a family is added without one. The module's nextest override\nalready covers every test in it; its comment now says so, with the times.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9AP1WAQBZ7A9YZN00G2HRMG\nPurlis-Persona: steward\n\n* The linear-time family tests and the list the coverage test reads are made from one macro list (#9271)\n\nA family's name can no longer be listed without its test, nor a test\nwritten without its name: one macro_rules! list of fn => family pairs makes\nboth the #[test] functions and TIMED_ONE_A_TEST. Shapes, bounds and\nallowances are unchanged.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9AQRKEZFMGKZ6EX9HM81184\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T13:02:10Z",
+          "tree_id": "c5a9650ec2bc6c91e2ffa3daa59f3e281238a8e3",
+          "url": "https://github.com/purlis/purlis/commit/ef6ba6827b1ff6f62d5845df1dee8bb30183c892"
+        },
+        "date": 1796737346433,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7078435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.699, 0.708, 0.710, 0.722 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.54805,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.426, 16.508, 16.548, 16.717, 16.812 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6204095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.817, 101.100, 101.620, 101.702, 102.456 ms"
           }
         ]
       }
