@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796702356867,
+  "lastUpdate": 1796707190740,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72660,6 +72660,48 @@ window.BENCHMARK_DATA = {
             "value": 103.5311845,
             "unit": "ms",
             "extra": "median of 5 runs: 101.599, 102.312, 103.531, 104.615, 105.349 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "109946db2766d07d0c8e36dbb9a63930451371e5",
+          "message": "Guards that explain a git write read a script handed to a shell where it runs (#9244) (#9257)\n\n* Guards that explain a git write read a script handed to a shell where it runs (#9244)\n\nThe project-git and branch-folder arms read a line segment by segment, and\nnever read a script a segment hands a shell: a shell's -c, eval's words, or\nthe string a runner such as watch hands sh -c. They now read each as a line\nof its own, from where the walk has reached (shellwrap::scripts_handed_on).\nThe heredoc reader also counts the string runners among the programs that\nrun a substitution they are handed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99FGWFRG6BCR96K38B3ZZ22\nPurlis-Persona: steward\n\n* Format (#9244)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99FGWFRG6BCR96K38B3ZZ22\nPurlis-Persona: steward\n\n* Name the guards a handed string reaches, and hold eval -- through the new reader (#9244)\n\nThe test file and the changes note said every guard and wherever the string is; they now say\nthe project and branch git guards. Adds a test that eval -- followed by a quoted git write is\nrefused, now that #9245's eval -- reading and scripts_handed_on are both in.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99T783GHF9NGNBXD2BANE3D\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T04:29:06Z",
+          "tree_id": "fcbb2ceaeff5773d471978c634c3ec7196be6370",
+          "url": "https://github.com/purlis/purlis/commit/109946db2766d07d0c8e36dbb9a63930451371e5"
+        },
+        "date": 1796707178894,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6916595000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.684, 0.686, 0.692, 0.692, 0.731 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.518190500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.162, 16.485, 16.518, 16.617, 16.636 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.73066550000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.447, 101.671, 101.731, 102.221, 102.723 ms"
           }
         ]
       }
