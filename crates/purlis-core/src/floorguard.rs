@@ -772,6 +772,14 @@ impl Drop for RestoreDirectory {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// Set by a test, the floor panics inside its reading, once [`metered`] has begun it: the
+    /// seam that shows a reading a panic ended leaves nothing behind for the next (#9256).
+    pub(crate) static PANICS_IN_THE_READING: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 std::thread_local! {
     /// The directory the hook's payload says the shell is in ([`in_directory`]).
     static DIRECTORY: std::cell::RefCell<Option<std::path::PathBuf>> =
@@ -946,16 +954,37 @@ fn metered(cmd: &str, unattended: bool) -> (Option<String>, usize) {
         is_sole_call(cmd)
     });
     let outer_scripts = SCRIPTS_READ.take();
+    let _restore = RestoreMeter {
+        work: outer,
+        cut: outer_cut,
+        sole,
+        scripts: Some(outer_scripts),
+    };
     let said = floor(cmd, unattended, 0);
-    SCRIPTS_READ.replace(outer_scripts);
-    SOLE_CALL.set(sole);
     // **A reading cut short never ends as an allow** (#7245, round 4): whichever way a limit
     // was crossed (the work meter, the depth, the nesting), it set this flag, and no one clears
     // it but this function. A level that swallowed its own refusal still ends here as one.
-    let cut = CUT_SHORT.replace(outer_cut);
-    let said = closed_on_a_cutoff(said, cut, unattended);
-    let read = WORK.replace(outer).map_or(0, |work| work.read);
+    let said = closed_on_a_cutoff(said, CUT_SHORT.get(), unattended);
+    let read = WORK.get().map_or(0, |work| work.read);
     (said, read)
+}
+
+/// Puts back what [`metered`] replaced, a panic's unwinding included: a reading a panic ended
+/// must not leave the next one nested in it, with its meter and its sole-call answer (#9256).
+struct RestoreMeter {
+    work: Option<Work>,
+    cut: bool,
+    sole: bool,
+    scripts: Option<std::collections::HashSet<(String, usize, bool, bool)>>,
+}
+
+impl Drop for RestoreMeter {
+    fn drop(&mut self) {
+        SCRIPTS_READ.replace(self.scripts.take().unwrap_or_default());
+        SOLE_CALL.set(self.sole);
+        CUT_SHORT.set(self.cut);
+        WORK.set(self.work);
+    }
 }
 
 /// `said`, or the unreadable refusal where a limit cut the reading short and nothing said so.
@@ -1050,6 +1079,11 @@ pub const MAX_DEPTH: usize = crate::guardcaps::MAX_COMMAND_DEPTH;
 /// an expansion in the substitution it runs (#7423): where the line as written is let through,
 /// it is read as that shell reads it too. A refusal of the line as written is the one said.
 pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String> {
+    #[cfg(test)]
+    assert!(
+        !PANICS_IN_THE_READING.get(),
+        "the floor panics on purpose inside its reading (a test's seam)"
+    );
     let said = floor_as_written(cmd, unattended, depth);
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;
