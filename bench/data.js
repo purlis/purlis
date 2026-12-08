@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796694436706,
+  "lastUpdate": 1796695890179,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72576,6 +72576,48 @@ window.BENCHMARK_DATA = {
             "value": 101.976834,
             "unit": "ms",
             "extra": "median of 5 runs: 101.924, 101.928, 101.977, 102.665, 102.773 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "286c6b1c1c459d0084e7eeac9fbac20a011618f7",
+          "message": "Clone judge: refuse a clone behind a runner or program it cannot read, read more runner and option spellings (Closes #9236) (#9245)\n\n* Clone judge: a bracket or brace the shell fills is refused, and options are read as git reads them (#9214)\n\nA source with an unquoted [...] or {...} is shell-named, as * and ? are, unless\nthe line quotes that word whole wherever it spells it (LineGit::quoted_patterns),\nso judged @[...] paths keep working. Bundled short options and unambiguous long\nprefixes are read as git reads them; an option purlis cannot read is refused.\njudged_clone, with no non-test caller, is gone; hooks.md describes ~/ judging\nand shell-named sources.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M993V2CMA354C2120B7FZEJN\nPurlis-Persona: steward\n\n* Clone judge: eval trusts no quoted pattern, --end-of-options is read as --, no-tree options by any start and last wins (#9227)\n\n- A line that runs eval quotes no pattern: eval rereads its joined words, so\n  eval git clone '/src/up[m]' next clones /src/upm in bash and zsh.\n- git clone --end-of-options <src> is read as -- is, and the source judged\n  (a regression of #9226).\n- --no-ch, --bar, --mir and the hidden --naked write no tree; the last of an\n  option and its negation wins, as in git (--bare --no-bare writes one).\n- The changes note names the bracket and brace refusal and the unknown-option\n  refusal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M997SPH7XT0H3YQW7D65N531\nPurlis-Persona: steward\n\n* Clone judge: a clone behind a runner or program the walk cannot read is refused, and more runner and option spellings are read (#9236)\n\n- eval's leading end-of-options marker is read as the shells read it, so\n  the script after it is walked (shared by every guard that follows eval).\n- A negated negation of the no-checkout option, by any start of its name,\n  writes a tree, as in git, and the clone is judged.\n- A clone whose program, or a runner in front of git, only the shell names,\n  or that runs through a function the line defines, is recorded by the walk\n  and refused unless its source is a URL or it writes no tree. The clone arm\n  now reads a line that names clone with no git.\n- A clone in a folder only the shell names is judged by a full-path source\n  and refused for one named from that folder.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99BHX67H1KGBZX9B8QR8KKG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T01:23:27Z",
+          "tree_id": "c42f3c081596f92d422d0e785dafc2b086ad8522",
+          "url": "https://github.com/purlis/purlis/commit/286c6b1c1c459d0084e7eeac9fbac20a011618f7"
+        },
+        "date": 1796695877842,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.33828350000000007,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.330, 0.338, 0.338, 0.354, 0.359 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7033675,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.185, 16.356, 16.703, 16.710, 16.882 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.947471,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.660, 100.858, 100.947, 101.572, 101.764 ms"
           }
         ]
       }
