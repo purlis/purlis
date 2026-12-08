@@ -411,14 +411,25 @@ mod risk {
 
     /// Every command `line` runs, each read, the gravest class answered.
     pub(super) fn of_line(line: &str, depth: usize) -> Risk {
-        shellseg::segment_argv(line)
-            .iter()
-            .map(|toks| of_segment(toks, depth))
-            .fold(Risk::Normal, graver)
+        // Read as the lexer joins it where it can, so a pipe's and a substitution's scripts are
+        // read with the segment they reach ([`shellwrap::handed_scripts_in`], #9254).
+        match shellseg::joined_argv(line) {
+            Some(joined) => (0..joined.len())
+                .map(|k| of_segment(&joined[k].argv, depth, Some((&joined, k))))
+                .fold(Risk::Normal, graver),
+            None => shellseg::segment_argv(line)
+                .iter()
+                .map(|toks| of_segment(toks, depth, None))
+                .fold(Risk::Normal, graver),
+        }
     }
 
     /// One command's words.
-    fn of_segment(toks: &[String], depth: usize) -> Risk {
+    fn of_segment(
+        toks: &[String],
+        depth: usize,
+        line: Option<(&[shellseg::JoinedSegment], usize)>,
+    ) -> Risk {
         // purlis's own secret verbs, wherever the program stands: `secret exec` is read as a
         // wrapper of the program it runs, so it is looked for before the wrappers come off.
         if (0..toks.len()).any(|i| hands_over_a_secret(&toks[i..])) {
@@ -427,11 +438,19 @@ mod risk {
         let it = shellwrap::split_env_chdir(toks);
         let mut found = of_program(&base_lower(&it.prog), it.argv.get(1..).unwrap_or(&[]));
         for run in shellwrap::commands_a_find_runs(&it.prog, &it.argv) {
-            found = graver(found, of_segment(&run, depth));
+            found = graver(found, of_segment(&run, depth, None));
         }
+        // Every script the shared reader names (#9254); what a `find` runs is read above, as
+        // its words.
         if depth < SCRIPT_DEPTH {
-            for script in shellwrap::shell_scripts_of(&it.prog, &it.argv) {
-                found = graver(found, of_line(&script, depth + 1));
+            let scripts = match line {
+                Some((joined, k)) => shellwrap::handed_scripts_in(joined, k, &it.prog, &it.argv),
+                None => shellwrap::handed_scripts(&it.prog, &it.argv),
+            };
+            for script in scripts {
+                if !script.by_find {
+                    found = graver(found, of_line(&script.text, depth + 1));
+                }
             }
         }
         found

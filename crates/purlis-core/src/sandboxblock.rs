@@ -1264,6 +1264,18 @@ fn reads_past_readers(line: &str, shells: usize, reading: Reading<'_>) -> bool {
             continue;
         }
         // A shell handed a string runs what the string does; one handed none runs a file.
+        //
+        // This reads less than the shared reader every other guard asks
+        // ([`crate::shellwrap::handed_scripts`], #9254), on purpose: here a script read is what
+        // lets a line count as running only readers, so each carrier read is a way for a line to
+        // pass, never one to be held. A program that hands a shell a script by any other carrier
+        // (`su -c`, `find -exec`, a pipe, a process substitution) has no `-c` string here, so it
+        // runs a program, which is the answer that raises the block. GNU parallel and its
+        // other names are read the same way for that reason: #9254 taught the reader more of
+        // their spellings, and none of them is read here as only readers.
+        if matches!(base.as_str(), "parallel" | "sem" | "env_parallel") {
+            return true;
+        }
         let scripts = crate::shellwrap::shell_scripts_of(&call.prog, &call.argv);
         if scripts.is_empty()
             || if shells < MOST_SHELLS_DEEP {

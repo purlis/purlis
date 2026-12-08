@@ -80,13 +80,15 @@ const REDIRECT_READS: [&str; 2] = ["<>", "<"];
 /// handed, and none is listed: one is unplaced, and the rest of the segment is then reported as
 /// files it may open.
 #[rustfmt::skip]
-const WRAPPERS: [&str; 28] = [
+const WRAPPERS: [&str; 30] = [
     "env", "command", "builtin", "exec", "time", "nice", "ionice", "chrt", "nohup", "setsid",
     "stdbuf", "timeout", "unbuffer", "sudo", "doas", "su-exec",
     // `xargs` is here for the same reason the rest are: `xargs cat` is a `cat`.
     "xargs",
     // charter's own (#1325); see [`STRING_RUNNERS`] for the first four.
     "watch", "flock", "script", "parallel", "caffeinate", "gtimeout", "arch", "busybox",
+    // GNU parallel's other names, read with its grammar ([`as_parallel`], #9254).
+    "sem", "env_parallel",
     // zsh's precommand modifiers: each runs the command after it (#7423).
     "noglob", "nocorrect",
     // zsh's `repeat N`, which runs the command after its count (#8738 round 3).
@@ -221,7 +223,11 @@ const WRAPPER_VALUE_FLAGS: [(&str, &[&str]); 18] = [
     ("timeout", &["-s", "--signal", "-k", "--kill-after"]),
     ("gtimeout", &["-s", "--signal", "-k", "--kill-after"]),
     // procps-ng's `watch`. `-d` takes its value only attached (`--differences=permanent`).
-    ("watch", &["-n", "--interval", "-q", "--equexit"]),
+    // `-s` (`--shotsdir`, procps-ng 4) names the folder its screenshots go to (#9254).
+    (
+        "watch",
+        &["-n", "--interval", "-q", "--equexit", "-s", "--shotsdir"],
+    ),
     // util-linux's `flock`, and the `-c` that hands a shell a string ([`RUNS_A_STRING`]).
     (
         "flock",
@@ -391,10 +397,23 @@ const RUNS_A_STRING: [(&str, &[&str]); 2] = [
 
 /// The wrappers that may hand a SHELL their words rather than run a program (#1325): `watch`
 /// runs its words through `sh -c` unless told `-x`, `flock -c` and `script -c` run a string,
-/// and GNU parallel runs its command through a shell. Where one does, it is not read through:
-/// it stays the program, and the string is the script it hands a shell ([`shell_scripts_of`]),
-/// read by every guard that reads one, as `eval`'s words are.
-const STRING_RUNNERS: [&str; 4] = ["watch", "flock", "script", "parallel"];
+/// and GNU parallel (and its `sem` and `env_parallel`, [`as_parallel`]) runs its command through
+/// a shell. Where one does, it is not read through: it stays the program, and the string is the
+/// script it hands a shell ([`shell_scripts_of`]), read by every guard that reads one, as
+/// `eval`'s words are ([`handed_scripts`]).
+const STRING_RUNNERS: [&str; 6] = ["watch", "flock", "script", "parallel", "sem", "env_parallel"];
+
+/// `base` as GNU parallel where it is one of parallel's other names: `sem` is
+/// `parallel --semaphore`, and `env_parallel` is parallel that also hands its shell the
+/// caller's functions and variables. Both take parallel's options and run its template, or each
+/// `:::` input, through a shell (#9254).
+fn as_parallel(base: &str) -> &str {
+    if matches!(base, "sem" | "env_parallel") {
+        "parallel"
+    } else {
+        base
+    }
+}
 
 /// The separators GNU parallel's inputs follow its command after.
 const PARALLEL_INPUTS: [&str; 4] = [":::", ":::+", "::::", "::::+"];
@@ -421,7 +440,7 @@ fn watch_exec(tok: &str) -> bool {
             && tok
                 .chars()
                 .skip(1)
-                .take_while(|c| !matches!(c, 'n' | 'q'))
+                .take_while(|c| !matches!(c, 'n' | 'q' | 's'))
                 .any(|c| c == 'x'))
 }
 
@@ -436,13 +455,14 @@ enum Runs {
     /// command nor inputs).
     ItsStdin,
     /// The commands in files it opens (GNU parallel's `::::` with no command): the files are
-    /// what it reads, and no script is on the line.
-    Files(Vec<String>),
+    /// what it reads, and the script on the line is only the `:::` inputs after them, if any.
+    Files(Vec<String>, Option<String>),
 }
 
 /// [`Runs`] for `base`, one of [`STRING_RUNNERS`]: its options read with the wrapper grammar
 /// ([`wrapper_option`]), its leading operand stepped over, and then its words as it runs them.
 fn string_run(base: &str, argv: &[String]) -> Runs {
+    let base = as_parallel(base);
     let mut leading = table(&WRAPPER_LEADING_OPERANDS, base).unwrap_or(0);
     let mut exec = false;
     let mut i = 1;
@@ -483,30 +503,59 @@ fn string_run(base: &str, argv: &[String]) -> Runs {
                 .iter()
                 .position(|w| PARALLEL_INPUTS.contains(&w.as_str()));
             let template = &words[..sep.unwrap_or(words.len())];
+            // Each `:::` input, run one after another, where the first group of them follows.
+            let inputs_from = |at: usize| {
+                let inputs = &words[at + 1..];
+                let end = inputs
+                    .iter()
+                    .position(|w| PARALLEL_INPUTS.contains(&w.as_str()))
+                    .unwrap_or(inputs.len());
+                &inputs[..end]
+            };
             if !template.is_empty() {
-                return if template.iter().all(|w| a_plain_word(w)) {
-                    Runs::TheProgram
-                } else {
-                    Runs::AString(joined(template, " "))
+                if !template.iter().all(|w| a_plain_word(w)) {
+                    return Runs::AString(joined(template, " "));
+                }
+                // A shell's `-c` with no script, or `eval`, that each input completes
+                // (`parallel sh -c ::: '…'`): parallel appends the input, quoted, to the
+                // template, so the input is the script (#9254).
+                let completed = sep.filter(|at| {
+                    matches!(words[*at].as_str(), ":::" | ":::+")
+                        && (base_lower(&template[0]) == "eval"
+                            || (is_string_shell(&template[0])
+                                && matches!(shell_options(template, false), (true, None))))
+                });
+                return match completed {
+                    Some(at) => Runs::AString(
+                        inputs_from(at)
+                            .iter()
+                            .map(|input| {
+                                format!("{} {}", joined(template, " "), crate::handoff::quote(input))
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ; "),
+                    ),
+                    None => Runs::TheProgram,
                 };
             }
-            match sep.map(|at| (words[at].as_str(), &words[at + 1..])) {
+            match sep.map(|at| (words[at].as_str(), at)) {
                 // No command: each `:::` input is one, run one after another.
-                Some((":::" | ":::+", inputs)) => {
-                    let end = inputs
-                        .iter()
-                        .position(|w| PARALLEL_INPUTS.contains(&w.as_str()))
-                        .unwrap_or(inputs.len());
-                    Runs::AString(joined(&inputs[..end], " ; "))
-                }
-                // Commands in files it opens.
-                Some((_, files)) => Runs::Files(
-                    files
+                Some((":::" | ":::+", at)) => Runs::AString(joined(inputs_from(at), " ; ")),
+                // Commands in files it opens, and any `:::` inputs after them, which are
+                // commands too (#9254).
+                Some((_, at)) => {
+                    let files: Vec<String> = words[at + 1..]
                         .iter()
                         .take_while(|w| !PARALLEL_INPUTS.contains(&w.as_str()))
                         .cloned()
-                        .collect(),
-                ),
+                        .collect();
+                    let later = words[at + 1 + files.len()..]
+                        .iter()
+                        .position(|w| matches!(w.as_str(), ":::" | ":::+"))
+                        .map(|k| joined(inputs_from(at + 1 + files.len() + k), " ; "))
+                        .filter(|script| !script.is_empty());
+                    Runs::Files(files, later)
+                }
                 None => Runs::ItsStdin,
             }
         }
@@ -566,6 +615,7 @@ pub(crate) const GIT_VALUE_OPTS: [&str; 9] = [
 ];
 
 fn table<'a, V: Copy>(rows: &'a [(&'a str, V)], key: &str) -> Option<V> {
+    let key = as_parallel(key);
     rows.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
@@ -1078,7 +1128,7 @@ pub(crate) fn more_words(it: &Invocation) -> MoreWords {
     // `parallel` hand a shell their words once one is not plain.
     let read_through = (0..it.layers.len()).any(|k| {
         it.layer_program(k)
-            .is_some_and(|p| matches!(base_lower(p).as_str(), "watch" | "parallel"))
+            .is_some_and(|p| matches!(as_parallel(&base_lower(p)), "watch" | "parallel"))
     });
     if read_through {
         return MoreWords::MayChangeIt;
@@ -1204,7 +1254,7 @@ fn place(toks: &[String], exact: bool) -> Invocation {
         if STRING_RUNNERS.contains(&base.as_str()) {
             match string_run(&base, toks.make_contiguous()) {
                 Runs::TheProgram => {}
-                Runs::Files(files) => {
+                Runs::Files(files, _) => {
                     // No program on the line: the files it runs commands from are what it opens.
                     reads.extend(files);
                     break;
@@ -1607,8 +1657,8 @@ pub fn shell_scripts_of(prog: &str, argv: &[String]) -> Vec<String> {
     }
     if STRING_RUNNERS.contains(&base.as_str()) {
         return match string_run(&base, argv) {
-            Runs::AString(script) => vec![script],
-            Runs::TheProgram | Runs::ItsStdin | Runs::Files(_) => Vec::new(),
+            Runs::AString(script) | Runs::Files(_, Some(script)) => vec![script],
+            Runs::TheProgram | Runs::ItsStdin | Runs::Files(_, None) => Vec::new(),
         };
     }
     if !is_string_shell(prog) {
@@ -1632,17 +1682,380 @@ pub fn shell_scripts_of(prog: &str, argv: &[String]) -> Vec<String> {
     out
 }
 
-/// Every script a segment, already read by [`split_env`], hands a shell to run where the segment
-/// runs: [`shell_scripts_of`]'s (a shell's `-c`, `eval`'s words, the string a runner such as
-/// `watch`, `flock -c`, `script -c` or GNU parallel hands `sh -c`) and a here-string's
-/// ([`here_string_script_of`]). For a guard that walks a line segment by segment and reads such
-/// a script as a line of its own, from the place the walk has reached (#9244).
-pub fn scripts_handed_on(prog: &str, argv: &[String]) -> Vec<String> {
-    let mut out = shell_scripts_of(prog, argv);
-    if let Some(script) = here_string_script_of(prog, argv)
-        && !out.contains(&script)
+/// A script a segment hands a shell to run, as [`handed_scripts`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedScript {
+    /// The script, as the shell that runs it is handed it.
+    pub text: String,
+    /// It runs in each folder `find -execdir` (or `-okdir`) finds a file in, below where the
+    /// segment runs, not in one folder the line names.
+    pub in_each_found_folder: bool,
+    /// It is the command a `find` runs ([`commands_a_find_runs`]), written back as a line: a
+    /// guard that reads `find`'s commands as words of their own reads it there instead.
+    pub by_find: bool,
+}
+
+/// Programs that run the command after their own words without being one of [`WRAPPERS`] every
+/// guard reads through: a candidate for the command is each later word that names a shell, a
+/// runner, a wrapper or git ([`commands_after_a_runner`]).
+const RUNS_A_COMMAND_AFTER: [&str; 8] = [
+    "chronic",
+    "strace",
+    "ltrace",
+    "systemd-run",
+    "nsenter",
+    "chroot",
+    "unshare",
+    "screen",
+];
+
+/// tmux's commands that hand `sh -c` a string ([`tmux_scripts`]).
+const TMUX_RUNS: [&str; 10] = [
+    "new-session",
+    "new",
+    "new-window",
+    "neww",
+    "split-window",
+    "splitw",
+    "respawn-pane",
+    "respawnp",
+    "run-shell",
+    "run",
+];
+
+/// How many later words of a program in [`RUNS_A_COMMAND_AFTER`] are each read as the start of
+/// the command it runs. Keeps the reading linear in the segment.
+const MOST_COMMAND_STARTS: usize = 4;
+
+/// **Every script a segment hands a shell to run** (#9254), already read by [`split_env`]: the
+/// one reader every guard that reads such a script as a line of its own asks.
+///
+/// - [`shell_scripts_of`]'s: a shell's `-c`, `eval`'s words, `trap`'s action, zsh's
+///   `emulate -c`, and the string a runner hands `sh -c` (`watch`, `flock -c`, `script -c`, GNU
+///   parallel, `sem` and `env_parallel`);
+/// - a here-string fed to a shell, to `source /dev/stdin`, or to `at` and `batch`;
+/// - the string `su -c` and `runuser -c` hand the user's shell, and the command
+///   `runuser -u <user> --` runs;
+/// - the command a `find -exec`, `-execdir`, `-ok` or `-okdir` runs, as a command line;
+/// - the `-c` script of a shell the shell names from a value (`$SHELL -c`, `"$SHELL" -c`,
+///   `S=sh; $S -c`), read as bash reads its options: it may be any shell;
+/// - the command a program such as `chronic`, `strace` or `chroot` runs after its own words
+///   ([`RUNS_A_COMMAND_AFTER`]), the string `tmux new-session` hands `sh -c`, and the string
+///   `npx -c` and `npm exec -c` run;
+/// - and, for each script above that holds a command substitution (`bash -c "$(echo …)"`),
+///   what each command in it could print ([`crate::floorguard::fed_lines`]), read as a script
+///   too: the string the shell builds may be that.
+///
+/// What a pipe feeds a shell reading its stdin, and what a substitution the lexer split off the
+/// words prints, are the line's: [`handed_scripts_in`] adds them. A wrapper's own chdir is the
+/// caller's to carry
+/// ([`Invocation::chdir`]): the scripts run where the program runs.
+///
+/// **Out of scope** (#9254): what an interpreter runs (`python -c`, `perl -e`, `node -e`,
+/// `awk`'s `system()`, `expect -c`, an editor's `!` command, `osascript`, `make`), what runs on
+/// another machine (`ssh host '…'`) and what runs in a container (`docker run … sh -c`). Each
+/// is a language or a machine of its own, not a shell on this one.
+pub fn handed_scripts(prog: &str, argv: &[String]) -> Vec<HandedScript> {
+    let mut texts: Vec<String> = Vec::new();
+    let push = |texts: &mut Vec<String>, text: String| {
+        if !texts.contains(&text) {
+            texts.push(text);
+        }
+    };
+    for script in shell_scripts_of(prog, argv) {
+        push(&mut texts, script);
+    }
+    let base = base_lower(prog);
+    if let Some(script) = here_string_script_of(prog, argv) {
+        push(&mut texts, script);
+    }
+    if matches!(base.as_str(), "at" | "batch")
+        && let Some(at) = argv.iter().position(|t| t == "<<<")
+        && let Some(script) = argv.get(at + 1)
     {
-        out.push(script);
+        push(&mut texts, script.clone());
+    }
+    for script in su_scripts(&base, argv) {
+        push(&mut texts, script);
+    }
+    for script in built_shell_scripts(prog, argv) {
+        push(&mut texts, script);
+    }
+    if RUNS_A_COMMAND_AFTER.contains(&base.as_str()) {
+        for script in commands_after_a_runner(argv) {
+            push(&mut texts, script);
+        }
+    }
+    if base == "tmux" {
+        for script in tmux_scripts(argv) {
+            push(&mut texts, script);
+        }
+    }
+    for script in npm_scripts(&base, argv) {
+        push(&mut texts, script);
+    }
+    // The string the shell builds from a command substitution may be what the substitution
+    // printed.
+    let built: Vec<String> = texts
+        .iter()
+        .filter(|text| text.contains("$(") || text.contains('`'))
+        .flat_map(|text| printed_by_command_substitutions(text))
+        .collect();
+    for script in built {
+        push(&mut texts, script);
+    }
+    let mut out: Vec<HandedScript> = texts
+        .into_iter()
+        .map(|text| HandedScript {
+            text,
+            in_each_found_folder: false,
+            by_find: false,
+        })
+        .collect();
+    let in_each_found_folder = argv
+        .iter()
+        .any(|w| matches!(w.as_str(), "-execdir" | "-okdir"));
+    for run in commands_a_find_runs(prog, argv) {
+        let text = quoted_line(&run);
+        if !out.iter().any(|h| h.text == text) {
+            out.push(HandedScript {
+                text,
+                in_each_found_folder,
+                by_find: true,
+            });
+        }
+    }
+    out
+}
+
+/// [`handed_scripts`]' texts: for a guard that reads each from where the segment runs.
+pub fn scripts_handed_on(prog: &str, argv: &[String]) -> Vec<String> {
+    handed_scripts(prog, argv)
+        .into_iter()
+        .map(|h| h.text)
+        .collect()
+}
+
+/// How many substitutions right before a segment are read as the ones its words hold
+/// ([`handed_scripts_in`]). Keeps the reading linear in the line.
+const MOST_SUBSTITUTIONS_READ: usize = 8;
+
+/// [`handed_scripts`] of segment `k` of `segments`, split as `prog` and `argv`, and what the
+/// pipeline and the substitutions around it hand a shell too:
+///
+/// - what a pipe feeds it where it reads its script from stdin
+///   ([`crate::consentspelling::fed_on_its_stdin`]: `echo '…' | sh`, `… | bash -s`,
+///   `… | . /dev/stdin`, `… | parallel`, `… | at now`);
+/// - what a process substitution prints where a shell or `source` reads it as its script
+///   (`sh <(…)`, `source <(…)`, `bash < <(…)`);
+/// - what a command substitution among its words prints, where it hands a shell a script
+///   (`eval $(echo …)`): the string the shell builds may be that;
+/// - the `-c` script of a shell a command substitution names (`$(which sh) -c '…'`), read as
+///   bash reads its options.
+///
+/// The lexer yields a substitution's commands as segments of their own just before the segment
+/// that holds it, its parentheses gone ([`shellseg::joined_argv`]), so those are read back, as
+/// far as [`MOST_SUBSTITUTIONS_READ`]: any that are another's are only read as more.
+pub fn handed_scripts_in(
+    segments: &[shellseg::JoinedSegment],
+    k: usize,
+    prog: &str,
+    argv: &[String],
+) -> Vec<HandedScript> {
+    let mut out = handed_scripts(prog, argv);
+    let mut more: Vec<String> = crate::consentspelling::fed_on_its_stdin(segments, k);
+    let substitutions: Vec<&shellseg::JoinedSegment> = segments[..k.min(segments.len())]
+        .iter()
+        .rev()
+        .take_while(|s| s.substituted)
+        .take(MOST_SUBSTITUTIONS_READ)
+        .collect();
+    if let (Some(nearest), Some(segment)) = (substitutions.first(), segments.get(k)) {
+        // The `<` is read off the segment as the lexer gave it: a caller may have taken its
+        // redirections out of `argv`.
+        let runs_a_file = runs_a_script_file(prog) || prog.contains(['$', '`']);
+        if !out.is_empty() || (runs_a_file && segment.argv.iter().any(|w| w == "<")) {
+            for s in &substitutions {
+                more.extend(crate::floorguard::fed_lines(&s.argv));
+            }
+        }
+        // `$(which sh) -c '…'` lexes as `$`, the substitution's words, and the shell's own.
+        let raw = past_function_header_words(&segment.argv);
+        let program_at = raw.iter().position(|w| !is_env_assignment(w));
+        if let Some(at) = program_at.filter(|at| raw[*at] == "$") {
+            let mut shell = vec!["sh".to_owned()];
+            shell.extend(
+                raw.get(at + 1 + nearest.argv.len()..)
+                    .unwrap_or(&[])
+                    .iter()
+                    .cloned(),
+            );
+            for unknown_takes_a_value in [false, true] {
+                if let (true, Some(script)) = shell_options(&shell, unknown_takes_a_value) {
+                    more.push(script.clone());
+                }
+            }
+        }
+    }
+    for text in more {
+        if !text.is_empty() && !out.iter().any(|h| h.text == text) {
+            out.push(HandedScript {
+                text,
+                in_each_found_folder: false,
+                by_find: false,
+            });
+        }
+    }
+    out
+}
+
+/// `toks` from where the body of the function definitions in front of it starts
+/// ([`past_function_headers`]), or all of them: `f() { sh -c '…'; }` runs `sh -c '…'`.
+pub fn past_function_header_words(toks: &[String]) -> &[String] {
+    &toks[past_function_headers(toks).unwrap_or(0)..]
+}
+
+/// `words` as a command line a shell reads back as the same words.
+fn quoted_line(words: &[String]) -> String {
+    words
+        .iter()
+        .map(|w| crate::handoff::quote(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The string `su -c` or `runuser -c` hands the user's shell (`-c`, `--command`, a cluster
+/// ending in `c`, `--command=`, `--session-command`), and the command `runuser -u <user> --`
+/// runs as it is, as a command line. Nothing for another program.
+fn su_scripts(base: &str, argv: &[String]) -> Vec<String> {
+    if !matches!(base, "su" | "runuser") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 1;
+    while let Some(word) = argv.get(i) {
+        if word == "--" {
+            if base == "runuser" && argv.len() > i + 1 {
+                out.push(quoted_line(&argv[i + 1..]));
+            }
+            break;
+        }
+        if let Some(value) = word
+            .strip_prefix("--command=")
+            .or_else(|| word.strip_prefix("--session-command="))
+        {
+            out.push(value.to_owned());
+        } else if matches!(word.as_str(), "--command" | "--session-command")
+            || is_dash_c_cluster(word)
+        {
+            if let Some(value) = argv.get(i + 1) {
+                out.push(value.clone());
+            }
+            i += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// What each command in the command substitutions of `script` could print
+/// ([`crate::floorguard::fed_lines`]), read as a script: `bash -c "$(echo git add -A)"` runs
+/// what `echo` prints.
+fn printed_by_command_substitutions(script: &str) -> Vec<String> {
+    let Some(segments) = shellseg::joined_argv(script) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for segment in segments.iter().filter(|s| s.substituted) {
+        for line in crate::floorguard::fed_lines(&segment.argv) {
+            if !line.is_empty() && !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    }
+    out
+}
+
+/// The `-c` script of a shell the shell itself names from a value (`$SHELL -c '…'`,
+/// `"${SHELL:-sh}" -c`, `S=sh; $S -c`): it may be any shell, so its options are read as bash
+/// reads them. One a command substitution names is [`handed_scripts_in`]'s.
+fn built_shell_scripts(prog: &str, argv: &[String]) -> Vec<String> {
+    if !prog.contains(['$', '`']) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for unknown_takes_a_value in [false, true] {
+        if let (true, Some(script)) = shell_options(argv, unknown_takes_a_value)
+            && !out.contains(script)
+        {
+            out.push(script.clone());
+        }
+    }
+    out
+}
+
+/// The command a program in [`RUNS_A_COMMAND_AFTER`] runs, as a command line, from each of its
+/// first [`MOST_COMMAND_STARTS`] later words that names a shell, `eval`, `source`, git, one of
+/// [`WRAPPERS`] or [`STRING_RUNNERS`]: where its own options take a value is not read, so each
+/// such word may be where the command starts.
+fn commands_after_a_runner(argv: &[String]) -> Vec<String> {
+    argv.iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, w)| {
+            let base = base_lower(w);
+            is_string_shell(w)
+                || matches!(base.as_str(), "eval" | "git" | "source" | ".")
+                || WRAPPERS.contains(&base.as_str())
+                || STRING_RUNNERS.contains(&base.as_str())
+        })
+        .take(MOST_COMMAND_STARTS)
+        .map(|(at, _)| quoted_line(&argv[at..]))
+        .collect()
+}
+
+/// The string a tmux command of [`TMUX_RUNS`] hands `sh -c`: its words after the command that
+/// are no option, each alone and all of them joined, since which option takes a value is not
+/// read.
+fn tmux_scripts(argv: &[String]) -> Vec<String> {
+    let Some(at) = argv
+        .iter()
+        .position(|w| TMUX_RUNS.contains(&w.as_str()))
+    else {
+        return Vec::new();
+    };
+    let words: Vec<String> = argv[at + 1..]
+        .iter()
+        .filter(|w| !w.starts_with('-'))
+        .cloned()
+        .collect();
+    let mut out = words.clone();
+    if words.len() > 1 {
+        out.push(words.join(" "));
+    }
+    out
+}
+
+/// The string `npx -c` (`--call`) or `npm exec -c` (`npm x -c`) runs through a shell.
+fn npm_scripts(base: &str, argv: &[String]) -> Vec<String> {
+    let from = match base {
+        "npx" => 1,
+        "npm" => match argv.iter().skip(1).position(|w| !w.starts_with('-')) {
+            Some(at) if matches!(argv[at + 1].as_str(), "exec" | "x") => at + 2,
+            _ => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    let mut i = from;
+    while let Some(word) = argv.get(i) {
+        if let Some(value) = word.strip_prefix("--call=") {
+            out.push(value.to_owned());
+        } else if matches!(word.as_str(), "-c" | "--call") {
+            out.extend(argv.get(i + 1).cloned());
+            i += 1;
+        }
+        i += 1;
     }
     out
 }
@@ -1881,7 +2294,7 @@ pub fn takes_its_script_from_stdin(prog: &str, argv: &[String]) -> bool {
     if SOURCING.contains(&prog) {
         return names_stdin(words.get(1));
     }
-    if base_lower(prog) == "parallel" {
+    if as_parallel(&base_lower(prog)) == "parallel" {
         return string_run("parallel", argv) == Runs::ItsStdin;
     }
     if !is_string_shell(prog) {

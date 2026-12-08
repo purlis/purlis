@@ -1842,10 +1842,12 @@ fn segment_reason(
     // floor reads, a segment is as long as the line, so a second split is a second line
     // (#1355).
     let (prog, env, argv) = shellwrap::split_env(toks);
-    // A string a shell runs is read as the command it is (#866).
-    let scripts = shellwrap::shell_scripts_of(&prog, &argv)
+    // A string a shell runs is read as the command it is (#866): every script the shared reader
+    // names (#9254). What a `find` runs is read below, as its words.
+    let scripts = shellwrap::handed_scripts(&prog, &argv)
         .into_iter()
-        .chain(shellwrap::here_string_script_of(&prog, &argv));
+        .filter(|h| !h.by_find)
+        .map(|h| h.text);
     let fed = if a_shell_reads_stdin && !takes_its_script_from_stdin(toks) {
         fed_lines(toks)
     } else {

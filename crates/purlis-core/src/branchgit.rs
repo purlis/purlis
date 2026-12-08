@@ -156,12 +156,15 @@ pub fn refusal(cmd: &str, cwd: &str, root: &str) -> Option<(String, String)> {
     Some((sub, unread_said()))
 }
 
-/// What a sandboxed chat is told of a line that does not lex and may name git.
+/// What a sandboxed chat is told of a line that may name git and is not read: one that does not
+/// lex, or one that hands a shell a script nested deeper, or more scripts, than [`found`] reads,
+/// or one in a folder the shell fills in (#9254).
 pub fn unread_said() -> String {
-    "cannot read this command: a quote in it is never closed, or it ends in a backslash, so \
-     purlis cannot tell whether a `git` in it writes a branch folder's git record, which this \
-     chat's sandbox does not let it write. Close the quote, or write the script to a file and \
-     run the file. To commit in a branch folder, run `purlis worktree commit -m \"<message>\" \
+    "cannot read this command: a quote in it is never closed or it ends in a backslash, or it \
+     hands a shell a script nested deeper than purlis reads or in a folder the shell fills in, \
+     so purlis cannot tell whether a `git` in it writes a branch folder's git record, which \
+     this chat's sandbox does not let it write. Close the quote, or write the script to a file \
+     and run the file. To commit in a branch folder, run `purlis worktree commit -m \"<message>\" \
      <path>…` from inside the folder, in a call of its own."
         .to_owned()
 }
@@ -829,7 +832,10 @@ fn found_in<T: Clone>(
                 out_of_sight!();
             }
         }
-        let call = shellwrap::split_env_chdir(&as_run(&segment.argv));
+        // A function's body runs where the line calls it, here (`f() { git add -A; }; f`).
+        let call = shellwrap::split_env_chdir(&as_run(shellwrap::past_function_header_words(
+            &segment.argv,
+        )));
         let program = base_lower(&call.prog);
         match program.as_str() {
             // A move to a literal folder, on a line run in one shell, is followed; anything
@@ -882,21 +888,34 @@ fn found_in<T: Clone>(
         // place the shell may be in, in its turn (#9244). What the line exports to it is not
         // carried in: a `GIT_DIR` that points it elsewhere is read as the discovery it replaces.
         // Past [`MOST_PLACES`] readings of one string, one that may name git is named unread.
-        if unplaced == Unplaced::Stop && program != "git" && call.chdir.is_empty() {
-            let scripts = shellwrap::scripts_handed_on(&call.prog, &call.argv);
+        // Every script the line hands a shell here ([`shellwrap::handed_scripts_in`]: a pipe's
+        // and a substitution's too) runs where the segment's program runs: after a wrapper's own
+        // chdir (`env -C <dir> sh -c '…'`), as a git there would (#9254). What `find -execdir`
+        // runs is read from where `find` runs: each folder it finds is below it.
+        if unplaced == Unplaced::Stop && program != "git" {
+            let scripts = shellwrap::handed_scripts_in(segments, i, &call.prog, &call.argv);
             if !scripts.is_empty() {
                 let inner = nest.inward(here.len());
-                if here.is_empty() || inner.breadth > MOST_PLACES {
-                    if lost.is_none() && scripts.iter().any(|s| shellwrap::may_name(s, "git")) {
+                if here.is_empty()
+                    || inner.breadth > MOST_PLACES
+                    || projectgit::unplaceable(&call.chdir)
+                {
+                    if lost.is_none() && scripts.iter().any(|s| shellwrap::may_name(&s.text, "git"))
+                    {
                         lost = Some(SOME_SUBCOMMAND.to_owned());
                     }
                     continue;
                 }
-                for place in &here {
+                for from in &here {
+                    let place = if call.chdir.is_empty() {
+                        from.clone()
+                    } else {
+                        from.join(&call.chdir)
+                    };
                     let place = place.to_string_lossy();
                     for script in &scripts {
                         let (more, more_lost) =
-                            found_at(script, &place, root, unplaced, cdpath, wanted, inner);
+                            found_at(&script.text, &place, root, unplaced, cdpath, wanted, inner);
                         seen.extend(more);
                         lost = lost.or(more_lost);
                     }
@@ -1193,9 +1212,9 @@ fn unreadable_may_write<T>(
 }
 
 /// The subcommand of a git that may write a branch, or may be an alias, in what the command
-/// `argv` (its wrappers taken off) hands a shell to run: `eval`'s words, a shell's `-c` script
-/// (any shell's, fish's `--command` too), the string a runner hands one (`watch`, `flock -c`,
-/// `script -c`, `parallel`), a here-string, or, for a shell that reads its standard input, any
+/// `argv` (its wrappers taken off) hands a shell to run: every script the shared reader names
+/// ([`shellwrap::scripts_handed_on`]: `eval`'s words, a shell's `-c` script, a runner's string,
+/// a here-string, `su -c`, what `find` runs, …), or, for a shell that reads its standard input, any
 /// word of the line (`argvs`) that holds one, read once a line (`line_read`). `None` where there
 /// is none, or `argv` is no such command.
 fn in_a_nested_shell<T>(
@@ -1206,11 +1225,10 @@ fn in_a_nested_shell<T>(
     depth: usize,
 ) -> Option<String> {
     let program = argv.first()?;
-    let mut scripts = shellwrap::shell_scripts_of(program, argv);
+    // The shared reader (#9254), here-strings among them.
+    let mut scripts = shellwrap::scripts_handed_on(program, argv);
     if scripts.is_empty() {
-        if let Some(script) = shellwrap::here_string_script_of(program, argv) {
-            scripts.push(script);
-        } else if shellwrap::takes_its_script_from_stdin(program, argv) {
+        if shellwrap::takes_its_script_from_stdin(program, argv) {
             if std::mem::replace(line_read, true) {
                 return None;
             }

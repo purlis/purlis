@@ -1462,7 +1462,17 @@ pub fn heredoc_could_run(line: &Line, start: usize) -> bool {
 /// `flock -c` and GNU `parallel`, #9244) — and are no shell or interpreter themselves. Kept to
 /// [`handed::Handed::runs`] for the reason [`SOURCING`] is: `script` names a file far more often
 /// than it runs one.
-const RUNS_ITS_ARGUMENTS: [&str; 6] = ["su", "runuser", "script", "watch", "flock", "parallel"];
+const RUNS_ITS_ARGUMENTS: [&str; 8] = [
+    "su",
+    "runuser",
+    "script",
+    "watch",
+    "flock",
+    "parallel",
+    // GNU parallel's other names (#9254).
+    "sem",
+    "env_parallel",
+];
 
 /// `words` with the redirections in front of the program removed, target and all.
 ///

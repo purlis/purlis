@@ -792,16 +792,16 @@ fn as_commands_read(text: &str) -> std::borrow::Cow<'_, str> {
 /// Every text the commands of `text`, as the lexer reads them, hand a shell to run, and whether
 /// the lexer read the text whole:
 ///
-/// - the script of a `-c` or an `eval` ([`shellwrap::shell_scripts_of`]);
-/// - the script a here-string hands a shell, or a `source` of stdin
-///   ([`shellwrap::here_string_script_of`]);
+/// - every script a command hands a shell by its own words ([`shellwrap::scripts_handed_on`],
+///   the reader every guard shares, #9254): a `-c`, `eval`'s words, a runner's string, a
+///   here-string, `su -c`, the command a `find -exec` runs, and the rest it lists;
 /// - what a pipe feeds a shell that reads its script from stdin ([`piped_into_a_shell`]);
 /// - what a process substitution prints, where a shell or a `source` reads it as its script
-///   ([`printed_by_process_substitutions`]);
-/// - the command a `find -exec` runs ([`shellwrap::commands_a_find_runs`]), as a command line.
+///   ([`printed_by_process_substitutions`]). This reads the text, quotes and all, where the
+///   shared reader reads the lexer's segments, so it is kept: it only ever reads more.
 ///
-/// The last four are scripts a shell is handed without a `-c` string or a heredoc (#1426,
-/// by the operator's ruling).
+/// The scripts a shell is handed without a `-c` string or a heredoc are #1426's, by the
+/// operator's ruling.
 fn handed_as_written(text: &str) -> (Vec<String>, bool) {
     let source = as_commands_read(text);
     let (segments, parsed) = shellseg::segment_argv_parsed(&source);
@@ -809,16 +809,12 @@ fn handed_as_written(text: &str) -> (Vec<String>, bool) {
     let (mut reads_stdin, mut reads_a_file) = (false, false);
     for words in with_function_bodies(segments) {
         let (prog, _env, argv) = shellwrap::split_env(&words);
-        out.extend(shellwrap::shell_scripts_of(&prog, &argv));
-        out.extend(
-            shellwrap::commands_a_find_runs(&prog, &argv)
-                .iter()
-                .map(|run| quoted(run)),
-        );
+        out.extend(shellwrap::scripts_handed_on(&prog, &argv));
+        let schedules = matches!(shellwrap::base_lower(&prog).as_str(), "at" | "batch");
+        reads_stdin |= schedules;
         if !shellwrap::runs_a_script_file(&prog) {
             continue;
         }
-        out.extend(shellwrap::here_string_script_of(&prog, &argv));
         reads_stdin |= shellwrap::takes_its_script_from_stdin(&prog, &argv);
         reads_a_file |= argv.iter().any(|w| w == "<");
     }
@@ -858,7 +854,7 @@ fn piped_into_a_shell(source: &str) -> Vec<String> {
 }
 
 /// What a pipe feeds segment `k` of `segments` when it is a command that reads its script from
-/// stdin ([`shellwrap::takes_its_script_from_stdin`]), else nothing: what each command in front
+/// stdin ([`shellwrap::takes_its_script_from_stdin`], or `at` and `batch`), else nothing: what each command in front
 /// of it on the pipeline could print ([`floorguard::fed_lines`]), read back over a group or a
 /// subshell's commands as far as [`FEEDERS_READ`]. Fed to fish, each line is read as fish reads
 /// it too, its keywords read past ([`shellwrap::as_sh_reads_fish`], #1325). Shared with the
@@ -870,7 +866,9 @@ pub(crate) fn fed_on_its_stdin(segments: &[shellseg::JoinedSegment], k: usize) -
     };
     let at = shellwrap::past_function_headers(&reader.argv).unwrap_or(0);
     let (prog, _env, argv) = shellwrap::split_env(&reader.argv[at..]);
-    if !shellwrap::takes_its_script_from_stdin(&prog, &argv) {
+    // `at` and `batch` run the commands their stdin holds through a shell, later (#9254).
+    let schedules = matches!(shellwrap::base_lower(&prog).as_str(), "at" | "batch");
+    if !shellwrap::takes_its_script_from_stdin(&prog, &argv) && !schedules {
         return Vec::new();
     }
     let fish = shellwrap::base_lower(&prog) == "fish";

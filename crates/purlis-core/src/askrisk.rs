@@ -227,8 +227,14 @@ impl Facts {
     /// Every command `line` runs, read for a protected push or a delete, then for a production
     /// host. `pushes` is dropped once the line moves to another folder.
     fn of_line(&self, line: &str, depth: usize, mut pushes: Option<PushesIn<'_>>) -> Option<Risk> {
-        let segments = shellseg::segment_argv(line);
-        for toks in &segments {
+        // Read as the lexer joins it where it can, so a pipe's and a substitution's scripts are
+        // read with the segment they reach ([`shellwrap::handed_scripts_in`], #9254).
+        let joined = shellseg::joined_argv(line);
+        let segments: Vec<Vec<String>> = match &joined {
+            Some(joined) => joined.iter().map(|s| s.argv.clone()).collect(),
+            None => shellseg::segment_argv(line),
+        };
+        for (k, toks) in segments.iter().enumerate() {
             let it = shellwrap::split_env_chdir(toks);
             let prog = base_lower(&it.prog);
             if matches!(prog.as_str(), "cd" | "pushd" | "popd") || !it.chdir.is_empty() {
@@ -243,8 +249,16 @@ impl Facts {
             if let Some(risk) = deletes(&prog, args) {
                 return Some(risk);
             }
+            // Every script the shared reader names (#9254), what a `find` runs among them.
             if depth < SCRIPT_DEPTH {
-                for script in shellwrap::shell_scripts_of(&it.prog, &it.argv) {
+                let scripts: Vec<String> = match &joined {
+                    Some(joined) => shellwrap::handed_scripts_in(joined, k, &it.prog, &it.argv)
+                        .into_iter()
+                        .map(|h| h.text)
+                        .collect(),
+                    None => shellwrap::scripts_handed_on(&it.prog, &it.argv),
+                };
+                for script in scripts {
                     if let Some(risk) = self.of_line(&script, depth + 1, pushes) {
                         return Some(risk);
                     }

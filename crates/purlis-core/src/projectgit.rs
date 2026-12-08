@@ -125,8 +125,9 @@ const MOST_SCRIPTS_READ: usize = 64;
 /// [`refusal`] of `cmd`, a command line or a script a shell is handed `depth` levels in.
 fn read_line(cmd: &str, cwd: &str, project_git: &Path, depth: usize) -> Option<(String, String)> {
     let unread = || (UNREAD.to_owned(), unread_said());
+    let unread_deep = || (UNREAD.to_owned(), unread_deep_said());
     if depth > crate::guardcaps::MAX_NESTING {
-        return (shellwrap::may_name(cmd, "git") || cmd.contains('$')).then(unread);
+        return (shellwrap::may_name(cmd, "git") || cmd.contains('$')).then(unread_deep);
     }
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
@@ -171,7 +172,7 @@ fn read_line(cmd: &str, cwd: &str, project_git: &Path, depth: usize) -> Option<(
     found.or_else(|| {
         let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
         if scripts.len() > MOST_SCRIPTS_READ {
-            return shellwrap::may_name(cmd, "git").then(unread);
+            return shellwrap::may_name(cmd, "git").then(unread_deep);
         }
         scripts
             .iter()
@@ -216,6 +217,18 @@ fn locking_of_texts(
 /// What the refusal of a line that does not lex names in place of a subcommand.
 const UNREAD: &str = "<subcommand>";
 
+/// Why a line whose scripts are handed on deeper, or more of them, than this reads, or that hands
+/// a shell a script from a folder the shell fills in, is refused unread: no quote is left open
+/// in it, so [`unread_said`] would tell the chat to close one (#9254).
+pub fn unread_deep_said() -> String {
+    "cannot read this command: it hands a shell a script nested deeper, or more scripts, than \
+     purlis reads, or runs one in a folder the shell fills in, so purlis cannot tell whether a \
+     `git` in it takes one of git's lock files in the project's own git folder, which this \
+     chat's sandbox does not let it write. Write the script to a file and run the file, or name \
+     the folder."
+        .to_owned()
+}
+
 /// What the chat is told of a line that does not lex and may name git.
 pub fn unread_said() -> String {
     "cannot read this command: a quote in it is never closed, or it ends in a backslash, so \
@@ -243,22 +256,43 @@ fn locking(
     let exported = shellwrap::exported_env_shared(&argvs);
     for (i, segment) in segments.iter().enumerate() {
         let before = exported.before(i);
-        let call = shellwrap::split_env_chdir(&segment.argv);
+        // A function's body runs where the line calls it, here (`f() { git add -A; }; f`).
+        let call = shellwrap::split_env_chdir(shellwrap::past_function_header_words(&segment.argv));
         let program = base_lower(&call.prog);
         // Where the rest of the line runs is no longer `cwd`: fail open.
         if matches!(program.as_str(), "cd" | "pushd" | "popd") {
             return None;
         }
-        if !call.chdir.is_empty() {
-            continue;
-        }
         if program != "git" {
-            if let Some(found) = shellwrap::scripts_handed_on(&call.prog, &call.argv)
+            // A script this segment hands a shell runs where its program runs: after a
+            // wrapper's own chdir (`env -C <dir> sh -c '…'`), and from a folder the shell fills
+            // in, nowhere this can name, so one that may name git is refused unread (#9254).
+            let scripts = shellwrap::handed_scripts_in(segments, i, &call.prog, &call.argv);
+            if scripts.is_empty() {
+                continue;
+            }
+            if unplaceable(&call.chdir) {
+                if scripts.iter().any(|s| shellwrap::may_name(&s.text, "git")) {
+                    return Some((UNREAD.to_owned(), unread_deep_said()));
+                }
+                continue;
+            }
+            // What `find -execdir` runs is read from where `find` runs: each folder it finds is
+            // below it, in the same repository unless one of its own is nested there.
+            let runs_in = if call.chdir.is_empty() {
+                cwd.to_owned()
+            } else {
+                Path::new(cwd).join(&call.chdir).to_string_lossy().into_owned()
+            };
+            if let Some(found) = scripts
                 .iter()
-                .find_map(|script| read_line(script, cwd, project_git, depth + 1))
+                .find_map(|script| read_line(&script.text, &runs_in, project_git, depth + 1))
             {
                 return Some(found);
             }
+            continue;
+        }
+        if !call.chdir.is_empty() {
             continue;
         }
         let (pre, rest) = shellwrap::git_globals(&call.argv);

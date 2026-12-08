@@ -1307,10 +1307,12 @@ fn shell_filled_api_reason_of(own: &[String], source: &[String], cmd: &str) -> O
     // what the outer shell fills in of it is unseen.
     let names_forge =
         |script: &str| shellwrap::may_name(script, "gh") || shellwrap::may_name(script, "glab");
-    if (shellwrap::is_string_shell(prog) || shellwrap::basename(prog) == "eval")
-        && shellwrap::shell_scripts_of(prog, argv)
-            .iter()
-            .any(|script| names_forge(script) && script.contains("api"))
+    // Every script the shared reader names (#9254), not only a shell's `-c` and `eval`'s words:
+    // a runner's string, `su -c` and the rest are filled in by this shell the same way.
+    if shellwrap::handed_scripts(prog, argv)
+        .iter()
+        .filter(|h| !h.by_find)
+        .any(|h| names_forge(&h.text) && h.text.contains("api"))
     {
         let outer = own.iter().enumerate().find(|(i, word)| {
             let spelled = source

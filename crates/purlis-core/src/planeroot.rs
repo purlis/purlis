@@ -2067,14 +2067,16 @@ fn walk_line_as_written(
         }
         // A string this segment hands a shell runs where that shell runs, with what the line
         // gives it (#1325).
-        // So does what a pipe feeds a shell that reads its script from stdin, and what a `find`
-        // runs (read as a line of its own, from where `find` runs, or anywhere for `-execdir`).
-        let scripts: Vec<String> = shellwrap::shell_scripts_of(&prog, &args)
-            .into_iter()
-            .chain(shellwrap::here_string_script_of(&prog, &args))
-            .chain(crate::consentspelling::fed_on_its_stdin(&segments, i))
-            .collect();
-        let found = shellwrap::commands_a_find_runs(&prog, &args);
+        // So does every other script the shared reader names (#9254): what a pipe feeds a
+        // shell that reads its script from stdin, what a substitution prints into one, `su -c`,
+        // and what a `find` runs (read as a line of its own, from where `find` runs, or
+        // anywhere for `-execdir`).
+        let (found, scripts): (Vec<_>, Vec<_>) =
+            shellwrap::handed_scripts_in(&segments, i, &prog, &args)
+                .into_iter()
+                .partition(|h| h.in_each_found_folder);
+        let scripts: Vec<String> = scripts.into_iter().map(|h| h.text).collect();
+        let found: Vec<String> = found.into_iter().map(|h| h.text).collect();
         let evals = shellwrap::basename(&prog) == "eval";
         let handed = (!scripts.is_empty() || !found.is_empty()).then(|| {
             let gives = Outer {
@@ -2123,26 +2125,15 @@ fn walk_line_as_written(
                     evaled.allexport |= left.allexport;
                 }
             }
-            if !found.is_empty() {
-                let in_each_dir = args
-                    .iter()
-                    .any(|w| matches!(w.as_str(), "-execdir" | "-okdir"));
-                let find_runs_at = if in_each_dir {
-                    Whereabouts::unnamed()
-                } else {
-                    runs_at
-                };
-                for run in &found {
-                    let line: Vec<String> = run.iter().map(|w| crate::handoff::quote(w)).collect();
-                    walk_line(
-                        &line.join(" "),
-                        find_runs_at.clone(),
-                        &gives,
-                        depth + 1,
-                        shared,
-                        walk,
-                    );
-                }
+            for line in &found {
+                walk_line(
+                    line,
+                    Whereabouts::unnamed(),
+                    &gives,
+                    depth + 1,
+                    shared,
+                    walk,
+                );
             }
         }
         // What an `eval` exported and assigned is this shell's from here on (#1325), and a
