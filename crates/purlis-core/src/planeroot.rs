@@ -1706,6 +1706,10 @@ fn walk_line_as_written(
     // one may be read.
     let fed_heredocs = cmd.contains("<<");
     let fish = fed_heredocs && shellwrap::may_name(cmd, "fish");
+    // Every substitution in double quotes runs as an unquoted one does, and the segments keep
+    // it in its word (#9253): each is read as a line of its own, from every directory the shell
+    // is in at some point of the line, as a heredoc body is.
+    let mut in_quotes = crate::shellsubst::in_double_quotes(cmd);
     let mut ever = here.clone();
     // The bare assignments an `eval` made: shell variables a later `export NAME` exports.
     let mut evals_set: Vec<String> = Vec::new();
@@ -1738,7 +1742,7 @@ fn walk_line_as_written(
         let own = carried.before(i);
         exported.extend_from_slice(&own[exports_taken..]);
         exports_taken = own.len();
-        if fed_heredocs {
+        if fed_heredocs || !in_quotes.is_empty() {
             ever.merge(here.clone());
         }
         // A function's body runs wherever, and with whatever arguments, the shell calls it:
@@ -2186,7 +2190,7 @@ fn walk_line_as_written(
     // the shell was in: the segments around it are not what says it is fed, since a substitution
     // may hold it and the pipe that feeds it may stand on a later line. One fed to fish is read
     // again as fish reads it, its keywords read past (#1325).
-    if fed_heredocs {
+    if fed_heredocs || !in_quotes.is_empty() {
         // A body fed to fish is read as fish reads it, as every body the layout feeds a
         // program that runs text was before a shell's script was told apart.
         let fed_to_fish = if fish {
@@ -2197,15 +2201,23 @@ fn walk_line_as_written(
         let as_fish = fed_to_fish
             .into_iter()
             .map(|body| shellwrap::as_sh_reads_fish(&body));
-        let mut bodies: Vec<String> = crate::heredoc::scripts_a_shell_reads(cmd)
-            .into_iter()
-            .chain(as_fish)
-            .collect();
+        let mut bodies: Vec<String> = if fed_heredocs {
+            crate::heredoc::scripts_a_shell_reads(cmd)
+        } else {
+            Vec::new()
+        };
+        bodies.extend(as_fish);
         bodies.dedup();
         if bodies.len() > MAX_FED_BODIES {
             walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
             bodies.truncate(MAX_FED_BODIES);
         }
+        in_quotes.dedup();
+        if in_quotes.len() > MAX_FED_BODIES {
+            walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
+            in_quotes.truncate(MAX_FED_BODIES);
+        }
+        bodies.extend(in_quotes);
         let gives = Outer {
             exported: outer
                 .exported
