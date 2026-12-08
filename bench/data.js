@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796737356000,
+  "lastUpdate": 1796740535559,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73038,6 +73038,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6204095,
             "unit": "ms",
             "extra": "median of 5 runs: 100.817, 101.100, 101.620, 101.702, 102.456 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ec8eeed1c12043a5dccf1067a505b826ceaea9b0",
+          "message": "Quoted and backslashed env -S words are read in linear time (part of #9219) (#9280)\n\n* A command's substitutions are each asked about a prefix of its words, read once (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* Linear-time rows for substitutions of two heredocs each, and a long word read once (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* coproc's name settles only once the word after it is read; changelog (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* Substitutions behind a wrapper, coproc's name or a descriptor are read in linear time (#9194)\n\nA long word with a substitution in it is handed to the walk as a short word it reads the\nsame, and the walk's answer is kept until the words or that stand-in change. A descriptor\nwith a whole word after it that is no redirection settles as the program. The prefix test\nis a proptest.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98B63J67Q1ZTDT3VYFXPSYZ\nPurlis-Persona: steward\n\n* WIP, not ready: spell a substitution-filled word for env -S and env -x in linear time (#9204)\n\nThe equivalence test still fails on some quote and backslash forms. Do not push or merge.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98HVP99CYHZC3K6RTHGF0NN\nPurlis-Persona: steward\n\n* Substitutions in one env -S word or one option are read in linear time (#9204)\n\nA word full of substitutions was handed to the walk whole once an option that\nsplits a string had been read, and whenever it was an option. Both now have a\nshort spelling when they hold no quote and no backslash, and the unchanged front\nof a long word is no longer copied to ask whether the answer is the last one.\nQuoted and backslashed forms are read as before (#9219).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98HVP99CYHZC3K6RTHGF0NN\nPurlis-Persona: steward\n\n* WIP #9219: quoted and backslashed words leave out the middles of their runs\n\nBuilt on PR #9220's handed.rs and linear-time rows (head d26143d8), which had\nnot merged when this was set aside: once #9220 lands, merge origin/main and\ncheck that its side is identical to the one here.\n\nA run opens with a mark and holds only pieces every reading takes as they\nstand (plain characters, \"\", '' and a backslash before a plain character), so\nits middle is left out of a quoted word's short spelling. Exhaustive endings,\n1M proptest cases and a 1.9M-line differential: 0 mismatches.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M994289CNJ2TTA2G9M3YMJR9\nPurlis-Persona: steward\n\n* #9219: changelog fragment for quoted and backslashed env -S words read in linear time\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M994289CNJ2TTA2G9M3YMJR9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T13:49:58Z",
+          "tree_id": "680dc9cbdfadfadf6a7b385b960ff0142edf7212",
+          "url": "https://github.com/purlis/purlis/commit/ec8eeed1c12043a5dccf1067a505b826ceaea9b0"
+        },
+        "date": 1796740524211,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6982935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.695, 0.697, 0.698, 0.708, 0.716 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5258215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.202, 16.414, 16.526, 16.719, 16.970 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.179565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.584, 101.600, 102.180, 102.310, 103.213 ms"
           }
         ]
       }
