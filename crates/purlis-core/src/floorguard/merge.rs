@@ -875,9 +875,10 @@ fn lone_api_call(call: &str, name: &str, quoted: bool) -> bool {
 /// of the line and a comparison per reference (#7423).
 fn digit_bound_name(cmd: &str) -> Option<String> {
     use std::cell::RefCell;
+    /// The line, the reading it was read on, whether a `case` was read in it, and its name.
+    type Kept = (String, (bool, bool), bool, Option<String>);
     thread_local! {
-        static LAST: RefCell<Option<(String, (bool, bool), bool, Option<String>)>> =
-            const { RefCell::new(None) };
+        static LAST: RefCell<Option<Kept>> = const { RefCell::new(None) };
     }
     // Kept with the reading it was found on ([`crate::shellseg::reading_now`]), and whether a
     // walk read a `case` in it, which a hit reports again ([`crate::shellseg::met_a_case`]).
