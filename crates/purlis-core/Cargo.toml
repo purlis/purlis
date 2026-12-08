@@ -362,6 +362,12 @@ log = { version = "0.4", features = ["std"] }
 name = "it"
 path = "tests/it/main.rs"
 
+# The guard oracle's harness (O2 of the guard plan, #7056): a target of its own, run only on
+# GitHub Actions on Linux and a no-op anywhere else. It prints pass or fail and counts only.
+[[test]]
+name = "guard_oracle"
+path = "tests/guard_oracle/main.rs"
+
 [lints]
 workspace = true
 
@@ -369,7 +375,14 @@ workspace = true
 # The time a test's own thread spends on the CPU (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`): the
 # guards' linear-time tests compare two sizes by it, which a loaded machine moves far less than it
 # moves the wall clock (#8868). The `rustix` below, with `time` too.
-rustix = { version = "1", features = ["time"] }
+# `process` too, for the guard oracle (O2): a subreaper, and killing and reaping what it catches,
+# as safe calls.
+rustix = { version = "1", features = ["time", "process"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The guard oracle's second read observer (O2): an inotify watch on the stand-in vault folder.
+# Already in the lockfile through `notify`; without its async stream.
+inotify = { version = "0.11", default-features = false }
 
 [target."cfg(unix)".dependencies]
 # The session host's browsers (#2012): the engine and the host's seam it is started behind; and
