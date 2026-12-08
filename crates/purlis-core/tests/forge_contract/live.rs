@@ -268,6 +268,8 @@ pub fn discover(
         opened: None,
         created: None,
         queue: false,
+        // GitHub's `api` names its (absent) merge queue; GitLab's free tier names no train.
+        queue_named: matches!(kind, Kind::GitHub),
         base: "main".into(),
         repo: "api".into(),
         red,
