@@ -1447,7 +1447,7 @@ fn an_alias_or_a_variable_git_after_a_substitution_is_followed(linked: bool) {
         assert!(said.contains("is not quoted"), "{said}");
     }
     for cmd in [
-        "G=git; $G checkout -b x",
+        "$G checkout -b x",
         "$GIT switch -c x",
         "\"$G\" checkout --detach",
     ] {
@@ -1472,9 +1472,9 @@ fn an_alias_after_a_variable_program_is_followed(linked: bool) {
     git(r, &["config", "alias.zzck", "zzco"]);
     let unnamed = "cannot tell which repository this `git ";
     for cmd in [
-        "G=git; $G zzsw -c x",
-        "G=git; $G zzco -b x",
-        "G=git; $G zzck feature",
+        "$G zzsw -c x",
+        "$G zzco -b x",
+        "$G zzck feature",
         "$GIT zzsw -c x",
         "\"$G\" -c alias.co=checkout co -b x",
     ] {
@@ -1545,7 +1545,7 @@ fn an_alias_book_git_cannot_read_keeps_a_variable_program_refused() {
         .open(format!("{}/.git/config", s.root))
         .unwrap();
     f.write_all(b"[alias]\n\tzzbad = checkout \xff\n").unwrap();
-    let said = plane_root_branch_reason("G=git; $G zzco -b x", &s.session, &s.root).unwrap();
+    let said = plane_root_branch_reason("$G zzco -b x", &s.session, &s.root).unwrap();
     assert!(
         said.starts_with("cannot tell what this command does: its program is named only"),
         "{said}"
@@ -2296,7 +2296,7 @@ fn a_git_command_or_option_the_shell_fills_in_is_read_as_unknown() {
         "f(){ git checkout feature; }; f",
         "function f { git checkout feature; }; f",
         "git \"`echo checkout`\" feature",
-        "M=reset; git $M --hard HEAD~1",
+        "git $M --hard HEAD~1",
         "git --$OPT checkout feature",
     ] {
         assert!(branch(&f, cmd).is_some(), "{cmd:?}");
@@ -2691,9 +2691,9 @@ fn an_alias_an_early_export_defines_is_still_unread_at_the_end_of_a_long_line() 
 fn a_word_after_a_command_word_the_shell_fills_in_is_not_taken_for_the_command() {
     let f = fixture();
     for cmd in [
-        "S=checkout; git $S -b reset",
-        "S=update-ref; git $S -m reset refs/heads/main HEAD~1",
-        "G=git; S=checkout; $G $S -b reset",
+        "git $S -b reset",
+        "git $S -m reset refs/heads/main HEAD~1",
+        "$G $S -b reset",
     ] {
         let said = branch(&f, cmd).expect(cmd);
         assert!(said.starts_with("cannot tell what"), "{cmd:?}: {said}");

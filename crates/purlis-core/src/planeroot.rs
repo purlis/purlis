@@ -1292,6 +1292,9 @@ pub struct LineGit {
     pub unread_clones: Vec<Vec<String>>,
     /// The line has more of those than [`Self::unread_clones`] lists.
     pub too_many_unread_clones: bool,
+    /// The line's text shows a `~` quoted or escaped, which stays a folder named `~`
+    /// ([`CdContext::quotes_tilde`]): elsewhere a `~/` is the home folder.
+    pub quotes_tilde: bool,
 }
 
 /// The most [`LineGit::unread_clones`] one line lists.
@@ -1314,6 +1317,7 @@ pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
         quoted_patterns: quoted_patterns(cmd),
         unread_clones: walk.unread_clones,
         too_many_unread_clones: walk.too_many_unread_clones,
+        quotes_tilde: CdContext::of(cmd).quotes_tilde,
     }
 }
 
@@ -1350,8 +1354,15 @@ fn pattern_spellings(
     let source: Vec<char> = cmd.chars().collect();
     for tok in toks {
         // `eval` joins its words and the shell reads them again, so a word quoted here is
-        // bare when it runs (#9227): a line that runs it quotes none.
-        if shellwrap::basename(&tok.text) == "eval" {
+        // bare when it runs (#9227): a line that runs it quotes none. So is one that sets a
+        // variable to it, which the walk reads as `eval` (#9247).
+        let evals = |word: &str| shellwrap::basename(word) == "eval";
+        if evals(&tok.text)
+            || tok
+                .text
+                .split_once('=')
+                .is_some_and(|(_, value)| evals(value))
+        {
             return false;
         }
         if !tok.text.contains(['[', '{']) {
@@ -1534,6 +1545,19 @@ struct Walk {
     too_many_unread_clones: bool,
 }
 
+/// Lists `words` among the [`LineGit::unread_clones`] `listed`, once, or marks `more` past
+/// [`MAX_UNREAD_CLONES`].
+fn unread_clone(listed: &mut Vec<Vec<String>>, more: &mut bool, words: Vec<String>) {
+    if listed.contains(&words) {
+        return;
+    }
+    if listed.len() < MAX_UNREAD_CLONES {
+        listed.push(words);
+    } else {
+        *more = true;
+    }
+}
+
 /// How many bytes of strings handed on the walk reads for each byte of the line, plus
 /// [`STRING_BUDGET_FLOOR`]. A string a shell is handed is read from the text around it, but one
 /// a pipe feeds is read once for each shell along the pipeline and each way a feeder may print
@@ -1697,6 +1721,7 @@ fn walk_line_as_written(
             segments
         }
     };
+    let segments = read_as_the_line_set(segments);
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let carried = shellwrap::exported_env_shared(&argvs);
     let aliases = &shared.aliases;
@@ -1745,7 +1770,10 @@ fn walk_line_as_written(
         // read as a line of its own from a directory the guard cannot name.
         if let Some(body) = function_body(&seg.argv) {
             let keyword = seg.argv.first().is_some_and(|word| word == "function");
-            if let Some(name) = seg.argv.get(usize::from(keyword)) {
+            // A `git` that only forwards to git is git (#9247).
+            if let Some(name) = seg.argv.get(usize::from(keyword))
+                && !(name == "git" && only_forwards_to_git(cmd))
+            {
                 walk.functions.insert(name.clone());
             }
             let line: Vec<String> = body.iter().map(|w| crate::handoff::quote(w)).collect();
@@ -1784,14 +1812,13 @@ fn walk_line_as_written(
         // command in front of it (`eval`): a clone among its words is one the walk cannot read
         // (#9236).
         if (prog.contains('$') || walk.functions.contains(&prog))
-            && let Some(words) = words_after_clone(args.get(1..).unwrap_or(&[]))
-            && !walk.unread_clones.contains(&words)
+            && let Some(words) = words_of_an_unread_clone(args.get(1..).unwrap_or(&[]))
         {
-            if walk.unread_clones.len() < MAX_UNREAD_CLONES {
-                walk.unread_clones.push(words);
-            } else {
-                walk.too_many_unread_clones = true;
-            }
+            unread_clone(
+                &mut walk.unread_clones,
+                &mut walk.too_many_unread_clones,
+                words,
+            );
         }
         // What this segment makes, read where it runs and taken in once it is read.
         let makes = Made::of(&seg.argv, &prog, &args, &here);
@@ -1953,6 +1980,17 @@ fn walk_line_as_written(
             // command git runs, and where, is the shell's to say. A branch move or reset among
             // the words after it is judged as written; else the command is unread.
             let filled = shell_fills_the_command(&pre, &rest);
+            // Its command word may be `clone`, whose source is then the word after it
+            // (#9247), unless the line spells clone out.
+            if filled {
+                let after = words_after_clone(&rest)
+                    .unwrap_or_else(|| rest.get(1..).unwrap_or(&[]).to_vec());
+                unread_clone(
+                    &mut walk.unread_clones,
+                    &mut walk.too_many_unread_clones,
+                    after,
+                );
+            }
             let unquoted = pre.iter().any(|t| t.ends_with('$'));
             let spliced = filled || unquoted;
             let (env, own_env) = (config_env(), own_env_of());
@@ -2290,6 +2328,110 @@ fn words_after_clone(words: &[String]) -> Option<Vec<String>> {
     let mut split = words.iter().flat_map(|word| word.split_whitespace());
     split.by_ref().find(|word| *word == "clone")?;
     Some(split.map(str::to_string).collect())
+}
+
+/// The words of a clone that `words`, the words after a program the walk cannot read, may run
+/// ([`LineGit::unread_clones`]), or `None` where they run none.
+///
+/// The program may be git or a command that runs the words after it (`eval`, `command`), so
+/// a `clone` among them is git's where git may be the one to read it: right after the
+/// program, or after a git or another word only the shell names. After any other word it is
+/// that program's (`"$GH" repo clone o/r`). Where no word is `clone`, a command word the shell
+/// fills in may be one, and the words after it are the clone's (#9247).
+fn words_of_an_unread_clone(words: &[String]) -> Option<Vec<String>> {
+    let split: Vec<&str> = words.iter().flat_map(|w| w.split_whitespace()).collect();
+    let git_may_read = |before: &[&str]| {
+        before.is_empty()
+            || before
+                .iter()
+                .any(|w| shellwrap::base_lower(w) == "git" || shell_fills(w))
+    };
+    match split.iter().position(|w| *w == "clone") {
+        Some(at) => git_may_read(&split[..at])
+            .then(|| split[at + 1..].iter().map(|w| w.to_string()).collect()),
+        None => {
+            let at = split.iter().position(|w| shell_fills(w))?;
+            Some(split[at + 1..].iter().map(|w| w.to_string()).collect())
+        }
+    }
+}
+
+/// Whether every `git` function the line defines only forwards its words to git, as
+/// `git() { command git "$@"; }` does, and nothing on the line can make `command` another
+/// command (a function or an alias of that name): such a `git` is git (#9247). Read from the
+/// line's text, since the walk sees a function's first command only.
+fn only_forwards_to_git(cmd: &str) -> bool {
+    static DEFINES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static FORWARDS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static COMMAND: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let defines = DEFINES.get_or_init(|| {
+        regex::Regex::new(r"\bfunction\s+git\b|\bgit\s*\(\s*\)").expect("compiles")
+    });
+    let forwards = FORWARDS.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?:\bfunction\s+git(?:\s*\(\s*\))?|\bgit\s*\(\s*\))\s*\{\s*command\s+git\s+"\$@"\s*;?\s*\}"#,
+        )
+        .expect("compiles")
+    });
+    let command = COMMAND.get_or_init(|| {
+        regex::Regex::new(r"\bfunction\s+command\b|\bcommand\s*\(\s*\)").expect("compiles")
+    });
+    !cmd.contains("alias")
+        && !command.is_match(cmd)
+        && defines.find_iter(cmd).count() == forwards.find_iter(cmd).count()
+}
+
+/// `segments` with the plain assignments the line opens with read into the segment right
+/// after them (#9247): `G=git; "$G" clone …` runs git. Each of those assignments runs, in
+/// order, before that segment, and nothing else runs between, so an exact `$NAME` or
+/// `${NAME}` word in it is the value, where the value is a word the shell neither splits nor
+/// fills (letters, digits, `_./+-`). A later segment may follow something that sets the
+/// variable again (a function, `read`, `eval`, a sourced file) and is left as written, as is
+/// every segment of a line that sets `IFS`, which splits an unquoted value.
+fn read_as_the_line_set(
+    mut segments: Vec<shellseg::JoinedSegment>,
+) -> Vec<shellseg::JoinedSegment> {
+    let plain = |value: &str| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_./+-".contains(&b))
+    };
+    let mut set: Vec<(String, String)> = Vec::new();
+    let mut opened = 0usize;
+    for seg in &segments {
+        let [word] = seg.argv.as_slice() else {
+            break;
+        };
+        let Some((name, value)) = word.split_once('=') else {
+            break;
+        };
+        let named = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let unconditional = matches!(seg.after.as_deref(), Some(";" | "&&" | "\n"))
+            && matches!(seg.before.as_deref(), None | Some(";" | "&&" | "\n"));
+        if !named || !plain(value) || !unconditional || seg.enclosed || seg.subshells > 0 {
+            break;
+        }
+        set.retain(|(n, _)| n != name);
+        set.push((name.to_string(), value.to_string()));
+        opened += 1;
+    }
+    if set.is_empty() || set.iter().any(|(name, _)| name == "IFS") {
+        return segments;
+    }
+    if let Some(next) = segments.get_mut(opened) {
+        for word in &mut next.argv {
+            let name = word
+                .strip_prefix("${")
+                .and_then(|w| w.strip_suffix('}'))
+                .or_else(|| word.strip_prefix('$'));
+            if let Some((_, value)) = name.and_then(|n| set.iter().find(|(set, _)| set == n)) {
+                *word = value.clone();
+            }
+        }
+    }
+    segments
 }
 
 /// The first command of a function's body, where `argv` defines one (`f() { …`, `f() ( …`,

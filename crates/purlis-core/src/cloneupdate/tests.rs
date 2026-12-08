@@ -216,6 +216,7 @@ fn judged_clone(post: &[String], dir: &str, place: &Place<'_>, asks: &dyn Asks) 
         post,
         dir,
         true,
+        true,
         place,
         asks,
         home().as_deref(),
@@ -3537,8 +3538,8 @@ fn a_clone_behind_a_program_the_walk_cannot_read_is_refused() {
     let f = folders();
     let tasks = tasks_on_main();
     for line in [
-        "E=eval; $E git clone '/src/up[m]' o",
-        "E=eval; $E git clone /src/up[m] o",
+        "$E git clone '/src/up[m]' o",
+        "$E git clone /src/up[m] o",
         "$E git clone /src/upstream o",
         "\"$G\" clone /src/upstream o",
         "$E \"git clone /src/upstream o\"",
@@ -3553,7 +3554,18 @@ fn a_clone_behind_a_program_the_walk_cannot_read_is_refused() {
             .asked_in(line, &f.scratch, &tasks)
             .unwrap_or_else(|| panic!("`{line}` was let through"));
         assert_eq!(sub, "clone", "{line}");
-        assert!(said.contains("Spell git out"), "{line}: {said}");
+        assert!(says_program_unread(&said), "{line}: {said}");
+    }
+    // A runner the line sets is read as the runner, and the pattern it re-reads is refused
+    // (#9247).
+    for line in [
+        "E=eval; $E git clone '/src/up[m]' o",
+        "E=eval; $E git clone /src/up[m] o",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("Spell the source out"), "{line}: {said}");
     }
     // A program the shell builds into git is read as git, and its clone judged.
     for line in [
@@ -3611,6 +3623,197 @@ fn a_clone_in_a_folder_the_guard_cannot_name_is_judged_by_a_source_it_can_name()
     for line in [
         "cd \"$X\" && git clone https://example.com/o/r.git",
         "cd \"$X\" && git clone --no-checkout src/upstream o",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
+    }
+}
+
+/// What a clone through a program purlis cannot read is told: it names the other program a
+/// variable may hold, and does not tell a chat to spell git out as if it were sure it is git
+/// (#9247).
+fn says_program_unread(said: &str) -> bool {
+    said.contains("Where it is git") && said.contains("`purlis clone`")
+}
+
+/// A variable the line itself sets, in plain assignments it opens with, is read as the value
+/// it holds, so its clone is judged as if the value were written out; any other way the line
+/// may set it leaves it unread (#9247).
+#[test]
+fn a_program_the_line_sets_in_a_variable_is_read_as_its_value() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "G=git; \"$G\" clone /src/nothing o",
+        "G=git && $G clone /src/nothing o",
+        "G=/usr/bin/git; \"${G}\" clone /src/nothing o",
+        "G=git\n\"$G\" clone /src/nothing o",
+        "P=purlis; \"$P\" clone purlis",
+        "E=eval; $E \"git clone https://example.com/o/r.git\"",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line:?}");
+    }
+    for line in [
+        "G=git; \"$G\" clone /src/upstream o",
+        "E=eval; $E git clone /src/upstream o",
+        "E=eval; G=git; $E \"$G\" clone /src/upstream o",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+    // Set where it may not run, or set again, or set by anything but a plain assignment the
+    // line opens with: it is still a word purlis cannot read.
+    for line in [
+        "G=git; read G; \"$G\" clone /src/nothing o",
+        "G=git; G=$E; \"$G\" clone /src/nothing o",
+        "false && G=git; \"$G\" clone /src/nothing o",
+        "( G=git ); \"$G\" clone /src/nothing o",
+        "\"$G\" clone /src/nothing o; G=git",
+        "G=git; f() { G=eval; }; f; \"$G\" clone /src/nothing o",
+        "G=git; export G=eval; \"$G\" clone /src/nothing o",
+        "G=git; ${G:=eval} clone /src/nothing o",
+        "G=git; for G in eval; do $G clone /src/nothing o; done",
+        "IFS=i; G=git; $G clone /src/nothing o",
+        "G=~/git; \"$G\" clone /src/nothing o",
+        "git() { eval \"$@\"; }; G=git; \"$G\" clone /src/nothing o",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(says_program_unread(&said), "{line}: {said}");
+    }
+}
+
+/// A word after a program purlis cannot read is git's `clone` only where git may be the one
+/// to read it: right after the program, or after a git the program runs. Another program's
+/// `clone` is left alone, and one that may be git's is refused with advice that names both
+/// cases (#9247).
+#[test]
+fn a_clone_after_an_unread_program_is_git_s_only_where_git_may_read_it() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "\"$GH\" repo clone o/r",
+        "\"$T\" tool clone /src/upstream o",
+        "$X build clone",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
+    }
+    for line in [
+        "\"$PURLIS\" clone purlis",
+        "$E command git clone /src/nothing o",
+        "$E sh -c \"git clone /src/nothing o\"",
+        "$E $G clone /src/nothing o",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(says_program_unread(&said), "{line}: {said}");
+        assert!(!said.contains("Spell git out"), "{line}: {said}");
+    }
+}
+
+/// A `~/` source of a clone in a folder only the shell names is the home folder's, which the
+/// shell puts in place before git runs, and is judged; a quoted `~` stays a folder named `~`
+/// there, and is refused (#9247).
+#[test]
+fn a_home_source_in_a_folder_the_guard_cannot_name_is_judged() {
+    let f = folders();
+    let Some(home) = home() else {
+        return;
+    };
+    let upstream: &'static str = Box::leak(format!("{home}/upstream").into_boxed_str());
+    let tasks = vec!["README.md", "app/.vscode/tasks.json"];
+    let fake = Fake {
+        there: vec![upstream],
+        tracked: vec![("HEAD", tasks.clone()), ("main", tasks)],
+        ..Fake::default()
+    };
+    let (_, said) = f
+        .asked_in("cd \"$X\" && git clone ~/upstream o", &f.scratch, &fake)
+        .expect("a home source was let through");
+    assert!(said.contains("`app/.vscode/tasks.json`"), "{said}");
+    assert_eq!(
+        f.asked_in("cd \"$X\" && git clone ~/nothing o", &f.scratch, &fake),
+        None
+    );
+    for line in [
+        "cd \"$X\" && git clone '~/upstream' o",
+        "cd \"$X\" && git clone ~\"/upstream\" o",
+        "cd \"$X\" && git clone \\~/upstream o",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &fake)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("Spell the folder out"), "{line}: {said}");
+    }
+}
+
+/// A function named `git` that only forwards to git is git, and its clone is judged; any
+/// other leaves it unread (#9247).
+#[test]
+fn a_git_function_that_forwards_to_git_is_read_as_git() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "git() { command git \"$@\"; }; git clone /src/nothing o",
+        "function git { command git \"$@\"; }; git clone /src/nothing o",
+        "function git() { command git \"$@\"; }\ngit clone /src/nothing o",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line:?}");
+    }
+    let line = "git() { command git \"$@\"; }; git clone /src/upstream o";
+    let (_, said) = f.asked_in(line, &f.scratch, &tasks).expect(line);
+    assert!(said.contains("`app/.vscode/tasks.json`"), "{said}");
+    for line in [
+        "git() { eval \"$@\"; }; git clone /src/nothing o",
+        "git() { command git \"$@\"; eval x; }; git clone /src/nothing o",
+        "git() { command git -c a.b=c \"$@\"; }; git clone /src/nothing o",
+        "git() { command git \"$@\"; }; command() { eval \"$@\"; }; git clone /src/nothing o",
+        "git() { command git \"$@\"; }; git() { eval \"$@\"; }; git clone /src/nothing o",
+        "alias command=eval; git() { command git \"$@\"; }; git clone /src/nothing o",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(says_program_unread(&said), "{line}: {said}");
+    }
+}
+
+/// A clone whose command word the shell fills in, or whose source is a `host:path` that may be
+/// a folder here, behind a program purlis cannot read, is refused unread (#9247).
+#[test]
+fn a_clone_the_shell_names_the_command_of_is_refused_unread() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    let line = "S=clone; git $S /src/upstream o";
+    let (_, said) = f.asked_in(line, &f.scratch, &tasks).expect(line);
+    assert!(said.contains("`app/.vscode/tasks.json`"), "{said}");
+    for line in [
+        "git $S /src/nothing o",
+        "git -C /tmp $S /src/nothing o",
+        "E=eval; $E git $S /src/nothing o",
+        "$E git $S /src/nothing o",
+        "$G clone a:b/c",
+        "\"$G\" clone a:b/c o",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(says_program_unread(&said), "{line}: {said}");
+    }
+    for line in [
+        "git $S",
+        "git \"$@\"",
+        "git $S https://example.com/o/r.git",
+        "$G clone git@example.com:o/r.git out",
+        "$G clone https://example.com/o/r.git",
     ] {
         assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
     }
