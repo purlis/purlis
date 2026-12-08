@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796727045636,
+  "lastUpdate": 1796732480381,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72870,6 +72870,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0530805,
             "unit": "ms",
             "extra": "median of 5 runs: 100.511, 100.625, 101.053, 102.631, 103.845 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a4674d824d3fe88bb746b435f43c5ec191a576b2",
+          "message": "Bump the tauri group, with the app moved for it (#9268)\n\nnpm @tauri-apps/api and cli to 2.13 (Dependabot #8878), and the Rust side to\nmatch: tauri 2.13, tauri-plugin-dialog 2.9, rfd 0.18, and the gtk-rs 0.19 /\nglib 0.22 / webkit2gtk 3 stack it is built on, in the app's Linux pins and the\nvendored wdio WebDriver plugin. Deprecated remove_data_store,\ndata_store_identifier and icon_as_template move to the calls they forward to.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9A21JDBR3C86K1TEXZTQ8FA\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T11:36:16Z",
+          "tree_id": "b55cce91bb51ad40af49642de17ee9497376ccc7",
+          "url": "https://github.com/purlis/purlis/commit/a4674d824d3fe88bb746b435f43c5ec191a576b2"
+        },
+        "date": 1796732468303,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5870035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.581, 0.582, 0.587, 0.590, 0.592 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.391852,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.360, 16.380, 16.392, 16.394, 16.432 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.16948049999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.631, 100.872, 101.169, 102.325, 102.401 ms"
           }
         ]
       }
