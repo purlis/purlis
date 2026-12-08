@@ -749,9 +749,34 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
         ),
         (
-            // The same word where `env -S` splits it, or in an option of `env`'s: both were
-            // kept whole, so each substitution copied and read all before it (#9204: 15 s at
-            // 64 KB in a debug build, and 1.1 s in a release one).
+            // Options a wrapper's grammar cannot place, each holding a substitution: the
+            // command was placed again at each substitution, each placing read every option
+            // before it, and each option reported all the words after it (#9240: 4.3 s at 8 KB
+            // and over two minutes at 64 KB in release).
+            "options holding substitutions behind a wrapper",
+            Box::new(|b| format!("env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // And with no substitution: each option still reported all the words after it
+            // (#9240: 7.9 s at 64 KB in release).
+            "options no grammar places behind a wrapper",
+            Box::new(|b| format!("sudo {}", fill("-x ", b))),
+        ),
+        (
+            // Those options behind a coprocess and behind a runner that reads every word, where
+            // they were placed whole at each substitution all the same (#9255: 14 s and 31 s at
+            // 64 KB in release).
+            "options holding substitutions behind a coprocess",
+            Box::new(|b| format!("coproc env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            "options holding substitutions behind a runner",
+            Box::new(|b| format!("parallel {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // One word of substitutions where `env -S` splits it, or in an option of `env`'s:
+            // both were kept whole, so each substitution copied and read all before it (#9204:
+            // 15 s at 64 KB in a debug build, and 1.1 s in a release one).
             "substitutions in one word that env -S splits",
             Box::new(|b| format!("env -S x{}", fill("$(a<<A)", b))),
         ),
