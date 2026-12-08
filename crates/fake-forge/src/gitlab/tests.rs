@@ -1099,3 +1099,537 @@ fn protected_branches_carry_push_and_merge_access_levels() {
     assert_eq!(fx.get("protected_branches/release%2F*").status, 404);
     fx.no_unknown();
 }
+
+// --- issues, labels and milestones ---------------------------------------------------------------
+
+impl Fx {
+    /// A new issue titled `title`, with `more` beside the title; its `iid`.
+    fn open_issue(&self, title: &str, more: &Value) -> u64 {
+        let mut body = json!({"title": title});
+        if let (Some(body), Some(more)) = (body.as_object_mut(), more.as_object()) {
+            body.extend(more.clone());
+        }
+        let made = self.call("POST", "issues", &body);
+        assert_eq!(made.status, 201, "{}", made.body);
+        made.body["iid"].as_u64().unwrap()
+    }
+
+    /// A new milestone titled `title`; its `id`, which its endpoints name.
+    fn milestone(&self, title: &str) -> u64 {
+        let made = self.call("POST", "milestones", &json!({"title": title}));
+        assert_eq!(made.status, 201, "{}", made.body);
+        made.body["id"].as_u64().unwrap()
+    }
+}
+
+#[test]
+fn post_issues_numbers_by_iid_apart_from_merge_requests_and_reads_back() {
+    let fx = Fx::new();
+    fx.branch("fix", "a.txt", "a\n");
+    fx.open_mr("fix");
+
+    let made = fx.call(
+        "POST",
+        "issues",
+        &json!({"title": "Port the picker", "description": "Why.", "labels": "b,a"}),
+    );
+    let read = fx.get("issues/1");
+    let missing = fx.call("POST", "issues", &json!({"description": "no title"}));
+    let absent = fx.get("issues/9");
+
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(
+        made.body["iid"], 1,
+        "issues count apart from merge requests"
+    );
+    assert_eq!(made.body["state"], "opened");
+    assert_eq!(made.body["labels"], json!(["a", "b"]));
+    assert_eq!(made.body["milestone"], Value::Null);
+    assert_eq!(
+        made.body["web_url"],
+        "https://gitlab.com/group/proj/-/work_items/1"
+    );
+    assert_eq!(made.body["references"]["full"], "group/proj#1");
+    assert_eq!(read.status, 200);
+    assert_eq!(read.body["title"], "Port the picker");
+    assert_eq!(read.body["description"], "Why.");
+    assert_eq!(read.body["id"], made.body["id"]);
+    assert_eq!(missing.status, 400);
+    assert_eq!(missing.body, json!({"error": "title is missing"}));
+    assert_eq!(absent.status, 404);
+    assert_eq!(absent.body, json!({"message": "404 Not found"}));
+    fx.no_unknown();
+}
+
+#[test]
+fn get_issues_filters_by_state_labels_milestone_and_search_newest_first() {
+    let fx = Fx::new();
+    let v1 = fx.milestone("v1");
+    fx.open_issue("Port the picker", &json!({"labels": "ui"}));
+    fx.tick();
+    fx.open_issue(
+        "The picker crashes on an empty list",
+        &json!({"labels": "ui,bug", "milestone_id": v1}),
+    );
+    fx.tick();
+    fx.open_issue(
+        "Docs",
+        &json!({"description": "A picker crash, written up"}),
+    );
+    fx.tick();
+    fx.call("PUT", "issues/2", &json!({"state_event": "close"}));
+
+    let all = fx.get("issues");
+    let opened = fx.get("issues?state=opened");
+    let closed = fx.get("issues?state=closed");
+    let both_labels = fx.get("issues?labels=ui,bug&state=all");
+    let no_label = fx.get("issues?labels=None");
+    let in_v1 = fx.get("issues?milestone=v1");
+    let no_milestone = fx.get("issues?milestone=None");
+    let search = fx.get("issues?search=picker%20crash&per_page=5");
+    let oldest = fx.get("issues?order_by=created_at&sort=asc");
+    let updated = fx.get("issues?order_by=updated_at");
+
+    assert_eq!(iids(&all.body), [3, 2, 1]);
+    assert_eq!(iids(&opened.body), [3, 1]);
+    assert_eq!(iids(&closed.body), [2]);
+    assert_eq!(iids(&both_labels.body), [2]);
+    assert_eq!(iids(&no_label.body), [3]);
+    assert_eq!(iids(&in_v1.body), [2]);
+    assert_eq!(iids(&no_milestone.body), [3, 1]);
+    // Every word in the title, or every word in the description.
+    assert_eq!(iids(&search.body), [3, 2]);
+    assert_eq!(iids(&oldest.body), [1, 2, 3]);
+    assert_eq!(iids(&updated.body)[0], 2, "the close is the latest update");
+    fx.no_unknown();
+}
+
+#[test]
+fn get_issues_pages_a_hundred_at_a_time_as_purlis_reads_them() {
+    let fx = Fx::new();
+    for n in 0..101 {
+        fx.open_issue(&format!("Issue {n}"), &json!({}));
+    }
+
+    let first = fx.get("issues?state=all&per_page=100&page=1");
+    let second = fx.get("issues?state=all&per_page=100&page=2");
+
+    assert_eq!(first.body.as_array().unwrap().len(), 100);
+    assert_eq!(first.header("x-total"), Some("101"));
+    assert_eq!(first.header("x-next-page"), Some("2"));
+    assert_eq!(iids(&second.body), [1]);
+    assert_eq!(second.header("x-next-page"), Some(""));
+    fx.no_unknown();
+}
+
+#[test]
+fn put_issues_changes_title_body_labels_milestone_assignee_and_state() {
+    let fx = Fx::new();
+    let v1 = fx.milestone("v1");
+    fx.open_issue("Old", &json!({"labels": "a"}));
+    fx.tick();
+
+    let changed = fx.call(
+        "PUT",
+        "issues/1",
+        &json!({
+            "title": "New",
+            "description": "Body",
+            "labels": "x,y",
+            "milestone_id": v1,
+            "assignee_ids": [1],
+            "state_event": "close",
+        }),
+    );
+    fx.tick();
+    let more = fx.call(
+        "PUT",
+        "issues/1",
+        &json!({"add_labels": "z", "remove_labels": "x", "milestone_id": 0, "state_event": "reopen"}),
+    );
+    let missing = fx.call("PUT", "issues/9", &json!({"title": "x"}));
+
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    assert_eq!(changed.body["title"], "New");
+    assert_eq!(changed.body["description"], "Body");
+    assert_eq!(changed.body["labels"], json!(["x", "y"]));
+    assert_eq!(changed.body["milestone"]["id"], v1);
+    assert_eq!(changed.body["milestone"]["title"], "v1");
+    assert_eq!(changed.body["assignees"][0]["username"], "tanuki");
+    assert_eq!(changed.body["state"], "closed");
+    assert_eq!(changed.body["closed_at"], "2026-01-01T00:00:01.000Z");
+    assert_eq!(changed.body["closed_by"]["username"], "tanuki");
+    assert_eq!(more.body["labels"], json!(["y", "z"]));
+    assert_eq!(more.body["milestone"], Value::Null);
+    assert_eq!(more.body["state"], "opened");
+    assert_eq!(more.body["closed_at"], Value::Null);
+    assert_eq!(more.body["updated_at"], "2026-01-01T00:00:02.000Z");
+    assert_eq!(missing.status, 404);
+    fx.no_unknown();
+}
+
+#[test]
+fn an_issues_milestone_or_assignee_the_fake_does_not_know_is_an_unknown_row_and_changes_nothing() {
+    let fx = Fx::new();
+    fx.open_issue("One", &json!({}));
+
+    let milestone = fx.call(
+        "PUT",
+        "issues/1",
+        &json!({"milestone_id": 77, "title": "x"}),
+    );
+    let unknown_after_milestone = fx.forge.unknown().len();
+    let assignee = fx.call("PUT", "issues/1", &json!({"assignee_ids": [2]}));
+
+    assert_eq!(milestone.status, 404);
+    assert_eq!(unknown_after_milestone, 1);
+    assert_eq!(assignee.status, 404);
+    assert_eq!(fx.forge.unknown().len(), 2);
+    assert_eq!(fx.get("issues/1").body["title"], "One");
+}
+
+#[test]
+fn issue_notes_are_created_and_listed_in_the_order_asked() {
+    let fx = Fx::new();
+    fx.open_issue("One", &json!({}));
+
+    let first = fx.call("POST", "issues/1/notes", &json!({"body": "Seen again."}));
+    fx.tick();
+    fx.call("POST", "issues/1/notes", &json!({"body": "And again."}));
+    let empty = fx.call("POST", "issues/1/notes", &json!({"body": ""}));
+    let newest = fx.get("issues/1/notes");
+    let oldest = fx.get("issues/1/notes?sort=asc&order_by=created_at");
+    let none = fx.call("POST", "issues/9/notes", &json!({"body": "x"}));
+
+    assert_eq!(first.status, 201, "{}", first.body);
+    assert_eq!(first.body["noteable_type"], "Issue");
+    assert_eq!(first.body["noteable_iid"], 1);
+    assert_eq!(empty.status, 400);
+    assert_eq!(empty.body, json!({"error": "body is missing"}));
+    let bodies = |a: &Answer| -> Vec<String> {
+        a.body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["body"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(bodies(&newest), ["And again.", "Seen again."]);
+    assert_eq!(bodies(&oldest), ["Seen again.", "And again."]);
+    assert_eq!(fx.get("issues/1").body["user_notes_count"], 2);
+    assert_eq!(none.status, 404);
+    fx.no_unknown();
+}
+
+#[test]
+fn labels_an_issue_names_are_made_and_listed_with_their_counts() {
+    let fx = Fx::new();
+    let made = fx.call(
+        "POST",
+        "labels",
+        &json!({"name": "bug", "color": "#d9534f", "description": "Broken"}),
+    );
+    let again = fx.call(
+        "POST",
+        "labels",
+        &json!({"name": "bug", "color": "#000000"}),
+    );
+    let missing = fx.call("POST", "labels", &json!({}));
+    fx.open_issue("One", &json!({"labels": "bug,ui"}));
+    fx.open_issue("Two", &json!({"labels": "ui"}));
+    fx.call("PUT", "issues/2", &json!({"state_event": "close"}));
+
+    let plain = fx.get("labels");
+    let counted = fx.get("labels?with_counts=true&include_ancestor_groups=true");
+    let search = fx.get("labels?search=U");
+
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(made.body["color"], "#d9534f");
+    assert_eq!(again.status, 409);
+    assert_eq!(again.body, json!({"message": "Label already exists"}));
+    assert_eq!(missing.status, 400);
+    assert_eq!(
+        missing.body,
+        json!({"error": "name is missing, color is missing"})
+    );
+    let names = |a: &Answer| -> Vec<String> {
+        a.body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&plain), ["bug", "ui"]);
+    assert_eq!(
+        plain.body[1]["color"], "#6699cc",
+        "made by the issue's write"
+    );
+    assert_eq!(plain.body[0].get("open_issues_count"), None);
+    assert_eq!(counted.body[0]["open_issues_count"], 1);
+    assert_eq!(counted.body[1]["open_issues_count"], 1);
+    assert_eq!(counted.body[1]["closed_issues_count"], 1);
+    assert_eq!(names(&search), ["bug", "ui"]);
+    fx.no_unknown();
+}
+
+#[test]
+fn milestones_are_made_listed_closed_and_count_their_issues() {
+    let fx = Fx::new();
+    let made = fx.call(
+        "POST",
+        "milestones",
+        &json!({"title": "v1", "due_date": "2026-03-31", "start_date": "2026-01-01"}),
+    );
+    let v1 = made.body["id"].as_u64().unwrap();
+    let v2 = fx.milestone("v2");
+    let again = fx.call("POST", "milestones", &json!({"title": "v1"}));
+    fx.open_issue("One", &json!({"milestone_id": v1}));
+    fx.open_issue("Two", &json!({"milestone_id": v1}));
+    fx.open_issue("Three", &json!({"milestone_id": v2}));
+    fx.open_issue("Four", &json!({}));
+    fx.call("PUT", "issues/1", &json!({"state_event": "close"}));
+
+    let progress = fx.get("issues_statistics?milestone=v1");
+    let everything = fx.get("issues_statistics");
+    let issues = fx.get(&format!("milestones/{v1}/issues"));
+    let closed = fx.call(
+        "PUT",
+        &format!("milestones/{v2}"),
+        &json!({"state_event": "close"}),
+    );
+    let active = fx.get("milestones?state=active");
+    let all = fx.get("milestones?per_page=100&page=1");
+    let read = fx.get(&format!("milestones/{v1}"));
+
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(made.body["iid"], 1);
+    assert_eq!(made.body["state"], "active");
+    assert_eq!(made.body["due_date"], "2026-03-31");
+    assert_eq!(made.body["start_date"], "2026-01-01");
+    assert_eq!(made.body["expired"], false);
+    assert_eq!(again.status, 400);
+    assert_eq!(
+        progress.body,
+        json!({"statistics": {"counts": {"all": 2, "closed": 1, "opened": 1}}})
+    );
+    assert_eq!(everything.body["statistics"]["counts"]["all"], 4);
+    assert_eq!(iids(&issues.body), [1, 2]);
+    assert_eq!(closed.body["state"], "closed");
+    assert_eq!(ids(&active.body), [v1]);
+    assert_eq!(ids(&all.body), [v2, v1]);
+    assert_eq!(read.body["title"], "v1");
+    assert_eq!(fx.get("milestones/9999").status, 404);
+    fx.no_unknown();
+}
+
+#[test]
+fn merging_into_main_closes_the_issues_its_description_says_it_closes() {
+    let fx = Fx::new();
+    for title in ["One", "Two", "Three", "Four", "Five"] {
+        fx.open_issue(title, &json!({}));
+    }
+    fx.branch("fix", "a.txt", "a\n");
+    let made = fx.call(
+        "POST",
+        "merge_requests",
+        &json!({
+            "source_branch": "fix",
+            "target_branch": "main",
+            "title": "Fix it",
+            "description": "Closes #1, #2 and group/proj#3.\n\nSee #4.",
+        }),
+    );
+    assert_eq!(made.status, 201, "{}", made.body);
+    fx.tick();
+
+    let merged = fx.call("PUT", "merge_requests/1/merge", &Value::Null);
+
+    assert_eq!(merged.status, 200, "{}", merged.body);
+    let closed = fx.get("issues?state=closed");
+    assert_eq!(iids(&closed.body), [3, 2, 1]);
+    assert_eq!(closed.body[0]["closed_at"], "2026-01-01T00:00:01.000Z");
+    assert_eq!(closed.body[0]["closed_by"]["username"], "tanuki");
+    assert_eq!(iids(&fx.get("issues?state=opened").body), [5, 4]);
+    fx.no_unknown();
+}
+
+#[test]
+fn merging_into_another_branch_closes_nothing() {
+    let fx = Fx::new();
+    fx.open_issue("One", &json!({}));
+    let main = fx.forge.tip("main").unwrap();
+    fx.set("release", &main);
+    fx.branch("fix", "a.txt", "a\n");
+    fx.call(
+        "POST",
+        "merge_requests",
+        &json!({"source_branch": "fix", "target_branch": "release", "title": "Fix", "description": "Fixes #1"}),
+    );
+
+    let merged = fx.call("PUT", "merge_requests/1/merge", &Value::Null);
+
+    assert_eq!(merged.status, 200, "{}", merged.body);
+    assert_eq!(fx.get("issues/1").body["state"], "opened");
+    fx.no_unknown();
+}
+
+#[test]
+fn the_closing_pattern_reads_gitlabs_keywords_lists_and_references() {
+    use super::closing_iids;
+    assert_eq!(closing_iids("Closes #4"), [4]);
+    assert_eq!(closing_iids("closed: #4"), [4]);
+    assert_eq!(closing_iids("FIXES #1, #2, and #3"), [1, 2, 3]);
+    assert_eq!(closing_iids("Resolving group/proj#5 and #6"), [5, 6]);
+    assert_eq!(
+        closing_iids("Implements https://gitlab.com/group/proj/-/issues/7"),
+        [7]
+    );
+    assert_eq!(
+        closing_iids("fix https://gitlab.com/group/proj/-/work_items/8"),
+        [8]
+    );
+    assert_eq!(closing_iids("Closes #4\nRelated to #5"), [4]);
+    assert_eq!(
+        closing_iids("See #4. Unfixes #5. other/proj#6"),
+        Vec::<u64>::new()
+    );
+    assert_eq!(closing_iids("Closes other/proj#6"), Vec::<u64>::new());
+}
+
+// --- the recorded answers' shapes --------------------------------------------------------------
+
+/// Where `fake` lacks a key `recorded` has, or holds another kind of value there. A `null` in
+/// the recording says nothing of the kind; a list's first items are compared.
+fn shape_gaps(recorded: &Value, fake: &Value, at: &str, gaps: &mut Vec<String>) {
+    match (recorded, fake) {
+        (Value::Null, _) => {}
+        (Value::Object(r), Value::Object(f)) => {
+            for (key, value) in r {
+                let here = format!("{at}.{key}");
+                match f.get(key) {
+                    Some(f) => shape_gaps(value, f, &here, gaps),
+                    None => gaps.push(format!("{here} is missing")),
+                }
+            }
+        }
+        (Value::Array(r), Value::Array(f)) => match (r.first(), f.first()) {
+            (Some(r), Some(f)) => shape_gaps(r, f, &format!("{at}[]"), gaps),
+            (Some(_), None) => gaps.push(format!("{at} is an empty list")),
+            _ => {}
+        },
+        (Value::Bool(_), Value::Bool(_))
+        | (Value::Number(_), Value::Number(_))
+        | (Value::String(_), Value::String(_)) => {}
+        (r, f) => gaps.push(format!("{at} is {f}, where the recording has {r}")),
+    }
+}
+
+/// Replays each REST exchange of `recordings/gitlab/<name>.json` whose path is one of the
+/// project's issues', against the fake, and returns where an answer's shape is not the
+/// recorded one.
+fn recorded_shape_gaps(fx: &Fx, name: &str) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../purlis-core/tests/forge_contract/gitlab")
+        .join(format!("{name}.json"));
+    let recording: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("the recording reads"))
+            .expect("the recording is JSON");
+    let mut gaps = Vec::new();
+    let mut replayed = 0;
+    for exchange in recording["exchanges"].as_array().expect("exchanges") {
+        let rest = &exchange["call"]["endpoint"]["rest"];
+        let Some(below) = rest["path"]
+            .as_str()
+            .and_then(|p| p.strip_prefix("projects/acme%2Fapi/"))
+            .filter(|p| p.starts_with("issues"))
+        else {
+            continue;
+        };
+        let method = rest["method"].as_str().unwrap_or("GET");
+        let mut body = serde_json::Map::new();
+        for field in exchange["call"]["fields"].as_array().into_iter().flatten() {
+            let (kind, pair) = field
+                .as_object()
+                .and_then(|f| f.iter().next())
+                .expect("a field");
+            let (k, v) = (pair[0].as_str().unwrap(), pair[1].as_str().unwrap());
+            let value = if kind == "typed" {
+                serde_json::from_str(v).unwrap_or_else(|_| json!(v))
+            } else {
+                json!(v)
+            };
+            body.insert(k.to_owned(), value);
+        }
+        let body = if body.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(body)
+        };
+        let answer = fx.call(method, below, &body);
+        assert!(
+            (200..300).contains(&answer.status),
+            "{name}: {method} {below} answered {}: {}",
+            answer.status,
+            answer.body
+        );
+        let out = exchange["reply"]["out"]
+            .as_str()
+            .expect("a recorded answer");
+        let recorded: Value = serde_json::from_str(out).expect("the recorded answer is JSON");
+        shape_gaps(
+            &recorded,
+            &answer.body,
+            &format!("{name}: {method} {below}"),
+            &mut gaps,
+        );
+        replayed += 1;
+    }
+    assert!(replayed > 0, "{name} has no issue exchange to replay");
+    gaps
+}
+
+#[test]
+fn the_fakes_issue_answers_have_the_shapes_the_gitlab_recordings_hold() {
+    // Each makes issue 12, and `add_comment` then comments on it.
+    for name in ["create", "add_comment"] {
+        let fx = Fx::new();
+        for n in 1..=11 {
+            fx.open_issue(&format!("Issue {n}"), &json!({}));
+        }
+        let gaps = recorded_shape_gaps(&fx, name);
+        assert!(gaps.is_empty(), "{gaps:#?}");
+        fx.no_unknown();
+    }
+
+    let fx = Fx::new();
+    fx.open_issue(
+        "Port the picker",
+        &json!({"description": "What the todo said."}),
+    );
+    fx.open_issue(
+        "The picker crashes on an empty list",
+        &json!({"description": "It crashes."}),
+    );
+    let gaps = recorded_shape_gaps(&fx, "search");
+    assert!(gaps.is_empty(), "{gaps:#?}");
+
+    // `read` asks for issue 12, assigned and in a milestone.
+    let fx = Fx::new();
+    let v1 = fx.milestone("v1");
+    fx.call(
+        "PUT",
+        &format!("milestones/{v1}"),
+        &json!({"due_date": "2026-10-31"}),
+    );
+    for n in 1..=12 {
+        fx.open_issue(
+            &format!("Issue {n}"),
+            &json!({"labels": "charter::ws::alpha", "milestone_id": v1, "assignee_ids": [1]}),
+        );
+    }
+    fx.call("PUT", "issues/12", &json!({"state_event": "close"}));
+    let gaps = recorded_shape_gaps(&fx, "read");
+    assert!(gaps.is_empty(), "{gaps:#?}");
+    fx.no_unknown();
+}
