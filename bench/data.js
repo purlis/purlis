@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796733492561,
+  "lastUpdate": 1796735763141,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72954,6 +72954,48 @@ window.BENCHMARK_DATA = {
             "value": 100.83790200000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.505, 100.780, 100.838, 101.407, 102.324 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "46bfec93365bf8de806a89ac1e7f8f4bf406ea89",
+          "message": "forge-live: a refused per-run branch is moved or named, and GitHub's job-exit line is no finding (#9274)\n\nThe nightly of 2026-12-07 (run 47858550461) was the first to run the per-run\nscene (#9144) and the scenarios (#9147) live, and every write under live/**\non the fixture was refused: seven cases with a bare 'Reference update failed'\n(HTTP 422) from POST git/refs, and j4-push-and-repush with git's exit 1 and\nnothing more.\n\n- live::branch_at: a refused branch that an earlier try left at the same name\n  is force-moved to the commit; otherwise the run names what blocks it (a\n  branch named as a folder above it, such as 'live', or a rule that applies to\n  it, with its ruleset id), or says the token's Contents write is left to check.\n- The scenario runner keeps git's own words for a failed push and adds them to\n  a scenario's differences.\n- github_annotations leaves out GitHub's own '.github' line 'Process completed\n  with exit code N.': it says only that the check failed. The recording now\n  carries it, as GitHub sends it.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9AK8PSEAX02CA6V5HG2DKQP\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T12:24:39Z",
+          "tree_id": "2bfcef6f7287d961f0399f14a5f45e7ba8e6e00d",
+          "url": "https://github.com/purlis/purlis/commit/46bfec93365bf8de806a89ac1e7f8f4bf406ea89"
+        },
+        "date": 1796735752732,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.339656,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.319, 0.324, 0.340, 0.342, 0.353 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.693293500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.198, 16.234, 16.693, 16.705, 16.706 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2058665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.705, 101.115, 101.206, 101.280, 102.459 ms"
           }
         ]
       }
