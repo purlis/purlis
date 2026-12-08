@@ -232,6 +232,65 @@ fn a_public_repo_is_named_as_public_and_its_issue_carries_no_workspace_label() {
     assert_eq!(recorded.unspent(), Vec::new());
 }
 
+/// FW-8's acceptance (#736): an item created on a public repo carries no label, yet stays the
+/// workspace's. Its link is a line in the work link log naming the todo's key, and the alias the
+/// promote writes carries that link to the issue; no label is read to find it.
+#[test]
+fn an_issue_promoted_on_a_public_repo_carries_no_label_and_stays_the_workspaces_item() {
+    let (tmp, ws) = project(&["api"]);
+    let root = tmp.path();
+    let stem = the_picker(&ws);
+    let todo = TrackerKey::todo("alpha", &stem).unwrap();
+    log::append(
+        root,
+        "alpha",
+        DEVICE,
+        stamp(1)
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .unwrap()
+            .timestamp(),
+        &Op::link(todo.clone()),
+    )
+    .unwrap();
+    let (backend, recorded) = github(json!([
+        about("public", true),
+        created(json!([{"text": ["title", "Port the picker"]},
+                        {"text": ["body", "The old one is slow."]}]))
+    ]));
+    let target = target(root, "alpha", None).unwrap();
+    let promoted = promote(
+        &ws,
+        &stem,
+        &target,
+        backend.as_ref(),
+        &Caller::command(),
+        DEVICE,
+        stamp(2),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        recorded.unspent(),
+        Vec::new(),
+        "the issue was created with no label"
+    );
+    let issue = TrackerKey::parse("github:github.com/acme/api#12").unwrap();
+    assert_eq!(promoted.item.key, issue);
+
+    let folded = log::fold(root);
+    assert_eq!(
+        folded.items_of("alpha"),
+        [issue.clone()],
+        "the workspace still holds the item, as the issue it became"
+    );
+    let listed = list::of(&ws, &folded).unwrap();
+    assert_eq!(
+        listed.iter().map(|l| &l.key).collect::<Vec<_>>(),
+        [&issue],
+        "the Work list shows the issue once, and not the closed todo"
+    );
+}
+
 #[test]
 fn a_repo_that_takes_no_issue_is_refused_before_anything_is_sent() {
     let (tmp, ws) = project(&["api"]);
