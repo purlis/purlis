@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796695890179,
+  "lastUpdate": 1796702356867,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72618,6 +72618,48 @@ window.BENCHMARK_DATA = {
             "value": 100.947471,
             "unit": "ms",
             "extra": "median of 5 runs: 100.660, 100.858, 100.947, 101.572, 101.764 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a",
+          "message": "Substitutions in one env -S word or one option are read in linear time (#9204) (#9252)\n\n* A command's substitutions are each asked about a prefix of its words, read once (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* Linear-time rows for substitutions of two heredocs each, and a long word read once (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* coproc's name settles only once the word after it is read; changelog (#8861)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M97FJVWJCX20V28G59962F8W\nPurlis-Persona: steward\n\n* Substitutions behind a wrapper, coproc's name or a descriptor are read in linear time (#9194)\n\nA long word with a substitution in it is handed to the walk as a short word it reads the\nsame, and the walk's answer is kept until the words or that stand-in change. A descriptor\nwith a whole word after it that is no redirection settles as the program. The prefix test\nis a proptest.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98B63J67Q1ZTDT3VYFXPSYZ\nPurlis-Persona: steward\n\n* WIP, not ready: spell a substitution-filled word for env -S and env -x in linear time (#9204)\n\nThe equivalence test still fails on some quote and backslash forms. Do not push or merge.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98HVP99CYHZC3K6RTHGF0NN\nPurlis-Persona: steward\n\n* Substitutions in one env -S word or one option are read in linear time (#9204)\n\nA word full of substitutions was handed to the walk whole once an option that\nsplits a string had been read, and whenever it was an option. Both now have a\nshort spelling when they hold no quote and no backslash, and the unchanged front\nof a long word is no longer copied to ask whether the answer is the last one.\nQuoted and backslashed forms are read as before (#9219).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M98HVP99CYHZC3K6RTHGF0NN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T03:13:59Z",
+          "tree_id": "8880962a6cac3073fcb1a89c598335b5a5bfb26c",
+          "url": "https://github.com/purlis/purlis/commit/bf403a61d6a447155b9cc7f3e1d7ea9529e4f39a"
+        },
+        "date": 1796702345374,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5055025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.497, 0.500, 0.506, 0.512, 0.520 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5410685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.083, 16.330, 16.541, 16.596, 16.684 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 103.5311845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.599, 102.312, 103.531, 104.615, 105.349 ms"
           }
         ]
       }
