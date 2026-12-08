@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796732480381,
+  "lastUpdate": 1796733492561,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72912,6 +72912,48 @@ window.BENCHMARK_DATA = {
             "value": 101.16948049999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.631, 100.872, 101.169, 102.325, 102.401 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e961f5f92bd78648fd856b403f015efea7f16217",
+          "message": "Seal key: no ownership probe off macOS, a key only held is never given up, an empty undeletable list never stops the press (#9222) (#9224)\n\nL2: off macOS owned_here answers owned without the delete-and-add probe\n(gated on cfg!(target_os = \"macos\")), which removes the loss window.\nL3: write_back keeps a key only the process holds when a foreign item is\nwhere it goes; pending keeps an OnlyHeld key and makes it at rest again.\nL1: a list of replaced planes macOS will not delete is left even where no\nnew list was written: then no list names a plane, and none is vouched for.\nNit: Settings > Policy numbers a press's answer like the reads.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M993YPPN87V2SVM1FV1R36KJ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T11:47:34Z",
+          "tree_id": "f37a16a4472dc7bdfdf4bfb1dd40017529bceb69",
+          "url": "https://github.com/purlis/purlis/commit/e961f5f92bd78648fd856b403f015efea7f16217"
+        },
+        "date": 1796733484945,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.56044,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.558, 0.560, 0.564, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3504175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.184, 16.216, 16.350, 16.351, 16.436 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.83790200000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.505, 100.780, 100.838, 101.407, 102.324 ms"
           }
         ]
       }
