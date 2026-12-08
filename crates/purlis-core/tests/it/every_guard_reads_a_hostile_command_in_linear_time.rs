@@ -959,9 +959,124 @@ fn family_time(root: &Path, which: usize, cmd: &str) -> Duration {
     })
 }
 
+/// The families each test below times, in [`families`]' order: one test a family, so they run in
+/// parallel and each stays well inside the module's `slow-timeout`, where one test of them all
+/// took 483 s of its 900 on a runner (#9271).
+const TIMED_ONE_A_TEST: [&str; 12] = [
+    "the leak guard",
+    "the line with its defaults taken",
+    "the one-credential guard",
+    "the project-root guards",
+    "the release floor",
+    "the substitution guards",
+    "the handoff guard",
+    "the consent-spelling guard",
+    "the hook-skip guard",
+    "the project-lock guard",
+    "the clone update guard",
+    "the project-root update guard",
+];
+
 #[test]
-fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length() {
+fn every_guard_family_has_a_linear_time_test_of_its_own() {
     purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let names: Vec<&str> = families(dir.path()).iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, TIMED_ONE_A_TEST);
+}
+
+#[test]
+fn the_leak_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length("the leak guard");
+}
+
+#[test]
+fn the_line_with_its_defaults_taken_is_read_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
+        "the line with its defaults taken",
+    );
+}
+
+#[test]
+fn the_one_credential_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
+        "the one-credential guard",
+    );
+}
+
+#[test]
+fn the_project_root_guards_read_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
+        "the project-root guards",
+    );
+}
+
+#[test]
+fn the_release_floor_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length("the release floor");
+}
+
+#[test]
+fn the_substitution_guards_read_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
+        "the substitution guards",
+    );
+}
+
+#[test]
+fn the_handoff_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length("the handoff guard");
+}
+
+#[test]
+fn the_consent_spelling_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
+        "the consent-spelling guard",
+    );
+}
+
+#[test]
+fn the_hook_skip_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length("the hook-skip guard");
+}
+
+#[test]
+fn the_project_lock_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
+        "the project-lock guard",
+    );
+}
+
+#[test]
+fn the_clone_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
+        "the clone update guard",
+    );
+}
+
+#[test]
+fn the_project_root_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
+        "the project-root update guard",
+    );
+}
+
+/// The family named `family` of [`families`] reads every hostile shape in time proportional to
+/// its length: each of the two steps within [`FAMILY_ALLOWANCE`], and the two together within
+/// [`FAMILY_SPAN_ALLOWANCE`].
+fn the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(named: &str) {
     let dir = tempfile::tempdir().expect("a directory");
     let root = dir.path();
     // A project root with a git directory and a chat folder in it, so the project-lock guard
@@ -972,6 +1087,7 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
     // the project's and the clone update guard reads it (qw349).
     std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
     let names: Vec<&str> = families(root).iter().map(|(name, _)| *name).collect();
+    assert!(names.contains(&named), "no family is named {named}");
     // At the nesting cap: the deepest a command any guard reads may go. Two pairs of sizes: the
     // square of a line read in a fraction of a millisecond at 16 KB hides under the allowance,
     // and shows at four times that (#7709, round 4). Each shape's commands are made here: a
@@ -984,7 +1100,7 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
         // Inside the caps, so it is the guards that are measured.
         assert_eq!(guardcaps::refusal(&sizes[2]), None, "{shape}");
         let mut wrong = Vec::new();
-        for (which, family) in names.iter().enumerate() {
+        for (which, family) in names.iter().enumerate().filter(|(_, name)| **name == named) {
             // The project-root and hook-skip guards read this one faster than linearly on main
             // as well (b013530d94, in release: about 18 ms at 16 KB and 179 ms at 64 KB, and 14
             // ms and 155 ms, the same as here), so it is #7838's to fix, not #7709's. Every
