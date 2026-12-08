@@ -1268,8 +1268,11 @@ fn place(toks: &[String], exact: bool) -> Invocation {
                     let value = value.replace("\\_", " ");
                     let unpacked = shellseg::posix_split(&value)
                         .unwrap_or_else(|_| shellseg::py_split(&value));
-                    for (k, word) in unpacked.into_iter().enumerate() {
-                        toks.insert(k, word);
+                    // Pushed onto the front from the last word back, each in constant time: put
+                    // in place one by one, each moved the words after it, so a long packed
+                    // string before a long tail cost their product (#9258).
+                    for word in unpacked.into_iter().rev() {
+                        toks.push_front(word);
                     }
                     continue;
                 }
