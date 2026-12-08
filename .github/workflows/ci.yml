@@ -1079,7 +1079,9 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 45, not 30: after the rust and Tauri 2.13 bumps (#9246, #9268) a cold run outgrew 30 minutes
+    # in its last clippy, and a run cut short saved no cache, so every run on `main` stayed cold.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tauri's Linux build dependencies
@@ -1090,9 +1092,12 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
         with:
           components: rustfmt, clippy
+      # `cache-on-failure` so a run on `main` that fails or is cut short still saves what it
+      # compiled, and the next one starts warm.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       # tauri::generate_context! reads the built frontend, so it has to exist before clippy.
       - run: mkdir -p app/dist
       - run: cargo fmt --all --check
