@@ -362,6 +362,12 @@ log = { version = "0.4", features = ["std"] }
 name = "it"
 path = "tests/it/main.rs"
 
+# The guard oracle probe (O1 of the guard plan): what the Linux CI runner allows, reported as
+# counts. A no-op anywhere but GitHub Actions on Linux. A draft probe, never landed.
+[[test]]
+name = "guard_oracle_probe"
+path = "tests/guard_oracle_probe/main.rs"
+
 [lints]
 workspace = true
 
@@ -369,7 +375,14 @@ workspace = true
 # The time a test's own thread spends on the CPU (`clock_gettime(CLOCK_THREAD_CPUTIME_ID)`): the
 # guards' linear-time tests compare two sizes by it, which a loaded machine moves far less than it
 # moves the wall clock (#8868). The `rustix` below, with `time` too.
-rustix = { version = "1", features = ["time"] }
+# `process` too, for the guard oracle probe (O1): a subreaper, and killing and waiting what it
+# catches, as safe calls.
+rustix = { version = "1", features = ["time", "process"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# The guard oracle probe (O1) asks whether an inotify watch sees a read. Already in the lockfile
+# through `notify`; without its async stream.
+inotify = { version = "0.11", default-features = false }
 
 [target."cfg(unix)".dependencies]
 # The session host's browsers (#2012): the engine and the host's seam it is started behind; and
