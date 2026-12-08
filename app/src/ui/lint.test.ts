@@ -29,8 +29,9 @@ describe("the families' lint", () => {
 
   it("turns every family's rule on, as an error, on a screen", async () => {
     const config = await eslint.calculateConfigForFile("src/Planted.tsx");
+    expect(config, "a screen's file is linted").toBeDefined();
     for (const name of Object.keys(purlisUi.rules)) {
-      const level = [config.rules?.[`purlis/${name}`]].flat()[0];
+      const level = [config?.rules?.[`purlis/${name}`]].flat()[0];
       expect([2, "error"], name).toContain(level);
     }
   });
