@@ -3944,6 +3944,9 @@ fn prints_a_named_program(word: &str, program: &str) -> bool {
 /// Whether `reading` is an `eval` whose script's first word, the program it runs, is one a
 /// substitution builds and names `program` in ([`prints_a_named_program`]).
 fn evals_a_named_print(reading: &shellseg::Reading, program: &str) -> bool {
+    if !reading.own.iter().any(|w| shellwrap::basename(w) == "eval") {
+        return false;
+    }
     let (prog, ..) = shellwrap::split_env(&reading.own);
     if shellwrap::basename(&prog) != "eval" {
         return false;
