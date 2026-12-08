@@ -3873,6 +3873,16 @@ pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
             Some(span) => spans.push(span),
             None => out.unread = true,
         }
+        // A substitution that builds the program and names it may print its arguments too
+        // (`$(echo git add -A)`, the script `eval` or `sh -c` is handed in `"$(printf … git …)"`):
+        // what runs is known only when the shell runs it, so it is unread (#9253).
+        if reading
+            .own_source
+            .get(built.at)
+            .is_some_and(|word| prints_a_named_program(word, program))
+        {
+            out.unread = true;
+        }
     }
     if spans.is_empty() {
         return out;
@@ -3916,6 +3926,13 @@ pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
         })
         .collect();
     out
+}
+
+/// Whether `word`, a program the shell builds, as the source spells it, holds a command
+/// substitution whose text names `program`: what it prints may be the program and its
+/// arguments, which no reading of the word as the program alone sees.
+fn prints_a_named_program(word: &str, program: &str) -> bool {
+    (word.contains("$(") || word.contains('`')) && shellwrap::may_name(word, program)
 }
 
 /// Whether `text` may name `name` in a word other than the name of an assignment

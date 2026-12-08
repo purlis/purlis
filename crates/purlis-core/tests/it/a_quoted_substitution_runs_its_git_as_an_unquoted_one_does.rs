@@ -212,3 +212,45 @@ fn a_quoted_substitution_that_runs_no_git_write_is_let_through() {
         }
     }
 }
+
+/// A string a shell, `eval` or a runner is handed that a substitution builds is known only when
+/// the shell runs it: where what builds it names git, it is refused unread, as a program the
+/// shell names is.
+#[test]
+fn a_string_a_substitution_builds_for_a_shell_to_run_is_held_where_it_may_name_git() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(&[
+        "$(echo {line})",
+        "`echo {line}`",
+        "true; $(printf '%s ' {line})",
+        "bash -c \"$(echo {line})\"",
+        "bash -c \"`echo {line}`\"",
+        "eval $(echo {line})",
+        "eval \"$(echo {line})\"",
+        "eval \"$(printf '%s' '{line}')\"",
+        "watch \"$(echo {line})\"",
+        "sh -c \"$(printf '%s\\n' '{line}')\"",
+    ]));
+}
+
+/// …and one built from a command that names no git is read as what it is: a program that sets
+/// the shell up, as `eval "$(ssh-agent -s)"` does.
+#[test]
+fn a_string_a_substitution_builds_from_no_git_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for cmd in [
+        "eval \"$(ssh-agent -s)\"",
+        "eval \"$(direnv export bash)\"",
+        "bash -c \"$(cat ./setup.sh)\"",
+    ] {
+        for (name, cwd) in p.folders() {
+            assert_eq!(
+                p.refusal_for(cmd, cwd, &p.workspace),
+                None,
+                "{cmd:?} from {name}"
+            );
+        }
+    }
+}
