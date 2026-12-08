@@ -893,7 +893,30 @@ fn pressed_in(
         head,
         seen,
         backend_of,
+        &|| project.moved(),
     )
+}
+
+/// **The forge a press reaches, telling `marked` before the first question it asks**: by then
+/// the ask is marked as being performed, so the window draws it so (#9156).
+struct Marked<'a> {
+    forge: ByForge<'a>,
+    marked: &'a dyn Fn(),
+}
+
+impl mergehold::MergeForge for Marked<'_> {
+    fn at(&self, key: &MergeKey) -> Result<mergehold::At, String> {
+        (self.marked)();
+        self.forge.at(key)
+    }
+
+    fn merge_at(&self, key: &MergeKey, squash: bool) -> Result<mergehold::Merged, String> {
+        self.forge.merge_at(key, squash)
+    }
+
+    fn enqueue_at(&self, key: &MergeKey, squash: bool) -> Result<mergehold::Merged, String> {
+        self.forge.enqueue_at(key, squash)
+    }
 }
 
 /// What View changes says where the forge has the request at another head or base than its
@@ -927,7 +950,9 @@ pub(crate) fn answered(project: &dyn Project, session: u32, merge: bool) {
 }
 
 /// The press of chat `session`'s ask in `holds`, shown `seen`, through the forge its repo is on,
-/// which `backend_of` makes the client of: the forge's own, in the app.
+/// which `backend_of` makes the client of: the forge's own, in the app. `marked` is called once
+/// the ask is marked as being performed ([`Marked`]).
+#[allow(clippy::too_many_arguments)]
 fn press(
     holds: &MergeHolds,
     session: u32,
@@ -936,13 +961,17 @@ fn press(
     head: &str,
     seen: Seen,
     backend_of: &dyn Fn(&OnForge) -> Box<dyn ForgeBackend>,
+    marked: &dyn Fn(),
 ) -> Result<(), String> {
     let (key, on) = waiting(holds, session, repo, number, head)?;
     let backend = backend_of(&on);
-    let forge = ByForge {
-        backend: backend.as_ref(),
-        caller: Caller::window(),
-        path: on.path.clone(),
+    let forge = Marked {
+        forge: ByForge {
+            backend: backend.as_ref(),
+            caller: Caller::window(),
+            path: on.path.clone(),
+        },
+        marked,
     };
     let pressed = holds
         .holds

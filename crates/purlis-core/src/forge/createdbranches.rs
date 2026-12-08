@@ -15,13 +15,20 @@
 //! made again at the same path has another one). `tip` is the commit that push left the branch at.
 //!
 //! **A chat may move a branch only from the tip it last put there.** For one `(host, repo id,
-//! branch)` **the last line decides** ([`tip_of`]): a push line makes its project and chat the
-//! owner and its `tip` the branch's tip; a `gone` line of that chat makes nobody. The route reads
+//! branch)` **the push line that stands decides** ([`tip_of`]): the last push line makes its project
+//! and chat the owner and its `tip` the branch's tip, until a `gone` line of that chat ends it.
+//! The route reads
 //! this at every update it checks, not once at a run's start, and lets an update through only when
 //! its old id *is* that tip. So a branch deleted and made again (by a colleague, or by another chat
-//! through the route, whose push line becomes the last), or pushed to by anyone else, has another
+//! the person let push it, whose line becomes the last), or pushed to by anyone else, has another
 //! tip and the update is refused, whether or not a `gone` line was written and whether or not the
 //! chat's run read an advertisement.
+//!
+//! **The route does not make a name again while its record is another chat's** (#7848,
+//! [`held_by_another`]): a forge that deleted the branch after a merge leaves the record standing,
+//! and a second chat's push of the name would end it with no press of the person's. **Once that
+//! chat has ended, the app frees the name itself** where the forge no longer lists the branch
+//! (#9196, [`free_ended`]).
 //!
 //! **A record is never inherited**: a chat with another id (a resumed chat gets one) owns none of
 //! them, and neither does a chat of another project with the same id; the route refuses every
@@ -41,7 +48,8 @@
 //!
 //! **A `gone` line is an earlier end of the record**, not the guard: the route reads the forge's
 //! advertisement of the repo before a push, and a recorded branch it does not list gets a `gone`
-//! line ([`forget`]), **naming the chat whose route read it**, and it ends that chat's record
+//! line ([`forget`]), **naming the chat whose route read it** (or, from [`free_ended`], the ended
+//! chat whose record the app's own read ends), and it ends that chat's record
 //! only: a merge can delete a chat's head branch and another chat make the name again through the
 //! route before the first chat's route notes what it read, and that `gone` ends nothing of the
 //! other chat's (#7848). A branch made again, by this chat or another through the route, is a new
@@ -53,6 +61,7 @@
 //! as JSON is skipped; what an update needs is a tip that line would have had to supply, so the
 //! worst a skipped line does is leave an older tip that the forge itself no longer holds.
 
+use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -242,6 +251,121 @@ pub fn forget(
     append(config_root, &lines)
 }
 
+/// **Ends the records of ended chats' branches the forge no longer lists** (#9196; ADR 0128,
+/// amended 2026-12-07): of the project `project_id` alone, each record that stands whose chat
+/// `ended` names and whose branch `listed` answers is not there gets that chat's `gone` line
+/// ([`forget`]). `listed` is the app's own read of the forge, and **any error of it ends
+/// nothing and stops the sweep**: a forge that refuses or limits is not asked again for the
+/// branches after it. `ended` is asked again after the forge answers, and the record read again, so a
+/// chat open once more, or a line written meanwhile, keeps its name.
+///
+/// At most `most` branches are asked about, starting at the `from`th of them and going round.
+/// A caller that starts the next sweep at [`Swept::next`] reaches them all, past the one a
+/// sweep stopped at.
+pub fn free_ended(
+    config_root: &Path,
+    project_id: &str,
+    ended: &dyn Fn() -> BTreeSet<String>,
+    listed: &dyn Fn(&CreatedBranch) -> Result<bool, String>,
+    from: usize,
+    most: usize,
+) -> io::Result<Swept> {
+    let text = match std::fs::read_to_string(file_in(config_root)) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Swept::default()),
+        read => read?,
+    };
+    let chats = ended();
+    let theirs: Vec<(Owner, CreatedBranch)> = standing_of(&text, project_id)
+        .into_iter()
+        .filter(|(owner, _)| chats.contains(&owner.chat))
+        .collect();
+    let len = theirs.len();
+    let start = from % len.max(1);
+    let mut swept = Swept::default();
+    let mut asked = 0;
+    let mut freed_at = Vec::new();
+    for (at, (owner, branch)) in theirs
+        .iter()
+        .enumerate()
+        .cycle()
+        .skip(start)
+        .take(most.min(len))
+    {
+        asked += 1;
+        match listed(branch) {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(why) => {
+                swept.unanswered = Some(why);
+                break;
+            }
+        }
+        let now = branch
+            .repo_id
+            .and_then(|repo_id| owner_line(config_root, &branch.host, repo_id, &branch.branch));
+        if now.as_ref() != Some(owner) || !ended().contains(&owner.chat) {
+            continue;
+        }
+        forget(
+            config_root,
+            project_id,
+            &owner.chat,
+            std::slice::from_ref(branch),
+        )?;
+        swept.freed.push(branch.clone());
+        freed_at.push(at);
+    }
+    // The first not asked about, counted in the list as it is without the ones freed.
+    let stop = (start + asked) % len.max(1);
+    swept.next = stop - freed_at.iter().filter(|at| **at < stop).count();
+    Ok(swept)
+}
+
+/// What one sweep of [`free_ended`] did.
+#[derive(Debug, Default)]
+pub struct Swept {
+    /// The records it ended.
+    pub freed: Vec<CreatedBranch>,
+    /// Where the next sweep starts.
+    pub next: usize,
+    /// Why it stopped early, where the forge did not answer.
+    pub unanswered: Option<String>,
+}
+
+/// Every record of the project `project_id` that stands in `text`, whatever its repo, with its
+/// owner, in the order its repo and then its branch was first seen.
+fn standing_of(text: &str, project_id: &str) -> Vec<(Owner, CreatedBranch)> {
+    let mut repos: Vec<(String, u64)> = Vec::new();
+    for line in text.lines() {
+        if let Ok(Line {
+            host,
+            repo_id: Some(repo_id),
+            ..
+        }) = serde_json::from_str::<Line>(line)
+            && !repos.iter().any(|(h, id)| *h == host && *id == repo_id)
+        {
+            repos.push((host, repo_id));
+        }
+    }
+    repos
+        .iter()
+        .flat_map(|(host, repo_id)| standing(text, host, *repo_id, None))
+        .filter_map(|(_, line)| {
+            let line = line?;
+            let owner = owner_in(&line).filter(|owner| owner.project == project_id)?;
+            let branch = CreatedBranch {
+                host: line.host,
+                repo: line.repo,
+                repo_id: line.repo_id,
+                branch: line.branch,
+                tip: owner.tip.clone(),
+                fast_forward_only: false,
+            };
+            Some((owner, branch))
+        })
+        .collect()
+}
+
 /// A full commit id: 40 (SHA-1) or 64 (SHA-256) hex digits.
 pub fn is_commit_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -319,8 +443,8 @@ fn standing(
     standing
 }
 
-/// Who the last line for `branch` of the repo `repo_id` on `host` makes its owner, and the tip it
-/// left: `(project id, chat, tip)`, **read from the file now**. `None` unless that line is a
+/// Who the push line that stands for `branch` of the repo `repo_id` on `host` makes its owner, and
+/// the tip it left: `(project id, chat, tip)`, **read from the file now**. `None` unless that line is a
 /// push with a project, a chat and a tip that reads.
 pub fn owner_of(
     config_root: &Path,
@@ -363,15 +487,48 @@ pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) ->
     let text = std::fs::read_to_string(file_in(config_root)).ok()?;
     let line = standing(&text, host, repo_id, Some(branch))
         .pop()
-        .and_then(|(_, line)| line)
-        .filter(|l| is_commit_id(&l.tip))?;
-    let project = line.project_id.filter(|p| !p.is_empty())?;
-    (!line.chat.is_empty()).then(|| Owner {
+        .and_then(|(_, line)| line)?;
+    owner_in(&line)
+}
+
+/// Who a push line makes the owner: `None` unless it has a project, a chat and a tip that reads.
+fn owner_in(line: &Line) -> Option<Owner> {
+    let project = line.project_id.clone().filter(|p| !p.is_empty())?;
+    (!line.chat.is_empty() && is_commit_id(&line.tip)).then(|| Owner {
         project,
-        chat: line.chat,
+        chat: line.chat.clone(),
         tip: line.tip.to_ascii_lowercase(),
         via: line.via,
     })
+}
+
+/// **Whether `branch`'s record is another chat's**: the push line that stands names an owner that
+/// [`owned_tip_for`] would not answer `chat` of `project_id` for (neither the chat itself nor,
+/// by `lineage`, its ended task). Making the name again through the route would end that record,
+/// so the route does not (#7848). A record file that is there and does not read is another's.
+pub fn held_by_another(
+    config_root: &Path,
+    project_id: &str,
+    chat: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    lineage: &dyn Fn(&str) -> bool,
+) -> bool {
+    match owner_read(config_root, host, repo_id, branch) {
+        Err(_) => true,
+        Ok(None) => false,
+        Ok(Some(_)) => owned_tip_for(
+            config_root,
+            project_id,
+            chat,
+            host,
+            repo_id,
+            branch,
+            lineage,
+        )
+        .is_none(),
+    }
 }
 
 /// [`tip_of`], or, where the branch's last line is a **route-confirmed push** ([`Via::Route`])
@@ -720,6 +877,84 @@ mod tests {
         assert_eq!(own(dir.path(), PROJECT, "chat-a"), ["work", "keep"]);
     }
 
+    /// Every way [`forget`] could end a record that is not the caller's (#7848).
+    #[test]
+    fn forget_ends_no_record_but_the_named_projects_named_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), PROJECT, "chat-a", &[made("work")]).unwrap();
+        // The same chat id in another project, another chat, and no chat or project at all.
+        for (project, chat) in [
+            (OTHER_PROJECT, "chat-a"),
+            (PROJECT, "chat-b"),
+            (PROJECT, ""),
+            ("", "chat-a"),
+        ] {
+            forget(dir.path(), project, chat, &[made("work")]).unwrap();
+            assert_eq!(
+                own(dir.path(), PROJECT, "chat-a"),
+                ["work"],
+                "{project:?} {chat:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn forget_with_no_chat_or_project_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        forget(dir.path(), PROJECT, "", &[made("work")]).unwrap();
+        forget(dir.path(), "", "chat-a", &[made("work")]).unwrap();
+        assert!(!file_in(dir.path()).exists());
+    }
+
+    #[test]
+    fn a_name_is_held_by_another_while_another_chats_record_of_it_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = |project: &str, chat: &str, lineage: bool| {
+            held_by_another(
+                dir.path(),
+                project,
+                chat,
+                "github.com",
+                REPO_ID,
+                "work",
+                &|_| lineage,
+            )
+        };
+        assert!(!held(PROJECT, "chat-b", false), "no record");
+        record_via(
+            dir.path(),
+            PROJECT,
+            "chat-a",
+            &[made("work")],
+            Some(Via::Route),
+        )
+        .unwrap();
+        assert!(!held(PROJECT, "chat-a", false), "its own");
+        assert!(held(PROJECT, "chat-b", false), "another chat's");
+        assert!(held(OTHER_PROJECT, "chat-a", false), "another project's");
+        assert!(
+            !held(PROJECT, "parent", true),
+            "an ended task's, by lineage"
+        );
+        forget(dir.path(), PROJECT, "chat-a", &[made("work")]).unwrap();
+        assert!(!held(PROJECT, "chat-b", false), "ended by its own chat");
+    }
+
+    #[test]
+    fn a_record_that_does_not_read_holds_every_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(file_in(dir.path())).unwrap();
+        assert!(held_by_another(
+            dir.path(),
+            PROJECT,
+            "chat-a",
+            "github.com",
+            REPO_ID,
+            "work",
+            &|_| false,
+        ));
+    }
+
     #[test]
     fn a_branch_made_again_by_another_chat_is_theirs_and_not_the_first_chats() {
         let dir = tempfile::tempdir().unwrap();
@@ -900,6 +1135,177 @@ mod tests {
             ),
             None
         );
+    }
+
+    fn ended(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    /// One sweep with `who` ended and the forge answering `answer` for every branch.
+    fn sweep(dir: &Path, who: &[&str], answer: Result<bool, String>) -> Vec<String> {
+        free_ended(dir, PROJECT, &|| ended(who), &|_| answer.clone(), 0, 100)
+            .unwrap()
+            .freed
+            .into_iter()
+            .map(|c| c.branch)
+            .collect()
+    }
+
+    #[test]
+    fn an_ended_chats_branch_the_forge_no_longer_lists_is_freed() {
+        let dir = tempfile::tempdir().unwrap();
+        record_via(dir.path(), PROJECT, "a", &[made("wip")], Some(Via::Route)).unwrap();
+        record_via(dir.path(), PROJECT, "a", &[made("held")], Some(Via::Allow)).unwrap();
+        assert_eq!(sweep(dir.path(), &["a"], Ok(false)), ["wip", "held"]);
+        assert!(own(dir.path(), PROJECT, "a").is_empty());
+    }
+
+    #[test]
+    fn a_live_chats_branch_stays_held_and_the_forge_is_not_asked_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), PROJECT, "live", &[made("wip")]).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let freed = free_ended(
+            dir.path(),
+            PROJECT,
+            &|| ended(&["another"]),
+            &|_| {
+                asked.set(asked.get() + 1);
+                Ok(false)
+            },
+            0,
+            100,
+        )
+        .unwrap();
+        assert!(freed.freed.is_empty());
+        assert_eq!(asked.get(), 0);
+        assert_eq!(own(dir.path(), PROJECT, "live"), ["wip"]);
+    }
+
+    #[test]
+    fn a_forge_that_does_not_answer_or_still_lists_the_branch_frees_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), PROJECT, "a", &[made("wip")]).unwrap();
+        assert!(sweep(dir.path(), &["a"], Err("502".into())).is_empty());
+        assert!(sweep(dir.path(), &["a"], Ok(true)).is_empty());
+        assert_eq!(own(dir.path(), PROJECT, "a"), ["wip"]);
+    }
+
+    #[test]
+    fn another_projects_record_is_neither_asked_about_nor_freed() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), OTHER_PROJECT, "a", &[made("wip")]).unwrap();
+        assert!(sweep(dir.path(), &["a"], Ok(false)).is_empty());
+        assert_eq!(own(dir.path(), OTHER_PROJECT, "a"), ["wip"]);
+    }
+
+    #[test]
+    fn a_chat_open_again_by_the_time_the_forge_answers_keeps_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), PROJECT, "a", &[made("wip")]).unwrap();
+        let reopened = std::cell::Cell::new(false);
+        let freed = free_ended(
+            dir.path(),
+            PROJECT,
+            &|| {
+                if reopened.get() {
+                    ended(&[])
+                } else {
+                    ended(&["a"])
+                }
+            },
+            &|_| {
+                reopened.set(true);
+                Ok(false)
+            },
+            0,
+            100,
+        )
+        .unwrap();
+        assert!(freed.freed.is_empty());
+        assert_eq!(own(dir.path(), PROJECT, "a"), ["wip"]);
+    }
+
+    #[test]
+    fn a_record_moved_while_the_forge_was_asked_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        record(dir.path(), PROJECT, "a", &[made("wip")]).unwrap();
+        let freed = free_ended(
+            dir.path(),
+            PROJECT,
+            &|| ended(&["a"]),
+            &|_| {
+                let mut moved = made("wip");
+                moved.tip = "b".repeat(40);
+                record(dir.path(), PROJECT, "a", &[moved]).unwrap();
+                Ok(false)
+            },
+            0,
+            100,
+        )
+        .unwrap();
+        assert!(freed.freed.is_empty());
+        assert_eq!(own(dir.path(), PROJECT, "a"), ["wip"]);
+    }
+
+    /// One sweep of chat `a`'s records from `from`: the branches asked about, and what it did.
+    fn asking(
+        dir: &Path,
+        from: usize,
+        most: usize,
+        answer: &dyn Fn(&str) -> Result<bool, String>,
+    ) -> (Vec<String>, Swept) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let swept = free_ended(
+            dir,
+            PROJECT,
+            &|| ended(&["a"]),
+            &|c| {
+                asked.borrow_mut().push(c.branch.clone());
+                answer(&c.branch)
+            },
+            from,
+            most,
+        )
+        .unwrap();
+        (asked.into_inner(), swept)
+    }
+
+    fn three_of_a(dir: &Path) {
+        record(
+            dir,
+            PROJECT,
+            "a",
+            &[made("one"), made("two"), made("three")],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_sweep_asks_no_more_than_its_most_and_the_next_one_starts_where_it_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        three_of_a(dir.path());
+        let (first, swept) = asking(dir.path(), 0, 2, &|_| Ok(true));
+        let (then, _) = asking(dir.path(), swept.next, 2, &|_| Ok(true));
+        assert_eq!(first, ["one", "two"]);
+        assert_eq!(then, ["three", "one"]);
+    }
+
+    #[test]
+    fn the_first_branch_the_forge_does_not_answer_for_stops_the_sweep_and_the_next_goes_on_past_it()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        three_of_a(dir.path());
+        let limited = |branch: &str| match branch {
+            "two" => Err("429 Too Many Requests".to_owned()),
+            _ => Ok(false),
+        };
+        let (first, swept) = asking(dir.path(), 0, 100, &limited);
+        assert_eq!(first, ["one", "two"]);
+        assert_eq!(swept.unanswered.as_deref(), Some("429 Too Many Requests"));
+        // `one` is gone from the list, and the next sweep starts after `two` all the same.
+        let (then, _) = asking(dir.path(), swept.next, 1, &|_| Ok(true));
+        assert_eq!(then, ["three"]);
     }
 
     #[test]

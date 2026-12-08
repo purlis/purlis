@@ -22,6 +22,8 @@
 
 use hmac::{KeyInit, Mac};
 
+use super::keyhold::NotChecked;
+
 /// The keyring service the seal's key is kept under: never one of purlis's own prefixes, so the
 /// app's writer refuses it.
 pub const SERVICE: &str = "purlis-seal";
@@ -63,8 +65,13 @@ pub(crate) fn set_foreign_for_this_test(foreign: bool) {
 pub(crate) enum Found {
     /// The app's own item, and its key.
     Held(zeroize::Zeroizing<Vec<u8>>),
-    /// An item this app does not own: another program made it, so its key may be known.
+    /// No key purlis can use: an item this app does not own (another program made it, so its key
+    /// may be known), or none at all while what a key sealed is still kept (the key was lost,
+    /// #9193).
     Foreign,
+    /// The app's own key, which a check deleted and neither its item nor a spare took back
+    /// (#9193): only this process holds it. Nothing is sealed with it until it is kept again.
+    Unkept(zeroize::Zeroizing<Vec<u8>>),
     /// None could be read or made.
     Unread,
     /// No keyring started for this process: nothing is sealed or kept now, which is said (the
@@ -81,7 +88,7 @@ pub(crate) trait KeyItems {
     fn read(&self, service: &str, account: &str) -> Result<Option<String>, Unreadable>;
     /// Whether this program owns the item, shown by making it again in place with `value`
     /// ([`super::keyhold::owned_here`]).
-    fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String>;
+    fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, NotChecked>;
     /// A new item of this program's own ([`super::keyhold::make_own`]).
     fn make_own(&self, service: &str, account: &str, value: &str) -> Result<(), String>;
     /// Every account an item is kept under for `service` ([`super::keyhold::accounts_of`]).
@@ -132,8 +139,8 @@ impl KeyItems for OsKeyItems {
         }
     }
 
-    fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
-        super::keyhold::owned_here(service, account, value).map_err(|why| why.to_string())
+    fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, NotChecked> {
+        super::keyhold::owned_here(service, account, value)
     }
 
     fn make_own(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
@@ -159,7 +166,9 @@ impl KeyItems for OsKeyItems {
 /// keyring that answers now, is found without a restart. **A key that did not read is read again
 /// on a later use too** (#8684), each time [`backoff`] after the last: a keychain locked at the
 /// launch is reached once it answers, with no press. A key another program made, or no keyring
-/// at all, is read again only at the press.
+/// at all, is read again only at the press. **A key only this process holds**
+/// ([`Found::Unkept`], #9193) is written back on the same later uses, and never given up for a
+/// new one.
 #[derive(Default)]
 pub(crate) struct KeyCache(Option<Found>, Option<(u32, std::time::Instant)>);
 
@@ -180,23 +189,52 @@ impl KeyCache {
         now: std::time::Instant,
         items: &dyn KeyItems,
     ) -> Found {
-        if (again && !matches!(self.0, Some(Found::Held(_)))) || (retry && self.unread_due(now)) {
-            self.0 = None;
+        if let Some(found) = &self.0 {
+            let pressed = again && !matches!(found, Found::Held(_));
+            if !pressed && !(retry && self.unread_due(now)) {
+                return found.clone();
+            }
         }
-        let read_now = self.0.is_none();
-        let found = self.0.get_or_insert_with(|| read_or_make(items)).clone();
-        if read_now {
-            self.1 = matches!(found, Found::Unread).then(|| {
-                let tries = self.1.map_or(0, |(tries, _)| tries) + 1;
-                (tries, now + backoff(tries))
-            });
-        }
+        let found = match self.0.take() {
+            Some(Found::Unkept(key)) => write_back(items, key),
+            _ => read_or_make(items),
+        };
+        self.1 = matches!(found, Found::Unread | Found::Unkept(_)).then(|| {
+            let tries = self.1.map_or(0, |(tries, _)| tries) + 1;
+            (tries, now + backoff(tries))
+        });
+        self.0 = Some(found.clone());
         found
     }
 
     /// Whether the key did not read and its backoff has passed at `now`.
     pub(crate) fn unread_due(&self, now: std::time::Instant) -> bool {
-        matches!(self.0, Some(Found::Unread)) && self.1.is_some_and(|(_, next)| now >= next)
+        matches!(self.0, Some(Found::Unread | Found::Unkept(_)))
+            && self.1.is_some_and(|(_, next)| now >= next)
+    }
+}
+
+/// **A key only this process holds, kept again** (#9193): made the item where there is none.
+/// An item there now is judged as any other. While the keyring does not answer, the key stays
+/// held.
+fn write_back(items: &dyn KeyItems, key: zeroize::Zeroizing<Vec<u8>>) -> Found {
+    let found = match items.read(SERVICE, ACCOUNT) {
+        Ok(None) => {
+            let hex = zeroize::Zeroizing::new(crate::extension::hex(&key));
+            match items.make_own(SERVICE, ACCOUNT, &hex) {
+                Ok(()) => return Found::Held(key),
+                Err(why) => {
+                    tracing::warn!("purlis: the seal's key was not kept again ({why})");
+                    Found::Unread
+                }
+            }
+        }
+        Ok(Some(_)) => read_or_make(items),
+        Err(_) => Found::Unread,
+    };
+    match found {
+        Found::Unread | Found::NoKeyring => Found::Unkept(key),
+        other => other,
     }
 }
 
@@ -289,7 +327,7 @@ fn key() -> Option<zeroize::Zeroizing<Vec<u8>>> {
         }
         match found(false) {
             Found::Held(key) => Some(key),
-            Found::Foreign | Found::Unread | Found::NoKeyring => None,
+            Found::Foreign | Found::Unkept(_) | Found::Unread | Found::NoKeyring => None,
         }
     }
 }
@@ -311,28 +349,27 @@ pub fn key_is_foreign() -> bool {
     }
 }
 
-/// What Accept says where another program made the seal's key item (#7073, #7714). It never
-/// claims who made it: an ad-hoc signature's origin cannot be proven. It names Keychain Access,
-/// which can delete any item of the person's, never `security` in a terminal, which macOS may
-/// refuse as it refuses the app. The manual step stays until the window draws the press that
-/// replaces it ([`renew_key`], #7719), and it keeps the two items of the list of [`REPLACED`]
-/// (#7852): deleting them would make every plane they keep read as never accepted, or its
-/// nevers as none.
-pub const FOREIGN_KEY: &str = "purlis cannot trust its seal key on this machine, because another \
-     program made the keychain item it is kept in (purlis-seal), so it accepted nothing. This \
-     happens after an update that macOS treats as a different app. Open Keychain Access, delete \
-     every item named purlis-seal except the ones with the accounts seal-key-replaced and \
-     seal-key-replaced-next, then press Accept again: purlis makes a new key, and every project \
-     on this machine needs accepting again";
+/// What Accept says where the app has no seal key it can use: the item is not one it can prove
+/// its own (#7073, #7714, #7830), or the key was lost (#9193). It never claims who made the
+/// item: an ad-hoc signature's origin cannot be proven. It points at the window's press
+/// ([`renew_key`]), the same on every system, and asks for no item to be deleted by hand: the
+/// anchors a hand would delete are what the press carries the projects over by.
+pub const FOREIGN_KEY: &str = "purlis cannot use its seal key on this machine, so it accepted \
+     nothing: the key is gone from the keyring, or purlis cannot tell that it made the item the \
+     key is in (purlis-seal). This can happen where purlis was stopped while it checked its key, \
+     or after an update that macOS treats as a different app. Press Make a new key and accept: \
+     purlis makes a new key, and every project on this machine needs accepting again";
 
 /// What the press to make a new key says where macOS did not let purlis delete the old items
 /// (#7714): the person denied its prompt, gave a wrong password, the keychain is locked, or
 /// macOS refused without asking, which purlis cannot tell apart. So it never promises a prompt.
-/// Nothing was accepted, and the manual step is named, keeping the list as [`FOREIGN_KEY`] does.
+/// Nothing was accepted, and the manual step is named. It keeps the two items of the list of
+/// [`REPLACED`] (#7852): deleting them would make every plane they keep read as never accepted,
+/// or its nevers as none.
 pub const RENEW_REFUSED: &str = "macOS did not let purlis replace its old key, so nothing was \
      accepted. If macOS asked you and you said no, press again. Otherwise open Keychain Access, \
-     delete every item named purlis-seal except the ones with the accounts seal-key-replaced \
-     and seal-key-replaced-next, then press Accept again";
+     delete every item whose name starts with purlis-seal except the ones with the accounts \
+     seal-key-replaced and seal-key-replaced-next, then press Accept again";
 
 /// The accounts, under [`SERVICE`], of the list of the planes whose answers a key purlis has
 /// replaced since had anchored ([`replaced`], #7714). **Two**, so a list is always written
@@ -402,6 +439,21 @@ const LISTS_NEITHER_ITS_OWN: [&str; 2] = [
      seal-key-replaced-next, each list projects the other does not, and purlis wrote neither, so \
      it changed neither. Delete only the item with the account seal-key-replaced-next in \
      Keychain Access, then press again",
+];
+
+/// What [`write_list`] says where macOS will not delete the slot it must make room in, one the
+/// other covers, whose seal does not hold while the other's does (#9193): a list a press left
+/// behind. It names only that slot, at the same index.
+const LIST_NOT_DELETED: [&str; 2] = [
+    "a keychain item purlis did not write is in the way, and macOS did not let purlis delete it: \
+     the item named purlis-seal with the account seal-key-replaced \
+     (not the -next one). Delete only that item in \
+     Keychain Access, then press again. Keep the item with the account seal-key-replaced-next: it \
+     is purlis's own list, which keeps other projects from reading as never accepted",
+    "a keychain item purlis did not write is in the way, and macOS did not let purlis delete it: \
+     the item named purlis-seal with the account seal-key-replaced-next. Delete only that item \
+     in Keychain Access, then press again. Keep the item with the account seal-key-replaced: it \
+     is purlis's own list, which keeps other projects from reading as never accepted",
 ];
 
 /// The kind the list of [`REPLACED`] is sealed as.
@@ -474,7 +526,12 @@ fn new_key() -> Option<zeroize::Zeroizing<Vec<u8>>> {
 
 /// What a renewal says where a delete was not allowed or failed.
 fn gone(items: &dyn KeyItems, service: &str, account: &str) -> Result<(), &'static str> {
-    match items.delete(service, account) {
+    removed(items.delete(service, account))
+}
+
+/// [`gone`] of what a delete answered.
+fn removed(answer: Result<(), Removal>) -> Result<(), &'static str> {
+    match answer {
         Ok(()) => Ok(()),
         Err(Removal::Refused) => Err(RENEW_REFUSED),
         Err(Removal::Failed(why)) => {
@@ -557,7 +614,20 @@ fn write_list(
                     (false, false) => LISTS_NEITHER_ITS_OWN[0],
                 });
             };
-            gone(items, SERVICE, slot)?;
+            // The slot to go, and whether it alone is not purlis's own.
+            let first = slot == *one;
+            let stray = if first {
+                !one_holds && *other_holds
+            } else {
+                *one_holds && !other_holds
+            };
+            gone(items, SERVICE, slot).map_err(|why| {
+                if why == RENEW_REFUSED && stray {
+                    LIST_NOT_DELETED[usize::from(!first)]
+                } else {
+                    why
+                }
+            })?;
             slot
         }
         (None, _) => return Err(KEY_UNREAD),
@@ -636,9 +706,16 @@ pub(crate) fn renew(items: &dyn KeyItems, kinds: &[&str]) -> Result<Found, &'sta
         })
     };
     let old = read(SERVICE, ACCOUNT)?.and_then(|hex| decode(&hex));
-    let keys: Vec<&[u8]> = [Some(&key[..]), old.as_deref().map(|old| &old[..])]
-        .into_iter()
-        .flatten()
+    // A key another item displaced is at rest in the ownership check's own spare (#7830): a list
+    // it sealed is still purlis's own, so it is never one the words ask the person to delete.
+    let displaced: Vec<_> = super::keyhold::probe_spares_of(SERVICE)
+        .iter()
+        .filter_map(|spare| pending(items, spare))
+        .collect();
+    let keys: Vec<&[u8]> = std::iter::once(&key)
+        .chain(&displaced)
+        .chain(old.as_ref())
+        .map(|one| &one[..])
         .collect();
     // Each anchor is vouched for by its name alone (L5 of #7734's round 3): the old key is
     // another program's, so no seal of its can say more. That is safe because a vouch only
@@ -648,6 +725,7 @@ pub(crate) fn renew(items: &dyn KeyItems, kinds: &[&str]) -> Result<Found, &'sta
     let mut entries = Entries::new();
     let mut every = Vec::new();
     let [probe_spare, probes_probe] = super::keyhold::probe_spares_of(SERVICE);
+    let unproven: Vec<String> = unproven_spares().collect();
     for service in [
         SERVICE,
         spare.as_str(),
@@ -656,7 +734,10 @@ pub(crate) fn renew(items: &dyn KeyItems, kinds: &[&str]) -> Result<Found, &'sta
         probes_probe.as_str(),
         spares_probes[0].as_str(),
         spares_probes[1].as_str(),
-    ] {
+    ]
+    .into_iter()
+    .chain(unproven.iter().map(String::as_str))
+    {
         for account in listing(service)? {
             if of_kinds(&account, kinds) {
                 entries.insert(account.clone(), true);
@@ -678,8 +759,18 @@ pub(crate) fn renew(items: &dyn KeyItems, kinds: &[&str]) -> Result<Found, &'sta
         let kept = (*service == SERVICE
             && (account == ACCOUNT || Some(account.as_str()) == written))
             || (*service == spare && account == ACCOUNT);
-        if !kept {
-            gone(items, service, account)?;
+        if kept {
+            continue;
+        }
+        let a_list = *service == SERVICE && REPLACED.contains(&account.as_str());
+        match items.delete(service, account) {
+            // A list before that macOS will not delete is left: the new one names its planes, and
+            // stopping here would trap a press after the manual step, which keeps the lists
+            // (#9193).
+            Err(Removal::Refused) if a_list && written.is_some() => {
+                tracing::warn!("purlis: an old list of replaced planes was left in the keyring");
+            }
+            answer => removed(answer)?,
         }
     }
     // A slot written over a stale list was listed above: it is the list now, and stays.
@@ -749,7 +840,7 @@ pub fn renew_key(kinds: &[&str]) -> Result<bool, &'static str> {
                     TEST_FOREIGN.with(|held| held.set(false));
                 }
                 Found::Foreign => TEST_FOREIGN.with(|held| held.set(true)),
-                Found::Unread | Found::NoKeyring => {}
+                Found::Unkept(_) | Found::Unread | Found::NoKeyring => {}
             }
             found
         })
@@ -929,6 +1020,16 @@ pub(crate) fn set_during_prompt_for_this_test(meanwhile: Box<dyn FnOnce()>) {
     TEST_DURING_PROMPT.with(|held| *held.borrow_mut() = Some(meanwhile));
 }
 
+/// **A test's key item is gone with no spare** (a kill in the ownership check), and the app
+/// starts again.
+#[cfg(test)]
+pub(crate) fn lose_the_key_for_this_test() {
+    TEST_KEY_GONE.with(|held| held.set(true));
+    if matches!(read_or_make(&TestKeychain), Found::Foreign) {
+        TEST_FOREIGN.with(|held| held.set(true));
+    }
+}
+
 /// **A test's macOS refuses to delete another program's items** (or allows it again).
 #[cfg(test)]
 pub(crate) fn set_renew_refused_for_this_test(refused: bool) {
@@ -1044,17 +1145,16 @@ impl KeyItems for TestKeychain {
         })
     }
 
-    fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
-        // As `remake` probes it (M3 of #7734's round 3): whatever the probe's spare held is
-        // replaced by the value, the item made again where it is the app's own, and the spare
-        // deleted.
+    fn owned_here(&self, service: &str, account: &str, _: &str) -> Result<bool, NotChecked> {
+        // As the app's probe ends (#7830): another program's item refuses the delete and nothing
+        // is copied; the app's own is deleted, held in the probe's spare until it is made again,
+        // and the spare deleted.
+        if Self::theirs(service, account) {
+            return Ok(false);
+        }
         let probe = (super::keyhold::probe_spare_of(service), account.to_owned());
-        TEST_ELSEWHERE.with(|items| {
-            let mut items = items.borrow_mut();
-            items.insert(probe.clone(), (value.to_owned(), true));
-            items.remove(&probe);
-        });
-        Ok(!Self::theirs(service, account))
+        TEST_ELSEWHERE.with(|items| items.borrow_mut().remove(&probe));
+        Ok(true)
     }
 
     fn make_own(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
@@ -1174,7 +1274,7 @@ fn said(found: &Found) -> Result<(), &'static str> {
     match found {
         Found::Held(_) => Ok(()),
         Found::Foreign => Err(FOREIGN_KEY),
-        Found::Unread => Err(KEY_UNREAD),
+        Found::Unkept(_) | Found::Unread => Err(KEY_UNREAD),
         Found::NoKeyring => Err(NO_KEYRING),
     }
 }
@@ -1190,11 +1290,20 @@ fn said(found: &Found) -> Result<(), &'static str> {
 ///
 /// **No item, and a spare one** ([`super::keyhold::spares_of`]): a write of the key that was cut
 /// short between its delete and its add left the key at rest there (#7073), or an ownership
-/// probe cut short left it in the probe's own spare (M3 of #7734's round 3), or a press's probe
+/// probe cut short after its proof left it in the probe's own spare (M3 of #7734's round 3), or a press's probe
 /// of the app's own spare ([`pending`]) left a new key in that probe's spare (L2 of its round 4),
 /// or a probe of a probe's spare in the other spare of the pair (L2 of its round 5).
 /// The app's own spare is made the key again, so every seal made with it still holds; a spare
 /// another program made is [`Found::Foreign`], never a key.
+///
+/// **A probe spare an older build wrote is never a key** (#7830,
+/// [`super::keyhold::unproven_spares_of`]): with no item and no other spare it is
+/// [`Found::Foreign`], so the person is told, and their press for a new key deletes it.
+///
+/// **No item, no spare, and something a key sealed still kept** ([`sealed_before`], #9193): the
+/// key was lost, by a kill inside its check, say. A new one made in silence would leave every
+/// sealed answer reading as changed by someone else, so it is [`Found::Foreign`] and the
+/// person's press makes it.
 pub(crate) fn read_or_make(items: &dyn KeyItems) -> Found {
     match items.read(SERVICE, ACCOUNT) {
         Ok(Some(hex)) => checked(items, SERVICE, &hex),
@@ -1231,7 +1340,33 @@ pub(crate) fn read_or_make(items: &dyn KeyItems) -> Found {
                     }
                 }
             }
-            fresh(items)
+            for left in unproven_spares() {
+                match items.read(&left, ACCOUNT) {
+                    Ok(Some(_)) => {
+                        tracing::warn!(
+                            "purlis: an older build left an item under {left}, which it never \
+                             proved was its own, so it is not made the seal's key"
+                        );
+                        return Found::Foreign;
+                    }
+                    Ok(None) => {}
+                    Err(why) => {
+                        tracing::warn!("purlis: the seal's spare key could not be read ({why})");
+                        return Found::Unread;
+                    }
+                }
+            }
+            match sealed_before(items) {
+                Ok(false) => fresh(items),
+                Ok(true) => {
+                    tracing::warn!("purlis: the seal's key is gone and what it sealed is kept");
+                    Found::Foreign
+                }
+                Err(why) => {
+                    tracing::warn!("purlis: the seal's items could not be listed ({why})");
+                    Found::Unread
+                }
+            }
         }
         Err(Unreadable::NoKeyring) => Found::NoKeyring,
         Err(why) => {
@@ -1239,6 +1374,33 @@ pub(crate) fn read_or_make(items: &dyn KeyItems) -> Found {
             Found::Unread
         }
     }
+}
+
+/// Whether anything but the key is kept under [`SERVICE`]: an anchor, or a list of
+/// [`REPLACED`]. The lists are read by name too, since off macOS no account can be asked for
+/// ([`super::keyhold::accounts_of`]); an anchor alone is not seen there.
+fn sealed_before(items: &dyn KeyItems) -> Result<bool, String> {
+    if items.accounts(SERVICE)?.iter().any(|one| one != ACCOUNT) {
+        return Ok(true);
+    }
+    for slot in REPLACED {
+        if items
+            .read(SERVICE, slot)
+            .map_err(|why| why.to_string())?
+            .is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Every probe spare of the seal's key an older build may have left (#7830).
+fn unproven_spares() -> impl Iterator<Item = String> {
+    let [spare, _, _] = super::keyhold::spares_of(SERVICE);
+    [SERVICE.to_owned(), spare]
+        .into_iter()
+        .flat_map(|service| super::keyhold::unproven_spares_of(&service))
 }
 
 /// The key `hex` read from `service`, held only where this program owns its item.
@@ -1251,7 +1413,10 @@ fn checked(items: &dyn KeyItems, service: &str, hex: &str) -> Found {
         Ok(false) => Found::Foreign,
         Err(why) => {
             tracing::warn!("purlis: the seal's key could not be checked ({why})");
-            Found::Unread
+            match why {
+                NotChecked::OnlyHeld(_) => Found::Unkept(key),
+                NotChecked::AtRest(_) => Found::Unread,
+            }
         }
     }
 }
@@ -1586,6 +1751,21 @@ mod tests {
                 .remove(&(service.to_owned(), ACCOUNT.to_owned()));
         }
 
+        /// The ownership check as [`super::super::keyhold`]'s probe ends (#7830): `false` for
+        /// another program's item, with nothing copied; the app's own is made again with
+        /// `value`, and the probe's spare, which held it meanwhile, is gone.
+        fn proven(&self, service: &str, account: &str, value: &str) -> bool {
+            let key = (service.to_owned(), account.to_owned());
+            let spare = super::super::keyhold::probe_spare_of(service);
+            let mut items = self.0.borrow_mut();
+            if items.get(&key).is_some_and(|(_, ours)| !ours) {
+                return false;
+            }
+            items.insert(key, (value.to_owned(), true));
+            items.remove(&(spare, account.to_owned()));
+            true
+        }
+
         /// The item made again with `value` as [`super::super::keyhold`]'s `remake` makes it,
         /// with `spare` for its spare (M3 of #7734's round 3): whatever `spare` held is replaced
         /// by the value first, the item deleted (refused where another program's, and the spare
@@ -1618,13 +1798,13 @@ mod tests {
                 .map(|(value, _)| value.clone()))
         }
 
-        fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
-            Ok(self.remade(
-                service,
-                account,
-                value,
-                &super::super::keyhold::probe_spare_of(service),
-            ))
+        fn owned_here(
+            &self,
+            service: &str,
+            account: &str,
+            value: &str,
+        ) -> Result<bool, NotChecked> {
+            Ok(self.proven(service, account, value))
         }
 
         fn make_own(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
@@ -1663,7 +1843,12 @@ mod tests {
             self.0.read(service, account)
         }
 
-        fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
+        fn owned_here(
+            &self,
+            service: &str,
+            account: &str,
+            value: &str,
+        ) -> Result<bool, NotChecked> {
             self.0.owned_here(service, account, value)
         }
 
@@ -1722,7 +1907,12 @@ mod tests {
             self.0.read(service, account)
         }
 
-        fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
+        fn owned_here(
+            &self,
+            service: &str,
+            account: &str,
+            value: &str,
+        ) -> Result<bool, NotChecked> {
             self.0.owned_here(service, account, value)
         }
 
@@ -1826,8 +2016,8 @@ mod tests {
         let items = Refusing(Items::default().with(SERVICE, &old, false));
         assert_eq!(renew(&items, KINDS).err(), Some(RENEW_REFUSED));
         assert!(matches!(read_or_make(&items), Found::Foreign));
+        assert!(RENEW_REFUSED.contains("Keychain Access"), "{RENEW_REFUSED}");
         for said in [RENEW_REFUSED, FOREIGN_KEY] {
-            assert!(said.contains("Keychain Access"), "{said}");
             assert!(!said.contains("security "), "{said}");
             assert!(
                 !said.contains("to be asked again"),
@@ -1960,33 +2150,44 @@ mod tests {
             self.items.read(service, account)
         }
 
-        fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
-            // The probe's steps as `remake` takes them (M3 of #7734's round 3), each one a press
-            // can be cut short at: the value at rest in the probe's spare, the item deleted and
-            // made again, then the spare deleted, best effort.
+        fn owned_here(
+            &self,
+            service: &str,
+            account: &str,
+            value: &str,
+        ) -> Result<bool, NotChecked> {
+            // The probe's steps as `keyhold` takes them (#7830), each one a press can be cut
+            // short at: the item deleted, the proven value at rest in the probe's spare, the
+            // item made again, then the spare deleted, best effort.
             let probe = (
                 super::super::keyhold::probe_spare_of(service),
                 account.to_owned(),
             );
             let key = (service.to_owned(), account.to_owned());
-            if self.failed("make", &probe.0, account) {
-                return Err("cut short".to_owned());
-            }
             let items = &self.items.0;
-            items
-                .borrow_mut()
-                .insert(probe.clone(), (value.to_owned(), true));
             if items.borrow().get(&key).is_some_and(|(_, ours)| !ours) {
-                items.borrow_mut().remove(&probe);
                 return Ok(false);
             }
+            let cut = || crate::secrets::VaultError::new("cut short");
             if self.failed("delete", service, account) {
-                items.borrow_mut().remove(&probe);
-                return Err("cut short".to_owned());
+                return Err(NotChecked::AtRest(cut()));
             }
-            items.borrow_mut().remove(&key);
+            if items.borrow_mut().remove(&key).is_none() {
+                return Ok(false);
+            }
+            // A copy that cannot be made does not stop the check: the item is made again.
+            let copied = !self.failed("make", &probe.0, account);
+            if copied {
+                items
+                    .borrow_mut()
+                    .insert(probe.clone(), (value.to_owned(), true));
+            }
             if self.failed("make", service, account) {
-                return Err("cut short".to_owned());
+                return Err(if copied {
+                    NotChecked::AtRest(cut())
+                } else {
+                    NotChecked::OnlyHeld(cut())
+                });
             }
             items.borrow_mut().insert(key, (value.to_owned(), true));
             items.borrow_mut().remove(&probe);
@@ -2079,14 +2280,25 @@ mod tests {
             let (items, _) = after_an_update();
             let cut = FailingAt::at(items, n);
             let mut cache = KeyCache::default();
-            // The new key's spare deleted at the end of the replacement is best effort: the
-            // press is done.
+            // The new key's spare deleted at the end of the replacement is best effort, and so is
+            // the ownership check's copy: the press is done. So is a list before that macOS will
+            // not delete, once the new one names every project (#9193).
             if renew_key_with(&cut, KINDS, &mut || cache.found(true, &cut)).is_ok() {
-                assert_eq!(
-                    cut.done.borrow()[n],
-                    ("delete", spare(), ACCOUNT.to_owned()),
-                    "step {n} stops the press"
+                let (what, service, account) = cut.done.borrow()[n].clone();
+                let spares_delete = what == "delete" && service == spare();
+                let checks_copy = what == "make" && service.ends_with("-proven");
+                let old_list =
+                    what == "delete" && service == SERVICE && REPLACED.contains(&account.as_str());
+                assert!(
+                    old_list || (account == ACCOUNT && (spares_delete || checks_copy)),
+                    "step {n} stops the press: {what} {service} {account}"
                 );
+                for (kind, anchor) in &projects {
+                    assert!(
+                        anchored_or_listed(&cut.items, kind, anchor),
+                        "step {n}: {kind}:{anchor}"
+                    );
+                }
                 continue;
             }
             for (kind, anchor) in &projects {
@@ -2237,6 +2449,7 @@ mod tests {
         match found {
             Found::Held(key) => key.to_vec(),
             Found::Foreign => panic!("held, not foreign"),
+            Found::Unkept(_) => panic!("held, not unkept"),
             Found::Unread => panic!("held, not unread"),
             Found::NoKeyring => panic!("held, not no keyring"),
         }
@@ -2311,9 +2524,16 @@ mod tests {
             }
         }
 
-        fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
-            self.refused()
-                .unwrap_or_else(|| self.items.owned_here(service, account, value))
+        fn owned_here(
+            &self,
+            service: &str,
+            account: &str,
+            value: &str,
+        ) -> Result<bool, NotChecked> {
+            match self.refused::<bool>() {
+                Some(Err(why)) => Err(NotChecked::AtRest(crate::secrets::VaultError::new(why))),
+                _ => self.items.owned_here(service, account, value),
+            }
         }
 
         fn make_own(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
@@ -2381,7 +2601,7 @@ mod tests {
             Err(Unreadable::NoKeyring)
         }
 
-        fn owned_here(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+        fn owned_here(&self, _: &str, _: &str, _: &str) -> Result<bool, NotChecked> {
             panic!("nothing is checked where there is no keyring")
         }
 
@@ -2412,7 +2632,7 @@ mod tests {
             Err(Unreadable::Failed("locked".to_owned()))
         }
 
-        fn owned_here(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+        fn owned_here(&self, _: &str, _: &str, _: &str) -> Result<bool, NotChecked> {
             panic!("nothing is checked that did not read")
         }
 
@@ -2482,7 +2702,12 @@ mod tests {
             self.items.read(service, account)
         }
 
-        fn owned_here(&self, service: &str, account: &str, value: &str) -> Result<bool, String> {
+        fn owned_here(
+            &self,
+            service: &str,
+            account: &str,
+            value: &str,
+        ) -> Result<bool, NotChecked> {
             self.items.owned_here(service, account, value)
         }
 
@@ -2641,19 +2866,96 @@ mod tests {
     }
 
     #[test]
+    fn a_list_macos_will_not_delete_never_traps_the_press_after_the_manual_step() {
+        // #9193: the manual step keeps the lists, which now say a key was lost. A list macOS
+        // lets nobody else delete must not stop the press once the new list names its planes.
+        let items = Items::default().with_at(SERVICE, REPLACED[0], &stale(&["k:a"]), false);
+        let items = Refusing(items);
+        assert!(matches!(read_or_make(&items), Found::Foreign));
+        let key = held(renew(&items, &["k"]).expect("a new key"));
+        assert_eq!(held(read_or_make(&items)), key);
+        let new = items.0.value_at(SERVICE, REPLACED[1]).expect("the list");
+        assert!(new.contains("k:a"), "{new}");
+    }
+
+    #[test]
+    fn a_list_left_behind_is_named_to_delete_when_it_is_in_the_way_of_a_later_write() {
+        // #9193: the list the press left is another program's. The next rewrite names it alone,
+        // never the manual step, which keeps the lists.
+        let items = Items::default().with_at(SERVICE, REPLACED[0], &stale(&["k:a", "k:b"]), false);
+        let items = Refusing(items);
+        let key = held(renew(&items, &["k"]).expect("a new key"));
+        set_for_this_test(Some(key));
+        let why = unlist(&items, &["k"], "a").expect_err("in the way");
+        set_for_this_test(Some(vec![7; KEY_BYTES]));
+        assert_ne!(why, RENEW_REFUSED);
+        assert!(
+            why.contains("Delete only that item") && why.contains("account seal-key-replaced "),
+            "{why}"
+        );
+        assert!(
+            why.contains("Keep the item with the account seal-key-replaced-next"),
+            "{why}"
+        );
+    }
+
+    #[test]
     fn the_manual_steps_never_ask_for_the_list_of_replaced_projects_to_go() {
         // #7852, item 4: #7734 keeps the list, which keeps every project it names from reading
-        // as never accepted, so neither manual step deletes "every item named purlis-seal".
-        for said in [FOREIGN_KEY, RENEW_REFUSED] {
-            assert!(
-                !said.contains("delete every item named purlis-seal,"),
-                "{said}"
-            );
-            for account in REPLACED {
-                assert!(said.contains(account), "{account}: {said}");
-            }
-            assert!(said.contains("except the ones with the accounts"), "{said}");
+        // as never accepted, so no manual step deletes "every item named purlis-seal".
+        let said = RENEW_REFUSED;
+        assert!(
+            !said.contains("delete every item named purlis-seal,"),
+            "{said}"
+        );
+        for account in REPLACED {
+            assert!(said.contains(account), "{account}: {said}");
         }
+        assert!(said.contains("except the ones with the accounts"), "{said}");
+        // The key's own words ask for no hand delete at all, on any system (#9193).
+        for gone in ["Keychain Access", "delete"] {
+            assert!(!FOREIGN_KEY.contains(gone), "{FOREIGN_KEY}");
+        }
+    }
+
+    #[test]
+    fn a_displaced_keys_list_is_still_known_as_purlis_own_by_the_press() {
+        // #7830: another item took the key's place between the check's delete and its add. The
+        // app's key is at rest in the check's spare, so its list is never one "purlis wrote
+        // neither" of, and the press names only the planted list.
+        let mine = vec![0xcd; KEY_BYTES];
+        let [proven, _] = super::super::keyhold::probe_spares_of(SERVICE);
+        let items = Items::default()
+            .with(SERVICE, &"ab".repeat(KEY_BYTES), false)
+            .with(&proven, &crate::extension::hex(&mine), true)
+            .with_at(
+                SERVICE,
+                REPLACED[0],
+                &own_list(&mine, &["policy-accepted:aaaa"]),
+                true,
+            )
+            .with_at(
+                SERVICE,
+                REPLACED[1],
+                &stale(&["policy-accepted:bbbb", "policy-accepted:cccc"]),
+                false,
+            );
+        assert_eq!(renew(&items, KINDS).err(), Some(LISTS_IN_THE_WAY[1]));
+        // A spare another program made vouches for nothing.
+        let planted = Items::default()
+            .with(SERVICE, &"ab".repeat(KEY_BYTES), false)
+            .with(&proven, &crate::extension::hex(&mine), false)
+            .with_at(
+                SERVICE,
+                REPLACED[0],
+                &own_list(&mine, &["policy-accepted:aaaa"]),
+                false,
+            );
+        let made = held(renew(&planted, KINDS).expect("a new key"));
+        assert_eq!(
+            the_list(&planted, &made).0.get("policy-accepted:aaaa"),
+            Some(&false)
+        );
     }
 
     /// The value of the app's own list naming `accounts`, each vouched for, sealed with `key`.

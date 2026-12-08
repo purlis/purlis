@@ -76,3 +76,16 @@ fn a_chat_that_starts_while_its_project_is_let_go_of_is_ended_with_the_rest() {
     );
     assert!(chats.open_now().is_empty());
 }
+
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn the_chats_a_later_sweep_of_branch_names_counts_as_held_are_the_windows_then() {
+    let host = Pretend::default();
+    let chats = chats_on(&host);
+    let held = chats.held_chats();
+    assert!(held().is_empty());
+
+    chats.start(&a_shell(), SIZE).expect("a chat starts");
+
+    assert_eq!(held().len(), 1, "a chat opened since is held");
+}

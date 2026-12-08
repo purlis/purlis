@@ -893,6 +893,9 @@ pub enum AnswerPath {
         number: u32,
         head: String,
         facts: MergeShown,
+        /// **What is running, while a press of the ask is at the forge** (#9156), in purlis's
+        /// words: the window says them, and its Merge or Enqueue and Don't merge are off.
+        performing: Option<String>,
     },
     /// `vouch_clone` for Trust this clone, on the clone at `folder` (relative to the project)
     /// at `place`, the address its remote named when the refusal was raised (R-330): the clone
@@ -2217,11 +2220,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
         options: vec![
             Offered {
                 id: MERGE.to_owned(),
-                label: match waits.act {
-                    LandAs::Merge => "Merge",
-                    LandAs::Enqueue => "Enqueue",
-                }
-                .to_owned(),
+                label: waits.act.button().to_owned(),
                 allows: true,
                 preselected: None,
                 scope: None,
@@ -2241,6 +2240,15 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
                 waits.pushed_here,
                 waits.act,
             ),
+            performing: waits.performing.map(|running| {
+                match running.act {
+                    LandAs::Merge => "Merging now. Waiting for the forge's answer.",
+                    LandAs::Enqueue => {
+                        "Adding it to the merge queue now. Waiting for the forge's answer."
+                    }
+                }
+                .to_owned()
+            }),
         },
         // Since when is the registry's to say, as for every ask (`Waiting::since`).
         since: None,

@@ -85,9 +85,9 @@ pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, DispatchRef,
-    DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, NoObjects, Node, NotYours,
-    ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo, Unanswered,
-    is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
+    DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, HeldNames, NoObjects, Node,
+    NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo,
+    Unanswered, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -429,6 +429,7 @@ pub struct ForgeProxy {
     /// Where each chat's policy asks whether the chat holds a pull request's head in a branch
     /// folder of its own (#8356).
     held_heads: Option<HeldHeads>,
+    held_names: Option<HeldNames>,
     /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
     /// (#8381).
     dispatchable: Option<DispatchableWorkflows>,
@@ -439,6 +440,8 @@ pub struct ForgeProxy {
     /// counted once in [`COUNT_WINDOW`], so a chat retrying in a loop writes one line, not the
     /// enforcement log's cap.
     counted: Mutex<HashMap<(ChatId, &'static str, String), Instant>>,
+    /// [`COUNT_WINDOW`], or what a test set.
+    count_window: Duration,
     /// Per chat, the host whose credential is renewing and when the chat may try again: what a
     /// [`Refusal::CredentialRenewing`] tells it.
     renewing: Mutex<HashMap<ChatId, (String, Instant)>>,
@@ -474,9 +477,11 @@ impl ForgeProxy {
             tips: None,
             recorded: None,
             held_heads: None,
+            held_names: None,
             dispatchable: None,
             refusals: None,
             counted: Mutex::new(HashMap::new()),
+            count_window: COUNT_WINDOW,
             renewing: Mutex::new(HashMap::new()),
         }
     }
@@ -520,9 +525,10 @@ impl ForgeProxy {
             .get(chat)
             .cloned()?;
         let place = policy.place(head)?;
-        let merge = match self.merges.mode() {
-            Mode::Enforce if self.merges.unaccepted() => said::MergeHeld::Unaccepted,
-            Mode::Enforce => said::MergeHeld::ByTheFamily,
+        // Reading the stance runs git, so it is asked only where the sentence can name it.
+        let merge = match place.opens_a_merge().then(|| self.merges.mode()) {
+            Some(Mode::Enforce) if self.merges.unaccepted() => said::MergeHeld::Unaccepted,
+            Some(Mode::Enforce) => said::MergeHeld::ByTheFamily,
             _ => said::MergeHeld::Otherwise,
         };
         said::said(refusal, &place, merge)
@@ -587,7 +593,7 @@ impl ForgeProxy {
         {
             let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
             let now = Instant::now();
-            counted.retain(|_, at| now.duration_since(*at) < COUNT_WINDOW);
+            counted.retain(|_, at| now.duration_since(*at) < self.count_window);
             let key = (chat.clone(), refused.rule, refused.host.clone());
             if counted.contains_key(&key) {
                 return;
@@ -595,6 +601,13 @@ impl ForgeProxy {
             counted.insert(key, now);
         }
         sink(chat, &refused);
+    }
+
+    /// How long one refusal is counted once. [`COUNT_WINDOW`] by default.
+    #[must_use]
+    pub fn with_count_window(mut self, window: Duration) -> Self {
+        self.count_window = window;
+        self
     }
 
     /// Let a merge through where `merges` says `guards.merge` is `log` (and record it) or `off`,
@@ -638,6 +651,14 @@ impl ForgeProxy {
     #[must_use]
     pub fn with_held_heads(mut self, held: HeldHeads) -> Self {
         self.held_heads = Some(held);
+        self
+    }
+
+    /// Where each chat's policy asks whether a branch name a push makes is recorded as another
+    /// chat's ([`HeldNames`], #7848), so the push does not end that record.
+    #[must_use]
+    pub fn with_held_names(mut self, held: HeldNames) -> Self {
+        self.held_names = Some(held);
         self
     }
 
@@ -737,6 +758,9 @@ impl ForgeProxy {
         }
         if let Some(held) = &self.held_heads {
             policy = policy.with_held_heads(held.clone());
+        }
+        if let Some(held) = &self.held_names {
+            policy = policy.with_held_names(held.clone());
         }
         if let Some(dispatchable) = &self.dispatchable {
             policy = policy.with_dispatchable_workflows(dispatchable.clone());

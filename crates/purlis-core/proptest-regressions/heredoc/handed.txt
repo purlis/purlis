@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc de13ddb54608bc8a3f1c1aafd4c28e6de9b06a66ebbdfd9f89f24e7f2935bf29 # shrinks to "watch sudo=script x=1 x=1' x=1 " from 0 to 29 (CI job 146980896026)

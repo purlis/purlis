@@ -345,8 +345,8 @@ const UNVOUCHED_LISTED: &str = "a list purlis cannot vouch for names this projec
 /// marked `?`, no delete helps: Seal these nevers is the way out ([`seal_shown_unvouched`]).
 fn unvouched_way_out() -> String {
     if crate::secrets::seal::key_is_foreign() {
-        return "purlis cannot trust its seal key on this machine, because another program made \
-             it, so it can vouch for no list yet. Make a new seal key first, as Accept in \
+        return "purlis cannot use its seal key on this machine (it is gone, or purlis cannot \
+             tell that it made it), so it can vouch for no list yet. Make a new seal key first, as Accept in \
              Settings › Project › Policy says, and delete no keychain item named purlis-seal \
              with the account seal-key-replaced or seal-key-replaced-next."
             .to_owned();

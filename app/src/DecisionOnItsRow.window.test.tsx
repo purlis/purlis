@@ -488,6 +488,7 @@ const MERGE: Shown = {
     number: 12,
     head: "0123456789abcdef0123456789abcdef01234567",
     facts: FACTS,
+    performing: null,
   },
   risk: {
     class: "merge",
@@ -594,7 +595,14 @@ describe("a held merge in Asks (R-115)", () => {
   const movedTo = (ask: string): Shown => ({
     ...MERGE,
     ask,
-    answer: { via: "merge-hold", repo: "o/r", number: 12, head: MOVED_HEAD, facts: FACTS },
+    answer: {
+      via: "merge-hold",
+      repo: "o/r",
+      number: 12,
+      head: MOVED_HEAD,
+      facts: FACTS,
+      performing: null,
+    },
     risk: {
       class: "merge",
       why: "Merges request 12 of o/r at 89abcde into main, with no undo",
@@ -659,6 +667,7 @@ describe("a held merge in Asks (R-115)", () => {
       number: 12,
       head: "0123456789abcdef0123456789abcdef01234567",
       facts: { ...FACTS, ...facts },
+      performing: null,
     },
   });
 
@@ -783,6 +792,28 @@ describe("a held merge in Asks (R-115)", () => {
     await read();
     await press.click(screen.getByRole("button", { name: "Don't merge" }));
     await waitFor(() => expect(asked("dont_merge_held_request")).toHaveLength(1));
+  });
+
+  it("draws an ask whose press is running as in progress, its answers off (#9156)", async () => {
+    const running = "Merging now. Waiting for the forge's answer.";
+    const { view, asked } = await opened([
+      { ...MERGE, answer: { ...MERGE.answer, performing: running } as Shown["answer"] },
+    ]);
+    const row = rowOf(view, "steward 3");
+    expect(row).toHaveTextContent(running);
+    await answersOf(row);
+    const merge = await screen.findByRole("button", { name: "Merge" });
+    const dont = screen.getByRole("button", { name: "Don't merge" });
+    expect(merge).toHaveAttribute("aria-disabled", "true");
+    expect(dont).toHaveAttribute("aria-disabled", "true");
+    await read();
+
+    await press.click(merge);
+    await press.click(dont);
+
+    expect(asked("reread_held_merge")).toEqual([]);
+    expect(asked("merge_held_request")).toEqual([]);
+    expect(asked("dont_merge_held_request")).toEqual([]);
   });
 
   it("sends Don't merge, which merges nothing", async () => {

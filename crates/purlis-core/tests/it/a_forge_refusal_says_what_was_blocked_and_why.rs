@@ -23,7 +23,7 @@ use purlis_core::forge::mergestance::MergeStance;
 use purlis_core::forge::proxy::{ChatId, HeldSink, Outcome, Refusal, Refused, RequestHead};
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{Auth, Objects, Scene, graphql, headers, is_refused};
+use crate::support::forge_proxy::{Auth, Objects, Scene, graphql, headers, is_refused, push_body};
 
 /// What a refusal says when nobody was asked.
 const NOBODY_ASKED: &str = "Nobody was asked, so it will not happen.";
@@ -856,4 +856,371 @@ fn a_forge_refusal_under_a_broken_acceptance_says_the_policy_isnt_accepted_on_th
     );
     assert!(release.contains("isn't allowed from a chat"), "{release}");
     assert!(!release.contains("accepted"), "{release}");
+}
+
+#[test]
+fn a_floor_word_that_is_only_a_segments_name_is_not_claimed_as_the_floor() {
+    purlis_core::unsteered!();
+    let (s, counted) = counting();
+    for (method, host, target, refusal) in [
+        (
+            "DELETE",
+            "api.github.com",
+            "/repos/acme/app/issues/7/labels/hooks",
+            Refusal::Admin,
+        ),
+        (
+            "DELETE",
+            "api.github.com",
+            "/repos/acme/app/issues/7/labels/rules",
+            Refusal::Ruleset,
+        ),
+        (
+            "DELETE",
+            "api.github.com",
+            "/repos/acme/app/issues/7/labels/approve",
+            Refusal::Approval,
+        ),
+        (
+            "GET",
+            "gitlab.com",
+            "/api/v4/projects/42/repository/branches/settings",
+            Refusal::Admin,
+        ),
+    ] {
+        let text = said(&s, method, host, target, refusal);
+        assert!(
+            text.starts_with("purlis doesn't carry this request")
+                && text.ends_with("by changing purlis."),
+            "{target}: {text}"
+        );
+    }
+    let rules: Vec<&str> = counted
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, r)| r.rule)
+        .collect();
+    assert_eq!(rules, ["forge.no-action", "forge.no-action"], "one a host");
+}
+
+#[test]
+fn each_floor_route_still_says_what_it_is() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let (admin, rule, approval) = (
+        "It's the repo's administration,",
+        "It's a rule over the repo,",
+        "It's an approval or a review,",
+    );
+    for (method, host, target, refusal, what) in [
+        (
+            "PATCH",
+            "api.github.com",
+            "/repos/acme/app",
+            Refusal::Admin,
+            admin,
+        ),
+        (
+            "GET",
+            "api.github.com",
+            "/repos/acme/app/actions/secrets/X",
+            Refusal::Admin,
+            admin,
+        ),
+        (
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/branches/main/rename",
+            Refusal::Admin,
+            admin,
+        ),
+        (
+            "PUT",
+            "api.github.com",
+            "/repos/acme/app/branches/main/protection",
+            Refusal::Ruleset,
+            rule,
+        ),
+        (
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/actions/runs/9/approve",
+            Refusal::Approval,
+            approval,
+        ),
+        (
+            "GET",
+            "gitlab.com",
+            "/api/v4/projects/42/pipelines/9/variables",
+            Refusal::Admin,
+            admin,
+        ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/protected_branches",
+            Refusal::Ruleset,
+            rule,
+        ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/merge_requests/3/approve",
+            Refusal::Approval,
+            approval,
+        ),
+        (
+            "POST",
+            "gitlab.com",
+            "/api/v4/projects/42/jobs/5/play",
+            Refusal::Approval,
+            approval,
+        ),
+    ] {
+        let text = said(&s, method, host, target, refusal);
+        assert!(text.contains(what), "{method} {target}: {text}");
+    }
+}
+
+#[test]
+fn a_release_or_tag_mutation_is_said_and_counted_as_a_release_or_tag() {
+    purlis_core::unsteered!();
+    let (s, counted) = counting();
+    for name in [
+        "releaseCreate",
+        "tagCreate",
+        "destroyContainerRepositoryTags",
+    ] {
+        let body = graphql(
+            &format!("mutation{{ {name}(input:{{projectPath:\"group/proj\"}}){{ errors }} }}"),
+            serde_json::json!({}),
+        );
+        let text = said_of(
+            &s,
+            "POST",
+            "gitlab.com",
+            "/api/graphql",
+            &body,
+            Refusal::ReleaseOrTag,
+        );
+        assert_eq!(
+            text,
+            format!(
+                "A release or tag on `gitlab.com` isn't allowed from a chat, so it was refused. \
+                 {NOBODY_ASKED} No setting can allow it."
+            ),
+            "{name}"
+        );
+    }
+    let rules: Vec<&str> = counted
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, r)| r.rule)
+        .collect();
+    assert_eq!(rules, ["forge.not-allowed.release-or-tag"]);
+}
+
+#[test]
+fn a_refusal_counted_once_is_counted_again_after_the_window() {
+    purlis_core::unsteered!();
+    let counted: Counted = Arc::default();
+    let kept = counted.clone();
+    // Long enough that a loaded machine still sends the second request inside it.
+    let window = std::time::Duration::from_secs(2);
+    let s = holding(&Asks::default(), move |proxy| {
+        proxy.with_count_window(window).with_refusals(Box::new(
+            move |chat: &ChatId, refused: &Refused| {
+                kept.lock()
+                    .unwrap()
+                    .push((chat.as_str().to_owned(), refused.clone()));
+            },
+        ))
+    });
+    let send = || {
+        s.send(
+            "POST",
+            "api.github.com",
+            "/repos/acme/app/milestones",
+            b"{}",
+        )
+    };
+    send();
+    send();
+    assert_eq!(counted.lock().unwrap().len(), 1, "once inside the window");
+    std::thread::sleep(window + std::time::Duration::from_millis(500));
+    send();
+    assert_eq!(counted.lock().unwrap().len(), 2, "again after it");
+}
+
+/// A stance that counts each time it is asked how `guards.merge` stands.
+#[derive(Default)]
+struct Asked(std::sync::atomic::AtomicUsize);
+
+impl MergeStance for Asked {
+    fn mode(&self) -> Mode {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Mode::Enforce
+    }
+
+    fn forwarded(&self, _: &str, _: &str, _: &str) {}
+
+    fn unaccepted(&self) -> bool {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        false
+    }
+}
+
+#[test]
+fn how_merges_stand_is_asked_only_to_say_a_merge_on_a_route_the_stance_opens() {
+    purlis_core::unsteered!();
+    let stance = Arc::new(Asked::default());
+    let kept = stance.clone();
+    let s = holding(&Asks::default(), move |proxy| proxy.with_merge_stance(kept));
+    let head = |method: &str, target: &str| RequestHead::new(method, "api.github.com", 443, target);
+    let sentinel = headers(Auth::Bearer(s.a_sentinel.expose()));
+    let asked = || stance.0.load(std::sync::atomic::Ordering::SeqCst);
+    for (method, target, refusal) in [
+        ("POST", "/repos/acme/app/milestones", Refusal::NotOnList),
+        ("GET", "/repos/acme/app/hooks", Refusal::Admin),
+        ("POST", "/repos/acme/app/releases", Refusal::ReleaseOrTag),
+        ("POST", "/repos/acme/app/merges", Refusal::Merge),
+    ] {
+        s.proxy
+            .refused_said(&s.a, &head(method, target), &sentinel, refusal)
+            .unwrap();
+    }
+    assert_eq!(asked(), 0);
+    s.proxy
+        .refused_said(
+            &s.a,
+            &head("PUT", "/repos/acme/app/pulls/7/merge"),
+            &sentinel,
+            Refusal::Merge,
+        )
+        .unwrap();
+    assert_eq!(asked(), 2);
+}
+
+#[test]
+fn a_pushed_tag_is_refused_and_is_said_and_counted_as_a_release_or_tag() {
+    purlis_core::unsteered!();
+    let asks = Asks::default();
+    let counted: Counted = Arc::default();
+    let kept = counted.clone();
+    let s = holding(&asks, move |proxy| {
+        proxy.with_refusals(Box::new(move |chat: &ChatId, refused: &Refused| {
+            kept.lock()
+                .unwrap()
+                .push((chat.as_str().to_owned(), refused.clone()));
+        }))
+    });
+    let body = push_body(&[("create", "refs/tags/v1.0")]);
+    for (host, target) in [
+        ("github.com", "/acme/app.git/git-receive-pack"),
+        ("gitlab.com", "/group/proj.git/git-receive-pack"),
+    ] {
+        let text = said_of(&s, "POST", host, target, &body, Refusal::ReleaseOrTag);
+        assert_eq!(
+            text,
+            format!(
+                "A release or tag on `{host}` isn't allowed from a chat, so it was refused. \
+                 {NOBODY_ASKED} No setting can allow it."
+            )
+        );
+    }
+    assert!(asks.0.lock().unwrap().is_empty(), "nobody was asked");
+    let counted = counted.lock().unwrap().clone();
+    let lines: Vec<(&str, &str)> = counted
+        .iter()
+        .map(|(_, r)| (r.rule, r.host.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("forge.not-allowed.release-or-tag", "github.com:443"),
+            ("forge.not-allowed.release-or-tag", "gitlab.com:443"),
+        ]
+    );
+}
+
+#[test]
+fn each_gitlab_protection_route_is_still_refused_and_says_it_is_a_rule() {
+    purlis_core::unsteered!();
+    let asks = Asks::default();
+    let s = holding(&asks, |proxy| proxy);
+    for rules in [
+        "protected_branches",
+        "protected_tags",
+        "packages/protection/rules",
+        "registry/protection/repository/rules",
+        "registry/protection/tag/rules",
+    ] {
+        for (method, under) in [
+            ("POST", ""),
+            ("PATCH", "/7"),
+            ("PUT", "/7"),
+            ("DELETE", "/7"),
+        ] {
+            let target = format!("/api/v4/projects/42/{rules}{under}");
+            let text = said(&s, method, "gitlab.com", &target, Refusal::Ruleset);
+            assert!(
+                text.contains("It's a rule over the repo,")
+                    && text.ends_with("No setting can allow it."),
+                "{method} {target}: {text}"
+            );
+        }
+    }
+    // The route is shown in the forge's own words, never as a placeholder.
+    for (target, shown) in [
+        (
+            "/api/v4/projects/42/packages/protection/rules",
+            "`POST /api/v4/projects/{project}/packages/protection/rules`",
+        ),
+        (
+            "/api/v4/projects/42/registry/protection/tag/rules",
+            "`POST /api/v4/projects/{project}/registry/protection/tag/rules`",
+        ),
+    ] {
+        let text = said(&s, "POST", "gitlab.com", target, Refusal::Ruleset);
+        assert!(text.contains(shown), "{text}");
+    }
+    assert!(asks.0.lock().unwrap().is_empty(), "nobody was asked");
+}
+
+#[test]
+fn a_container_protection_rule_mutation_is_said_and_counted_as_a_rule() {
+    purlis_core::unsteered!();
+    let (s, counted) = counting();
+    for name in [
+        "createContainerProtectionTagRule",
+        "updateContainerProtectionTagRule",
+        "deleteContainerProtectionTagRule",
+        "createContainerProtectionRepositoryRule",
+    ] {
+        let body = graphql(
+            &format!("mutation{{ {name}(input:{{projectPath:\"group/proj\"}}){{ errors }} }}"),
+            serde_json::json!({}),
+        );
+        let text = said_of(
+            &s,
+            "POST",
+            "gitlab.com",
+            "/api/graphql",
+            &body,
+            Refusal::Ruleset,
+        );
+        assert!(
+            text.contains("It's a rule over the repo,"),
+            "{name}: {text}"
+        );
+    }
+    let rules: Vec<&str> = counted
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, r)| r.rule)
+        .collect();
+    assert_eq!(rules, ["forge.no-action.rule"]);
 }

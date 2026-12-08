@@ -1,0 +1,778 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! Whether a command that a substitution stands in runs the text the substitution hands it,
+//! asked of one command at each substitution in it in turn.
+//!
+//! The question is about the command's words before the substitution, so a command that holds
+//! many substitutions asks it of a longer text each time, and reading that text whole each time
+//! is a square of the line's length (#8861). Here the words of a command are joined once, each
+//! answer is about a prefix of them, and what one prefix's reading settles is kept for the next.
+
+use super::*;
+
+/// One command, by where it starts, and what has been read of it.
+pub(super) struct Handed {
+    /// Where the command starts in the line.
+    saved: usize,
+    /// How far into the line `joined` reaches.
+    upto: usize,
+    /// The command's words, one blank between each.
+    joined: Line,
+    /// For each place from `saved` to `upto`, how long the join of the words before it is.
+    lengths: Vec<usize>,
+    program: Program,
+    scan: Scan,
+}
+
+impl Handed {
+    pub(super) fn new(saved: usize) -> Self {
+        Self {
+            saved,
+            upto: saved,
+            joined: Line::of(""),
+            lengths: vec![0],
+            program: Program::default(),
+            scan: Scan::default(),
+        }
+    }
+
+    /// Whether the command runs what the substitution that opens at `at` hands it. `at` is no
+    /// earlier than the last one asked for, and `own_word` is [`Enclosing::own_word`].
+    ///
+    /// **Errs toward yes, as [`heredoc_could_run`] does.** Yes for a shell or interpreter, read
+    /// from the command itself rather than from the pipeline slice, which a `;` inside the
+    /// substitution cuts short (`fish -c "$(true; cat <<'EOF' … )"`). Yes for a remote shell,
+    /// which runs its arguments as a command line on the other machine, for `source` and `.`
+    /// ([`SOURCING`]), and for a program that cannot be resolved to a name (`$SHELL -c "$( … )"`).
+    /// Yes for `su`, `runuser` and `script` ([`RUNS_ITS_ARGUMENTS`]), and for a shell anywhere in
+    /// the command's words ([`line_runs_text`]), which `docker exec c sh -c "$( … )"`,
+    /// `kubectl exec p -- sh -c` and `find . -exec sh -c` hand the text to.
+    ///
+    /// The program is named as [`opener_program`] names an opener's, and where it names none the
+    /// answer is yes, as it is for an opener — with one exception. A substitution that continues
+    /// a word, with nothing but assignments or redirections before it (`x=$( … )`,
+    /// `x="$( … )"`), is a value, and runs nothing. One that starts its own word there
+    /// (`FOO=1 $( … )`, `exec $( … )`, `2>/dev/null $( … )`) is the program, and runs its output.
+    pub(super) fn runs(&mut self, line: &Line, at: usize, own_word: bool) -> bool {
+        if at > self.upto {
+            self.reach(line, at);
+        }
+        let to = self.lengths[at - self.saved];
+        let named = self.program.at(&self.joined, to);
+        let Some(prog) = named.name else {
+            return own_word || named.stands;
+        };
+        is_executor(&prog)
+            || REMOTE_SHELLS.contains(&prog.as_str())
+            || SOURCING.contains(&prog.as_str())
+            || RUNS_ITS_ARGUMENTS.contains(&prog.as_str())
+            || self.scan.runs_text(&self.joined, to)
+    }
+
+    /// Join the command's words up to `at` at least. It reaches twice as far as the last time,
+    /// and what was read of the shorter join is read again, so that all the joins and all the
+    /// readings of one command come to a few times its length.
+    fn reach(&mut self, line: &Line, at: usize) {
+        let twice = self.saved + 2 * (self.upto - self.saved);
+        self.upto = at.max(twice).min(line.len());
+        let mut joined = String::new();
+        let mut length = 0usize;
+        let mut blank = false;
+        self.lengths.clear();
+        for &c in &line.chars()[self.saved..self.upto] {
+            self.lengths.push(length);
+            if is_python_space(c) {
+                blank = length > 0;
+                continue;
+            }
+            if blank {
+                joined.push(' ');
+                length += 1;
+                blank = false;
+            }
+            joined.push(c);
+            length += 1;
+        }
+        self.lengths.push(length);
+        self.joined = Line::of(&joined);
+        self.program = Program::default();
+        self.scan = Scan::default();
+    }
+}
+
+/// What a command's words name as its program.
+#[derive(Clone, Default)]
+struct Named {
+    /// [`opener_program`] of the words after the leading redirections.
+    name: Option<String>,
+    /// Whether any word is left to be a program ([`shellwrap::split_env`]).
+    stands: bool,
+}
+
+/// [`Named`] of `words`, which no redirection leads, and `last` after them, and what words after
+/// those can change.
+fn placed(words: &[String], last: Option<String>) -> (Named, shellwrap::MoreWords) {
+    let mut words = words.to_vec();
+    words.extend(last);
+    let words = without_leading_redirections(&words);
+    if words.is_empty() {
+        return (Named::default(), shellwrap::MoreWords::MayChangeIt);
+    }
+    let it = shellwrap::split_env_chdir(&words);
+    let named = Named {
+        name: program_named(&it),
+        stands: !it.prog.is_empty(),
+    };
+    (named, shellwrap::more_words(&it))
+}
+
+/// Whether the walk to the program takes `word` as an assignment and nothing else.
+fn assigns(word: &str) -> bool {
+    shellwrap::is_env_assignment(word) && !word.ends_with('=')
+}
+
+/// What a word's first characters say it opens as.
+#[derive(Clone, Copy, Default)]
+enum Head {
+    #[default]
+    Start,
+    /// Digits, or a `&`: a redirection if a `<` or `>` is next.
+    Digits,
+    Ampersand,
+    Redirects,
+    /// A shell name so far, and a `+` after it.
+    Name,
+    Plus,
+    /// `name[`, then `name[…]`, then a `+` after that.
+    Subscript,
+    Closed,
+    ClosedPlus,
+    /// `name=` or `name+=`.
+    Assigns,
+    /// `name[…]=` or `name[…]+=`.
+    Element,
+    Other,
+}
+
+impl Head {
+    fn then(self, c: char) -> Self {
+        let name = c.is_ascii_alphabetic() || c == '_';
+        let angle = matches!(c, '<' | '>');
+        match self {
+            Self::Start if name => Self::Name,
+            Self::Start | Self::Digits if c.is_ascii_digit() => Self::Digits,
+            Self::Start if c == '&' => Self::Ampersand,
+            Self::Start | Self::Digits | Self::Ampersand if angle => Self::Redirects,
+            Self::Name if name || c.is_ascii_digit() => Self::Name,
+            Self::Name if c == '+' => Self::Plus,
+            Self::Name | Self::Plus if c == '=' => Self::Assigns,
+            Self::Name if c == '[' => Self::Subscript,
+            Self::Subscript if c == ']' => Self::Closed,
+            Self::Closed if c == '+' => Self::ClosedPlus,
+            Self::Closed | Self::ClosedPlus if c == '=' => Self::Element,
+            Self::Subscript | Self::Redirects | Self::Assigns | Self::Element => self,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// What the walk to a program can tell of a word, read a character at a time.
+#[derive(Clone, Copy, Default)]
+struct Word {
+    head: Head,
+    /// How many characters have been read.
+    len: usize,
+    /// Whether it holds a `=`.
+    equals: bool,
+    /// Whether it holds a `$`, a backtick or a `(`.
+    marked: bool,
+    /// Where the part after its last `/` starts, and whether that part holds one of those.
+    base: usize,
+    marked_base: bool,
+    /// Whether it holds a quote or a backslash.
+    quoted: bool,
+    /// How much of a marked option is kept as it is written: up to the last place at which a
+    /// character stands that a reading of the option asks for (see [`Word::stand_in`]).
+    cut: usize,
+    /// Which of those characters have stood since the first mark, a bit each.
+    asked: u8,
+}
+
+impl Word {
+    fn then(&mut self, c: char) {
+        self.head = self.head.then(c);
+        self.quoted |= matches!(c, '\'' | '"' | '\\');
+        if self.marked {
+            // `=`, an element's `]=` or `]+=`, `watch`'s `-x` up to its `-n` or `-q`, and the
+            // `S` of an option that splits a string.
+            if let Some(bit) = "=]xnqS".find(c)
+                && self.asked & (1 << bit) == 0
+            {
+                self.asked |= 1 << bit;
+                let end = self.len + if c == ']' { 3 } else { 1 };
+                self.cut = self.cut.max(end);
+            }
+        } else if matches!(c, '$' | '`' | '(') {
+            // Three characters from the mark, so that neither the word nor a value glued to
+            // the option is cut to one the walk knows whole (`$`, `(`, `((`).
+            self.cut = self.len + 3;
+        }
+        self.len += 1;
+        self.equals |= c == '=';
+        if c == '/' {
+            self.base = self.len;
+            self.marked_base = false;
+        } else if matches!(c, '$' | '`' | '(') {
+            self.marked = true;
+            self.marked_base = true;
+        }
+    }
+
+    /// `word`, which this has read, or a short word that [`placed`] reads the same, in two
+    /// pieces: how many of its first characters are kept, and what stands after them. A run of
+    /// substitutions with no blank in it is one word, as long as the command, and the walk is
+    /// asked about it at each of them (#8861, #9194, #9204). The front is not copied here, so
+    /// that asking costs nothing for the length of it.
+    ///
+    /// A word with a mark in it is no word the walk knows by its whole spelling, but for the
+    /// shortest ones (`$`, `(`, `((`). Of any other it asks what it opens as (an assignment,
+    /// an element's, a redirection), whether it holds a `=` or ends in one, and what its base
+    /// names, which is nothing where the base holds a mark.
+    ///
+    /// An option is read letter by letter up to the one that takes its value, which stands no
+    /// later than the first mark, and a value that `env -S` splits is read as a word of its
+    /// own. So an option is kept up to the last character in it that is asked for ([`Word::cut`]).
+    ///
+    /// `split` says that an option which splits a string has been read, so that the word may be
+    /// split too. `shlex` takes a word with no quote and no backslash as it stands, so such a
+    /// word has the same short spellings. **A word with one of those is kept whole** where it
+    /// is an option or may be split: what it splits into is not what it is spelled as, so that
+    /// reading is still a square of the line's length (#9219).
+    fn stand_in(&self, word: &[char], split: bool) -> (usize, String) {
+        let option = word.first() == Some(&'-');
+        let whole = || (0, word.iter().collect());
+        if !self.marked || word.len() <= 2 || (self.quoted && (split || option)) {
+            return whole();
+        }
+        let base: String = match (self.marked_base, word.last()) {
+            // A base with no mark lies after the last one, so no two such copies overlap.
+            (false, _) => word[self.base..].iter().collect(),
+            (true, Some('=')) => "$=".to_owned(),
+            (true, _) => "$".to_owned(),
+        };
+        if option {
+            return if word.len() <= self.cut {
+                whole()
+            } else {
+                (self.cut, format!("/{base}"))
+            };
+        }
+        let opens = match (self.head, self.equals) {
+            (Head::Assigns, _) => "a=$",
+            (Head::Element, _) => "a[]=$",
+            (Head::Redirects, false) => ">$",
+            (Head::Redirects, true) => ">$=",
+            (_, false) => "$",
+            (_, true) => "$=",
+        };
+        (0, format!("{opens}/{base}"))
+    }
+}
+
+/// What an answer was asked of: how many whole words, where the word after them starts, and
+/// that word's [`Word::stand_in`].
+type Asked = (usize, usize, (usize, String));
+
+/// [`Named`] for the prefixes of one join, shortest first.
+#[derive(Default)]
+struct Program {
+    /// The whole words read, each as its [`Word::stand_in`], without a third assignment or
+    /// later in a run of them: the walk to the program takes each such word and nothing else
+    /// from it. A run keeps one more where it holds a word that is not plain and its first two
+    /// are, since `watch` and `parallel` read that of all their words.
+    words: Vec<String>,
+    /// How many of `words`, and of the words after them, the leading redirections take.
+    redirected: usize,
+    /// Where the first word not yet in `words` starts.
+    next: usize,
+    /// How far the join has been looked at for the blank that ends that word.
+    seen: usize,
+    /// What the characters of that word seen so far say about it.
+    word: Word,
+    /// Whether an option that splits a string into words (`env -S`) has been read. What it
+    /// unpacks may take a later word as its value, so from there on a word with a quote or a
+    /// backslash is kept whole.
+    unpacks: bool,
+    /// The answer no later word changes, and whether a `--` among them would.
+    settled: Option<(Named, bool)>,
+    /// How many `words` there were when they were last placed alone and settled nothing.
+    asked: Option<usize>,
+    /// The last answer for `words` and a word after them.
+    last: Option<(Asked, Named)>,
+}
+
+impl Program {
+    fn at(&mut self, joined: &Line, to: usize) -> Named {
+        let chars = joined.chars();
+        while self.seen < to {
+            let c = chars[self.seen];
+            if c == ' ' {
+                let word = self.kept(&chars[self.next..self.seen]);
+                let word = spelled(&chars[self.next..self.seen], &word);
+                self.next = self.seen + 1;
+                self.push(word);
+                self.word = Word::default();
+            } else {
+                self.word.then(c);
+            }
+            self.seen += 1;
+        }
+        // The word the prefix ends in.
+        let tail = &chars[self.next..to];
+        let dashes = tail == ['-', '-'];
+        if let Some((named, until_dashes)) = &self.settled
+            && !(*until_dashes && dashes)
+        {
+            return named.clone();
+        }
+        let rest = match self.words.get(self.redirected..) {
+            Some(rest) => rest,
+            // A redirection operator took the last word as its target.
+            None => return Named::default(),
+        };
+        // Settled on the whole words alone: the last may be one cut short.
+        if self.settled.is_none() && self.asked != Some(self.words.len()) {
+            self.asked = Some(self.words.len());
+            let (named, more) = placed(rest, None);
+            match more {
+                shellwrap::MoreWords::MayChangeIt => {}
+                shellwrap::MoreWords::ChangeNothing => self.settled = Some((named, false)),
+                shellwrap::MoreWords::ChangeNothingBeforeDashes => {
+                    self.settled = Some((named, true));
+                }
+            }
+            if let Some((named, until_dashes)) = &self.settled
+                && !(*until_dashes && dashes)
+            {
+                return named.clone();
+            }
+        }
+        let asked = (self.words.len(), self.next, self.kept(tail));
+        if let Some((last, named)) = &self.last
+            && *last == asked
+        {
+            return named.clone();
+        }
+        let last = spelled(tail, &asked.2);
+        let named = placed(rest, Some(last).filter(|w| !w.is_empty())).0;
+        self.last = Some((asked, named.clone()));
+        named
+    }
+
+    /// The word being read, as [`placed`] is handed it.
+    fn kept(&self, word: &[char]) -> (usize, String) {
+        self.word.stand_in(word, self.unpacks)
+    }
+
+    fn push(&mut self, word: String) {
+        self.unpacks |=
+            word.starts_with("--split-string") || (word.starts_with('-') && word.contains('S'));
+        if word == "--" && matches!(self.settled, Some((_, true))) {
+            self.settled = None;
+        }
+        // A word the walk takes and nothing else is still read by `watch` and `parallel`, which
+        // hand a shell their words once one is not plain: so a run keeps one that is not.
+        if let [.., one, two] = self.words.as_slice()
+            && assigns(one)
+            && assigns(two)
+            && assigns(&word)
+            && (shellwrap::a_plain_word(&word)
+                || !shellwrap::a_plain_word(one)
+                || !shellwrap::a_plain_word(two))
+        {
+            return;
+        }
+        self.words.push(word);
+        if self.redirected < self.words.len()
+            && let Some(taken) = redirection_takes(&self.words[self.redirected])
+        {
+            self.redirected += taken;
+        }
+    }
+}
+
+/// The word [`placed`] is handed for `word`: its [`Word::stand_in`], the two pieces joined.
+fn spelled(word: &[char], (front, rest): &(usize, String)) -> String {
+    let mut spelled: String = word[..*front].iter().collect();
+    spelled.push_str(rest);
+    spelled
+}
+
+/// [`line_runs_text`] of the prefixes of one join, shortest first: the walk of
+/// [`heredoc_openers`] and the words outside the headers it cuts, taken as far as each prefix
+/// reaches and gone on from there for the next.
+#[derive(Default)]
+struct Scan {
+    i: usize,
+    shift: ShiftContext,
+    /// Where the first word outside a header that names an executor ends.
+    found: Option<usize>,
+    /// The last header cut.
+    cut: (usize, usize),
+    /// The header at `i` that the prefixes asked about so far end inside.
+    pending: Option<Box<Pending>>,
+}
+
+/// A header read on the whole join, which a shorter prefix may read otherwise.
+struct Pending {
+    header: Option<Header>,
+    /// The prefix lengths from which the header reads as it does on the whole join.
+    whole_from: usize,
+    /// The prefix lengths, first and last, that end inside a quotation of its delimiter: there
+    /// is no header there, and what follows the `<<` is read as the text it is.
+    open: Vec<(usize, usize)>,
+    /// That reading.
+    unheaded: Option<Scan>,
+}
+
+impl Scan {
+    fn runs_text(&mut self, joined: &Line, to: usize) -> bool {
+        let chars = joined.chars();
+        while self.found.is_none() && self.i < to {
+            let i = self.i;
+            let next = if joined.starts_with(i, "<<<") {
+                i + 3
+            } else if joined.starts_with(i, "<<") && !joined.quoted(i) {
+                if self.shift.may_shift() {
+                    i + 2
+                } else {
+                    let pending = self.pending.get_or_insert_with(|| {
+                        let mut open = Vec::new();
+                        let (header, end) = heredoc_header_noting(joined, i, &mut open);
+                        Box::new(Pending {
+                            header,
+                            whole_from: end,
+                            open,
+                            unheaded: None,
+                        })
+                    });
+                    if to < pending.whole_from {
+                        break;
+                    }
+                    let header = pending.header.take();
+                    self.pending = None;
+                    match header {
+                        Some(header) => {
+                            self.cut = (i, header.end);
+                            self.i = header.end;
+                            continue;
+                        }
+                        None => i + 2,
+                    }
+                }
+            } else if joined.quoted(i) {
+                i + 1
+            } else {
+                i + self.shift.step(chars, i)
+            };
+            for start in i..next.min(chars.len()) {
+                if self.found.is_none()
+                    && !parts_words(chars[start])
+                    && (start == 0 || parts_words(chars[start - 1]))
+                {
+                    let end = chars[start..]
+                        .iter()
+                        .position(|&c| parts_words(c))
+                        .map_or(chars.len(), |n| start + n);
+                    if names_an_executor(&chars[start..end]) {
+                        self.found = Some(end);
+                    }
+                }
+            }
+            self.i = next;
+        }
+        if self.found.is_some_and(|end| end <= to) {
+            return true;
+        }
+        if let Some(pending) = &mut self.pending {
+            // The prefix ends inside this header: what follows the `<<` is cut with it, unless
+            // the prefix leaves a quotation of the delimiter open.
+            if !pending
+                .open
+                .iter()
+                .any(|&(first, last)| first <= to && to <= last)
+            {
+                return false;
+            }
+            let (i, shift) = (self.i, &self.shift);
+            return pending
+                .unheaded
+                .get_or_insert_with(|| Scan {
+                    i: i + 2,
+                    shift: shift.clone(),
+                    ..Scan::default()
+                })
+                .runs_text(joined, to);
+        }
+        // The word the prefix ends in, as far as the prefix has it.
+        let start = chars[..to]
+            .iter()
+            .rposition(|&c| parts_words(c))
+            .map_or(0, |n| n + 1);
+        let cut = self.cut.0 <= start && start < self.cut.1;
+        !cut && names_an_executor(&chars[start..to])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// The question read whole, which [`Handed`] answers a prefix at a time.
+    fn read_whole(line: &Line, saved: usize, at: usize, own_word: bool) -> bool {
+        let said = shellseg::py_split(&line.slice(saved, at));
+        let words = without_leading_redirections(&said);
+        let Some(prog) = opener_program(Some(&words)) else {
+            let (prog, _, _) = shellwrap::split_env(&words);
+            return own_word || !prog.is_empty();
+        };
+        is_executor(&prog)
+            || REMOTE_SHELLS.contains(&prog.as_str())
+            || SOURCING.contains(&prog.as_str())
+            || RUNS_ITS_ARGUMENTS.contains(&prog.as_str())
+            || line_runs_text(&said.join(" "))
+    }
+
+    /// Words the walk to a program reads, and the headers the executor scan cuts.
+    const PIECES: [&str; 114] = [
+        "env",
+        "sudo",
+        "timeout",
+        "5",
+        "watch",
+        "parallel",
+        "flock",
+        "script",
+        "coproc",
+        "{",
+        "}",
+        "-c",
+        "-x",
+        "-S",
+        "-u",
+        "--",
+        "--command",
+        ":::",
+        "secret",
+        "exec",
+        "purlis",
+        "x=",
+        "x=1",
+        "(",
+        ")",
+        ">",
+        ">x",
+        "2",
+        "source",
+        ".",
+        "ssh",
+        "bash",
+        "$SHELL",
+        "cat",
+        "git",
+        "busybox",
+        "'",
+        "\"",
+        "`",
+        "\\",
+        "$",
+        "$'",
+        "$\"",
+        "<<",
+        "<<-",
+        "<<<",
+        "((",
+        "))",
+        "$[",
+        "]",
+        "${",
+        "<<'",
+        "<<\"",
+        "<<$'",
+        "<<sh",
+        "<<'sh'",
+        "<<A",
+        "sh'",
+        "bash\"",
+        ";",
+        "|",
+        "$(",
+        "x=$(",
+        "\"$(",
+        // What a word opens as and what its base names, which a long word's stand-in keeps.
+        "/",
+        "/bash",
+        "/env",
+        "/coproc",
+        "/busybox",
+        "/watch",
+        "/purlis",
+        "=",
+        "+=",
+        "a",
+        "a[",
+        "]=",
+        "&",
+        "&>",
+        "2>",
+        "<",
+        "-",
+        "--split-string",
+        "-iS",
+        "--chdir=",
+        "nice",
+        "xargs",
+        "persona",
+        "su",
+        "$(x)",
+        "`x`",
+        // What `env -S` splits, and what an option's short spelling keeps and leaves out.
+        r"\_",
+        r"\\",
+        r"\/",
+        r"\=",
+        "\"\"",
+        "''",
+        "]",
+        "+",
+        "$(a<<A)",
+        "bash",
+        "-iS",
+        "-x",
+        "--exec",
+        "--split-string=",
+        "--preserve-env=",
+        "-0v",
+        "n",
+        "/x=",
+        // Assignments a runner that reads every word sees, plain or not (CI job 146980896026).
+        "x=1'",
+        "x=\\",
+        "x=*",
+        "x=$(x)",
+        "x=\"",
+        "x=1;",
+    ];
+
+    /// Every prefix of `text`, from its start, answered both ways.
+    fn each_prefix_agrees(text: &str, own_word: bool) {
+        let line = Line::of(text);
+        let mut handed = Handed::new(0);
+        for at in 0..=line.len() {
+            assert_eq!(
+                handed.runs(&line, at, own_word),
+                read_whole(&line, 0, at, own_word),
+                "{text:?} to {at}"
+            );
+        }
+    }
+
+    /// `watch` and `parallel` hand a shell their words once one of them is not plain, so an
+    /// assignment the walk would take and nothing else is still read by them: a run of them
+    /// keeps one that is not plain (the proptest's find in CI, job 146980896026).
+    #[test]
+    fn a_runner_still_reads_an_assignment_that_is_not_plain_late_in_a_run() {
+        for own_word in [true, false] {
+            each_prefix_agrees("watch sudo=script x=1 x=1' x=1 ", own_word);
+            each_prefix_agrees("watch x=1 x=1 x=1' x=1", own_word);
+            each_prefix_agrees("parallel x=1 x=1 x=\"v\" d=", own_word);
+            each_prefix_agrees("parallel -j1 a=1 b=2 c=\\v d=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=3 d=\"4 e=5 f=", own_word);
+            each_prefix_agrees("parallel a=1 b=2 c=3 d=4;x e=5 f=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=$(x) d=5 e=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=3 d=4 e='5 f=6 g=", own_word);
+        }
+    }
+
+    const FRONTS: [&str; 28] = [
+        "",
+        "env ",
+        "watch ",
+        "parallel ",
+        "purlis secret exec v ",
+        "x= ( ",
+        "git ",
+        "echo <<' ",
+        "coproc N { ",
+        "env coproc N ",
+        "coproc N ",
+        "sudo ",
+        "timeout ",
+        "> f ",
+        "2 ",
+        "{fd} ",
+        "env -S ",
+        "env -S",
+        "env --split-string=",
+        "env --split-string ",
+        "env -iS",
+        "env -x",
+        "sudo -S ",
+        "watch -",
+        "watch x=1 x=1 ",
+        "parallel x=1 x=1 ",
+        "watch -n 1 a=1 b=2 c=3 ",
+        "parallel -j1 a=1 b=2 c=3 ",
+    ];
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(20_000))]
+
+        #[test]
+        fn each_prefix_of_a_command_is_answered_as_that_prefix_read_whole(
+            front in 0..FRONTS.len(),
+            pieces in prop::collection::vec((0..PIECES.len(), 0..8u8), 1..25),
+            // How often a blank follows a piece, out of eight: low makes long words.
+            blanks in 0..8u8,
+            from in prop::option::weighted(0.3, any::<prop::sample::Index>()),
+            own_word in any::<bool>(),
+            steps in prop::collection::vec(1..3usize, 1..9),
+        ) {
+            let mut text = FRONTS[front].to_owned();
+            for (piece, blank) in pieces {
+                text.push_str(PIECES[piece]);
+                if blank < blanks {
+                    text.push(' ');
+                }
+            }
+            let line = Line::of(&text);
+            let saved = from.map_or(0, |from| from.index(line.len()));
+            let mut handed = Handed::new(saved);
+            let mut at = saved;
+            let mut steps = steps.iter().cycle();
+            while at <= line.len() {
+                prop_assert_eq!(
+                    handed.runs(&line, at, own_word),
+                    read_whole(&line, saved, at, own_word),
+                    "{:?} from {} to {}", text, saved, at
+                );
+                // And the program is named as the words read whole name it.
+                let upto = handed.lengths[at - saved];
+                let named = handed.program.at(&handed.joined, upto);
+                let said = shellseg::py_split(&line.slice(saved, at));
+                let words = without_leading_redirections(&said);
+                prop_assert_eq!(
+                    (named.name, named.stands),
+                    (
+                        opener_program(Some(&words)),
+                        !shellwrap::split_env(&words).0.is_empty()
+                    ),
+                    "{:?} from {} to {}", text, saved, at
+                );
+                at += steps.next().expect("a cycle");
+            }
+        }
+    }
+}

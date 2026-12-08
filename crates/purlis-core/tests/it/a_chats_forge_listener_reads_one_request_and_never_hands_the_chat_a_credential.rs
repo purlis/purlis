@@ -367,6 +367,38 @@ fn a_redirect_to_actions_log_and_artifact_storage_is_followed_once_with_no_crede
     }
 }
 
+/// `gh run download` follows an artifact's `archive_download_url`, which names
+/// `api.github.com` itself, and sends it on the socket as it sends any address it follows (#7679):
+/// its `302` is followed for the chat as one asked of `github.localhost` is, or the chat, which
+/// cannot reach the storage host, never has the file.
+#[test]
+fn an_artifact_asked_by_the_forges_own_address_on_the_socket_has_its_redirect_followed() {
+    purlis_core::unsteered!();
+    let signed = "https://productionresultssa7.blob.core.windows.net/actions-results/a.zip?sig=abc";
+    let w = World::new();
+    w.fake
+        .answer(Answer::ok("").status(302).with_header("Location", signed));
+    w.fake.answer(Answer::ok("ZIPBYTES"));
+    let request = format!(
+        "GET /repos/acme/app/actions/artifacts/5/zip HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token {}\r\n\r\n",
+        sentinel(&w)
+    );
+    let reply = plain(&w, request.as_bytes());
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.body, b"ZIPBYTES");
+    let seen = w.fake.requests();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].url, signed);
+    assert!(
+        seen[1]
+            .headers
+            .iter()
+            .all(|(n, _)| !n.eq_ignore_ascii_case("authorization")),
+        "the credential followed the redirect: {:?}",
+        seen[1].headers
+    );
+}
+
 #[test]
 fn a_redirect_to_a_storage_account_that_is_not_actions_results_is_not_followed() {
     purlis_core::unsteered!();
@@ -679,6 +711,99 @@ fn a_push_is_decided_on_its_commands_and_its_branch_is_owned_only_when_the_forge
         );
     }
     assert_eq!(w.fake.requests().len(), seen_before);
+}
+
+/// A gate that refuses every push it is asked about, and counts the asks.
+#[derive(Default)]
+struct RefusesAndCounts(std::sync::atomic::AtomicUsize);
+
+impl RefusesAndCounts {
+    fn asked(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl purlis_core::forge::proxy::listener::PushGate for RefusesAndCounts {
+    fn check(
+        &self,
+        _: &purlis_core::forge::proxy::ChatId,
+        _: &purlis_core::forge::proxy::listener::PushRead,
+    ) -> purlis_core::forge::proxy::listener::PushVerdict {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        purlis_core::forge::proxy::listener::PushVerdict::Refuse("the gate says no".to_owned())
+    }
+}
+
+/// #7888: git's probe, a body of exactly one flush packet, is the only push that goes on without
+/// the gate.
+#[test]
+fn only_a_body_of_exactly_one_flush_reaches_the_forge_without_the_gate() {
+    purlis_core::unsteered!();
+    let mut w = World::new();
+    let gate = std::sync::Arc::new(RefusesAndCounts::default());
+    w.wiring.push = gate.clone();
+    let ca = purlis_core::forge::proxy::listener::ChatCa::new(&w.proxy.terminable_hosts(&w.chat))
+        .unwrap();
+    let send = |body: &str| {
+        let request = format!(
+            "POST /acme/app.git/git-receive-pack HTTP/1.1\r\nHost: github.com\r\nAuthorization: {}\r\nContent-Type: application/x-git-receive-pack-request\r\nContent-Length: {}\r\n\r\n{body}",
+            basic("x-access-token", w.sentinel.expose()),
+            body.len()
+        );
+        crate::support::forge_listener::tls(
+            &w,
+            &ca,
+            "github.com",
+            443,
+            "github.com",
+            request.as_bytes(),
+        )
+        .expect("a handshake")
+    };
+
+    w.fake.answer(Answer::ok(""));
+    let probe = send("0000");
+    assert_eq!(probe.status, 200, "{}", probe.text());
+    let seen = w.fake.requests();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].body, b"0000");
+    assert_eq!(gate.asked(), 0, "the gate was asked about git's probe");
+
+    let command = pkt(&format!(
+        "{} {} refs/heads/mine\0 report-status",
+        "0".repeat(40),
+        "1".repeat(40)
+    ));
+    // A flush with anything after it names no ref the route can read: it goes nowhere.
+    for body in [
+        "0000PACK".to_owned(),
+        "00000000".to_owned(),
+        "0000\n".to_owned(),
+        format!("0000{command}0000PACK"),
+    ] {
+        let reply = send(&body);
+        assert_eq!(w.fake.requests().len(), 1, "{body:?} reached the forge");
+        assert!(
+            reply.text().contains("purlis"),
+            "{body:?}: {}",
+            reply.text()
+        );
+    }
+
+    // A push that names a ref is the gate's to decide.
+    let before = gate.asked();
+    let reply = send(&format!("{command}0000PACK"));
+    assert_eq!(gate.asked(), before + 1, "the gate was not asked");
+    assert_eq!(
+        w.fake.requests().len(),
+        1,
+        "a refused push reached the forge"
+    );
+    assert!(
+        reply.text().contains("ng refs/heads/mine the gate says no"),
+        "{}",
+        reply.text()
+    );
 }
 
 #[test]

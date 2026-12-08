@@ -104,8 +104,11 @@ struct FakeRecorded {
     repos: Mutex<HashMap<PathBuf, Vec<Recorded3>>>,
     accounts: Mutex<HashMap<(PathBuf, String), String>>,
     /// The lines the app recorded, oldest first: `(project, chat, branch, tip)`. For one branch
-    /// the last line decides, as the real record does; a line with no chat is a `gone` line.
+    /// the push line that stands decides, as the real record does; a line with no chat is a
+    /// `gone` line that ended it.
     cut: Mutex<Vec<(PathBuf, String, String, String)>>,
+    /// Each branch the route asked to forget, as it asked: `(project, chat, branch)`.
+    forgot: Mutex<Vec<(PathBuf, String, String)>>,
     /// How long each read of a project's repos takes, as the forge's answers do; none by default.
     reads_for: Mutex<Option<std::time::Duration>>,
     /// Reads of repos under way now, and the most there were at once.
@@ -113,6 +116,8 @@ struct FakeRecorded {
     most_reading: AtomicUsize,
     /// The clone each served repo of a project is confirmed for: host, path and clone.
     clones: Mutex<HashMap<PathBuf, Vec<ServedClone>>>,
+    /// The ended chats each sweep was told of ([`Recorded::free_ended`]).
+    ended: Mutex<Vec<BTreeSet<String>>>,
 }
 
 impl FakeRecorded {
@@ -177,6 +182,9 @@ impl FakeRecorded {
 }
 
 impl Recorded for FakeRecorded {
+    fn free_ended(&self, _project: &Path, ended: &dyn Fn() -> BTreeSet<String>) {
+        lock(&self.ended).push(ended());
+    }
     fn own_tip(
         &self,
         project: &Path,
@@ -209,15 +217,33 @@ impl Recorded for FakeRecorded {
             ));
         }
     }
-    fn forget_created(&self, _project: &Path, _chat: &str, gone: &[CreatedBranch]) {
+    fn forget_created(&self, project: &Path, chat: &str, gone: &[CreatedBranch]) {
         for ended in gone {
-            lock(&self.cut).push((
-                PathBuf::new(),
-                String::new(),
-                ended.branch.clone(),
-                String::new(),
-            ));
+            lock(&self.forgot).push((project.to_owned(), chat.to_owned(), ended.branch.clone()));
+            // As the real record: a `gone` ends only the record of the chat it names.
+            if self.tip_of(project, chat, &ended.branch).is_some() {
+                lock(&self.cut).push((
+                    PathBuf::new(),
+                    String::new(),
+                    ended.branch.clone(),
+                    String::new(),
+                ));
+            }
         }
+    }
+    fn name_held_by_another(
+        &self,
+        project: &Path,
+        chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        branch: &str,
+    ) -> bool {
+        lock(&self.cut)
+            .iter()
+            .rev()
+            .find(|(_, _, b, _)| b == branch)
+            .is_some_and(|(of, by, _, _)| !by.is_empty() && (of != project || by != chat))
     }
     fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
         let slow = *lock(&self.reads_for);
@@ -2514,6 +2540,30 @@ fn a_branch_is_recorded_only_when_the_forge_confirms_the_chat_made_it_and_only_f
     );
 }
 
+/// A branch gone from the forge is forgotten under the route's own project and chat, and no
+/// other chat's route asks to forget it (#7848).
+#[test]
+fn a_route_forgets_a_gone_branch_only_as_its_own_chat_of_its_own_project() {
+    let scene = Scene::new();
+    scene.recorded.cut_for("/p/one", "chat-1", "task/new");
+    scene.start("chat-2", "run-2", "/p/one");
+    advertise_main(&scene, "run-2");
+    assert!(lock(&scene.recorded.forgot).is_empty());
+    assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
+
+    scene.start("chat-1", "run-1", "/p/one");
+    advertise_main(&scene, "run-1");
+    assert_eq!(
+        *lock(&scene.recorded.forgot),
+        [(
+            PathBuf::from("/p/one"),
+            "chat-1".to_owned(),
+            "task/new".to_owned()
+        )]
+    );
+    assert!(scene.recorded.own_of("chat-1").is_empty());
+}
+
 /// The forge's advertisement for a push to the repo, as the listener reads it: `main` only, so a
 /// push that makes a branch is decided against it.
 fn advertise_main(scene: &Scene, run: &str) {
@@ -2548,7 +2598,7 @@ fn push_ids(
 }
 
 #[test]
-fn a_live_run_may_not_push_a_branch_another_chat_made_again_through_the_route() {
+fn a_name_another_chats_record_holds_is_not_made_again_and_moves_only_by_the_persons_press() {
     let scene = Scene::new();
     let (one, two) = ("1".repeat(40), "2".repeat(40));
     let a = scene.start("chat-1", "run-1", "/p/one");
@@ -2570,20 +2620,25 @@ fn a_live_run_may_not_push_a_branch_another_chat_made_again_through_the_route() 
     lock_live(&scene, "run-1").confirm_push(&ChatId::new("run-1"), &made);
     assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
 
-    // A colleague deletes it. Chat 2's route reads the advertisement without the name and makes
-    // it again, at another commit, and the forge takes that push.
+    // A colleague deletes it. Chat 2's route reads the advertisement without the name, and may
+    // not make it again: chat 1's record of it stands (#7848).
     advertise_main(&scene, "run-2");
-    let Outcome::Forward(again) = push_ids(
+    let refused = push_ids(
         &scene,
         "run-2",
         &b.sentinel,
         "task/new",
         &"0".repeat(40),
         &two,
-    ) else {
-        panic!("chat 2 may make the name again");
-    };
-    lock_live(&scene, "run-2").confirm_push(&ChatId::new("run-2"), &again);
+    );
+    assert!(
+        matches!(refused, Outcome::Refused(Refusal::AnothersBranchName)),
+        "{refused:?}"
+    );
+    assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
+
+    // The person pushes the name themselves and lets chat 2 push it: their press records it.
+    scene.recorded.cut_at("/p/one", "chat-2", "task/new", &two);
     assert_eq!(scene.recorded.own_of("chat-2"), ["task/new"]);
     assert!(scene.recorded.own_of("chat-1").is_empty());
 
@@ -4232,4 +4287,91 @@ fn a_pool_on_a_token_connection_says_so_before_a_missing_clone() {
 
     assert_eq!(read, Probed::NotChecked(NotChecked::TokenConnection));
     assert!(!ran);
+}
+
+/// A closed chat `closed` and an open chat `open`, as the project at `root` records them.
+fn chats_recorded(root: &Path, closed: &[&str], open: &str) {
+    purlis_core::reopen::write(
+        root,
+        &purlis_core::reopen::Record {
+            chats: vec![purlis_core::reopen::Chat {
+                program: "claude".into(),
+                identity: purlis_core::reopen::Identity {
+                    id: Some(open.into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    )
+    .expect("the record of open chats is written");
+    for (number, id) in (1..).zip(closed) {
+        purlis_core::chatrecords::keep(
+            root,
+            &purlis_core::chatrecords::ChatRecord {
+                number,
+                id: (*id).to_owned(),
+                title: "Closed".into(),
+                started: "2026-12-01T10:00:00Z".into(),
+                ended: "2026-12-01T11:00:00Z".into(),
+                started_by: purlis_core::chatrecords::StartedBy::Person,
+                place: "project root".into(),
+                earlier: Vec::new(),
+                chat: None,
+            },
+        )
+        .expect("its close is kept");
+    }
+}
+
+#[test]
+fn an_ended_chat_is_one_closed_for_good_and_open_nowhere() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const REOPENED: &str = "01JA0AAAAA0000000000000002";
+    const HELD: &str = "01JA0AAAAA0000000000000003";
+    // A chat in no record is not named: nothing says it ended.
+    let project = tempfile::tempdir().expect("a temp dir");
+    chats_recorded(project.path(), &[CLOSED, REOPENED, HELD], REOPENED);
+
+    let ended = ended_chats(project.path(), &HashSet::from([HELD.to_owned()]));
+
+    assert_eq!(ended, BTreeSet::from([CLOSED.to_owned()]));
+}
+
+#[test]
+fn a_sweep_counts_a_chat_with_a_live_route_as_not_ended() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const ROUTED: &str = "01JA0AAAAA0000000000000004";
+    let scene = Scene::new();
+    let project = tempfile::tempdir().expect("a temp dir");
+    let root = project.path();
+    let named = root.to_str().expect("a plain path");
+    chats_recorded(root, &[CLOSED, ROUTED], "01JA0AAAAA0000000000000002");
+    scene
+        .recorded
+        .record(named, vec![(Kind::GitHub, "github.com", "acme/app")]);
+    scene.start(ROUTED, "run-1", named);
+
+    scene.routes.free_ended_names(root, &HashSet::new);
+
+    assert_eq!(
+        lock(&scene.recorded.ended).clone(),
+        vec![BTreeSet::from([CLOSED.to_owned()])]
+    );
+}
+
+#[test]
+fn no_chat_has_ended_where_a_record_of_chats_does_not_read() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const OPEN: &str = "01JA0AAAAA0000000000000002";
+    for broken in [
+        purlis_core::reopen::path as fn(&Path) -> PathBuf,
+        purlis_core::chatrecords::path,
+    ] {
+        let project = tempfile::tempdir().expect("a temp dir");
+        chats_recorded(project.path(), &[CLOSED], OPEN);
+        std::fs::write(broken(project.path()), "not json").expect("broken");
+        assert!(ended_chats(project.path(), &HashSet::new()).is_empty());
+    }
 }

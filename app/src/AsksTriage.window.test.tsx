@@ -372,6 +372,7 @@ const hold = (session: number): Shown => ({
       pushed_here: true,
       digest: "d-passed",
     },
+    performing: null,
   },
   risk: {
     class: "merge",

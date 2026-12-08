@@ -105,6 +105,47 @@ fn the_repository_query_gh_pr_create_opens_with_is_answered() {
     assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
 }
 
+/// What gh 2.106.0 sends first, as journey J1 captured it: its `repo` fragment also asks
+/// `databaseId` and `sshUrl`, of the repository and of its fork parent alike.
+const REPOSITORY_INFO_2_106: &str = "fragment repo on Repository {
+    id
+    databaseId
+    name
+    owner { login }
+    sshUrl
+    hasIssuesEnabled
+    description
+    hasWikiEnabled
+    viewerPermission
+    defaultBranchRef {
+      name
+    }
+  }
+
+  query RepositoryInfo($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      ...repo
+      parent {
+        ...repo
+      }
+      mergeCommitAllowed
+      rebaseMergeAllowed
+      squashMergeAllowed
+    }
+  }";
+
+#[test]
+fn the_repository_query_gh_2_106_opens_pr_create_with_is_answered() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let out = send(
+        &s,
+        REPOSITORY_INFO_2_106,
+        serde_json::json!({"owner": "acme", "name": "app"}),
+    );
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+}
+
 #[test]
 fn the_repository_query_for_another_repo_is_still_refused() {
     purlis_core::unsteered!();

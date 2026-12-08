@@ -702,6 +702,51 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("x=$( {} )", fill("cat <<'A' ; ", b))),
         ),
         (
+            // Many substitutions in ONE command, a heredoc after a `;` in each: whether the
+            // command runs what each is handed was asked of all its words before it, read whole
+            // each time (#8861: 2 s at 16 KB and 32 s at 64 KB in a debug build).
+            "substitutions of two heredocs each in one command",
+            Box::new(|b| fill("x=$( cat <<A ; cat <<A ) ", b)),
+        ),
+        (
+            // And with no blank among them, so that the command is one word.
+            "substitutions of two heredocs each in one word",
+            Box::new(|b| fill("x=$(cat<<A;cat<<A)", b)),
+        ),
+        (
+            // That one word as a wrapper's command: it was copied and read whole at each
+            // substitution (#9194). One heredoc each, so that the question is asked often
+            // enough for the copies to outweigh the rest of the reading in a debug build: about
+            // 0.37 s at 16 KB and 4 s at 64 KB, and so for the two shapes below.
+            "substitutions in one word behind a wrapper",
+            Box::new(|b| format!("env x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one word behind coproc's name",
+            Box::new(|b| format!("coproc N {}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one word that opens as a descriptor",
+            Box::new(|b| format!("2{}", fill("$(a<<A)", b))),
+        ),
+        (
+            // And words after a descriptor that stands alone: no program was ever settled on,
+            // so all the words before each substitution were placed again.
+            "substitutions in words after a descriptor",
+            Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
+        ),
+        (
+            // The same word where `env -S` splits it, or in an option of `env`'s: both were
+            // kept whole, so each substitution copied and read all before it (#9204: 15 s at
+            // 64 KB in a debug build, and 1.1 s in a release one).
+            "substitutions in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one option of env's",
+            Box::new(|b| format!("env -x{}", fill("$(a<<A)", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(
@@ -1152,6 +1197,25 @@ impl Taken {
         let least = if again.cpu < self.cpu { again } else { self };
         Self { wall, ..least }
     }
+
+    /// The mean of `runs`, made back to back, with the longest wall time of them.
+    fn mean(runs: &[Self]) -> Self {
+        let count = u32::try_from(runs.len()).expect("a few runs");
+        let splits: Option<Vec<Split>> = runs.iter().map(|run| run.split).collect();
+        Self {
+            wall: runs.iter().map(|run| run.wall).max().unwrap_or_default(),
+            cpu: runs.iter().map(|run| run.cpu).sum::<Duration>() / count,
+            split: splits.map(|splits| Split {
+                user: splits.iter().map(|s| s.user).sum::<Duration>() / count,
+                sys: splits.iter().map(|s| s.sys).sum::<Duration>() / count,
+                minor_faults: splits
+                    .iter()
+                    .map(|s| s.minor_faults)
+                    .sum::<std::ffi::c_long>()
+                    / std::ffi::c_long::from(i32::try_from(count).expect("a few runs")),
+            }),
+        }
+    }
 }
 
 /// A thread's CPU time split into user and system mode, and the minor page faults it took:
@@ -1272,9 +1336,10 @@ const GROWTH: usize = 4;
 /// How many times as long the whole verdict on [`GROWTH`] times the command may take: six,
 /// where a square that costs a fifth of the linear part at [`SMALL`] already reads over it
 /// (4a + 16b < 6(a + b) once b > a/5). Cold, on 2026-12-04, every shape that took 100 ms or
-/// more at 64 KB measured at most 4.3 times, but for the one left out. A miss is timed again,
-/// up to [`TRIES`] runs, before it counts. A ratio of two times on one machine a moment apart,
-/// on the CPU ([`Taken::cpu`]), so neither how fast the runner is nor how loaded moves it much.
+/// more at 64 KB measured at most 4.3 times, but for the one left out. A miss is timed again
+/// ([`least_of_tries`]) before it counts. A ratio of two times on one machine a moment apart,
+/// on the CPU ([`Taken::cpu`]), so how fast the runner is does not move it. How loaded it is
+/// can, which is why CI also runs this test with nothing beside it (`.config/nextest.toml`).
 const LINEAR_ALLOWANCE: u32 = 6;
 
 /// What the larger command may take whatever the smaller took: below it the clock and the
@@ -1382,24 +1447,37 @@ enum Size {
 /// command stays over the bound however often it is timed. On a Linux runner beside other tests
 /// (#9121), one run took up to 1.5 times its least, and a runner stayed that loaded across a
 /// retry made at once: two queue drops at 6.7 and 7.0 times, where alone on the runner every
-/// shape read 3.95 times with under 2 % between runs. Five runs, small and large in turn, read
-/// at most 4.04 times beside other tests.
+/// shape read 3.95 times with under 2 % between runs.
 const TRIES: usize = 5;
 
-/// The two commands' times by `time`, the run with the least CPU time kept for each size
-/// ([`Taken::least`]). Timed once, and again, small and large in turn, only while `within`
-/// says the larger is not within its allowance of the smaller, up to [`TRIES`] times: a pass
-/// costs one run, and only a miss is timed again.
+/// The two commands' times by `time`, the least CPU time kept for each size ([`Taken::least`]).
+/// Timed once each, and again only while `within` says the larger is not within its allowance of
+/// the smaller, up to [`TRIES`] times: a pass costs one run, and only a miss is timed again.
+///
+/// Timed again, the smaller command is run [`GROWTH`] times back to back and their mean is one
+/// time of it, so each size is read over as long a stretch of the machine as the other. The
+/// least of single runs is not a fair pair: a short run fits in a quiet moment that a run four
+/// times as long does not, so five tries read the smaller at its cost and the larger at 1.75
+/// times its own (#9183). The first, single, run of the smaller is dropped for the same reason.
 fn least_of_tries(
     within: impl Fn(Duration, Duration) -> bool,
     mut time: impl FnMut(Size) -> Taken,
 ) -> (Taken, Taken) {
-    let (mut small, mut large) = (time(Size::Small), time(Size::Large));
-    for _ in 1..TRIES {
+    let (first, mut large) = (time(Size::Small), time(Size::Large));
+    if within(first.cpu, large.cpu) {
+        return (first, large);
+    }
+    let again = |time: &mut dyn FnMut(Size) -> Taken| {
+        let runs: Vec<Taken> = (0..GROWTH).map(|_| time(Size::Small)).collect();
+        (Taken::mean(&runs), time(Size::Large))
+    };
+    let (mut small, large_again) = again(&mut time);
+    large = large.least(large_again);
+    for _ in 2..TRIES {
         if within(small.cpu, large.cpu) {
             break;
         }
-        let (small_again, large_again) = (time(Size::Small), time(Size::Large));
+        let (small_again, large_again) = again(&mut time);
         small = small.least(small_again);
         large = large.least(large_again);
     }
@@ -1447,6 +1525,87 @@ fn a_load_that_lasts_across_a_retry_does_not_decide_the_ratio_and_a_square_still
     assert!(
         !within(small.cpu, large.cpu),
         "a square under a lasting load: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+}
+
+/// A loaded runner with quiet moments only the short command fits in does not decide the ratio
+/// (#9183: 195 ms at 16 KB, its cost alone, against 1.37 s at 64 KB, 1.75 times its cost, the
+/// least of five runs each). Here every fourth run of the small command finds such a moment, the
+/// first included, and the large never does; a reading in the square of the command, on the same
+/// runner, still does not pass.
+#[test]
+fn a_quiet_moment_only_the_short_command_fits_in_does_not_decide_the_ratio_and_a_square_still_does()
+{
+    purlis_core::unsteered!();
+    let within =
+        |small: Duration, large: Duration| large < small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE;
+    let cost = Duration::from_millis(225);
+    let runs = |large: Duration| {
+        let mut smalls = 0;
+        move |size| {
+            let cpu = match size {
+                Size::Small => {
+                    smalls += 1;
+                    if smalls % GROWTH == 1 {
+                        cost
+                    } else {
+                        cost.mul_f64(1.75)
+                    }
+                }
+                Size::Large => large.mul_f64(1.75),
+            };
+            Taken {
+                wall: cpu,
+                cpu,
+                split: None,
+            }
+        }
+    };
+
+    let (small, large) = least_of_tries(within, runs(cost * 4));
+    assert!(
+        within(small.cpu, large.cpu),
+        "a linear reading with quiet moments for the small command alone: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+
+    let (small, large) = least_of_tries(within, runs(cost * 16));
+    assert!(
+        !within(small.cpu, large.cpu),
+        "a square with quiet moments for the small command alone: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+}
+
+/// The whole verdict's bound and its tries still fail a real reading in the square of the
+/// command: a workload that is one, timed on this thread's CPU as a verdict is.
+#[test]
+fn a_real_square_is_over_the_whole_verdicts_bound_however_often_it_is_timed() {
+    purlis_core::unsteered!();
+    let within =
+        |small: Duration, large: Duration| large < small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE;
+    let (small, large) = least_of_tries(within, |size| {
+        let bytes = if size == Size::Large {
+            SMALL * GROWTH
+        } else {
+            SMALL
+        };
+        let began = on_the_cpu();
+        std::hint::black_box(square_workload(bytes, 4));
+        let cpu = on_the_cpu().saturating_sub(began);
+        Taken {
+            wall: cpu,
+            cpu,
+            split: None,
+        }
+    });
+    assert!(
+        !within(small.cpu, large.cpu),
+        "a real square passed: {:?} then {:?}",
         small.cpu,
         large.cpu
     );

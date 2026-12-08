@@ -112,6 +112,11 @@ impl MergeQueue<'_> {
         self.0.model().github.queue_required.insert(base.to_owned());
     }
 
+    /// Takes the merge queue out of `base`'s ruleset again. Entries already queued stay.
+    pub fn lift(&self, base: &str) {
+        self.0.model().github.queue_required.remove(base);
+    }
+
     /// How the queue merges a group (`Merge` by default).
     pub fn method(&self, method: MergeMethod) {
         self.0.model().github.queue_method = method;

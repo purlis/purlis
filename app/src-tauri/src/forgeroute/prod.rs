@@ -16,9 +16,10 @@
 //!
 //! **Tier** (ADR 0069): nothing is stored here; what is read is memory, for a run.
 
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::forge::accounts;
 use purlis_core::forge::confirmed::{self, Admission, AsThePerson, ConfirmedRepo, Serving};
@@ -130,11 +131,122 @@ fn open_route(
 /// **Slice G's confirmed repos** as the route's [`Recorded`].
 pub struct ConfirmedRecorded {
     config_root: PathBuf,
+    /// Where each project's next sweep of ended chats' records starts, so a long list of them
+    /// is asked about in turn, [`MOST_ASKED`] at a time.
+    asked_to: Mutex<HashMap<PathBuf, usize>>,
 }
+
+/// The most branches one sweep of ended chats' records asks the forge about (one listing each,
+/// and one read of each repo).
+const MOST_ASKED: usize = 40;
 
 impl ConfirmedRecorded {
     pub fn new(config_root: PathBuf) -> Self {
-        Self { config_root }
+        Self {
+            config_root,
+            asked_to: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// [`Recorded::free_ended`] over `listed`, which says whether a record's branch is to be
+    /// kept as listed, and errs where the forge did not answer.
+    fn free_ended_with(
+        &self,
+        project: &Path,
+        ended: &dyn Fn() -> BTreeSet<String>,
+        listed: &dyn Fn(&CreatedBranch) -> Result<bool, String>,
+    ) {
+        let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
+            tracing::warn!("purlis: ended chats' branch names were not freed: no project id");
+            return;
+        };
+        let asked_to = || self.asked_to.lock().unwrap_or_else(PoisonError::into_inner);
+        let from = asked_to().get(project).copied().unwrap_or_default();
+        match purlis_core::forge::createdbranches::free_ended(
+            &self.config_root,
+            &project_id,
+            ended,
+            listed,
+            from,
+            MOST_ASKED,
+        ) {
+            Ok(swept) => {
+                asked_to().insert(project.to_owned(), swept.next);
+                if let Some(why) = swept.unanswered {
+                    tracing::info!(
+                        "purlis: ended chats' branch names were not all asked about: {why}"
+                    );
+                }
+                for made in swept.freed {
+                    tracing::info!(
+                        "purlis: {} of {} is gone from the forge and its chat has ended: the \
+                         name is free",
+                        made.branch,
+                        made.repo
+                    );
+                }
+            }
+            Err(why) => tracing::warn!("purlis: ended chats' branch names were not freed ({why})"),
+        }
+    }
+
+    /// [`Recorded::free_ended`], the forge reached over `reach`.
+    fn free_ended_over(
+        &self,
+        project: &Path,
+        ended: &dyn Fn() -> BTreeSet<String>,
+        reach: accounts::Reach<'_>,
+    ) {
+        let keyring = accounts::keyring_at(&self.config_root);
+        let lookup = AsThePerson {
+            keyring: keyring.as_ref(),
+            reach,
+        };
+        let accounts_listed = accounts::listed(&self.config_root).unwrap_or_default();
+        // Read once for the sweep, and only where there is a record to ask about.
+        let confirmed_here = std::cell::OnceCell::new();
+        let seen = std::cell::RefCell::new(confirmed::SeenRepos::default());
+        self.free_ended_with(project, ended, &|made| {
+            let served = confirmed_here
+                .get_or_init(|| self.confirmed_for(project))
+                .iter()
+                .filter(|(repo, _)| {
+                    Some(repo.repo_id) == made.repo_id
+                        && confirmed::address_of(&repo.host)
+                            .0
+                            .eq_ignore_ascii_case(&made.host)
+                })
+                .find_map(|(repo, clone)| {
+                    let Serving::Account(account) =
+                        confirmed::account_for(&self.config_root, repo, &accounts_listed)
+                    else {
+                        return None;
+                    };
+                    matches!(
+                        confirmed::serves(
+                            &self.config_root,
+                            clone,
+                            repo.kind,
+                            &repo.host,
+                            &repo.path,
+                            repo.repo_id
+                        ),
+                        Ok(Admission::Confirmed(_))
+                    )
+                    .then_some((repo, account))
+                });
+            // A repo this project does not serve is not asked about, and its record stands.
+            let Some((repo, account)) = served else {
+                return Ok(true);
+            };
+            lookup.branch_listed(
+                &mut seen.borrow_mut(),
+                &account,
+                &repo.path,
+                repo.repo_id,
+                &made.branch,
+            )
+        });
     }
 
     /// Every repo confirmed for a clone of `project`, with its clone.
@@ -313,6 +425,29 @@ impl Recorded for ConfirmedRecorded {
         )
     }
 
+    fn name_held_by_another(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> bool {
+        // No project id is no way to tell whose the record is: the name is not made.
+        let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
+            return true;
+        };
+        purlis_core::forge::createdbranches::held_by_another(
+            &self.config_root,
+            &project_id,
+            chat,
+            host,
+            repo_id,
+            branch,
+            &|owner| purlis_core::dispatchrecord::lineage_allows(project, chat, owner, branch),
+        )
+    }
+
     fn branch_owner(&self, host: &str, repo_id: u64, branch: &str) -> Option<String> {
         purlis_core::forge::createdbranches::owner_of(&self.config_root, host, repo_id, branch)
             .map(|(_, chat, _)| chat)
@@ -388,6 +523,13 @@ impl Recorded for ConfirmedRecorded {
             // Still recorded, but the in-memory ownership is already dropped for this run.
             tracing::warn!("purlis: a branch gone from the forge was not forgotten ({why})");
         }
+    }
+
+    /// Each branch is read as the person, with the account chosen for a repo still confirmed
+    /// for a clone of `project` by the numeric id the record holds. A record of any other repo
+    /// is not asked about, and stands.
+    fn free_ended(&self, project: &Path, ended: &dyn Fn() -> BTreeSet<String>) {
+        self.free_ended_over(project, ended, &crate::forgeaccounts::token_check);
     }
 
     /// The account the person chose for the project's repos on `host`: one account, or none.
@@ -480,6 +622,278 @@ mod tests {
         assert_eq!(own("chat-2", project.path()), None);
         let other = tempfile::tempdir().unwrap();
         assert_eq!(own("chat-1", other.path()), None);
+    }
+
+    /// What the production record ends and holds when a branch is gone from the forge (#7848):
+    /// only the named chat's record of it ends, and while it stands no other chat's route may
+    /// make the name again.
+    #[test]
+    fn only_a_chats_own_route_ends_its_record_and_no_other_chat_makes_the_name_meanwhile() {
+        let config = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        let branch = [CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(7),
+            branch: "mine".into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        }];
+        recorded.record_created(project.path(), "chat-1", &branch);
+        let held = |chat: &str, project: &Path| {
+            recorded.name_held_by_another(project, chat, "github.com", 7, "mine")
+        };
+        let owner = || recorded.branch_owner("github.com", 7, "mine");
+
+        assert!(!held("chat-1", project.path()));
+        assert!(held("chat-2", project.path()));
+        assert!(held("chat-1", other.path()));
+        recorded.forget_created(project.path(), "chat-2", &branch);
+        recorded.forget_created(other.path(), "chat-1", &branch);
+        assert_eq!(owner().as_deref(), Some("chat-1"));
+
+        recorded.forget_created(project.path(), "chat-1", &branch);
+        assert_eq!(owner(), None);
+        assert!(!held("chat-2", project.path()));
+    }
+
+    /// The two-chat record the sweep tests free: `chat-1` made `gone` and `kept`, `chat-2` `live`.
+    fn made_by_two_chats(recorded: &ConfirmedRecorded, project: &Path) {
+        let made = |branch: &str| CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(7),
+            branch: branch.into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        };
+        recorded.record_created(project, "chat-1", &[made("gone"), made("kept")]);
+        recorded.record_created(project, "chat-2", &[made("live")]);
+    }
+
+    /// Whether another chat of `project` is refused the name `branch`.
+    fn held(recorded: &ConfirmedRecorded, project: &Path, branch: &str) -> bool {
+        recorded.name_held_by_another(project, "chat-9", "github.com", 7, branch)
+    }
+
+    #[test]
+    fn an_ended_chats_name_is_freed_once_the_forge_no_longer_lists_its_branch() {
+        let config = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        made_by_two_chats(&recorded, project.path());
+        let ended = || BTreeSet::from(["chat-1".to_owned()]);
+
+        recorded.free_ended_with(project.path(), &ended, &|made| Ok(made.branch == "kept"));
+
+        assert!(!held(&recorded, project.path(), "gone"));
+        assert!(held(&recorded, project.path(), "kept"), "still listed");
+        assert!(held(&recorded, project.path(), "live"), "its chat is live");
+    }
+
+    #[test]
+    fn a_forge_that_does_not_answer_frees_no_name() {
+        let config = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        made_by_two_chats(&recorded, project.path());
+        let ended = || BTreeSet::from(["chat-1".to_owned(), "chat-2".to_owned()]);
+
+        recorded.free_ended_with(project.path(), &ended, &|_| Err("502 Bad Gateway".into()));
+        // And as the app reads it: a project that serves no such repo is not asked at all.
+        recorded.free_ended(project.path(), &ended);
+
+        for branch in ["gone", "kept", "live"] {
+            assert!(held(&recorded, project.path(), branch), "{branch}");
+        }
+    }
+
+    /// **Which records the production sweep asks the forge about, and as whom** (#9196): those of
+    /// a repo a clone of the project is confirmed for, by that host and that numeric id, with the
+    /// account chosen for it, while the clone is trusted at that address. The sign-ins, the trust
+    /// and the confirmation are the real records; the forge is a stand-in that lists no branch.
+    #[test]
+    fn a_sweep_asks_only_of_a_confirmed_repo_as_its_chosen_account_while_the_clone_is_trusted() {
+        use purlis_core::forge::Kind as ForgeKind;
+        use purlis_core::forge::accounts::Method;
+        use purlis_core::forge::confirmed::Candidate;
+        use purlis_core::forge::route::HostScope;
+        use purlis_core::forge::{Forge, ForgeError, http::TokenSource, transport};
+        use purlis_core::forgewire::ExposeSecret as _;
+        purlis_core::unsteered!();
+
+        /// A forge that says who `login` is, that `acme/app` is repo 77 and that it has no
+        /// branch, and keeps each path asked with the token it came with.
+        struct Stand {
+            login: &'static str,
+            token: Arc<dyn TokenSource>,
+            asked: Arc<Mutex<Vec<(String, String)>>>,
+        }
+        impl transport::Transport for Stand {
+            fn send(
+                &self,
+                _: &Forge,
+                call: &transport::Call,
+            ) -> Result<transport::Reply, transport::NoAnswer> {
+                let token = self.token.token().expect("a token").expose_secret().into();
+                self.asked
+                    .lock()
+                    .unwrap()
+                    .push((call.path().to_owned(), token));
+                let out = match call.path() {
+                    "repos/acme/app" => r#"{"id": 77}"#.to_owned(),
+                    at if at.starts_with("repos/acme/app/git/matching-refs/") => "[]".to_owned(),
+                    _ => format!(r#"{{"login": "{}"}}"#, self.login),
+                };
+                Ok(transport::Reply {
+                    code: 0,
+                    out,
+                    err: String::new(),
+                    status: Some(200),
+                    headers: Vec::new(),
+                })
+            }
+            fn check_auth(&self, _: &Forge) -> Result<(), ForgeError> {
+                Ok(())
+            }
+        }
+
+        let scope = HostScope::for_a_test();
+        let config = tempfile::tempdir().unwrap();
+        let home = config.path();
+        let plane_dir = tempfile::tempdir().unwrap();
+        let plane = std::fs::canonicalize(plane_dir.path()).unwrap();
+        let clone = plane.join("workspaces/ws/app");
+        std::fs::create_dir_all(&clone).unwrap();
+        let ran = purlis_core::forklock::output(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&clone),
+        )
+        .unwrap();
+        assert!(ran.status.success(), "git init: {ran:?}");
+
+        let asked: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let reach_as = |login: &'static str| {
+            let asked = Arc::clone(&asked);
+            move |_: &Forge,
+                  token: Arc<dyn TokenSource>|
+                  -> Result<Arc<dyn transport::Transport>, ForgeError> {
+                Ok(Arc::new(Stand {
+                    login,
+                    token,
+                    asked: Arc::clone(&asked),
+                }))
+            }
+        };
+        let client_id = purlis_core::forge::registration::on(ForgeKind::GitHub, "github.com")
+            .expect("github.com has purlis's registration")
+            .client_id;
+        let sign_in = |login: &'static str, token: &str| {
+            let granted = purlis_core::forge::oauth::Answer::of(
+                200,
+                &format!(
+                    r#"{{"access_token": "{token}", "token_type": "bearer", "scope": "{}"}}"#,
+                    accounts::needed(ForgeKind::GitHub).join(",")
+                ),
+            )
+            .granted()
+            .unwrap();
+            accounts::sign_in_with_grant(
+                &scope,
+                home,
+                accounts::keyring_at(home).as_ref(),
+                &reach_as(login),
+                ForgeKind::GitHub,
+                "github.com",
+                granted,
+                Method::Device,
+                client_id,
+            )
+            .unwrap()
+        };
+        sign_in("another", "sweep-OTHER-9196");
+        let chosen = sign_in("octocat", "sweep-CHOSEN-9196");
+        let trust_at = |place: &str| {
+            purlis_core::forge::gitcredential::remote::record_for_a_test(home, &clone, place)
+                .unwrap();
+        };
+        trust_at("github.com/acme/app");
+        confirmed::confirm(
+            &scope,
+            home,
+            &clone,
+            &Candidate {
+                kind: ForgeKind::GitHub,
+                host: "github.com".into(),
+                path: "acme/app".into(),
+                repo_id: 77,
+            },
+            &chosen,
+            &confirmed::application_of(home, &chosen).unwrap(),
+        )
+        .unwrap();
+
+        let recorded = ConfirmedRecorded::new(home.to_owned());
+        let made = |host: &str, repo_id: u64, branch: &str| CreatedBranch {
+            host: host.into(),
+            repo: "acme/app".into(),
+            repo_id: Some(repo_id),
+            branch: branch.into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        };
+        recorded.record_created(
+            &plane,
+            "chat-1",
+            &[
+                made("ghe.example.com", 77, "other-host"),
+                made("github.com", 78, "other-id"),
+                made("github.com", 77, "one"),
+                made("github.com", 77, "two"),
+            ],
+        );
+        let ended = || BTreeSet::from(["chat-1".to_owned()]);
+        let owner =
+            |host: &str, repo_id: u64, branch: &str| recorded.branch_owner(host, repo_id, branch);
+        let sweep = || {
+            asked.lock().unwrap().clear();
+            recorded.free_ended_over(&plane, &ended, &reach_as("octocat"));
+            asked.lock().unwrap().clone()
+        };
+
+        let asks = sweep();
+        let paths: Vec<&str> = asks.iter().map(|(at, _)| at.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "repos/acme/app",
+                "repos/acme/app/git/matching-refs/heads/one?per_page=100",
+                "repos/acme/app/git/matching-refs/heads/two?per_page=100",
+            ],
+            "the repo's id is read once, and no other host or repo is asked of"
+        );
+        assert!(asks.iter().all(|(_, token)| token == "sweep-CHOSEN-9196"));
+        assert_eq!(owner("github.com", 77, "one"), None);
+        assert_eq!(owner("github.com", 77, "two"), None);
+        for (host, id, branch) in [
+            ("ghe.example.com", 77, "other-host"),
+            ("github.com", 78, "other-id"),
+        ] {
+            assert_eq!(
+                owner(host, id, branch).as_deref(),
+                Some("chat-1"),
+                "{branch}"
+            );
+        }
+
+        // The clone is trusted at another address now: the repo is not served, so not asked of.
+        recorded.record_created(&plane, "chat-1", &[made("github.com", 77, "one")]);
+        trust_at("github.com/acme/moved");
+        assert!(sweep().is_empty());
+        assert_eq!(owner("github.com", 77, "one").as_deref(), Some("chat-1"));
     }
 
     /// The route's own closure (`own_tip`, what `with_tips` calls at every update): a parent takes

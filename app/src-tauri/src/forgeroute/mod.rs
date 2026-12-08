@@ -64,7 +64,7 @@
     reason = "slices A2, B, F and the pools call these; see the module note"
 )]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -247,6 +247,23 @@ pub trait Recorded: Send + Sync {
     /// The forge, as `chat`'s route read it, no longer lists these branches: `chat`'s record of
     /// them ends, and never another chat's (#7848).
     fn forget_created(&self, _project: &Path, _chat: &str, _gone: &[CreatedBranch]) {}
+    /// **Ends the records of ended chats' branches the forge no longer lists** (#9196), the
+    /// forge read with the app's own access and never a chat's. `ended` answers the project's
+    /// ended chats as they are when it is asked ([`ended_chats`]). A forge that does not
+    /// answer ends nothing.
+    fn free_ended(&self, _project: &Path, _ended: &dyn Fn() -> BTreeSet<String>) {}
+    /// Whether the record of the branch name `branch` is another chat's than `chat`, asked at
+    /// each push that makes a branch: making it would end that record (#7848).
+    fn name_held_by_another(
+        &self,
+        _project: &Path,
+        _chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        _branch: &str,
+    ) -> bool {
+        false
+    }
     /// The chat that owns the branch `branch` of the repo with forge id `repo_id` on `host` now,
     /// for the Let this chat push ask to name. Any doubt is none.
     fn branch_owner(&self, _host: &str, _repo_id: u64, _branch: &str) -> Option<String> {
@@ -798,6 +815,11 @@ pub struct ForgeRoutes {
     live: Mutex<HashMap<String, Live>>,
     sessions: Arc<Mutex<Sessions>>,
     told: Arc<Mutex<Told>>,
+    /// The projects whose ended chats' names are still to be freed, each with its window's
+    /// chats ([`free_ended_names_later`]).
+    to_free: Mutex<HashMap<PathBuf, HeldChats>>,
+    /// Held while a project's names are freed: one sweep reads the forge at a time.
+    freeing: Mutex<()>,
 }
 
 /// **Where a Probe pushes from, and to** ([`ForgeRoutes::probe_target`]).
@@ -842,6 +864,8 @@ impl ForgeRoutes {
             live: Mutex::new(HashMap::new()),
             sessions: Arc::new(Mutex::new(Sessions::default())),
             told: Arc::new(Mutex::new(Told::new())),
+            to_free: Mutex::new(HashMap::new()),
+            freeing: Mutex::new(()),
         }
     }
 
@@ -971,6 +995,8 @@ impl ForgeRoutes {
             let tips = recorded.clone();
             let listed = recorded.clone();
             let holds = recorded.clone();
+            let names = recorded.clone();
+            let (name_chat, name_project) = (chat.clone(), project.clone());
             let (tip_chat, tip_project) = (chat.clone(), project.clone());
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
@@ -990,6 +1016,10 @@ impl ForgeRoutes {
                 // own at the forge's very tip, is the chat's to update-branch (#8356).
                 .with_held_heads(Arc::new(move |host, repo_id, branch, oid| {
                     holds.holds_head(&held_project, &held_chat, host, repo_id, branch, oid)
+                }))
+                // A name the record holds as another chat's is not made again (#7848).
+                .with_held_names(Arc::new(move |host, repo_id, branch| {
+                    names.name_held_by_another(&name_project, &name_chat, host, repo_id, branch)
                 }))
                 // The workflows a chat may dispatch (`[workflow_dispatch]`, #8381), read as
                 // `[policy]` is (from `HEAD`, never more than the person accepted) at each
@@ -1426,6 +1456,23 @@ impl ForgeRoutes {
         for run in runs {
             self.stop(&run);
         }
+    }
+
+    /// **Frees the branch names of `project`'s ended chats** (#9196, [`Recorded::free_ended`]).
+    /// `held` answers the chats the project's window holds now, which have not ended; nor has a
+    /// chat with a live route. Only the app calls this: nothing a chat sends reaches it.
+    pub fn free_ended_names(&self, project: &Path, held: &dyn Fn() -> HashSet<String>) {
+        let _one = self.freeing.lock().unwrap_or_else(PoisonError::into_inner);
+        self.seams.recorded.free_ended(project, &|| {
+            let mut live = held();
+            live.extend(
+                self.live()
+                    .values()
+                    .filter(|route| route.project == project)
+                    .map(|route| route.chat.clone()),
+            );
+            ended_chats(project, &live)
+        });
     }
 
     /// Every route, at the app's exit. Only this app's own folders are removed.
@@ -2105,6 +2152,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::PushOption => "the push carried push options",
         Refusal::BodyUnreadable => "the body was missing, too big or could not be read",
         Refusal::GraphqlParse => "the GraphQL document could not be read as one request",
+        Refusal::AnothersBranchName => {
+            "the push makes a branch under a name another chat's record holds: push under another name"
+        }
         Refusal::UnownedPullHead => {
             "the pull request's head is a branch this chat does not own (the person can let it push the branch, or open it)"
         }
@@ -2398,6 +2448,79 @@ pub fn quarantine_dir() -> PathBuf {
 /// folder: a push then fetches its base into its own quarantine.
 pub fn object_cache_dir() -> Option<PathBuf> {
     purlis_core::forgewire::object_cache_root(&purlis_core::sandbox::Machine::this())
+}
+
+/// **The chats of the project at `root` that have ended**: closed for good, as the project's
+/// record of closed chats keeps them ([`purlis_core::chatrecords`]), and open neither in the
+/// record of open chats nor in `live`. A chat that is only quiet, hibernated, or whose program
+/// ended with its tab still there is open. Either record not reading is no chat ended.
+fn ended_chats(root: &Path, live: &HashSet<String>) -> BTreeSet<String> {
+    let (Ok(open), Some(closed)) = (
+        purlis_core::reopen::read_strictly(root),
+        purlis_core::chatrecords::every_strictly(root),
+    ) else {
+        return BTreeSet::new();
+    };
+    let open: HashSet<String> = open
+        .into_iter()
+        .flat_map(|record| record.chats)
+        .filter_map(|chat| chat.identity.id)
+        .collect();
+    closed
+        .into_iter()
+        .map(|chat| chat.id)
+        .filter(|id| !live.contains(id) && !open.contains(id))
+        .collect()
+}
+
+/// The chats a project's window holds, read each time it is called.
+pub type HeldChats = Arc<dyn Fn() -> HashSet<String> + Send + Sync>;
+
+/// How long after it is asked a project's names are freed: the record of open chats is written
+/// by then, and the chats a burst of closes ends are read in one sweep.
+const FREE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// [`ForgeRoutes::free_ended_names`], on a thread of its own after [`FREE_AFTER`]: a chat
+/// closed for good, or a project's chats were put back (`chats.rs`, `restored.rs`). Asked again
+/// while one is waiting, that one takes the later `held`.
+pub fn free_ended_names_later(project: &Path, held: HeldChats) {
+    let Some(routes) = routes() else { return };
+    let waiting = |routes: &ForgeRoutes| {
+        routes
+            .to_free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(project.to_owned(), held)
+            .is_some()
+    };
+    if waiting(routes) {
+        return;
+    }
+    let project = project.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("forge-free-names".into())
+        .spawn({
+            let project = project.clone();
+            move || {
+                std::thread::sleep(FREE_AFTER);
+                let held = routes
+                    .to_free
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&project);
+                if let Some(held) = held {
+                    routes.free_ended_names(&project, &*held);
+                }
+            }
+        });
+    if let Err(why) = spawned {
+        routes
+            .to_free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&project);
+        tracing::warn!("purlis: ended chats' branch names were not freed ({why})");
+    }
 }
 
 /// The app's routes, once [`install`] has run.

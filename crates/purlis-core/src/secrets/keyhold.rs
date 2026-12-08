@@ -179,8 +179,8 @@ const NOT_THE_OWNER: i32 = -25244;
 
 /// The two calls an item is made fresh with: a delete, and an add that never updates.
 trait Items {
-    /// Delete the item; `Ok` when there was none.
-    fn delete(&self, service: &str, account: &str) -> Result<(), Refused>;
+    /// Delete the item: `Ok(true)` where one was removed, `Ok(false)` when there was none.
+    fn delete(&self, service: &str, account: &str) -> Result<bool, Refused>;
     /// Make a NEW item: [`Refused::Owned`] when one is there already, which is then left
     /// exactly as it is (D-RN6-9).
     fn add(&self, service: &str, account: &str, value: &str) -> Result<(), Refused>;
@@ -209,7 +209,7 @@ fn remake_with(
     // value than this one.
     items
         .delete(spare, account)
-        .and_then(|()| items.add(spare, account, value))
+        .and_then(|_| items.add(spare, account, value))
         .map_err(|e| no_spare(service, e))?;
     if let Err(e) = items.delete(service, account) {
         let _ = items.delete(spare, account);
@@ -228,9 +228,9 @@ fn spare_of(service: &str) -> String {
     format!("{service}/{SPARE}")
 }
 
-/// **The spare the ownership probe ([`owned_here`]) keeps `service`'s value in** while it makes
-/// the item again (M3 of #7734's round 3): one of its own, never [`spare_of`]'s, which a press
-/// to make a new seal key parks the new key in. A probe of the old key's item that took that
+/// **The spare the ownership probe ([`owned_here`]) keeps `service`'s value in** once it has
+/// proven the value its own, while it makes the item again (M3 of #7734's round 3): one of its
+/// own, never [`spare_of`]'s, which a press to make a new seal key parks the new key in. A probe of the old key's item that took that
 /// spare would delete the new key, so a press refused or cut short would make another, under
 /// which the list it sealed no longer holds.
 ///
@@ -258,11 +258,21 @@ pub(super) fn probe_spares_of(service: &str) -> [String; 2] {
     [first, second]
 }
 
+/// **The probe spares an older build wrote before it had proven anything** (#7830): what is in
+/// one may be a value another program chose, so it is never made a key. A read says it
+/// ([`super::seal::read_or_make`]) and the press for a new key deletes it.
+pub(super) fn unproven_spares_of(service: &str) -> [String; 2] {
+    [
+        format!("{service}/{SPARE}-of-the-probe"),
+        format!("{service}/{SPARE}-of-the-probe-again"),
+    ]
+}
+
 /// What a probe spare's last segment adds to [`SPARE`].
-const PROBE: &str = "-of-the-probe";
+const PROBE: &str = "-proven";
 
 /// What the probe spare of a probe spare's last segment adds to [`SPARE`].
-const PROBE_AGAIN: &str = "-of-the-probe-again";
+const PROBE_AGAIN: &str = "-proven-again";
 
 /// The last segment of [`spare_of`]'s spare item.
 const SPARE: &str = "spare";
@@ -304,11 +314,12 @@ fn no_spare(service: &str, e: Refused) -> Refused {
 struct OsItems;
 
 impl Items for OsItems {
-    fn delete(&self, service: &str, account: &str) -> Result<(), Refused> {
+    fn delete(&self, service: &str, account: &str) -> Result<bool, Refused> {
         let entry = ::keyring::Entry::new(service, account)
             .map_err(|e| Refused::Failed(super::keyring::failure("reach", service, &e)))?;
         match entry.delete_credential() {
-            Ok(()) | Err(::keyring::Error::NoEntry) => Ok(()),
+            Ok(()) => Ok(true),
+            Err(::keyring::Error::NoEntry) => Ok(false),
             Err(e) if owned_by_another(&e) => Err(Refused::Owned),
             Err(e) => Err(Refused::Failed(super::keyring::failure(
                 "write", service, &e,
@@ -499,18 +510,63 @@ pub fn make_own(service: &str, account: &str, value: &str) -> Result<Held, Vault
     }
 }
 
-/// **Whether this program owns the item** (the re-review of #6992, S4): it is made again in place
-/// with `value`, a spare of the probe's own holding it meanwhile ([`remake`],
-/// [`probe_spare_of`]), which the Keychain lets only the item's owner do. `false` where another
-/// program owns it; nothing is changed then.
-pub fn owned_here(service: &str, account: &str, value: &str) -> Result<bool, VaultError> {
+/// **Whether this program owns the item** (the re-review of #6992, S4): it is deleted, which the
+/// Keychain lets only the item's owner do, and made again with `value`. `false` where another
+/// program owns it, where it was gone by the delete, or where another item took its place before
+/// the add: `value` is then not known to be this program's.
+///
+/// **Nothing keeps `value` until the delete has proven it** (#7830): a copy kept before could
+/// hold a value another program chose, which a later read would take for the app's own. So only
+/// after the delete does the probe's own spare ([`probe_spare_of`]) hold it, until the item is
+/// there again. A kill between the delete and that copy loses the value: the seal then reads it
+/// as a key that was lost ([`super::seal::read_or_make`]).
+pub fn owned_here(service: &str, account: &str, value: &str) -> Result<bool, NotChecked> {
     if crate::fence::FENCED {
-        return Err(fenced(service));
+        return Err(NotChecked::AtRest(fenced(service)));
     }
-    match remake_with(&OsItems, service, account, value, &probe_spare_of(service)) {
-        Ok(()) => Ok(true),
+    probe(&OsItems, service, account, value)
+}
+
+/// Why [`owned_here`] could not say, and where the value is now.
+#[derive(Debug)]
+pub enum NotChecked {
+    /// The item is as it was, or its value is at rest in the probe's spare.
+    AtRest(VaultError),
+    /// The delete went through, which proved the value this program's, and neither the spare nor
+    /// the item took it: only the caller holds it (#9193).
+    OnlyHeld(VaultError),
+}
+
+impl std::fmt::Display for NotChecked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::AtRest(why) | Self::OnlyHeld(why)) = self;
+        why.fmt(f)
+    }
+}
+
+/// [`owned_here`] around the store it asks.
+fn probe(items: &dyn Items, service: &str, account: &str, value: &str) -> Result<bool, NotChecked> {
+    match items.delete(service, account) {
+        Ok(true) => {}
+        // A delete that removed nothing proves nothing: what was read there went meanwhile.
+        Ok(false) | Err(Refused::Owned) => return Ok(false),
+        Err(Refused::Failed(e)) => return Err(NotChecked::AtRest(e)),
+    }
+    let spare = probe_spare_of(service);
+    // Where the copy cannot be made, the item is still made again: it is gone already.
+    let copied = items
+        .delete(&spare, account)
+        .and_then(|_| items.add(&spare, account, value))
+        .is_ok();
+    match items.add(service, account, value) {
+        Ok(()) => {
+            let _ = items.delete(&spare, account);
+            Ok(true)
+        }
+        // Another item took its place: the proven value stays at rest in the spare.
         Err(Refused::Owned) => Ok(false),
-        Err(Refused::Failed(e)) => Err(e),
+        Err(Refused::Failed(e)) if copied => Err(NotChecked::AtRest(e)),
+        Err(Refused::Failed(e)) => Err(NotChecked::OnlyHeld(e)),
     }
 }
 
@@ -531,7 +587,7 @@ pub fn delete_item(service: &str, account: &str) -> Result<(), NotDeleted> {
         return Err(NotDeleted::Failed(fenced(service).to_string()));
     }
     match OsItems.delete(service, account) {
-        Ok(()) => Ok(()),
+        Ok(_) => Ok(()),
         Err(Refused::Owned) => Err(NotDeleted::Owned),
         Err(Refused::Failed(e)) => Err(NotDeleted::Failed(e.to_string())),
     }
@@ -630,7 +686,7 @@ pub fn set(service: &str, account: &str, value: &str, why: Why) -> Result<Held, 
     let spare = commands_spare_of(service);
     let kept = OsItems
         .delete(&spare, account)
-        .and_then(|()| OsItems.add(&spare, account, value));
+        .and_then(|_| OsItems.add(&spare, account, value));
     if kept.is_err() {
         return in_place();
     }
@@ -899,6 +955,8 @@ mod tests {
 
     const SERVICE: &str = "purlis/ops/x";
 
+    use super::super::seal;
+
     fn key(service: &str) -> (String, String) {
         (service.to_owned(), "K".to_owned())
     }
@@ -918,7 +976,7 @@ mod tests {
     }
 
     impl Items for Stub {
-        fn delete(&self, service: &str, account: &str) -> Result<(), Refused> {
+        fn delete(&self, service: &str, account: &str) -> Result<bool, Refused> {
             if self.owned.iter().any(|s| s == service) {
                 return Err(Refused::Owned);
             }
@@ -933,14 +991,14 @@ mod tests {
                     "the item is deleted while its value is only in memory: {items:?}"
                 );
             }
-            items.remove(&key(service));
+            let removed = items.remove(&key(service)).is_some();
             if service == SERVICE
                 && let Some(planted) = self.planted
             {
                 items.insert(key(service), planted.to_owned());
             }
             let _ = account;
-            Ok(())
+            Ok(removed)
         }
         fn add(&self, service: &str, account: &str, value: &str) -> Result<(), Refused> {
             if self.refused.iter().any(|s| s == service) {
@@ -1060,6 +1118,343 @@ mod tests {
             .insert(key(&spare()), "older".to_owned());
         assert!(remake(&stale, SERVICE, "K", "new").is_ok());
         assert_eq!(stale.items(), [(key(SERVICE), "new".to_owned())].into());
+    }
+
+    /// **The seal key's items in memory**, each with whether the app made it, asked through the
+    /// app's own [`probe`] and [`remake`] (#7830), so what is tested is the order they really
+    /// take. Another program's item is never deleted: macOS refuses it.
+    #[derive(Default)]
+    struct SealStore {
+        items: std::cell::RefCell<std::collections::BTreeMap<(String, String), (String, bool)>>,
+        /// Another program deletes its own key item as the app is about to delete it.
+        goes_before_the_delete: std::cell::Cell<bool>,
+        /// Another program puts this where the key was, right after the app's delete.
+        planted_after_the_delete: std::cell::Cell<Option<&'static str>>,
+        /// The app is killed as it is about to make this call on the key's item.
+        killed_before: std::cell::Cell<Option<&'static str>>,
+        dead: std::cell::Cell<bool>,
+        /// The app is killed as it is about to copy the value it proved to the probe's spare.
+        killed_before_the_copy: std::cell::Cell<bool>,
+        /// The keyring takes no new item, as one that locked after a delete.
+        adds_fail: std::cell::Cell<bool>,
+        /// A keyring that cannot be asked what it holds, as off macOS.
+        lists_no_accounts: std::cell::Cell<bool>,
+    }
+
+    impl SealStore {
+        fn with(self, service: &str, value: &str, ours: bool) -> Self {
+            self.items.borrow_mut().insert(
+                (service.to_owned(), SEAL_ACCOUNT.to_owned()),
+                (value.to_owned(), ours),
+            );
+            self
+        }
+
+        fn alive(&self, what: &str, service: &str) -> Result<(), Refused> {
+            if service == seal::SERVICE && self.killed_before.get() == Some(what) {
+                self.killed_before.set(None);
+                self.dead.set(true);
+            }
+            if self.dead.get() {
+                return Err(Refused::Failed(VaultError::new("the app was killed")));
+            }
+            Ok(())
+        }
+
+        /// The next start of the app.
+        fn restart(&self) {
+            self.dead.set(false);
+        }
+
+        /// Another program deletes its own key item.
+        fn they_delete_their_key(&self) {
+            let at = (seal::SERVICE.to_owned(), SEAL_ACCOUNT.to_owned());
+            let mut items = self.items.borrow_mut();
+            if items.get(&at).is_some_and(|(_, ours)| !ours) {
+                items.remove(&at);
+            }
+        }
+
+        /// Whether any item of the app's own holds `value`.
+        fn ours_holds(&self, value: &str) -> bool {
+            self.items
+                .borrow()
+                .values()
+                .any(|(held, ours)| *ours && held == value)
+        }
+    }
+
+    impl Items for SealStore {
+        fn delete(&self, service: &str, account: &str) -> Result<bool, Refused> {
+            self.alive("delete", service)?;
+            let key_item = service == seal::SERVICE && account == SEAL_ACCOUNT;
+            if key_item && self.goes_before_the_delete.replace(false) {
+                self.they_delete_their_key();
+            }
+            let at = (service.to_owned(), account.to_owned());
+            if self.items.borrow().get(&at).is_some_and(|(_, ours)| !ours) {
+                return Err(Refused::Owned);
+            }
+            let removed = self.items.borrow_mut().remove(&at).is_some();
+            if key_item
+                && removed
+                && let Some(planted) = self.planted_after_the_delete.take()
+            {
+                self.items
+                    .borrow_mut()
+                    .insert(at, (planted.to_owned(), false));
+            }
+            Ok(removed)
+        }
+
+        fn add(&self, service: &str, account: &str, value: &str) -> Result<(), Refused> {
+            if service == PROBE_SPARE && self.killed_before_the_copy.replace(false) {
+                self.dead.set(true);
+            }
+            self.alive("add", service)?;
+            if self.adds_fail.get() {
+                return Err(Refused::Failed(VaultError::new("the keychain is locked")));
+            }
+            let at = (service.to_owned(), account.to_owned());
+            if self.items.borrow().contains_key(&at) {
+                return Err(Refused::Owned);
+            }
+            self.items.borrow_mut().insert(at, (value.to_owned(), true));
+            Ok(())
+        }
+    }
+
+    impl seal::KeyItems for SealStore {
+        fn read(&self, service: &str, account: &str) -> Result<Option<String>, seal::Unreadable> {
+            if self.dead.get() {
+                return Err(seal::Unreadable::Failed("the app was killed".to_owned()));
+            }
+            Ok(self
+                .items
+                .borrow()
+                .get(&(service.to_owned(), account.to_owned()))
+                .map(|(value, _)| value.clone()))
+        }
+
+        fn owned_here(
+            &self,
+            service: &str,
+            account: &str,
+            value: &str,
+        ) -> Result<bool, NotChecked> {
+            probe(self, service, account, value)
+        }
+
+        fn make_own(&self, service: &str, account: &str, value: &str) -> Result<(), String> {
+            remake(self, service, account, value).map_err(|_| "not made".to_owned())
+        }
+
+        fn accounts(&self, service: &str) -> Result<Vec<String>, String> {
+            if self.lists_no_accounts.get() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .items
+                .borrow()
+                .keys()
+                .filter(|(at, _)| at == service)
+                .map(|(_, account)| account.clone())
+                .collect())
+        }
+
+        fn delete(&self, service: &str, account: &str) -> Result<(), seal::Removal> {
+            // The person allows macOS's prompt.
+            self.items
+                .borrow_mut()
+                .remove(&(service.to_owned(), account.to_owned()));
+            Ok(())
+        }
+    }
+
+    /// The account the seal's key is kept under.
+    const SEAL_ACCOUNT: &str = "answers";
+
+    /// The probe's own spare of the seal's key.
+    const PROBE_SPARE: &str = "purlis-seal/spare-proven";
+
+    /// An anchor the app kept with its key.
+    const ANCHOR: &str = "policy-accepted:abc";
+
+    /// `store` keeping `value` at `account` under the seal's service, as the app's own.
+    fn keeping(store: SealStore, account: &str, value: &str) -> SealStore {
+        store.items.borrow_mut().insert(
+            (seal::SERVICE.to_owned(), account.to_owned()),
+            (value.to_owned(), true),
+        );
+        store
+    }
+
+    /// A key another program chose, and the app's own.
+    fn theirs() -> String {
+        "ab".repeat(32)
+    }
+
+    fn mine() -> String {
+        "cd".repeat(32)
+    }
+
+    fn held_hex(found: seal::Found) -> Option<String> {
+        match found {
+            seal::Found::Held(key) => Some(crate::extension::hex(&key)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_planted_key_that_goes_before_the_probes_delete_is_never_made_the_apps() {
+        // #7830: the app read another program's key, which that program deleted before the
+        // probe's delete. A delete that removed nothing proves nothing.
+        let store = SealStore::default().with(seal::SERVICE, &theirs(), false);
+        store.goes_before_the_delete.set(true);
+        assert!(
+            matches!(seal::read_or_make(&store), seal::Found::Foreign),
+            "the person is told"
+        );
+        assert!(!store.ours_holds(&theirs()), "never persisted as the app's");
+        store.restart();
+        let next = held_hex(seal::read_or_make(&store)).expect("a key of the app's own");
+        assert_ne!(next, theirs());
+    }
+
+    #[test]
+    fn an_app_killed_in_the_probe_of_a_planted_key_never_adopts_it_later() {
+        // #7830: killed before the delete that would have refused, then the other program
+        // deletes its item: nothing the app made may hold that value.
+        let store = SealStore::default().with(seal::SERVICE, &theirs(), false);
+        store.killed_before.set(Some("delete"));
+        assert!(held_hex(seal::read_or_make(&store)).is_none());
+        assert!(!store.ours_holds(&theirs()), "never persisted unproven");
+        store.they_delete_their_key();
+        store.restart();
+        let next = held_hex(seal::read_or_make(&store)).expect("a key of the app's own");
+        assert_ne!(next, theirs());
+    }
+
+    #[test]
+    fn a_probe_spare_an_older_build_left_is_never_adopted_and_is_said() {
+        // #7830: an older probe kept a value there before it had proven anything, so the app
+        // owning the item says nothing of who chose the value.
+        for left in [
+            "purlis-seal/spare-of-the-probe",
+            "purlis-seal/spare-of-the-probe-again",
+            "purlis-seal/spare/spare-of-the-probe",
+            "purlis-seal/spare/spare-of-the-probe-again",
+        ] {
+            let store = SealStore::default().with(left, &theirs(), true);
+            assert!(
+                matches!(seal::read_or_make(&store), seal::Found::Foreign),
+                "{left}"
+            );
+            assert_eq!(
+                seal::KeyItems::read(&store, seal::SERVICE, SEAL_ACCOUNT).ok(),
+                Some(None),
+                "{left}: nothing was made the key"
+            );
+            // The person's press for a new key takes it away and keeps none of it.
+            let made = held_hex(seal::renew(&store, &[]).expect("a new key")).expect("held");
+            assert_ne!(made, theirs(), "{left}");
+            assert!(!store.ours_holds(&theirs()), "{left}: swept");
+        }
+    }
+
+    #[test]
+    fn the_apps_own_key_survives_a_kill_or_a_displacement_after_its_proof() {
+        // #7830: the delete is the proof, and from then on the value is kept at rest.
+        let killed = SealStore::default().with(seal::SERVICE, &mine(), true);
+        killed.killed_before.set(Some("add"));
+        assert!(held_hex(seal::read_or_make(&killed)).is_none());
+        killed.restart();
+        assert_eq!(held_hex(seal::read_or_make(&killed)), Some(mine()));
+
+        let displaced = SealStore::default().with(seal::SERVICE, &mine(), true);
+        displaced.planted_after_the_delete.set(Some("planted"));
+        assert!(matches!(
+            seal::read_or_make(&displaced),
+            seal::Found::Foreign
+        ));
+        displaced.they_delete_their_key();
+        assert_eq!(held_hex(seal::read_or_make(&displaced)), Some(mine()));
+    }
+
+    #[test]
+    fn a_kill_between_the_probes_delete_and_its_copy_loses_the_key_and_says_so() {
+        // #9193, L1: the one moment nothing holds the value. What was sealed with it is still
+        // there, so no new key is made in silence: the person's press makes one.
+        let store = keeping(
+            SealStore::default().with(seal::SERVICE, &mine(), true),
+            ANCHOR,
+            "a seal",
+        );
+        store.killed_before_the_copy.set(true);
+        assert!(held_hex(seal::read_or_make(&store)).is_none());
+        assert!(!store.ours_holds(&mine()), "lost");
+        store.restart();
+        assert!(matches!(seal::read_or_make(&store), seal::Found::Foreign));
+        assert_eq!(
+            seal::KeyItems::read(&store, seal::SERVICE, SEAL_ACCOUNT).ok(),
+            Some(None),
+            "no key was made"
+        );
+        let made = held_hex(seal::renew(&store, &["policy-accepted"]).expect("a new key"));
+        assert_ne!(made.expect("held"), mine());
+        let listed = seal::KeyItems::read(&store, seal::SERVICE, "seal-key-replaced")
+            .ok()
+            .flatten()
+            .expect("the planes are carried");
+        assert!(listed.contains(ANCHOR), "{listed}");
+
+        // With nothing sealed under it, a new key is made as on a new machine.
+        let bare = SealStore::default().with(seal::SERVICE, &mine(), true);
+        bare.killed_before_the_copy.set(true);
+        assert!(held_hex(seal::read_or_make(&bare)).is_none());
+        bare.restart();
+        assert!(held_hex(seal::read_or_make(&bare)).is_some());
+    }
+
+    #[test]
+    fn a_list_of_replaced_planes_alone_says_a_key_was_lost_where_no_item_can_be_listed() {
+        // #9193, M2: off macOS no account can be asked for, so the lists are read by name.
+        for slot in ["seal-key-replaced", "seal-key-replaced-next"] {
+            let store = keeping(SealStore::default(), slot, "00\npolicy-accepted:abc");
+            store.lists_no_accounts.set(true);
+            assert!(
+                matches!(seal::read_or_make(&store), seal::Found::Foreign),
+                "{slot}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_neither_its_spare_nor_its_item_took_is_written_back_and_never_replaced() {
+        // #9193, L2: after the delete both writes fail. The process still holds the value the
+        // delete proved its own.
+        let store = keeping(
+            SealStore::default().with(seal::SERVICE, &mine(), true),
+            ANCHOR,
+            "a seal",
+        );
+        store.adds_fail.set(true);
+        let mut cache = seal::KeyCache::default();
+        let start = std::time::Instant::now();
+        let later = |seconds| start + std::time::Duration::from_secs(seconds);
+        assert!(held_hex(cache.found_at(false, true, start, &store)).is_none());
+        assert!(cache.unread_due(later(10)), "tried again by itself");
+        assert!(held_hex(cache.found_at(false, true, later(10), &store)).is_none());
+        // A keyring that then answers no read at all keeps the value too.
+        store.dead.set(true);
+        assert!(held_hex(cache.found_at(false, true, later(100), &store)).is_none());
+        store.restart();
+        store.adds_fail.set(false);
+        assert_eq!(
+            held_hex(cache.found_at(false, true, later(1000), &store)),
+            Some(mine())
+        );
+        assert!(store.ours_holds(&mine()), "at rest again");
     }
 
     #[test]

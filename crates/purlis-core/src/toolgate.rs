@@ -827,11 +827,13 @@ fn arms(call: &Call<'_>, plane: Option<&Plane<'_>>, gate: &Gate<'_>) -> Option<V
         //
         // The two are asked of one reading of the line: the walk is the costly part of each,
         // and the same walk answers both.
-        if plane.launched.sandboxed && crate::heredoc::may_run_git(cmd) {
+        let may_run_git = crate::heredoc::may_run_git(cmd);
+        if plane.launched.sandboxed && (may_run_git || cloneupdate::may_clone(cmd)) {
             let chat_dir = plane.chat_dir();
             let root = planeroot::plane_root(plane.root);
             let line = planeroot::line_git(cmd, call.cwd, &root);
-            if gate.runs(Arm::RootUpdate)
+            if may_run_git
+                && gate.runs(Arm::RootUpdate)
                 && let Some((sub, why)) = rootupdate::refusal_of(
                     &line.root,
                     call.cwd,

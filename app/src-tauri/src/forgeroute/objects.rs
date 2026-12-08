@@ -56,8 +56,8 @@ use std::time::Duration;
 use purlis_core::forge::accounts::over_https;
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::{
-    AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource, Node,
-    ObjectRepo, PullHead, PullRef, Unanswered,
+    AllowedRepo, ChatId, Credential, CredentialError, CredentialRefused, CredentialRequest,
+    CredentialSource, Node, ObjectRepo, PullHead, PullRef, Unanswered,
 };
 use purlis_core::forge::transport::{Call, Field};
 use purlis_core::forge::{Failure, Forge, ForgeError, Kind as ForgeKind};
@@ -595,11 +595,17 @@ impl ObjectRepo for RunObjects {
 }
 
 /// A shared credential source as a boxed one: the proxy owns one handle and the lookup another.
+/// **Every method of the trait is passed on**: the trait's own `refused` renews nothing, so a
+/// wrapper that kept it would tell a chat it has no sign-in where its token had expired (#8025).
 pub struct Shared<T>(pub Arc<T>);
 
 impl<T: CredentialSource> CredentialSource for Shared<T> {
     fn credential_for(&self, request: &CredentialRequest) -> Result<Credential, CredentialError> {
         self.0.credential_for(request)
+    }
+
+    fn refused(&self, request: &CredentialRequest, refused: &[u8]) -> CredentialRefused {
+        self.0.refused(request, refused)
     }
 }
 

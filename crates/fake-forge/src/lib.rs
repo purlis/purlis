@@ -79,6 +79,8 @@ struct Model {
     saw: Vec<String>,
     /// The token every git request must carry ([`FakeForge::expect_token`]).
     token: Option<String>,
+    /// When, on the fake's clock, that token stops being taken ([`FakeForge::token_expires_at`]).
+    token_expires: Option<Duration>,
     /// `acme/app`'s pull requests, issues, labels and milestones.
     github: github::model::Repo,
     /// `acme/app`'s scripted CI.
@@ -151,8 +153,20 @@ impl FakeForge {
     /// ([`authorization_carries`]), as a forge answers a request with no credential or another
     /// one: a route that forwards a git request without the person's token is refused, as it
     /// would be on github.com.
+    ///
+    /// Naming a new token is the forge's renewal: the one before it is refused from then on, and
+    /// the new one does not expire until [`Self::token_expires_at`] says so.
     pub fn expect_token(&self, token: &str) {
-        self.model().token = Some(token.to_owned());
+        let mut model = self.model();
+        model.token = Some(token.to_owned());
+        model.token_expires = None;
+    }
+
+    /// **The token [`Self::expect_token`] named expires at `at`** on the fake's clock: from then
+    /// on a git request carrying it is answered `401`, as github.com answers a token past its
+    /// expiry, until a renewed token is named.
+    pub fn token_expires_at(&self, at: Duration) {
+        self.model().token_expires = Some(at);
     }
 
     /// Each request that carried a value [`Self::must_not_see`] named, as `METHOD host/path` and
@@ -166,6 +180,75 @@ impl FakeForge {
     #[must_use]
     pub fn tip(&self, branch: &str) -> Option<String> {
         self.tips().remove(branch)
+    }
+
+    /// **A push made from somewhere else** (the person's own machine, another chat's, a merge
+    /// on the forge): a commit setting `file` to `content` on top of `branch` (or of `main` where
+    /// there is no such branch), its objects written into the forge's store and its ref moved by
+    /// a real `git-receive-pack` through [`Upstream::send`], as the token [`Self::expect_token`]
+    /// names. So the push's ref events, its CI plans ([`crate::Ci::on_push`]) and its pull
+    /// requests' new heads follow, as for any push. The new tip.
+    ///
+    /// # Panics
+    ///
+    /// When git cannot write the commit or the forge refuses the push.
+    pub fn push_from_elsewhere(&self, branch: &str, file: &str, content: &str) -> String {
+        use std::io::Read as _;
+        let old = self.tip(branch);
+        let parent = old
+            .clone()
+            .or_else(|| self.tip("main"))
+            .expect("the forge has main");
+        let blob = git_in(
+            &self.bare,
+            &["hash-object", "-w", "--stdin"],
+            content.as_bytes(),
+        );
+        let listing = git_in(&self.bare, &["ls-tree", &parent], b"");
+        let mut lines: Vec<&str> = listing
+            .lines()
+            .filter(|line| !line.ends_with(&format!("\t{file}")))
+            .collect();
+        let added = format!("100644 blob {blob}\t{file}");
+        lines.push(&added);
+        let tree = git_in(
+            &self.bare,
+            &["mktree"],
+            format!("{}\n", lines.join("\n")).as_bytes(),
+        );
+        let new = git_in(
+            &self.bare,
+            &["commit-tree", &tree, "-p", &parent, "-m", file],
+            b"",
+        );
+        let old = old.unwrap_or_else(|| "0".repeat(40));
+        // The commands, then an empty pack: the objects are in the store already, as a push of
+        // objects the forge has leaves them (#7487).
+        let line = format!("{old} {new} refs/heads/{branch}\0report-status\n");
+        let mut body = format!("{:04x}{line}0000", line.len() + 4).into_bytes();
+        body.extend(git_bytes(&self.bare, &["pack-objects", "--stdout"]));
+        let headers = self
+            .model()
+            .token
+            .clone()
+            .map(|token| vec![("Authorization".to_owned(), format!("token {token}"))])
+            .unwrap_or_default();
+        let mut answer = self
+            .send(UpstreamRequest {
+                method: "POST".into(),
+                url: "https://github.com/acme/app.git/git-receive-pack".into(),
+                headers,
+                body,
+            })
+            .expect("the fake forge answers a push");
+        let mut said = Vec::new();
+        let _ = answer.body.read_to_end(&mut said);
+        let said = String::from_utf8_lossy(&said);
+        assert!(
+            answer.status == 200 && said.contains(&format!("ok refs/heads/{branch}")),
+            "the push from elsewhere onto {branch} was refused: {said}"
+        );
+        new
     }
 
     fn model(&self) -> MutexGuard<'_, Model> {
@@ -309,6 +392,16 @@ impl FakeForge {
             .clone()
     }
 
+    /// `GET /`, GitHub's root document, which `gh auth status` reads for a token's scopes: its
+    /// addresses, with the headers a classic or OAuth token's request is answered with.
+    fn api_root() -> Reply {
+        Self::json(
+            r#"{"current_user_url":"https://api.github.com/user","repository_url":"https://api.github.com/repos/{owner}/{repo}","rate_limit_url":"https://api.github.com/rate_limit"}"#,
+        )
+        .with_header("X-OAuth-Scopes", "repo, read:org")
+        .with_header("X-Accepted-OAuth-Scopes", "")
+    }
+
     fn json(body: &str) -> Reply {
         Reply::new(200, "application/json", body.as_bytes().to_vec())
     }
@@ -382,6 +475,20 @@ impl FakeForge {
                 br#"{"message":"Requires authentication"}"#.to_vec(),
             );
         }
+        // A pull request read as a diff (`gh pr diff`): GitHub answers the media type `Accept`
+        // names, not the JSON.
+        if request.method == "GET"
+            && let Some(number) = path
+                .strip_prefix("api.github.com/repos/acme/app/pulls/")
+                .and_then(|n| n.parse::<u64>().ok())
+            && request
+                .headers
+                .iter()
+                .any(|(name, value)| name.eq_ignore_ascii_case("accept") && value.contains(".diff"))
+            && let Some(reply) = self.pull_diff(number)
+        {
+            return reply;
+        }
         if let Some(reply) = self.github_rest(&request.method, url, &request.body) {
             return reply;
         }
@@ -389,6 +496,7 @@ impl FakeForge {
             return reply;
         }
         match (request.method.as_str(), path) {
+            ("GET", "api.github.com/") => Self::api_root(),
             ("GET", "api.github.com/user") => Self::json(r#"{"login":"octocat","id":1}"#),
             ("GET", "api.github.com/repos/acme/app") => Self::json(
                 r#"{"id":41,"name":"app","full_name":"acme/app","default_branch":"main","private":false}"#,
@@ -439,9 +547,16 @@ impl FakeForge {
 
     /// Whether `request` carries the token [`Self::expect_token`] named, where it named one.
     fn carries_the_token(&self, request: &UpstreamRequest) -> bool {
-        let Some(token) = self.model().token.clone() else {
+        let (token, expires) = {
+            let model = self.model();
+            (model.token.clone(), model.token_expires)
+        };
+        let Some(token) = token else {
             return true;
         };
+        if expires.is_some_and(|at| self.clock.now() >= at) {
+            return false;
+        }
         request.headers.iter().any(|(name, value)| {
             name.eq_ignore_ascii_case("authorization") && authorization_carries(value, &token)
         })
@@ -594,6 +709,20 @@ fn git_in(dir: &Path, args: &[&str], input: &[u8]) -> String {
     String::from_utf8_lossy(&out.out).trim().to_owned()
 }
 
+/// `git` in the bare repo `dir`, its whole output as bytes (a pack).
+fn git_bytes(dir: &Path, args: &[&str]) -> Vec<u8> {
+    let mut all = vec!["--git-dir=."];
+    all.extend_from_slice(args);
+    let out = purlis_core::worktree::git::run_with_input(dir, &all, Vec::new(), GIT_TIME)
+        .expect("git ran");
+    assert!(
+        out.code == Some(0),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.err)
+    );
+    out.out
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Read;
@@ -648,6 +777,59 @@ mod tests {
     }
 
     #[test]
+    fn the_api_root_names_the_tokens_scopes_as_gh_auth_status_reads_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let forge = FakeForge::new(dir.path());
+
+        let answer = forge
+            .send(UpstreamRequest {
+                method: "GET".into(),
+                url: "https://api.github.com/".into(),
+                headers: vec![],
+                body: vec![],
+            })
+            .unwrap();
+
+        assert_eq!(answer.status, 200);
+        assert!(
+            answer
+                .headers
+                .iter()
+                .any(|(name, value)| name == "X-OAuth-Scopes" && value == "repo, read:org"),
+            "{:?}",
+            answer.headers
+        );
+        assert!(forge.unknown().is_empty(), "{:?}", forge.unknown());
+    }
+
+    #[test]
+    fn a_refused_branch_is_listed_as_protected_by_a_rule_that_restricts_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let forge = FakeForge::new(dir.path());
+        forge.refuse("main", "protected branch hook declined");
+        let repo = "https://api.github.com/repos/acme/app";
+
+        let (status, listed) = get(
+            &forge,
+            &format!("{repo}/branches?protected=true&per_page=100"),
+        );
+        assert_eq!(status, 200, "{listed}");
+        assert!(listed.contains(r#""name":"main""#), "{listed}");
+        assert_eq!(
+            get(&forge, &format!("{repo}/branches?protected=false")).1,
+            "[]"
+        );
+        let rules = get(&forge, &format!("{repo}/rules/branches/main?per_page=100")).1;
+        assert_eq!(rules, r#"[{"type":"update"}]"#);
+        assert_eq!(
+            get(&forge, &format!("{repo}/branches/main/protection")).0,
+            404
+        );
+
+        assert!(forge.unknown().is_empty(), "{:?}", forge.unknown());
+    }
+
+    #[test]
     fn the_bare_repo_is_advertised_over_smart_http_for_a_fetch_and_a_push() {
         let dir = tempfile::tempdir().unwrap();
         let forge = FakeForge::new(dir.path());
@@ -668,6 +850,117 @@ mod tests {
         assert_eq!(status, 200, "{body}");
         assert!(body.contains("# service=git-receive-pack"), "{body}");
         assert!(body.contains("refs/heads/main"), "{body}");
+    }
+
+    fn send_with(
+        forge: &FakeForge,
+        method: &str,
+        url: &str,
+        headers: Vec<(String, String)>,
+        body: &str,
+    ) -> (u16, String) {
+        let mut response = forge
+            .send(UpstreamRequest {
+                method: method.into(),
+                url: url.into(),
+                headers,
+                body: body.as_bytes().to_vec(),
+            })
+            .expect("the fake forge answers");
+        let mut text = String::new();
+        response.body.read_to_string(&mut text).expect("a body");
+        (response.status, text)
+    }
+
+    #[test]
+    fn a_push_from_elsewhere_moves_the_branch_through_receive_pack_and_starts_its_ci() {
+        let dir = tempfile::tempdir().unwrap();
+        let forge = FakeForge::new(dir.path());
+        forge.expect_token("tok");
+        forge.ci().on_push(
+            "feature/*",
+            Plan::new("ci").job(Job::new("build", Conclusion::Success)),
+        );
+
+        let tip = forge.push_from_elsewhere("feature/x", "x.txt", "x\n");
+
+        assert_eq!(forge.tip("feature/x").as_deref(), Some(tip.as_str()));
+        assert!(
+            forge.events().iter().any(
+                |e| e.branch == "feature/x" && e.change == Change::Created { tip: tip.clone() }
+            ),
+            "{:?}",
+            forge.events()
+        );
+        forge.clock().advance(Duration::from_secs(1));
+        let (status, runs) = get(
+            &forge,
+            &format!("https://api.github.com/repos/acme/app/actions/runs?head_sha={tip}"),
+        );
+        assert_eq!(status, 200, "{runs}");
+        assert!(
+            runs.contains("\"total_count\":1"),
+            "the push started its plan: {runs}"
+        );
+        let moved = forge.push_from_elsewhere("feature/x", "y.txt", "y\n");
+        assert_ne!(moved, tip);
+        assert_eq!(forge.tip("feature/x").as_deref(), Some(moved.as_str()));
+        assert!(forge.unknown().is_empty(), "{:?}", forge.unknown());
+    }
+
+    #[test]
+    fn a_token_past_its_expiry_is_refused_until_a_renewed_one_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let forge = FakeForge::new(dir.path());
+        forge.expect_token("old");
+        forge.token_expires_at(Duration::from_secs(60));
+        let fetch = |token: &str| {
+            send_with(
+                &forge,
+                "GET",
+                "https://github.com/acme/app.git/info/refs?service=git-upload-pack",
+                vec![("Authorization".into(), format!("token {token}"))],
+                "",
+            )
+            .0
+        };
+
+        assert_eq!(fetch("old"), 200, "before its expiry");
+        forge.clock().advance(Duration::from_secs(60));
+        assert_eq!(fetch("old"), 401, "at its expiry");
+        forge.expect_token("new");
+        assert_eq!(fetch("new"), 200, "the renewed token");
+        assert_eq!(fetch("old"), 401, "the old one stays refused");
+    }
+
+    #[test]
+    fn a_pull_request_read_as_a_diff_is_its_unified_diff_and_as_json_is_its_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let forge = FakeForge::new(dir.path());
+        forge.push_from_elsewhere("feature/d", "d.txt", "dee\n");
+        let (status, made) = send_with(
+            &forge,
+            "POST",
+            "https://api.github.com/repos/acme/app/pulls",
+            vec![],
+            r#"{"title":"d","head":"feature/d","base":"main"}"#,
+        );
+        assert_eq!(status, 201, "{made}");
+
+        let (status, diff) = send_with(
+            &forge,
+            "GET",
+            "https://api.github.com/repos/acme/app/pulls/1",
+            vec![("Accept".into(), "application/vnd.github.v3.diff".into())],
+            "",
+        );
+
+        assert_eq!(status, 200, "{diff}");
+        assert!(diff.starts_with("diff --git a/d.txt b/d.txt"), "{diff}");
+        assert!(diff.contains("+dee"), "{diff}");
+        let (status, json) = get(&forge, "https://api.github.com/repos/acme/app/pulls/1");
+        assert_eq!(status, 200, "{json}");
+        assert!(json.contains("\"number\":1"), "{json}");
     }
 }
 

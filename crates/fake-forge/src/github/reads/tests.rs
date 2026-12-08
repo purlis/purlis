@@ -242,11 +242,30 @@ fn search_issues_sorts_orders_and_pages_with_a_link_on_search() {
 }
 
 #[test]
+fn a_free_word_finds_an_item_by_a_whole_word_of_its_title_body_or_comments() {
+    let fx = Fx::new();
+    fx.call("POST", "issues", &json!({"title": "The Blocker"}));
+    fx.call(
+        "POST",
+        "issues",
+        &json!({"title": "two", "body": "blocker, in its body"}),
+    );
+    fx.call("POST", "issues", &json!({"title": "blockers"}));
+    fx.call("POST", "issues/3/comments", &json!({"body": "edited"}));
+
+    let found = |q: &str| numbers(&fx.search(&format!("repo:acme/app+{q}")).body["items"]);
+    assert_eq!(found("blocker"), [2, 1]);
+    assert_eq!(found("EDITED"), [3]);
+    assert_eq!(found("blocker+two"), [2]);
+    fx.no_unknown();
+}
+
+#[test]
 fn a_search_term_the_fake_does_not_model_is_an_unknown_row_naming_it() {
     let fx = Fx::new();
     fx.open_issue("duplicate");
 
-    let free = fx.search("repo:acme/app+is:issue+duplicate");
+    let free = fx.search("repo:acme/app+is:issue+dup-licate");
     assert_eq!(free.status, 404, "{}", free.body);
     fx.search("repo:acme/app+in:title+is:issue");
     fx.search("repo:acme/app+-label:bug");
@@ -262,7 +281,7 @@ fn a_search_term_the_fake_does_not_model_is_an_unknown_row_naming_it() {
     assert_eq!(
         fx.forge.unknown(),
         [
-            "GET api.github.com/search/issues?q=duplicate",
+            "GET api.github.com/search/issues?q=dup-licate",
             "GET api.github.com/search/issues?q=in:title",
             "GET api.github.com/search/issues?q=-label:bug",
             "GET api.github.com/search/issues?q=is:merged",

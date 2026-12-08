@@ -401,7 +401,7 @@ const PARALLEL_INPUTS: [&str; 4] = [":::", ":::+", "::::", "::::+"];
 
 /// Whether a word is the same to `sh -c` as to a program it is handed as its own argument: no
 /// blank and nothing the shell reads as an operator, a quote, an expansion or a comment.
-fn a_plain_word(word: &str) -> bool {
+pub(crate) fn a_plain_word(word: &str) -> bool {
     !word.is_empty()
         && !word.chars().any(|c| {
             c.is_whitespace()
@@ -1047,6 +1047,59 @@ fn has_a_grammar(base: &str) -> bool {
         || table(&WRAPPER_LEADING_OPERANDS, base).is_some()
 }
 
+/// What words added after the ones [`split_env_chdir`] placed can do to the program and the
+/// wrappers it named.
+pub(crate) enum MoreWords {
+    MayChangeIt,
+    ChangeNothing,
+    /// A `--` among them would: `secret exec` with none yet.
+    ChangeNothingBeforeDashes,
+}
+
+/// [`MoreWords`] for `it`. The last word of the ones placed may be a word cut short.
+///
+/// The walk reads from the front and stops at the program, so a program once named stays named.
+/// The exceptions are the walks that look past the word they stop at: a descriptor looks for its
+/// redirection, `coproc`'s name for a compound's opening word, [`string_run`] reads all of a runner's words, an array's `(` looks for its `)`,
+/// and `secret exec` is told by the words after the CLI's name and then looks for its `--`.
+pub(crate) fn more_words(it: &Invocation) -> MoreWords {
+    if it.argv.is_empty()
+        || it.too_deep
+        || (it.unplaced && it.prog == "(")
+        // A descriptor whose next word may yet be its redirection, or be cut short. With a whole
+        // word after it that is none, it stays the program (#9194).
+        || (is_descriptor(&it.prog) && it.argv.len() < 3)
+        // `coproc NAME` alone: a compound's opening word after it makes the name no program.
+        || (it.argv.len() < 2 && it.taken.last().is_some_and(|w| w == "coproc"))
+    {
+        return MoreWords::MayChangeIt;
+    }
+    // A runner read through to its program was one on the words it had then: `watch` and
+    // `parallel` hand a shell their words once one is not plain.
+    let read_through = (0..it.layers.len()).any(|k| {
+        it.layer_program(k)
+            .is_some_and(|p| matches!(base_lower(p).as_str(), "watch" | "parallel"))
+    });
+    if read_through {
+        return MoreWords::MayChangeIt;
+    }
+    let base = base_lower(&it.prog);
+    if STRING_RUNNERS.contains(&base.as_str()) && string_run(&base, &it.argv) == Runs::ItsStdin {
+        return MoreWords::MayChangeIt;
+    }
+    if crate::cliname::is_installed(&base) {
+        let front: VecDeque<String> = it.argv.iter().take(4).cloned().collect();
+        if secret_exec_verb(&front).is_some() {
+            return MoreWords::ChangeNothingBeforeDashes;
+        }
+        // The words that would make it `secret exec` may be the next ones.
+        if it.argv.len() < 4 {
+            return MoreWords::MayChangeIt;
+        }
+    }
+    MoreWords::ChangeNothing
+}
+
 fn place(toks: &[String], exact: bool) -> Invocation {
     let mut env: Vec<String> = Vec::new();
     let mut chdir = String::new();
@@ -1524,7 +1577,10 @@ pub fn shell_scripts(toks: &[String]) -> Vec<String> {
 /// reader that has split the segment for its own reasons and need not split it again (#1355).
 pub fn shell_scripts_of(prog: &str, argv: &[String]) -> Vec<String> {
     if basename(prog) == "eval" {
-        return vec![argv.iter().skip(1).cloned().collect::<Vec<_>>().join(" ")];
+        // bash and zsh take a leading `--` as the end of `eval`'s options (#9236).
+        let script = argv.iter().skip(1);
+        let script = script.skip(usize::from(argv.get(1).is_some_and(|w| w == "--")));
+        return vec![script.cloned().collect::<Vec<_>>().join(" ")];
     }
     let base = base_lower(prog);
     // `trap 'cmd' EXIT` runs its first operand as a script at the signal, or before each command
@@ -2322,6 +2378,11 @@ mod tests {
         assert_eq!(it.argv, ["git", "log --oneline"]);
         // Plain words are the program a shell would run, and are read as it.
         assert!(shell_scripts_of("watch", &words("watch -n 2 git status")).is_empty());
+        // `eval` takes a leading `--` as the end of its options (#9236).
+        assert_eq!(
+            shell_scripts_of("eval", &words("eval -- git status")),
+            ["git status"]
+        );
         // And `parallel` with no command runs each line it reads as one: a shell on stdin.
         let it = split_words(&["parallel", "-j", "2"]);
         assert!(takes_its_script_from_stdin(&it.prog, &it.argv), "{it:?}");

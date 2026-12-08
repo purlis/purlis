@@ -26,6 +26,7 @@
 //!
 //! [`NoWorkflowCredential`]: crate::heldact::NoWorkflowCredential
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -268,7 +269,7 @@ fn ref_name(name: &str) -> Result<(), String> {
 
 /// A path's segments, each quoted: a branch's slashes stay slashes. Only for a name [`ref_name`]
 /// has passed.
-fn quoted_path(name: &str) -> String {
+pub(super) fn quoted_path(name: &str) -> String {
     name.split('/').map(quote).collect::<Vec<_>>().join("/")
 }
 
@@ -285,15 +286,13 @@ impl GitHubHeld {
 
     /// **Whether `branch`'s rules stop a direct push, and its making** (#8728): rulesets that
     /// require a pull request (`pull_request`) or restrict updates (`update`), **and** restrict
-    /// creations (`creation`); or classic protection that restricts who pushes **and** blocks
-    /// creations (`block_creations`). Protection against deletion or force pushes, or one that
-    /// only requires checks, does not stop a push: a chat could still push the branch's content.
-    /// Nor is stopping a push enough. `rules/branches/<b>` gives the rules of every ruleset that
-    /// matches, and their conditions are not read, so a `release/*` or `~ALL` ruleset requiring
-    /// pull requests counts for a branch a chat made itself, under that pattern, while its CI
-    /// files equalled `main`'s; and a branch deleted and made again under its old name would keep
-    /// the rules that vouched for the old one. Only a rule against creating it keeps the branch
-    /// one the person made.
+    /// creations (`creation`), each of them naming the branch ([`Self::names_the_branch`]); or
+    /// classic protection that restricts who pushes **and** blocks creations (`block_creations`).
+    /// Protection against deletion or force pushes, or one that only requires checks, does not
+    /// stop a push: a chat could still push the branch's content.
+    /// Nor is stopping a push enough. A chat may make a branch under a pattern while its CI files
+    /// equal `main`'s, and a branch deleted and made again under its old name keeps the rules of
+    /// the old one. Only a rule against creating it keeps the branch one the person made.
     /// Fails closed: a name git does not allow, rules the forge does not show (an error, a missing
     /// permission) or that are no list, and classic protection it does not show, all say no.
     fn stops_a_push(&self, repo: &Repo, branch: &str) -> bool {
@@ -308,10 +307,17 @@ impl GitHubHeld {
         let Some(rules) = rules.as_array() else {
             return false;
         };
-        let has = |kinds: &[&str]| {
-            rules
-                .iter()
-                .any(|rule| text(rule, "type").is_some_and(|kind| kinds.contains(&kind)))
+        // One read of each ruleset, and none for a rule that could not count.
+        let mut named = HashMap::new();
+        let mut has = |kinds: &[&str]| {
+            rules.iter().any(|rule| {
+                text(rule, "type").is_some_and(|kind| kinds.contains(&kind))
+                    && rule["ruleset_id"].as_u64().is_some_and(|id| {
+                        *named
+                            .entry(id)
+                            .or_insert_with(|| self.names_the_branch(repo, id, branch))
+                    })
+            })
         };
         if has(&["pull_request", "update"]) && has(&["creation"]) {
             return true;
@@ -324,6 +330,26 @@ impl GitHubHeld {
             }
             _ => false,
         }
+    }
+
+    /// **Whether ruleset `id` targets `branch` by its own name** (#8735): `refs/heads/<branch>`
+    /// spelled out in its `ref_name` condition's `include`, and not in its `exclude`.
+    /// `rules/branches/<b>` has already applied the conditions, patterns and exclusions
+    /// included, but does not say whether a `~ALL` or `release/*` pattern is what matched. The
+    /// repository's route also gives an organization's ruleset. A ruleset the forge does not
+    /// show, or shows without both lists, names nothing.
+    fn names_the_branch(&self, repo: &Repo, id: u64, branch: &str) -> bool {
+        let path = format!("{}/rulesets/{id}", Self::repo_path(repo));
+        let Ok(Some(ruleset)) = self.0.find(self.0.person(), &path) else {
+            return false;
+        };
+        let name = format!("refs/heads/{branch}");
+        let lists = |key: &str| {
+            ruleset["conditions"]["ref_name"][key]
+                .as_array()
+                .map(|refs| refs.iter().any(|r| r.as_str() == Some(name.as_str())))
+        };
+        lists("include") == Some(true) && lists("exclude") == Some(false)
     }
 
     fn repo_record(&self, repo: &Repo) -> Result<Value, String> {

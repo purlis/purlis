@@ -429,11 +429,14 @@ fn a_second_press_while_the_first_is_running_is_told_so_and_the_first_press_refu
         release_tx.send(()).unwrap();
         assert_eq!(
             second,
-            Err(NotMerged::Performing),
+            Err(NotMerged::Performing(LandAs::Enqueue)),
             "the second press says the first is running, never NotHeld"
         );
         assert_eq!(meanwhile.len(), 1, "the ask stays listed meanwhile");
-        assert!(meanwhile[0].performing, "and is shown as in progress");
+        assert!(
+            meanwhile[0].performing.is_some(),
+            "and is shown as in progress"
+        );
         first.join().unwrap()
     });
 
@@ -444,7 +447,7 @@ fn a_second_press_while_the_first_is_running_is_told_so_and_the_first_press_refu
     );
     let now = holds.every();
     assert_eq!(now.len(), 1, "exactly one ask is held after the refusal");
-    assert!(!now[0].performing, "and it is pressable again");
+    assert!(now[0].performing.is_none(), "and it is pressable again");
 }
 
 /// A forge whose enqueue panics.
@@ -480,9 +483,13 @@ fn a_panic_in_the_forge_call_leaves_the_ask_pressable_and_dismissable() {
     assert!(pressed.is_err(), "the panic propagates");
     let now = holds.every();
     assert_eq!(now.len(), 1, "the ask is still listed");
-    assert!(!now[0].performing, "and is not stuck performing");
+    assert!(now[0].performing.is_none(), "and is not stuck performing");
     let again = holds.press(4, &key_at(HEAD), Seen::None, the_window(), &Blocked);
-    assert_ne!(again, Err(NotMerged::Performing), "it can be pressed again");
+    assert_ne!(
+        again,
+        Err(NotMerged::Performing(LandAs::Enqueue)),
+        "it can be pressed again"
+    );
 }
 
 /// A forge that refuses at once.
@@ -598,7 +605,10 @@ fn dont_merge_on_a_performing_ask_says_the_press_is_still_running() {
     let (_, listed) = failing_press_with(&holds, |holds| {
         dismissed = Some(holds.dont_merge(4, &key_at(HEAD), the_window()));
     });
-    assert_eq!(dismissed, Some(Err(NotMerged::Performing)));
+    assert_eq!(
+        dismissed,
+        Some(Err(NotMerged::PerformingNotPutAway(LandAs::Enqueue)))
+    );
     assert_eq!(listed, 1, "the ask still waits");
     assert_eq!(
         holds.dont_merge(4, &key_at(HEAD), the_window()),
@@ -609,4 +619,160 @@ fn dont_merge_on_a_performing_ask_says_the_press_is_still_running() {
         holds.dont_merge(4, &key_at(HEAD), the_window()),
         Err(NotMerged::NotHeld)
     );
+}
+
+/// A forge whose enqueue blocks until the test lets it go, then queues it.
+struct BlocksThenQueues {
+    entered: Mutex<std::sync::mpsc::Sender<()>>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl MergeForge for BlocksThenQueues {
+    fn at(&self, _: &MergeKey) -> Result<At, String> {
+        Ok(At {
+            base: "main".try_into().unwrap(),
+            squash: false,
+        })
+    }
+
+    fn merge_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        Err("an enqueue never merges".to_owned())
+    }
+
+    fn enqueue_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+        self.entered.lock().unwrap().send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+        Ok(Merged::Queued)
+    }
+}
+
+/// A press of chat 4's ask on a thread of its own, held at the forge until `release` is sent.
+/// Returns once it is there.
+fn press_held_at_the_forge(
+    holds: &Arc<Holds>,
+) -> (
+    std::sync::mpsc::Sender<()>,
+    std::thread::JoinHandle<Result<(), NotMerged>>,
+) {
+    let (entered, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release) = std::sync::mpsc::channel();
+    let holds = holds.clone();
+    let press = std::thread::spawn(move || {
+        let forge = BlocksThenQueues {
+            entered: Mutex::new(entered),
+            release: Mutex::new(release),
+        };
+        holds
+            .press(4, &key_at(HEAD), Seen::None, the_window(), &forge)
+            .map(|_| ())
+    });
+    entered_rx.recv().expect("the press reached the forge");
+    (release_tx, press)
+}
+
+/// #9156: the watch took its list before the press started, and reads the request queued while
+/// the press is still at the forge. The row is the press's to answer, so the watch leaves it.
+#[test]
+fn a_press_that_starts_after_the_watch_looked_is_not_settled_by_the_watch() {
+    purlis_core::unsteered!();
+    for landing in [
+        purlis_core::forge::pr::Landing::Queued,
+        purlis_core::forge::pr::Landing::Merged,
+    ] {
+        let holds = Arc::new(Holds::default());
+        raised_as(&holds, LandAs::Enqueue, HEAD);
+        asked_once_more(&holds, &key_at(HEAD));
+        let pressing = Mutex::new(None);
+        let watched = holds.watch(
+            &|_| {
+                *pressing.lock().unwrap() = Some(press_held_at_the_forge(&holds));
+                Some(landing)
+            },
+            &|_| None,
+        );
+        let listed = holds.every().len();
+        let (release, press) = pressing.into_inner().unwrap().expect("pressed");
+        release.send(()).unwrap();
+        assert_eq!(press.join().unwrap(), Ok(()), "{landing:?}");
+        assert_eq!(watched, Vec::new(), "{landing:?}: the watch said nothing");
+        assert_eq!(listed, 1, "{landing:?}: the row stayed the press's");
+    }
+}
+
+/// #9156: while one press is at the forge, its ask goes, is raised again at the same key and is
+/// pressed again. The first press coming back must not mark the second one's row as over.
+#[test]
+fn a_press_coming_back_leaves_a_later_press_of_the_same_key_marked() {
+    purlis_core::unsteered!();
+    let holds = Arc::new(Holds::default());
+    raised_as(&holds, LandAs::Enqueue, HEAD);
+    asked_once_more(&holds, &key_at(HEAD));
+    let (release_first, first) = press_held_at_the_forge(&holds);
+    holds.forget(4);
+    raised_as(&holds, LandAs::Enqueue, HEAD);
+    asked_once_more(&holds, &key_at(HEAD));
+    // The second press fails fast if it is let through, so it is held on a thread too.
+    let (release_second, second) = press_held_at_the_forge(&holds);
+    // The first press fails: its refusal clears only its own mark.
+    drop(release_first);
+    assert!(first.join().is_err(), "the first press ended");
+    let dismissed = holds.dont_merge(4, &key_at(HEAD), the_window());
+    release_second.send(()).unwrap();
+    assert_eq!(second.join().unwrap(), Ok(()));
+    assert!(
+        dismissed.is_err(),
+        "the second press is still at the forge: {dismissed:?}"
+    );
+}
+
+/// #9156: the sentence names the press that is running, and what was pressed against it.
+#[test]
+fn a_press_against_a_running_one_names_both_acts() {
+    purlis_core::unsteered!();
+    for (act, named) in [(LandAs::Merge, "Merge"), (LandAs::Enqueue, "Enqueue")] {
+        let holds = Holds::default();
+        raised_as(&holds, act, HEAD);
+        asked_once_more(&holds, &key_at(HEAD));
+        let said = Mutex::new(Vec::new());
+        // The press asks the forge where the request is while it is marked as running.
+        struct During<'a>(&'a Holds, &'a Mutex<Vec<String>>);
+        impl MergeForge for During<'_> {
+            fn at(&self, key: &MergeKey) -> Result<At, String> {
+                let again = self
+                    .0
+                    .press(4, key, Seen::None, the_window(), &Forge::default());
+                let dont = self.0.dont_merge(4, key, the_window());
+                let mut said = self.1.lock().unwrap();
+                said.push(again.map_or_else(|why| why.to_string(), |_| "pressed".to_owned()));
+                said.push(dont.map_or_else(|why| why.to_string(), |()| "put away".to_owned()));
+                Err("enough".to_owned())
+            }
+
+            fn merge_at(&self, _: &MergeKey, _: bool) -> Result<Merged, String> {
+                Err("never reached".to_owned())
+            }
+        }
+        let _ = holds.press(
+            4,
+            &key_at(HEAD),
+            Seen::None,
+            the_window(),
+            &During(&holds, &said),
+        );
+        let said = said.into_inner().unwrap();
+        let running = format!("an earlier press of {named} on this ask is still being performed");
+        assert_eq!(
+            said,
+            [
+                format!(
+                    "{running}, so nothing more was done. Wait for its answer, which shows here"
+                ),
+                format!(
+                    "{running}, so Don't merge did not put it away. Wait for its answer, which \
+                     shows here"
+                ),
+            ],
+            "{act:?}"
+        );
+    }
 }

@@ -540,6 +540,93 @@ fn a_branch_a_merge_deleted_ends_only_the_record_of_the_chat_that_owned_it() {
     assert_eq!(owner.via, Some(createdbranches::Via::Route));
 }
 
+/// A merge deletes another chat's branch, and this chat pushes the name again (#7848). Making it
+/// would end that chat's record with no press of the person's, so the route does not.
+#[test]
+fn a_chat_does_not_make_again_a_name_another_chats_record_holds() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    createdbranches::record_via(
+        config.path(),
+        PROJECT,
+        OTHER,
+        &[made("theirs")],
+        Some(createdbranches::Via::Route),
+    )
+    .unwrap();
+    let w = World::recording_to(config.path().to_owned());
+    // The forge no longer lists `theirs`: the advertisement ends no record of another chat's.
+    w.proxy
+        .note_advertised(&w.chat, HOST, REPO, vec!["main".into()]);
+    assert_eq!(own(config.path(), OTHER), ["theirs"]);
+
+    let requests = w.fake.requests().len();
+    assert_eq!(
+        push_moving(
+            &w,
+            "theirs",
+            &"0".repeat(40),
+            &"2".repeat(40),
+            accepted("theirs")
+        ),
+        REFUSED
+    );
+    assert_eq!(w.fake.requests().len(), requests, "never sent");
+    assert_eq!(own(config.path(), OTHER), ["theirs"]);
+    assert!(own(config.path(), "chat-listener").is_empty());
+
+    // A name no record holds is made as before.
+    assert_eq!(
+        push_through(
+            &w,
+            "another-name",
+            &"0".repeat(40),
+            accepted("another-name")
+        ),
+        200
+    );
+}
+
+/// The chat's own name, deleted by a merge, is its to make again; so is one the person's press
+/// or the owner's own route has ended.
+#[test]
+fn a_chat_makes_again_its_own_name_and_one_its_owner_saw_gone() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let w = World::recording_to(config.path().to_owned());
+    push_through(&w, "mine", &"0".repeat(40), accepted("mine"));
+    // The next advertisement read does not list it: the chat's own record ends, and it makes it.
+    w.proxy
+        .note_advertised(&w.chat, HOST, REPO, vec!["main".into()]);
+    assert_eq!(
+        push_through(&w, "mine", &"0".repeat(40), accepted("mine")),
+        200
+    );
+
+    // Another chat's name, once that chat's own route saw it gone, is nobody's.
+    createdbranches::record(config.path(), PROJECT, OTHER, &[made("theirs")]).unwrap();
+    createdbranches::forget(config.path(), PROJECT, OTHER, &[made("theirs")]).unwrap();
+    assert_eq!(
+        push_through(&w, "theirs", &"0".repeat(40), accepted("theirs")),
+        200
+    );
+}
+
+/// A parent takes up the branch purlis cut for its ended task, making it again included.
+#[test]
+fn a_chat_makes_again_the_name_of_its_ended_tasks_branch() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let w = a_world_whose_chat_dispatched_the_task_that_made(config.path(), project.path(), "work");
+    w.proxy
+        .note_advertised(&w.chat, HOST, REPO, vec!["main".into()]);
+    assert_eq!(
+        push_through(&w, "work", &"0".repeat(40), accepted("work")),
+        200
+    );
+}
+
 /// A `gone` line written before it named its chat ends whoever's record is the last, as it did.
 #[test]
 fn a_gone_line_that_names_no_chat_still_ends_the_last_record() {
