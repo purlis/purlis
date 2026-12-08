@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796767338444,
+  "lastUpdate": 1796767508510,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73206,6 +73206,48 @@ window.BENCHMARK_DATA = {
             "value": 102.930829,
             "unit": "ms",
             "extra": "median of 5 runs: 102.414, 102.697, 102.931, 103.084, 103.182 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "131c5ffd5a16dbed57e625dee507b2f6fb8a17de",
+          "message": "forge-live: only-live excludes live/**/* and gh-readonly-queue/**/*, which match at any depth (part of #8825) (#9294)\n\nGitHub matches ruleset ref patterns with File.fnmatch and FNM_PATHNAME, where a trailing ** does not\ncross a /. live/** left out one level only, so every per-run branch (live/<run>/<case>/base) was\nrefused with GH013. The docs' ruleset table and the refusal hint now name live/**/*.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BMKV6P27A0ZASZGQVA6MCY\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T21:08:07Z",
+          "tree_id": "b2d512541cf59d82225ffa836e083a2e671be4f9",
+          "url": "https://github.com/purlis/purlis/commit/131c5ffd5a16dbed57e625dee507b2f6fb8a17de"
+        },
+        "date": 1796767499613,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5572945,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.539, 0.545, 0.557, 0.567, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2739865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.083, 16.148, 16.274, 16.293, 16.520 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8585815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.193, 100.655, 100.859, 102.316, 103.095 ms"
           }
         ]
       }
