@@ -1030,8 +1030,8 @@ pub fn split_env_chdir(toks: &[String]) -> Invocation {
 /// [`split_env_chdir`], and the wrapper whose options the walk was reading when the words ran
 /// out, if it was: the next word is read as one of its options, if it is one, or as its operand
 /// or the program ([`option_word`]). `None` where the walk stopped anywhere else, where the last
-/// option waits for its value, and for `coproc` and the [`STRING_RUNNERS`], which read the words
-/// after them before their options are walked.
+/// option waits for its value, and behind `coproc` or one of the [`STRING_RUNNERS`] anywhere on
+/// the way, which read the words after them before their options are walked.
 pub(crate) fn split_env_chdir_open(toks: &[String]) -> (Invocation, Option<String>) {
     place(toks, false)
 }
@@ -1166,6 +1166,10 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<String>) {
     let mut covered = 0usize;
     // [`split_env_chdir_open`]'s wrapper.
     let mut open: Option<String> = None;
+    // A wrapper on the way reads the words after it before its options are walked: `coproc`
+    // looks at its next two, and a string runner at all of them. Leaving a word out changes
+    // what it read, so no wrapper is open behind one.
+    let mut read_ahead = false;
 
     // The front word is borrowed, not copied: each arm below is done with it before it takes a
     // word off the front (#8790).
@@ -1242,6 +1246,7 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<String>) {
         if !SHELL_KEYWORDS.contains(&front) && !WRAPPERS.contains(&base.as_str()) {
             break;
         }
+        read_ahead |= front == "coproc" || STRING_RUNNERS.contains(&base.as_str());
         if front == "coproc"
             && toks.get(1).is_some_and(|name| is_shell_name(name))
             && toks
@@ -1374,11 +1379,7 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<String>) {
             }
             break;
         }
-        if toks.is_empty()
-            && !starved
-            && base != "coproc"
-            && !STRING_RUNNERS.contains(&base.as_str())
-        {
+        if toks.is_empty() && !starved && !read_ahead {
             open = Some(base);
         }
     }
@@ -2682,6 +2683,8 @@ mod tests {
         assert_eq!(open("env -x cat"), None);
         assert_eq!(open("watch -x"), None);
         assert_eq!(open("coproc -x"), None);
+        assert_eq!(open("parallel env -x"), None);
+        assert_eq!(open("coproc env -x"), None);
 
         use OptionWord::{Alone, Counts, WithItsValue};
         assert_eq!(option_word("env", "-i", false), Alone);
