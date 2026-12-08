@@ -2388,6 +2388,9 @@ fn fallback_walk_reading(cmd: &str, cases: bool) -> (Vec<Walked>, usize) {
         .filter(|&i| chars[i] == '\n' && !q[i])
         .collect();
     bounds.push(chars.len());
+    // A heredoc body is a line of its own here: no `case` is read anywhere on a text that holds
+    // a `<<` ([`walk_segments`]). Asked of the text once, not once a line (#9282).
+    let cases = cases && !cmd.contains("<<");
     let mut start = 0usize;
     for cut in bounds {
         // `start` can pass `cut` only for an empty trailing slice; Python's slice clamps.
@@ -2401,9 +2404,6 @@ fn fallback_walk_reading(cmd: &str, cases: bool) -> (Vec<Walked>, usize) {
         if line.chars().all(is_python_space) {
             continue;
         }
-        // A heredoc body is a line of its own here: no `case` is read anywhere on a text that
-        // holds a `<<` ([`walk_segments`]).
-        let cases = cases && !cmd.contains("<<");
         let (segments, depth) = match lex(&line) {
             Ok(toks) => walk_segments_reading(toks, cases),
             Err(_) => walk_segments_reading(resegment(&py_split(&line)), cases),

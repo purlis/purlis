@@ -2115,7 +2115,9 @@ fn what_env_s_unpacks_is_placed_in_front_of_a_long_tail_in_time_proportional_to_
 /// or an `esac` stands where a command starts is kept as each word comes, never asked of the
 /// words before it, so a long run of keywords before a long run of `case` costs their sum.
 /// Asked of the segmenter alone, at 128 KB and 512 KB, in each shape the reading walks: a run
-/// of headers, a run of arms, and `case` nested in its arms.
+/// of headers, a run of arms, and `case` nested in its arms. And on a text that does not lex,
+/// read a line at a time: whether the text holds a `<<` is asked of it once, not once a line
+/// (#9282, which took 9 s at 127 KB).
 #[test]
 fn a_case_is_read_in_time_proportional_to_its_length() {
     purlis_core::unsteered!();
@@ -2131,6 +2133,9 @@ fn a_case_is_read_in_time_proportional_to_its_length() {
         ("case nested in its arms", |bytes: usize| {
             let n = bytes / 30;
             format!("{}true{}", "case x in (x) ".repeat(n), ";; esac".repeat(n))
+        }),
+        ("many short lines that do not lex", |bytes: usize| {
+            format!("{}echo '", fill("ls a\n", bytes))
         }),
     ] {
         let time = |bytes: usize| {
