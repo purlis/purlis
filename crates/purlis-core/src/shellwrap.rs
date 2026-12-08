@@ -1933,30 +1933,23 @@ pub fn handed_scripts_in(
 /// shell reads of it is what that substitution prints.
 fn is_one_substitution(line: &str) -> bool {
     let line = line.trim();
-    let (Some(first), Some(last)) = (line.chars().next(), line.chars().last()) else {
+    let spelled = (line.starts_with("$(") && !line.starts_with("$((") && line.ends_with(')'))
+        || (line.len() > 1 && line.starts_with('`') && line.ends_with('`'));
+    if !spelled {
+        return false;
+    }
+    // Where the substitution closes is the lexer's reading, heredoc bodies and quotes included:
+    // one command whose words are `$` and the substitution's own, and nothing after it.
+    let Some(segments) = shellseg::joined_argv(line) else {
         return false;
     };
-    if first == '`' {
-        return line.len() > 1 && last == '`' && line[1..line.len() - 1].find('`').is_none();
-    }
-    line.starts_with("$(") && !line.starts_with("$((") && last == ')' && {
-        let mut depth = 0usize;
-        let mut closes_at_end = true;
-        for (i, c) in line.char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 && i + 1 < line.len() {
-                        closes_at_end = false;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        closes_at_end
-    }
+    let mut outer = segments.iter().enumerate().filter(|(_, s)| !s.substituted);
+    let (Some((at, command)), None) = (outer.next(), outer.next()) else {
+        return false;
+    };
+    at + 1 == segments.len()
+        && command.argv.first().is_some_and(|w| w == "$")
+        && command.argv.len() == 1 + segments[..at].iter().map(|s| s.argv.len()).sum::<usize>()
 }
 
 /// `toks` from where the body of the function definitions in front of it starts
@@ -2456,6 +2449,27 @@ mod tests {
         }
         for op in REDIRECT_READS {
             assert!(op.contains('<'), "{op}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_is_one_substitution_is_told_from_one_that_holds_more() {
+        for line in [
+            "$(echo git add -A)",
+            "`echo git add -A`",
+            "$(cat <<'E'\ngit status\nE\n)",
+        ] {
+            assert!(is_one_substitution(line), "{line:?}");
+        }
+        for line in [
+            "git $(echo add) -A",
+            "$(echo git) add -A",
+            "$(echo a) $(echo b)",
+            "$((1 + 2))",
+            "echo x",
+            "$(echo a); git add -A",
+        ] {
+            assert!(!is_one_substitution(line), "{line:?}");
         }
     }
 
