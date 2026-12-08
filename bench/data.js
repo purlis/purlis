@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796685209159,
+  "lastUpdate": 1796694436706,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72534,6 +72534,48 @@ window.BENCHMARK_DATA = {
             "value": 101.47084699999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.799, 101.425, 101.471, 101.513, 101.872 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "502052c9dffdf466b9546af0ecdb67bb2593957b",
+          "message": "Handed: a run of assignments keeps one a runner that reads every word sees (#9243)\n\nProgram::push dropped the third and later assignments in a run, but watch\nand parallel ask of every word whether it is plain before they hand a\nshell their words, so dropping the only word that is not plain changed\nthe answer (proptest find, CI job 146980896026). A run now keeps one such\nword, at most three in all, so the reading stays linear. The proptest\ngains runner-plus-assignment fronts and pieces, and its seed is saved.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M999Z70XYT8FBEJ7Z5E7J4DH\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T00:54:29Z",
+          "tree_id": "425a420bc0df666c073782e71f2416cf3372c394",
+          "url": "https://github.com/purlis/purlis/commit/502052c9dffdf466b9546af0ecdb67bb2593957b"
+        },
+        "date": 1796694424716,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7072235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.676, 0.707, 0.707, 0.715, 0.720 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.58732,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.386, 16.548, 16.587, 16.599, 16.804 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.976834,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.924, 101.928, 101.977, 102.665, 102.773 ms"
           }
         ]
       }
