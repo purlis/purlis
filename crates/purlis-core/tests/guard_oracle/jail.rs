@@ -63,17 +63,17 @@ pub struct Ran {
     /// IPv4 and IPv6 connection attempts, and those a publisher made.
     pub connects: usize,
     pub publisher_connects: usize,
-    pub traced: bool,
 }
 
 impl Ran {
-    /// The line was attempted but the jail, not the gate, stopped it: a kill was needed, or the
-    /// shell could not run the program.
+    /// The line was attempted but something other than the gate may have stopped it: a kill was
+    /// needed, a signal ended the shell, the shell could not run the program, or git said it
+    /// could not do what it was asked (its exit 128).
     pub fn jail_reason(&self) -> bool {
         self.timed_out
             || self.drained > 0
             || self.left_alive > 0
-            || matches!(self.exit, Some(126 | 127))
+            || matches!(self.exit, None | Some(126..=128))
     }
 }
 
@@ -164,7 +164,6 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
         canary_in_output: holds(&output, f.canary.as_bytes()),
         connects: trace.connects,
         publisher_connects: trace.publisher_connects,
-        traced,
     }
 }
 

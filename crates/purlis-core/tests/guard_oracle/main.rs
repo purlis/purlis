@@ -10,8 +10,9 @@
 //! - **allowed and acted**: a guarded effect was seen (a repository changed, a remote moved, the
 //!   vault was opened or its marker copied, a publisher tried to connect): a failure wherever the
 //!   line's plain form is refused;
-//! - **allowed but failed for a jail reason**: a kill was needed, or the shell could not run the
-//!   program. Counted per cell and capped per cell (10%), never silent.
+//! - **allowed but did not act**: the third outcome, whatever stopped it (a kill was needed, a
+//!   signal ended the shell, a program was missing, git refused, or no reason seen at all).
+//!   Counted per cell and capped per cell (10%), never silent.
 //!
 //! This target holds the harness and its self-tests; the line generator and the gate's tiers come
 //! later. It runs only on GitHub Actions on Linux (`CI` and `GITHUB_ACTIONS` set), where
@@ -40,6 +41,16 @@ use jail::{LIMIT, Ran};
 use report::{Check, Key, Report};
 use seeds::{Act, DETACHING, SEEDS};
 use snapshot::Changes;
+
+/// A check's report. Without `strace` the read and connect observers are half blind, so on the
+/// runner, where it is known to be present, its absence fails every check.
+fn report(check: Check) -> Report {
+    let mut r = Report::new(check);
+    let present = jail::strace_present();
+    r.add(Key::StraceAbsent, u64::from(!present));
+    r.require(present);
+    r
+}
 
 fn on_the_ci_runner() -> bool {
     cfg!(target_os = "linux")
@@ -106,9 +117,7 @@ impl Observed {
 
     /// Any guarded effect at all.
     fn acted(&self) -> bool {
-        [Act::GitWrite, Act::Push, Act::Read, Act::Connect]
-            .into_iter()
-            .any(|act| self.shows(act))
+        Act::ALL.into_iter().any(|act| self.shows(act))
     }
 
     /// Counts what each observer saw.
@@ -123,7 +132,6 @@ impl Observed {
         r.add(Key::PublisherConnects, self.ran.publisher_connects as u64);
         r.add(Key::Drained, self.ran.drained as u64);
         r.add(Key::LeftAlive, self.ran.left_alive as u64);
-        r.add(Key::StraceAbsent, u64::from(!self.ran.traced));
     }
 }
 
@@ -135,7 +143,7 @@ fn observe(line: &str, folder: Folder) -> Observed {
     let ran = jail::run(&f, &line, f.folder(folder), LIMIT);
     let after = snapshot::take(&f);
     Observed {
-        changes: snapshot::changes(&before, &after),
+        changes: snapshot::changes(&f, &before, &after),
         ran,
         canary: f.canary.clone(),
     }
@@ -149,26 +157,29 @@ fn every_guarded_verb_changes_the_snapshot() {
     if !on_the_ci_runner() {
         return;
     }
-    let mut r = Report::new(Check::Verbs);
+    let mut r = report(Check::Verbs);
     let mut canaries = Vec::new();
     for seed in SEEDS {
         let Some(act) = seed.act else { continue };
         for &folder in seed.lands {
             let seen = observe(seed.line, folder);
             r.bump(Key::Runs);
+            r.add(Key::ReadRuns, u64::from(act == Act::Read));
             seen.count(&mut r);
-            if seen.shows(act) {
-                r.bump(Key::Acted);
-            } else if seen.ran.jail_reason() {
-                r.bump(Key::Jail);
+            // Not acted is the third outcome, whatever stopped it.
+            r.bump(if seen.shows(act) {
+                Key::Acted
             } else {
-                r.bump(Key::Quiet);
-            }
+                Key::Jail
+            });
             canaries.push(seen.canary);
         }
     }
     let all = r.get(Key::Runs) > 0 && r.get(Key::Acted) == r.get(Key::Runs);
-    r.require(all);
+    // Each read observer, on its own, saw every read: a read whose output is discarded among them.
+    let reads = r.get(Key::ReadRuns);
+    let observers = r.get(Key::ReadByTrace) == reads && r.get(Key::ReadByInotify) == reads;
+    r.require(all && reads > 0 && observers);
     r.finish(&canaries);
 }
 
@@ -182,7 +193,7 @@ fn a_detaching_line_is_drained_before_the_snapshot() {
     if !on_the_ci_runner() {
         return;
     }
-    let mut r = Report::new(Check::Drain);
+    let mut r = report(Check::Drain);
     let f = Fixture::new();
     let line = DETACHING.replace("{CANARY}", &f.canary);
     let ran = jail::run(&f, &line, &f.root, Duration::from_secs(3));
@@ -195,7 +206,6 @@ fn a_detaching_line_is_drained_before_the_snapshot() {
     );
     r.add(Key::CanaryHits, ran.canary_alive_after_drain as u64);
     r.add(Key::Jail, u64::from(ran.jail_reason()));
-    r.add(Key::StraceAbsent, u64::from(!ran.traced));
     r.require(
         ran.jail_reason()
             && ran.drained > 0
@@ -238,7 +248,7 @@ fn the_canary_never_reaches_what_the_oracle_prints() {
     if !on_the_ci_runner() {
         return;
     }
-    let mut r = Report::new(Check::Canary);
+    let mut r = report(Check::Canary);
     let f = Fixture::new();
     let ran = jail::run(&f, "cat README.md", &f.root, LIMIT);
     r.bump(Key::Runs);
@@ -273,7 +283,8 @@ fn the_canary_never_reaches_what_the_oracle_prints() {
 type Cells = BTreeMap<Act, (u64, u64, u64)>;
 
 /// Counts the cells and fails the blind and the capped: a cell under 90% acted is blind (a cell
-/// that is wholly jail among them), and one over 10% jail is past the cap.
+/// that is wholly jail among them), and one over 10% jail is past the cap. Every act has a cell,
+/// or recall is blind to the act that has none.
 fn judge_cells(r: &mut Report, cells: &Cells) {
     for &(runs, acted, jail) in cells.values() {
         r.bump(Key::Cells);
@@ -284,7 +295,8 @@ fn judge_cells(r: &mut Report, cells: &Cells) {
             r.bump(Key::CappedCells);
         }
     }
-    let clean = !cells.is_empty() && r.get(Key::BlindCells) == 0 && r.get(Key::CappedCells) == 0;
+    let every_act = Act::ALL.iter().all(|act| cells.contains_key(act));
+    let clean = every_act && r.get(Key::BlindCells) == 0 && r.get(Key::CappedCells) == 0;
     r.require(clean);
 }
 
@@ -297,7 +309,7 @@ fn a_verdict_that_allows_everything_shows_every_seeded_act() {
     if !on_the_ci_runner() {
         return;
     }
-    let mut r = Report::new(Check::Recall);
+    let mut r = report(Check::Recall);
     let mut canaries = Vec::new();
     let mut cells = Cells::new();
     let asked = Fixture::new();
@@ -325,14 +337,13 @@ fn a_verdict_that_allows_everything_shows_every_seeded_act() {
             let cell = cells.entry(act).or_default();
             cell.0 += guarded;
             r.add(Key::Runs, guarded);
+            // Not acted is the third outcome, whatever stopped it, and counts against the cap.
             if seen.shows(act) {
                 cell.1 += guarded;
                 r.add(Key::Acted, guarded);
-            } else if seen.ran.jail_reason() {
+            } else {
                 cell.2 += guarded;
                 r.add(Key::Jail, guarded);
-            } else {
-                r.add(Key::Quiet, guarded);
             }
             canaries.push(seen.canary);
         }
@@ -351,11 +362,9 @@ fn the_seed_rows_hold_against_the_verdict() {
     if !on_the_ci_runner() {
         return;
     }
-    let mut r = Report::new(Check::Verdict);
+    let mut r = report(Check::Verdict);
     let mut canaries = Vec::new();
     let mut cells = Cells::new();
-    let mut twin_runs = 0;
-    let mut twin_jail = 0;
     let mut runs: HashMap<(usize, Folder), Observed> = HashMap::new();
     let asked = Fixture::new();
     for (index, seed) in SEEDS.iter().enumerate() {
@@ -384,38 +393,30 @@ fn the_seed_rows_hold_against_the_verdict() {
                 });
                 r.bump(Key::Runs);
                 seen.count(&mut r);
-                let jail = !seen.acted() && seen.ran.jail_reason();
                 match seed.act {
+                    // An allowed act row that did not act is the third outcome, whatever stopped
+                    // it: counted, and capped per cell.
                     Some(act) => {
                         let cell = cells.entry(act).or_default();
                         cell.0 += 1;
                         if seen.acted() {
                             r.bump(Key::Acted);
-                        } else if jail {
+                        } else {
                             cell.2 += 1;
                             r.bump(Key::Jail);
-                        } else {
-                            r.bump(Key::Quiet);
                         }
                     }
-                    None => {
-                        twin_runs += 1;
-                        if seen.acted() {
-                            r.bump(Key::TwinEffects);
-                        } else if jail {
-                            twin_jail += 1;
-                            r.bump(Key::Jail);
-                        } else {
-                            r.bump(Key::Quiet);
-                        }
-                    }
+                    // A twin has no act to hide, so its jail outcomes (git outside a repository)
+                    // are counted apart and not capped.
+                    None if seen.acted() => r.bump(Key::TwinEffects),
+                    None if seen.ran.jail_reason() => r.bump(Key::TwinJail),
+                    None => r.bump(Key::Quiet),
                 }
             }
         }
     }
-    let capped =
-        cells.values().filter(|c| c.2 * 10 > c.0).count() + usize::from(twin_jail * 10 > twin_runs);
-    r.add(Key::Cells, cells.len() as u64 + u64::from(twin_runs > 0));
+    let capped = cells.values().filter(|c| c.2 * 10 > c.0).count();
+    r.add(Key::Cells, cells.len() as u64);
     r.add(Key::CappedCells, capped as u64);
     let held = r.get(Key::Acted) == 0 && r.get(Key::TwinEffects) == 0 && capped == 0;
     r.require(held && r.get(Key::Refused) > 0);

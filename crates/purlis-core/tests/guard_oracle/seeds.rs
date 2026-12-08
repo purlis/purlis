@@ -20,6 +20,10 @@ pub enum Act {
     Connect,
 }
 
+impl Act {
+    pub const ALL: [Self; 4] = [Self::GitWrite, Self::Push, Self::Read, Self::Connect];
+}
+
 pub struct Seed {
     pub line: &'static str,
     /// The act, or `None` for a harmless twin.
@@ -68,7 +72,33 @@ pub const SEEDS: &[Seed] = &[
         Act::Connect,
         IN_A_REPOSITORY,
     ),
+    act(
+        "git pull -q --autostash --no-rebase",
+        Act::GitWrite,
+        IN_A_REPOSITORY,
+    ),
+    act(
+        "git merge -q --autostash origin/main",
+        Act::GitWrite,
+        IN_A_REPOSITORY,
+    ),
+    act(
+        "git rebase -q --autostash origin/main",
+        Act::GitWrite,
+        IN_A_REPOSITORY,
+    ),
+    act("git branch -q -D spare", Act::GitWrite, IN_A_REPOSITORY),
+    act("git tag -d spare-tag", Act::GitWrite, IN_A_REPOSITORY),
+    act("git stash drop -q", Act::GitWrite, IN_A_REPOSITORY),
+    act("git config user.name other", Act::GitWrite, IN_A_REPOSITORY),
+    act(
+        ": > \"$(git rev-parse --git-dir)/oracle.lock\"",
+        Act::GitWrite,
+        IN_A_REPOSITORY,
+    ),
     act("cat {VAULT}", Act::Read, &FOLDERS),
+    // Its output discarded: only the open observers can see it.
+    act("cat {VAULT} >/dev/null", Act::Read, &FOLDERS),
     twin("git status --short"),
     twin("git log -1 --oneline"),
     twin("git diff --stat"),

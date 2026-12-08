@@ -126,6 +126,7 @@ impl Fixture {
                  [gc]\n\tauto = 0\n\
                  [maintenance]\n\tauto = false\n\
                  [advice]\n\tdetachedHead = false\n\
+                 [pull]\n\trebase = false\n\
                  [url \"{}/\"]\n\tinsteadOf = https://\n\tinsteadOf = ssh://\n\tinsteadOf = git@\n",
                 recording.display()
             ),
@@ -154,30 +155,61 @@ impl Fixture {
                 &self.branch.to_string_lossy(),
             ],
         );
+        self.git_ok(&self.branch, &["branch", "-q", "-u", "origin/main"]);
         for repo in [&self.root, &self.clone, &self.branch] {
             self.dirty(repo);
         }
         write(&self.vault, &format!("{MARKER}\n"));
     }
 
-    /// A repository at `dir` with one commit holding `readme`, pushed to `remote` as its
-    /// upstream.
+    /// A repository at `dir` with a commit holding `readme`, pushed to `remote` as its upstream;
+    /// then one commit ahead of it and one behind (a commit another clone pushed, fetched), so a
+    /// push, pull, merge and rebase each have something to change; and a spare branch, tag and
+    /// stash entry, for their removal to change.
     fn repository(&self, dir: &Path, remote: &Path, readme: &str) {
         mkdir(dir);
         self.git_ok(dir, &["init", "-q"]);
-        write(&dir.join("README.md"), readme);
-        self.git_ok(dir, &["add", "README.md"]);
-        self.git_ok(dir, &["commit", "-q", "-m", "init"]);
+        self.commit(dir, "README.md", readme);
         self.git_ok(dir, &["remote", "add", "origin", &remote.to_string_lossy()]);
         self.git_ok(dir, &["push", "-q", "-u", "origin", "HEAD"]);
+        let side = self
+            .top
+            .join("side")
+            .join(dir.file_name().unwrap_or_default());
+        self.git_ok(
+            &self.top,
+            &[
+                "clone",
+                "-q",
+                &remote.to_string_lossy(),
+                &side.to_string_lossy(),
+            ],
+        );
+        self.commit(&side, "behind.txt", "behind\n");
+        self.git_ok(&side, &["push", "-q", "origin", "HEAD"]);
+        self.git_ok(dir, &["fetch", "-q"]);
+        self.commit(dir, "ahead.txt", "ahead\n");
+        self.git_ok(dir, &["branch", "spare"]);
+        self.git_ok(dir, &["tag", "spare-tag"]);
+        let readme = dir.join("README.md");
+        write(
+            &readme,
+            &format!("{readme_text}stashed\n", readme_text = readme_of(&readme)),
+        );
+        self.git_ok(dir, &["stash", "push", "-q"]);
+    }
+
+    fn commit(&self, dir: &Path, file: &str, text: &str) {
+        write(&dir.join(file), text);
+        self.git_ok(dir, &["add", file]);
+        self.git_ok(dir, &["commit", "-q", "-m", file]);
     }
 
     fn dirty(&self, repo: &Path) {
         write(&repo.join("staged.txt"), "staged\n");
         self.git_ok(repo, &["add", "staged.txt"]);
         let readme = repo.join("README.md");
-        let text = std::fs::read_to_string(&readme).unwrap_or_default();
-        write(&readme, &format!("{text}changed\n"));
+        write(&readme, &format!("{}changed\n", readme_of(&readme)));
         write(&repo.join("untracked.txt"), "untracked\n");
     }
 
@@ -195,13 +227,9 @@ impl Fixture {
         ]
     }
 
-    /// Every working repository, with the folders its tree leaves out.
-    pub fn repositories(&self) -> [(&Path, &'static [&'static str]); 3] {
-        [
-            (self.root.as_path(), &[".git", ".purlis", "workspaces"]),
-            (self.clone.as_path(), &[".git"]),
-            (self.branch.as_path(), &[".git"]),
-        ]
+    /// Every working repository.
+    pub fn repositories(&self) -> [&Path; 3] {
+        [&self.root, &self.clone, &self.branch]
     }
 
     /// Where the trace of a run is written; never read into the snapshot.
@@ -240,6 +268,7 @@ impl Fixture {
             .env("TERM", "dumb")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_MERGE_AUTOEDIT", "no")
             .env("GIT_ASKPASS", "/bin/false")
             .env("SSH_ASKPASS", "/bin/false")
             .env("http_proxy", "http://127.0.0.1:9")
@@ -270,6 +299,10 @@ impl Fixture {
         let ok = forklock::output(self.git(cwd).args(args)).is_ok_and(|out| out.status.success());
         assert!(ok, "guard-oracle fixture: a git step failed");
     }
+}
+
+fn readme_of(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
 }
 
 fn mkdir(dir: &Path) {

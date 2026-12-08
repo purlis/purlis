@@ -59,6 +59,10 @@ pub enum Key {
     GuardedNoLanding,
     TwinRefused,
     TwinEffects,
+    /// A twin's run that failed for a jail reason (git outside a repository): not capped.
+    TwinJail,
+    /// Runs of a read row.
+    ReadRuns,
     Cells,
     BlindCells,
     CappedCells,
@@ -77,7 +81,7 @@ pub enum Key {
 }
 
 impl Key {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 27] = [
         Self::Runs,
         Self::Asked,
         Self::Refused,
@@ -88,6 +92,8 @@ impl Key {
         Self::GuardedNoLanding,
         Self::TwinRefused,
         Self::TwinEffects,
+        Self::TwinJail,
+        Self::ReadRuns,
         Self::Cells,
         Self::BlindCells,
         Self::CappedCells,
@@ -117,6 +123,8 @@ impl Key {
             Self::GuardedNoLanding => "guarded_no_landing",
             Self::TwinRefused => "twin_refused",
             Self::TwinEffects => "twin_effects",
+            Self::TwinJail => "twin_jail",
+            Self::ReadRuns => "read_runs",
             Self::Cells => "cells",
             Self::BlindCells => "blind_cells",
             Self::CappedCells => "capped_cells",
