@@ -215,6 +215,7 @@ fn judged_clone(post: &[String], dir: &str, place: &Place<'_>, asks: &dyn Asks) 
     judged_clone_from(
         post,
         dir,
+        true,
         place,
         asks,
         home().as_deref(),
@@ -3402,5 +3403,215 @@ fn bundled_and_abbreviated_options_are_read_as_git_reads_them() {
             .unwrap_or_else(|| panic!("`{line}` was let through"));
         assert_eq!(sub, "clone", "{line}");
         assert!(said.contains(CLONE_OPTION_UNREAD), "{line}: {said}");
+    }
+}
+
+/// `eval` joins its words and the shell reads them again, so a word quoted on the line is
+/// bare when it runs: bash and zsh clone `/src/upm` for `eval git clone '/src/up[m]' next`
+/// (#9227). On a line that runs `eval`, no quoted pattern is taken for a name.
+#[test]
+fn a_quoted_pattern_on_a_line_that_runs_eval_is_refused() {
+    let f = folders();
+    let none = Fake::default();
+    for line in [
+        "eval git clone '/src/up[m]' next",
+        "eval git clone \"/src/up[m]\" next",
+        "eval git clone '/src/up{m,}'",
+        "builtin eval git clone '/src/up[m]' next",
+        "command eval git clone '/src/up[m]' next",
+        "sh -c \"eval git clone '/src/up[m]' next\"",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &none)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(said.contains("Spell the source out"), "{line}: {said}");
+    }
+}
+
+/// git reads `--end-of-options` as it reads `--`: every word after it is an operand (#9227).
+#[test]
+fn a_source_after_end_of_options_is_judged() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "git clone --end-of-options /src/upstream out",
+        "git clone -q --end-of-options /src/upstream",
+        "git clone -b main --end-of-options /src/upstream out",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+}
+
+/// An option that writes no tree is read by any start of its name git takes, `--naked`
+/// (git's hidden `--bare`) too, and the last of it and its negation wins, as in git (#9227).
+#[test]
+fn a_clone_that_writes_no_tree_is_read_as_git_reads_its_options() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "git clone --no-ch /src/upstream out",
+        "git clone --no-checkou /src/upstream out",
+        "git clone --bar /src/upstream out",
+        "git clone --mir /src/upstream out",
+        "git clone --naked /src/upstream out",
+        "git clone --nak /src/upstream out",
+        "git clone --bare --no-mirror /src/upstream out",
+        "git clone --mirror --no-bare /src/upstream out",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
+    }
+    // Undone by a later negation, it writes the tree after all.
+    for line in [
+        "git clone --bare --no-bare /src/upstream out",
+        "git clone --bar --no-bar /src/upstream out",
+        "git clone --mirror --no-mirror /src/upstream out",
+        "git clone -n --checkout /src/upstream out",
+        "git clone --no-ch --che /src/upstream out",
+        "git clone --naked --no-bare /src/upstream out",
+        "git clone --nak --no-nak /src/upstream out",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+}
+
+/// `eval` takes a leading `--` as the end of its options, as bash and zsh read it, so the
+/// words after it are the script it runs (#9236).
+#[test]
+fn a_clone_after_evals_end_of_options_is_judged() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    let (_, said) = f
+        .asked_in("eval -- git clone '/src/up[m]' next", &f.scratch, &tasks)
+        .expect("a pattern eval fills was let through");
+    assert!(said.contains("Spell the source out"), "{said}");
+    for line in [
+        "eval -- git clone /src/upstream out",
+        "builtin eval -- git clone /src/upstream out",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+}
+
+/// `--no-no-checkout` is git's negation of `--no-checkout`, by any start of it: the clone
+/// writes a tree after all (#9236).
+#[test]
+fn a_negated_no_checkout_writes_the_tree() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "git clone -n --no-no-checkout /src/upstream out",
+        "git clone -n --no-no-ch /src/upstream out",
+        "git clone -n --no-no-c /src/upstream out",
+        "git clone --no-checkout --no-no-checkout /src/upstream out",
+        "git clone --no-ch --no-no-checkou /src/upstream out",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+    // Negated again, or not at all, it writes none.
+    for line in [
+        "git clone --no-no-checkout -n /src/upstream out",
+        "git clone -n --no-no-bare /src/upstream out",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
+    }
+}
+
+/// A clone run through a program word only the shell names, or a function the line
+/// defines, may be git, or a runner (`eval`) in front of it: which repository it checks out
+/// cannot be read, and it is refused unless its source is a URL or it writes no tree (#9236).
+#[test]
+fn a_clone_behind_a_program_the_walk_cannot_read_is_refused() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for line in [
+        "E=eval; $E git clone '/src/up[m]' o",
+        "E=eval; $E git clone /src/up[m] o",
+        "$E git clone /src/upstream o",
+        "\"$G\" clone /src/upstream o",
+        "$E \"git clone /src/upstream o\"",
+        "$E command git -c a.b=c clone /src/upstream o",
+        "f() { eval \"$@\"; }; f git clone '/src/up[m]' o",
+        "f() { eval \"$@\"; }; f git clone /src/upstream o",
+        "function f { eval \"$@\"; }; f git clone /src/upstream o",
+        "g() { git \"$@\"; }; g clone /src/upstream o",
+        "g() { git \"$@\"; } && g clone src/upstream o",
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(said.contains("Spell git out"), "{line}: {said}");
+    }
+    // A program the shell builds into git is read as git, and its clone judged.
+    for line in [
+        "G=git; \"$G\" clone /src/upstream o",
+        "$(which git) clone /src/upstream o",
+    ] {
+        let (_, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert!(said.contains("`app/.vscode/tasks.json`"), "{line}: {said}");
+    }
+    for line in [
+        "\"$G\" clone https://example.com/o/r.git",
+        "$G clone git@example.com:o/r.git out",
+        "$E git clone --bare /src/upstream o",
+        "$E git clone -n /src/upstream o",
+        "$G status",
+        "f() { git status; }; f",
+        "f() { eval \"$@\"; }; f echo cloned",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
+    }
+}
+
+/// A clone sent to a folder only the shell names is judged where its source is a path from
+/// the root or home, and refused where it is relative to that folder (#9236).
+#[test]
+fn a_clone_in_a_folder_the_guard_cannot_name_is_judged_by_a_source_it_can_name() {
+    let f = folders();
+    let tasks = tasks_on_main();
+    for (line, says) in [
+        (
+            "cd \"$X\" && git clone /src/upstream o",
+            "`app/.vscode/tasks.json`",
+        ),
+        (
+            "git -C \"$X\" clone /src/upstream o",
+            "`app/.vscode/tasks.json`",
+        ),
+        (
+            "cd \"$X\" && git clone src/upstream o",
+            "Spell the folder out",
+        ),
+        (
+            "git -C \"$X\" clone ../src/upstream",
+            "Spell the folder out",
+        ),
+    ] {
+        let (sub, said) = f
+            .asked_in(line, &f.scratch, &tasks)
+            .unwrap_or_else(|| panic!("`{line}` was let through"));
+        assert_eq!(sub, "clone", "{line}");
+        assert!(said.contains(says), "{line}: {said}");
+    }
+    for line in [
+        "cd \"$X\" && git clone https://example.com/o/r.git",
+        "cd \"$X\" && git clone --no-checkout src/upstream o",
+    ] {
+        assert_eq!(f.asked_in(line, &f.scratch, &tasks), None, "{line}");
     }
 }

@@ -259,7 +259,8 @@ impl Word {
 struct Program {
     /// The whole words read, each as its [`Word::stand_in`], without a third assignment or
     /// later in a run of them: the walk to the program takes each such word and nothing else
-    /// from it.
+    /// from it. A run keeps one more where it holds a word that is not plain and its first two
+    /// are, since `watch` and `parallel` read that of all their words.
     words: Vec<String>,
     /// How many of `words`, and of the words after them, the leading redirections take.
     redirected: usize,
@@ -372,10 +373,15 @@ impl Program {
         if self.left_out(&word) {
             return;
         }
+        // A word the walk takes and nothing else is still read by `watch` and `parallel`, which
+        // hand a shell their words once one is not plain: so a run keeps one that is not.
         if let [.., one, two] = self.words.as_slice()
             && assigns(one)
             && assigns(two)
             && assigns(&word)
+            && (shellwrap::a_plain_word(&word)
+                || !shellwrap::a_plain_word(one)
+                || !shellwrap::a_plain_word(two))
         {
             return;
         }
@@ -561,7 +567,7 @@ mod tests {
     }
 
     /// Words the walk to a program reads, and the headers the executor scan cuts.
-    const PIECES: [&str; 99] = [
+    const PIECES: [&str; 105] = [
         "env",
         "sudo",
         "timeout",
@@ -663,9 +669,46 @@ mod tests {
         "--unset",
         "--preserve-env",
         "-0",
+        // Assignments a runner that reads every word sees, plain or not (CI job 146980896026).
+        "x=1'",
+        "x=\\",
+        "x=*",
+        "x=$(x)",
+        "x=\"",
+        "x=1;",
     ];
 
-    const FRONTS: [&str; 19] = [
+    /// Every prefix of `text`, from its start, answered both ways.
+    fn each_prefix_agrees(text: &str, own_word: bool) {
+        let line = Line::of(text);
+        let mut handed = Handed::new(0);
+        for at in 0..=line.len() {
+            assert_eq!(
+                handed.runs(&line, at, own_word),
+                read_whole(&line, 0, at, own_word),
+                "{text:?} to {at}"
+            );
+        }
+    }
+
+    /// `watch` and `parallel` hand a shell their words once one of them is not plain, so an
+    /// assignment the walk would take and nothing else is still read by them: a run of them
+    /// keeps one that is not plain (the proptest's find in CI, job 146980896026).
+    #[test]
+    fn a_runner_still_reads_an_assignment_that_is_not_plain_late_in_a_run() {
+        for own_word in [true, false] {
+            each_prefix_agrees("watch sudo=script x=1 x=1' x=1 ", own_word);
+            each_prefix_agrees("watch x=1 x=1 x=1' x=1", own_word);
+            each_prefix_agrees("parallel x=1 x=1 x=\"v\" d=", own_word);
+            each_prefix_agrees("parallel -j1 a=1 b=2 c=\\v d=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=3 d=\"4 e=5 f=", own_word);
+            each_prefix_agrees("parallel a=1 b=2 c=3 d=4;x e=5 f=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=$(x) d=5 e=", own_word);
+            each_prefix_agrees("watch a=1 b=2 c=3 d=4 e='5 f=6 g=", own_word);
+        }
+    }
+
+    const FRONTS: [&str; 23] = [
         "",
         "env ",
         "watch ",
@@ -682,6 +725,10 @@ mod tests {
         "> f ",
         "2 ",
         "{fd} ",
+        "watch x=1 x=1 ",
+        "parallel x=1 x=1 ",
+        "watch -n 1 a=1 b=2 c=3 ",
+        "parallel -j1 a=1 b=2 c=3 ",
         "env -x ",
         "sudo -u root ",
         "nice -n 5 ",
@@ -728,6 +775,12 @@ mod tests {
     /// The options change nothing the walk names, so they are left out of the words placed.
     #[test]
     fn options_that_change_no_program_are_left_out_of_the_words_placed() {
+        // Not behind a runner that reads the words after it (the proptest's find).
+        for own_word in [true, false] {
+            each_prefix_agrees("parallel env --chdir= ' ", own_word);
+            each_prefix_agrees("watch env -x -x$(a<<A) -u x ", own_word);
+            each_prefix_agrees("coproc env -i -i { x; }", own_word);
+        }
         for front in ["env ", "sudo ", "env -x ", "sudo -u root env "] {
             for unit in ["-x$(a<<A) ", "-i$(a<<A) ", "-u $(a<<A) ", "-u x$(a<<A) "] {
                 let text = format!("{front}{}", unit.repeat(400));
@@ -745,6 +798,7 @@ mod tests {
                     }
                 }
                 assert_eq!(answers, 400);
+                each_prefix_agrees(&text[..text.len().min(400)], false);
                 assert!(
                     handed.program.words.len() <= 8,
                     "{front}{unit}: {} words placed",
