@@ -1677,8 +1677,8 @@ fn untracked_walk(
     match walked {
         Ok(outcome) if outcome.dirwalk.read_dir_errors > 0 => Err((
             format!(
-                "{} folder(s) in the working tree could not be read",
-                outcome.dirwalk.read_dir_errors
+                "{} in the working tree could not be read",
+                crate::counts::counted(outcome.dirwalk.read_dir_errors, "folder", "folders")
             ),
             delegate.entered,
         )),
