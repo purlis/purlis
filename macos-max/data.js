@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796695850899,
+  "lastUpdate": 1796697283477,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -18060,6 +18060,126 @@ window.BENCHMARK_DATA = {
             "value": 135.5,
             "unit": "ms",
             "extra": "median of 10 switches: 130, 124, 120, 147, 155, 141, 145, 148, 127, 120 ms; worst 155 ms; commit 502052c9dffdf466b9546af0ecdb67bb2593957b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "286c6b1c1c459d0084e7eeac9fbac20a011618f7",
+          "message": "Clone judge: refuse a clone behind a runner or program it cannot read, read more runner and option spellings (Closes #9236) (#9245)\n\n* Clone judge: a bracket or brace the shell fills is refused, and options are read as git reads them (#9214)\n\nA source with an unquoted [...] or {...} is shell-named, as * and ? are, unless\nthe line quotes that word whole wherever it spells it (LineGit::quoted_patterns),\nso judged @[...] paths keep working. Bundled short options and unambiguous long\nprefixes are read as git reads them; an option purlis cannot read is refused.\njudged_clone, with no non-test caller, is gone; hooks.md describes ~/ judging\nand shell-named sources.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M993V2CMA354C2120B7FZEJN\nPurlis-Persona: steward\n\n* Clone judge: eval trusts no quoted pattern, --end-of-options is read as --, no-tree options by any start and last wins (#9227)\n\n- A line that runs eval quotes no pattern: eval rereads its joined words, so\n  eval git clone '/src/up[m]' next clones /src/upm in bash and zsh.\n- git clone --end-of-options <src> is read as -- is, and the source judged\n  (a regression of #9226).\n- --no-ch, --bar, --mir and the hidden --naked write no tree; the last of an\n  option and its negation wins, as in git (--bare --no-bare writes one).\n- The changes note names the bracket and brace refusal and the unknown-option\n  refusal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M997SPH7XT0H3YQW7D65N531\nPurlis-Persona: steward\n\n* Clone judge: a clone behind a runner or program the walk cannot read is refused, and more runner and option spellings are read (#9236)\n\n- eval's leading end-of-options marker is read as the shells read it, so\n  the script after it is walked (shared by every guard that follows eval).\n- A negated negation of the no-checkout option, by any start of its name,\n  writes a tree, as in git, and the clone is judged.\n- A clone whose program, or a runner in front of git, only the shell names,\n  or that runs through a function the line defines, is recorded by the walk\n  and refused unless its source is a URL or it writes no tree. The clone arm\n  now reads a line that names clone with no git.\n- A clone in a folder only the shell names is judged by a full-path source\n  and refused for one named from that folder.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99BHX67H1KGBZX9B8QR8KKG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T01:23:27Z",
+          "tree_id": "c42f3c081596f92d422d0e785dafc2b086ad8522",
+          "url": "https://github.com/purlis/purlis/commit/286c6b1c1c459d0084e7eeac9fbac20a011618f7"
+        },
+        "date": 1796697271185,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 42, 38, 41, 39, 44, 41, 39, 44 ms; worst 47 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 47, 43, 43, 44, 41, 45, 45, 45, 44 ms; worst 55 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 67, 53, 51, 50, 52, 51, 51, 50, 52 ms; worst 67 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 60, 49, 54, 47, 46, 50, 46, 51, 47, 50 ms; worst 60 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 37, 50, 40, 41, 36, 41, 41, 42, 40 ms; worst 50 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 313, 311, 310, 309, 304, 321, 311, 308, 313, 324 ms; worst 324 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 45, 47, 39, 53, 38, 40, 37, 46 ms; worst 53 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 128, 124, 137, 127, 130, 142, 130, 131, 129 ms; worst 143 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 44, 41, 43, 40, 44, 39, 55, 38, 42 ms; worst 55 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 39, 37, 40, 38, 40, 38, 39, 37 ms; worst 40 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 45, 41, 44, 41, 44, 41, 44, 43, 44 ms; worst 46 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 34, 41, 42, 40, 42, 41, 43, 40, 44 ms; worst 58 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 44, 54, 42, 40, 43, 42, 51, 47 ms; worst 54 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 266, 264, 256, 264, 260, 262, 270, 258, 254, 280 ms; worst 280 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 47, 51, 53, 45, 43, 41, 50, 39, 42 ms; worst 53 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 130.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 149, 136, 146, 133, 127, 128, 128, 138, 127, 126 ms; worst 149 ms; commit 286c6b1c1c459d0084e7eeac9fbac20a011618f7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
