@@ -185,7 +185,9 @@ fn a_git_write_in_nested_quotes_and_substitutions_is_held() {
 }
 
 /// What the shell does not run is not read as run: a substitution in single quotes, or one
-/// whose `$` is escaped, is text, and one that only reads git is let through as plainly.
+/// whose `$` is escaped, is text, an arithmetic expansion runs no command of its own, and one
+/// that only reads git is let through as plainly, `hash-object` among them, which no alias
+/// can stand for.
 #[test]
 fn a_quoted_substitution_that_runs_no_git_write_is_let_through() {
     purlis_core::unsteered!();
@@ -197,6 +199,9 @@ fn a_quoted_substitution_that_runs_no_git_write_is_let_through() {
         "echo \"$(git status)\"",
         "x=\"$(git log -1 --format=%H)\"",
         "echo \"$(git rev-parse --abbrev-ref HEAD)\" \"$(git diff --stat)\"",
+        "echo \"$(( $(date +%s) - 5 ))\"",
+        "[ \"$(git hash-object a)\" = \"$(git show HEAD:a | git hash-object --stdin)\" ]",
+        "[ $(git hash-object a) = $(git show HEAD:a | git hash-object --stdin) ]",
     ] {
         for (name, cwd) in p.folders() {
             assert_eq!(

@@ -176,24 +176,43 @@ impl Scan {
     /// holding it is. One left open is not listed, nor any it holds.
     pub(crate) fn in_double_quotes(&self) -> Vec<String> {
         let mut out = Vec::new();
-        // The substitutions open around the one at hand: where each closes, and whether it or
-        // one around it opened in double quotes. Each is pushed and popped once.
-        let mut open: Vec<(usize, bool)> = Vec::new();
+        // The substitutions open around the one at hand: where each closes, and how the one at
+        // hand stands for being in them. Each is pushed and popped once.
+        let mut open: Vec<(usize, Around)> = Vec::new();
         for &(from, opened) in &self.found.all {
             let to = self.end_of(from);
             while open.last().is_some_and(|&(end, _)| end < from) {
                 open.pop();
             }
-            let held = open.last().is_some_and(|&(_, quoted)| quoted);
-            let quoted = self.found.in_quotes.contains(&from);
-            // One left open runs nothing: a shell refuses the whole text. Reading it would read
-            // the rest of the text again at each one nested in it.
-            if quoted && !held && self.found.closes.contains_key(&from) {
-                out.push(self.body(from, to, opened));
-            }
-            open.push((to, held || quoted));
+            let around = open.last().map_or(Around::Nothing, |&(_, around)| around);
+            let quoted = around == Around::QuotedArithmetic || self.found.in_quotes.contains(&from);
+            let stands = match around {
+                Around::Read => Around::Read,
+                _ if !quoted => Around::Nothing,
+                // `"$(( … ))"` is arithmetic, which runs no command, but the substitutions in it
+                // run, and stand in the quoted word as it does.
+                _ if opened == Opened::Dollar && self.arithmetic(from, to) => {
+                    Around::QuotedArithmetic
+                }
+                // One left open runs nothing: a shell refuses the whole text. Reading it would
+                // read the rest of the text again at each one nested in it.
+                _ => {
+                    if self.found.closes.contains_key(&from) {
+                        out.push(self.body(from, to, opened));
+                    }
+                    Around::Read
+                }
+            };
+            open.push((to, stands));
         }
         out
+    }
+
+    /// Whether the `$(` whose body runs from `from` to `to` opens an arithmetic expansion,
+    /// `$(( … ))`, as the shells read one: its body opens with `(` and closes with `)` right
+    /// before the `)` that closes it.
+    fn arithmetic(&self, from: usize, to: usize) -> bool {
+        to > from + 1 && self.chars[from] == '(' && self.chars[to - 1] == ')'
     }
 
     /// Where the substitution whose body starts at `from` closes: the end of the text for one
@@ -312,6 +331,17 @@ enum Opened {
     /// A backtick, and whether it stands inside double quotes: a shell takes the backslash off
     /// `\$`, `` \` `` and `\\` in its body before it runs it, and off `\"` too in quotes.
     Tick { quoted: bool },
+}
+
+/// How a substitution [`Scan::in_double_quotes`] meets stands for the substitutions around it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Around {
+    /// None around it is read apart, nor in double quotes.
+    Nothing,
+    /// One around it is read apart, so it is read when that one is.
+    Read,
+    /// It stands in an arithmetic expansion in double quotes, and in no substitution read apart.
+    QuotedArithmetic,
 }
 
 /// A heredoc whose `<<` has been read and whose body starts on the next line.
@@ -867,6 +897,15 @@ mod tests {
         );
         assert_eq!(in_double_quotes("echo \"\\$(a)\""), Vec::<String>::new());
         assert_eq!(in_double_quotes("echo $(b)"), Vec::<String>::new());
+        // An arithmetic expansion runs no command, and the substitutions in it run.
+        assert_eq!(
+            in_double_quotes("echo \"$(( $(date +%s) - 5 ))\""),
+            ["date +%s"]
+        );
+        assert_eq!(
+            in_double_quotes("echo \"$((1 + 2))\" \"$( (a) )\""),
+            [" (a) "]
+        );
         // A shell runs nothing of a text with one left open.
         assert_eq!(
             in_double_quotes("echo \"$(a \"$(b)\" \"$(c"),

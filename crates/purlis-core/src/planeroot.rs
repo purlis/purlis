@@ -247,6 +247,12 @@ pub const GIT_KNOWN_SUBCOMMANDS: [&str; 67] = [
 /// answers are drawn from.
 pub const INDEX_PLUMBING: [&str; 3] = ["read-tree", "write-tree", "commit-tree"];
 
+/// git's own plumbing that reads a file and names its object (#9253): `hash-object`, which
+/// writes the object store only with `-w`, and never a ref, an index or a working tree. As for
+/// [`INDEX_PLUMBING`], git ignores an alias of its name, so it is the command it names after a
+/// command that may write too. Kept apart from [`GIT_KNOWN_SUBCOMMANDS`] for the same reason.
+pub const OBJECT_PLUMBING: [&str; 1] = ["hash-object"];
+
 /// How many alias hops are followed — `_MAX_ALIAS_HOPS`. git resolves an alias to an alias
 /// (`ck = co`, `co = checkout` switches branches), so one hop is not enough and unbounded is a
 /// loop.
@@ -468,6 +474,7 @@ impl RootInvocation {
             BRANCH_MOVERS.contains(&sub)
                 || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
                 || INDEX_PLUMBING.contains(&sub)
+                || OBJECT_PLUMBING.contains(&sub)
         };
         if self.after_a_writer && !own(&self.sub) {
             return (self.sub.clone(), self.post.clone(), AliasEnd::Unread);
@@ -3296,6 +3303,7 @@ fn expand_alias(
         BRANCH_MOVERS.contains(&sub)
             || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
             || INDEX_PLUMBING.contains(&sub)
+            || OBJECT_PLUMBING.contains(&sub)
             || seen.iter().any(|s| s == sub)
     };
     for _ in 0..MAX_ALIAS_HOPS {
