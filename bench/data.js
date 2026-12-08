@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796714857678,
+  "lastUpdate": 1796716476115,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -72786,6 +72786,48 @@ window.BENCHMARK_DATA = {
             "value": 102.01027450000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.403, 101.639, 102.010, 102.484, 102.771 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cf2b40df671fe2b751de93b332125b72f228d15c",
+          "message": "Clone judge: read only the program word a line sets just before, and an unread clone only where the line may clone (#9247) (#9264)\n\n* Clone judge: a bracket or brace the shell fills is refused, and options are read as git reads them (#9214)\n\nA source with an unquoted [...] or {...} is shell-named, as * and ? are, unless\nthe line quotes that word whole wherever it spells it (LineGit::quoted_patterns),\nso judged @[...] paths keep working. Bundled short options and unambiguous long\nprefixes are read as git reads them; an option purlis cannot read is refused.\njudged_clone, with no non-test caller, is gone; hooks.md describes ~/ judging\nand shell-named sources.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M993V2CMA354C2120B7FZEJN\nPurlis-Persona: steward\n\n* Clone judge: eval trusts no quoted pattern, --end-of-options is read as --, no-tree options by any start and last wins (#9227)\n\n- A line that runs eval quotes no pattern: eval rereads its joined words, so\n  eval git clone '/src/up[m]' next clones /src/upm in bash and zsh.\n- git clone --end-of-options <src> is read as -- is, and the source judged\n  (a regression of #9226).\n- --no-ch, --bar, --mir and the hidden --naked write no tree; the last of an\n  option and its negation wins, as in git (--bare --no-bare writes one).\n- The changes note names the bracket and brace refusal and the unknown-option\n  refusal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M997SPH7XT0H3YQW7D65N531\nPurlis-Persona: steward\n\n* Clone judge: a clone behind a runner or program the walk cannot read is refused, and more runner and option spellings are read (#9236)\n\n- eval's leading end-of-options marker is read as the shells read it, so\n  the script after it is walked (shared by every guard that follows eval).\n- A negated negation of the no-checkout option, by any start of its name,\n  writes a tree, as in git, and the clone is judged.\n- A clone whose program, or a runner in front of git, only the shell names,\n  or that runs through a function the line defines, is recorded by the walk\n  and refused unless its source is a URL or it writes no tree. The clone arm\n  now reads a line that names clone with no git.\n- A clone in a folder only the shell names is judged by a full-path source\n  and refused for one named from that folder.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99BHX67H1KGBZX9B8QR8KKG\nPurlis-Persona: steward\n\n* Clone judge: a variable the line sets is read as its value, and the remaining over-refusals are judged or refused with accurate advice (#9247)\n\n- A line's opening plain assignments are read into the segment right after\n  them, so a program the line names through such a variable is judged as if\n  written out, by every guard that shares the walk. Any other way of setting\n  it stays unread; a line that sets a variable to eval trusts no quoted\n  pattern.\n- The word clone after a program only the shell names is git's only where\n  git may read it; an unread one is refused with advice that covers a\n  program that is not git, purlis's own CLI among them.\n- A home-folder source in a folder only the shell names is expanded first,\n  as elsewhere, and judged; a quoted tilde there is still refused.\n- A git function that only forwards its words to git is git.\n- A clone whose command word only the shell fills in, or whose source behind\n  an unread program may be a folder here though it reads like a remote, is\n  refused as unread.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99J3FZDXQKH2VVKB4FY0TZ1\nPurlis-Persona: steward\n\n* Clone judge: read only the program word a line sets just before, and an unread clone only where the line may clone (#9247)\n\nRound 2 of #9248. The opening assignments are read into the program word\nof the next simple command only, by lookup, never into a function body,\ngroup, subshell or later command, and never for a name the shell gives\nits own value. A shell-filled command word, or a filled word after a\nprogram the walk cannot read, is a possible clone only where the\ncommands the line runs spell clone; a function's own argument is not.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M99RAWK0ASY55P18XZ1ZSDQK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T06:53:08Z",
+          "tree_id": "5770010af0b4c969395c52c4e6677a2a865d5969",
+          "url": "https://github.com/purlis/purlis/commit/cf2b40df671fe2b751de93b332125b72f228d15c"
+        },
+        "date": 1796716465027,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5610904999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.519, 0.546, 0.561, 0.574, 0.632 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 19.201873,
+            "unit": "ms",
+            "extra": "median of 5 runs: 18.919, 19.040, 19.202, 19.340, 21.167 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 118.7031535,
+            "unit": "ms",
+            "extra": "median of 5 runs: 116.203, 116.460, 118.703, 123.555, 128.896 ms"
           }
         ]
       }
