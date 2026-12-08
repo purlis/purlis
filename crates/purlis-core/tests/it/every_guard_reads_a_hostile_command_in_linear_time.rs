@@ -959,23 +959,25 @@ fn family_time(root: &Path, which: usize, cmd: &str) -> Duration {
     })
 }
 
-/// The families each test below times, in [`families`]' order: one test a family, so they run in
-/// parallel and each stays well inside the module's `slow-timeout`, where one test of them all
-/// took 483 s of its 900 on a runner (#9271).
-const TIMED_ONE_A_TEST: [&str; 12] = [
-    "the leak guard",
-    "the line with its defaults taken",
-    "the one-credential guard",
-    "the project-root guards",
-    "the release floor",
-    "the substitution guards",
-    "the handoff guard",
-    "the consent-spelling guard",
-    "the hook-skip guard",
-    "the project-lock guard",
-    "the clone update guard",
-    "the project-root update guard",
-];
+/// Makes one `#[test]` a family, each timing the family it names, and [`TIMED_ONE_A_TEST`], the
+/// names in the order given, from the one list: a name cannot be listed without its test, nor a
+/// test written without its name.
+macro_rules! one_linear_time_test_a_family {
+    ($($test:ident => $family:literal,)*) => {
+        /// The families the tests below time, in [`families`]' order: one test a family, so they
+        /// run in parallel and each stays well inside the module's `slow-timeout`, where one test
+        /// of them all took 483 s of its 900 on a runner (#9271).
+        const TIMED_ONE_A_TEST: &[&str] = &[$($family),*];
+
+        $(
+            #[test]
+            fn $test() {
+                purlis_core::unsteered!();
+                the_family_reads_every_hostile_shape_in_time_proportional_to_its_length($family);
+            }
+        )*
+    };
+}
 
 #[test]
 fn every_guard_family_has_a_linear_time_test_of_its_own() {
@@ -985,92 +987,19 @@ fn every_guard_family_has_a_linear_time_test_of_its_own() {
     assert_eq!(names, TIMED_ONE_A_TEST);
 }
 
-#[test]
-fn the_leak_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length("the leak guard");
-}
-
-#[test]
-fn the_line_with_its_defaults_taken_is_read_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
-        "the line with its defaults taken",
-    );
-}
-
-#[test]
-fn the_one_credential_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
-        "the one-credential guard",
-    );
-}
-
-#[test]
-fn the_project_root_guards_read_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
-        "the project-root guards",
-    );
-}
-
-#[test]
-fn the_release_floor_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length("the release floor");
-}
-
-#[test]
-fn the_substitution_guards_read_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
-        "the substitution guards",
-    );
-}
-
-#[test]
-fn the_handoff_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length("the handoff guard");
-}
-
-#[test]
-fn the_consent_spelling_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
-        "the consent-spelling guard",
-    );
-}
-
-#[test]
-fn the_hook_skip_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length("the hook-skip guard");
-}
-
-#[test]
-fn the_project_lock_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
-        "the project-lock guard",
-    );
-}
-
-#[test]
-fn the_clone_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
-        "the clone update guard",
-    );
-}
-
-#[test]
-fn the_project_root_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length() {
-    purlis_core::unsteered!();
-    the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(
-        "the project-root update guard",
-    );
+one_linear_time_test_a_family! {
+    the_leak_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the leak guard",
+    the_line_with_its_defaults_taken_is_read_in_time_proportional_to_its_length => "the line with its defaults taken",
+    the_one_credential_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the one-credential guard",
+    the_project_root_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the project-root guards",
+    the_release_floor_reads_a_hostile_command_in_time_proportional_to_its_length => "the release floor",
+    the_substitution_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the substitution guards",
+    the_handoff_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the handoff guard",
+    the_consent_spelling_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the consent-spelling guard",
+    the_hook_skip_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the hook-skip guard",
+    the_project_lock_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the project-lock guard",
+    the_clone_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the clone update guard",
+    the_project_root_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the project-root update guard",
 }
 
 /// The family named `family` of [`families`] reads every hostile shape in time proportional to
