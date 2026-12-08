@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "[{\"path\": \"README.md\", \"start_line\": 1, \"end_line\": 1, \"annotation_level\": \"notice\", \"title\": \"Spell check\", \"message\": \"a note\"}, {\"path\": \"src/lib.rs\", \"start_line\": 3, \"end_line\": 3, \"annotation_level\": \"failure\", \"title\": \"unused variable\", \"message\": \"`x` is never read\", \"raw_details\": null}]",
+        "out": "[{\"path\": \".github\", \"start_line\": 7, \"end_line\": 7, \"annotation_level\": \"failure\", \"title\": \"\", \"message\": \"Process completed with exit code 1.\", \"raw_details\": \"\"}, {\"path\": \"README.md\", \"start_line\": 1, \"end_line\": 1, \"annotation_level\": \"notice\", \"title\": \"Spell check\", \"message\": \"a note\"}, {\"path\": \"src/lib.rs\", \"start_line\": 3, \"end_line\": 3, \"annotation_level\": \"failure\", \"title\": \"unused variable\", \"message\": \"`x` is never read\", \"raw_details\": null}]",
         "err": ""
       }
     }

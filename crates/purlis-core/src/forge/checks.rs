@@ -197,15 +197,26 @@ impl Annotation {
 
 /// A GitHub check run's annotations, the first [`ANNOTATIONS_READ`]: failures first, then the
 /// rest in the forge's order, because a run lists its notices and warnings beside what broke.
+///
+/// GitHub's own line for a job that failed, `Process completed with exit code N.` at the path
+/// `.github`, is left out: it says only that the check failed, which its conclusion says already.
 pub(super) fn github_annotations(answer: &Value) -> Result<Vec<Annotation>, String> {
     let list = answer
         .as_array()
         .ok_or("the forge's annotations answer is not a list")?;
     let failed = |entry: &&Value| entry["annotation_level"].as_str() == Some("failure");
+    let exit_line = |entry: &&Value| {
+        entry["path"].as_str() == Some(".github")
+            && entry["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("Process completed with exit code"))
+    };
+    let list: Vec<&Value> = list.iter().filter(|entry| !exit_line(entry)).collect();
     Ok(list
         .iter()
+        .copied()
         .filter(failed)
-        .chain(list.iter().filter(|entry| !failed(entry)))
+        .chain(list.iter().copied().filter(|entry| !failed(entry)))
         .filter_map(|entry| {
             Annotation::of(
                 entry["title"].as_str(),
@@ -502,6 +513,9 @@ mod tests {
     fn what_a_failed_check_found_is_read_failures_first_bounded_and_printable() {
         let long = "m".repeat(MESSAGE_LIMIT + 50);
         let mut list = vec![
+            // GitHub's own line for a failed job, at `.github` and the workflow's line: no finding.
+            json!({"annotation_level": "failure", "path": ".github", "start_line": 7,
+                   "title": "", "message": "Process completed with exit code 1."}),
             json!({"annotation_level": "notice", "title": "a note", "message": "fyi"}),
             json!({"annotation_level": "failure", "title": " unused\u{202e} ", "path": "src/a.rs",
                    "start_line": 3, "message": "one\r\ntwo\u{1b}[31m\u{200b}"}),
