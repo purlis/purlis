@@ -246,26 +246,106 @@ fn a_git_write_after_a_nested_case_pattern_is_held() {
 }
 
 /// A branch that only reads is let through, and the pattern is never taken for a command.
+/// Only where a reader of no `case` lets the line through too: a line in which a `case` was read
+/// is judged that way as well, and what it refuses stays refused (#9273 round 2), as base
+/// refuses `case "$1" in⏎ a|b) git diff ;;⏎esac`.
 #[test]
 fn a_case_whose_branches_only_read_is_let_through() {
     purlis_core::unsteered!();
     let p = Project::new();
+    let mut refused = Vec::new();
     for cmd in [
         "case x in x) git status ;; esac",
         "case x in (x) git log -1 ;; esac",
-        "case \"$1\" in\n a|b) git diff ;;\n *) echo no ;;\nesac",
         "echo \"$(case x in x) git rev-parse HEAD;; esac)\"",
         "case x in rm) echo ;; esac",
     ] {
         for chat in [&p.workspace, &p.folder] {
             for (name, cwd) in p.folders() {
-                assert_eq!(
-                    p.refusal_for(cmd, cwd, chat),
-                    None,
-                    "{cmd:?} from {name} (chat in {})",
-                    chat.display()
-                );
+                if let Some(why) = p.refusal_for(cmd, cwd, chat) {
+                    refused.push(format!(
+                        "{cmd:?} from {name} (chat in {}): {why}",
+                        chat.display()
+                    ));
+                }
             }
         }
     }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+/// Each line that leaves a `case` open in a heredoc body, for every program that reads one,
+/// with the write on the line after the body.
+const OPEN_IN_A_BODY: &[&str] = &[
+    "python3 - <<'E'\ncase x in\nE\n{line}",
+    "python3 - <<'E'\ncase x\nE\n{line}",
+    "python3 - <<'E'\ncase x in a|b\nE\n{line}",
+    "node - <<'E'\ncase x in\nE\n{line}",
+    "ruby <<'E'\ncase x in\nE\n{line}",
+    "perl <<'E'\ncase x in\nE\n{line}",
+    "sh <<'E'\ncase x in\nE\n{line}",
+    "bash -s <<'E'\ncase x in\nE\n{line}",
+    "cat <<'E' | sh\ncase x in\nE\n{line}",
+    "cat <<-E\n\tcase x in\n\tE\n{line}",
+    "ruby <<'E'\ncase 1\nin Integer\n  puts 1\nend\nE\n{line}",
+    "echo hi; python3 - <<'E'\ncase x in\nE\n{line}",
+];
+
+/// #9273 round 2: a `case` in a heredoc body is no command, and one left open there hides
+/// nothing after the body.
+#[test]
+fn a_git_write_after_a_heredoc_body_that_opens_a_case_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(OPEN_IN_A_BODY));
+}
+
+/// The segmenter itself reads no `case` on a line that holds a heredoc: its segments are those
+/// of a reader that knows no `case`.
+#[test]
+fn no_case_is_read_on_a_line_that_holds_a_heredoc() {
+    purlis_core::unsteered!();
+    for (cmd, _) in with_each_write(OPEN_IN_A_BODY) {
+        assert_eq!(
+            purlis_core::shellseg::segment_argv(&cmd),
+            purlis_core::shellseg::segment_argv_as_a_reader_of_no_case(&cmd),
+            "{cmd:?}"
+        );
+    }
+}
+
+/// #9273 round 2: `esac` ends a `case` only where a pattern list starts. After the list's `(`
+/// or a `|` it is a pattern, and the arm's command still runs.
+#[test]
+fn a_git_write_after_esac_as_a_later_alternative_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let shapes = [
+        "case x in x|esac) {line};; esac",
+        "case x in (x|esac) {line};; esac",
+        "case x in x | esac ) {line};; esac",
+        "case x in a) :;; x|esac) {line};; esac",
+        "sh -c 'case x in x|esac) {line};; esac'",
+    ];
+    p.refused_as_written_plainly(&with_each_write(&shapes));
+    for (cmd, line) in with_each_write(&shapes[..4]) {
+        let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        assert!(
+            purlis_core::shellseg::segment_argv(&cmd).contains(&words),
+            "{cmd:?}"
+        );
+    }
+}
+
+/// #9273 round 2: a later arm's pattern is a segment of its own, never dropped. The shell
+/// expands a pattern it tries (`x` is not `a`), so a write in a substitution there runs.
+#[test]
+fn a_git_write_in_a_later_pattern_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(&[
+        "case x in a) :;; \"$({line})\") :;; esac",
+        "case x in a) :;; \"`{line}`\") :;; esac",
+        "case x in a) :;; ${q:-\"$({line})\"}) :;; esac",
+    ]));
 }

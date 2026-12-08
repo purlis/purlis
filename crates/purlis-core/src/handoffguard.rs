@@ -223,10 +223,15 @@ pub fn runs_handoff(prog: &str, argv: &[String]) -> bool {
 /// itself begins `charter handoff` counts as well. That over-match costs one cleared mark where
 /// it is read on its own; A7 skips heredoc bodies before it judges anything
 /// ([`crate::heredoc::strip_reader_heredocs`], through [`handoff_line`]).
+///
+/// **Read as a reader of no `case` reads it** (#9273 round 2), as the recorded Python did: this
+/// is asked of a line alone, a heredoc body's line included, where a `case` the line only
+/// mentions would read as one. A handoff in a `case` branch is found further in
+/// ([`placed_in`]).
 pub fn is_handoff(cmd: &str) -> bool {
     // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
     shellseg::on_either_reading(|| {
-        shellseg::segment_argv(cmd)
+        shellseg::segment_argv_as_a_reader_of_no_case(cmd)
             .iter()
             .any(|toks| {
                 let (prog, _env, argv) = shellwrap::split_env(toks);
