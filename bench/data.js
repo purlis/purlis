@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796768559005,
+  "lastUpdate": 1796772811360,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73290,6 +73290,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5192245,
             "unit": "ms",
             "extra": "median of 5 runs: 101.154, 101.438, 101.519, 101.797, 102.445 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "904d71ab3be6122c753acbbec36febdf9c6f7a33",
+          "message": "Research: which GitLab settings close the CI route, and who can read them (part of #7214) (#9297)\n\n* Research: which GitLab settings close the CI route, and who can read them (part of #7214)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BQTG18A0SCB8KSTAGVYVSM\nPurlis-Persona: steward\n\n* Research: correct the GitLab CI note on what the proxy protects, the tag case and the probe (part of #7214)\n\nThe proxy refuses a chat's new branch only on its own list (the default\nbranch, purlis's built-in names and the committed [risk] protected_branches);\na forge pattern outside it is not known to the proxy (#9296), so G11 compares\nthe two. Protected variables reach only protected refs, so the tag risk is a\nprotected pattern the person may create tags under. More [verify] marks, one\nbelow-Maintainer list, no protected_tags read below Maintainer. Probe: bash\n3.2 empty array under set -u, reaches \"wrote\" on any answer, GET /version,\nexplicit field lists, token through a curl config file.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BRX3K3P8W852MTJJG7960W\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-08T22:14:57Z",
+          "tree_id": "1f29ae03bd900309f500c940cfe8375a8293e011",
+          "url": "https://github.com/purlis/purlis/commit/904d71ab3be6122c753acbbec36febdf9c6f7a33"
+        },
+        "date": 1796772803669,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.706941,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.694, 0.705, 0.707, 0.708, 0.713 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.409126,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.265, 16.374, 16.409, 16.571, 16.946 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.079372,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.408, 101.421, 102.079, 102.367, 102.768 ms"
           }
         ]
       }
