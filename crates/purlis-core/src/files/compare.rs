@@ -1550,11 +1550,11 @@ const WALKS: usize = 3;
 /// said it opens: the seam a test removes a folder through between that check and the walk's
 /// own read.
 ///
-/// **A folder that goes in that moment ends the walk** (#1130): gix reads it, fails, and the
-/// walk fails with it ([`untracked_walk`] fails one gix skipped the folder in). So when the walk fails and a folder it was let into no longer
-/// opens, it is begun again — up to [`WALKS`] times — and the next walk does not find it or
-/// holds it back as one entry. A walk that fails while every folder it was let into still
-/// opens fails as before: walking again would only fail again.
+/// **A folder that goes in that moment ends the walk** (#1130): gix skips a folder it cannot read,
+/// and [`untracked_walk`] fails the walk when gix skipped one. So when the walk fails and a folder
+/// it was let into no longer opens, it is begun again — up to [`WALKS`] times — and the next walk
+/// does not find it or holds it back as one entry. A walk that fails while every folder it was let
+/// into still opens fails as before: walking again would only fail again.
 fn untracked_files_entering(
     repo: &gix::Repository,
     entering: &mut dyn FnMut(&Path),
