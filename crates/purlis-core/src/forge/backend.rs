@@ -816,6 +816,24 @@ pub trait Requests {
         branch: &str,
     ) -> Result<bool, ForgeError>;
 
+    /// **Whether the forge's own rules keep `branch` of the repo at `path` from a chat** (#9296):
+    /// what a chat's forge route asks before a push makes or moves the branch, made yet or not.
+    ///
+    /// - GitHub: the rules its rulesets give the branch (`rules/branches/{branch}`, which applies
+    ///   each ruleset's patterns itself) where one restricts who makes, updates or merges it, or
+    ///   any classic branch protection of the branch (`branches/{branch}/protection`).
+    /// - GitLab: any protected branch rule whose name covers it (`protected_branches`, an
+    ///   inherited group rule included), matched as GitLab matches a wildcard: `*` alone.
+    ///
+    /// **Strict**: a read that fails or is refused, and an answer purlis cannot read whole, is an
+    /// error, never "not protected"; the route refuses the push on it.
+    fn forge_protects_branch(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<bool, ForgeError>;
+
     /// The description `pr` holds, whole: GitHub's `body`, GitLab's `description`. A request
     /// with none is the empty string (ADR 0060: `charter change push` splices its block in).
     fn body(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<String, ForgeError>;

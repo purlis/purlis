@@ -62,7 +62,9 @@ are purlis's, and why they err toward no:
   action, a label that triggers a merge bot, and a label named by its id, which purlis cannot read.
 - **Admin.** Repository, branch-protection, ruleset, hook, secret, deploy-key and settings
   changes, anything under `/user` or `/orgs` that writes, and a push to the default branch or a
-  protected one.
+  protected one. Protected means purlis's own list and the forge's own rules: before a push makes
+  or moves a branch, purlis asks GitHub (rulesets and branch protection) or GitLab (protected
+  branches) whether a rule covers it. When it can't read them, the push is refused too.
 - **Other repos.** Anything the chat names that is not one of its repos: another repo's issues,
   a search across repos, your other pull requests, a user's profile. A related repo that a
   pull request points at shows its name and nothing else.

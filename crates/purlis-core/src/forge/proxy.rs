@@ -85,9 +85,9 @@ pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, DispatchRef,
-    DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, HeldNames, NoObjects, Node,
-    NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo,
-    Unanswered, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
+    DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeldHeads, HeldNames, NoObjects,
+    Node, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, TipSource,
+    TouchedRepo, Unanswered, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -430,6 +430,7 @@ pub struct ForgeProxy {
     /// folder of its own (#8356).
     held_heads: Option<HeldHeads>,
     held_names: Option<HeldNames>,
+    forge_rules: Option<ForgeRules>,
     /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
     /// (#8381).
     dispatchable: Option<DispatchableWorkflows>,
@@ -478,6 +479,7 @@ impl ForgeProxy {
             recorded: None,
             held_heads: None,
             held_names: None,
+            forge_rules: None,
             dispatchable: None,
             refusals: None,
             counted: Mutex::new(HashMap::new()),
@@ -662,6 +664,15 @@ impl ForgeProxy {
         self
     }
 
+    /// Where each chat's policy reads whether the forge's own rules protect a branch, before a
+    /// push makes or moves it and before a pull request's head is written to ([`ForgeRules`],
+    /// #9296). A read that fails refuses the write.
+    #[must_use]
+    pub fn with_forge_rules(mut self, rules: ForgeRules) -> Self {
+        self.forge_rules = Some(rules);
+        self
+    }
+
     /// Where each chat's policy reads the workflows it may dispatch in a repo
     /// ([`DispatchableWorkflows`], #8381): asked at every dispatch, so a workflow the project
     /// drops is refused at once, for chats already running too. Without it, nothing is
@@ -758,6 +769,9 @@ impl ForgeProxy {
         }
         if let Some(held) = &self.held_heads {
             policy = policy.with_held_heads(held.clone());
+        }
+        if let Some(rules) = &self.forge_rules {
+            policy = policy.with_forge_rules(rules.clone());
         }
         if let Some(held) = &self.held_names {
             policy = policy.with_held_names(held.clone());

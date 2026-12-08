@@ -106,6 +106,15 @@ pub enum Refusal {
     /// the forge no longer lists it (a merge deleted it, say), and making it again would end that
     /// chat's record without the person's press.
     AnothersBranchName,
+    /// **A push that makes or moves a branch the forge's own rules protect** (#9296): a GitHub
+    /// ruleset or classic branch protection, or a GitLab protected branch rule, covers it, though
+    /// purlis's own list does not. Under the person's sign-in the forge may let the push through
+    /// (an admin bypasses), so the route refuses it, as it does a branch purlis protects.
+    ForgeProtected,
+    /// **A push that makes or moves a branch whose forge protection could not be read** (#9296):
+    /// the read failed, was refused, or gave an answer purlis cannot read whole. Refused, never
+    /// let through on a guess.
+    ForgeRulesUnread,
     /// A push that carries push options, which a forge reads as commands (`merge_request.*`).
     PushOption,
     /// A push whose ref commands were not read, or a request body that is too big or missing.
@@ -206,6 +215,11 @@ pub(super) const REF_TAG_ADVICE: &str = "a tag or a release is the person's to m
 /// What a chat refused [`Refusal::CommitWrite`] is told to do instead (#9043).
 pub(super) const COMMIT_WRITE_ADVICE: &str = "a commit reaches a branch by a push, not through the API: commit in this chat's branch folder with `purlis worktree commit`, then push it with `purlis worktree push`, or with `git push` through this chat's forge route";
 
+/// What a chat refused [`Refusal::ForgeProtected`] is told to do instead (#9296).
+const FORGE_PROTECTED_ADVICE: &str = "the forge's own rules protect this branch (a ruleset, branch protection or a protected branch rule covers its name), so a chat does not make or move it: push your commits to a branch with another name, or ask the person to push this one";
+/// What a chat refused [`Refusal::ForgeRulesUnread`] is told to do instead (#9296).
+const FORGE_RULES_UNREAD_ADVICE: &str = "purlis could not read whether the forge protects this branch, so the push was not sent: try again in a minute. If it keeps failing, the person's sign-in may not read the repo's protection (GitHub shows a branch's classic protection only to a repo admin); ask the person to push it";
+
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.
     #[must_use]
@@ -241,6 +255,8 @@ impl Refusal {
             Self::UnownedPullHead => Some(
                 "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. Ask the person to open a pull request from another chat's branch. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
             ),
+            Self::ForgeProtected => Some(FORGE_PROTECTED_ADVICE),
+            Self::ForgeRulesUnread => Some(FORGE_RULES_UNREAD_ADVICE),
             Self::RefWrite => Some(REF_WRITE_ADVICE),
             Self::RefDelete => Some(REF_DELETE_ADVICE),
             Self::RefTag => Some(REF_TAG_ADVICE),
@@ -687,6 +703,9 @@ pub struct ChatPolicy {
     held_names: Option<HeldNames>,
     /// Where the workflows a chat may dispatch in a repo are read, at each dispatch (#8381).
     dispatchable: Option<DispatchableWorkflows>,
+    /// Where whether the forge's own rules protect a branch is read, before a branch is made or
+    /// moved (#9296).
+    forge_rules: Option<ForgeRules>,
 }
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
@@ -719,6 +738,15 @@ pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> bool + Send + Sync>;
 /// project drops from its list is refused on the very next one. An empty list, or no source at
 /// all, dispatches nothing.
 pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
+
+/// **Whether the forge's own rules protect a branch** (#9296), `(host, lower-case repo path,
+/// branch)`: asked before every push command that makes or moves a branch, and before every
+/// write to a pull request's head, with the person's sign-in. `Ok(true)` refuses it
+/// ([`Refusal::ForgeProtected`]), and so does `Err` ([`Refusal::ForgeRulesUnread`]): a read
+/// that fails never lets a write through. The app answers it from a brief cache of the forge's
+/// answers ([`crate::forge::backend::Requests::forge_protects_branch`]). No source at all is a
+/// test's proxy, which reads only purlis's own list ([`AllowedRepo::protects`]).
+pub type ForgeRules = Arc<dyn Fn(&str, &str, &str) -> Result<bool, String> + Send + Sync>;
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -765,7 +793,16 @@ impl ChatPolicy {
             held: None,
             held_names: None,
             dispatchable: None,
+            forge_rules: None,
         }
+    }
+
+    /// Ask `rules` whether the forge's own rules protect a branch, before a push makes or moves
+    /// it and before a pull request's head is written to ([`ForgeRules`], #9296).
+    #[must_use]
+    pub fn with_forge_rules(mut self, rules: ForgeRules) -> Self {
+        self.forge_rules = Some(rules);
+        self
     }
 
     /// Ask `held` whether this chat holds a pull request's head in a branch folder of its own,
@@ -1707,6 +1744,7 @@ impl ChatPolicy {
         if branch.is_empty() || repo.protects(branch) || command.delete {
             return Err(Refusal::ProtectedRef);
         }
+        self.check_forge_rules(repo, branch)?;
         if command.create {
             let known = known.ok_or(Refusal::NoAdvertisement)?;
             // Exact, and case-folded too: a `Fix` beside a colleague's `fix` is not made.
@@ -1766,6 +1804,19 @@ impl ChatPolicy {
 }
 
 impl ChatPolicy {
+    /// Whether the forge's own rules leave `branch` of `repo` to a chat ([`ForgeRules`], #9296):
+    /// `Ok` where no rule covers it, or where no source is wired.
+    fn check_forge_rules(&self, repo: &AllowedRepo, branch: &str) -> Result<(), Refusal> {
+        let Some(rules) = &self.forge_rules else {
+            return Ok(());
+        };
+        match rules(&repo.host, &repo.path, branch) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(Refusal::ForgeProtected),
+            Err(_) => Err(Refusal::ForgeRulesUnread),
+        }
+    }
+
     /// The tip this chat last put on `branch`, from the record the push rule reads
     /// (`tips`, else the policy's own, which holds only branches the chat made).
     fn tip_in(
@@ -1808,9 +1859,13 @@ impl ChatPolicy {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
             return false;
         }
+        // A write moves the head (#9296); opening a pull request from it moves nothing.
+        let opening = matches!(write, HeadWrite::Open | HeadWrite::OpenToDelete);
+        if !opening && self.check_forge_rules(repo, &head.branch).is_err() {
+            return false;
+        }
         // Opening a pull request reads only who owns the branch (#7848); every other write is to
         // the forge's tip, which must be known.
-        let opening = matches!(write, HeadWrite::Open | HeadWrite::OpenToDelete);
         if head.oid.is_empty() && !opening {
             return false;
         }
@@ -1966,7 +2021,7 @@ fn push_severity(refusal: Refusal) -> u8 {
         // every other command is fine: any other refusal in the push is the push's.
         Refusal::NotYourBranch => 0,
         Refusal::ReleaseOrTag => 1,
-        Refusal::NoAdvertisement | Refusal::AnothersBranchName => 2,
+        Refusal::NoAdvertisement | Refusal::AnothersBranchName | Refusal::ForgeRulesUnread => 2,
         _ => 3,
     }
 }

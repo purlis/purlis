@@ -178,6 +178,10 @@ fn no_such_group(answer: &Reply) -> bool {
         || both.contains("404 Group Not Found")
 }
 
+/// How many protected branch rules purlis asks GitLab for on one page (#9296): a page this
+/// full may have a rule after it.
+const PROTECTED_PER_PAGE: usize = 100;
+
 /// Whether GitLab answered that no branch has the name asked: a `404`, by its status where the
 /// transport saw one, else by `glab`'s `(HTTP 404)` or GitLab's own `404 Not found`. Never any
 /// reply that only has `404` in it: a branch named `fix-404` whose read failed is a failure,
@@ -761,6 +765,45 @@ impl Requests for GitLab {
                 "{doing}: GitLab did not say whether it is protected"
             ))
         })
+    }
+
+    /// **Whether a protected branch rule of the project covers `branch`** (#9296), made yet or
+    /// not: `protected_branches` lists the project's rules, an inherited group rule included,
+    /// and each name is matched as GitLab matches it ([`crate::forge::held::wildcard_matches`]:
+    /// `*` stands for any run of characters, slashes included). Any rule counts, whoever it lets
+    /// push: a protected branch gets the project's protected variables and runners.
+    ///
+    /// A full page may have a rule behind it, and a rule that names nothing cannot be matched:
+    /// each is an error, so the push is refused, never let through on a list read in part.
+    fn forge_protects_branch(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<bool, ForgeError> {
+        let api = format!(
+            "projects/{}/protected_branches?per_page={PROTECTED_PER_PAGE}",
+            quote(path)
+        );
+        let doing = format!("reading the protected branches of {path}");
+        let rules = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let rules = rules
+            .as_array()
+            .ok_or_else(|| ForgeError::new(format!("{doing}: GitLab answered no list")))?;
+        if rules.len() >= PROTECTED_PER_PAGE {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitLab gave a full page of rules, and purlis reads only one"
+            )));
+        }
+        let mut covered = false;
+        for rule in rules {
+            let name = rule["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| ForgeError::new(format!("{doing}: a rule names no branch")))?;
+            covered |= crate::forge::held::wildcard_matches(name, branch);
+        }
+        Ok(covered)
     }
 
     fn state(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<State, ForgeError> {
