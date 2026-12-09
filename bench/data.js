@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796778276398,
+  "lastUpdate": 1796781124158,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73374,6 +73374,48 @@ window.BENCHMARK_DATA = {
             "value": 102.41843549999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.818, 102.208, 102.418, 102.487, 102.637 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4d45fbf375cbaad457416c749c1627830cebb546",
+          "message": "Guards read the command that opens a case arm, and only ever add to what is refused (#9267) (#9291)\n\n* Guards read the command that opens a case arm (#9267)\n\nThe command reader every guard shares took a case pattern and its closing\nparenthesis for words of the arm's first command, so that command's program\nwas read as the pattern, and inside a substitution the pattern's parenthesis\nclosed the substitution. The segmenter now reads case WORD in, each pattern\nand each arm as the shell does. A later arm's pattern makes no segment, and\nwhether a case or esac stands where a command starts is kept as each word\ncomes, so the reading stays linear.\n\nThe ask-rule and consent guards say when a command sits in a case arm by\ncomparing with the line as a reader that knows no case reads it, which the\nsegmenter now offers on its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9AB9NNY0NZYPMA9RK2VKM8K\nPurlis-Persona: steward\n\n* Guards judge a line again with no case read wherever a case was read (#9273 round 2)\n\nA line in which the shared walk read a case is judged once more, by every\nguard that reads through on_either_reading, as a reader of no case reads\nit, so reading a case only adds to what is refused. No case is read on a\nline holding a heredoc. esac ends a case only where a pattern list starts,\nand a later arm's pattern stays a segment of its own. A7's line reader\nreads no case, as the recorded Python did. The reading caches key on\nboth readings and report a case read again on a hit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9APY16FQAGJ17940BHVGYP5\nPurlis-Persona: steward\n\n* Name the merge memo's kept type (clippy type_complexity)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9APY16FQAGJ17940BHVGYP5\nPurlis-Persona: steward\n\n* A text that does not lex is asked for a `<<` once, not once a line (#9282)\n\nfallback_walk_reading asked the whole text whether it holds a `<<` inside its per-line\nloop, so a many-line text that does not lex cost lines x length: 512 KB of short lines\nwith an unclosed quote took 57.8 s against 3.7 s at 128 KB. Asked once before the loop,\nthe same text takes 0.52 s against 0.13 s. The case linear-time test reads that shape too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BFAWKXCY1VJQB0PGZP165N\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T01:02:21Z",
+          "tree_id": "46def97bf707167c9ea907be1a234056cbc473cf",
+          "url": "https://github.com/purlis/purlis/commit/4d45fbf375cbaad457416c749c1627830cebb546"
+        },
+        "date": 1796781112998,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5804754999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.565, 0.569, 0.580, 0.581, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.278910500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.202, 16.222, 16.279, 16.348, 16.368 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.61758900000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.229, 100.579, 100.618, 101.966, 102.557 ms"
           }
         ]
       }
