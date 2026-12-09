@@ -44,6 +44,8 @@ use purlis_core::forge::{
 use purlis_core::work;
 use serde_json::{Value, json};
 
+#[path = "../forge_contract/list.rs"]
+mod list;
 #[path = "../forge_contract/live.rs"]
 mod live;
 #[path = "../forge_contract/native.rs"]
@@ -89,6 +91,7 @@ pub(crate) const CASES: &[&str] = &[
     "search",
     "add_comment",
     "milestone_progress",
+    "list",
     "owners_to_create_under",
     "create_repo",
     "delete_created_repo",
@@ -225,6 +228,12 @@ const NOT_LIVE: &[(&str, Kind, &str)] = &[
         Kind::GitLab,
         "its recording is hand-written from GitLab's documented shape, not recorded from \
          gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
+    ),
+    (
+        "list",
+        Kind::GitLab,
+        "GitLab lists no items until W2b (#735), and the GitLab fixture that would check it is \
+         not provisioned yet (#8842)",
     ),
 ];
 
@@ -2094,6 +2103,12 @@ macro_rules! contract {
             fn milestone_progress_lists_the_open_milestones_with_their_issue_counts() {
                 purlis_core::unsteered!();
                 super::cases::milestone_progress(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn list_reads_the_repos_items_from_a_first_fill_bounded_by_p5() {
+                purlis_core::unsteered!();
+                super::list::list(stringify!($forge), super::How::$how);
             }
             #[test]
             $(#[$attr])?
