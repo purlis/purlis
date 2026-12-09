@@ -9,9 +9,9 @@
 use serde_json::Value;
 
 use super::backend::{
-    About, Asker, Caller, Capabilities, Capability, ForgeRef, Fork, Issues, NewWorkItem, Owner,
-    PushProtection, Reach, Reason, RepoRecord, Repos, Requests, Support, Tier, Unavailable,
-    UnknownWhy, Visibility, WorkItems,
+    About, Asker, BranchRules, Caller, Capabilities, Capability, ForgeRef, Fork, Issues,
+    NewWorkItem, Owner, PushProtection, Reach, Reason, RepoRecord, Repos, Requests, Support, Tier,
+    Unavailable, UnknownWhy, Visibility, WorkItems,
 };
 use super::checks::{self, Annotation, Checks, FailedCheck};
 use super::pr::{
@@ -176,6 +176,23 @@ fn no_such_group(answer: &Reply) -> bool {
     answer.failure() == Failure::NotFound
         || both.contains("HTTP 404")
         || both.contains("404 Group Not Found")
+}
+
+/// How many protected branch rules purlis asks GitLab for on one page (#9296): a page this
+/// full may have a rule after it.
+const PROTECTED_PER_PAGE: usize = 100;
+
+/// Whether GitLab refused the sign-in a read of the project's protected branch rules (#9296):
+/// `401` or `403`, which it answers a sign-in below Maintainer. A `403` that spent the rate limit
+/// is not it, and without a status only `glab`'s own `(HTTP 401)` or `(HTTP 403)` is.
+fn rules_refused(answer: &Reply) -> bool {
+    match answer.status {
+        Some(_) => matches!(answer.failure(), Failure::Auth | Failure::Forbidden),
+        None => {
+            let both = answer.both();
+            both.contains("(HTTP 401)") || both.contains("(HTTP 403)")
+        }
+    }
 }
 
 /// Whether GitLab answered that no branch has the name asked: a `404`, by its status where the
@@ -762,6 +779,73 @@ impl Requests for GitLab {
             ForgeError::new(format!(
                 "{doing}: GitLab did not say whether it is protected"
             ))
+        })
+    }
+
+    /// **Whether a protected branch rule of the project covers `branch`** (#9296), made yet or
+    /// not: `protected_branches` lists the project's rules, an inherited group rule included,
+    /// and each name is matched as GitLab matches it ([`crate::forge::held::wildcard_matches`]:
+    /// `*` stands for any run of characters, slashes included). Any rule counts, whoever it lets
+    /// push: a protected branch gets the project's protected variables and runners.
+    ///
+    /// A full page may have a rule behind it, and a rule that names nothing cannot be matched:
+    /// each is an error, so the push is refused, never let through on a list read in part.
+    ///
+    /// **A sign-in that may not read the rules** (GitLab answers `401` or `403` on
+    /// `protected_branches` below Maintainer) is not refused for it: the branch's own
+    /// `protected` (`repository/branches/{branch}`, which a Developer reads) answers for a
+    /// branch that exists, and a name not made yet is [`BranchRules::Unreadable`]. Such a
+    /// sign-in cannot bypass a rule, so GitLab enforces them itself. Any other failure (a `5xx`,
+    /// a timeout, a rate limit, an answer of the wrong shape) stays an error.
+    fn forge_protects_branch(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<BranchRules, ForgeError> {
+        let api = format!(
+            "projects/{}/protected_branches?per_page={PROTECTED_PER_PAGE}",
+            quote(path)
+        );
+        let doing = format!("reading the protected branches of {path}");
+        let Some(rules) = self.0.found(caller, &api, &doing, rules_refused)? else {
+            let api = format!(
+                "projects/{}/repository/branches/{}",
+                quote(path),
+                quote(branch)
+            );
+            let doing = format!("reading whether {branch} is protected in {path}");
+            let Some(record) = self.0.found(caller, &api, &doing, no_branch)? else {
+                return Ok(BranchRules::Unreadable);
+            };
+            return match record["protected"].as_bool() {
+                Some(true) => Ok(BranchRules::Protected),
+                Some(false) => Ok(BranchRules::Open),
+                None => Err(ForgeError::new(format!(
+                    "{doing}: GitLab did not say whether it is protected"
+                ))),
+            };
+        };
+        let rules = rules
+            .as_array()
+            .ok_or_else(|| ForgeError::new(format!("{doing}: GitLab answered no list")))?;
+        if rules.len() >= PROTECTED_PER_PAGE {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitLab gave a full page of rules, and purlis reads only one"
+            )));
+        }
+        let mut covered = false;
+        for rule in rules {
+            let name = rule["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| ForgeError::new(format!("{doing}: a rule names no branch")))?;
+            covered |= crate::forge::held::wildcard_matches(name, branch);
+        }
+        Ok(if covered {
+            BranchRules::Protected
+        } else {
+            BranchRules::Open
         })
     }
 

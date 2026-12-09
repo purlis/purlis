@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 use super::backend::{
-    About, Asker, Caller, Capabilities, Capability, Fork, Issues, NewWorkItem, Owner,
+    About, Asker, BranchRules, Caller, Capabilities, Capability, Fork, Issues, NewWorkItem, Owner,
     PushProtection, Reach, Reason, RepoRecord, Repos, Requests, Support, Tier, Unavailable,
     UnknownWhy, Visibility, WorkItems,
 };
@@ -580,6 +580,52 @@ const MERGE_GATES: [&str; 5] = [
 /// (Q252).
 const BRANCH_NOT_PROTECTED: &str = "Branch not protected";
 
+/// GitHub's message for the classic protection of a branch that is not there (#9296): a name a
+/// chat's push makes has none yet.
+const BRANCH_NOT_FOUND: &str = "Branch not found";
+
+/// GitHub's plain `404` message, which it gives a sign-in without admin access for a branch's
+/// classic protection, protected or not (Q252).
+const NOT_FOUND: &str = "Not Found";
+
+/// The rule types that keep a branch from a chat (#9296): every [`MERGE_GATES`] rule, one that
+/// restricts who may make the branch, and the two that gate a merge on a workflow's or a code
+/// scan's result (`workflows`, `code_scanning`), which an admin's bypass skips as it skips the
+/// others.
+const WRITE_GATES: [&str; 8] = [
+    "pull_request",
+    "required_status_checks",
+    "required_deployments",
+    "merge_queue",
+    "update",
+    "creation",
+    "workflows",
+    "code_scanning",
+];
+
+/// How many of a branch's rules purlis asks GitHub for on one page: a page this full may have a
+/// rule after it.
+const RULES_PER_PAGE: usize = 100;
+
+/// Whether GitHub answered `404` with one of `messages` as its own words: in the body's
+/// `message`, or as `gh` says it (`gh: <message> (HTTP 404)`). A `404` with any other words is
+/// not it (Q252).
+fn a_404_saying(reply: &super::transport::Reply, messages: &[&str]) -> bool {
+    let a_404 = reply.status == Some(404) || reply.err.contains("(HTTP 404)");
+    let message = serde_json::from_str::<Value>(&reply.out)
+        .ok()
+        .and_then(|body| body["message"].as_str().map(str::to_owned));
+    let said = reply
+        .err
+        .trim()
+        .strip_prefix("gh: ")
+        .and_then(|said| said.strip_suffix(" (HTTP 404)"));
+    a_404
+        && messages
+            .iter()
+            .any(|m| message.as_deref() == Some(*m) || said == Some(*m))
+}
+
 /// How many pages of a pull request's reviews are read (T1-41).
 const REVIEW_PAGES: u32 = 3;
 
@@ -806,20 +852,8 @@ impl Requests for GitHub {
         }
         let api = format!("{repo}/branches/{}/protection", quote(branch));
         let doing = format!("reading the branch protection of {branch} in {path}");
-        let not_protected = |reply: &super::transport::Reply| {
-            let a_404 = reply.status == Some(404) || reply.err.contains("(HTTP 404)");
-            let message = serde_json::from_str::<Value>(&reply.out)
-                .ok()
-                .and_then(|body| body["message"].as_str().map(str::to_owned));
-            a_404
-                && (message.as_deref() == Some(BRANCH_NOT_PROTECTED)
-                    || reply
-                        .err
-                        .trim()
-                        .strip_prefix("gh: ")
-                        .and_then(|said| said.strip_suffix(" (HTTP 404)"))
-                        == Some(BRANCH_NOT_PROTECTED))
-        };
+        let not_protected =
+            |reply: &super::transport::Reply| a_404_saying(reply, &[BRANCH_NOT_PROTECTED]);
         let Some(protection) = self.0.found(caller, &api, &doing, not_protected)? else {
             return Ok(false);
         };
@@ -830,6 +864,89 @@ impl Requests for GitHub {
         ]
         .iter()
         .any(|gate| !protection[*gate].is_null()))
+    }
+
+    /// **Whether GitHub's own rules keep `branch` from a chat** (#9296): a rule its rulesets give
+    /// the branch that restricts who makes, updates or merges it ([`WRITE_GATES`]), else any
+    /// classic branch protection of it. `rules/branches/{branch}` applies every ruleset's
+    /// patterns, `~ALL` and fnmatch included, to a name made yet or not, so purlis matches no
+    /// pattern itself. Rules that only shape a write (deletion, force pushes, linear history,
+    /// signatures, message patterns) do not count: GitHub holds the chat to them as it holds
+    /// anyone, and a `~ALL` ruleset of them would otherwise keep every branch from every chat.
+    ///
+    /// Only GitHub's own `404 Branch not protected`, and `404 Branch not found` for a branch not
+    /// made yet, are no classic protection. GitHub answers a sign-in without admin access a plain
+    /// `404 Not Found` or a `403` for it, protected or not; then the branch's own `protected`
+    /// (`branches/{branch}`, read access) answers instead; GitHub may set it for a ruleset of
+    /// any kind as well, so it may refuse more, never less. Any other answer is an error, so the
+    /// push is refused, and so is a page of rules that may have more behind it.
+    ///
+    /// What this cannot see: a classic protection pattern that would cover a branch not made yet
+    /// (GitHub reads classic protection only by a branch that exists, and lists its patterns only
+    /// to admins). A ruleset covers such a name; a classic rule covers the branch from its first
+    /// update on.
+    fn forge_protects_branch(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<BranchRules, ForgeError> {
+        let (owner, name) = owner_name(path);
+        let repo = format!("repos/{}/{}", quote(owner), quote(name));
+        let api = format!(
+            "{repo}/rules/branches/{}?per_page={RULES_PER_PAGE}",
+            quote(branch)
+        );
+        let doing = format!("reading the rules for {branch} in {path}");
+        let rules = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let rules = rules
+            .as_array()
+            .ok_or_else(|| ForgeError::new(format!("{doing}: GitHub answered no list")))?;
+        if rules
+            .iter()
+            .any(|rule| WRITE_GATES.contains(&rule["type"].as_str().unwrap_or_default()))
+        {
+            return Ok(BranchRules::Protected);
+        }
+        if rules.len() >= RULES_PER_PAGE {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitHub gave a full page of rules, and purlis reads only one"
+            )));
+        }
+        let api = format!("{repo}/branches/{}/protection", quote(branch));
+        let doing = format!("reading the branch protection of {branch} in {path}");
+        // GitHub answers a sign-in without admin access `404 Not Found` or `403`, protected or
+        // not: the branch's own `protected`, which read access gives, answers in its place.
+        let not_admin = std::cell::Cell::new(false);
+        let missing = |reply: &super::transport::Reply| {
+            if a_404_saying(reply, &[BRANCH_NOT_PROTECTED, BRANCH_NOT_FOUND]) {
+                return true;
+            }
+            let refused = reply.status == Some(403)
+                || reply.err.contains("(HTTP 403)")
+                || a_404_saying(reply, &[NOT_FOUND]);
+            not_admin.set(refused);
+            refused
+        };
+        if self.0.found(caller, &api, &doing, missing)?.is_some() {
+            return Ok(BranchRules::Protected);
+        }
+        if !not_admin.get() {
+            return Ok(BranchRules::Open);
+        }
+        let api = format!("{repo}/branches/{}", quote(branch));
+        let doing = format!("reading whether {branch} is protected in {path}");
+        let gone = |reply: &super::transport::Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
+        let Some(record) = self.0.found(caller, &api, &doing, gone)? else {
+            return Ok(BranchRules::Open);
+        };
+        match record["protected"].as_bool() {
+            Some(true) => Ok(BranchRules::Protected),
+            Some(false) => Ok(BranchRules::Open),
+            None => Err(ForgeError::new(format!(
+                "{doing}: GitHub did not say whether it is protected"
+            ))),
+        }
     }
 
     /// The pull request's reviews, oldest first, as GitHub lists them: each one's login, the

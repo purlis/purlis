@@ -403,6 +403,20 @@ impl Scene {
     }
 
     fn with_seams(gate: Option<Arc<dyn Gate>>, pin: PinOf, merges: MergesOf) -> Self {
+        Self::with_all(gate, pin, merges, Seams::stubs().protection)
+    }
+
+    /// A scene whose routes read the forge's branch protection through `protection` (#9296).
+    fn with_protection(protection: ProtectionOf) -> Self {
+        Self::with_all(None, Seams::stubs().pin, Seams::stubs().merges, protection)
+    }
+
+    fn with_all(
+        gate: Option<Arc<dyn Gate>>,
+        pin: PinOf,
+        merges: MergesOf,
+        protection: ProtectionOf,
+    ) -> Self {
         let root = tempfile::tempdir().expect("a temp dir");
         let dir = root.path().join("purlis-forge");
         let listener = Arc::new(FakeListener::default());
@@ -439,6 +453,7 @@ impl Scene {
                 gate,
                 pin,
                 merges,
+                protection,
             },
         );
         Self {
@@ -2521,6 +2536,101 @@ fn a_branch_is_recorded_only_when_the_forge_confirms_the_chat_made_it_and_only_f
     assert!(
         matches!(refused, Outcome::Refused(Refusal::NotYourBranch)),
         "{refused:?}"
+    );
+}
+
+/// The forge's own branch protection, as a test's forge answers it (#9296): `hotfix/1` is
+/// protected, `broken` cannot be read, the sign-in may not read the rules for `unread/new`, and
+/// every other branch is protected by no rule. Each ask is noted, with the credential's terms it
+/// came with.
+struct ForgeRulesOf(Arc<Mutex<Vec<(String, String, String)>>>);
+
+impl protection::ProtectionReads for ForgeRulesOf {
+    fn protects(
+        &self,
+        request: &purlis_core::forge::proxy::CredentialRequest,
+        branch: &str,
+    ) -> Result<purlis_core::forge::backend::BranchRules, String> {
+        use purlis_core::forge::backend::BranchRules;
+        lock(&self.0).push((
+            request.chat.as_str().to_owned(),
+            request.repo.clone(),
+            branch.to_owned(),
+        ));
+        match branch {
+            "hotfix/1" => Ok(BranchRules::Protected),
+            "broken" => Err("the forge answered 503".to_owned()),
+            "unread/new" => Ok(BranchRules::Unreadable),
+            _ => Ok(BranchRules::Open),
+        }
+    }
+}
+
+/// #9296: a run's proxy asks the forge, with the run's own credential terms, whether its rules
+/// protect a branch a push makes: one a rule covers is refused, one whose rules cannot be read is
+/// refused too, and one no rule covers is made.
+#[test]
+fn a_push_making_a_branch_the_forges_own_rules_protect_is_refused_and_a_failed_read_refuses_too() {
+    let asked: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+    let rules = asked.clone();
+    let scene = Scene::with_protection(Arc::new(move |_| {
+        Arc::new(ForgeRulesOf(rules.clone())) as Arc<dyn protection::ProtectionReads>
+    }));
+    let params = scene.start("chat-1", "run-1", "/p/one");
+
+    let refused = push_create(&scene, "run-1", &params.sentinel, "hotfix/1");
+    assert!(
+        matches!(refused, Outcome::Refused(Refusal::ForgeProtected)),
+        "{refused:?}"
+    );
+    let unread = push_create(&scene, "run-1", &params.sentinel, "broken");
+    assert!(
+        matches!(unread, Outcome::Refused(Refusal::ForgeRulesUnread(_))),
+        "{unread:?}"
+    );
+    let made = push_create(&scene, "run-1", &params.sentinel, "task/new");
+    assert!(matches!(made, Outcome::Forward(_)), "{made:?}");
+    assert!(
+        scene
+            .routes
+            .forge_rules_unread(Path::new("/p/one"))
+            .is_empty()
+    );
+    // A second push of the protected name is answered from what the forge said a moment ago.
+    push_create(&scene, "run-1", &params.sentinel, "hotfix/1");
+    assert_eq!(
+        *lock(&asked),
+        [
+            ("run-1".into(), "acme/app".into(), "hotfix/1".into()),
+            ("run-1".into(), "acme/app".into(), "broken".into()),
+            ("run-1".into(), "acme/app".into(), "task/new".into()),
+        ]
+    );
+}
+
+/// #9296: where the sign-in may not read the forge's rules (GitLab below Maintainer), a new
+/// name purlis's own list leaves open is made, and the repo is marked as one whose forge rules
+/// are unread, for the doctor's `forge route` row.
+#[test]
+fn a_push_where_the_sign_in_may_not_read_the_forges_rules_is_made_and_the_repo_marked() {
+    let asked: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+    let rules = asked.clone();
+    let scene = Scene::with_protection(Arc::new(move |_| {
+        Arc::new(ForgeRulesOf(rules.clone())) as Arc<dyn protection::ProtectionReads>
+    }));
+    let params = scene.start("chat-1", "run-1", "/p/one");
+
+    let made = push_create(&scene, "run-1", &params.sentinel, "unread/new");
+    assert!(matches!(made, Outcome::Forward(_)), "{made:?}");
+    assert_eq!(
+        scene.routes.forge_rules_unread(Path::new("/p/one")),
+        ["github.com/acme/app"]
+    );
+    assert!(
+        scene
+            .routes
+            .forge_rules_unread(Path::new("/p/two"))
+            .is_empty()
     );
 }
 

@@ -1,0 +1,21 @@
+{
+  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest, repos/rules: Get rules for a branch, for a name not made yet whose slash is percent-encoded (a ruleset restricts creations matching it)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rules/branches/hotfix%2F1?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"type\": \"creation\", \"ruleset_source_type\": \"Repository\", \"ruleset_source\": \"acme/api\", \"ruleset_id\": 42}]",
+        "err": ""
+      }
+    }
+  ]
+}

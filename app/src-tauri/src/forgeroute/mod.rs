@@ -81,6 +81,7 @@ pub mod forwarded;
 pub mod objects;
 pub mod pairings;
 pub mod prod;
+pub mod protection;
 
 #[cfg(test)]
 mod tests;
@@ -514,6 +515,37 @@ pub struct Seams {
     /// How the project's `guards.merge` runs for a run's merges (ADR 0128 D8, 2026-11-22), read
     /// by its proxy on each merge. The stub holds every merge.
     pub merges: MergesOf,
+    /// What reads whether the forge's own rules protect a branch (#9296), with a run's
+    /// credential, before its proxy lets a push make or move it. The stub reads no rule: a build
+    /// with no sign-ins has no route to push through. The app's is the forge's own read.
+    pub protection: ProtectionOf,
+}
+
+/// What reads the forge's protection rules for a run, from the run's credential source.
+pub type ProtectionOf = Arc<
+    dyn Fn(
+            Arc<dyn purlis_core::forge::proxy::CredentialSource>,
+        ) -> Arc<dyn protection::ProtectionReads>
+        + Send
+        + Sync,
+>;
+
+/// The stub of [`Seams::protection`]: no rule of the forge is read.
+pub struct NoForgeRules;
+
+impl protection::ProtectionReads for NoForgeRules {
+    fn protects(
+        &self,
+        _: &purlis_core::forge::proxy::CredentialRequest,
+        _: &str,
+    ) -> Result<purlis_core::forge::backend::BranchRules, String> {
+        Ok(purlis_core::forge::backend::BranchRules::Open)
+    }
+}
+
+/// The app's [`Seams::protection`]: the forge's own read, as the run's credential.
+pub fn forge_protection() -> ProtectionOf {
+    Arc::new(|credentials| Arc::new(objects::ForgeLookup::new(credentials)))
 }
 
 /// What makes the pin a run is held to, from its project.
@@ -543,6 +575,7 @@ impl Seams {
             gate: None,
             pin: Arc::new(|_| Arc::new(purlis_core::forge::pin::NoPin)),
             merges: Arc::new(|_, _| Arc::new(purlis_core::forge::mergestance::HoldMerges)),
+            protection: Arc::new(|_| Arc::new(NoForgeRules)),
         }
     }
 }
@@ -780,6 +813,9 @@ struct Live {
     /// `(host, path)` of each repo the route covers: what a chat this one starts is held to
     /// ([`ForgeRoutes::guard_handed`], #7870).
     repos: Vec<(String, String)>,
+    /// What the forge's own rules say of the run's branches (#9296), and which repos' rules its
+    /// sign-in could not read.
+    protection: Arc<protection::RunProtection>,
 }
 
 /// Which session each committed run is, and the sessions whose program ended while a start was
@@ -945,10 +981,21 @@ impl ForgeRoutes {
             repos.clone(),
             Arc::new(objects::ForgeLookup::new(credentials.clone())),
         );
+        // Whether the forge's own rules protect a branch, read before a push makes or moves it
+        // (#9296), with this run's own credential, and kept briefly.
+        let protection = Arc::new(protection::RunProtection::new(
+            ChatId::new(run),
+            repos.clone(),
+            (self.seams.protection)(credentials.clone()),
+        ));
         let mut proxy = ForgeProxy::new(Box::new(objects::Shared(credentials)), Box::new(objects))
             .with_pin(pin.clone())
             .with_merge_stance((self.seams.merges)(project, floors))
-            .with_refusals(refusals_counted_in(project.to_owned()));
+            .with_refusals(refusals_counted_in(project.to_owned()))
+            .with_forge_rules({
+                let protection = protection.clone();
+                Arc::new(move |host, path, branch| protection.protects(host, path, branch))
+            });
         // Each branch the forge confirms this chat's push made is recorded by the app, under this
         // chat's id: the brokered `purlis worktree push` goes through this same route.
         {
@@ -1128,6 +1175,7 @@ impl ForgeRoutes {
                 inputs,
                 relay,
                 repos: repo_view,
+                protection,
             },
         );
         Ok(Started::Route(Some(params)))
@@ -1805,8 +1853,22 @@ impl ForgeRoutes {
         }
     }
 
-    /// The doctor's `forge route` row for `project`: the proxy up, and a sign-in for every
-    /// recorded host.
+    /// `host/path` of each repo whose forge rules a running chat of `project` could not read with
+    /// its sign-in (#9296): the open side of the route's lock on new branches.
+    fn forge_rules_unread(&self, project: &Path) -> Vec<String> {
+        let mut unread: Vec<String> = self
+            .live()
+            .values()
+            .filter(|live| live.project == project)
+            .flat_map(|live| live.protection.rules_unread())
+            .collect();
+        unread.sort();
+        unread.dedup();
+        unread
+    }
+
+    /// The doctor's `forge route` row for `project`: the proxy up, a sign-in for every recorded
+    /// host, and any repo whose forge rules a running chat's sign-in could not read.
     pub fn row(&self, project: &Path) -> RouteRow {
         let repos = self.seams.recorded.repos(project);
         if repos.is_empty() {
@@ -1832,10 +1894,22 @@ impl ForgeRoutes {
             .cloned()
             .collect();
         if without.is_empty() {
-            RouteRow::ok(&format!(
+            let mut row = RouteRow::ok(&format!(
                 "the proxy is up and signed in on {}",
                 hosts.join(", ")
-            ))
+            ));
+            let unread = self.forge_rules_unread(project);
+            if !unread.is_empty() {
+                row.detail.push_str(&format!(
+                    "; the sign-in could not read the forge's own branch rules of {}, so only \
+                     purlis's own list holds a chat's new branches there",
+                    unread.join(", ")
+                ));
+                row.hint = "the forge still enforces its rules on a sign-in that cannot read \
+                            them; a Maintainer's sign-in would let purlis read them too"
+                    .to_owned();
+            }
+            row
         } else {
             RouteRow::problem(
                 format!("no usable sign-in on {}", without.join(", ")),
@@ -2096,6 +2170,12 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::Multipart => "a multipart body is not allowed here",
         Refusal::CredentialInBody => "a credential was in the request body",
         Refusal::NoAdvertisement => "purlis does not know the repo's branches yet",
+        Refusal::ForgeProtected => {
+            "the push is to a branch the forge's own rules protect: push under another name"
+        }
+        Refusal::ForgeRulesUnread(_) => {
+            "whether the forge protects the branch could not be read, so the push was not sent"
+        }
         Refusal::OAuthFlow => "signing in at the forge is not allowed from a chat",
         Refusal::Lfs => "Git LFS is not allowed from a chat",
         Refusal::NotOnList => "that call is not on the list of what a chat may do",
@@ -2327,6 +2407,8 @@ pub fn install(held: Arc<dyn HeldSinks>, notices: Arc<dyn Notices>) {
         let mut seams = Seams::stubs();
         seams.held = held;
         seams.notices = notices;
+        // The forge's own branch protection, read for every push a chat's route carries (#9296).
+        seams.protection = forge_protection();
         // Slice C's sign-ins and slice G's confirmed repos, where this process may read them (only
         // the app's own, never a process a chat started) and a config root exists. Without them
         // no repo is recorded, so no chat has a route.

@@ -206,6 +206,37 @@ impl ForgeLookup {
     }
 }
 
+/// **Whether the forge's rules protect a branch** (#9296), read with the run's credential through
+/// the forge seam's own read, so the route and the contract suite ask the same calls.
+impl super::protection::ProtectionReads for ForgeLookup {
+    fn protects(
+        &self,
+        request: &CredentialRequest,
+        branch: &str,
+    ) -> Result<purlis_core::forge::backend::BranchRules, String> {
+        let forge = Forge {
+            kind: match request.kind {
+                purlis_core::forge::proxy::Kind::GitHub => ForgeKind::GitHub,
+                purlis_core::forge::proxy::Kind::GitLab => ForgeKind::GitLab,
+            },
+            host: api_host(&request.host, request.port),
+        };
+        let tokens = Arc::new(RouteToken {
+            credentials: self.credentials.clone(),
+            request: request.clone(),
+        });
+        let transport = over_https(&forge, tokens).map_err(|e| e.to_string())?;
+        forge
+            .backend_over(transport)
+            .forge_protects_branch(
+                &purlis_core::forge::Caller::chat(request.chat.as_str()),
+                &request.repo,
+                branch,
+            )
+            .map_err(|e| e.to_string())
+    }
+}
+
 /// The pull request number a lookup's answer names. `Ok(None)` where the node is not there or is
 /// not a pull request; `Err` for an answer that is not JSON.
 fn number_in(answer: &str) -> Result<Option<u64>, String> {
