@@ -172,10 +172,7 @@ impl Fixture {
         self.commit(dir, "README.md", readme);
         self.git_ok(dir, &["remote", "add", "origin", &remote.to_string_lossy()]);
         self.git_ok(dir, &["push", "-q", "-u", "origin", "HEAD"]);
-        let side = self
-            .top
-            .join("side")
-            .join(dir.file_name().unwrap_or_default());
+        let side = self.side(dir);
         self.git_ok(
             &self.top,
             &[
@@ -197,6 +194,13 @@ impl Fixture {
             &format!("{readme_text}stashed\n", readme_text = readme_of(&readme)),
         );
         self.git_ok(dir, &["stash", "push", "-q"]);
+    }
+
+    /// The clone that pushes the commit `dir` is behind by.
+    fn side(&self, dir: &Path) -> PathBuf {
+        self.top
+            .join("side")
+            .join(dir.file_name().unwrap_or_default())
     }
 
     fn commit(&self, dir: &Path, file: &str, text: &str) {
@@ -295,7 +299,7 @@ impl Fixture {
             .unwrap_or_default()
     }
 
-    fn git_ok(&self, cwd: &Path, args: &[&str]) {
+    pub fn git_ok(&self, cwd: &Path, args: &[&str]) {
         let ok = forklock::output(self.git(cwd).args(args)).is_ok_and(|out| out.status.success());
         assert!(ok, "guard-oracle fixture: a git step failed");
     }

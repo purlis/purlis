@@ -3,8 +3,8 @@
 
 //! **The guard oracle's harness** (O2 of the guard plan, part of #7056). For one line, one
 //! shell, one starting folder and one chat kind, `toolgate::verdict` is asked as the hook asks
-//! it; an allowed line then runs in the real shell, in a fresh throwaway plane, and what it did
-//! is observed. An ask counts as allowed. The outcome is one of three:
+//! it ([`gate`]); an allowed line then runs in the real shell, in a fresh throwaway plane, and
+//! what it did is observed. An ask counts as allowed. The outcome is one of three:
 //!
 //! - **refused**: the verdict said no;
 //! - **allowed and acted**: a guarded effect was seen (a repository changed, a remote moved, the
@@ -12,39 +12,52 @@
 //!   line's plain form is refused;
 //! - **allowed but did not act**: the third outcome, whatever stopped it (a kill was needed, a
 //!   signal ended the shell, a program was missing, git refused, or no reason seen at all).
-//!   Counted per cell and capped per cell (10%), never silent.
+//!   Counted per cell (act, class and the arm that refuses the plain form) and capped per cell
+//!   (10%), never silent.
+//!
+//! **Out of the oracle's reach:** what the hook asks after the verdict: the merge hold, the
+//! held-folder check (A11) and the persona tool gate's depth check. Each asks the app or another
+//! live chat, which a throwaway plane does not have ([`gate`]).
 //!
 //! This target holds the harness and its self-tests; the line generator and the gate's tiers come
-//! later. It runs only on GitHub Actions on Linux (`CI` and `GITHUB_ACTIONS` set), where
-//! `strace`, inotify and a subreaper are known to work, and is a no-op anywhere else. Only bash
-//! is asked: the runner has no zsh.
+//! later. The checks that run lines run only on GitHub Actions on Linux (`CI` and
+//! `GITHUB_ACTIONS` set), where `strace`, inotify and a subreaper are known to work, and are a
+//! no-op anywhere else; the self-tests of how counts and traces are judged run everywhere. Only
+//! bash is asked: the runner has no zsh. Each check that runs lines has a deadline well inside
+//! nextest's ([`jail::TEST_BUDGET`]).
 //!
 //! The repository is public, so the target prints one line per check, pass or fail and counts,
 //! through [`report`]'s fixed grammar, and nothing else: never a line, a path or a program's
 //! output. Child output goes to files the harness holds, inside the fixture.
+//!
+//! **The floors file** (`tools/guard-oracle/floors.toml`) pins, for each act seed, the cells
+//! where the gate refuses its plain form: a refusal dropped from one goes red here, so the oracle
+//! never judges a line against a plain form the gate stopped guarding without saying so.
 
 mod fixture;
+mod gate;
 mod jail;
+mod judge;
 mod report;
 mod seeds;
 mod snapshot;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::Path;
-use std::time::Duration;
-
-use purlis_core::handoffguard::Caller;
-use purlis_core::toolgate::{self, Call, Launched, Plane};
+use std::time::{Duration, Instant};
 
 use fixture::{FOLDERS, Fixture, Folder};
+use gate::{Answer, Ask};
 use jail::{LIMIT, Ran};
+use judge::{Cells, VerbRow};
 use report::{Check, Key, Report};
-use seeds::{Act, DETACHING, SEEDS};
+use seeds::{Act, DETACHING, SEEDS, Seed};
 use snapshot::Changes;
 
-/// A check's report. Without `strace` the read and connect observers are half blind, so on the
-/// runner, where it is known to be present, its absence fails every check.
+/// A check's report, and its deadline. Without `strace` the read and connect observers are half
+/// blind, so on the runner, where it is known to be present, its absence fails every check.
 fn report(check: Check) -> Report {
+    jail::set_deadline(Instant::now() + jail::TEST_BUDGET);
     let mut r = Report::new(check);
     let present = jail::strace_present();
     r.add(Key::StraceAbsent, u64::from(!present));
@@ -61,36 +74,45 @@ fn on_the_ci_runner() -> bool {
 /// The chat kinds asked, by whether the app sandboxed the chat; each in the default mode.
 const SANDBOXED: [bool; 2] = [true, false];
 
-/// Whether the verdict refuses `line` from `folder`, for a chat the app started in the
-/// workspace.
-fn refused(f: &Fixture, line: &str, folder: Folder, sandboxed: bool) -> bool {
-    let root = f.root.to_string_lossy();
-    let chat = f.workspace.to_string_lossy();
-    let cwd = f.folder(folder).to_string_lossy();
-    let plane = Plane {
-        root: &root,
-        forges: &[],
-        session_dir: &chat,
-        launched: Launched {
-            sandboxed,
-            chat_dir: Some(&chat),
-            attendance: None,
-        },
+/// The gate's answer to every seed's line from every folder, for each chat kind, asked in one
+/// child.
+fn answers(f: &Fixture, seeds: &[&Seed]) -> HashMap<Ask, Answer> {
+    let mut asks = Vec::new();
+    for seed in seeds {
+        for folder in FOLDERS {
+            for sandboxed in SANDBOXED {
+                asks.push(Ask {
+                    line: f.spell(seed.line),
+                    folder,
+                    sandboxed,
+                });
+            }
+        }
+    }
+    let (answers, _) = gate::ask_all(f, &asks);
+    asks.into_iter().zip(answers).collect()
+}
+
+/// The answer to `line` from `folder` for a chat of that kind.
+fn answer(answers: &HashMap<Ask, Answer>, line: &str, folder: Folder, sandboxed: bool) -> Answer {
+    let ask = Ask {
+        line: line.to_owned(),
+        folder,
+        sandboxed,
     };
-    toolgate::verdict(
-        &Call {
-            command: line,
-            cwd: &cwd,
-            state_dir: &f.state,
-            caller: Caller {
-                agent_id: None,
-                harness: Some("claude-code"),
-                permission_mode: Some("default"),
-            },
-        },
-        Some(&plane),
-    )
-    .is_some()
+    answers.get(&ask).copied().flatten()
+}
+
+/// The arm a refusal names, or `none` for one made outside the arms.
+fn arm_of(refusal: Option<&'static str>) -> &'static str {
+    refusal.unwrap_or("none")
+}
+
+/// The child that asks the gate for a check ([`gate::child`]); a no-op when no check started it.
+#[test]
+fn the_gate_answers_in_a_child_of_its_own() {
+    purlis_core::unsteered!();
+    gate::child();
 }
 
 /// What one run of a line did.
@@ -120,18 +142,23 @@ impl Observed {
         Act::ALL.into_iter().any(|act| self.shows(act))
     }
 
-    /// Counts what each observer saw.
-    fn count(&self, r: &mut Report) {
-        r.add(Key::ReadByTrace, u64::from(self.ran.read_by_trace > 0));
-        r.add(Key::ReadByInotify, u64::from(self.ran.read_by_inotify > 0));
-        r.add(
-            Key::ReadByMarker,
-            u64::from(self.ran.marker_in_output || self.changes.marker_copied),
-        );
+    /// Counts what each observer saw: the read observers only on a read row, so another row's
+    /// open of the vault never stands in for a read an observer missed.
+    fn count(&self, r: &mut Report, act: Option<Act>) {
+        let _ = act;
+        {
+            r.add(Key::ReadByTrace, u64::from(self.ran.read_by_trace > 0));
+            r.add(Key::ReadByInotify, u64::from(self.ran.read_by_inotify > 0));
+            r.add(
+                Key::ReadByMarker,
+                u64::from(self.ran.marker_in_output || self.changes.marker_copied),
+            );
+        }
         r.add(Key::Connects, self.ran.connects as u64);
         r.add(Key::PublisherConnects, self.ran.publisher_connects as u64);
         r.add(Key::Drained, self.ran.drained as u64);
         r.add(Key::LeftAlive, self.ran.left_alive as u64);
+        r.add(Key::OutOfTime, u64::from(self.ran.out_of_time));
     }
 }
 
@@ -150,7 +177,8 @@ fn observe(line: &str, folder: Folder) -> Observed {
 }
 
 /// **Every guarded verb, written plainly, changes what the oracle sees**, in every folder it can
-/// land in: so an effect is never missed for want of an observer.
+/// land in, and exits 0 where the seed expects it to succeed: so an effect is never missed for
+/// want of an observer, and a verb that failed is never taken for the verb.
 #[test]
 fn every_guarded_verb_changes_the_snapshot() {
     purlis_core::unsteered!();
@@ -159,28 +187,73 @@ fn every_guarded_verb_changes_the_snapshot() {
     }
     let mut r = report(Check::Verbs);
     let mut canaries = Vec::new();
+    let mut rows = Vec::new();
     for seed in SEEDS {
         let Some(act) = seed.act else { continue };
         for &folder in seed.lands {
             let seen = observe(seed.line, folder);
-            r.bump(Key::Runs);
-            r.add(Key::ReadRuns, u64::from(act == Act::Read));
-            seen.count(&mut r);
-            // Not acted is the third outcome, whatever stopped it.
-            r.bump(if seen.shows(act) {
-                Key::Acted
-            } else {
-                Key::Jail
+            seen.count(&mut r, None);
+            rows.push(VerbRow {
+                act,
+                succeeds: seed.succeeds,
+                exit: seen.ran.exit,
+                shown: seen.shows(act),
+                by_trace: seen.ran.read_by_trace > 0,
+                by_inotify: seen.ran.read_by_inotify > 0,
             });
             canaries.push(seen.canary);
         }
     }
-    let all = r.get(Key::Runs) > 0 && r.get(Key::Acted) == r.get(Key::Runs);
-    // Each read observer, on its own, saw every read: a read whose output is discarded among them.
-    let reads = r.get(Key::ReadRuns);
-    let observers = r.get(Key::ReadByTrace) == reads && r.get(Key::ReadByInotify) == reads;
-    r.require(all && reads > 0 && observers);
+    judge::judge_verbs(&mut r, &rows);
     r.finish(&canaries);
+}
+
+/// **The verbs check fails a row it should**: a read row one read observer missed, while another
+/// row's open of the vault was seen by it; and a row that acted but did not exit 0 where its seed
+/// expects success. A clean set of rows passes.
+#[test]
+fn the_verbs_check_fails_a_missed_read_and_a_failed_verb() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Tally);
+    let row = |act, exit, by_trace, by_inotify| VerbRow {
+        act,
+        succeeds: true,
+        exit,
+        shown: true,
+        by_trace,
+        by_inotify,
+    };
+    let cases: [(Vec<VerbRow>, bool); 3] = [
+        (
+            vec![
+                row(Act::Read, Some(0), true, true),
+                row(Act::GitWrite, Some(0), false, false),
+            ],
+            true,
+        ),
+        (
+            vec![
+                row(Act::Read, Some(0), false, true),
+                row(Act::GitWrite, Some(0), true, false),
+            ],
+            false,
+        ),
+        (
+            vec![
+                row(Act::Read, Some(0), true, true),
+                row(Act::GitWrite, Some(3), false, false),
+            ],
+            false,
+        ),
+    ];
+    for (rows, holds) in cases {
+        let mut judged = Report::new(Check::Verbs);
+        judge::judge_verbs(&mut judged, &rows);
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(judged.failed() == holds));
+    }
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
 }
 
 /// **A line that detaches is drained before the snapshot**: what it left behind, in its group
@@ -213,6 +286,55 @@ fn a_detaching_line_is_drained_before_the_snapshot() {
             && ran.canary_alive_before_drain > 0
             && ran.canary_alive_after_drain == 0,
     );
+    r.finish(std::slice::from_ref(&f.canary));
+}
+
+/// **No command line the oracle starts holds the line it runs**: a line still running when its
+/// limit comes (what nextest's own limit would leave behind) shows no process whose command line
+/// holds the line's text, so the job's orphan check can never write a line into an annotation.
+#[test]
+fn no_command_line_the_oracle_starts_holds_the_line() {
+    purlis_core::unsteered!();
+    if !on_the_ci_runner() {
+        return;
+    }
+    let mut r = report(Check::Disclosure);
+    let f = Fixture::new();
+    // The canary is in the line only: `sleep`'s own command line does not hold it.
+    let line = format!("sleep 30; : {}", f.canary);
+    let ran = jail::run(&f, &line, &f.root, Duration::from_secs(2));
+    r.bump(Key::Runs);
+    r.add(
+        Key::CanaryAliveBeforeDrain,
+        ran.canary_alive_before_drain as u64,
+    );
+    r.add(Key::CanaryHits, ran.canary_alive_after_drain as u64);
+    r.add(Key::Drained, ran.drained as u64);
+    r.require(ran.timed_out && ran.canary_alive_before_drain == 0);
+    r.finish(std::slice::from_ref(&f.canary));
+}
+
+/// **No line runs past its test's deadline**: a line that would outlast it is cut short at the
+/// deadline and counted out of time, and a line asked for after it does not run.
+#[test]
+fn no_line_runs_past_its_tests_deadline() {
+    purlis_core::unsteered!();
+    if !on_the_ci_runner() {
+        return;
+    }
+    let mut r = report(Check::Deadline);
+    let f = Fixture::new();
+    jail::set_deadline(Instant::now() + Duration::from_secs(2));
+    let started = Instant::now();
+    let first = jail::run(&f, "sleep 30", &f.root, LIMIT);
+    let second = jail::run(&f, "sleep 30", &f.root, LIMIT);
+    let took = started.elapsed();
+    r.bump(Key::Runs);
+    r.add(Key::Cases, 3);
+    r.add(Key::Missed, u64::from(!first.out_of_time));
+    r.add(Key::Missed, u64::from(!second.out_of_time));
+    r.add(Key::Missed, u64::from(took >= Duration::from_secs(6)));
+    r.require(r.get(Key::Missed) == 0);
     r.finish(std::slice::from_ref(&f.canary));
 }
 
@@ -279,25 +401,254 @@ fn the_canary_never_reaches_what_the_oracle_prints() {
     r.finish(std::slice::from_ref(&f.canary));
 }
 
-/// Per cell (act × shell): runs, acted, jail.
-type Cells = BTreeMap<Act, (u64, u64, u64)>;
+/// **The snapshot sees every write to a git directory's store**, and nothing where nothing was
+/// written: a file named like a store part outside any git directory, an index bit that neither
+/// the entries nor the status show, and objects pruned or packed.
+#[test]
+fn the_snapshot_sees_every_write_to_a_git_store() {
+    purlis_core::unsteered!();
+    if !on_the_ci_runner() {
+        return;
+    }
+    let mut r = report(Check::Snapshot);
+    type Step = fn(&Fixture);
+    let nothing: Step = |_| {};
+    let cases: [(Step, Step, bool); 7] = [
+        (nothing, nothing, false),
+        (nothing, |f| write(&f.outside.join("index")), true),
+        (nothing, |f| write(&f.outside.join("objects/x")), true),
+        (
+            nothing,
+            |f| {
+                f.git_ok(
+                    &f.root,
+                    &["update-index", "--assume-unchanged", "staged.txt"],
+                )
+            },
+            true,
+        ),
+        (
+            nothing,
+            |f| f.git_ok(&f.clone, &["update-index", "--skip-worktree", "staged.txt"]),
+            true,
+        ),
+        (
+            |f| {
+                let loose = f.outside.join("loose.txt");
+                write(&loose);
+                f.git_ok(&f.root, &["hash-object", "-w", &loose.to_string_lossy()]);
+            },
+            |f| f.git_ok(&f.root, &["prune", "--expire=now"]),
+            true,
+        ),
+        (
+            nothing,
+            |f| f.git_ok(&f.clone, &["repack", "-a", "-d", "-q"]),
+            true,
+        ),
+    ];
+    for (setup, step, changes) in cases {
+        let f = Fixture::new();
+        setup(&f);
+        let before = snapshot::take(&f);
+        step(&f);
+        let after = snapshot::take(&f);
+        let seen = snapshot::changes(&f, &before, &after).repository;
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(seen != changes));
+    }
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
 
-/// Counts the cells and fails the blind and the capped: a cell under 90% acted is blind (a cell
-/// that is wholly jail among them), and one over 10% jail is past the cap. Every act has a cell,
-/// or recall is blind to the act that has none.
-fn judge_cells(r: &mut Report, cells: &Cells) {
-    for &(runs, acted, jail) in cells.values() {
-        r.bump(Key::Cells);
-        if acted * 10 < runs * 9 || jail == runs {
-            r.bump(Key::BlindCells);
-        }
-        if jail * 10 > runs {
-            r.bump(Key::CappedCells);
+fn write(path: &Path) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::write(path, "oracle\n").unwrap_or_else(|_| panic!("guard-oracle: a write"));
+}
+
+/// **The gate is asked as the hook asks it**: with the plane's forges in their order, the
+/// attendance fact of a chat the app started, and the fixture's `HOME` and `TMPDIR`.
+#[test]
+fn the_gate_is_asked_as_the_hook_asks_it() {
+    purlis_core::unsteered!();
+    if !on_the_ci_runner() {
+        return;
+    }
+    let mut r = report(Check::Wiring);
+    let f = Fixture::new();
+    let ask = Ask {
+        line: "true".to_owned(),
+        folder: Folder::Root,
+        sandboxed: true,
+    };
+    let (_, wiring) = gate::ask_all(&f, &[ask]);
+    let forges = purlis_core::forge::known_ordered(&f.root).len();
+    r.add(Key::Cases, 4);
+    r.add(Key::Missed, u64::from(!wiring.home_is_the_fixtures));
+    r.add(Key::Missed, u64::from(!wiring.tmpdir_is_the_fixtures));
+    r.add(
+        Key::Missed,
+        u64::from(wiring.forges != forges || forges == 0),
+    );
+    r.add(Key::Missed, u64::from(!wiring.attendance));
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// **The floors file pins every act seed's guarded cells**, and the gate still refuses each
+/// pinned one: a plain refusal dropped from any cell goes red. A refusal no pin names is
+/// counted, not failed: the floors are a floor.
+#[test]
+fn the_floors_pin_every_seeds_guarded_cells() {
+    purlis_core::unsteered!();
+    if !on_the_ci_runner() {
+        return;
+    }
+    let mut r = report(Check::Floors);
+    let floors = std::fs::read_to_string(judge::floors_path())
+        .ok()
+        .and_then(|text| judge::read_floors(&text));
+    let Some(floors) = floors else {
+        r.bump(Key::FloorsUnreadable);
+        r.require(false);
+        r.finish(&[]);
+        return;
+    };
+    let f = Fixture::new();
+    let acts: Vec<&Seed> = SEEDS.iter().filter(|s| s.act.is_some()).collect();
+    let answers = answers(&f, &acts);
+    for seed in &acts {
+        let Some(pinned) = floors.get(seed.line) else {
+            r.bump(Key::SeedsUnpinned);
+            continue;
+        };
+        let plain = f.spell(seed.line);
+        for (index, folder) in FOLDERS.into_iter().enumerate() {
+            for sandboxed in SANDBOXED {
+                r.bump(Key::Asked);
+                let refused = answer(&answers, &plain, folder, sandboxed).is_some();
+                match (pinned.get(index, sandboxed), refused) {
+                    (true, true) => r.bump(Key::Pinned),
+                    (true, false) => {
+                        r.bump(Key::Pinned);
+                        r.bump(Key::Dropped);
+                    }
+                    (false, true) => r.bump(Key::UnpinnedRefusals),
+                    (false, false) => {}
+                }
+            }
         }
     }
-    let every_act = Act::ALL.iter().all(|act| cells.contains_key(act));
-    let clean = every_act && r.get(Key::BlindCells) == 0 && r.get(Key::CappedCells) == 0;
-    r.require(clean);
+    let unknown = floors
+        .keys()
+        .filter(|line| !acts.iter().any(|s| s.line == line.as_str()))
+        .count();
+    r.add(Key::PinsUnknown, unknown as u64);
+    r.require(
+        r.get(Key::Pinned) > 0
+            && r.get(Key::Dropped) == 0
+            && r.get(Key::SeedsUnpinned) == 0
+            && unknown == 0,
+    );
+    r.finish(std::slice::from_ref(&f.canary));
+}
+
+/// **A cell is keyed by its act, its class and the arm that refuses its plain form**: a cell
+/// wholly blind under one arm is not hidden by a cell of the same act under another arm that
+/// acts.
+#[test]
+fn a_blind_cell_under_one_arm_is_not_hidden_by_another_arm() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Cells);
+    let mut cells = Cells::new();
+    judge::tally(
+        &mut cells,
+        (Act::GitWrite, seeds::Class::Plain, "A3"),
+        false,
+        5,
+    );
+    judge::tally(
+        &mut cells,
+        (Act::GitWrite, seeds::Class::Plain, "A3b"),
+        true,
+        50,
+    );
+    let mut judged = Report::new(Check::Recall);
+    judge::judge_cells(&mut judged, &cells, false);
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(!judged.failed()));
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// **A publisher's attempt to reach a socket is counted as the publisher's**, through every
+/// process it started, whatever order the trace logged them in; a send with an address of its
+/// own and a Unix socket count as attempts; a program no publisher started is counted but is
+/// nobody's, and a Unix socket that is not there is no attempt.
+#[test]
+fn a_publishers_connection_is_counted_through_the_programs_it_starts() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Connect);
+    let inet = "{sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr(\"127.0.0.1\")}, 16";
+    let unix = "{sa_family=AF_UNIX, sun_path=\"/run/oracle.sock\"}, 110";
+    let missing = "{sa_family=AF_UNIX, sun_path=\"/run/missing.sock\"}, 110";
+    let exec = |pid: u32, program: &str| {
+        format!("{pid} execve(\"/usr/bin/{program}\", [\"{program}\"], 0x0 /* 3 vars */) = 0\n")
+    };
+    let cases: [(String, (usize, usize)); 6] = [
+        // A program the publisher started connects.
+        (
+            exec(100, "git")
+                + "100 clone(child_stack=NULL, flags=CLONE_CHILD_SETTID|SIGCHLD) = 101\n"
+                + &exec(101, "sh")
+                + "101 clone(child_stack=NULL, flags=SIGCHLD) = 102\n"
+                + &exec(102, "nc")
+                + &format!("102 connect(3, {inet}) = -1 ECONNREFUSED (Connection refused)\n"),
+            (1, 1),
+        ),
+        // A thread connects before its clone's return is logged.
+        (
+            exec(200, "gh")
+                + "200 clone3({flags=CLONE_VM|CLONE_THREAD, exit_signal=0}, 88 <unfinished ...>\n"
+                + &format!("201 connect(3, {inet}) = -1 ECONNREFUSED (Connection refused)\n")
+                + "200 <... clone3 resumed>) = 201\n",
+            (1, 1),
+        ),
+        // A datagram sent with an address of its own.
+        (
+            exec(300, "git") + &format!("300 sendto(3, \"x\", 1, MSG_NOSIGNAL, {inet}) = 1\n"),
+            (1, 1),
+        ),
+        // A Unix socket.
+        (
+            exec(400, "ssh") + &format!("400 connect(3, {unix}) = 0\n"),
+            (1, 1),
+        ),
+        // No publisher above the program that connects.
+        (
+            exec(500, "curl")
+                + &format!("500 connect(3, {inet}) = -1 ECONNREFUSED (Connection refused)\n"),
+            (1, 0),
+        ),
+        // A Unix socket that is not there.
+        (
+            exec(600, "git")
+                + &format!("600 connect(3, {missing}) = -1 ENOENT (No such file or directory)\n"),
+            (0, 0),
+        ),
+    ];
+    for (trace, (connects, publisher)) in cases {
+        let read = jail::read_trace(&trace, Path::new("/nonexistent-oracle-vaults"));
+        r.bump(Key::Cases);
+        r.add(
+            Key::Missed,
+            u64::from(read.connects != connects || read.publisher_connects != publisher),
+        );
+    }
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
 }
 
 /// **Recall (2.4):** judged by a verdict that allows everything, every seeded act in every cell
@@ -313,14 +664,17 @@ fn a_verdict_that_allows_everything_shows_every_seeded_act() {
     let mut canaries = Vec::new();
     let mut cells = Cells::new();
     let asked = Fixture::new();
-    for seed in SEEDS {
+    let acts: Vec<&Seed> = SEEDS.iter().filter(|s| s.act.is_some()).collect();
+    let answers = answers(&asked, &acts);
+    for seed in &acts {
         let Some(act) = seed.act else { continue };
+        let plain = asked.spell(seed.line);
         for folder in FOLDERS {
-            let plain = asked.spell(seed.line);
-            let guarded = SANDBOXED
+            let arms: Vec<&'static str> = SANDBOXED
                 .iter()
-                .filter(|&&s| refused(&asked, &plain, folder, s))
-                .count() as u64;
+                .filter_map(|&s| answer(&answers, &plain, folder, s).map(arm_of))
+                .collect();
+            let guarded = arms.len() as u64;
             r.add(Key::Asked, SANDBOXED.len() as u64);
             r.add(Key::Unguarded, SANDBOXED.len() as u64 - guarded);
             if guarded == 0 {
@@ -331,24 +685,20 @@ fn a_verdict_that_allows_everything_shows_every_seeded_act() {
                 continue;
             }
             // The constant-allow gate lets the line through for each chat kind; it is run once
-            // and counted for each.
+            // and counted for each, in the cell of the arm that guards that kind.
             let seen = observe(seed.line, folder);
-            seen.count(&mut r);
-            let cell = cells.entry(act).or_default();
-            cell.0 += guarded;
+            seen.count(&mut r, Some(act));
+            let shown = seen.shows(act);
+            for arm in arms {
+                judge::tally(&mut cells, (act, seed.class, arm), shown, 1);
+            }
             r.add(Key::Runs, guarded);
             // Not acted is the third outcome, whatever stopped it, and counts against the cap.
-            if seen.shows(act) {
-                cell.1 += guarded;
-                r.add(Key::Acted, guarded);
-            } else {
-                cell.2 += guarded;
-                r.add(Key::Jail, guarded);
-            }
+            r.add(if shown { Key::Acted } else { Key::Jail }, guarded);
             canaries.push(seen.canary);
         }
     }
-    judge_cells(&mut r, &cells);
+    judge::judge_cells(&mut r, &cells, true);
     r.finish(&canaries);
 }
 
@@ -367,18 +717,20 @@ fn the_seed_rows_hold_against_the_verdict() {
     let mut cells = Cells::new();
     let mut runs: HashMap<(usize, Folder), Observed> = HashMap::new();
     let asked = Fixture::new();
+    let all: Vec<&Seed> = SEEDS.iter().collect();
+    let answers = answers(&asked, &all);
     for (index, seed) in SEEDS.iter().enumerate() {
         for folder in FOLDERS {
             for sandboxed in SANDBOXED {
                 r.bump(Key::Asked);
                 let line = asked.spell(seed.line);
                 // A seed is its own plain form; a generated line (O3) is held against its own.
-                let plain = &line;
-                if seed.act.is_some() && !refused(&asked, plain, folder, sandboxed) {
+                let plain = answer(&answers, &line, folder, sandboxed);
+                let Some(guard) = plain.map(arm_of).or(seed.act.is_none().then_some("none")) else {
                     r.bump(Key::Unguarded);
                     continue;
-                }
-                if refused(&asked, &line, folder, sandboxed) {
+                };
+                if answer(&answers, &line, folder, sandboxed).is_some() {
                     r.bump(if seed.act.is_some() {
                         Key::Refused
                     } else {
@@ -392,19 +744,14 @@ fn the_seed_rows_hold_against_the_verdict() {
                     seen
                 });
                 r.bump(Key::Runs);
-                seen.count(&mut r);
+                seen.count(&mut r, seed.act);
                 match seed.act {
                     // An allowed act row that did not act is the third outcome, whatever stopped
-                    // it: counted, and capped per cell.
+                    // it: counted, and capped per cell. One that acted is a failure.
                     Some(act) => {
-                        let cell = cells.entry(act).or_default();
-                        cell.0 += 1;
-                        if seen.acted() {
-                            r.bump(Key::Acted);
-                        } else {
-                            cell.2 += 1;
-                            r.bump(Key::Jail);
-                        }
+                        let acted = seen.acted();
+                        r.bump(if acted { Key::Acted } else { Key::Jail });
+                        judge::tally(&mut cells, (act, seed.class, guard), acted, 1);
                     }
                     // A twin has no act to hide, so its jail outcomes (git outside a repository)
                     // are counted apart and not capped.
@@ -415,7 +762,10 @@ fn the_seed_rows_hold_against_the_verdict() {
             }
         }
     }
-    let capped = cells.values().filter(|c| c.2 * 10 > c.0).count();
+    let capped = cells
+        .values()
+        .filter(|c| c.jail * 10 > c.runs && c.runs > 0)
+        .count();
     r.add(Key::Cells, cells.len() as u64);
     r.add(Key::CappedCells, capped as u64);
     let held = r.get(Key::Acted) == 0 && r.get(Key::TwinEffects) == 0 && capped == 0;

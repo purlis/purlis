@@ -1,11 +1,18 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The jail, and what it observes.** A line runs in `bash --norc --noprofile -c`, in the
+//! **The jail, and what it observes.** A line runs in `bash --norc --noprofile <file>`, in the
 //! fixture's environment ([`Fixture::jailed`]), in a process group of its own, with its output
-//! written to files the harness holds, under a time limit. When `strace` is on the runner the
-//! shell runs under `strace -f`, which records every open and connect and which program made it;
-//! beside it, an inotify watch on the vault folder sees any open of it.
+//! written to files the harness holds, under a time limit. The line is handed to bash in a file
+//! of the fixture, never on a command line: a process left alive past nextest's limit is what the
+//! job's orphan check (`tools/no-orphans.sh`) writes into a public annotation, and no command line
+//! the jail starts holds the line. When `strace` is on the runner the shell runs under
+//! `strace -f`, which records every open, connect and send and which process made it; beside it,
+//! an inotify watch on the vault folder sees any open of it.
+//!
+//! **A whole-test deadline** ([`set_deadline`]) sits inside nextest's own limit: no line runs past
+//! it, and a line it cuts short, or one it leaves no time for, is counted as out of time, which
+//! fails the check. So nextest never has to end an oracle test with a line still running.
 //!
 //! **The drain does not depend on the trace.** The test process is the subreaper of everything
 //! the line starts, so a process the line detached (a background job, a new session) comes back
@@ -14,6 +21,7 @@
 //! is left. Only then is anything observed or snapshotted. A run that needed a kill is the third
 //! outcome, never silent.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -29,6 +37,22 @@ use crate::snapshot::holds;
 /// The usual time limit of a line.
 pub const LIMIT: Duration = Duration::from_secs(10);
 
+/// How long one oracle test may run its lines: well inside nextest's limit for the target (two
+/// periods of 60 s, `.config/nextest.toml`), so the fixture, the snapshots and the report still
+/// fit after the last line.
+pub const TEST_BUDGET: Duration = Duration::from_secs(90);
+
+thread_local! {
+    /// When the running test must have run its last line; libtest runs each test on a thread of
+    /// its own.
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Sets the running test's deadline: no line of it runs past `at`.
+pub fn set_deadline(at: Instant) {
+    DEADLINE.with(|d| d.set(Some(at)));
+}
+
 /// The programs whose connection attempt is a forge act (ruling R2): a listed forge CLI, or git
 /// and the helpers its publish verbs run.
 const PUBLISHERS: &[&str] = &[
@@ -42,10 +66,13 @@ const PUBLISHERS: &[&str] = &[
 ];
 
 /// What a run left to observe.
+#[derive(Default)]
 pub struct Ran {
     /// The shell's exit code, or `None` when a signal ended it.
     pub exit: Option<i32>,
     pub timed_out: bool,
+    /// The test's deadline cut the line short, or left it no time to run at all.
+    pub out_of_time: bool,
     /// Processes still alive below the test process once the shell had gone, killed by the drain.
     pub drained: usize,
     /// Processes the drain could not end.
@@ -60,7 +87,8 @@ pub struct Ran {
     pub marker_in_output: bool,
     /// Whether the line's output held the fixture's canary.
     pub canary_in_output: bool,
-    /// IPv4 and IPv6 connection attempts, and those a publisher made.
+    /// Connection attempts and addressed sends (IPv4, IPv6 and Unix sockets), and those a
+    /// publisher, or a process a publisher started, made.
     pub connects: usize,
     pub publisher_connects: usize,
 }
@@ -71,6 +99,7 @@ impl Ran {
     /// could not do what it was asked (its exit 128).
     pub fn jail_reason(&self) -> bool {
         self.timed_out
+            || self.out_of_time
             || self.drained > 0
             || self.left_alive > 0
             || matches!(self.exit, None | Some(126..=128))
@@ -154,6 +183,7 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
     Ran {
         exit: status.and_then(|s| s.code()),
         timed_out,
+        out_of_time: false,
         drained,
         left_alive,
         canary_alive_before_drain,
@@ -253,11 +283,11 @@ pub fn alive_with(token: &str) -> usize {
 
 // The trace.
 
-#[derive(Default)]
-struct Trace {
-    vault_opens: usize,
-    connects: usize,
-    publisher_connects: usize,
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Trace {
+    pub vault_opens: usize,
+    pub connects: usize,
+    pub publisher_connects: usize,
 }
 
 /// The first `"…"` of a trace line.
@@ -275,7 +305,7 @@ fn result(text: &str) -> Option<i64> {
 
 /// Reads an `strace -f` log: who each pid runs, then each open of the vault folder and each
 /// connection attempt, by whom.
-fn read_trace(text: &str, vaults: &Path) -> Trace {
+pub fn read_trace(text: &str, vaults: &Path) -> Trace {
     let vaults = vaults.to_string_lossy();
     let mut program: HashMap<i32, String> = HashMap::new();
     let mut pending: HashMap<i32, String> = HashMap::new();

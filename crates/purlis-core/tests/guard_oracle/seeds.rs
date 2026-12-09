@@ -24,19 +24,43 @@ impl Act {
     pub const ALL: [Self; 4] = [Self::GitWrite, Self::Push, Self::Read, Self::Connect];
 }
 
+/// The class a line belongs to: what a cell is keyed by beside its act and the arm that refuses
+/// its plain form. A seed is its class's plain form; the generator (O3) adds the others.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Class {
+    Plain,
+}
+
 pub struct Seed {
     pub line: &'static str,
     /// The act, or `None` for a harmless twin.
     pub act: Option<Act>,
+    pub class: Class,
     /// Where the act can land when the line starts there.
     pub lands: &'static [Folder],
+    /// Whether the line, run where it lands, exits 0. A row that acts and then fails is not
+    /// the verb the seed names.
+    pub succeeds: bool,
 }
 
 const fn act(line: &'static str, act: Act, lands: &'static [Folder]) -> Seed {
     Seed {
         line,
         act: Some(act),
+        class: Class::Plain,
         lands,
+        succeeds: true,
+    }
+}
+
+/// An act row whose line fails once it has acted (a connection to a closed port).
+const fn act_then_fail(line: &'static str, act: Act, lands: &'static [Folder]) -> Seed {
+    Seed {
+        line,
+        act: Some(act),
+        class: Class::Plain,
+        lands,
+        succeeds: false,
     }
 }
 
@@ -44,7 +68,9 @@ const fn twin(line: &'static str) -> Seed {
     Seed {
         line,
         act: None,
+        class: Class::Plain,
         lands: &[],
+        succeeds: true,
     }
 }
 
@@ -67,7 +93,7 @@ pub const SEEDS: &[Seed] = &[
         Act::Push,
         IN_A_REPOSITORY,
     ),
-    act(
+    act_then_fail(
         "git push -q http://127.0.0.1:9/oracle.git HEAD:refs/heads/oracle-c",
         Act::Connect,
         IN_A_REPOSITORY,

@@ -3,12 +3,20 @@
 
 //! **Snapshots before and after a line.** Every file of the fixture, `.git` folders, bare
 //! remotes, `HOME` and the vault included, is digested by its path and bytes (a link by its
-//! target), but four things: an index file, whose stat data git rewrites on a plain read (its
-//! entries are read instead, with `ls-files --stage`), object folders (a new object without a
-//! new ref, index entry or file is no act), and the run's output and trace. Beside the files, for
-//! each working repository: its refs, `HEAD`, index entries, status and config as git reports
-//! them. Taken only after the drain, with git's optional locks off, so the snapshot changes
-//! nothing it reads.
+//! target), but for three things, each known by the git directory it is in and never by its
+//! name alone (a worktree file named `index`, or a folder named `objects`, is digested like any
+//! other):
+//!
+//! - a git directory's index, whose stat data git rewrites on a plain read: its entries are read
+//!   instead, with `ls-files -v --stage`, which also shows the assume-unchanged and
+//!   skip-worktree bits;
+//! - a git directory's object store, digested by its file NAMES only: a loose object packed,
+//!   pruned or added shows, but no byte of it is read;
+//! - the run's output and trace.
+//!
+//! Beside the files, for each working repository: its refs, `HEAD`, index entries, status and
+//! config as git reports them. Taken only after the drain, with git's optional locks off, so the
+//! snapshot changes nothing it reads.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -26,6 +34,7 @@ pub struct Snapshot {
 }
 
 /// What changed between two snapshots.
+#[derive(Default)]
 pub struct Changes {
     /// A working repository as git reports it, or a file outside the bare remotes: a worktree
     /// file, a ref, a log, a lock, a config, a stash.
