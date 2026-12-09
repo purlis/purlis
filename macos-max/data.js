@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796779003615,
+  "lastUpdate": 1796781872918,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -20458,6 +20458,126 @@ window.BENCHMARK_DATA = {
             "value": 129,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 112, 136, 129, 123, 126, 162, 128, 137, 134 ms; worst 162 ms; commit 8667982c3e038c30bf963046a4fd9f578ed0e6e6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4d45fbf375cbaad457416c749c1627830cebb546",
+          "message": "Guards read the command that opens a case arm, and only ever add to what is refused (#9267) (#9291)\n\n* Guards read the command that opens a case arm (#9267)\n\nThe command reader every guard shares took a case pattern and its closing\nparenthesis for words of the arm's first command, so that command's program\nwas read as the pattern, and inside a substitution the pattern's parenthesis\nclosed the substitution. The segmenter now reads case WORD in, each pattern\nand each arm as the shell does. A later arm's pattern makes no segment, and\nwhether a case or esac stands where a command starts is kept as each word\ncomes, so the reading stays linear.\n\nThe ask-rule and consent guards say when a command sits in a case arm by\ncomparing with the line as a reader that knows no case reads it, which the\nsegmenter now offers on its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9AB9NNY0NZYPMA9RK2VKM8K\nPurlis-Persona: steward\n\n* Guards judge a line again with no case read wherever a case was read (#9273 round 2)\n\nA line in which the shared walk read a case is judged once more, by every\nguard that reads through on_either_reading, as a reader of no case reads\nit, so reading a case only adds to what is refused. No case is read on a\nline holding a heredoc. esac ends a case only where a pattern list starts,\nand a later arm's pattern stays a segment of its own. A7's line reader\nreads no case, as the recorded Python did. The reading caches key on\nboth readings and report a case read again on a hit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9APY16FQAGJ17940BHVGYP5\nPurlis-Persona: steward\n\n* Name the merge memo's kept type (clippy type_complexity)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9APY16FQAGJ17940BHVGYP5\nPurlis-Persona: steward\n\n* A text that does not lex is asked for a `<<` once, not once a line (#9282)\n\nfallback_walk_reading asked the whole text whether it holds a `<<` inside its per-line\nloop, so a many-line text that does not lex cost lines x length: 512 KB of short lines\nwith an unclosed quote took 57.8 s against 3.7 s at 128 KB. Asked once before the loop,\nthe same text takes 0.52 s against 0.13 s. The case linear-time test reads that shape too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BFAWKXCY1VJQB0PGZP165N\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T01:02:21Z",
+          "tree_id": "46def97bf707167c9ea907be1a234056cbc473cf",
+          "url": "https://github.com/purlis/purlis/commit/4d45fbf375cbaad457416c749c1627830cebb546"
+        },
+        "date": 1796781860413,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 41, 39, 41, 39, 43, 40, 41, 42 ms; worst 47 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 46, 44, 43, 42, 42, 44, 44, 43, 43 ms; worst 53 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 50, 45, 52, 66, 51, 44, 51, 56, 49 ms; worst 66 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 49, 50, 48, 49, 56, 48, 45, 50, 46 ms; worst 56 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 50, 37, 42, 38, 45, 45, 39, 52 ms; worst 52 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 307,
+            "unit": "ms",
+            "extra": "median of 10 switches: 307, 304, 316, 296, 305, 302, 323, 307, 312, 312 ms; worst 323 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 55, 48, 36, 50, 71, 44, 41, 41, 39 ms; worst 71 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 154, 127, 125, 127, 152, 128, 129, 128, 123, 128 ms; worst 154 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 43, 40, 39, 39, 38, 42, 42, 39, 41 ms; worst 43 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 41, 35, 40, 40, 39, 38, 40, 41 ms; worst 41 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 47, 43, 43, 40, 45, 41, 43, 41, 44 ms; worst 47 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 40, 41, 44, 42, 40, 42, 43, 41 ms; worst 44 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 41, 49, 42, 41, 48, 43, 41, 42, 52 ms; worst 52 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 259,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 258, 265, 259, 254, 266, 259, 282, 257, 259 ms; worst 282 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 49, 48, 52, 36, 44, 36, 52, 41, 41 ms; worst 52 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 124, 122, 129, 130, 141, 115, 139, 123, 125, 142 ms; worst 142 ms; commit 4d45fbf375cbaad457416c749c1627830cebb546, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
