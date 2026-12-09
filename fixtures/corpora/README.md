@@ -519,6 +519,19 @@ answer. Read over every command of the plane-root and shellseg corpora, from fou
 answer of either guard became weaker. 187 commands are newly refused, and none of them parses
 in bash or zsh.
 
+**And a line whose text is left open is refused where it may name git (#9253, #9265).** The
+guards now read a command substitution in double quotes as a line of its own, so they scan the
+text for where each one ends. Where the scanner finds a substitution, a quote, a heredoc body or
+a `case` still open at the end of the text, what a shell would run of it is not known, and a
+line that may name git is refused with a sentence of its own (`cannot tell where this
+command's text ends: …`). One key moved, `bra`, on 23 generated rows: 256, 279, 291, 345, 351,
+369, 412, 443, 449, 599, 645, 805, 836, 856, 890, 938, 1020, 1023, 1139, 1228, 1457, 1503 and
+1598. Each names git and ends in a `$(` or a backtick that never closes. The frozen Python
+allowed 15 of them and refused 8 with another sentence (a branch it would create, or a restore
+or an alias it could not read), which the new sentence now replaces. No other key moved, and no
+verdict loosened: the mismatch list of `the_recorded_plane_root_cases_answer_what_the_python_answered`
+is otherwise the same on main and on the change.
+
 ## The session recording
 
 Re-record with:

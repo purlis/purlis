@@ -233,7 +233,9 @@ pub trait Repos {
     /// Strict.
     fn reachable(&self, caller: &Caller, owner: &Owner) -> Result<Vec<RepoRecord>, ForgeError>;
 
-    /// The top-level file names of `repo` at `git_ref`, or its default branch. Strict.
+    /// The top-level file names of `repo` at `git_ref`, or its default branch, in byte order of
+    /// their names, whichever order the forge lists them in: GitHub's tree is sorted, GitLab's
+    /// lists folders first. Strict.
     fn top_level(
         &self,
         caller: &Caller,
