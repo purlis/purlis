@@ -80,6 +80,15 @@ pub const REASON_NOT_ASKED: &str = "merge-not-asked";
 /// the hook: past it, nobody is asked, and the chat is told so. Inside the hook's own wait.
 pub const THE_FORGE_IS_READ_WITHIN: std::time::Duration = std::time::Duration::from_millis(1_200);
 
+/// **How long the app waits for the forge where no hook waits on it** (#9317): a merge the
+/// forge route hands over (the chat's own request waits for the answer, with no budget of the
+/// hook's), and a re-read or View changes from the window. GitHub answers a pull request's read
+/// in about a second when the connection is warm, so the hook's [`THE_FORGE_IS_READ_WITHIN`]
+/// refused every such merge as late once the read went cold; this covers a cold read. Past it,
+/// nobody is asked, as before: the hold only gets time to read, and holds what it held.
+pub const THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN: std::time::Duration =
+    std::time::Duration::from_secs(10);
+
 /// The most merge asks one chat has waiting at once: one more is not asked.
 pub const AT_MOST_PER_CHAT: usize = 3;
 
@@ -931,7 +940,12 @@ pub fn read(
     };
     let at = head
         .recv_timeout(left())
-        .map_err(|_| "the forge did not answer in time".to_owned())?
+        .map_err(|_| {
+            format!(
+                "the forge did not answer the read of request #{number} of {path}, its head and \
+                 base, within {within:?}"
+            )
+        })?
         .map_err(|why| why.to_string())?;
     let checks = {
         let (path, sha) = (path.to_owned(), at.sha.clone());
