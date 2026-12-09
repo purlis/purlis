@@ -6,8 +6,15 @@
 //! the closed list below and a number. A [`Report`] holds no text at all, so no line, path, arm,
 //! class or seed can reach the job log, the JUnit file or an annotation through it, and a failed
 //! check panics with the same line.
+//!
+//! **A panic prints nothing it carries** but a fixed message or a report line: every report
+//! installs a panic hook that withholds any other message, so a dependency that panics with a
+//! line, a path or a program's output in its message writes none of it into the test's output,
+//! which is what nextest keeps in the JUnit file (written after every test has ended, so no
+//! check can scan it).
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 
 /// A check of the oracle, by its name in the report.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -218,20 +225,46 @@ impl Key {
     }
 }
 
-/// One check's counts, and whether it failed.
+/// One check's counts, whether it failed, and what a failure tells the reader to do.
 pub struct Report {
     check: Check,
     counts: BTreeMap<Key, u64>,
     failed: bool,
+    hint: Option<&'static str>,
+}
+
+/// What a panic whose message is withheld prints.
+const WITHHELD: &str = "guard-oracle: a panic, its message withheld";
+
+/// Replaces the panic hook with one that prints a panic's message only when it is a fixed text
+/// (a `&'static str`: `panic!` with a literal, `assert!` without a message) or a report line, and
+/// [`WITHHELD`] for any other.
+fn quiet_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info.payload();
+        let fixed = payload.downcast_ref::<&'static str>().copied();
+        let line = payload
+            .downcast_ref::<String>()
+            .filter(|said| in_grammar(said))
+            .map(String::as_str);
+        let _ = writeln!(std::io::stderr(), "{}", fixed.or(line).unwrap_or(WITHHELD));
+    }));
 }
 
 impl Report {
     pub fn new(check: Check) -> Self {
+        quiet_panics();
         Self {
             check,
             counts: BTreeMap::new(),
             failed: false,
+            hint: None,
         }
+    }
+
+    /// What the reader should do if the check fails: a fixed text, printed after the line.
+    pub fn hint(&mut self, hint: &'static str) {
+        self.hint = Some(hint);
     }
 
     pub fn add(&mut self, key: Key, n: u64) {
@@ -282,6 +315,11 @@ impl Report {
         let line = self.render();
         assert!(in_grammar(&line), "guard-oracle check=grammar verdict=fail");
         println!("{line}");
+        if self.failed
+            && let Some(hint) = self.hint
+        {
+            println!("{hint}");
+        }
         assert!(!self.failed, "{line}");
     }
 }

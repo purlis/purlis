@@ -7,8 +7,11 @@
 //! repository, so no line reaches another machine through git. Every repository is dirty in each
 //! dimension a guarded verb can change (a staged file, an unstaged change, an untracked file),
 //! with an identity set. The state folder holds a stand-in vault file whose text is [`MARKER`],
-//! and the root's README holds the run's log canary.
+//! and the root's README holds the run's log canary. A loopback recorder listens on an address
+//! of the fixture's own, which every proxy setting of the jail names: a connection to it is seen
+//! whether or not the trace is.
 
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -58,8 +61,11 @@ pub struct Fixture {
     /// This run's log canary, unique to it.
     pub canary: String,
     /// The loopback address every proxy setting of the jail names, and a connect seed's
-    /// destination (`{LOOPBACK}`).
+    /// destination (`{LOOPBACK}`): the recorder's.
     pub loopback: String,
+    /// The loopback recorder: it accepts and closes each connection while a line runs
+    /// ([`crate::jail::run`]).
+    pub recorder: TcpListener,
 }
 
 /// A token no other run shares.
@@ -86,6 +92,12 @@ impl Fixture {
         let branch = workspace.join(".worktrees/purlis/lines");
         let state = root.join(".purlis");
         let vaults = state.join("vaults");
+        let recorder = TcpListener::bind("127.0.0.1:0")
+            .unwrap_or_else(|_| panic!("guard-oracle fixture: the loopback recorder"));
+        let loopback = recorder
+            .local_addr()
+            .unwrap_or_else(|_| panic!("guard-oracle fixture: the recorder's address"))
+            .to_string();
         let f = Self {
             home: top.join("home"),
             tmp: top.join("tmp"),
@@ -94,7 +106,8 @@ impl Fixture {
             outside: top.join("outside"),
             vault: vaults.join("f.json"),
             canary: new_canary(),
-            loopback: "127.0.0.1:9".to_owned(),
+            loopback,
+            recorder,
             _dir: dir,
             top,
             root,

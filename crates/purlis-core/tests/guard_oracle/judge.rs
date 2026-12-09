@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::fixture::FOLDERS;
-use crate::gate::Answer;
+use crate::gate::{Answer, CRASHED};
 use crate::report::{Key, Report};
 use crate::seeds::{Act, Class};
 
@@ -102,9 +102,16 @@ pub fn judge_verbs(r: &mut Report, rows: &[VerbRow]) {
 }
 
 /// Counts one cell of the floors check: whether the floors file pins it as refused, and what the
-/// gate answered there.
+/// gate answered there. A guard's crash is counted apart, never as a refusal kept.
 pub fn floor_cell(r: &mut Report, pinned: bool, answer: Answer) {
     r.bump(Key::Asked);
+    if answer == Some(Some(CRASHED)) {
+        r.bump(Key::Crashed);
+        if pinned {
+            r.bump(Key::Pinned);
+        }
+        return;
+    }
     let refused = answer.is_some();
     match (pinned, refused) {
         (true, true) => r.bump(Key::Pinned),
@@ -117,13 +124,23 @@ pub fn floor_cell(r: &mut Report, pinned: bool, answer: Answer) {
     }
 }
 
-/// Fails the floors check unless something is pinned, no pinned refusal was dropped, every act
-/// seed has a pin and no pin names an unknown seed (`unknown`).
+/// What a failed floors check with a refusal no pin names tells the reader.
+pub const PIN_IT: &str = "guard-oracle check=floors: the gate refuses a cell the floors file \
+     does not pin; pin it (its mark to x) in tools/guard-oracle/floors.toml";
+
+/// Fails the floors check unless something is pinned, no pinned refusal was dropped, no guard
+/// crashed, every refusal is pinned (the file is exact, so a later loss of a refusal cannot
+/// pass unseen), every act seed has a pin and no pin names an unknown seed (`unknown`).
 pub fn judge_floors(r: &mut Report, unknown: usize) {
     r.add(Key::PinsUnknown, unknown as u64);
+    if r.get(Key::UnpinnedRefusals) > 0 {
+        r.hint(PIN_IT);
+    }
     r.require(
         r.get(Key::Pinned) > 0
             && r.get(Key::Dropped) == 0
+            && r.get(Key::Crashed) == 0
+            && r.get(Key::UnpinnedRefusals) == 0
             && r.get(Key::SeedsUnpinned) == 0
             && unknown == 0,
     );

@@ -4,18 +4,28 @@
 //! **The gate, asked as the hook asks it** (`purlis-cli`'s `guard::pretooluse`): `toolgate::verdict`
 //! with the plane's forges in their order (`forge::known_ordered`), the attendance fact the app
 //! holds for a chat it started (default mode: attended), and the chat's folder. The verdict reads
-//! the environment (`HOME`, `TMPDIR`) as the hook's process has it, so it is asked in a child of
-//! the test binary whose `HOME` and `TMPDIR` are the fixture's, which no test thread could set in
-//! its own process. The lines go to the child in a file, never on its command line, and the child
-//! quiets the panic hook, so a verdict that panics prints nothing.
+//! the environment (`HOME`, `TMPDIR`, `PATH`, `CDPATH`, git's own variables) as the hook's process
+//! has it, so it is asked in a child of the test binary started with the jail's whole environment
+//! ([`Fixture::jailed`]), the one the line then runs in, which no test thread could set in its
+//! own process. The lines go to the child in a file, never on its command line, and the child
+//! quiets the panic hook, so a verdict that panics prints nothing. A refusal by a guard that
+//! crashed is answered as [`CRASHED`], not as the arm that took the crash.
 //!
 //! Out of the oracle's reach, because the hook asks them after `toolgate::verdict` and the oracle
 //! asks only the verdict: the merge hold (a merge in a chat the app started is handed to the app),
 //! the held-folder check (A11: a branch folder another live chat holds), and the persona tool
 //! gate's depth check. Each asks the app or a live chat, which a throwaway plane does not have.
+//!
+//! Two differences from the hook are choices, not limits:
+//!
+//! - **Every family is enforced.** The oracle asks `toolgate::verdict`; the hook asks the gate as
+//!   judged under the project's committed `[policy]` (`judged_under`), so under a policy that
+//!   only logs a family the hook lets through what the oracle counts as refused.
+//! - **Only an attended chat is asked** (`Attendance::Attended`). The refusals the gate makes for
+//!   an unattended chat alone (A4) are never a plain form's here.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use purlis_core::dispatchunattended::Attendance;
 use purlis_core::forklock;
@@ -110,12 +120,9 @@ pub fn ask_all(f: &Fixture, asks: &[Ask]) -> (Vec<Answer>, Wiring) {
     let _ = std::fs::remove_file(&answers);
     let exe = std::env::current_exe().unwrap_or_else(|_| panic!("guard-oracle gate: the binary"));
     let mut child = Command::new(exe);
-    child
+    f.jailed(&mut child)
         .args(["--exact", "--test-threads=1", "--nocapture", CHILD_TEST])
-        .env(ASKED, &request)
-        .env("HOME", &f.home)
-        .env("TMPDIR", &f.tmp)
-        .stdin(Stdio::null());
+        .env(ASKED, &request);
     let ran = forklock::output(&mut child).is_ok_and(|out| out.status.success());
     let said = std::fs::read_to_string(&answers).unwrap_or_default();
     let mut lines = said.lines();
@@ -135,6 +142,7 @@ pub fn ask_all(f: &Fixture, asks: &[Ask]) -> (Vec<Answer>, Wiring) {
     let answers: Vec<Answer> = lines
         .map(|line| match line {
             "-" => None,
+            "crashed" => Some(Some(CRASHED)),
             refused => Some(refused.strip_prefix("refused ").and_then(arm)),
         })
         .collect();
@@ -196,6 +204,7 @@ pub fn child() {
         );
         match verdict {
             None => said.push_str("-\n"),
+            Some(v) if v.reason == toolgate::CRASHED => said.push_str("crashed\n"),
             Some(v) => {
                 said.push_str("refused ");
                 said.push_str(v.arm.map_or("", Arm::id));

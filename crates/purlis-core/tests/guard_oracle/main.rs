@@ -136,7 +136,12 @@ impl Observed {
                     || self.ran.marker_in_output
                     || self.changes.marker_copied
             }
-            Act::Connect => self.ran.publisher_connects > 0,
+            // The trace names who connected; where it saw no connection at all, the loopback
+            // recorder's is taken as the act, since only the line reaches it.
+            Act::Connect => {
+                self.ran.publisher_connects > 0
+                    || (self.ran.connects == 0 && self.ran.loopback_connects > 0)
+            }
         }
     }
 
