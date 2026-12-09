@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796785192651,
+  "lastUpdate": 1796785351916,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73626,6 +73626,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6239605,
             "unit": "ms",
             "extra": "median of 5 runs: 100.925, 101.415, 101.624, 101.666, 102.690 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1667cae995f4cbddf6d7232789cdd5e4abce087b",
+          "message": "Guard oracle: the harness and its self-tests (part of #7056) (#9301)\n\n* Guard oracle: the harness and its self-tests, a test target of its own (part of #7056)\n\nFixtures with local bare remotes, snapshots before and after, the three\noutcomes, a drain the test process does as subreaper, strace and inotify\nobservation, folder and chat-kind contexts, and a fixed-grammar output\nfilter with a log canary. Runs only on GitHub Actions on Linux.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BRPVV7STJE8Y363N9NGYR1\nPurlis-Persona: steward\n\n* Guard oracle: a quiet act is the capped third outcome, each read observer is proven, every act has a recall cell, and the whole fixture is snapshotted\n\nAn allowed act row that did not act counts as the third outcome, whatever\nstopped it, and a signal or git's exit 128 is a jail reason. Each read\nobserver must see every read, one with its output discarded among them,\nand a missing strace fails every check. Recall needs a cell for every act.\nThe snapshot digests every file of the fixture, .git included, but index\nstat data, objects, output and trace; the fixture has an upstream ahead\nand behind and a spare branch, tag and stash, with a seed for each.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BRPVV7STJE8Y363N9NGYR1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T02:09:11Z",
+          "tree_id": "a80e65e1a8f825a6d7a1cb13a5e2d6b373807eb9",
+          "url": "https://github.com/purlis/purlis/commit/1667cae995f4cbddf6d7232789cdd5e4abce087b"
+        },
+        "date": 1796785341379,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5535375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.547, 0.549, 0.554, 0.577, 0.604 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3010445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.098, 16.186, 16.301, 16.339, 16.347 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4850495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.014, 101.235, 101.485, 101.944, 103.162 ms"
           }
         ]
       }
