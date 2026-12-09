@@ -112,6 +112,15 @@ filter = "package(purlis-app) & test(/::b5_two_runners_that_start_browsers_at_on
 threads-required = "num-test-threads"
 success-output = "immediate"
 
+# The guard oracle (O2 of the guard plan, #7056) is a judge: a retry would turn its red into a
+# warning, so it gets none, and two minutes before it is called hung. Each test prints one line, a
+# check's pass or fail and its counts in a fixed grammar, shown as it ends so the job's log holds it.
+[[profile.ci.overrides]]
+filter = "package(purlis-core) & binary(guard_oracle)"
+retries = 0
+slow-timeout = { period = "60s", terminate-after = 2 }
+success-output = "immediate"
+
 # What `cargo nextest archive --profile ci` keeps besides the test binaries and the programs they
 # are built to run (`CARGO_BIN_EXE_*`) (`rust-build` in `.github/workflows/ci.yml`, spec #7324): the
 # programs a test looks for beside its own binary and otherwise builds for itself, which the job
