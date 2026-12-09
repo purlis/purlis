@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796841362460,
+  "lastUpdate": 1796841480408,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74172,6 +74172,48 @@ window.BENCHMARK_DATA = {
             "value": 102.29246,
             "unit": "ms",
             "extra": "median of 5 runs: 101.720, 101.785, 102.292, 102.480, 102.960 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f2fd8c68bc97e15238a87b993d471b24accfdfc2",
+          "message": "Retire the GitLab vault-token setup: GitLab access only removes what was set up before (G8) (#9383)\n\n* Retire the GitLab vault-token setup: GitLab access only removes what was set up before (part of #7133)\n\nADR 0128 retired the route that handed a chat's glab a GitLab token from a\npersona's vault; its setup was refused behind forge-wiring since slice H.\nG8 removes it: core set_up and its helpers, the window's gitlab_access_lines\nand gitlab_access_set, the CLI's --persona/--stdin/--from-file, and the glab\nguard's sentences that named the flow. The cleanup path (list, remove) and\nreplaced.rs's recognition of old lines and gitlab-token- items stay.\n\nAdds a_gitlab_chat_has_no_token_and_no_glab_login_of_the_persons (#7205's\nprobe for GitLab), an ADR 0128 amendment and a changelog fragment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CV9PC4MQBCCVZDMJB0NJCA\nPurlis-Persona: steward\n\n* gitlab access test: a removed flag is a parse error, which purlis answers with 1\n\npurlis maps every clap error to exit 1 (main.rs), so the test's Some(2) never held.\nThe test now asserts 1 and clap's own 'unexpected argument' sentence, as the ADR\namendment and the changelog fragment say the flags are gone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DV2Z4D63HE4BNJBHS1BJE0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T17:50:43Z",
+          "tree_id": "9de7f9638ca5ef8ff9438bbb6fb2ff8376b9c26c",
+          "url": "https://github.com/purlis/purlis/commit/f2fd8c68bc97e15238a87b993d471b24accfdfc2"
+        },
+        "date": 1796841472121,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.45704200000000006,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.415, 0.449, 0.457, 0.468, 0.478 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7774445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.615, 16.726, 16.777, 16.793, 16.844 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.3270125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.785, 101.528, 102.327, 102.406, 103.088 ms"
           }
         ]
       }
