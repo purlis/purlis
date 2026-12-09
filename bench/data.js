@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796784465228,
+  "lastUpdate": 1796785192651,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73584,6 +73584,48 @@ window.BENCHMARK_DATA = {
             "value": 101.671538,
             "unit": "ms",
             "extra": "median of 5 runs: 100.673, 101.382, 101.672, 102.472, 102.525 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "59ecb90f562d5ec979995f8f04407e377d0cd6c3",
+          "message": "GitHub fake forge: repo rights, closingIssuesReferences, and close on merge (part of #739) (#9309)\n\nThe Work view's e2e (#738, #739) needs a GitHub fake that can go red for the right reason:\n- GET repos/acme/app answers the signed-in user's permissions {admin, maintain, push,\n  triage, pull}, set from a test by REST's role name (FakeForge::set_permission); GraphQL's\n  viewerPermission reads the same role.\n- PullRequest.closingIssuesReferences lists the issues its body closes (close/fix/resolve in\n  each tense, any case; #N, acme/app#N, issue URLs), only for a pull request to the default\n  branch; Issue.closedByPullRequestsReferences is its inverse (includeClosedPrs read).\n- A merge into the default branch (direct or through the queue) closes those issues with\n  state_reason completed and a closed event; a merge into another branch closes nothing.\n\nA shape test replays the recordings about, fork_for, merge_at and read (REST and the GraphQL\nclosedByPullRequestsReferences part) against the fake, under phase A's rule.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9C1JT3YPGZ2D1MNWA4132DG\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T02:08:59Z",
+          "tree_id": "61d6ebf1f6415090dd6c317e6c33d8e34f58b341",
+          "url": "https://github.com/purlis/purlis/commit/59ecb90f562d5ec979995f8f04407e377d0cd6c3"
+        },
+        "date": 1796785185085,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3501395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.321, 0.335, 0.350, 0.370, 0.395 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.406137,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.242, 16.381, 16.406, 16.433, 16.594 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6239605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.925, 101.415, 101.624, 101.666, 102.690 ms"
           }
         ]
       }
