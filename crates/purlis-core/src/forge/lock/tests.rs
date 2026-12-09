@@ -110,7 +110,8 @@ fn where_the_person_can_bypass_the_route_and_the_press_are_named_the_boundary() 
     assert_eq!(
         Gap::OtherBypassActor {
             ruleset: "r".to_owned(),
-            actor: Actor::Team("t".to_owned())
+            actor: Actor::Team("t".to_owned()),
+            mode: BypassMode::Always,
         }
         .boundary(),
         None
@@ -170,6 +171,7 @@ fn an_excluded_branch_reads_not_locked() {
         [Gap::ExcludedRef {
             ruleset: "purlis: protected branches".to_owned(),
             pattern: "refs/heads/nightly".to_owned(),
+            uncovered: ProtectedRef::Branch("nightly".to_owned()),
         }]
     );
 }
@@ -185,6 +187,7 @@ fn an_excluded_tag_reads_not_locked() {
         [Gap::ExcludedRef {
             ruleset: "purlis: tags".to_owned(),
             pattern: "refs/tags/nightly-*".to_owned(),
+            uncovered: ProtectedRef::Tags,
         }]
     );
 }
@@ -205,6 +208,7 @@ fn an_integration_on_the_bypass_list_reads_not_locked() {
         [Gap::OtherBypassActor {
             ruleset: "purlis: protected branches".to_owned(),
             actor: Actor::Integration("some-app".to_owned()),
+            mode: BypassMode::Always,
         }]
     );
 }
@@ -228,10 +232,11 @@ fn a_disabled_ruleset_reads_not_locked() {
     protection.rulesets[0].enforcement = Enforcement::Disabled;
     assert_eq!(
         open(protection),
-        [Gap::NotEnforced {
+        ["main", "nightly", "release/1.0"].map(|branch| Gap::NotEnforced {
             ruleset: "purlis: protected branches".to_owned(),
             enforcement: Enforcement::Disabled,
-        }]
+            uncovered: ProtectedRef::Branch(branch.to_owned()),
+        })
     );
 }
 
@@ -244,6 +249,7 @@ fn a_ruleset_in_evaluate_mode_reads_not_locked() {
         [Gap::NotEnforced {
             ruleset: "purlis: tags".to_owned(),
             enforcement: Enforcement::Evaluate,
+            uncovered: ProtectedRef::Tags,
         }]
     );
 }
@@ -310,6 +316,7 @@ fn a_user_bypass_of_another_user_reads_not_locked() {
         [Gap::OtherBypassActor {
             ruleset: "purlis: protected branches".to_owned(),
             actor: Actor::User("someone-else".to_owned()),
+            mode: BypassMode::PullRequest,
         }]
     );
 }
@@ -332,6 +339,7 @@ fn a_team_a_deploy_key_an_org_admin_or_a_role_on_the_bypass_list_reads_not_locke
             [Gap::OtherBypassActor {
                 ruleset: "purlis: protected branches".to_owned(),
                 actor,
+                mode: BypassMode::Always,
             }]
         );
     }
@@ -369,6 +377,7 @@ fn an_organization_ruleset_layered_on_a_branch_is_read_with_its_own_bypass_list(
         [Gap::OtherBypassActor {
             ruleset: "org: everything".to_owned(),
             actor: Actor::OrganizationAdmin,
+            mode: BypassMode::Always,
         }]
     );
 }
@@ -412,7 +421,7 @@ fn rulesets_that_could_not_be_read_read_cannot_read() {
 }
 
 #[test]
-fn the_release_dispatch_and_retarget_residuals_are_shown_and_never_move_the_state() {
+fn the_release_auto_merge_dispatch_and_retarget_residuals_are_shown_and_never_move_the_state() {
     for (lock, state) in [
         (lock(no_one()), "locked"),
         (lock(the_person_alone()), "locked except"),
@@ -428,6 +437,7 @@ fn the_release_dispatch_and_retarget_residuals_are_shown_and_never_move_the_stat
             Residual::ReleaseDelete,
             Residual::DraftOnExistingTag,
             Residual::ReleaseNotesEdit,
+            Residual::AutoMergeEnable,
             Residual::RepositoryDispatch,
             Residual::RetargetBase,
         ] {
@@ -463,4 +473,268 @@ fn a_gap_the_person_accepted_reads_locked_except_and_a_new_gap_does_not() {
             accepted: vec![Gap::PersonCanBypass, gh_pages],
         }
     );
+}
+
+// GitHub reads a ref pattern with Ruby's `File.fnmatch(pattern, ref, File::FNM_PATHNAME)`. Each
+// row below is what Ruby answers for the pattern against the full ref.
+
+const RULESET: &str = "purlis: protected branches";
+
+/// The lock where the branch ruleset's include is the default branch and `pattern`, and
+/// `branch` publishes (the default branch is `trunk`, so `main` is an ordinary branch here).
+fn included(pattern: &str, branch: &str) -> LockState {
+    let mut protection = the_person_alone();
+    protection.default_branch = "trunk".to_owned();
+    protection.publishing_branches = vec![branch.to_owned()];
+    protection.rulesets[0].include = vec!["~DEFAULT_BRANCH".to_owned(), pattern.to_owned()];
+    lock(protection).state
+}
+
+/// Asserts that `pattern` targets `branch`, as Ruby's fnmatch reads it.
+fn assert_included(pattern: &str, branch: &str) {
+    assert_eq!(
+        included(pattern, branch),
+        LockState::LockedExcept {
+            accepted: vec![Gap::PersonCanBypass]
+        },
+        "{pattern} should target {branch}"
+    );
+}
+
+/// The lock where the branch ruleset includes every branch and excludes `pattern`, and `branch`
+/// publishes.
+fn excluded(pattern: &str, branch: &str) -> LockState {
+    let mut protection = the_person_alone();
+    protection.default_branch = "trunk".to_owned();
+    protection.publishing_branches = vec![branch.to_owned()];
+    protection.rulesets[0].include = vec!["~ALL".to_owned()];
+    protection.rulesets[0].exclude = vec![pattern.to_owned()];
+    lock(protection).state
+}
+
+/// Asserts that `pattern`, as an exclude, takes `branch` out of the ruleset (it may take the
+/// default branch too).
+fn assert_excluded(pattern: &str, branch: &str) {
+    let LockState::NotLocked { open, .. } = excluded(pattern, branch) else {
+        panic!("{pattern} should exclude {branch}");
+    };
+    let gap = Gap::ExcludedRef {
+        ruleset: RULESET.to_owned(),
+        pattern: pattern.to_owned(),
+        uncovered: ProtectedRef::Branch(branch.to_owned()),
+    };
+    assert!(
+        open.contains(&gap),
+        "{pattern} should exclude {branch}: {open:?}"
+    );
+}
+
+#[test]
+fn a_double_star_opening_a_segment_matches_no_directory_on_include() {
+    assert_included("refs/heads/release/**/*", "release/1.0");
+}
+
+#[test]
+fn a_double_star_under_refs_heads_matches_a_top_level_branch_on_include() {
+    assert_included("refs/heads/**/*", "main");
+}
+
+#[test]
+fn a_double_star_opening_a_segment_matches_many_directories_on_include() {
+    assert_included("refs/heads/live/**/*", "live/a/b/c");
+}
+
+#[test]
+fn a_trailing_double_star_matches_one_level_only() {
+    assert_eq!(
+        included("refs/heads/live/**", "live/a/b"),
+        LockState::NotLocked {
+            open: vec![Gap::PublishingBranchOutside {
+                branch: "live/a/b".to_owned()
+            }],
+            accepted: vec![Gap::PersonCanBypass],
+        }
+    );
+}
+
+#[test]
+fn a_double_star_opening_a_segment_matches_no_directory_on_exclude() {
+    assert_excluded("refs/heads/release/**/*", "release/1.0");
+}
+
+#[test]
+fn a_double_star_under_refs_heads_matches_a_top_level_branch_on_exclude() {
+    assert_excluded("refs/heads/**/*", "main");
+}
+
+#[test]
+fn a_double_star_opening_a_segment_matches_many_directories_on_exclude() {
+    assert_excluded("refs/heads/live/**/*", "live/a/b/c");
+}
+
+#[test]
+fn a_double_star_inside_a_segment_is_one_star_and_a_later_one_still_recurses_on_exclude() {
+    assert_excluded("refs/heads/qa**/**/*", "qa1/y");
+}
+
+#[test]
+fn an_exclude_is_matched_against_the_full_ref() {
+    assert_excluded("refs/**/*", "main");
+}
+
+#[test]
+fn an_exclude_that_does_not_parse_excludes() {
+    let LockState::NotLocked { open, .. } = excluded("refs/heads/[", "nightly") else {
+        panic!("an exclude that does not parse should not read locked");
+    };
+    assert_eq!(
+        open,
+        ["nightly", "trunk"].map(|branch| Gap::ExcludedRef {
+            ruleset: RULESET.to_owned(),
+            pattern: "refs/heads/[".to_owned(),
+            uncovered: ProtectedRef::Branch(branch.to_owned()),
+        })
+    );
+}
+
+#[test]
+fn an_include_that_does_not_parse_targets_nothing() {
+    assert_eq!(
+        included("refs/heads/[", "nightly"),
+        LockState::NotLocked {
+            open: vec![Gap::PublishingBranchOutside {
+                branch: "nightly".to_owned()
+            }],
+            accepted: vec![Gap::PersonCanBypass],
+        }
+    );
+}
+
+#[test]
+fn a_tag_pattern_of_one_level_does_not_lock_every_tag() {
+    let mut protection = the_person_alone();
+    protection.rulesets[1].include = vec!["refs/tags/*".to_owned()];
+    assert_eq!(open(protection), [Gap::TagsNotLocked]);
+}
+
+#[test]
+fn a_trailing_double_star_tag_pattern_does_not_lock_every_tag() {
+    let mut protection = the_person_alone();
+    protection.rulesets[1].include = vec!["refs/tags/**".to_owned()];
+    assert_eq!(open(protection), [Gap::TagsNotLocked]);
+}
+
+#[test]
+fn a_recursive_tag_pattern_locks_every_tag() {
+    let mut protection = the_person_alone();
+    protection.rulesets[1].include = vec!["refs/tags/**/*".to_owned()];
+    assert_eq!(
+        lock(protection).state,
+        LockState::LockedExcept {
+            accepted: vec![Gap::PersonCanBypass]
+        }
+    );
+}
+
+#[test]
+fn an_accepted_exclusion_does_not_hide_the_same_pattern_excluding_another_branch() {
+    let mut protection = the_person_alone();
+    protection.rulesets[0]
+        .exclude
+        .push("refs/heads/release/*".to_owned());
+    let release = |branch: &str| Gap::ExcludedRef {
+        ruleset: RULESET.to_owned(),
+        pattern: "refs/heads/release/*".to_owned(),
+        uncovered: ProtectedRef::Branch(branch.to_owned()),
+    };
+    let accepted = [release("release/1.0")];
+    assert_eq!(
+        read(&facts(protection.clone()), &accepted).state,
+        LockState::LockedExcept {
+            accepted: vec![Gap::PersonCanBypass, release("release/1.0")]
+        }
+    );
+    protection
+        .publishing_branches
+        .push("release/2.0".to_owned());
+    assert_eq!(
+        read(&facts(protection), &accepted).state,
+        LockState::NotLocked {
+            open: vec![release("release/2.0")],
+            accepted: vec![Gap::PersonCanBypass, release("release/1.0")],
+        }
+    );
+}
+
+#[test]
+fn an_accepted_unenforced_ruleset_does_not_hide_it_leaving_another_branch_uncovered() {
+    let mut protection = the_person_alone();
+    protection.publishing_branches = vec![];
+    protection.rulesets[0].enforcement = Enforcement::Evaluate;
+    let evaluate = |branch: &str| Gap::NotEnforced {
+        ruleset: RULESET.to_owned(),
+        enforcement: Enforcement::Evaluate,
+        uncovered: ProtectedRef::Branch(branch.to_owned()),
+    };
+    let accepted = [evaluate("main")];
+    assert_eq!(
+        read(&facts(protection.clone()), &accepted).state,
+        LockState::LockedExcept {
+            accepted: vec![Gap::PersonCanBypass, evaluate("main")]
+        }
+    );
+    protection.publishing_branches.push("nightly".to_owned());
+    assert_eq!(
+        read(&facts(protection), &accepted).state,
+        LockState::NotLocked {
+            open: vec![evaluate("nightly")],
+            accepted: vec![Gap::PersonCanBypass, evaluate("main")],
+        }
+    );
+}
+
+#[test]
+fn an_accepted_bypass_by_pull_request_does_not_hide_the_same_actor_bypassing_always() {
+    let app = |mode: BypassMode| Bypass {
+        actor: Actor::Integration("some-app".to_owned()),
+        mode,
+    };
+    let gap = |mode: BypassMode| Gap::OtherBypassActor {
+        ruleset: RULESET.to_owned(),
+        actor: Actor::Integration("some-app".to_owned()),
+        mode,
+    };
+    let accepted = [gap(BypassMode::PullRequest)];
+    let mut protection = the_person_alone();
+    protection.rulesets[0]
+        .bypass
+        .as_mut()
+        .unwrap()
+        .push(app(BypassMode::PullRequest));
+    assert_eq!(
+        read(&facts(protection.clone()), &accepted).state,
+        LockState::LockedExcept {
+            accepted: vec![Gap::PersonCanBypass, gap(BypassMode::PullRequest)]
+        }
+    );
+    protection.rulesets[0].bypass = Some(vec![
+        person(BypassMode::PullRequest),
+        app(BypassMode::Always),
+    ]);
+    assert_eq!(
+        read(&facts(protection), &accepted).state,
+        LockState::NotLocked {
+            open: vec![gap(BypassMode::Always)],
+            accepted: vec![Gap::PersonCanBypass],
+        }
+    );
+}
+
+#[test]
+fn an_empty_default_branch_cannot_be_read() {
+    let protection = Protection {
+        default_branch: String::new(),
+        ..no_one()
+    };
+    assert!(matches!(lock(protection).state, LockState::CannotRead(_)));
 }

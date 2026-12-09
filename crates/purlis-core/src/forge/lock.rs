@@ -32,6 +32,10 @@ pub struct SignIn {
 }
 
 /// **What the forge recorded about one repo**, as the person's sign-in read it.
+///
+/// A reader that meets an enforcement, an actor type or a bypass mode these types do not name
+/// fills [`Facts::read`] with `Err`, never with the nearest variant: a lock read from a guess
+/// could read locked where the forge is not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     /// `owner/name`.
@@ -143,15 +147,25 @@ pub enum Gap {
     /// is then no boundary for a chat: the route's allowlist and the person's press are
     /// ([`Gap::boundary`]).
     PersonCanBypass,
-    /// A ruleset that would lock a protected ref is not active (disabled, or evaluate only).
+    /// A ruleset that would lock a protected ref is not active (disabled, or evaluate only), and
+    /// the ref it leaves uncovered.
     NotEnforced {
         ruleset: String,
         enforcement: Enforcement,
+        uncovered: ProtectedRef,
     },
-    /// A ruleset that targets a protected ref excludes it.
-    ExcludedRef { ruleset: String, pattern: String },
-    /// A bypass list names someone other than the person.
-    OtherBypassActor { ruleset: String, actor: Actor },
+    /// A ruleset that targets a protected ref excludes it, and the ref it leaves uncovered.
+    ExcludedRef {
+        ruleset: String,
+        pattern: String,
+        uncovered: ProtectedRef,
+    },
+    /// A bypass list names someone other than the person, with the mode it bypasses by.
+    OtherBypassActor {
+        ruleset: String,
+        actor: Actor,
+        mode: BypassMode,
+    },
     /// A bypass actor with mode `exempt`: no rule applies to it and nothing is audited.
     ExemptBypass { ruleset: String, actor: Actor },
     /// The default branch is targeted by no active ruleset that restricts updates.
@@ -164,6 +178,13 @@ pub enum Gap {
     ClassicProtectionBypass { branch: String, actor: Actor },
     /// An organization ruleset layers on a protected ref, and its bypass list was not shown.
     OrganizationRulesetUnread { ruleset: String },
+}
+
+/// A ref the lock must cover, as a gap names it: a branch by name, or every tag.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProtectedRef {
+    Branch(String),
+    Tags,
 }
 
 /// What stands where the forge does not: named with [`Gap::PersonCanBypass`].
@@ -195,6 +216,9 @@ pub enum Residual {
     DraftOnExistingTag,
     /// A published release's notes can be edited (R6).
     ReleaseNotesEdit,
+    /// A chat can enable auto-merge on a pull request itself (A1): harmless while the person
+    /// bypasses only by `pull_request` (A1-merge, B3-person), so listed as information.
+    AutoMergeEnable,
     /// `repository_dispatch` can start a workflow (D1).
     RepositoryDispatch,
     /// A pull request's base can be retargeted onto a protected branch; it still cannot be
@@ -203,10 +227,11 @@ pub enum Residual {
 }
 
 /// Every residual, the same for every repo the lock reads.
-pub const RESIDUALS: [Residual; 5] = [
+pub const RESIDUALS: [Residual; 6] = [
     Residual::ReleaseDelete,
     Residual::DraftOnExistingTag,
     Residual::ReleaseNotesEdit,
+    Residual::AutoMergeEnable,
     Residual::RepositoryDispatch,
     Residual::RetargetBase,
 ];
@@ -277,6 +302,15 @@ enum Ref<'a> {
 }
 
 impl Ref<'_> {
+    fn protected(&self) -> ProtectedRef {
+        match self {
+            Ref::DefaultBranch(branch) | Ref::Publishing(branch) => {
+                ProtectedRef::Branch((*branch).to_owned())
+            }
+            Ref::Tags => ProtectedRef::Tags,
+        }
+    }
+
     fn uncovered(&self) -> Gap {
         match self {
             Ref::DefaultBranch(branch) => Gap::DefaultBranchNotLocked {
@@ -292,6 +326,9 @@ impl Ref<'_> {
 
 /// Every gap of `protection` for `who`, or why it cannot be read.
 fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> {
+    if protection.default_branch.is_empty() {
+        return Err("the forge named no default branch".to_owned());
+    }
     let mut gaps = BTreeSet::new();
     let refs = std::iter::once(Ref::DefaultBranch(&protection.default_branch))
         .chain(
@@ -361,6 +398,7 @@ fn why_uncovered(targeting: &[&Ruleset], r: &Ref, default_branch: &str) -> Gap {
         excluded_by(ruleset, r, default_branch).map(|pattern| Gap::ExcludedRef {
             ruleset: ruleset.name.clone(),
             pattern: pattern.to_owned(),
+            uncovered: r.protected(),
         })
     }) {
         return gap;
@@ -369,6 +407,7 @@ fn why_uncovered(targeting: &[&Ruleset], r: &Ref, default_branch: &str) -> Gap {
         return Gap::NotEnforced {
             ruleset: ruleset.name.clone(),
             enforcement: ruleset.enforcement,
+            uncovered: r.protected(),
         };
     }
     r.uncovered()
@@ -386,6 +425,7 @@ fn bypass_gap(ruleset: &str, entry: &Bypass, who: &SignIn) -> Gap {
         Gap::OtherBypassActor {
             ruleset: ruleset.to_owned(),
             actor: entry.actor.clone(),
+            mode: entry.mode,
         }
     }
 }
@@ -401,13 +441,14 @@ fn includes(ruleset: &Ruleset, r: &Ref, protection: &Protection) -> bool {
         (Ref::DefaultBranch(branch) | Ref::Publishing(branch), Target::Branch) => ruleset
             .include
             .iter()
-            .any(|p| branch_matches(p, branch, &protection.default_branch)),
+            .any(|p| branch_matches(p, branch, &protection.default_branch).unwrap_or(false)),
         _ => false,
     }
 }
 
 /// The first of `ruleset`'s exclude patterns that takes `r` out of its target. For tags, any
-/// exclude does: the lock covers every tag.
+/// exclude does: the lock covers every tag. A pattern that does not parse excludes, so that a
+/// pattern purlis misreads never reads as locked.
 fn excluded_by<'a>(ruleset: &'a Ruleset, r: &Ref, default_branch: &str) -> Option<&'a str> {
     ruleset
         .exclude
@@ -415,35 +456,62 @@ fn excluded_by<'a>(ruleset: &'a Ruleset, r: &Ref, default_branch: &str) -> Optio
         .find(|p| match r {
             Ref::Tags => true,
             Ref::DefaultBranch(branch) | Ref::Publishing(branch) => {
-                branch_matches(p, branch, default_branch)
+                branch_matches(p, branch, default_branch).unwrap_or(true)
             }
         })
         .map(String::as_str)
 }
 
+/// Whether an include pattern of a tag ruleset targets every tag, at any depth: `refs/tags/*` and
+/// `refs/tags/**` stop at the first `/`, so they miss `refs/tags/a/b`.
 fn covers_every_tag(pattern: &str) -> bool {
-    matches!(pattern, "~ALL" | "refs/tags/*" | "refs/tags/**")
+    matches!(pattern, "~ALL" | "refs/tags/**/*")
 }
 
-/// Whether a ruleset's ref pattern matches `branch`. GitHub reads the pattern with `fnmatch`
-/// under `FNM_PATHNAME`: `*` stops at a `/`, and `**` matches one level, as `*` does.
-fn branch_matches(pattern: &str, branch: &str, default_branch: &str) -> bool {
+/// Whether a ruleset's ref pattern matches the branch `branch`, read as GitHub reads it: Ruby's
+/// `File.fnmatch(pattern, "refs/heads/<branch>", File::FNM_PATHNAME)`, against the full ref.
+/// `None` where the pattern does not parse; each caller decides which way that fails.
+fn branch_matches(pattern: &str, branch: &str, default_branch: &str) -> Option<bool> {
     match pattern {
-        "~ALL" => true,
-        "~DEFAULT_BRANCH" => branch == default_branch,
+        "~ALL" => Some(true),
+        "~DEFAULT_BRANCH" => Some(branch == default_branch),
         _ => {
-            let Some(pattern) = pattern.strip_prefix("refs/heads/") else {
-                return false;
-            };
             let options = glob::MatchOptions {
                 case_sensitive: true,
                 require_literal_separator: true,
                 require_literal_leading_dot: false,
             };
-            glob::Pattern::new(&pattern.replace("**", "*"))
-                .is_ok_and(|pattern| pattern.matches_with(branch, options))
+            let pattern = glob::Pattern::new(&as_glob(pattern)).ok()?;
+            Some(pattern.matches_with(&format!("refs/heads/{branch}"), options))
         }
     }
+}
+
+/// A ref pattern in the `glob` crate's syntax. Under `FNM_PATHNAME`, `*` stops at a `/`, and `**/`
+/// opening a segment matches zero or more whole directories, as a whole-component `**` does in
+/// `glob`. Any other run of stars (`**` inside a segment or at its end, `***/`) is one `*`.
+fn as_glob(pattern: &str) -> String {
+    let mut glob = String::with_capacity(pattern.len());
+    let mut rest = pattern;
+    let mut opens_segment = true;
+    while let Some(c) = rest.chars().next() {
+        if c != '*' {
+            glob.push(c);
+            rest = &rest[c.len_utf8()..];
+            opens_segment = c == '/';
+            continue;
+        }
+        let stars = rest.len() - rest.trim_start_matches('*').len();
+        if opens_segment && stars == 2 && rest[2..].starts_with('/') {
+            glob.push_str("**/");
+            rest = &rest[3..];
+        } else {
+            glob.push('*');
+            rest = &rest[stars..];
+            opens_segment = false;
+        }
+    }
+    glob
 }
 
 #[cfg(test)]
