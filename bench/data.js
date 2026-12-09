@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796846076044,
+  "lastUpdate": 1796846449819,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74256,6 +74256,48 @@ window.BENCHMARK_DATA = {
             "value": 102.9790655,
             "unit": "ms",
             "extra": "median of 5 runs: 102.055, 102.071, 102.979, 103.218, 103.533 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e977da1273920ae7e50019e334ab794428dc173b",
+          "message": "Derive the forge contract's totals from its recordings (#9326)\n\nThe network log test compared the recorded REST calls with hand-kept\nliterals (114 on GitHub, 119 on GitLab), and CASES, NOT_LIVE,\nUNVERIFIED_TIER, SCENES and the scene names carried hand-written array\nlengths, so every PR that added a recording edited the same lines.\n\nThe network log now compares the sorted paths its reader lists with the\nREST calls read from every file in the forge's folder, and requires at\nleast one per forge. The tables are slices. A new test checks each scene\nis listed once, for a case, with its recording on disk.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CV5PM4EYHCHB3MPQ19AWZF\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T19:16:59Z",
+          "tree_id": "a62c056405a0ae2c9f1cd61a526fa8389a5ea8af",
+          "url": "https://github.com/purlis/purlis/commit/e977da1273920ae7e50019e334ab794428dc173b"
+        },
+        "date": 1796846436702,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.41558700000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.407, 0.413, 0.416, 0.419, 0.429 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.662919000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.530, 16.619, 16.663, 16.732, 16.757 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1967545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.425, 101.603, 102.197, 102.347, 103.444 ms"
           }
         ]
       }
