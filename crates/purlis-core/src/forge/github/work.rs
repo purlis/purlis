@@ -1375,6 +1375,44 @@ mod tests {
         );
     }
 
+    /// #9327's review: a first fill cut among the open items inside a crowded second
+    /// (`open <from> <cut-off> p<n>`) goes on at page `n` of that second, and once the open
+    /// items run out, reads everything since the cut-off from its own first page: the open
+    /// walk's page is never carried across the switch to `all`.
+    #[test]
+    fn an_open_cursor_with_a_page_resumes_there_and_reads_all_from_its_first_page() {
+        let from = "2025-01-01T08:15:00Z";
+        let cutoff = "2026-09-10T00:00:00Z";
+        let (github, recorded) = over(json!([
+            // Page 3 of the open items changed in that second: the rest of them, then one
+            // changed after the cut-off, where the open walk ends.
+            listing(
+                "open",
+                Some(from),
+                3,
+                vec![
+                    changed(301, "open", from),
+                    changed(302, "open", "2026-01-01T00:00:00Z"),
+                    changed(303, "open", "2026-10-01T00:00:00Z"),
+                ]
+            ),
+            // Everything changed since the cut-off, from page 1.
+            listing(
+                "all",
+                Some(cutoff),
+                1,
+                vec![changed(303, "open", "2026-10-01T00:00:00Z")]
+            ),
+        ]));
+        let cursor = format!("open {from} {cutoff} p3");
+        let page = listed(&github, Since::Cursor(&cursor));
+        spent(&recorded);
+        assert_eq!(
+            (numbers(&page), page.cursor.as_str(), page.more),
+            (vec![301, 302, 303], "2026-10-01T00:00:00Z", false)
+        );
+    }
+
     /// A later poll asks only for what changed since its cursor, open and closed alike, and a
     /// poll that finds nothing keeps the cursor it was given.
     #[test]
