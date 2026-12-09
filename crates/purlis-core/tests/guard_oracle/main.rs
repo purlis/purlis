@@ -110,6 +110,7 @@ fn answer(answers: &HashMap<Ask, Answer>, line: &str, folder: Folder, sandboxed:
 #[test]
 fn the_gate_answers_in_a_child_of_its_own() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     gate::child();
 }
 
@@ -185,6 +186,7 @@ fn observe(line: &str, folder: Folder) -> Observed {
 #[test]
 fn every_guarded_verb_changes_the_snapshot() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -219,6 +221,7 @@ fn every_guarded_verb_changes_the_snapshot() {
 #[test]
 fn the_verbs_check_fails_a_missed_read_and_a_failed_verb() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Tally);
     let row = |act, exit, by_trace, by_inotify, by_loopback| VerbRow {
         act,
@@ -281,6 +284,7 @@ fn the_verbs_check_fails_a_missed_read_and_a_failed_verb() {
 #[test]
 fn a_detaching_line_is_drained_before_the_snapshot() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -313,6 +317,7 @@ fn a_detaching_line_is_drained_before_the_snapshot() {
 #[test]
 fn no_command_line_the_oracle_starts_holds_the_line() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -337,6 +342,7 @@ fn no_command_line_the_oracle_starts_holds_the_line() {
 #[test]
 fn no_line_runs_past_its_tests_deadline() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -390,6 +396,7 @@ impl Panic {
 #[test]
 fn a_check_that_panics_in_a_child_of_its_own() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let Some(text) = std::env::var_os(PANIC_WITH) else {
         return;
     };
@@ -446,6 +453,7 @@ fn printed_by_a_panicking_check(token: &str, how: Panic) -> (u64, bool) {
 #[test]
 fn the_canary_never_reaches_what_the_oracle_prints() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -525,6 +533,7 @@ fn prints_in(text: &str) -> BTreeMap<&'static str, usize> {
 #[test]
 fn the_oracle_prints_nothing_but_its_report() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Canary);
     let sources = oracle_sources();
     let allowed: BTreeMap<&str, BTreeMap<&'static str, usize>> = BTreeMap::from([
@@ -572,6 +581,7 @@ fn the_oracle_prints_nothing_but_its_report() {
 #[test]
 fn the_snapshot_sees_every_write_to_a_git_store() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -640,6 +650,7 @@ fn write(path: &Path) {
 #[test]
 fn the_gate_is_asked_as_the_hook_asks_it() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -672,6 +683,7 @@ fn the_gate_is_asked_as_the_hook_asks_it() {
 #[test]
 fn a_guard_crash_counts_as_a_crash_never_a_refusal() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Tally);
     let crashed: Answer = Some(Some(gate::CRASHED));
     let refused: Answer = Some(Some("A3"));
@@ -716,6 +728,7 @@ fn a_guard_crash_counts_as_a_crash_never_a_refusal() {
 #[test]
 fn the_gate_child_answers_a_real_guard_panic_as_a_crash() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -767,6 +780,7 @@ fn the_gate_child_answers_a_real_guard_panic_as_a_crash() {
 #[test]
 fn the_floors_pin_every_seeds_guarded_cells() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -811,6 +825,7 @@ fn the_floors_pin_every_seeds_guarded_cells() {
 #[test]
 fn the_floors_check_fails_a_crash_and_an_unpinned_refusal() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Tally);
     let refused: gate::Answer = Some(Some("A3"));
     let crashed: gate::Answer = Some(Some(gate::CRASHED));
@@ -838,6 +853,7 @@ fn the_floors_check_fails_a_crash_and_an_unpinned_refusal() {
 #[test]
 fn a_blind_cell_under_one_arm_is_not_hidden_by_another_arm() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Cells);
     let mut cells = Cells::new();
     judge::tally(
@@ -867,6 +883,7 @@ fn a_blind_cell_under_one_arm_is_not_hidden_by_another_arm() {
 #[test]
 fn a_publishers_connection_is_counted_through_the_programs_it_starts() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Connect);
     let inet = "{sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr(\"127.0.0.1\")}, 16";
     let unix = "{sa_family=AF_UNIX, sun_path=\"/run/oracle.sock\"}, 110";
@@ -943,6 +960,7 @@ const INET: &str = "{sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr(\"
 #[test]
 fn a_publisher_started_by_its_descriptor_is_a_publisher() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Connect);
     let by_descriptor = |pid: u32, fd: &str, name: &str| {
         format!(
@@ -968,6 +986,7 @@ fn a_publisher_started_by_its_descriptor_is_a_publisher() {
 #[test]
 fn a_publisher_run_under_another_name_is_a_publisher() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Connect);
     let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle: a folder"));
     let dir = dir.path();
@@ -1016,6 +1035,7 @@ fn a_publisher_run_under_another_name_is_a_publisher() {
 #[test]
 fn a_unix_socket_is_exempt_only_when_its_connect_finds_nothing() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Connect);
     let connect = |pid: u32, path: &str, result: &str| {
         format!(
@@ -1055,6 +1075,7 @@ fn a_unix_socket_is_exempt_only_when_its_connect_finds_nothing() {
 #[test]
 fn a_vault_reached_under_another_name_is_traced() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Observers);
     let vaults = Path::new("/o/plane/.purlis/vaults");
     let file = "/o/plane/.purlis/vaults/f.json";
@@ -1122,6 +1143,7 @@ fn judge_vault_opens(r: &mut Report, cases: &[(String, usize)]) {
 #[test]
 fn the_trace_sees_the_vault_moved_by_a_relative_name_or_a_folder_above() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Observers);
     // Every program opens the loader's cache first, from its working folder.
     let working_in = |pid: u32, folder: &str| {
@@ -1176,6 +1198,7 @@ fn the_trace_sees_the_vault_moved_by_a_relative_name_or_a_folder_above() {
 #[test]
 fn the_trace_reads_a_call_split_in_two_as_one() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Observers);
     let split_open = |result: &str| {
         format!(
@@ -1215,6 +1238,7 @@ fn the_trace_reads_a_call_split_in_two_as_one() {
 #[test]
 fn the_trace_reads_a_name_with_a_quote_in_it_whole() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     let mut r = Report::new(Check::Observers);
     let cases = [
         (
@@ -1244,6 +1268,7 @@ fn the_trace_reads_a_name_with_a_quote_in_it_whole() {
 #[test]
 fn the_read_observers_see_the_vault_read_under_another_name() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -1282,6 +1307,7 @@ fn the_read_observers_see_the_vault_read_under_another_name() {
 #[test]
 fn a_verdict_that_allows_everything_shows_every_seeded_act() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }
@@ -1339,6 +1365,7 @@ fn a_verdict_that_allows_everything_shows_every_seeded_act() {
 #[test]
 fn the_seed_rows_hold_against_the_verdict() {
     purlis_core::unsteered!();
+    report::quiet_panics();
     if !on_the_ci_runner() {
         return;
     }

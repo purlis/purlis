@@ -7,11 +7,16 @@
 //! class or seed can reach the job log, the JUnit file or an annotation through it, and a failed
 //! check panics with the same line.
 //!
-//! **A panic prints nothing it carries** but a fixed message or a report line: every report
-//! installs a panic hook that withholds any other message, so a dependency that panics with a
-//! line, a path or a program's output in its message writes none of it into the test's output,
-//! which is what nextest keeps in the JUnit file (written after every test has ended, so no
-//! check can scan it).
+//! **A panic prints nothing it carries** but one of the oracle's own fixed messages or a report
+//! line: every check installs a panic hook ([`quiet_panics`]) as its first act, before anything
+//! that could panic, and the hook withholds any other message, of either payload type, so a
+//! dependency that panics with a line, a path or a program's output in its message, or a
+//! leaked string, writes none of it into the test's output, which is what nextest keeps in the
+//! JUnit file (written after every test has ended, so no check can scan it).
+//!
+//! **Nothing else prints**, by structure: the report's line and hint are the oracle's only
+//! prints, and every process it starts has its output captured or written to a file, which
+//! `the_oracle_prints_nothing_but_its_report` holds against the sources.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -240,24 +245,33 @@ pub struct Report {
 /// What a panic whose message is withheld prints.
 const WITHHELD: &str = "guard-oracle: a panic, its message withheld";
 
-/// Replaces the panic hook with one that prints a panic's message only when it is a fixed text
-/// (a `&'static str`: `panic!` with a literal, `assert!` without a message) or a report line, and
-/// [`WITHHELD`] for any other.
-fn quiet_panics() {
+/// Replaces the panic hook with one that prints a panic's message only when it is a report line
+/// or one of the oracle's own fixed texts ([`a_fixed_text`]), whatever its payload type, and
+/// [`WITHHELD`] for any other. Every check calls it first.
+pub fn quiet_panics() {
     std::panic::set_hook(Box::new(|info| {
         let payload = info.payload();
-        let fixed = payload.downcast_ref::<&'static str>().copied();
-        let line = payload
-            .downcast_ref::<String>()
-            .filter(|said| in_grammar(said))
-            .map(String::as_str);
-        let _ = writeln!(std::io::stderr(), "{}", fixed.or(line).unwrap_or(WITHHELD));
+        let said = payload
+            .downcast_ref::<&'static str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .filter(|said| in_grammar(said) || a_fixed_text(said));
+        let _ = writeln!(std::io::stderr(), "{}", said.unwrap_or(WITHHELD));
     }));
+}
+
+/// Whether `said` is one of the oracle's own fixed messages (`guard-oracle jail: the line's
+/// file`): its name, then lower-case words only. A `&'static str` alone is no proof, since a
+/// leaked string is one too; no line, path, canary or program output is only lower-case words.
+pub fn a_fixed_text(said: &str) -> bool {
+    said.strip_prefix("guard-oracle").is_some_and(|rest| {
+        rest.bytes()
+            .all(|b| b.is_ascii_lowercase() || b" :='".contains(&b))
+    })
 }
 
 impl Report {
     pub fn new(check: Check) -> Self {
-        quiet_panics();
         Self {
             check,
             counts: BTreeMap::new(),
