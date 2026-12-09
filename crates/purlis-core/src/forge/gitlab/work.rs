@@ -118,11 +118,11 @@ struct Statistics {
 
 #[derive(Debug, Deserialize)]
 struct StatisticsOf {
-    counts: Counts,
+    counts: OpenedAndClosed,
 }
 
 #[derive(Debug, Deserialize)]
-struct Counts {
+struct OpenedAndClosed {
     opened: u64,
     closed: u64,
 }
