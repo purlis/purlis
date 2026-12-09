@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796810094160,
+  "lastUpdate": 1796813568693,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73878,6 +73878,48 @@ window.BENCHMARK_DATA = {
             "value": 100.9228885,
             "unit": "ms",
             "extra": "median of 5 runs: 100.718, 100.809, 100.923, 101.037, 102.120 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6f832ab282ff6e803b4aa5da39fc6ad5c24af39f",
+          "message": "forge_milestones answers for a GitLab clone as for GitHub (part of #6476) (#9329)\n\nThe catalogue's purlis.forge_milestones, and the chat tool that shares it,\nno longer refuse a clone on GitLab: it goes through the same\nWorkItems::milestone_progress G1 (#9311) taught GitLab, at one call per page\nand one issues_statistics call per milestone; a subscribed page asks at most\nonce a minute. The failure sentences name the clone's forge and its CLI, and\nthe refusal for a clone with no origin says forge host, not GitHub host.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CYVKWYFC46DZGB6GW23XNG\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T10:03:45Z",
+          "tree_id": "712816ee4c4d5a4d57f9847ee412e19503729d53",
+          "url": "https://github.com/purlis/purlis/commit/6f832ab282ff6e803b4aa5da39fc6ad5c24af39f"
+        },
+        "date": 1796813556734,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.528689,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.506, 0.523, 0.529, 0.540, 0.541 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.226572,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.119, 16.158, 16.227, 16.536, 16.560 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0016485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.124, 100.523, 101.002, 101.431, 104.747 ms"
           }
         ]
       }
