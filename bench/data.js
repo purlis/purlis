@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796834037148,
+  "lastUpdate": 1796835986255,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74004,6 +74004,48 @@ window.BENCHMARK_DATA = {
             "value": 101.723061,
             "unit": "ms",
             "extra": "median of 5 runs: 101.411, 101.551, 101.723, 101.932, 102.364 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "db5838479a0eb2248a3f4ec5b0cf57b8df5333b7",
+          "message": "Guard oracle: count crashes as crashes and close the trace residue before O3 (part of #7056) (#9380)\n\n* Guard oracle: red checks for the O2d holes (part of #7056)\n\nTests first, fixes held back: a guard crash is counted as a crash in the\nverdict and recall checks (and a real guard panic end to end), the canary\ncovers stray output before the report and static-string panics and the\noracle's sources print only its report, an unfinished connect gets no\nENOENT exemption, an undecoded execveat descriptor falls back to the name,\nthe trace observer reads relative and ancestor moves, split calls and\nescaped quotes, and a publisher run under another name is a publisher.\nThe toolgate panic seam is reachable from test-support builds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: a guard crash counts as a crash, never a refusal (part of #7056)\n\nThe verdict and recall checks count a crash on either answer of a cell,\nits harmless twin's included, as a crash and fail on it, before any\nrefusal or floor is read.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: no panic text but the oracle's own reaches its output (part of #7056)\n\nEvery check installs the quiet panic hook before anything else runs, so a\npanic before the report or with a static-string payload is withheld like\nany other, and the hook passes only a line in the report's grammar or the\noracle's own fixed text.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: an unfinished connect gets no ENOENT exemption (part of #7056)\n\nA connect the trace shows unfinished has not answered yet, so its socket\nis never exempt as missing, whatever its path holds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: an undecoded execveat descriptor falls back to the name (part of #7056)\n\nWhen the trace does not decode execveat's directory descriptor, the\nprogram is judged by the base of the name it was started by, so a\npublisher started that way is still a publisher.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: the trace reads moves, split calls, quotes and renamed publishers (part of #7056)\n\nThe trace observer parses each call's arguments, un-escaping quoted\nnames, joins a call the trace split in two, reads relative names against\nthe descriptor or the working folder it learned, and counts a move of a\nfolder above the vaults. A program the line runs is a publisher when it\nis a publisher's file under another name (a copy, a link), not only by\nits base name.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: red cases for descriptor names, an exchange's second name, a thread's run and the print checks (part of #7056)\n\nThe fixes follow in the next commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DNK4ZWRQVVDS8VE37REBM2\nPurlis-Persona: steward\n\n* Guard oracle: read a descriptor's name as opaque, both names of an exchange, a thread's run, and more print shapes (part of #7056)\n\n- jail.rs: a name -y writes after a descriptor is read up to its closing >\n  (the first one not escaped that ends the argument), never by bracket depth\n  or as a string, and its escapes are undone, in an argument and in a call's\n  result. A bracket, comma, parenthesis or escaped quote in a working folder's\n  or folder descriptor's name no longer swallows the rest of the call.\n- A rename with RENAME_EXCHANGE moves its second name too: a folder above the\n  vault's is seen moved whichever name it is.\n- A program run by a thread other than its process's first is joined under\n  the first's pid when the trace says the thread superseded it.\n- The print checks also find a .spawn( call, a stream function called by an\n  imported name, and a test at any depth or among other attributes that does\n  not open by quieting panics.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DNK4ZWRQVVDS8VE37REBM2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T16:12:37Z",
+          "tree_id": "6a2cea468323b9ced66b1a7b8eb2dad769dbf56d",
+          "url": "https://github.com/purlis/purlis/commit/db5838479a0eb2248a3f4ec5b0cf57b8df5333b7"
+        },
+        "date": 1796835976946,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5773485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.536, 0.539, 0.577, 0.578, 0.600 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.215636,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.125, 16.201, 16.216, 16.289, 16.336 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.533684,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.543, 101.036, 101.534, 101.541, 101.711 ms"
           }
         ]
       }
