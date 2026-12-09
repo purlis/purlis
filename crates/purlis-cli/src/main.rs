@@ -386,8 +386,8 @@ enum Command {
     #[command(subcommand)]
     Secret(secret::SecretCommand),
 
-    /// GitLab access for the project's chats: a token in a persona's vault and the `glab` tool
-    /// that hands it on, where the person's own login is held back.
+    /// GitLab access set up before One login: see and take away a token an older purlis kept in a
+    /// persona's vault for the project's chats. Chats now use your sign-in.
     #[command(subcommand)]
     Gitlab(gitlab::GitlabCommand),
 

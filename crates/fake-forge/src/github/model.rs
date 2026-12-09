@@ -312,6 +312,8 @@ pub(crate) struct Repo {
     pub(crate) queue_method: MergeMethod,
     /// The repository's "automatically delete head branches" setting, off as GitHub's default.
     pub(crate) delete_branch_on_merge: bool,
+    /// The repository's "allow auto-merge" setting, off as GitHub's default.
+    pub(crate) auto_merge_allowed: bool,
     /// The signed-in user's permission on the repo, `admin` until a test sets another.
     pub(crate) permission: Permission,
     /// Ids of comments, events and labels, from one counter, as GitHub's are unique.
@@ -348,6 +350,7 @@ impl Default for Repo {
             queue_required: BTreeSet::new(),
             queue_method: MergeMethod::Merge,
             delete_branch_on_merge: false,
+            auto_merge_allowed: false,
             permission: Permission::Admin,
             next_id: 100,
         };
@@ -560,7 +563,7 @@ impl Repo {
             "allow_merge_commit": true,
             "allow_squash_merge": true,
             "allow_rebase_merge": true,
-            "allow_auto_merge": false,
+            "allow_auto_merge": self.auto_merge_allowed,
             "permissions": self.permission.rights_json(),
         })
     }

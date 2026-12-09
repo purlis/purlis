@@ -15,7 +15,7 @@ use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen};
 
-use super::{MergeHolds, Project, answer};
+use super::{MergeHolds, Project, answer_within};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const MOVED: &str = "89abcdef0123456789abcdef0123456789abcdef";
@@ -41,6 +41,8 @@ struct Fake {
     counted: Mutex<Vec<(String, String)>>,
     /// Whether the forge has the request queued or merged at the head asked about (#9038).
     landing: Mutex<Option<Landing>>,
+    /// How long each read of the forge was given, in turn.
+    waited: Mutex<Vec<std::time::Duration>>,
 }
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
@@ -106,6 +108,7 @@ impl Fake {
             landed_waits: Mutex::new(None),
             counted: Mutex::new(Vec::new()),
             landing: Mutex::new(Some(Landing::Open)),
+            waited: Mutex::new(Vec::new()),
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -156,7 +159,13 @@ impl Project for Fake {
     fn holds(&self) -> &MergeHolds {
         &self.holds
     }
-    fn read(&self, on: &OnForge, number: u64) -> Result<mergehold::Read, String> {
+    fn read(
+        &self,
+        on: &OnForge,
+        number: u64,
+        within: std::time::Duration,
+    ) -> Result<mergehold::Read, String> {
+        self.waited.lock().unwrap().push(within);
         assert_eq!(
             (on.path.as_str(), on.forge.host.as_str()),
             ("o/r", "github.com")
@@ -213,6 +222,45 @@ fn refused(answer: Answer) -> String {
         Answer::No { why } => why,
         other => panic!("no ask was raised, so no MergeHeld: {other:?}"),
     }
+}
+
+/// [`answer_within`] as a hook asks it: the forge read within the hook's wait.
+fn answer(project: &dyn Project, ask: &MergeAsk) -> Answer {
+    answer_within(project, ask, mergehold::THE_FORGE_IS_READ_WITHIN)
+}
+
+/// #9317: a hook waits on its merge's read for [`mergehold::THE_FORGE_IS_READ_WITHIN`], but a
+/// merge the forge route hands over has no hook waiting, so its read is given the time a cold
+/// read of the forge takes, as the window's re-reads are. The route answers through
+/// `handed`, which reads within the second.
+#[test]
+fn only_a_hooks_merge_is_read_within_the_hooks_wait() {
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    assert!(matches!(
+        answer_within(
+            &project,
+            &project.ask(12),
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN
+        ),
+        Answer::MergeHeld { .. }
+    ));
+    super::reread(&project, 4, "o/r", 12, HEAD, Reread::Watches).expect("re-read");
+
+    assert_eq!(
+        *project.waited.lock().unwrap(),
+        [
+            mergehold::THE_FORGE_IS_READ_WITHIN,
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+        ]
+    );
+    assert!(
+        mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN >= mergehold::THE_FORGE_IS_READ_WITHIN * 5
+    );
 }
 
 #[test]

@@ -306,6 +306,35 @@ fn the_runs_own_id_is_read_as_the_run_so_two_nights_read_the_same() {
 }
 
 #[test]
+fn the_runs_id_percent_encoded_in_a_link_headers_url_is_read_as_the_run() {
+    // GitHub's commit list pages with `sha=<branch>` in its `Link` URLs, the `/`s spelled `%2F`
+    // (#9316): the `F` of an escape is no letter of the run's word.
+    let night = |run: &str| {
+        let link = format!(
+            "<https://api.github.com/repositories/777/commits?sha=live%2F{run}%2Fj4&page=2>; \
+             rel=\"next\", <https://api.github.com/repositories/777/commits?sha=live%2f{run}%2fj4\
+             &page=1>; rel=\"last\""
+        );
+        Normaliser::new("fixture-org", "api")
+            .run(run)
+            .headers(&pairs(&[("Link", link.as_str())]))
+    };
+    let got = night("4242");
+    assert_eq!(got, night("8686"));
+    assert!(!got["Link"].contains("4242"), "{got:?}");
+    assert!(got["Link"].contains("sha=live%2F<run>%2Fj4"), "{got:?}");
+    assert!(got["Link"].contains("sha=live%2f<run>%2fj4"), "{got:?}");
+    // An escape still ends only the word before: digits that merely hold the run's are kept.
+    let other = Normaliser::new("fixture-org", "api")
+        .run("42")
+        .headers(&pairs(&[(
+            "Link",
+            "<https://x/commits?sha=live%2F4242%2Fj4>; rel=\"next\"",
+        )]));
+    assert!(other["Link"].contains("live%2F4242%2Fj4"), "{other:?}");
+}
+
+#[test]
 fn the_number_41_and_the_string_41_are_different_after_naming() {
     let number = real().body(&json!({"id": 41}), &[]).unwrap();
     let string = real().body(&json!({"id": "41"}), &[]).unwrap();

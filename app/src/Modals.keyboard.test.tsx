@@ -505,6 +505,8 @@ describe("what a keyboard reaches in the window's modal surfaces", () => {
           install: () => {},
           choose: () => {},
           restart: () => {},
+          shown: 0,
+          show: () => {},
         }}
       />,
     );
@@ -531,6 +533,8 @@ describe("what a keyboard reaches in the window's modal surfaces", () => {
           install: () => {},
           choose: () => {},
           restart: () => {},
+          shown: 0,
+          show: () => {},
         }}
         chats={[{ key: "a/1", name: "ide.1", harness: "claude", cwd: null, state: "running" }]}
       />,

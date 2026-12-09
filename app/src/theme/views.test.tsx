@@ -1343,7 +1343,6 @@ const STATES: State[] = [
     answers: {
       gitlab_access_list: {
         rows: [{ host: "git.acme.internal", personas: ["steward"], by_hand: [] }],
-        personas: ["steward", "reviewer"],
       },
     },
     drawn: /git\.acme\.internal/,

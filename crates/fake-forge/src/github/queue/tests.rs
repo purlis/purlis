@@ -740,17 +740,49 @@ fn the_graphql_merge_pins_the_head_merges_by_method_and_reads_back_as_merged() {
     fx.no_unknown();
 }
 
+/// GitHub refuses auto-merge in a repo that does not allow it, and on a base no rule protects
+/// (the forge-live run read the second on github.com, 2026-12-09); past those, and to disable
+/// it, auto-merge stays unmodelled with an unknown row that says why.
 #[test]
-fn auto_merge_stays_unmodelled_with_an_unknown_row_that_says_why() {
+fn auto_merge_is_refused_as_github_refuses_it_and_otherwise_stays_unmodelled() {
     let fx = Fx::new();
     fx.pull_from("fix", "fix.txt");
-    for mutation in ["enablePullRequestAutoMerge", "disablePullRequestAutoMerge"] {
-        let body = fx.queue_gql(&format!(
-            "mutation {{ {mutation}(input: {{pullRequestId: \"PR_1\"}}) {{ clientMutationId }} }}"
-        ));
-        let message = body["errors"][0]["message"].as_str().unwrap().to_owned();
-        assert!(message.contains("auto-merge"), "{mutation}: {body:#}");
-    }
+    let enable = || {
+        fx.queue_gql(
+            "mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"PR_1\", \
+             mergeMethod: REBASE}) { clientMutationId } }",
+        )
+    };
+    let message = |body: &Value| body["errors"][0]["message"].as_str().unwrap().to_owned();
+
+    let not_allowed = enable();
+    assert_eq!(
+        message(&not_allowed),
+        "Pull request Auto merge is not allowed for this repository",
+        "{not_allowed:#}"
+    );
+    assert_eq!(not_allowed["errors"][0]["type"], "UNPROCESSABLE");
+
+    fx.forge.set_allow_auto_merge(true);
+    let repo = fx.send("GET", "https://api.github.com/repos/acme/app", vec![], b"");
+    assert_eq!(repo.body["allow_auto_merge"], true, "{}", repo.body);
+    let unprotected = enable();
+    assert_eq!(
+        message(&unprotected),
+        "Pull request Protected branch rules not configured for this branch",
+        "{unprotected:#}"
+    );
+    assert_eq!(unprotected["errors"][0]["type"], "UNPROCESSABLE");
+    assert!(fx.forge.unknown().is_empty(), "{:?}", fx.forge.unknown());
+
+    fx.forge.merge_queue().require("main");
+    let on_a_rule = enable();
+    assert!(message(&on_a_rule).contains("auto-merge"), "{on_a_rule:#}");
+    let disabled = fx.queue_gql(
+        "mutation { disablePullRequestAutoMerge(input: {pullRequestId: \"PR_1\"}) { \
+         clientMutationId } }",
+    );
+    assert!(message(&disabled).contains("auto-merge"), "{disabled:#}");
     assert_eq!(fx.forge.unknown().len(), 2, "{:?}", fx.forge.unknown());
     assert_eq!(fx.get("pulls/1").body["auto_merge"], Value::Null);
 }

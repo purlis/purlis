@@ -453,8 +453,8 @@ fn started_line_declaring(
 ) -> (Line, Option<tools::Resolved>, Started) {
     let mut it = started_as(Harness::ClaudeCode, Os::MacOs, Some("dev"));
     if declares_glab {
-        let declared = ["glab".to_owned()];
-        it.applied.tools = tools::guard_forges(None, &it.root, "dev", &[], &declared).map(Box::new);
+        // A declared glab that is not ready is guarded as an undeclared one is (G8 of #7133).
+        it.applied.tools = tools::guard_forges(None, &it.root, "dev").map(Box::new);
     }
     let route = inputs_over(&it, forges);
     // The CA the app made for the run, which the wiring copies.

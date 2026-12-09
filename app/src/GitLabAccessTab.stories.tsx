@@ -10,19 +10,14 @@ import { GitLabAccessTab } from "./GitLabAccessTab";
 
 const NONE: GitlabShown = {
   rows: [{ host: "git.acme.internal", personas: [], by_hand: [] }],
-  personas: ["steward", "reviewer"],
 };
 const SET_UP: GitlabShown = {
   rows: [{ host: "git.acme.internal", personas: ["steward"], by_hand: [] }],
-  personas: ["steward", "reviewer"],
 };
 
 function fake(shown: GitlabShown) {
   mockIPC((cmd) => {
     if (cmd === "gitlab_access_list") return shown;
-    if (cmd === "gitlab_access_lines") {
-      return '[sandbox.personas.steward.tools]\nglab = { vault = "steward", as = "GITLAB_TOKEN env" }';
-    }
     throw new Error(`nothing fakes ${cmd}`);
   });
 }

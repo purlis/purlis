@@ -1,0 +1,37 @@
+{
+  "source": "hand-written from the documented shape, GitHub REST API version 2022-11-28, docs.github.com/en/rest, issues: List repository issues (state, sort=updated, direction=asc, since; pull requests are listed too and carry pull_request); not recorded from github.com",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/issues?state=open&sort=updated&direction=asc&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 1003, \"node_id\": \"I_kwDOAcme3\", \"number\": 3, \"title\": \"Port the picker\", \"state\": \"open\", \"html_url\": \"https://github.com/acme/api/issues/3\", \"labels\": [{\"name\": \"bug\"}], \"milestone\": {\"number\": 4, \"node_id\": \"MI_kwDOAcme4\", \"title\": \"M4\", \"state\": \"open\", \"due_on\": \"2026-12-01T08:00:00Z\"}, \"assignees\": [{\"login\": \"octocat\"}], \"updated_at\": \"2026-03-01T10:00:00Z\"}, {\"id\": 1004, \"node_id\": \"PR_kwDOAcme4\", \"number\": 4, \"title\": \"Draft the picker\", \"state\": \"open\", \"html_url\": \"https://github.com/acme/api/pull/4\", \"labels\": [], \"milestone\": null, \"assignees\": [], \"updated_at\": \"2026-05-01T08:00:00Z\", \"pull_request\": {\"url\": \"https://api.github.com/repos/acme/api/pulls/4\"}}, {\"id\": 1012, \"node_id\": \"I_kwDOAcme12\", \"number\": 12, \"title\": \"Picker keys\", \"state\": \"open\", \"html_url\": \"https://github.com/acme/api/issues/12\", \"labels\": [], \"milestone\": null, \"assignees\": [], \"updated_at\": \"2026-11-20T09:00:00Z\"}]",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/issues?state=all&sort=updated&direction=asc&since=2026-09-10T00%3A00%3A00Z&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 1009, \"node_id\": \"I_kwDOAcme9\", \"number\": 9, \"title\": \"The picker crashes on an empty list\", \"state\": \"closed\", \"html_url\": \"https://github.com/acme/api/issues/9\", \"labels\": [], \"milestone\": null, \"assignees\": [], \"updated_at\": \"2026-10-02T12:00:00Z\", \"state_reason\": \"completed\"}, {\"id\": 1012, \"node_id\": \"I_kwDOAcme12\", \"number\": 12, \"title\": \"Picker keys\", \"state\": \"open\", \"html_url\": \"https://github.com/acme/api/issues/12\", \"labels\": [], \"milestone\": null, \"assignees\": [], \"updated_at\": \"2026-11-20T09:00:00Z\"}, {\"id\": 1020, \"node_id\": \"PR_kwDOAcme20\", \"number\": 20, \"title\": \"Fix the picker crash\", \"state\": \"closed\", \"html_url\": \"https://github.com/acme/api/pull/20\", \"labels\": [], \"milestone\": null, \"assignees\": [], \"updated_at\": \"2026-11-25T00:00:00Z\", \"pull_request\": {\"url\": \"https://api.github.com/repos/acme/api/pulls/20\"}}]",
+        "err": ""
+      }
+    }
+  ]
+}

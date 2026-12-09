@@ -183,6 +183,12 @@ impl FakeForge {
         self.model().github.delete_branch_on_merge = on;
     }
 
+    /// Whether a pull request may be set to merge itself, as the repository's "allow
+    /// auto-merge" setting says (off by default, as GitHub's is).
+    pub fn set_allow_auto_merge(&self, on: bool) {
+        self.model().github.auto_merge_allowed = on;
+    }
+
     /// **GitHub's default commit text** of pull request `number` merged by `method`, as
     /// `(title, body)`: a merge commit's `Merge pull request #N from owner/branch` over the
     /// pull request's title; a squash's commit title and `(#N)`, over its commit messages (or,
