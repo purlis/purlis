@@ -216,7 +216,9 @@ the sign-in. With one login on:
   are not refused.
 - **Agent identity and GitLab access** no longer set anything up, and their tabs offer no setup:
   they show what was set up before, and remove it. The organization's GitHub App stays installed,
-  untouched: an owner may uninstall it.
+  untouched: an owner may uninstall it. GitLab access's setup is gone altogether, not only refused:
+  at your own terminal, `purlis gitlab access` lists your project's GitLab hosts and
+  `purlis gitlab access <host> --remove` takes a token set up before away.
 - **Pool setup's Forge sign-in step** (once Agent identity) is done once you are signed in to the
   forge your repos are on, as Settings › Accounts reads it, and signs you in in place. A setup
   saved with the step skipped stays skipped. A chat on a pool keeps its runner's token connection

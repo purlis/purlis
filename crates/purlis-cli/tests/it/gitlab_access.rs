@@ -1,10 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! `purlis gitlab access` (#1349 part 2): the command line of GitLab access, from the one module
-//! the window uses. A chat whose sandbox holds the person's own credentials back gets a GitLab
-//! token only from a vault, so this keeps one in a persona's vault and declares `glab` for it, on
-//! the host the project's clone has a remote on. Every token in here is fabricated.
+//! `purlis gitlab access` (#1349, retired by ADR 0128, G8 of #7133): the command line of GitLab
+//! access, from the one module the window uses. Chats no longer get a GitLab token, so it sets
+//! nothing up: it lists the project's GitLab hosts, and takes away a token an older build kept in a
+//! persona's vault with the `glab` line it wrote. Every token in here is fabricated.
 
 #![cfg(unix)]
 
@@ -112,99 +112,92 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
+/// The `glab` line the retired flow wrote for `dev` on [`HOST`], and its token in dev's vault: a
+/// project set up before One login.
+fn set_up_before(tmp: &tempfile::TempDir) {
+    let root = tmp.path().join("plane");
+    let manifest = root.join("charter.toml");
+    std::fs::write(
+        &manifest,
+        format!(
+            "{}\n[sandbox.personas.dev.tools]\nglab = {{ vault = \"dev\", as = \"GITLAB_TOKEN env\", \
+             key = \"gitlab-token-{HOST}\", host = \"{HOST}\" }}\n",
+            read(&manifest)
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".charter/vaults/dev.json"),
+        format!("{{\"gitlab-token-{HOST}\": \"{TOKEN}\"}}"),
+    )
+    .unwrap();
+}
+
 #[test]
-fn it_names_each_gitlab_host_the_projects_clones_are_on_and_whether_chats_have_a_token() {
+fn it_names_each_gitlab_host_the_projects_clones_are_on_and_offers_no_setup() {
     let tmp = plane();
     let out = gitlab(&tmp, &[], None);
     assert!(out.status.success(), "{}", said(&out));
     let err = said(&out);
-    assert!(
-        err.contains(&format!("{HOST}: no token for chats")),
-        "{err}"
-    );
-    assert!(
-        err.contains(&format!("purlis gitlab access {HOST} --persona")),
-        "{err}"
-    );
+    assert!(err.contains(&format!("{HOST}: no token set up.")), "{err}");
+    assert!(!err.contains("--persona"), "{err}");
 }
 
-// The old route, retired under the one login (ADR 0128): `purlis gitlab access` sets up nothing.
-#[cfg(not(feature = "forge-wiring"))]
 #[test]
-fn it_keeps_the_token_in_the_personas_vault_and_declares_glab_and_says_what_is_left_to_allow() {
-    let tmp = plane();
-    let root = tmp.path().join("plane");
-    let out = gitlab(
-        &tmp,
-        &[HOST, "--persona", "dev", "--stdin"],
-        Some(&format!("{TOKEN}\n")),
-    );
-    let err = said(&out);
-    assert!(out.status.success(), "{err}");
-    assert!(!err.contains(TOKEN), "{err}");
-    assert!(!String::from_utf8_lossy(&out.stdout).contains(TOKEN));
-    // The vault holds it, under the host's key; the project's file holds the line, not the token.
-    assert!(read(&root.join(".charter/vaults/dev.json")).contains(TOKEN));
-    let file = read(&root.join("charter.toml"));
-    assert!(!file.contains(TOKEN), "{file}");
-    assert!(file.contains("glab = {"), "{file}");
-    assert!(file.contains("as = \"GITLAB_TOKEN env\""), "{file}");
-    assert!(file.contains(&format!("host = \"{HOST}\"")), "{file}");
-    // The Allow is the person's, in the window.
-    assert!(err.contains("Allow glab for dev"), "{err}");
-    let listed = gitlab(&tmp, &[], None);
-    assert!(
-        said(&listed).contains(&format!("{HOST}: set up for dev")),
-        "{}",
-        said(&listed)
-    );
-    // And it comes away again, token and line.
-    let out = gitlab(&tmp, &[HOST, "--remove"], None);
-    assert!(out.status.success(), "{}", said(&out));
-    assert!(!read(&root.join(".charter/vaults/dev.json")).contains(TOKEN));
-    assert!(!read(&root.join("charter.toml")).contains("glab"));
-}
-
-// The old route, retired under the one login (ADR 0128): `purlis gitlab access` sets up nothing.
-#[cfg(not(feature = "forge-wiring"))]
-#[test]
-fn it_sets_up_nothing_for_a_host_the_project_is_not_on_or_a_token_that_is_not_one() {
+fn naming_a_host_sets_nothing_up_and_says_to_sign_in() {
     let tmp = plane();
     let root = tmp.path().join("plane");
     let before = read(&root.join("charter.toml"));
-    for (args, stdin, words) in [
-        (
-            &["gitlab.com", "--persona", "dev", "--stdin"][..],
-            TOKEN,
-            "isn't a GitLab host the project's clones are on",
-        ),
-        (
-            &[HOST, "--persona", "dev", "--stdin"],
-            "two words",
-            "isn't a GitLab token",
-        ),
-        (&[HOST, "--stdin"], TOKEN, "Name the persona"),
-    ] {
-        let out = gitlab(&tmp, args, Some(stdin));
-        let err = said(&out);
-        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
-        assert!(err.contains(words), "{args:?}: {err}");
-        assert!(!err.contains(TOKEN), "{args:?}: {err}");
-    }
+    let out = gitlab(&tmp, &[HOST], Some(TOKEN));
+    let err = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("Settings › Accounts"), "{err}");
+    assert!(
+        err.contains(&format!("purlis gitlab access {HOST} --remove")),
+        "{err}"
+    );
     assert_eq!(read(&root.join("charter.toml")), before);
+    assert_eq!(read(&root.join(".charter/vaults/dev.json")), "{}");
+    // The setup's flags are gone.
+    let out = gitlab(&tmp, &[HOST, "--persona", "dev", "--stdin"], Some(TOKEN));
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
     assert_eq!(read(&root.join(".charter/vaults/dev.json")), "{}");
 }
 
-/// A sandboxed chat never gives itself a token: the command is the person's, refused before any
-/// vault or project file is read, and the vault and the file are as they were.
+#[test]
+fn removing_takes_the_token_and_the_glab_line_an_older_build_set_up_away() {
+    let tmp = plane();
+    let root = tmp.path().join("plane");
+    set_up_before(&tmp);
+    let listed = said(&gitlab(&tmp, &[], None));
+    assert!(
+        listed.contains(&format!("{HOST}: a token set up before is kept for dev")),
+        "{listed}"
+    );
+    let out = gitlab(&tmp, &[HOST, "--remove"], None);
+    assert!(out.status.success(), "{}", said(&out));
+    let manifest = read(&root.join("charter.toml"));
+    assert!(!manifest.contains("gitlab-token-"), "{manifest}");
+    let vault = read(&root.join(".charter/vaults/dev.json"));
+    assert!(!vault.contains(TOKEN), "{vault}");
+    // Nothing of purlis's is left, so a second removal is refused.
+    assert_eq!(
+        gitlab(&tmp, &[HOST, "--remove"], None).status.code(),
+        Some(1)
+    );
+}
+
+/// A sandboxed chat never takes the person's token away either: the command is the person's,
+/// refused before any vault or project file is read, and the vault and the file are as they were.
 #[test]
 fn a_sandboxed_chat_is_refused_and_changes_nothing() {
     let tmp = plane();
     let root = tmp.path().join("plane");
+    set_up_before(&tmp);
     let before = read(&root.join("charter.toml"));
-    let mut command = support::purlis();
-    command
-        .args(["gitlab", "access", HOST, "--persona", "dev", "--stdin"])
+    let vault = read(&root.join(".charter/vaults/dev.json"));
+    let out = support::purlis()
+        .args(["gitlab", "access", HOST, "--remove"])
         .current_dir(&root)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -212,17 +205,9 @@ fn a_sandboxed_chat_is_refused_and_changes_nothing() {
         .env("CHARTER_ROOT", &root)
         .env("CHARTER_PLANE_FENCE", tmp.path())
         .env("PURLIS_SANDBOXED", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().expect("the binary runs");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(TOKEN.as_bytes())
+        .stdin(Stdio::null())
+        .output()
         .unwrap();
-    let out = child.wait_with_output().unwrap();
     let err = said(&out);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(err.contains("sandboxed chat"), "{err}");
@@ -230,5 +215,5 @@ fn a_sandboxed_chat_is_refused_and_changes_nothing() {
     assert!(err.contains("own terminal"), "{err}");
     assert!(!err.contains(TOKEN), "{err}");
     assert_eq!(read(&root.join("charter.toml")), before);
-    assert_eq!(read(&root.join(".charter/vaults/dev.json")), "{}");
+    assert_eq!(read(&root.join(".charter/vaults/dev.json")), vault);
 }

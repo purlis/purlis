@@ -311,8 +311,6 @@ pub const WINDOW_ONLY: &[&str] = &[
     "agent_identities",
     "agent_identity_remove",
     "gitlab_access_list",
-    "gitlab_access_lines",
-    "gitlab_access_set",
     "gitlab_access_remove",
     // The browser sign-in to gitlab.com (#730, ADR 0077 §3): it opens the person's browser and
     // a loopback listener on this machine, and ends with a token in the keychain. No link

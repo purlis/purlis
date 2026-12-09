@@ -1039,8 +1039,6 @@ export const commands = {
 	agentIdentities: __WINDOW_ONLY_RESULT,
 	agentIdentityRemove: __WINDOW_ONLY_RESULT,
 	gitlabAccessList: __WINDOW_ONLY_RESULT,
-	gitlabAccessLines: __WINDOW_ONLY_RESULT,
-	gitlabAccessSet: __WINDOW_ONLY_RESULT,
 	gitlabAccessRemove: __WINDOW_ONLY_RESULT,
 	forgePkceSignIn: __WINDOW_ONLY_RESULT,
 	forgePkceSignInCancel: __WINDOW_ONLY,
@@ -8097,12 +8095,6 @@ export type GitPresence = { kind: "present" } |
 /**  No git. `install` is how this machine gets one. */
 { kind: "missing"; install: GitInstall };
 
-/**  What setting up did. */
-export type GitlabFinished = {
-	/**  Personas with an Allow of their own still to give. */
-	to_allow: string[],
-};
-
 /**  One GitLab host of the project's clones. */
 export type GitlabRow = {
 	host: string,
@@ -8115,7 +8107,6 @@ export type GitlabRow = {
 /**  What the tab draws. */
 export type GitlabShown = {
 	rows: GitlabRow[],
-	personas: string[],
 };
 
 /**
