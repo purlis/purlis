@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796802304783,
+  "lastUpdate": 1796808230059,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73794,6 +73794,48 @@ window.BENCHMARK_DATA = {
             "value": 102.34957600000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.665, 100.946, 102.350, 102.541, 102.754 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2f04bea7b8347935638d78e6abd236f8d903b7b4",
+          "message": "GitLab: a repo that does not name merge_trains_enabled is never merged past a train (#9289) (#9324)\n\n* GitLab live contract: follow gitlab.com on four drifts (part of #8842)\n\n- about: the GitLab recording names enforce_auth_checks_on_uploads, as\n  gitlab.com tells a Developer; the adapter already read it.\n- create: gitlab.com gives an issue's web_url as /-/work_items/N. The\n  adapter keeps the URL GitLab returns; the scene and recordings follow,\n  and panelinks reads a /-/work_items/N page as the issue's own page.\n- lands_through_queue: a Developer on gitlab.com Free is told no\n  merge_trains_enabled, and nothing it can read proves no train exists,\n  so the refusal stays; the live scene expects it (Scene::queue_named),\n  and docs/forges.md no longer says an absent field is no.\n- top_level: names come back in byte order on both forges; GitLab lists\n  folders first, and its recording now does too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BDZHYDM28PF1FV5CZ213CV\nPurlis-Persona: steward\n\n* GitLab: a repo that does not name merge_trains_enabled is never merged past a train (#9289)\n\nrequest_auto_merge and merge_when_ready read an absent merge_trains_enabled\nas \"no train\", while lands_through_queue read it as unknown and refused.\nGitLab leaves the field out for a token that cannot read the repo's settings\nand on a tier that does not report trains, so a Developer token on a Premium\nproject could merge directly past a train.\n\nAll three now share one reading (merge_train: Some(bool), or None for\nunknown) and one refusal (train_unknown). An unknown merges nothing directly\nand asks GitLab to merge nothing later: request_auto_merge answers an error\nafter reading the project, merge_when_ready answers Refused where it would\nhave merged, and lands_through_queue refuses as before. Each is landed by a\nperson.\n\nRecorded contract scenes with the field absent, one per path\n(*.unknown_train.json). The recordings and inline answers that stand for a\nrepo with no train now name merge_trains_enabled: false. The contract cases\nfor request_auto_merge and merge_when_ready take the same unnamed-train\nbranch as lands_through_queue, for the live GitLab fixture once #8842\nprovisions it. docs/forges.md states the rule.\n\nCloses #9289. Part of #8842.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BHPK72NDV6BMHZXH7HQM1N\nPurlis-Persona: steward\n\n* GitLab: the it fixtures that stand for a repo with no train name merge_trains_enabled: false (#9289)\n\nThe gitlab_project helper of a_pr_is_opened_or_updated_and_set_to_auto_merge\n(four tests) and the pr-merge save look in a_pr_mode_save_keeps_one_pr_open\nanswered a project with no merge_trains_enabled and expected a merge, which\n#9289 now refuses. They now say false. docs/forges.md's merge_when_ready and\nrequest_auto_merge rows state the absent-field refusal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9BMRC19BCMY6VKYYMCXXCKG\nPurlis-Persona: steward\n\n* GitLab: a Community Edition instance has no merge train, so an unnamed one lands there (#9289)\n\nWhere the project answer leaves out merge_trains_enabled, GET metadata is\nread: enterprise: false (the Community Edition, which has no trains) lands\nwith none on all three paths. gitlab.com, Free included, says it is the\nEnterprise Edition and stays unknown, left to a person. The unknown_train\nscenes now answer metadata as gitlab.com does, and a new\nlands_through_queue.community_edition scene records the CE answer.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CM5YEW49V8WAXXRERGQVAX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T08:28:47Z",
+          "tree_id": "572fd87e94b49dbe15cbc8bc3ebf5f4ca5e2a134",
+          "url": "https://github.com/purlis/purlis/commit/2f04bea7b8347935638d78e6abd236f8d903b7b4"
+        },
+        "date": 1796808217828,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.573882,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.568, 0.574, 0.575, 0.582 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6161995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.448, 16.486, 16.616, 16.677, 16.827 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.58434600000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.280, 102.292, 102.584, 103.484, 103.567 ms"
           }
         ]
       }
