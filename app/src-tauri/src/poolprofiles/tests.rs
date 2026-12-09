@@ -1272,6 +1272,62 @@ fn an_older_runner_is_named_only_beside_the_refusal_it_made() {
     assert_eq!(not_reached.runner_behind, None);
 }
 
+/// **A sign-in on a runner of another version names its pool for what the window can offer**
+/// (#8650, #8711): an older runner for Replace the runner, a newer one for Update purlis, since
+/// replacing it would take it back, and one whose version could not be read for neither.
+#[test]
+fn a_runner_newer_than_this_desktop_is_named_ahead_and_never_behind() {
+    let why = "runner builds-1 runs purlis 0.3.0, and this desktop runs 0.2.0";
+    let newer = offering_limits(|| -> Result<(), String> {
+        Err(another_version("builds", why, Some("0.3.0"), "0.2.0"))
+    })
+    .unwrap_err();
+    assert_eq!(
+        newer.runner_ahead.map(|ahead| ahead.pool).as_deref(),
+        Some("builds")
+    );
+    assert_eq!(newer.runner_behind, None);
+    assert!(
+        newer.words.contains("The runner's purlis is the newer one")
+            && newer.words.contains("Update purlis"),
+        "{}",
+        newer.words
+    );
+
+    let older = offering_limits(|| -> Result<(), String> {
+        Err(another_version("builds", why, Some("0.1.0"), "0.2.0"))
+    })
+    .unwrap_err();
+    assert_eq!(
+        older.runner_behind.map(|behind| behind.pool).as_deref(),
+        Some("builds")
+    );
+    assert_eq!(older.runner_ahead, None);
+
+    let unread = offering_limits(|| -> Result<(), String> {
+        Err(another_version("builds", why, None, "0.2.0"))
+    })
+    .unwrap_err();
+    assert_eq!((unread.runner_behind, unread.runner_ahead), (None, None));
+}
+
+#[test]
+fn a_newer_cluster_runner_is_named_ahead_and_an_older_one_is_offered_no_replacing() {
+    let said = |theirs: &str| {
+        offering_limits(|| -> Result<(), String> {
+            Err(another_cluster_version("builds", "why", theirs, "0.2.0"))
+        })
+        .unwrap_err()
+    };
+    let newer = said("0.3.0");
+    assert_eq!(
+        newer.runner_ahead.map(|ahead| ahead.pool).as_deref(),
+        Some("builds")
+    );
+    let older = said("0.1.0");
+    assert_eq!((older.runner_behind, older.runner_ahead), (None, None));
+}
+
 /// **A start refused on its profile credential's Secret ask names that ask** (#5137), so the
 /// Start dialog fills it there: beside its own refusal alone, as a pool not reached is.
 #[test]

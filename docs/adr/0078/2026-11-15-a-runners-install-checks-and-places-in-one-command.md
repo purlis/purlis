@@ -34,8 +34,8 @@ implementation, to be confirmed*.
    knows its path and deletes it however the delivery ends, a connection cut off included. What it
    could not delete, a desktop that went away mid-delivery, the next probe deletes once it is a day
    old. *Decided in implementation, to be confirmed* (D-723-15).
-6. **A dev build's runner assets stay on the `dev` release for five dev builds**, not until the
-   next one. Their names carry their version, so an address never names another build's asset, and
+6. **A dev build's runner assets stay on the `dev` release for twenty dev builds**, not until the
+   next one (five until #8711, which made it twenty). Their names carry their version, so an address never names another build's asset, and
    a desktop a few dev builds behind still finds its own (`tools/dev-runner-assets.mjs`). Not a tag
    per dev build: `release.yml` creates, moves and deletes no tag. *Decided in implementation, to be
    confirmed* (D-723-16).

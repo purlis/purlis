@@ -9,7 +9,7 @@
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, type FormEvent } from "react";
-import { expect, fn } from "storybook/test";
+import { expect, fn, userEvent } from "storybook/test";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { SignInStrip, type RunnerOffer, type StripStep } from "./PoolSignIn";
 
@@ -24,6 +24,7 @@ function Strip({
   harness = "Claude Code",
   quiet,
   runner,
+  onUpdatePurlis,
 }: {
   step: StripStep;
   onPaste: (code: string) => void;
@@ -31,6 +32,8 @@ function Strip({
   quiet?: boolean;
   /** What the strip offers where the runner runs another version (#8650). */
   runner?: RunnerOffer;
+  /** Update purlis…, where the runner is newer and an update is waiting (#8711). */
+  onUpdatePurlis?: () => void;
 }) {
   const [code, setCode] = useState("");
   return (
@@ -62,6 +65,7 @@ function Strip({
         }
         onDeviceCode={() => undefined}
         runner={runner}
+        onUpdatePurlis={onUpdatePurlis}
         runnerActs={
           runner === undefined
             ? undefined
@@ -297,5 +301,39 @@ export const RunnerNotReplaced: Story = {
       ),
     ).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Replace the runner…" })).toBeEnabled();
+  },
+};
+
+/** Why the core refuses a sign-in on a runner newer than this desktop (#8711). */
+const NEWER: StripStep = {
+  at: "not-started",
+  why: "runner builds-462f87f1 runs purlis 0.5.2-dev.2780, and this desktop runs 0.5.2-dev.2719. The runner's purlis is the newer one, so purlis signs nothing in or out there itself. Update purlis, or sign in with Open in terminal.",
+};
+
+/**
+ * The runner runs a newer purlis and an update is waiting: Update purlis… takes Try again's
+ * place and opens the update dialog, which says what installing costs. Replacing the runner
+ * would take it back, so it is not offered (#8711).
+ */
+export const RunnerNewerUpdateWaiting: Story = {
+  args: { step: NEWER, runner: { state: "newer" }, onUpdatePurlis: fn() },
+  play: async ({ canvas, args }) => {
+    await expect(canvas.queryByRole("button", { name: "Replace the runner…" })).toBeNull();
+    const update = canvas.getByRole("button", { name: "Update purlis…" });
+    update.focus();
+    await expect(update).toHaveFocus();
+    await expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onUpdatePurlis).toHaveBeenCalledOnce();
+  },
+};
+
+/** The runner runs a newer purlis and no update is waiting yet: the words, and Try again (#8711). */
+export const RunnerNewerNothingWaiting: Story = {
+  args: { step: NEWER, runner: { state: "newer" } },
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByRole("button", { name: "Update purlis…" })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "Replace the runner…" })).toBeNull();
+    await expect(canvas.getByRole("button", { name: "Try again" })).toBeEnabled();
   },
 };
