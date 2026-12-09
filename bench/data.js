@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796840951672,
+  "lastUpdate": 1796841362460,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74130,6 +74130,48 @@ window.BENCHMARK_DATA = {
             "value": 101.869557,
             "unit": "ms",
             "extra": "median of 5 runs: 100.700, 101.206, 101.870, 102.382, 102.383 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7f7b0745e430bbebb35507c1aa452f8523269b73",
+          "message": "Dev runner manifest: own upload first; a newer runner offers Update purlis (#8711) (#9140)\n\n* Dev publish: this build's own manifest goes up on its own before dev.json (#8711)\n\nA run that died between the two uploads left dev.json naming a build whose\nown dev-<version>.json never appeared. The release.yml comments say the dev\nrelease keeps 20 builds, as KEPT in tools/dev-runner-assets.mjs does.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* The dev-desktop manifest test builds its URLs from Channel::Dev (#8711)\n\na_dev_desktop_behind_its_channel_reads_its_own_builds_manifest now reads\nChannel::Dev.release_endpoint and Channel::Dev.endpoint, served on loopback,\nand the gone manifest is a pruned older build's own name; a_dev_release\nanswers the paths it is given.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* Sign-in on a newer runner offers Update purlis… (#8711)\n\nA runner that runs a newer purlis than this desktop is marked runner_ahead,\nbeside runner_behind. Where an update is waiting, the sign-in strip offers\nUpdate purlis…, which opens the Updates dialog; replacing the runner is never\noffered there, since it would take the runner back.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* Bindings for runner_ahead, and the updates the window's other tests draw (#8711)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* DO NOT MERGE: the three #8711 fixes switched off, to see their tests fail in CI\n\nReverted in the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* DO NOT MERGE: the switched-off fixes, now compiling clean\n\nThe first red commit left version unused, so every Rust job failed to compile.\nEach switch-off now fails only its own test. Reverted next.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* Switch the three #8711 fixes back on, and rustfmt the point 1 test\n\nCI on 95841501cb showed each fix's own test fail with it off:\na_dev_publish_uploads_its_own_manifest_after_its_assets_and_before_the_channels,\na_runner_newer_than_this_desktop_is_named_ahead_and_never_behind and\na_dev_desktop_behind_its_channel_reads_its_own_builds_manifest, and the\nPoolSignIn unit test. The fmt job also showed the point 1 test needed\ncargo fmt, done here.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* Review: say which purlis is newer, and mark a newer cluster runner too (#8711)\n\nThe newer-runner refusal read as if this desktop's version were the newer one.\nA pool on a cluster whose runner is newer was refused with no mark, so it got\nno Update purlis…; an older one keeps today's words, since Replace the runner\nis a container pool's act. runnerinstall.rs said the dev release keeps five\nbuilds' runner assets; it keeps 20.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* Story baselines for the sign-in strip's newer-runner states (#8711)\n\nDrawn by the stories run of b46caeda03 and taken with\ntools/story-baselines-pull.mjs; each picture looked at.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* ADR 0078 amendment: a dev build's runner assets stay for twenty builds (#8711)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n* Review nits: name the pool-on-another-version type for what it is, say the older-runner sentence once (#8711)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M93GPBR40CHH7RMVGM5NMQ8W\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T17:46:49Z",
+          "tree_id": "a8b317b89ea49e33627b5460b00c92f9409d5078",
+          "url": "https://github.com/purlis/purlis/commit/7f7b0745e430bbebb35507c1aa452f8523269b73"
+        },
+        "date": 1796841350659,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.537644,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.527, 0.534, 0.538, 0.539, 0.545 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1469375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.023, 16.025, 16.147, 16.246, 16.277 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.29246,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.720, 101.785, 102.292, 102.480, 102.960 ms"
           }
         ]
       }
