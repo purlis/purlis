@@ -235,7 +235,7 @@ fn a_chats_write_through_its_route_is_listed_and_its_read_is_not() {
 
 #[test]
 fn a_graphql_mutation_is_a_write_named_by_its_field_and_a_query_is_not() {
-    let mutation = Call::graphql(
+    let mutation = Call::mutation(
         "mutation($id:ID!){ enqueuePullRequest(input:{pullRequestId:$id}){ clientMutationId } }",
         Vec::new(),
         crate::forge::LIST_TIMEOUT,
@@ -251,4 +251,47 @@ fn a_graphql_mutation_is_a_write_named_by_its_field_and_a_query_is_not() {
         line_of(&Caller::window(), &github(), &mutation, Outcome::Done, None).operation,
         "graphql enqueuePullRequest"
     );
+}
+
+/// Every GraphQL mutation purlis sends, as its backend holds the document, and the field it is
+/// listed by. graphql_client keeps a file's text whole, so a document from `queries/` opens with
+/// its `#` comment.
+fn mutations_purlis_sends() -> [(&'static str, &'static str); 7] {
+    use crate::forge::github::graphql;
+    use crate::forge::gitlab::work;
+    [
+        (graphql::enqueue::QUERY, "enqueuePullRequest"),
+        (graphql::add_project_item::QUERY, "addProjectV2ItemById"),
+        (
+            graphql::set_project_field::QUERY,
+            "updateProjectV2ItemFieldValue",
+        ),
+        (crate::forge::github::ENABLE, "enablePullRequestAutoMerge"),
+        (work::SET_PARENT, "workItemUpdate"),
+        (work::SET_ITERATION, "issueSetIteration"),
+        (work::CREATE_WORK_ITEM, "workItemCreate"),
+    ]
+}
+
+#[test]
+fn every_mutation_purlis_sends_is_listed_as_a_write_named_by_its_field() {
+    for (document, field) in mutations_purlis_sends() {
+        // As its backend builds it.
+        let call = Call::mutation(document, Vec::new(), crate::forge::LIST_TIMEOUT);
+        assert!(writes(&call), "not listed as a write: {document}");
+        assert_eq!(
+            line_of(&Caller::window(), &github(), &call, Outcome::Done, None).operation,
+            format!("graphql {field}"),
+            "{document}"
+        );
+    }
+}
+
+#[test]
+fn a_read_document_with_a_comment_is_no_write() {
+    use crate::forge::github::graphql;
+    for document in [graphql::merge_queue::QUERY, graphql::project::QUERY] {
+        let call = Call::graphql(document, Vec::new(), crate::forge::LIST_TIMEOUT);
+        assert!(!writes(&call), "{document}");
+    }
 }

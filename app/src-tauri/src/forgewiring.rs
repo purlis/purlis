@@ -518,6 +518,7 @@ impl ProjectContext {
         &self,
         served: &Served,
         quarantine: Option<&Quarantine>,
+        session: Option<u32>,
     ) -> Result<(Box<dyn purlis_core::heldact::HeldForge>, ForgeAccount), String> {
         let account = served.account.clone();
         let forge = Forge {
@@ -533,7 +534,9 @@ impl ProjectContext {
             config_root: self.config_root.clone(),
             account: account.clone(),
         });
-        Ok((held_forge(forge, person, files, workflow), account))
+        // The chat's id as its forge calls name it (`Caller::chat`), for the forge-write log.
+        let chat = session.map(|session| session.to_string());
+        Ok((held_forge(forge, person, files, workflow, chat), account))
     }
 
     /// The forge's REST API as `account`, its token checked.
@@ -603,7 +606,7 @@ pub fn branch_tip_as_the_person(
             "{repo_path} is not the repo this ask was raised for, so no branch of it is recorded"
         ));
     }
-    let (forge, _) = context.forge_of(&served, None)?;
+    let (forge, _) = context.forge_of(&served, None, None)?;
     match forge.branch_tip(&repo, &base)? {
         Some(tip) => Ok(tip.as_str().to_owned()),
         None => Err(format!(
@@ -637,7 +640,7 @@ impl HeldContext for ProjectContext {
         }
         let served = self.served(repo)?;
         let quarantine = self.quarantines.of(session, repo.as_str());
-        let (forge, account) = self.forge_of(&served, quarantine.as_deref())?;
+        let (forge, account) = self.forge_of(&served, quarantine.as_deref(), Some(session))?;
         let trees: Arc<dyn Trees> = match &quarantine {
             // The ask and the press read the default branch's tip again: where main moved since
             // the push was read, that commit is fetched with the route's own credential (#8243).
@@ -861,7 +864,7 @@ impl PushGate for CiPushGate {
         };
         let url = format!("https://{}/{}.git", served.repo.host, served.repo.path);
         let sources = |budget: std::time::Duration| -> Result<Sources, String> {
-            let (forge, _) = self.context.forge_of(&served, None)?;
+            let (forge, _) = self.context.forge_of(&served, None, None)?;
             // Each push fetches what changed since the last into the repo's own cache, all its
             // fetches within one deadline (inside the listener's connection total).
             let from = purlis_core::heldact::FromForge {

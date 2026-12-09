@@ -223,6 +223,22 @@ mod the_check {
     }
 
     #[test]
+    fn the_test_commit_is_listed_in_the_forge_write_log_as_the_windows() {
+        let store = tempfile::tempdir().unwrap();
+        let signer = Signer::generate().unwrap();
+        let recorded = signed("test_commit_verified", &signer);
+        crate::forge::writelog::listed_under(store.path(), || {
+            check_with_a_test_commit(&recorded, &github(), &signer, "octo/hello", &who(), WHEN)
+                .unwrap();
+        });
+        let listed = crate::forge::writelog::entries(store.path());
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].by, "window");
+        assert_eq!(listed[0].repo.as_deref(), Some("octo/hello"));
+        assert_eq!(listed[0].operation, "repos/{}/{}/git/commits");
+    }
+
+    #[test]
     fn a_test_commit_whose_email_github_does_not_know_is_not_verified_and_says_why() {
         let signer = Signer::generate().unwrap();
         let recorded = signed("test_commit_email_unverified", &signer);

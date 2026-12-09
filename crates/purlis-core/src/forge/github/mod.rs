@@ -29,7 +29,7 @@ use super::{
 // `WorkItems::read` (FW-6a) calls the reads; the writes, and the board queries, have only their
 // tests until the seam takes them, so the compiler would call them dead.
 #[allow(dead_code)]
-mod graphql;
+pub(crate) mod graphql;
 mod making;
 #[cfg(test)]
 mod mergeability_tests;
@@ -73,7 +73,7 @@ const SETTINGS: &str = "query($owner:String!,$name:String!,$number:Int!){reposit
 
 /// Turn auto-merge on for one PR, at one head: `expectedHeadOid` makes GitHub refuse if the
 /// branch has moved past the commit this save pushed.
-const ENABLE: &str = "mutation($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){clientMutationId}}";
+pub(crate) const ENABLE: &str = "mutation($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){clientMutationId}}";
 
 enum Paged {
     NotAnOrg,
@@ -1091,7 +1091,7 @@ impl Requests for GitHub {
                 "{doing}: no pull request #{number}"
             )));
         };
-        let call = Call::graphql(
+        let call = Call::mutation(
             ENABLE,
             vec![
                 Field::text("id", id),
@@ -1412,7 +1412,7 @@ impl Requests for GitHub {
         );
         let answer = self.0.ask(
             caller,
-            &Call::graphql(
+            &Call::mutation(
                 graphql::enqueue::QUERY,
                 vec![Field::text("id", id), Field::text("head", head_sha)],
                 LIST_TIMEOUT,

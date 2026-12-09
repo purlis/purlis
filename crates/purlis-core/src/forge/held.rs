@@ -76,18 +76,22 @@ pub trait WorkflowTransports: Send + Sync {
 
 /// **The held-act forge for `forge`**, as the person: `person` is the native transport the resolver
 /// built with the person's sign-in ([`CredentialTokens`] is the token source it gives it). `files`
-/// reads a held push's changes from the quarantine.
+/// reads a held push's changes from the quarantine. `chat` is the id of the chat whose ask this
+/// forge reads and performs, when it is one: each write it makes is listed in the forge-write log
+/// as the window's, with that chat ([`super::writelog`], #741).
 pub fn held_forge(
     forge: Forge,
     person: Arc<dyn Transport>,
     files: Arc<dyn TipFiles>,
     workflow: Arc<dyn WorkflowTransports>,
+    chat: Option<String>,
 ) -> Box<dyn HeldForge> {
     let rest = Rest {
         forge: forge.clone(),
         person,
         files,
         workflow,
+        chat,
     };
     match forge.kind {
         Kind::GitHub => Box::new(GitHubHeld(rest)),
@@ -100,6 +104,8 @@ struct Rest {
     person: Arc<dyn Transport>,
     files: Arc<dyn TipFiles>,
     workflow: Arc<dyn WorkflowTransports>,
+    /// The chat whose ask this is, for the forge-write log.
+    chat: Option<String>,
 }
 
 /// An answer: its JSON, or `None` for a 404.
@@ -110,10 +116,17 @@ impl Rest {
         self.forge.kind
     }
 
+    /// Every call a held act makes passes here: a write is listed in the forge-write log, as the
+    /// window's, since the person pressed it.
     fn send(&self, over: &dyn Transport, call: &Call) -> Answer {
-        let reply = over
-            .send(&self.forge, call)
-            .map_err(|why| why.said().to_owned())?;
+        let reply = super::writelog::send_listed(
+            over,
+            &self.forge,
+            call,
+            super::writelog::WINDOW,
+            self.chat.as_deref(),
+        )
+        .map_err(|why| why.said().to_owned())?;
         if reply.ok() {
             return Ok(Some(json_of(&reply)));
         }

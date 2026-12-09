@@ -10,15 +10,34 @@
 //!
 //! # Where a line comes from
 //!
-//! Two seams, and no call site of its own:
+//! Three seams, and no call site of its own:
 //!
 //! - **The forge seam**: every backend call passes [`super::backend`]'s one sender with its
 //!   [`Caller`], whichever transport carries it (the native one, whose network-log line is
 //!   written in `forge/http.rs`, the `gh`/`glab` fallback, or a recording). A write is listed
 //!   there with who asked and what the forge said.
+//! - **The window's own forge calls that are no backend's** pass [`send_listed`]: a held act's
+//!   tag, release, CI-file push through the API and fork (`forge::held`, listed as `window` with
+//!   the asking chat's id), and signing setup's key added or removed and its test commit
+//!   (`forge::signingkeys`, `signingsetup`).
 //! - **The forge route**: what a chat sends through its proxy is the proxy's
 //!   [`super::proxy::AuditRecord`], and each one that could write is listed here as it is
 //!   recorded, refused or let through, with the chat's id.
+//!
+//! A write is a REST call with a method, or a GraphQL mutation as its backend marked it
+//! ([`Call::mutation`]; ADR 0070): the log never reads a document to tell.
+//!
+//! # What is not listed
+//!
+//! - **purlis's own git pushes** (and clones and fetches): git's, not the forge API's. The
+//!   network log lists them (`netlog`, a `git` line).
+//! - **Token and sign-in calls**: an installation token minted or revoked (`forge::apptoken`,
+//!   `forge::agentidentity`), a device or OAuth sign-in, a token's refresh or revoke. They make
+//!   or end purlis's own credentials and change nothing in a repo or an account's content; the
+//!   network log lists them.
+//! - **The public-repo refusal covers comments only**: a comment a trigger makes
+//!   ([`super::backend`]'s one check). A crash report and a plane-save request are not comments
+//!   it covers, and are exempt.
 //!
 //! # What a line holds, and what it never holds
 //!
@@ -139,32 +158,46 @@ pub fn append(config_root: &Path, written: &Written) -> std::io::Result<()> {
     opened.write_all(line.as_bytes())
 }
 
-/// Whether `call` writes: a REST call with a method, or a GraphQL mutation.
+/// Whether `call` writes: a REST call with a method, or a GraphQL mutation as its backend
+/// marked it ([`Call::mutation`]).
 pub(super) fn writes(call: &Call) -> bool {
     match &call.endpoint {
         Endpoint::Rest { method, .. } => method.is_some(),
-        Endpoint::Graphql => mutation(call).is_some(),
+        Endpoint::Graphql => call.mutation,
     }
 }
 
-/// A GraphQL call's first mutation field, `enqueuePullRequest`, when its document is a mutation.
-fn mutation(call: &Call) -> Option<String> {
+/// A mutation's first field, `enqueuePullRequest`, which its line names: read past the
+/// document's opening `#` comments and blank lines, its operation's name and its variables.
+/// `None` where the document does not read so; the line then says `mutation`.
+fn mutation_field(call: &Call) -> Option<String> {
     let document = call.fields.iter().find_map(|field| match field {
         super::transport::Field::Text(name, value) if name == "query" => Some(value.as_str()),
         _ => None,
     })?;
-    let rest = document.trim_start().strip_prefix("mutation")?;
-    let (_, body) = rest.split_once('{')?;
-    let name: String = body
+    let mut rest = document.trim_start();
+    while let Some(comment) = rest.strip_prefix('#') {
+        rest = comment
+            .split_once('\n')
+            .map_or("", |(_, after)| after)
+            .trim_start();
+    }
+    let rest = rest.strip_prefix("mutation")?.trim_start();
+    // The operation's own name, `Enqueue`, then its variables, then the selection.
+    let rest = rest
+        .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        .trim_start();
+    let rest = match rest.strip_prefix('(') {
+        Some(variables) => variables.split_once(')')?.1.trim_start(),
+        None => rest,
+    };
+    let name: String = rest
+        .strip_prefix('{')?
         .trim_start()
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
-    Some(if name.is_empty() {
-        "mutation".to_string()
-    } else {
-        name
-    })
+    (!name.is_empty()).then_some(name)
 }
 
 /// The repo a REST path names: `repos/{owner}/{name}/…` on GitHub, `projects/{id}/…` on GitLab.
@@ -189,9 +222,12 @@ fn repo_of(kind: Kind, path: &str) -> Option<String> {
     }
 }
 
+/// The `by` of a write the person made in the window.
+pub const WINDOW: &str = "window";
+
 fn by_of(caller: &Caller) -> (&'static str, Option<String>) {
     let by = match caller.surface() {
-        Surface::Window => "window",
+        Surface::Window => WINDOW,
         Surface::Command => "command",
         Surface::Mcp => "mcp",
         Surface::Trigger => "trigger",
@@ -218,6 +254,18 @@ fn line_of(
     why: Option<String>,
 ) -> Written {
     let (by, chat) = by_of(caller);
+    line_by(by, chat, forge, call, outcome, why)
+}
+
+/// The line for `call`, a write `by` (and chat `chat`) asked of `forge`.
+fn line_by(
+    by: &str,
+    chat: Option<String>,
+    forge: &Forge,
+    call: &Call,
+    outcome: Outcome,
+    why: Option<String>,
+) -> Written {
     let (method, operation, repo) = match &call.endpoint {
         Endpoint::Rest { method, path } => (
             method.map_or("GET", |m| m.word()).to_string(),
@@ -226,7 +274,10 @@ fn line_of(
         ),
         Endpoint::Graphql => (
             "POST".to_string(),
-            format!("graphql {}", mutation(call).unwrap_or_default()),
+            format!(
+                "graphql {}",
+                mutation_field(call).unwrap_or_else(|| "mutation".to_string())
+            ),
             None,
         ),
     };
@@ -246,6 +297,32 @@ fn line_of(
 /// List what became of `call`, sent for `caller` to `forge`, when it is a write. A read is not
 /// listed.
 pub(super) fn sent(caller: &Caller, forge: &Forge, call: &Call, answer: &Result<Reply, NoAnswer>) {
+    let (by, chat) = by_of(caller);
+    sent_by(by, chat, forge, call, answer);
+}
+
+/// **Send `call` to `forge` over `transport`, and list it when it writes**, as `by` asked it (and
+/// chat `chat`, when a chat's ask it performs): for the window's own forge calls that pass no
+/// backend's sender, as a held act's and signing setup's.
+pub(crate) fn send_listed(
+    transport: &dyn super::transport::Transport,
+    forge: &Forge,
+    call: &Call,
+    by: &str,
+    chat: Option<&str>,
+) -> Result<Reply, NoAnswer> {
+    let answer = transport.send(forge, call);
+    sent_by(by, chat.map(str::to_string), forge, call, &answer);
+    answer
+}
+
+fn sent_by(
+    by: &str,
+    chat: Option<String>,
+    forge: &Forge,
+    call: &Call,
+    answer: &Result<Reply, NoAnswer>,
+) {
     if !writes(call) {
         return;
     }
@@ -259,7 +336,7 @@ pub(super) fn sent(caller: &Caller, forge: &Forge, call: &Call, answer: &Result<
         ),
         Err(NoAnswer::Timeout(_) | NoAnswer::Missing(_)) => (Outcome::Failed, None),
     };
-    record(&line_of(caller, forge, call, outcome, why));
+    record(&line_by(by, chat, forge, call, outcome, why));
 }
 
 /// List `call` as refused by purlis before it was sent, in `why`, purlis's own words.
