@@ -884,7 +884,7 @@ impl Requests for GitLab {
         let settings = self
             .0
             .ask(caller, &Call::get(&project, LIST_TIMEOUT), &doing)?;
-        let Some(train) = merge_train(&settings) else {
+        let Some(train) = self.train_of(caller, &settings) else {
             return Err(ForgeError::new(train_unknown(&doing)));
         };
         let squash = if settings["squash_option"] == "always" {
@@ -971,7 +971,6 @@ impl Requests for GitLab {
             settings["squash_option"].as_str(),
             Some("always" | "default_on")
         );
-        let train = merge_train(&settings);
         let mr = format!("{project}/merge_requests/{}", pr.number);
         let number = pr.number;
         let record = self.0.ask(
@@ -1073,7 +1072,7 @@ impl Requests for GitLab {
                 )));
             }
         }
-        let Some(train) = train else {
+        let Some(train) = self.train_of(caller, &settings) else {
             return Ok(Ready::Refused(train_unknown(&format!(
                 "reading whether {path} lands through a merge train"
             ))));
@@ -1153,7 +1152,8 @@ impl Requests for GitLab {
         let settings = self
             .0
             .ask(caller, &Call::get(&repo, LIST_TIMEOUT), &doing)?;
-        merge_train(&settings).ok_or_else(|| ForgeError::new(train_unknown(&doing)))
+        self.train_of(caller, &settings)
+            .ok_or_else(|| ForgeError::new(train_unknown(&doing)))
     }
 
     /// The merge call with `sha`, and **no** `merge_when_pipeline_succeeds` or `auto_merge`:
@@ -1623,6 +1623,20 @@ impl GitLab {
     /// it stays `Unknown`.
     fn instance(&self, caller: &Caller) -> Result<Instance, UnknownWhy> {
         Instance::of(&self.0.probe(caller, "metadata")?).ok_or(UnknownWhy::Unanswered)
+    }
+
+    /// Whether the repo lands through a merge train: its `merge_trains_enabled`
+    /// ([`merge_train`]), or, where the project answer leaves it out, `false` on an instance
+    /// that says it is the Community Edition, which has no merge trains (Premium and Ultimate
+    /// only, and only in the Enterprise Edition). Any other instance stays unknown: gitlab.com's
+    /// Free tier says it is the Enterprise Edition, and its requests are landed by a person.
+    fn train_of(&self, caller: &Caller, settings: &Value) -> Option<bool> {
+        merge_train(settings).or_else(|| {
+            let community = self
+                .instance(caller)
+                .is_ok_and(|instance| instance.enterprise == Some(false));
+            community.then_some(false)
+        })
     }
 
     /// FG-2's licence probe on a self-managed GitLab: `GET license` (`doc/api/license.md`),

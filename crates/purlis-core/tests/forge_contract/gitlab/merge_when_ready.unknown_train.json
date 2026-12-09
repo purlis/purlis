@@ -1,5 +1,5 @@
 {
-  "source": "GitLab 19.4 REST API docs, projects.md: Get a single project (merge_trains_enabled is Premium and Ultimate, and left out of the answer for a token that cannot read the project's settings); merge_requests.md: Get single MR, List merge request pipelines",
+  "source": "GitLab 19.4 REST API docs, projects.md: Get a single project (merge_trains_enabled is Premium and Ultimate, and left out of the answer for a token that cannot read the project's settings); merge_requests.md: Get single MR, List merge request pipelines; metadata.md: Get the metadata of a GitLab instance (gitlab.com is the Enterprise Edition)",
   "exchanges": [
     {
       "call": {
@@ -46,6 +46,22 @@
       "reply": {
         "code": 0,
         "out": "[{\"id\": 77, \"sha\": \"6dcb09b5b57875f334f61aebed695e2e4193db5e\", \"ref\": \"purlis/save\", \"source\": \"push\", \"status\": \"success\", \"web_url\": \"https://gitlab.com/acme/api/-/pipelines/77\"}]",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "metadata"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"version\": \"19.4.0-ee\", \"revision\": \"6d1c0b3a\", \"kas\": {\"enabled\": true}, \"enterprise\": true}",
         "err": ""
       }
     }

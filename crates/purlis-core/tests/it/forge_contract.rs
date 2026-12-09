@@ -2479,7 +2479,7 @@ fn every_method_of_the_seam_has_a_case_on_both_forges() {
 
 /// The recordings of one forge's own scene beside a case's, each read by a test of its own:
 /// `<case>.<scene>.json`.
-const SCENES: [(&str, &str, &str); 44] = [
+const SCENES: [(&str, &str, &str); 45] = [
     ("github", "reviews", "kinds"),
     ("github", "reviews", "bad_commit"),
     ("github", "reviews", "pages"),
@@ -2502,6 +2502,7 @@ const SCENES: [(&str, &str, &str); 44] = [
     ("gitlab", "request_auto_merge", "train_pre19"),
     ("gitlab", "request_auto_merge", "unknown_train"),
     ("gitlab", "lands_through_queue", "unknown_train"),
+    ("gitlab", "lands_through_queue", "community_edition"),
     ("github", "merge_when_ready", "pending"),
     ("github", "merge_when_ready", "failing"),
     ("github", "merge_when_ready", "no_checks"),
@@ -3396,7 +3397,12 @@ mod gitlab_merge_train {
     /// The backend over the scene `<case>.unknown_train.json`, the caller to ask as, and the
     /// check that every recorded exchange was asked for.
     fn unknown_train(how: How, case: &str) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
-        let text = recording("gitlab", &format!("{case}.unknown_train"));
+        over_scene(how, &format!("{case}.unknown_train"))
+    }
+
+    /// The backend over the GitLab scene `<stem>.json`, as [`unknown_train`] reads it.
+    fn over_scene(how: How, stem: &str) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        let text = recording("gitlab", stem);
         match how {
             How::Recorded => {
                 let recorded = Arc::new(Recorded::parse(&text).unwrap());
@@ -3444,6 +3450,20 @@ mod gitlab_merge_train {
                 .expect_err("a train GitLab does not name is never read as none");
             assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
             assert!(refused.said().contains("landed by a person"), "{refused}");
+            check();
+        }
+    }
+
+    /// Merge trains are Premium and Ultimate, in the Enterprise Edition only. An instance whose
+    /// `metadata` says it is the Community Edition has none, so a project answer that does not
+    /// name `merge_trains_enabled` there lands with no train. gitlab.com, Free included, says
+    /// it is the Enterprise Edition, and stays unknown above.
+    #[test]
+    fn a_community_edition_repo_that_does_not_say_lands_with_no_train() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = over_scene(how, "lands_through_queue.community_edition");
+            assert_eq!(backend.lands_through_queue(&me, "acme/api", &PR), Ok(false));
             check();
         }
     }

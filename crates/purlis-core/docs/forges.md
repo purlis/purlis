@@ -224,7 +224,10 @@ logged then; and the checks `PASSED` at the request's head
 
 Then `lands_through_queue` decides the call. On GitLab a repo whose answer has no
 `merge_trains_enabled` (a token that cannot read its settings, a tier that does not report
-trains) is refused and nothing is merged: a direct merge there could skip a train.
+trains) is refused and nothing is merged: a direct merge there could skip a train. The one
+exception is an instance whose `GET metadata` says `enterprise: false`: the Community Edition
+has no merge trains, so the repo lands with none. gitlab.com, Free included, says it is the
+Enterprise Edition, and its requests stay with a person.
 
 **Before the call, a pending landing is written** (`changes/log/pending/<device>.jsonl`, clone
 state): the request, the head, `direct` or `queue`. It is purlis's evidence that it started
