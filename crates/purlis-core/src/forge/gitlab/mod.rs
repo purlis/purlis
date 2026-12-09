@@ -314,6 +314,8 @@ impl Repos for GitLab {
             }
             page += 1;
         }
+        // GitLab lists a tree's folders before its files; the contract's order is the names'.
+        out.sort_unstable();
         Ok(out)
     }
 
@@ -371,6 +373,15 @@ impl Repos for GitLab {
 }
 
 impl WorkItems for GitLab {
+    fn milestone_progress(
+        &self,
+        caller: &Caller,
+        path: &str,
+        all: bool,
+    ) -> Result<super::backend::Milestones, ForgeError> {
+        GitLab::milestone_progress(self, caller, path, all)
+    }
+
     fn create(
         &self,
         caller: &Caller,
@@ -868,7 +879,8 @@ impl Requests for GitLab {
     /// whose `merge_trains_enabled` is true and an instance that does not say it is 19.1 or
     /// later, the request is added to the train through the merge trains API instead
     /// ([`Self::join_train`]), and never through the merge call. A repo whose settings do not
-    /// name `merge_trains_enabled` is asked as before.
+    /// name `merge_trains_enabled` may have a train, so nothing is asked of it: the answer is an
+    /// error that leaves the request to a person ([`merge_train`], #9289).
     fn request_auto_merge(
         &self,
         caller: &Caller,
@@ -881,7 +893,9 @@ impl Requests for GitLab {
         let settings = self
             .0
             .ask(caller, &Call::get(&project, LIST_TIMEOUT), &doing)?;
-        let train = settings["merge_trains_enabled"].as_bool() == Some(true);
+        let Some(train) = self.train_of(caller, &settings) else {
+            return Err(ForgeError::new(train_unknown(&doing)));
+        };
         let squash = if settings["squash_option"] == "always" {
             "true"
         } else {
@@ -944,7 +958,9 @@ impl Requests for GitLab {
     /// ([`Self::pipelines_expected`]).
     ///
     /// **A repo with a merge train** is never merged here: once the pipelines let it through,
-    /// the merge request is added to the train at `head_sha` ([`Ready::Queued`]).
+    /// the merge request is added to the train at `head_sha` ([`Ready::Queued`]). **A repo that
+    /// does not say whether it has one** ([`merge_train`]) is neither merged nor added to a
+    /// train once the pipelines let it through: it is [`Ready::Refused`], for a person to land.
     fn merge_when_ready(
         &self,
         caller: &Caller,
@@ -964,9 +980,6 @@ impl Requests for GitLab {
             settings["squash_option"].as_str(),
             Some("always" | "default_on")
         );
-        // A repo whose settings do not name `merge_trains_enabled` is read as one without a
-        // train, as `request_auto_merge` reads it.
-        let train = settings["merge_trains_enabled"].as_bool() == Some(true);
         let mr = format!("{project}/merge_requests/{}", pr.number);
         let number = pr.number;
         let record = self.0.ask(
@@ -1068,6 +1081,11 @@ impl Requests for GitLab {
                 )));
             }
         }
+        let Some(train) = self.train_of(caller, &settings) else {
+            return Ok(Ready::Refused(train_unknown(&format!(
+                "reading whether {path} lands through a merge train"
+            ))));
+        };
         if train {
             // A direct merge would skip the train. The train squashes as the repo does.
             let how = MergeAs {
@@ -1130,9 +1148,8 @@ impl Requests for GitLab {
         }
     }
 
-    /// The repo's `merge_trains_enabled`. **A repo that does not name it fails closed**: the
-    /// field is missing when the token cannot read the repo's settings or the GitLab tier does
-    /// not report it, and merging directly where a train may exist would skip the train.
+    /// The repo's `merge_trains_enabled` ([`merge_train`]). **A repo that does not name it
+    /// fails closed**: merging directly where a train may exist would skip the train.
     fn lands_through_queue(
         &self,
         caller: &Caller,
@@ -1144,14 +1161,8 @@ impl Requests for GitLab {
         let settings = self
             .0
             .ask(caller, &Call::get(&repo, LIST_TIMEOUT), &doing)?;
-        settings["merge_trains_enabled"].as_bool().ok_or_else(|| {
-            ForgeError::new(format!(
-                "{doing}: GitLab did not say. Its answer has no merge_trains_enabled, which \
-                 GitLab leaves out for a token that cannot read the repo's settings and on a \
-                 tier that does not report merge trains. purlis will not merge directly where a \
-                 train may exist, so this member is landed by a person"
-            ))
-        })
+        self.train_of(caller, &settings)
+            .ok_or_else(|| ForgeError::new(train_unknown(&doing)))
     }
 
     /// The merge call with `sha`, and **no** `merge_when_pipeline_succeeds` or `auto_merge`:
@@ -1623,6 +1634,20 @@ impl GitLab {
         Instance::of(&self.0.probe(caller, "metadata")?).ok_or(UnknownWhy::Unanswered)
     }
 
+    /// Whether the repo lands through a merge train: its `merge_trains_enabled`
+    /// ([`merge_train`]), or, where the project answer leaves it out, `false` on an instance
+    /// that says it is the Community Edition, which has no merge trains (Premium and Ultimate
+    /// only, and only in the Enterprise Edition). Any other instance stays unknown: gitlab.com's
+    /// Free tier says it is the Enterprise Edition, and its requests are landed by a person.
+    fn train_of(&self, caller: &Caller, settings: &Value) -> Option<bool> {
+        merge_train(settings).or_else(|| {
+            let community = self
+                .instance(caller)
+                .is_ok_and(|instance| instance.enterprise == Some(false));
+            community.then_some(false)
+        })
+    }
+
     /// FG-2's licence probe on a self-managed GitLab: `GET license` (`doc/api/license.md`),
     /// which GitLab answers to an administrator only. Anyone else is refused, and the licence
     /// stays unanswered. An expired licence holds no Premium feature.
@@ -1742,6 +1767,25 @@ impl Capabilities for GitLab {
             _ => Support::Unknown(UnknownWhy::NotProbed),
         }
     }
+}
+
+/// Whether a GitLab repo lands through a merge train, from its project answer `settings`:
+/// `None` when the answer does not name `merge_trains_enabled`, which GitLab leaves out for a
+/// token that cannot read the repo's settings and on a tier that does not report merge trains.
+/// Every path that lands a merge request reads the field here, and an unknown merges nothing
+/// directly and asks GitLab to merge nothing later: a train may be there (#9289).
+fn merge_train(settings: &Value) -> Option<bool> {
+    settings["merge_trains_enabled"].as_bool()
+}
+
+/// What `doing` says when the repo does not say whether it has a merge train ([`merge_train`]).
+fn train_unknown(doing: &str) -> String {
+    format!(
+        "{doing}: GitLab did not say. Its answer has no merge_trains_enabled, which GitLab \
+         leaves out for a token that cannot read the repo's settings and on a tier that does not \
+         report merge trains. purlis will not merge directly where a train may exist, so this \
+         request is landed by a person"
+    )
 }
 
 #[cfg(test)]

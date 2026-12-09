@@ -94,6 +94,9 @@ type Recorded3 = (Kind, &'static str, &'static str);
 /// A fake sign-in: its kind and token.
 type Held = (TokenKind, &'static str);
 
+/// A clone a forge serves: its host, its repository path and its folder.
+type ServedClone = (String, String, PathBuf);
+
 /// Recorded repos and bindings, by project. **Strict about the host**: it answers for exactly
 /// the host it is given, so a host that was not made by `forge_host` finds no account.
 #[derive(Default)]
@@ -101,16 +104,31 @@ struct FakeRecorded {
     repos: Mutex<HashMap<PathBuf, Vec<Recorded3>>>,
     accounts: Mutex<HashMap<(PathBuf, String), String>>,
     /// The lines the app recorded, oldest first: `(project, chat, branch, tip)`. For one branch
-    /// the last line decides, as the real record does; a line with no chat is a `gone` line.
+    /// the push line that stands decides, as the real record does; a line with no chat is a
+    /// `gone` line that ended it.
     cut: Mutex<Vec<(PathBuf, String, String, String)>>,
+    /// Each branch the route asked to forget, as it asked: `(project, chat, branch)`.
+    forgot: Mutex<Vec<(PathBuf, String, String)>>,
     /// How long each read of a project's repos takes, as the forge's answers do; none by default.
     reads_for: Mutex<Option<std::time::Duration>>,
     /// Reads of repos under way now, and the most there were at once.
     reading: AtomicUsize,
     most_reading: AtomicUsize,
+    /// The clone each served repo of a project is confirmed for: host, path and clone.
+    clones: Mutex<HashMap<PathBuf, Vec<ServedClone>>>,
+    /// The ended chats each sweep was told of ([`Recorded::free_ended`]).
+    ended: Mutex<Vec<BTreeSet<String>>>,
 }
 
 impl FakeRecorded {
+    /// `project`'s repo `host`/`path` is confirmed for the clone `clone`.
+    fn clone_at(&self, project: &str, host: &str, path: &str, clone: &str) {
+        lock(&self.clones)
+            .entry(PathBuf::from(project))
+            .or_default()
+            .push((host.to_owned(), path.to_owned(), PathBuf::from(clone)));
+    }
+
     /// The branches whose last recorded line is `chat`'s.
     fn own_of(&self, chat: &str) -> Vec<String> {
         let lines = lock(&self.cut);
@@ -164,6 +182,9 @@ impl FakeRecorded {
 }
 
 impl Recorded for FakeRecorded {
+    fn free_ended(&self, _project: &Path, ended: &dyn Fn() -> BTreeSet<String>) {
+        lock(&self.ended).push(ended());
+    }
     fn own_tip(
         &self,
         project: &Path,
@@ -196,15 +217,33 @@ impl Recorded for FakeRecorded {
             ));
         }
     }
-    fn forget_created(&self, _project: &Path, _chat: &str, gone: &[CreatedBranch]) {
+    fn forget_created(&self, project: &Path, chat: &str, gone: &[CreatedBranch]) {
         for ended in gone {
-            lock(&self.cut).push((
-                PathBuf::new(),
-                String::new(),
-                ended.branch.clone(),
-                String::new(),
-            ));
+            lock(&self.forgot).push((project.to_owned(), chat.to_owned(), ended.branch.clone()));
+            // As the real record: a `gone` ends only the record of the chat it names.
+            if self.tip_of(project, chat, &ended.branch).is_some() {
+                lock(&self.cut).push((
+                    PathBuf::new(),
+                    String::new(),
+                    ended.branch.clone(),
+                    String::new(),
+                ));
+            }
         }
+    }
+    fn name_held_by_another(
+        &self,
+        project: &Path,
+        chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        branch: &str,
+    ) -> bool {
+        lock(&self.cut)
+            .iter()
+            .rev()
+            .find(|(_, _, b, _)| b == branch)
+            .is_some_and(|(of, by, _, _)| !by.is_empty() && (of != project || by != chat))
     }
     fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
         let slow = *lock(&self.reads_for);
@@ -235,6 +274,9 @@ impl Recorded for FakeRecorded {
             .flatten()
             .map(|(_, host, path)| ((*host).to_owned(), (*path).to_owned()))
             .collect()
+    }
+    fn serving_clones(&self, project: &Path) -> Vec<ServedClone> {
+        lock(&self.clones).get(project).cloned().unwrap_or_default()
     }
     fn account(&self, project: &Path, host: &str) -> Option<String> {
         lock(&self.accounts)
@@ -2498,6 +2540,30 @@ fn a_branch_is_recorded_only_when_the_forge_confirms_the_chat_made_it_and_only_f
     );
 }
 
+/// A branch gone from the forge is forgotten under the route's own project and chat, and no
+/// other chat's route asks to forget it (#7848).
+#[test]
+fn a_route_forgets_a_gone_branch_only_as_its_own_chat_of_its_own_project() {
+    let scene = Scene::new();
+    scene.recorded.cut_for("/p/one", "chat-1", "task/new");
+    scene.start("chat-2", "run-2", "/p/one");
+    advertise_main(&scene, "run-2");
+    assert!(lock(&scene.recorded.forgot).is_empty());
+    assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
+
+    scene.start("chat-1", "run-1", "/p/one");
+    advertise_main(&scene, "run-1");
+    assert_eq!(
+        *lock(&scene.recorded.forgot),
+        [(
+            PathBuf::from("/p/one"),
+            "chat-1".to_owned(),
+            "task/new".to_owned()
+        )]
+    );
+    assert!(scene.recorded.own_of("chat-1").is_empty());
+}
+
 /// The forge's advertisement for a push to the repo, as the listener reads it: `main` only, so a
 /// push that makes a branch is decided against it.
 fn advertise_main(scene: &Scene, run: &str) {
@@ -2532,7 +2598,7 @@ fn push_ids(
 }
 
 #[test]
-fn a_live_run_may_not_push_a_branch_another_chat_made_again_through_the_route() {
+fn a_name_another_chats_record_holds_is_not_made_again_and_moves_only_by_the_persons_press() {
     let scene = Scene::new();
     let (one, two) = ("1".repeat(40), "2".repeat(40));
     let a = scene.start("chat-1", "run-1", "/p/one");
@@ -2554,20 +2620,25 @@ fn a_live_run_may_not_push_a_branch_another_chat_made_again_through_the_route() 
     lock_live(&scene, "run-1").confirm_push(&ChatId::new("run-1"), &made);
     assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
 
-    // A colleague deletes it. Chat 2's route reads the advertisement without the name and makes
-    // it again, at another commit, and the forge takes that push.
+    // A colleague deletes it. Chat 2's route reads the advertisement without the name, and may
+    // not make it again: chat 1's record of it stands (#7848).
     advertise_main(&scene, "run-2");
-    let Outcome::Forward(again) = push_ids(
+    let refused = push_ids(
         &scene,
         "run-2",
         &b.sentinel,
         "task/new",
         &"0".repeat(40),
         &two,
-    ) else {
-        panic!("chat 2 may make the name again");
-    };
-    lock_live(&scene, "run-2").confirm_push(&ChatId::new("run-2"), &again);
+    );
+    assert!(
+        matches!(refused, Outcome::Refused(Refusal::AnothersBranchName)),
+        "{refused:?}"
+    );
+    assert_eq!(scene.recorded.own_of("chat-1"), ["task/new"]);
+
+    // The person pushes the name themselves and lets chat 2 push it: their press records it.
+    scene.recorded.cut_at("/p/one", "chat-2", "task/new", &two);
     assert_eq!(scene.recorded.own_of("chat-2"), ["task/new"]);
     assert!(scene.recorded.own_of("chat-1").is_empty());
 
@@ -3902,4 +3973,405 @@ fn a_runner_chat_put_back_and_owed_a_restart_has_a_route_carried_on_its_restarts
 
     assert!(!carried.sentinel.is_empty());
     assert!(!restart.leaves_its_program_without_a_route());
+}
+
+// ---- a Probe's route (#8288, PR 2) ----
+
+/// The one repository a Probe's route is made for.
+fn acme_app() -> (String, String) {
+    ("github.com".to_owned(), "acme/app".to_owned())
+}
+
+#[test]
+fn a_probes_route_serves_the_one_repository_it_names_and_no_other() {
+    let scene = Scene::new();
+
+    let guard = scene
+        .routes
+        .guard_probe_pool_runner(
+            &runner(),
+            "chat-9",
+            "probe-1",
+            Path::new("/p/one"),
+            &acme_app(),
+        )
+        .expect("not refused")
+        .expect("a route for the one repository");
+
+    assert_eq!(
+        carried_repos(guard.params().unwrap()),
+        ["github.com/acme/app"],
+        "the project records two, and the Probe's route holds one"
+    );
+}
+
+#[test]
+fn a_probe_naming_a_repository_the_project_does_not_record_gets_no_route() {
+    let scene = Scene::new();
+
+    let guard = scene
+        .routes
+        .guard_probe_pool_runner(
+            &runner(),
+            "chat-9",
+            "probe-1",
+            Path::new("/p/one"),
+            &("github.com".to_owned(), "acme/other".to_owned()),
+        )
+        .expect("not refused");
+
+    assert!(guard.is_none(), "it would have proved another repository");
+    assert!(!scene.routes.is_live("probe-1"));
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_with_its_guard_and_holds_no_place_of_its_runner() {
+    let scene = Scene::new();
+    let probe = |run: &str| {
+        scene
+            .routes
+            .guard_probe_pool_runner(&runner(), "chat-9", run, Path::new("/p/one"), &acme_app())
+            .unwrap()
+            .expect("a route")
+    };
+
+    let guard = probe("probe-1");
+    assert!(scene.routes.is_live("probe-1"), "live while it is held");
+    drop(guard);
+    assert!(!scene.routes.is_live("probe-1"), "ended with its guard");
+
+    // As many probes as a runner may hold routes, one after another: none is still counted.
+    for at in 0..=forwarded::MOST_ROUTES_PER_RUNNER {
+        let _ = probe(&format!("probe-{at}"));
+    }
+    assert!(probe("probe-last").params().is_some());
+}
+
+#[test]
+fn a_probe_pushes_from_the_first_clone_of_its_workspace_that_a_forge_serves() {
+    let scene = Scene::new();
+    let workspace = Path::new("/p/one/workspaces/work");
+    for (host, path, clone) in [
+        ("gitlab.com", "group/proj", "/p/one/workspaces/work/zeta"),
+        ("github.com", "acme/app", "/p/one/workspaces/work/alpha"),
+        // Another workspace's clone, and the workspace itself, are no clone of this one.
+        ("github.com", "acme/app", "/p/one/workspaces/other/aaa"),
+        ("github.com", "acme/app", "/p/one/workspaces/work"),
+    ] {
+        scene.recorded.clone_at("/p/one", host, path, clone);
+    }
+
+    let target = scene
+        .routes
+        .probe_target(Path::new("/p/one"), workspace)
+        .expect("a clone");
+
+    assert_eq!(target.clone, "alpha");
+    assert_eq!(target.repo, acme_app());
+}
+
+#[test]
+fn a_workspace_with_no_clone_a_forge_serves_has_no_probe_target() {
+    let scene = Scene::new();
+    scene.recorded.clone_at(
+        "/p/one",
+        "github.com",
+        "acme/app",
+        "/p/one/workspaces/other/aaa",
+    );
+
+    assert_eq!(
+        scene
+            .routes
+            .probe_target(Path::new("/p/one"), Path::new("/p/one/workspaces/work")),
+        None
+    );
+}
+
+// ---- Try it's Probe: its route is the guard of its run (#8288, PR 2) ----
+
+use super::probe::{NotChecked, ProbeAsk, Probed};
+use crate::host::{ProbeOutcome, ProbeRun};
+use purlis_session_protocol::probe::Reading;
+
+/// A scene whose workspace `/p/one/workspaces/work` has a clone `alpha` for `acme/app`.
+fn a_scene_with_a_clone() -> Scene {
+    let scene = Scene::new();
+    scene.recorded.clone_at(
+        "/p/one",
+        "github.com",
+        "acme/app",
+        "/p/one/workspaces/work/alpha",
+    );
+    scene
+}
+
+fn ask() -> ProbeAsk<'static> {
+    ProbeAsk {
+        project: Path::new("/p/one"),
+        pool: "dev-box",
+        workspace: "work",
+        workspace_dir: Path::new("/p/one/workspaces/work"),
+        profile: "claude",
+    }
+}
+
+/// Runs a Probe that ends as `ends` says, and what the scene held for it while it ran.
+fn probed(scene: &Scene, ends: Result<ProbeOutcome, String>) -> (Probed, Option<ProbeRun>, bool) {
+    let mut seen = None;
+    let mut live_while_it_ran = false;
+    let read = scene
+        .routes
+        .probe_a_pool_runner(Some(runner()), &ask(), |probe| {
+            live_while_it_ran = scene.routes.is_live(&probe.run);
+            seen = Some(probe.clone());
+            ends
+        });
+    (read, seen, live_while_it_ran)
+}
+
+#[test]
+fn a_probe_is_handed_a_route_for_the_one_repository_and_the_clone_below_its_workspace() {
+    let scene = a_scene_with_a_clone();
+
+    let (read, seen, live) = probed(&scene, Ok(ProbeOutcome::Ended(Reading::Passed)));
+
+    let probe = seen.expect("it ran");
+    assert_eq!(probe.clone, "alpha");
+    assert_eq!(
+        (probe.pool.as_str(), probe.workspace.as_str()),
+        ("dev-box", "work")
+    );
+    assert_eq!(probe.profile, "claude");
+    let repos: Vec<_> = probe
+        .forge
+        .repos
+        .iter()
+        .map(|repo| format!("{}/{}/{}", repo.host, repo.owner, repo.name))
+        .collect();
+    assert_eq!(repos, ["github.com/acme/app"], "the project records two");
+    assert!(live, "its route is live while it runs");
+    assert_eq!(
+        read,
+        Probed::Read {
+            reading: Reading::Passed,
+            repo: "acme/app".to_owned()
+        }
+    );
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_when_it_ends_whatever_it_reads() {
+    for reading in [Reading::Passed, Reading::GhFailed, Reading::PushFailed] {
+        let scene = a_scene_with_a_clone();
+        let (_, seen, _) = probed(&scene, Ok(ProbeOutcome::Ended(reading)));
+        assert!(
+            !scene.routes.is_live(&seen.unwrap().run),
+            "{reading:?}: its route outlived it"
+        );
+    }
+    for reading in [Reading::NotSetUp, Reading::DidNotFinish] {
+        let scene = a_scene_with_a_clone();
+        let (read, seen, _) = probed(&scene, Ok(ProbeOutcome::Ended(reading)));
+        assert_eq!(read, Probed::NotChecked(NotChecked::Reading(reading)));
+        assert!(!scene.routes.is_live(&seen.unwrap().run), "{reading:?}");
+    }
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_when_its_start_is_refused() {
+    let scene = a_scene_with_a_clone();
+
+    let (read, seen, live) = probed(&scene, Err("the runner says no".to_owned()));
+
+    assert!(live, "its route was made before the runner was asked");
+    assert_eq!(
+        read,
+        Probed::NotChecked(NotChecked::Refused("the runner says no".to_owned()))
+    );
+    assert!(!scene.routes.is_live(&seen.unwrap().run));
+}
+
+#[test]
+fn a_probes_route_is_let_go_of_when_it_is_cancelled() {
+    let scene = a_scene_with_a_clone();
+
+    let (read, seen, _) = probed(&scene, Ok(ProbeOutcome::Cancelled));
+
+    assert_eq!(read, Probed::Cancelled);
+    assert!(!scene.routes.is_live(&seen.unwrap().run));
+}
+
+#[test]
+fn a_probe_that_panics_still_lets_go_of_its_route() {
+    let scene = a_scene_with_a_clone();
+    let mut run = String::new();
+
+    let fell = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        scene
+            .routes
+            .probe_a_pool_runner(Some(runner()), &ask(), |probe| {
+                run = probe.run.clone();
+                panic!("the link fell over");
+            })
+    }));
+
+    assert!(fell.is_err());
+    assert!(!scene.routes.is_live(&run));
+}
+
+#[test]
+fn a_host_before_the_one_that_runs_a_probe_says_so() {
+    let scene = a_scene_with_a_clone();
+
+    let (read, seen, _) = probed(&scene, Ok(ProbeOutcome::HostBefore));
+
+    assert_eq!(read, Probed::NotChecked(NotChecked::HostBefore));
+    assert!(!scene.routes.is_live(&seen.unwrap().run));
+}
+
+#[test]
+fn a_pool_still_on_a_token_connection_is_never_probed() {
+    let scene = a_scene_with_a_clone();
+    let mut ran = false;
+
+    // Not paired with this desktop: its runner has no route to this one.
+    let unpaired = scene.routes.probe_a_pool_runner(None, &ask(), |_| {
+        ran = true;
+        Ok(ProbeOutcome::Ended(Reading::Passed))
+    });
+    // Paired, with a repository the project does not record a route for.
+    scene.recorded.record("/p/one", Vec::new());
+    let routeless = scene
+        .routes
+        .probe_a_pool_runner(Some(runner()), &ask(), |_| {
+            ran = true;
+            Ok(ProbeOutcome::Ended(Reading::Passed))
+        });
+
+    assert_eq!(unpaired, Probed::NotChecked(NotChecked::TokenConnection));
+    assert_eq!(routeless, Probed::NotChecked(NotChecked::NoRoute));
+    assert!(
+        !ran,
+        "a Probe on the token connection would prove the token"
+    );
+}
+
+#[test]
+fn a_workspace_with_no_clone_a_forge_serves_is_never_probed() {
+    let scene = Scene::new();
+    let mut ran = false;
+
+    let read = scene
+        .routes
+        .probe_a_pool_runner(Some(runner()), &ask(), |_| {
+            ran = true;
+            Ok(ProbeOutcome::Ended(Reading::Passed))
+        });
+
+    assert_eq!(read, Probed::NotChecked(NotChecked::NoClone));
+    assert!(!ran);
+}
+
+/// **A pool on a token connection says so before it says its workspace has no clone** (#8288,
+/// N5): the person cannot mend the second until the first is paired.
+#[test]
+fn a_pool_on_a_token_connection_says_so_before_a_missing_clone() {
+    let scene = Scene::new();
+    let mut ran = false;
+
+    let read = scene.routes.probe_a_pool_runner(None, &ask(), |_| {
+        ran = true;
+        Ok(ProbeOutcome::Ended(Reading::Passed))
+    });
+
+    assert_eq!(read, Probed::NotChecked(NotChecked::TokenConnection));
+    assert!(!ran);
+}
+
+/// A closed chat `closed` and an open chat `open`, as the project at `root` records them.
+fn chats_recorded(root: &Path, closed: &[&str], open: &str) {
+    purlis_core::reopen::write(
+        root,
+        &purlis_core::reopen::Record {
+            chats: vec![purlis_core::reopen::Chat {
+                program: "claude".into(),
+                identity: purlis_core::reopen::Identity {
+                    id: Some(open.into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    )
+    .expect("the record of open chats is written");
+    for (number, id) in (1..).zip(closed) {
+        purlis_core::chatrecords::keep(
+            root,
+            &purlis_core::chatrecords::ChatRecord {
+                number,
+                id: (*id).to_owned(),
+                title: "Closed".into(),
+                started: "2026-12-01T10:00:00Z".into(),
+                ended: "2026-12-01T11:00:00Z".into(),
+                started_by: purlis_core::chatrecords::StartedBy::Person,
+                place: "project root".into(),
+                earlier: Vec::new(),
+                chat: None,
+            },
+        )
+        .expect("its close is kept");
+    }
+}
+
+#[test]
+fn an_ended_chat_is_one_closed_for_good_and_open_nowhere() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const REOPENED: &str = "01JA0AAAAA0000000000000002";
+    const HELD: &str = "01JA0AAAAA0000000000000003";
+    // A chat in no record is not named: nothing says it ended.
+    let project = tempfile::tempdir().expect("a temp dir");
+    chats_recorded(project.path(), &[CLOSED, REOPENED, HELD], REOPENED);
+
+    let ended = ended_chats(project.path(), &HashSet::from([HELD.to_owned()]));
+
+    assert_eq!(ended, BTreeSet::from([CLOSED.to_owned()]));
+}
+
+#[test]
+fn a_sweep_counts_a_chat_with_a_live_route_as_not_ended() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const ROUTED: &str = "01JA0AAAAA0000000000000004";
+    let scene = Scene::new();
+    let project = tempfile::tempdir().expect("a temp dir");
+    let root = project.path();
+    let named = root.to_str().expect("a plain path");
+    chats_recorded(root, &[CLOSED, ROUTED], "01JA0AAAAA0000000000000002");
+    scene
+        .recorded
+        .record(named, vec![(Kind::GitHub, "github.com", "acme/app")]);
+    scene.start(ROUTED, "run-1", named);
+
+    scene.routes.free_ended_names(root, &HashSet::new);
+
+    assert_eq!(
+        lock(&scene.recorded.ended).clone(),
+        vec![BTreeSet::from([CLOSED.to_owned()])]
+    );
+}
+
+#[test]
+fn no_chat_has_ended_where_a_record_of_chats_does_not_read() {
+    const CLOSED: &str = "01JA0AAAAA0000000000000001";
+    const OPEN: &str = "01JA0AAAAA0000000000000002";
+    for broken in [
+        purlis_core::reopen::path as fn(&Path) -> PathBuf,
+        purlis_core::chatrecords::path,
+    ] {
+        let project = tempfile::tempdir().expect("a temp dir");
+        chats_recorded(project.path(), &[CLOSED], OPEN);
+        std::fs::write(broken(project.path()), "not json").expect("broken");
+        assert!(ended_chats(project.path(), &HashSet::new()).is_empty());
+    }
 }

@@ -1,0 +1,221 @@
+# The forge route's gap cells: GitLab against GitHub
+
+Research, 2026-12-09, part of #7795 (ticket G9a of the 1.0 feature plan, critique 8's c6). No
+code. Repo facts are read from `origin/main` at `904d71ab3b`. This is the count G9b's tickets are
+sized from: one ticket per group of cells below.
+
+**What was read.** The core's route, `crates/purlis-core/src/forge/proxy/` (`rest.rs`,
+`graphql.rs`, `policy.rs`, `git.rs`, `schema.rs`), the held acts it hands over
+(`crates/purlis-core/src/heldact/`), and the app's half, `app/src-tauri/src/forgeroute/`, where
+`objects.rs` answers the core's questions about ids, heads and branch tips. Nothing was run against
+a live forge. Where a row says what `glab` sends, it is from memory and marked **[verify]**.
+
+**Scope.** One row per operation the route handles for GitHub: carried, held for the person's
+press, or refused on purpose. A refusal that holds on both forges is still a row ("handled the
+same"), because a gap cell is about parity, not about what is allowed. Each row cites where the
+GitHub side and the GitLab side are decided. The page stays class-level: it names routes and
+refusal codes, never a shape a guard lets through.
+
+## The four statuses
+
+- **Same**: GitLab's equivalent is decided as GitHub's is, with the same outcome.
+- **Differently**: GitLab's equivalent is decided, but by another route or rule, or with a
+  narrower or wider outcome. The cell says how.
+- **Refused**: GitLab has an equivalent the route does not carry, where GitHub's is carried. The
+  cell gives the refusal's code.
+- **Not reached**: the route has no GitLab arm for it, because GitLab has no equivalent the route
+  models. A request a chat might send anyway falls to `NotOnList`.
+
+## Counts
+
+| Status | Cells |
+|---|---|
+| Same | 34 |
+| Differently | 20 |
+| Refused | 8 |
+| Not reached | 2 |
+| **Total** | **64** |
+
+The eight refused cells are the gaps G9b has to rule on. Five of the twenty "differently" cells
+also cost a GitLab chat something on a normal day (rows 3, 21, 31, 39 and 44). The ranking below
+counts those too.
+
+## Gaps a GitLab chat hits in a normal day, by how often
+
+Ranked by how often a chat working through issue → MR → review → CI → merge would meet each one.
+The frequency is judged from the work, not measured: no log of GitLab chats exists yet.
+
+1. **A comment or description with a line that opens like a command is refused** (row 31,
+   `QuickAction`). Every note, MR description and issue body on GitLab is read for GitLab's quick
+   actions, and any one refuses the write, including in a code block and including lines that
+   only look like one (a file path at the start of a line). GitHub refuses only merge commands.
+   Every comment a chat writes is exposed to it.
+2. **A job can't be retried on its own** (row 40, `NotOnList`). Only a whole pipeline's retry is
+   carried (`rest.rs:114`). A flaky job means retrying the pipeline, and `glab ci retry` retries
+   a job **[verify]**. GitHub carries rerun of failed jobs.
+3. **Opening an MR from a branch the person pushed for the chat is refused** (row 16,
+   `UnownedPullHead`). The app reads a branch's tip on GitHub only (`objects.rs:280`, `:586`), so
+   the branch-folder hold of #8356 never opens an MR on GitLab. An MR from a branch the chat
+   pushed itself is carried as on GitHub.
+4. **A merge's press depends on a setting a Developer may not see** (row 44). The press reads
+   `merge_trains_enabled` (`forge/gitlab/mod.rs:886`, `:971`), which gitlab.com Free leaves out of
+   a Developer's answer. #9289 is open, and P1 rules the absent field refused, so on GitLab Free a
+   Developer's every landing is handed to the person.
+5. **An MR's head is brought up to date only by a rebase, and only on the chat's own push** (row
+   21). GitLab has no merge form of update-branch, so `HeadWrite::Rebase` (`rest.rs:1694`) applies
+   always, and the #8356 hold never applies to a rebase (`policy.rs:1843`). A branch the person
+   pushed or allowed can't be updated from the chat at all.
+6. **Retrying a pipeline is the only CI write**: no new MR pipeline and no trigger (row 42,
+   `WorkflowDispatch(GitLab)`). That is a separate question for the person by design
+   (`policy.rs:283`).
+7. **Reviewers are set by REST only** (row 19): GitLab's GraphQL reviewer mutation is not on the
+   list (`GraphqlUnknownMutation`). `glab` sets them by REST **[verify]**, so this is rare.
+8. **Comments, threads and milestones named by a GraphQL id** (rows 35, 36): the core carries
+   them (`graphql.rs:2080`), but the app answers no GitLab id (`objects.rs:481`), so they fail
+   closed as `GraphqlOtherRepo` and `MilestoneNotCarried`. `glab` comments by REST
+   **[verify]**, so a chat meets this only through hand-written GraphQL.
+9. **Issue links and epics** (row 33): not carried, and a parent or epic key refuses the write as
+   `OtherRepo` (`rest.rs:1280`).
+10. **Search** (row 12): no project search route on GitLab's read list, and no `search` root in
+    its GraphQL.
+11. **Job artifacts on a self-managed instance's object storage** (row 38): only gitlab.com's own
+    bucket is followed (`policy.rs:591`).
+
+## The table
+
+GitHub's side first, then GitLab's. Paths are under `crates/purlis-core/src/` unless they start
+with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are in
+`forge/proxy/`. `recognise.rs`, `prepare.rs` and `ci.rs` are in `heldact/`.
+
+### Account and host
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 1 | Who the token is, and the API root `gh` checks | `GET /`, `user`, `meta`, `rate_limit` (`policy.rs:602`) | `api/v4/user`, `api/v4/version` (`policy.rs:609`) | Same |
+| 2 | A call that names no host | `github.localhost` read as the one GitHub host (`policy.rs:930`) | No alias: `glab` reaches the host itself through `CONNECT` (`policy.rs:964`) | Differently |
+| 3 | Following a download off the forge's host | Tunnelled to GitHub's download hosts, for github.com only (`policy.rs:964`) | gitlab.com's one artifact bucket only (`policy.rs:591`). A self-managed instance's object storage is not followed | Differently |
+
+### Repository reads
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 4 | The repo itself | `rest.rs:1128` | `rest.rs:1128` | Same |
+| 5 | Branches, files, readme, languages, contributors | `rest.rs:1140` | `repository/{tree,files,blobs,branches,contributors}`, `languages` (`rest.rs:1169`, `:1173`) | Same |
+| 6 | Git objects (refs, trees, blobs, commits) | `git/*` (`rest.rs:1143`) | `repository/*` (`rest.rs:1173`, `:939`) | Same |
+| 7 | Commits, one commit, its statuses | `rest.rs:903`–`908` | `repository/commits/*`, `statuses`, `diff`, `comments` (`rest.rs:939`–`943`) | Same |
+| 8 | Compare two refs | Each side read as the repo's own (`rest.rs:1098`) | A `from_project_id` must be the project's own id (`rest.rs:1098`, `:1171`) | Differently |
+| 9 | Labels, milestones, tags, releases | `rest.rs:1140` | `rest.rs:1169`, `:1173` | Same |
+| 10 | The rules over the repo, read | Rulesets, rules of a branch (`rest.rs:79`) | Protected branches, approval rules (`rest.rs:87`). Push rules and approval settings stay `Ruleset` | Differently |
+| 11 | Dependabot alerts | `rest.rs:1151` | No arm. GitLab's vulnerability routes fall to `NotOnList` | Not reached |
+| 12 | Search issues, pull requests, commits | REST `search/issues`, `search/commits` (`policy.rs:1397`), GraphQL `search` (`graphql.rs:837`) | Not on the read list (`rest.rs:1167`): `NotOnList`. Not a GraphQL root (`graphql.rs:851`): `GraphqlFieldNotCarried` | Refused |
+
+### Pull requests and merge requests
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 13 | List and view | `rest.rs:884`–`885` | `rest.rs:912`–`913`. `render_html` is taken off, not refused (`rest.rs:1121`) | Same |
+| 14 | Files, diff, commits | `rest.rs:886`–`887` | `changes`, `diffs`, `versions`, `commits` (`rest.rs:914`–`923`) | Same |
+| 15 | Open one from a branch the chat pushed | `POST pulls`, head the chat's (`rest.rs:809`, `:397`) | `POST merge_requests`, `source_branch` the chat's, `target_project_id` its own (`rest.rs:837`, `:397`, `:1308`) | Same |
+| 16 | Open one from a branch the person pushed for the chat (#8356) | The forge's tip is read and matched to the chat's branch folder (`rest.rs:368`; `objects.rs:280`) | The app reads no GitLab tip (`objects.rs:586`): `UnownedPullHead` | Refused |
+| 17 | Edit, close, reopen | `PATCH pulls/{n}` (`rest.rs:810`) | `PUT merge_requests/{iid}` (`rest.rs:838`). An edit that asks the forge to delete the source branch once merged needs the chat's own push (`rest.rs:438`) | Differently |
+| 18 | Draft and ready | GraphQL (`graphql.rs:186`) | `mergeRequestSetDraft` by project path (`graphql.rs:205`) | Same |
+| 19 | Request reviewers | REST `requested_reviewers` (`rest.rs:818`), GraphQL `requestReviews` (`graphql.rs:189`) | REST only, in the MR's `PUT` (`rest.rs:838`). The GraphQL mutation is `GraphqlUnknownMutation` | Differently |
+| 20 | Assignees | REST carried. GraphQL assignee mutations `GraphqlEditNotCarried` (`graphql.rs:785`) | REST and `mergeRequestSetAssignees` both carried (`graphql.rs:206`) | Differently |
+| 21 | Bring the head up to date | `update-branch` (`rest.rs:813`). The merge form also takes the #8356 hold (`policy.rs:1843`) | `rebase` only (`rest.rs:841`), read as a rewrite always (`rest.rs:1694`): the chat's own push only (`policy.rs:1830`) | Differently |
+| 22 | Create and update by GraphQL | `graphql.rs:182`–`185` | `mergeRequestCreate`, `mergeRequestUpdate` (`graphql.rs:203`) | Same |
+| 23 | Inline review comments and replies | `rest.rs:821`–`827` | Discussions and their notes (`rest.rs:846`–`866`) | Same |
+| 24 | Read reviews | `rest.rs:891`–`893` | `approval_state`, `participants`, `award_emoji` (`rest.rs:922`–`927`). The MR's approval routes stay unread | Differently |
+| 25 | Submit a review or an approval | `Approval` (`rest.rs:673`) | `Approval` (`rest.rs:677`–`681`) | Same |
+| 26 | Resolve a thread | GraphQL `resolveReviewThread` (`graphql.rs:195`) | REST, a discussion's `PUT` (`rest.rs:866`). `discussionToggleResolve` fails closed in the app (row 36) | Differently |
+
+### Issues
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 27 | List and view | `rest.rs:897`–`898` | `rest.rs:931`–`932` | Same |
+| 28 | Open | `rest.rs:828` | `rest.rs:869`. A parent or epic key is `OtherRepo` (`rest.rs:1280`) | Same |
+| 29 | Edit, close, reopen | `rest.rs:829` | `rest.rs:870` | Same |
+| 30 | Comment, edit a comment, read comments | `rest.rs:830`–`831`, `:899` | Notes (`rest.rs:871`–`872`, `:933`) | Same |
+| 31 | What a comment's or a body's text may say | Merge commands refused: `MergeCommand` (`rest.rs:1269`) | The same, and any line read as a quick action: `QuickAction` (`rest.rs:1275`; `commands.rs:118`) | Differently |
+| 32 | Add and remove labels | Their own routes (`rest.rs:832`–`833`) | Inside the issue's or MR's `PUT` (`rest.rs:870`). Labels by id are `LabelById` on both | Differently |
+| 33 | Sub-issues, blocked-by | `rest.rs:1352`, `:1387` | Issue links not on the write list: `NotOnList`. Epic or parent keys: `OtherRepo` (`rest.rs:1280`) | Refused |
+| 34 | Create and update by GraphQL | `graphql.rs:181` | `createIssue`, `updateIssue` by project path (`graphql.rs:202`) | Same |
+| 35 | A milestone named by GraphQL id | Placed by the app's lookup (`objects.rs:76`) | The app answers no GitLab id (`objects.rs:481`): `MilestoneNotCarried`. REST's `milestone_id` is carried | Refused |
+| 36 | A comment or thread named by GraphQL id | `addComment` and the rest, placed by the app (`objects.rs:76`) | The core takes them (`graphql.rs:2080`), the app answers none (`objects.rs:481`): `GraphqlOtherRepo` | Refused |
+
+### CI
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 37 | Read runs, jobs, checks | `actions/{runs,jobs,artifacts,workflows}`, check runs and suites (`rest.rs:1160`, `:1140`) | Pipelines, their jobs and test reports, `jobs` (`rest.rs:946`–`951`, `:1169`). No `bridges` or `variables` | Differently |
+| 38 | A job's log and artifacts | Redirected to GitHub's hosts, tunnelled (row 3) | Served by the instance. gitlab.com's bucket only (`policy.rs:591`) | Differently |
+| 39 | Rerun a run | `rerun` (`rest.rs:103`) | A pipeline's `retry` (`rest.rs:114`) | Differently |
+| 40 | Rerun failed jobs, or one job | `rerun-failed-jobs` (`rest.rs:103`) | A job's retry: `NotOnList`, on purpose (`rest.rs:108`–`113`) | Refused |
+| 41 | Approve a fork's run, start a manual job | `Approval` (`rest.rs:674`) | `play`: `Approval` (`rest.rs:683`–`684`) | Same |
+| 42 | Run a workflow on a branch | `workflow_dispatch` on a branch the chat owns (`rest.rs:127`, `:1537`) | Pipeline triggers: `WorkflowDispatch(GitLab)` (`rest.rs:135`, `:1666`; `policy.rs:283`) | Refused |
+| 43 | A push that changes a CI file | Held. Workflow files, pushed with the second credential (`prepare.rs:424`) | Held. Any YAML file and the configured path (`ci.rs:591`), pushed with the everyday sign-in | Differently |
+
+### Merging
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 44 | Merge by REST | Held (`recognise.rs:308`). With `guards.merge` open, carried if it pins its head (`rest.rs:1675`) | The same (`recognise.rs:308`), plus the merge flag in a query (`rest.rs:1217`). The press reads `merge_trains_enabled` (`forge/gitlab/mod.rs:886`), absent for a Free Developer (#9289) | Differently |
+| 45 | Merge by GraphQL | `mergePullRequest` (`graphql.rs:224`, `:243`) | `mergeRequestAccept`. A strategy key is refused (`graphql.rs:418`) | Same |
+| 46 | Join the merge queue | `enqueuePullRequest`, held as an enqueue (`graphql.rs:243`) | Joining a merge train is held as a merge (`recognise.rs:332`; `rest.rs:575`). The train read is carried (`rest.rs:929`) | Differently |
+| 47 | Auto-merge | `Merge` (`rest.rs:173`; `graphql.rs:277`) | Merge when the pipeline succeeds: `Merge` (`rest.rs:1680`) | Same |
+| 48 | Undo auto-merge, leave the queue | `graphql.rs:224` | Cancel merge-when-pipeline-succeeds (`rest.rs:287`) | Same |
+| 49 | Merge two branches with no request | `MergesWithoutRequest` (`recognise.rs:324`) | GitLab has no such route | Not reached |
+
+### Refs, tags, releases, forks
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 50 | Make a branch through the API | `RefWrite` (`rest.rs:754`) | `RefWrite` (`rest.rs:754`) | Same |
+| 51 | Delete a branch through the API | `RefDelete` (`rest.rs:754`) | `RefDelete`, merged branches too (`rest.rs:754`) | Same |
+| 52 | Write a commit through the API | `CommitWrite` (`rest.rs:754`) | `CommitWrite`, `repository/files` and `commits` (`rest.rs:754`) | Same |
+| 53 | Make a tag | Held (`recognise.rs:315`) | Held (`recognise.rs:339`) | Same |
+| 54 | Make a release | Held (`recognise.rs:321`) | Held (`recognise.rs:341`). Draft and pre-release refused at the ask (`prepare.rs:327`) | Differently |
+| 55 | Edit or delete a release, add an asset | `ReleaseEdit` (`recognise.rs:326`) | `ReleaseEdit` (`recognise.rs:329`) | Same |
+| 56 | Move or delete a tag | `TagMoved`, `TagDeleted` (`recognise.rs:319`–`320`) | `TagDeleted`. GitLab has no move route (`recognise.rs:340`) | Same |
+| 57 | Fork | Held (`recognise.rs:322`) | Held (`recognise.rs:342`) | Same |
+
+### Git over HTTPS
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 58 | Clone and fetch | `git.rs` | `git.rs` | Same |
+| 59 | Push under the push rule. Push options refused | `policy.rs:1652` | `policy.rs:1652` | Same |
+| 60 | A public archive or release download | `git.rs:65` | `-/archive`, `-/releases/*/downloads` (`git.rs:84`) | Same |
+
+### The floor: administration and rules
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 61 | Hooks, keys, secrets, variables, members, settings | `Admin` (`rest.rs:143`, `:611`) | `Admin` (`rest.rs:633`–`651`) | Same |
+| 62 | Write a rule | `Ruleset` (`rest.rs:62`, `:652`) | `Ruleset` (`rest.rs:660`–`671`) | Same |
+
+### GraphQL reads
+
+| # | Operation (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 63 | Read the repo's objects through the field tables | `repository(owner:, name:)`, the GitHub table (`schema.rs:265`) | `project(fullPath:)`, a smaller table (`schema.rs:607`): no merge queue, check runs or review threads | Differently |
+| 64 | Read by node id | `node`, `nodes` (`graphql.rs:837`) | Not a root (`graphql.rs:851`): `GraphqlFieldNotCarried` | Refused |
+
+**Carried on GitLab only**, not counted: a file uploaded for a comment (`POST uploads`,
+`rest.rs:873`; `policy.rs:1499`). GitHub has no API route for it.
+
+## What G9b can group
+
+- **The app's lookup on GitLab** (rows 16, 35, 36, and the GraphQL half of 26): one seam,
+  `objects.rs`'s `repo_answer` and `branch_tip`, which answer GitHub only. GitLab's ids are
+  global ids and its tips are a project path and a branch away, so one lookup per question
+  closes four cells.
+- **Quick actions** (row 31): a policy question before code. Refusing them all was chosen
+  because each can write outside the repo. Reading only the ones that do is what parity asks.
+- **CI writes** (rows 40, 42): a ruling, as the comment on `GITLAB_CI_WRITES` already sets out.
+  A job's retry can start a manual or delayed job, and a trigger carries variables.
+- **The merge press on GitLab** (row 44): #9289 and #9292, already ticketed as G0.
+- **The rebase-only head update** (row 21): GitLab offers no merge form, so parity is a ruling on
+  whether the #8356 hold may ever be rewritten.
+- **Issue relations, search** (rows 12, 33): new read and write rows, each with its
+  other-project check. These are the least used.

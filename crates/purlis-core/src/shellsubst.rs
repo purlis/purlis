@@ -95,6 +95,56 @@ pub(crate) fn every_substitution(text: &str) -> Inward {
     out
 }
 
+/// [`Scan::in_double_quotes`] of `text`, for a walk of its segments: the substitutions in double
+/// quotes that it has to read as lines of their own (#9253). Empty for a text with none, read at
+/// the cost of a search for a quote where it has no substitution at all.
+pub(crate) fn in_double_quotes(text: &str) -> InQuotes {
+    in_double_quotes_at(text, 0)
+}
+
+fn in_double_quotes_at(text: &str, depth: usize) -> InQuotes {
+    // A substitution glued to a single-quoted word is read apart too.
+    if !text.contains(['"', '\'']) {
+        return InQuotes::default();
+    }
+    scan(text, true)
+        .map(|scan| scan.in_double_quotes(depth))
+        .unwrap_or_default()
+}
+
+/// What [`in_double_quotes`] finds in a text.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct InQuotes {
+    /// The bodies a walk of the segments reads as lines of their own.
+    pub(crate) bodies: Vec<String>,
+    /// Whether the text holds what the scanner cannot read to its end: a substitution, a quote,
+    /// a heredoc body or a `case` left open, or backticks nested past [`guardcaps::MAX_NESTING`].
+    /// What a shell runs of such a text is not known here, so a guard of a program the text
+    /// names reads it as unread, failing closed (#9265).
+    pub(crate) unread: bool,
+    /// Whether that is because something in the text is left open, so where the text ends is
+    /// not known, rather than nested too deep.
+    pub(crate) left_open: bool,
+}
+
+/// `scripts`, the scripts heredocs in a text hand a shell, without each one that a body in
+/// `quoted` hands a shell itself: reading that body as a line reads the script again, so it is
+/// read there alone, once at each level of nesting rather than twice (#9265).
+pub(crate) fn not_read_in(scripts: Vec<String>, quoted: &[String]) -> Vec<String> {
+    if scripts.is_empty() || !quoted.iter().any(|body| body.contains("<<")) {
+        return scripts;
+    }
+    let inside: std::collections::HashSet<String> = quoted
+        .iter()
+        .filter(|body| body.contains("<<"))
+        .flat_map(|body| crate::heredoc::scripts_a_shell_reads(body))
+        .collect();
+    scripts
+        .into_iter()
+        .filter(|script| !inside.contains(script))
+        .collect()
+}
+
 /// `text` read once, as a shell reads it, for what a guard needs beside its segments
 /// ([`scan`]).
 pub(crate) struct Scan {
@@ -140,35 +190,173 @@ impl Scan {
     /// [`Scan::substitutions`], each with the character offset its body starts at: just past
     /// its `$(` or its backtick.
     pub(crate) fn substitutions_at(&self) -> Vec<(usize, String)> {
-        let chars = &self.chars;
         let mut out = Vec::new();
         let mut taken_to = 0usize;
         for &(from, opened) in &self.found.all {
             if from < taken_to {
                 continue; // inside a body already taken
             }
-            let to = self
-                .found
-                .closes
-                .get(&from)
-                .copied()
-                .unwrap_or(chars.len())
-                .max(from);
-            // As the shell runs it: its line continuations taken out.
-            let body: Vec<char> = (from..to)
-                .filter(|&j| !self.found.gone[j])
-                .map(|j| chars[j])
-                .collect();
-            out.push((
-                from,
-                match opened {
-                    Opened::Dollar => body.iter().collect(),
-                    Opened::Tick { quoted } => untick(&body, quoted),
-                },
-            ));
+            let to = self.end_of(from);
+            out.push((from, self.body(from, to, opened)));
             taken_to = to + 1;
         }
         out
+    }
+
+    /// The text of each command substitution that opens inside double quotes, directly or in a
+    /// `${ … }` that stands in them, as the shell runs it, and that no other such substitution
+    /// holds (#9253). [`shellseg`] takes an unquoted one apart into segments of its own, so a
+    /// walk of the segments reads its commands where they run; it keeps one in double quotes
+    /// inside its word, though the quotes change only how what it prints is split, and the
+    /// commands inside it run all the same. These are the ones a walk of the segments has to
+    /// read again: one held by an unquoted substitution among them, since that one's segments
+    /// keep it in a word too, and none held by another of them, which is read when the one
+    /// holding it is. One left open is not listed, nor any it holds.
+    pub(crate) fn in_double_quotes(&self, depth: usize) -> InQuotes {
+        let mut out = InQuotes {
+            bodies: Vec::new(),
+            unread: self.found.unclosed,
+            left_open: self.found.unclosed,
+        };
+        // The substitutions open around the one at hand: where each closes, and how the one at
+        // hand stands for being in them. Each is pushed and popped once.
+        let mut open: Vec<(usize, Around)> = Vec::new();
+        for &(from, opened) in &self.found.all {
+            let to = self.end_of(from);
+            while open.last().is_some_and(|&(end, _)| end < from) {
+                open.pop();
+            }
+            let around = open.last().map_or(Around::Nothing, |&(_, around)| around);
+            let quoted = around == Around::QuotedArithmetic || self.found.in_quotes.contains(&from);
+            let stands = match around {
+                Around::Read => Around::Read,
+                // An unquoted backtick's body is read for none of what it holds: a backslash
+                // escapes in it, so its `"$( … )"` is found only once its body is unescaped and
+                // read again as a text of its own (#9265).
+                _ if !quoted => {
+                    if let Opened::Tick { .. } = opened
+                        && self.found.closes.contains_key(&from)
+                    {
+                        self.tick_body_read(from, to, opened, depth, &mut out);
+                    }
+                    Around::Nothing
+                }
+                // `"$(( … ))"` is arithmetic, which runs no command, but the substitutions in it
+                // run, and stand in the quoted word as it does.
+                _ if opened == Opened::Dollar && self.arithmetic(from, to) => {
+                    Around::QuotedArithmetic
+                }
+                // One left open runs nothing: a shell refuses the whole text. Reading it would
+                // read the rest of the text again at each one nested in it.
+                _ => {
+                    if self.found.closes.contains_key(&from) {
+                        out.bodies.push(self.body(from, to, opened));
+                    }
+                    Around::Read
+                }
+            };
+            open.push((to, stands));
+        }
+        self.escaped_read(depth, &mut out);
+        out
+    }
+
+    /// Whether a word of the text names a program that runs a string or the words it is handed:
+    /// a shell, `eval` or a wrapper. Only such a program runs an escaped `\$(` as a substitution.
+    fn names_a_runner(&self) -> bool {
+        self.chars
+            .split(|c| c.is_whitespace() || ";&|()\"'`$".contains(*c))
+            .any(|word| {
+                let word: String = word.iter().collect();
+                let name = crate::shellwrap::basename(&word);
+                name == "eval"
+                    || crate::shellwrap::is_string_shell(name)
+                    || crate::shellwrap::is_wrapper(name)
+            })
+    }
+
+    /// A string in double quotes is handed to a shell as a script with its `\$(` and
+    /// `` \` `` unescaped (`sh -c "echo \"\$(a)\""` runs `echo "$(a)"`), and the segments'
+    /// words keep those backslashes. The text is read again with them taken off, for the
+    /// substitutions in double quotes that reading holds, into `out`: a string the shell only
+    /// prints is read as one it may run, failing closed (#9265).
+    fn escaped_read(&self, depth: usize, out: &mut InQuotes) {
+        if self.found.escaped_openers.is_empty() || !self.names_a_runner() {
+            return;
+        }
+        if depth >= guardcaps::MAX_NESTING {
+            out.unread = true;
+            return;
+        }
+        let unescaped: String = self
+            .chars
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| self.found.escaped_openers.binary_search(j).is_err())
+            .map(|(_, c)| c)
+            .collect();
+        let inner = in_double_quotes_at(&unescaped, depth + 1);
+        out.unread |= inner.unread;
+        out.left_open |= inner.left_open;
+        let known: std::collections::HashSet<String> = out.bodies.iter().cloned().collect();
+        out.bodies.extend(
+            inner
+                .bodies
+                .into_iter()
+                .filter(|body| !known.contains(body)),
+        );
+    }
+
+    /// Reads the body of the unquoted backtick from `from` to `to` again as a text of its own,
+    /// for the substitutions in double quotes it holds, into `out`.
+    fn tick_body_read(
+        &self,
+        from: usize,
+        to: usize,
+        opened: Opened,
+        depth: usize,
+        out: &mut InQuotes,
+    ) {
+        if depth >= guardcaps::MAX_NESTING {
+            out.unread = true;
+            return;
+        }
+        let inner = in_double_quotes_at(&self.body(from, to, opened), depth + 1);
+        out.unread |= inner.unread;
+        out.left_open |= inner.left_open;
+        out.bodies.extend(inner.bodies);
+    }
+
+    /// Whether the `$(` whose body runs from `from` to `to` opens an arithmetic expansion,
+    /// `$(( … ))`, as the shells read one: its body opens with `(`, and the `)` that balances
+    /// that one stands right before the `)` that closes it. `$((a) ; (b))` is a substitution
+    /// that runs two subshells (#9265).
+    fn arithmetic(&self, from: usize, to: usize) -> bool {
+        to > from + 1 && self.chars[from] == '(' && arithmetic_body(&self.chars[from..to])
+    }
+
+    /// Where the substitution whose body starts at `from` closes: the end of the text for one
+    /// left open.
+    fn end_of(&self, from: usize) -> usize {
+        self.found
+            .closes
+            .get(&from)
+            .copied()
+            .unwrap_or(self.chars.len())
+            .max(from)
+    }
+
+    /// The body from `from` to `to`, as the shell runs it: its line continuations taken out, and
+    /// a backtick's escaping backslashes ([`untick`]).
+    fn body(&self, from: usize, to: usize, opened: Opened) -> String {
+        let body: Vec<char> = (from..to)
+            .filter(|&j| !self.found.gone[j])
+            .map(|j| self.chars[j])
+            .collect();
+        match opened {
+            Opened::Dollar => body.iter().collect(),
+            Opened::Tick { quoted } => untick(&body, quoted),
+        }
     }
 
     /// The text with its line continuations taken out where the shell takes them out, and each
@@ -214,6 +402,24 @@ impl Scan {
     }
 }
 
+/// Whether `body`, which opens with `(`, closes that `(` with its last character and no sooner.
+fn arithmetic_body(body: &[char]) -> bool {
+    let mut depth = 0usize;
+    for (j, &c) in body.iter().enumerate() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return j + 1 == body.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// A backtick's body as the shell runs it: the backslash taken off `\$`, `` \` `` and `\\`,
 /// and off `\"` inside double quotes, and kept everywhere else.
 fn untick(body: &[char], quoted: bool) -> String {
@@ -241,6 +447,15 @@ struct Closes {
     /// Every substitution's body start in order, in whatever context it opens, with what kind
     /// of substitution it is.
     all: Vec<(usize, Opened)>,
+    /// Whether the text ends with a substitution, a quote, a heredoc body or a `case` still
+    /// open: one the scanner may have misread, which a shell would refuse or read otherwise.
+    unclosed: bool,
+    /// Where a backslash in double quotes escapes a substitution's opener, `\$(` or `` \` ``:
+    /// text here, and a substitution in the script a shell is handed the string as (#9265).
+    escaped_openers: Vec<usize>,
+    /// The body starts of those that open inside double quotes, directly or in a `${ … }`
+    /// that stands in them (#9253).
+    in_quotes: std::collections::HashSet<usize>,
     /// Where each `case` pattern's closing `)` stands.
     case_patterns: Vec<usize>,
     /// Where each `case` pattern's optional opening `(` stands.
@@ -260,6 +475,17 @@ enum Opened {
     /// A backtick, and whether it stands inside double quotes: a shell takes the backslash off
     /// `\$`, `` \` `` and `\\` in its body before it runs it, and off `\"` too in quotes.
     Tick { quoted: bool },
+}
+
+/// How a substitution [`Scan::in_double_quotes`] meets stands for the substitutions around it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Around {
+    /// None around it is read apart, nor in double quotes.
+    Nothing,
+    /// One around it is read apart, so it is read when that one is.
+    Read,
+    /// It stands in an arithmetic expansion in double quotes, and in no substitution read apart.
+    QuotedArithmetic,
 }
 
 /// A heredoc whose `<<` has been read and whose body starts on the next line.
@@ -326,6 +552,8 @@ fn closes(chars: &[char]) -> Closes {
     let mut pending: std::collections::VecDeque<Pending> = std::collections::VecDeque::new();
     // In a command context: whether the next word is in command position.
     let mut command_position = true;
+    // The character a backslash in a command context last escaped.
+    let mut escaped_at = usize::MAX;
     out.gone = vec![false; chars.len()];
     let mut k = 0;
     while k < chars.len() {
@@ -412,7 +640,17 @@ fn closes(chars: &[char]) -> Closes {
                 }
             }
             Some(Ctx::Double) => match c {
-                '\\' => k += 1,
+                '\\' => {
+                    let opens = match next {
+                        Some('`') => true,
+                        Some('$') => chars.get(past_continuations(chars, nj + 1)) == Some(&'('),
+                        _ => false,
+                    };
+                    if opens {
+                        out.escaped_openers.push(k);
+                    }
+                    k += 1;
+                }
                 '"' => {
                     stack.pop();
                 }
@@ -420,6 +658,7 @@ fn closes(chars: &[char]) -> Closes {
                     stack.push(Ctx::Sub(nj + 1));
                     command_position = true;
                     out.all.push((nj + 1, Opened::Dollar));
+                    out.in_quotes.insert(nj + 1);
                     k = jump(&mut out.gone, chars, k, nj);
                 }
                 '$' if next == Some('{') => {
@@ -429,6 +668,7 @@ fn closes(chars: &[char]) -> Closes {
                 '`' => {
                     stack.push(Ctx::Tick(k + 1));
                     out.all.push((k + 1, Opened::Tick { quoted: true }));
+                    out.in_quotes.insert(k + 1);
                 }
                 _ => {}
             },
@@ -444,11 +684,17 @@ fn closes(chars: &[char]) -> Closes {
                     '`' => {
                         stack.push(Ctx::Tick(k + 1));
                         out.all.push((k + 1, Opened::Tick { quoted }));
+                        if quoted {
+                            out.in_quotes.insert(k + 1);
+                        }
                     }
                     '$' if next == Some('(') => {
                         stack.push(Ctx::Sub(nj + 1));
                         command_position = true;
                         out.all.push((nj + 1, Opened::Dollar));
+                        if quoted {
+                            out.in_quotes.insert(nj + 1);
+                        }
                         k = jump(&mut out.gone, chars, k, nj);
                     }
                     '$' if next == Some('{') => {
@@ -464,7 +710,11 @@ fn closes(chars: &[char]) -> Closes {
             }
             // A command context: the top level, a substitution's body, a group or a `case`.
             _ => {
-                let word_start = k == 0 || " \t\n;&|()".contains(chars[k - 1]);
+                // The character before, past the line continuations taken out, starts a word
+                // only where no backslash escapes it (`\ #` is no comment, #9265).
+                let before = (0..k).rev().find(|&j| !out.gone[j]);
+                let word_start =
+                    before.is_none_or(|j| j != escaped_at && " \t\n;&|()".contains(chars[j]));
                 let part = match stack.last() {
                     Some(Ctx::Case(part)) => Some(*part),
                     _ => None,
@@ -551,6 +801,7 @@ fn closes(chars: &[char]) -> Closes {
                     '\\' => {
                         command_position = false;
                         k += 1;
+                        escaped_at = k;
                     }
                     '\'' => {
                         command_position = false;
@@ -564,11 +815,17 @@ fn closes(chars: &[char]) -> Closes {
                         command_position = false;
                         stack.push(Ctx::Tick(k + 1));
                         out.all.push((k + 1, Opened::Tick { quoted: false }));
+                        if glued_to_a_quote(chars, k, escaped_at) {
+                            out.in_quotes.insert(k + 1);
+                        }
                     }
                     '$' if next == Some('(') => {
                         stack.push(Ctx::Sub(nj + 1));
                         command_position = true;
                         out.all.push((nj + 1, Opened::Dollar));
+                        if glued_to_a_quote(chars, k, escaped_at) {
+                            out.in_quotes.insert(nj + 1);
+                        }
                         k = jump(&mut out.gone, chars, k, nj);
                     }
                     '$' if next == Some('{') => {
@@ -579,6 +836,10 @@ fn closes(chars: &[char]) -> Closes {
                     '$' if next == Some('\'') => {
                         command_position = false;
                         stack.push(Ctx::AnsiC);
+                        k = jump(&mut out.gone, chars, k, nj);
+                    }
+                    // `$(( 1 << 2 ))` shifts: no heredoc opens in an arithmetic expansion (#9265).
+                    '<' if next == Some('<') && in_arithmetic(&stack, chars) => {
                         k = jump(&mut out.gone, chars, k, nj);
                     }
                     '<' if next == Some('<') => {
@@ -615,6 +876,9 @@ fn closes(chars: &[char]) -> Closes {
                             _ => {
                                 if let Some(Ctx::Sub(from)) = stack.pop() {
                                     out.closes.insert(from, k);
+                                    // The word goes on past a substitution's close: `$(date) case`
+                                    // is no `case` (#9265).
+                                    command_position = false;
                                 }
                             }
                         }
@@ -625,6 +889,9 @@ fn closes(chars: &[char]) -> Closes {
         }
         k += 1;
     }
+    out.unclosed = stack
+        .iter()
+        .any(|ctx| !matches!(ctx, Ctx::Comment | Ctx::Group));
     // A body left open runs to the end of the text.
     for ctx in &stack {
         if let Ctx::Body(_, started) = ctx {
@@ -632,6 +899,26 @@ fn closes(chars: &[char]) -> Closes {
         }
     }
     out
+}
+
+/// Whether the substitution opening at `k`, in a command context, stands right after a quote
+/// that closes (`"a"$(b)`): the segments keep it in the quoted word's word, so it is read apart
+/// as one in double quotes is (#9265). `escaped_at` is the character a backslash escaped last.
+fn glued_to_a_quote(chars: &[char], k: usize, escaped_at: usize) -> bool {
+    k > 0 && k - 1 != escaped_at && matches!(chars[k - 1], '"' | '\'')
+}
+
+/// Whether the innermost command context on `stack` is an arithmetic expansion's, `$(( … ))`,
+/// past the plain groups inside it.
+fn in_arithmetic(stack: &[Ctx], chars: &[char]) -> bool {
+    for ctx in stack.iter().rev() {
+        match ctx {
+            Ctx::Group => {}
+            Ctx::Sub(from) => return chars.get(*from) == Some(&'('),
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Whether a backslash-newline is a line continuation the shell takes out, in `ctx`: anywhere
@@ -724,6 +1011,73 @@ fn heredoc_header(chars: &[char], mut at: usize) -> Option<(Pending, usize)> {
 mod tests {
     use super::*;
 
+    /// [`in_double_quotes`]'s bodies of `text`, where it reads the text to its end.
+    fn bodies(text: &str) -> Vec<String> {
+        let read = in_double_quotes(text);
+        assert!(!read.unread, "{text:?} is unread");
+        read.bodies
+    }
+
+    /// Whether [`in_double_quotes`] lists `body` for `text`, or leaves `text` unread.
+    fn held(text: &str, body: &str) -> bool {
+        let read = in_double_quotes(text);
+        read.unread || read.bodies.iter().any(|b| b == body)
+    }
+
+    #[test]
+    fn what_the_scanner_misread_is_read_or_left_unread() {
+        // A substitution in double quotes inside an unquoted backtick's body.
+        assert_eq!(bodies("echo `echo \"$(w)\"`"), ["w"]);
+        assert_eq!(bodies("echo `echo \"${x:-$(w)}\"`"), ["w"]);
+        assert_eq!(bodies("echo `echo \"\\`w\\`\"`"), ["w"]);
+        // `$((a) ; (b))` is a substitution that runs two subshells, not arithmetic.
+        for text in [
+            "echo \"$((w) ; (true))\"",
+            "echo \"$((w) | (cat))\"",
+            "x=\"$((w) && (true))\"",
+        ] {
+            assert_eq!(bodies(text).len(), 1, "{text:?}");
+        }
+        assert_eq!(bodies("echo \"$(( (1 + 2) * 3 ))\""), Vec::<String>::new());
+        // An escaped character before a `#` keeps it in its word: no comment starts.
+        for text in [
+            "echo \\ # \"$(w)\"",
+            "echo \\;# \"$(w)\"",
+            "echo \\(# \"$(w)\"",
+            "echo a\\\n#\"$(w)\"",
+        ] {
+            assert_eq!(bodies(text), ["w"], "{text:?}");
+        }
+        assert!(held("echo \"$(echo \\ #; w)\"", "echo \\ #; w"));
+        assert_eq!(bodies("echo x # \"$(w)\""), Vec::<String>::new());
+        // A shift in an arithmetic expansion opens no heredoc; one at the top level leaves the
+        // text unread, as a heredoc left open does.
+        assert_eq!(bodies("echo $((1<<2))\necho \"$(w)\""), ["w"]);
+        assert!(held("echo \"$(echo $((1<<2))\nw)\"", "echo $((1<<2))\nw"));
+        assert!(in_double_quotes("(( x = 1 << 2 ))\necho \"$(w)\"").unread);
+        // A `case` after a substitution's close is a word, not the keyword.
+        assert!(held(
+            "echo \"$(echo $(date) case in x; w)\"",
+            "echo $(date) case in x; w"
+        ));
+        // A string in double quotes whose opener is escaped is the script a shell is handed
+        // with it unescaped.
+        assert_eq!(bodies("sh -c \"echo \\\"\\$(w)\\\"\""), ["w"]);
+        assert_eq!(bodies("sh -c \"echo \\$(w)\""), ["w"]);
+        assert_eq!(bodies("sh -c \"echo \\`w\\`\""), ["w"]);
+        assert_eq!(bodies("sh -c 'echo \\$(w)'"), Vec::<String>::new());
+        // Printed, not handed to a shell, it stays text.
+        assert_eq!(bodies("echo \"\\$(w)\""), Vec::<String>::new());
+        // An unquoted substitution glued to a quoted word is read apart: the segments keep it
+        // in that word.
+        assert_eq!(bodies("echo \"a\"$(w)"), ["w"]);
+        assert_eq!(bodies("echo \"a \\\\\"$(w)"), ["w"]);
+        assert_eq!(bodies("echo 'a'`w`"), ["w"]);
+        assert_eq!(bodies("echo \\\"$(w)"), Vec::<String>::new());
+        // A substitution the scanner leaves open is unread.
+        assert!(in_double_quotes("echo \"$(w\ncase)\"").unread);
+    }
+
     fn run(text: &str) -> Vec<String> {
         scan(text, true)
             .map(|it| it.substitutions())
@@ -796,6 +1150,40 @@ mod tests {
         assert_eq!(run(r#"echo "${u-'}$(cat x)${u-'}""#), ["cat x"]);
         // Unquoted, the same quotes do quote.
         assert_eq!(run("echo ${u:-'$(cat x)'}"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_substitution_in_double_quotes_is_read_apart_and_an_unquoted_one_is_not() {
+        assert_eq!(bodies("echo \"$(a)\" $(b) '$(c)' \\$(d)"), ["a"]);
+        assert_eq!(bodies("x=\"`a`\" y=\"${z:-$(b)}\" ${w:-$(c)}"), ["a", "b"]);
+        assert_eq!(bodies("echo \"\\$(a)\""), Vec::<String>::new());
+        assert_eq!(bodies("echo $(b)"), Vec::<String>::new());
+        // An arithmetic expansion runs no command, and the substitutions in it run.
+        assert_eq!(bodies("echo \"$(( $(date +%s) - 5 ))\""), ["date +%s"]);
+        assert_eq!(bodies("echo \"$((1 + 2))\" \"$( (a) )\""), [" (a) "]);
+        // A shell runs nothing of a text with one left open, and the text is unread.
+        assert_eq!(
+            in_double_quotes("echo \"$(a \"$(b)\" \"$(c").bodies,
+            Vec::<String>::new()
+        );
+        assert!(in_double_quotes("echo \"$(a \"$(b)\" \"$(c").unread);
+    }
+
+    #[test]
+    fn a_quoted_substitution_an_unquoted_one_holds_is_read_apart_and_one_a_quoted_one_holds_is_not()
+    {
+        // The unquoted one's segments keep the quoted one in a word too.
+        assert_eq!(bodies("echo $(echo \"$(a)\")"), ["a"]);
+        assert_eq!(bodies("echo $(echo $(echo \"$(a)\"))"), ["a"]);
+        // One held by a quoted one is read when that one is read as a line.
+        assert_eq!(
+            bodies("echo \"$(echo \"$(a)\")\" \"$(b)\""),
+            ["echo \"$(a)\"", "b"]
+        );
+        assert_eq!(
+            bodies("echo \"$(echo $(echo \"$(a)\"))\""),
+            ["echo $(echo \"$(a)\")"]
+        );
     }
 
     #[test]

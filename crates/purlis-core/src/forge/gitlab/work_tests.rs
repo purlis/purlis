@@ -544,3 +544,134 @@ fn a_repos_pipelines_are_read_at_a_ref() {
     );
     spent(&recorded);
 }
+
+/// A milestone of `acme/api` as GitLab lists it.
+fn milestone(iid: u64, title: &str, state: &str, due: Option<&str>) -> Value {
+    json!({"id": 4000 + iid, "iid": iid, "project_id": 3, "title": title,
+           "description": null, "due_date": due, "start_date": null, "state": state,
+           "updated_at": "2026-11-10T09:00:00.000Z", "created_at": "2026-10-01T09:00:00.000Z",
+           "expired": false, "web_url": format!("https://gitlab.com/acme/api/-/milestones/{iid}")})
+}
+
+/// The issue statistics GitLab answers for milestone `title` of `acme/api`.
+fn statistics(title: &str, opened: u64, closed: u64) -> Value {
+    rest(
+        None,
+        &format!(
+            "projects/acme%2Fapi/issues_statistics?milestone={}",
+            crate::forge::quote(title)
+        ),
+        json!([]),
+        json!({"statistics": {"counts": {"all": opened + closed, "closed": closed, "opened": opened}}}),
+    )
+}
+
+#[test]
+fn a_projects_milestones_are_read_with_their_progress_active_ones_by_default() {
+    use crate::forge::backend::MilestoneProgress;
+    let mut closed = milestone(1, "M1", "closed", None);
+    closed["description"] = json!("The first.");
+    let (gitlab, recorded) = over(json!([
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?state=active&per_page=100&page=1",
+            json!([]),
+            json!([milestone(4, "M4", "active", Some("2026-12-01"))])
+        ),
+        statistics("M4", 3, 9),
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?per_page=100&page=1",
+            json!([]),
+            json!([closed])
+        ),
+        statistics("M1", 0, 2),
+    ]));
+    let open = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
+    assert!(!open.cut);
+    assert_eq!(
+        open.listed,
+        vec![MilestoneProgress {
+            number: 4,
+            title: "M4".into(),
+            description: String::new(),
+            due_on: Some("2026-12-01".into()),
+            state: "open".into(),
+            open_issues: 3,
+            closed_issues: 9,
+            url: "https://gitlab.com/acme/api/-/milestones/4".into(),
+            updated_at: "2026-11-10T09:00:00.000Z".into(),
+        }]
+    );
+    let all = gitlab.milestone_progress(&me(), "acme/api", true).unwrap();
+    let first = &all.listed[0];
+    assert_eq!(
+        (
+            first.description.as_str(),
+            first.due_on.as_deref(),
+            first.state.as_str(),
+            first.open_issues,
+            first.closed_issues
+        ),
+        ("The first.", None, "closed", 0, 2)
+    );
+    spent(&recorded);
+}
+
+#[test]
+fn a_projects_milestones_are_read_a_few_pages_at_most_and_say_when_more_were_left() {
+    let mut exchanges = Vec::new();
+    for page in 1..=3u64 {
+        let listed: Vec<Value> = (0..100)
+            .map(|i| {
+                milestone(
+                    page * 100 + i,
+                    &format!("M{}", page * 100 + i),
+                    "active",
+                    None,
+                )
+            })
+            .collect();
+        exchanges.push(rest(
+            None,
+            &format!("projects/acme%2Fapi/milestones?state=active&per_page=100&page={page}"),
+            json!([]),
+            Value::Array(listed),
+        ));
+        for i in 0..100 {
+            exchanges.push(statistics(&format!("M{}", page * 100 + i), 1, 0));
+        }
+    }
+    let (gitlab, recorded) = over(Value::Array(exchanges));
+    let read = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
+    assert_eq!(read.listed.len(), 300);
+    assert!(read.cut, "a full last page may have more after it");
+    // No page past the third was asked for: the recording holds none, and every one was spent.
+    spent(&recorded);
+}
+
+#[test]
+fn a_milestones_counts_are_asked_by_its_title_written_as_one_value() {
+    let title = "v2.0 & beyond/next";
+    let (gitlab, recorded) = over(json!([
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?state=active&per_page=100&page=1",
+            json!([]),
+            json!([milestone(7, title, "active", None)])
+        ),
+        rest(
+            None,
+            "projects/acme%2Fapi/issues_statistics?milestone=v2.0%20%26%20beyond%2Fnext",
+            json!([]),
+            json!({"statistics": {"counts": {"all": 5, "closed": 1, "opened": 4}}})
+        ),
+    ]));
+    let read = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
+    assert_eq!(read.listed[0].title, title);
+    assert_eq!(
+        (read.listed[0].open_issues, read.listed[0].closed_issues),
+        (4, 1)
+    );
+    spent(&recorded);
+}

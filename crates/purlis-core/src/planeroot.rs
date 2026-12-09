@@ -247,6 +247,12 @@ pub const GIT_KNOWN_SUBCOMMANDS: [&str; 67] = [
 /// answers are drawn from.
 pub const INDEX_PLUMBING: [&str; 3] = ["read-tree", "write-tree", "commit-tree"];
 
+/// git's own plumbing that reads a file and names its object (#9253): `hash-object`, which
+/// writes the object store only with `-w`, and never a ref, an index or a working tree. As for
+/// [`INDEX_PLUMBING`], git ignores an alias of its name, so it is the command it names after a
+/// command that may write too. Kept apart from [`GIT_KNOWN_SUBCOMMANDS`] for the same reason.
+pub const OBJECT_PLUMBING: [&str; 1] = ["hash-object"];
+
 /// How many alias hops are followed — `_MAX_ALIAS_HOPS`. git resolves an alias to an alias
 /// (`ck = co`, `co = checkout` switches branches), so one hop is not enough and unbounded is a
 /// loop.
@@ -468,6 +474,7 @@ impl RootInvocation {
             BRANCH_MOVERS.contains(&sub)
                 || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
                 || INDEX_PLUMBING.contains(&sub)
+                || OBJECT_PLUMBING.contains(&sub)
         };
         if self.after_a_writer && !own(&self.sub) {
             return (self.sub.clone(), self.post.clone(), AliasEnd::Unread);
@@ -1167,11 +1174,11 @@ pub fn plane_root_git(cmd: &str, cwd: &str, root: &str) -> Vec<RootInvocation> {
 }
 
 /// [`plane_root_git`]'s invocations, whether a string a shell is handed was nested past what
-/// the walk reads while it may name git, and whether a line it read did not lex while it may
-/// name git.
-fn read_line(cmd: &str, cwd: &str, root: &str) -> (Vec<RootInvocation>, bool, bool) {
+/// the walk reads while it may name git, whether a line it read did not lex while it may name
+/// git, and whether the line's text is left open while it may name git.
+fn read_line(cmd: &str, cwd: &str, root: &str) -> (Vec<RootInvocation>, bool, bool, bool) {
     let walk = walked(cmd, cwd, root, None);
-    (walk.out, walk.too_deep, walk.unlexed)
+    (walk.out, walk.too_deep, walk.unlexed, walk.left_open)
 }
 
 /// The walk of `cmd`, gathering the git invocations that act elsewhere too where `elsewhere`
@@ -1189,6 +1196,7 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
         the_root: std::cell::OnceCell::new(),
         aliases: AliasBook::of(root),
         disk: std::cell::RefCell::default(),
+        may_clone: may_clone(cmd),
     };
     let mut walk = Walk {
         made: Made::default(),
@@ -1200,9 +1208,13 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
         configures_git: false,
         too_deep: false,
         unlexed: false,
+        left_open: false,
         budget: STRING_BUDGET_PER_BYTE
             .saturating_mul(cmd.len())
             .saturating_add(STRING_BUDGET_FLOOR),
+        functions: std::collections::HashSet::new(),
+        unread_clones: Vec::new(),
+        too_many_unread_clones: false,
     };
     walk_line(
         cmd,
@@ -1274,7 +1286,28 @@ pub struct LineGit {
     /// A word on the line is spelled like a redirection but quoted or escaped (`'>'`), so it is
     /// an operand, and a reader that drops redirections by their spelling would drop it too.
     pub quoted_redirection: bool,
+    /// The line may set `HOME` (its text names it, as a `cd` reads a line), so where the shell
+    /// sends a `~` is not known.
+    pub sets_home: bool,
+    /// The words holding a `[` or `{` that the line quotes whole (`'…'` or `"…"`) wherever it
+    /// spells them, in its own text and in each string a shell is handed ([`quoted_patterns`]).
+    /// The shell leaves the pattern in such a word alone; any other may be one it fills in.
+    pub quoted_patterns: std::collections::BTreeSet<String>,
+    /// The words after `clone` in each segment whose program the walk cannot read: a word only
+    /// the shell names (`$E`, `"$G"`, `$(…)`) or a function the line defines, which may be git
+    /// or a command in front of it (`eval`, `command`), so whether it clones, and what, is not
+    /// known (#9236). A word holding a blank is read as the words an `eval` would make of it.
+    /// At most [`MAX_UNREAD_CLONES`] are listed.
+    pub unread_clones: Vec<Vec<String>>,
+    /// The line has more of those than [`Self::unread_clones`] lists.
+    pub too_many_unread_clones: bool,
+    /// The line's text shows a `~` quoted or escaped, which stays a folder named `~`
+    /// ([`CdContext::quotes_tilde`]): elsewhere a `~/` is the home folder.
+    pub quotes_tilde: bool,
 }
+
+/// The most [`LineGit::unread_clones`] one line lists.
+pub const MAX_UNREAD_CLONES: usize = 16;
 
 /// [`plane_root_git`]'s walk, answering the invocations that act elsewhere too.
 pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
@@ -1287,8 +1320,93 @@ pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
     LineGit {
         root: walk.out,
         elsewhere: walk.elsewhere.unwrap_or_default(),
-        too_deep: walk.too_deep,
+        too_deep: walk.too_deep || walk.left_open,
         quoted_redirection,
+        sets_home: cmd.contains("HOME"),
+        quoted_patterns: quoted_patterns(cmd),
+        unread_clones: walk.unread_clones,
+        too_many_unread_clones: walk.too_many_unread_clones,
+        quotes_tilde: CdContext::of(cmd).quotes_tilde,
+    }
+}
+
+/// How deep [`quoted_patterns`] reads the strings a shell is handed, and their own.
+const MAX_PATTERN_DEPTH: usize = 4;
+
+/// The words holding a `[` or `{` that `cmd` quotes whole wherever it spells them, read off
+/// the source, where quoting is still known (#9214). A string a shell may be handed (a word
+/// with a blank in it) is read as a line too. A line the lexer refuses, one nested deeper
+/// than [`MAX_PATTERN_DEPTH`], or one that runs `eval` quotes none: each such word is then one
+/// the shell may fill.
+fn quoted_patterns(cmd: &str) -> std::collections::BTreeSet<String> {
+    let mut quoted = std::collections::BTreeSet::new();
+    let mut bare = std::collections::BTreeSet::new();
+    if !cmd.contains(['[', '{']) || !pattern_spellings(cmd, 0, &mut quoted, &mut bare) {
+        return std::collections::BTreeSet::new();
+    }
+    quoted.retain(|word| !bare.contains(word));
+    quoted
+}
+
+/// [`quoted_patterns`]' walk: each word of `cmd` holding a `[` or `{` goes into `quoted` where
+/// its source is that word in one pair of quotes and nothing else, and into `bare` otherwise.
+/// `false` where some string went unread.
+fn pattern_spellings(
+    cmd: &str,
+    depth: usize,
+    quoted: &mut std::collections::BTreeSet<String>,
+    bare: &mut std::collections::BTreeSet<String>,
+) -> bool {
+    let Ok(toks) = shellseg::lex(cmd) else {
+        return false;
+    };
+    let source: Vec<char> = cmd.chars().collect();
+    for tok in toks {
+        // `eval` joins its words and the shell reads them again, so a word quoted here is
+        // bare when it runs (#9227): a line that runs it quotes none. So is one that sets a
+        // variable to it, which the walk reads as `eval` (#9247).
+        let evals = |word: &str| shellwrap::basename(word) == "eval";
+        if evals(&tok.text)
+            || tok
+                .text
+                .split_once('=')
+                .is_some_and(|(_, value)| evals(value))
+        {
+            return false;
+        }
+        if !tok.text.contains(['[', '{']) {
+            continue;
+        }
+        let spelled = usize::try_from(tok.start)
+            .ok()
+            .zip(usize::try_from(tok.end).ok())
+            .and_then(|(start, end)| source.get(start..end));
+        if spelled.is_some_and(|spelled| quoted_whole(spelled, &tok.text)) {
+            quoted.insert(tok.text.clone());
+        } else {
+            bare.insert(tok.text.clone());
+        }
+        if tok.text.contains(char::is_whitespace)
+            && (depth >= MAX_PATTERN_DEPTH
+                || !pattern_spellings(&tok.text, depth + 1, quoted, bare))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `spelled` is `text` in one pair of single or double quotes, with nothing inside
+/// that a double quote would still read.
+fn quoted_whole(spelled: &[char], text: &str) -> bool {
+    let [open, inside @ .., close] = spelled else {
+        return false;
+    };
+    let inside_is_text = inside.iter().copied().eq(text.chars());
+    match (open, close) {
+        ('\'', '\'') => inside_is_text,
+        ('"', '"') => inside_is_text && !inside.iter().any(|c| matches!(c, '"' | '\\' | '$' | '`')),
+        _ => false,
     }
 }
 
@@ -1300,6 +1418,8 @@ struct Shared<'a> {
     the_root: std::cell::OnceCell<TheRoot>,
     aliases: AliasBook<'a>,
     disk: std::cell::RefCell<Disk>,
+    /// The line spells `clone` somewhere, quoting aside ([`may_clone`]).
+    may_clone: bool,
 }
 
 /// What the disk said of the directories the gits on one line may run in: asked once for the
@@ -1426,8 +1546,31 @@ struct Walk {
     /// A line or a string handed on did not lex (a quote is never closed), where it may name
     /// git: the walk could not read it, so it is refused unread.
     unlexed: bool,
+    /// The line holds a quote, a substitution, a heredoc body or a `case` the scanner finds left
+    /// open, where it may name git: where its text ends is not known, so it is refused unread
+    /// (#9265).
+    left_open: bool,
     /// The bytes of handed-on strings the walk may still read ([`STRING_BUDGET_PER_BYTE`]).
     budget: usize,
+    /// The names of the functions the line defines, as met ([`function_body`]).
+    functions: std::collections::HashSet<String>,
+    /// [`LineGit::unread_clones`].
+    unread_clones: Vec<Vec<String>>,
+    /// [`LineGit::too_many_unread_clones`].
+    too_many_unread_clones: bool,
+}
+
+/// Lists `words` among the [`LineGit::unread_clones`] `listed`, once, or marks `more` past
+/// [`MAX_UNREAD_CLONES`].
+fn unread_clone(listed: &mut Vec<Vec<String>>, more: &mut bool, words: Vec<String>) {
+    if listed.contains(&words) {
+        return;
+    }
+    if listed.len() < MAX_UNREAD_CLONES {
+        listed.push(words);
+    } else {
+        *more = true;
+    }
 }
 
 /// How many bytes of strings handed on the walk reads for each byte of the line, plus
@@ -1593,6 +1736,7 @@ fn walk_line_as_written(
             segments
         }
     };
+    let segments = read_as_the_line_set(segments);
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let carried = shellwrap::exported_env_shared(&argvs);
     let aliases = &shared.aliases;
@@ -1602,6 +1746,20 @@ fn walk_line_as_written(
     // one may be read.
     let fed_heredocs = cmd.contains("<<");
     let fish = fed_heredocs && shellwrap::may_name(cmd, "fish");
+    // Every substitution in double quotes runs as an unquoted one does, and the segments keep
+    // it in its word (#9253): each is read as a line of its own, from every directory the shell
+    // is in at some point of the line, as a heredoc body is.
+    let quoted = crate::shellsubst::in_double_quotes(cmd);
+    // What the scanner cannot read to its end is unread where the line names git (#9265): the
+    // line as written, since bash 3.2's reading of a body line may leave a quote open in prose.
+    if depth == 0 && quoted.unread && shellwrap::may_name(cmd, "git") {
+        if quoted.left_open {
+            walk.left_open = true;
+        } else {
+            walk.too_deep = true;
+        }
+    }
+    let mut in_quotes = quoted.bodies;
     let mut ever = here.clone();
     // The bare assignments an `eval` made: shell variables a later `export NAME` exports.
     let mut evals_set: Vec<String> = Vec::new();
@@ -1634,12 +1792,19 @@ fn walk_line_as_written(
         let own = carried.before(i);
         exported.extend_from_slice(&own[exports_taken..]);
         exports_taken = own.len();
-        if fed_heredocs {
+        if fed_heredocs || !in_quotes.is_empty() {
             ever.merge(here.clone());
         }
         // A function's body runs wherever, and with whatever arguments, the shell calls it:
         // read as a line of its own from a directory the guard cannot name.
         if let Some(body) = function_body(&seg.argv) {
+            let keyword = seg.argv.first().is_some_and(|word| word == "function");
+            // A `git` that only forwards to git is git (#9247).
+            if let Some(name) = seg.argv.get(usize::from(keyword))
+                && !(name == "git" && only_forwards_to_git(cmd))
+            {
+                walk.functions.insert(name.clone());
+            }
             let line: Vec<String> = body.iter().map(|w| crate::handoff::quote(w)).collect();
             walk_line(
                 &line.join(" "),
@@ -1672,6 +1837,20 @@ fn walk_line_as_written(
             _ => shellwrap::split_env_chdir(&seg.argv),
         };
         let (prog, env, args, chdir) = (call.prog, call.env, call.argv, call.chdir);
+        // A program only the shell names, or a function the line defines, may be git or a
+        // command in front of it (`eval`): a clone among its words is one the walk cannot read
+        // (#9236). Only on a line that spells `clone` somewhere (#9247 round 2).
+        if (prog.contains('$') || walk.functions.contains(&prog))
+            && shared.may_clone
+            && let Some(words) =
+                words_of_an_unread_clone(args.get(1..).unwrap_or(&[]), !prog.contains('$'))
+        {
+            unread_clone(
+                &mut walk.unread_clones,
+                &mut walk.too_many_unread_clones,
+                words,
+            );
+        }
         // What this segment makes, read where it runs and taken in once it is read.
         let makes = Made::of(&seg.argv, &prog, &args, &here);
         // The segment's own assignments: the only line-set configuration git surely sees
@@ -1832,6 +2011,18 @@ fn walk_line_as_written(
             // command git runs, and where, is the shell's to say. A branch move or reset among
             // the words after it is judged as written; else the command is unread.
             let filled = shell_fills_the_command(&pre, &rest);
+            // Its command word may be `clone`, whose source is then the word after it
+            // (#9247), where the line spells `clone` anywhere (#9247 round 2): elsewhere the
+            // word is left to the other guards, as it was.
+            if filled && shared.may_clone {
+                let after = words_after_clone(&rest)
+                    .unwrap_or_else(|| rest.get(1..).unwrap_or(&[]).to_vec());
+                unread_clone(
+                    &mut walk.unread_clones,
+                    &mut walk.too_many_unread_clones,
+                    after,
+                );
+            }
             let unquoted = pre.iter().any(|t| t.ends_with('$'));
             let spliced = filled || unquoted;
             let (env, own_env) = (config_env(), own_env_of());
@@ -2065,7 +2256,7 @@ fn walk_line_as_written(
     // the shell was in: the segments around it are not what says it is fed, since a substitution
     // may hold it and the pipe that feeds it may stand on a later line. One fed to fish is read
     // again as fish reads it, its keywords read past (#1325).
-    if fed_heredocs {
+    if fed_heredocs || !in_quotes.is_empty() {
         // A body fed to fish is read as fish reads it, as every body the layout feeds a
         // program that runs text was before a shell's script was told apart.
         let fed_to_fish = if fish {
@@ -2076,15 +2267,26 @@ fn walk_line_as_written(
         let as_fish = fed_to_fish
             .into_iter()
             .map(|body| shellwrap::as_sh_reads_fish(&body));
-        let mut bodies: Vec<String> = crate::heredoc::scripts_a_shell_reads(cmd)
-            .into_iter()
-            .chain(as_fish)
-            .collect();
+        let mut bodies: Vec<String> = if fed_heredocs {
+            crate::heredoc::scripts_a_shell_reads(cmd)
+        } else {
+            Vec::new()
+        };
+        bodies.extend(as_fish);
         bodies.dedup();
         if bodies.len() > MAX_FED_BODIES {
             walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
             bodies.truncate(MAX_FED_BODIES);
         }
+        in_quotes.dedup();
+        if in_quotes.len() > MAX_FED_BODIES {
+            walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
+            in_quotes.truncate(MAX_FED_BODIES);
+        }
+        // A script a body in double quotes hands a shell is read when that body is, and only
+        // there: read here as well, each level of nesting would read it twice (#9265).
+        let mut bodies = crate::shellsubst::not_read_in(bodies, &in_quotes);
+        bodies.extend(in_quotes);
         let gives = Outer {
             exported: outer
                 .exported
@@ -2161,6 +2363,240 @@ fn touches_only_files(sub: &str, post: &[String], root: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// The words after the first `clone` among `words`, each word holding a blank read as the
+/// words an `eval` would make of it (#9236). `None` where no word is `clone`.
+fn words_after_clone(words: &[String]) -> Option<Vec<String>> {
+    let mut split = words.iter().flat_map(|word| word.split_whitespace());
+    split.by_ref().find(|word| *word == "clone")?;
+    Some(split.map(str::to_string).collect())
+}
+
+/// The words of a clone that `words`, the words after a program the walk cannot read, may run
+/// ([`LineGit::unread_clones`]), or `None` where they run none.
+///
+/// The program may be git or a command that runs the words after it (`eval`, `command`), so
+/// a `clone` among them is git's where git may be the one to read it: right after the
+/// program, or after a git or another word only the shell names. After any other word it is
+/// that program's (`"$GH" repo clone o/r`). Where no word is `clone`, a command word the shell
+/// fills in may be one, and the words after it are the clone's (#9247), where git may be the
+/// one to read it in the same way, except that right after a function the line defines
+/// (`function`) it is the function's argument (#9247 round 2).
+fn words_of_an_unread_clone(words: &[String], function: bool) -> Option<Vec<String>> {
+    let split: Vec<&str> = words.iter().flat_map(|w| w.split_whitespace()).collect();
+    let git_may_read = |before: &[&str]| {
+        before.is_empty()
+            || before
+                .iter()
+                .any(|w| shellwrap::base_lower(w) == "git" || shell_fills(w))
+    };
+    let after = |at: usize| split[at + 1..].iter().map(|w| w.to_string()).collect();
+    match split.iter().position(|w| *w == "clone") {
+        Some(at) => git_may_read(&split[..at]).then(|| after(at)),
+        None => {
+            let at = split.iter().position(|w| shell_fills(w))?;
+            let before = &split[..at];
+            (git_may_read(before) && !(function && before.is_empty())).then(|| after(at))
+        }
+    }
+}
+
+/// Whether every `git` function the line defines only forwards its words to git, as
+/// `git() { command git "$@"; }` does, and nothing on the line can make `command` another
+/// command (a function or an alias of that name): such a `git` is git (#9247). Read from the
+/// line's text, since the walk sees a function's first command only.
+fn only_forwards_to_git(cmd: &str) -> bool {
+    static DEFINES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static FORWARDS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static COMMAND: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let defines = DEFINES.get_or_init(|| {
+        regex::Regex::new(r"\bfunction\s+git\b|\bgit\s*\(\s*\)").expect("compiles")
+    });
+    let forwards = FORWARDS.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?:\bfunction\s+git(?:\s*\(\s*\))?|\bgit\s*\(\s*\))\s*\{\s*command\s+git\s+"\$@"\s*;?\s*\}"#,
+        )
+        .expect("compiles")
+    });
+    let command = COMMAND.get_or_init(|| {
+        regex::Regex::new(r"\bfunction\s+command\b|\bcommand\s*\(\s*\)").expect("compiles")
+    });
+    !cmd.contains("alias")
+        && !command.is_match(cmd)
+        && defines.find_iter(cmd).count() == forwards.find_iter(cmd).count()
+}
+
+/// `segments` with the program word of the simple command right after the plain assignments
+/// the line opens with read as the value it names (#9247): `G=git; "$G" clone …` runs git.
+/// Each of those assignments runs, in order, at once before that command, and nothing else
+/// runs between, so its program word, where it is exactly `$NAME` or `${NAME}`, is the value,
+/// where the value is a word the shell neither splits nor fills (letters, digits, `_./+-`).
+///
+/// Only that one word of that one command is read, and by lookup, so the cost stays linear in
+/// the line. Nothing else is: not another word of it, not a function's body, a loop's, a
+/// group's or a subshell's, which may run later or again with another value, not a later
+/// segment, which may follow something that sets the variable again, and not a name the shell
+/// gives a value of its own ([`SHELL_OWN_NAMES`]). A line that sets `IFS` is left as written.
+fn read_as_the_line_set(
+    mut segments: Vec<shellseg::JoinedSegment>,
+) -> Vec<shellseg::JoinedSegment> {
+    let plain = |value: &str| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_./+-".contains(&b))
+    };
+    let runs_at_once = |seg: &shellseg::JoinedSegment| {
+        !seg.enclosed && !seg.substituted && seg.subshells == 0 && seg.groups == 0
+    };
+    let mut set: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut opened = 0usize;
+    for seg in &segments {
+        let [word] = seg.argv.as_slice() else {
+            break;
+        };
+        let Some((name, value)) = word.split_once('=') else {
+            break;
+        };
+        let named = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        let unconditional = matches!(seg.after.as_deref(), Some(";" | "&&" | "\n"))
+            && matches!(seg.before.as_deref(), None | Some(";" | "&&" | "\n"));
+        if !named || !unconditional || !runs_at_once(seg) {
+            break;
+        }
+        set.insert(name, value);
+        opened += 1;
+    }
+    if set.is_empty() || set.contains_key("IFS") {
+        return segments;
+    }
+    let value = segments
+        .get(opened)
+        .filter(|next| runs_at_once(next))
+        .and_then(|next| next.argv.first())
+        .and_then(|word| {
+            word.strip_prefix("${")
+                .and_then(|w| w.strip_suffix('}'))
+                .or_else(|| word.strip_prefix('$'))
+        })
+        .filter(|name| !SHELL_OWN_NAMES.contains(name))
+        .and_then(|name| set.get(name))
+        .filter(|value| plain(value))
+        .map(|value| value.to_string());
+    if let Some(value) = value
+        && let Some(program) = segments.get_mut(opened).and_then(|s| s.argv.first_mut())
+    {
+        *program = value;
+    }
+    segments
+}
+
+/// The names bash or zsh give a value of their own, whatever a line assigns them, refuse an
+/// assignment to, or read the line by: [`read_as_the_line_set`] never reads one as the value
+/// the line set.
+const SHELL_OWN_NAMES: &[&str] = &[
+    "_",
+    "ARGC",
+    "BASH",
+    "BASHOPTS",
+    "BASHPID",
+    "BASH_ALIASES",
+    "BASH_ARGC",
+    "BASH_ARGV",
+    "BASH_ARGV0",
+    "BASH_CMDS",
+    "BASH_COMMAND",
+    "BASH_LINENO",
+    "BASH_REMATCH",
+    "BASH_SOURCE",
+    "BASH_SUBSHELL",
+    "BASH_VERSINFO",
+    "BASH_VERSION",
+    "COLUMNS",
+    "COMP_CWORD",
+    "COMP_KEY",
+    "COMP_LINE",
+    "COMP_POINT",
+    "COMP_TYPE",
+    "COMP_WORDBREAKS",
+    "COMP_WORDS",
+    "DIRSTACK",
+    "EGID",
+    "EPOCHREALTIME",
+    "EPOCHSECONDS",
+    "ERRNO",
+    "EUID",
+    "FUNCNAME",
+    "GID",
+    "GROUPS",
+    "HISTCHARS",
+    "HISTCMD",
+    "HOSTNAME",
+    "HOSTTYPE",
+    "IFS",
+    "KEYBOARD_HACK",
+    "LINENO",
+    "LINES",
+    "MACHTYPE",
+    "OLDPWD",
+    "OPTARG",
+    "OPTIND",
+    "OSTYPE",
+    "PIPESTATUS",
+    "PPID",
+    "PWD",
+    "RANDOM",
+    "READLINE_LINE",
+    "READLINE_POINT",
+    "REPLY",
+    "SECONDS",
+    "SHELLOPTS",
+    "SHLVL",
+    "SRANDOM",
+    "TRY_BLOCK_ERROR",
+    "TRY_BLOCK_INTERRUPT",
+    "TTYIDLE",
+    "UID",
+    "USERNAME",
+    "ZSH_ARGZERO",
+    "ZSH_EVAL_CONTEXT",
+    "ZSH_NAME",
+    "ZSH_PATCHLEVEL",
+    "ZSH_SUBSHELL",
+    "ZSH_VERSION",
+    "aliases",
+    "argv",
+    "builtins",
+    "commands",
+    "dirstack",
+    "funcstack",
+    "functions",
+    "histchars",
+    "history",
+    "options",
+    "parameters",
+    "pipestatus",
+    "signals",
+    "status",
+    "zsh_eval_context",
+];
+
+/// Whether the commands `cmd` runs (a heredoc body nothing runs left out) spell the word
+/// `clone` anywhere, once quotes and backslashes are taken out (`C=clone`, `cl""one`,
+/// `$(echo clone)`): a git command word the shell fills in is read as
+/// a clone the walk cannot read only on such a line (#9247 round 2). A word built from parts
+/// the line never spells together is not seen; that ceiling is base's.
+fn may_clone(cmd: &str) -> bool {
+    let bare: Vec<u8> = crate::heredoc::commands_a_shell_runs(cmd)
+        .bytes()
+        .filter(|b| !matches!(b, b'\'' | b'"' | b'\\'))
+        .collect();
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-';
+    bare.windows(5).enumerate().any(|(at, w)| {
+        w == b"clone" && !(at > 0 && word(&bare[at - 1])) && !bare.get(at + 5).is_some_and(word)
+    })
 }
 
 /// The first command of a function's body, where `argv` defines one (`f() { …`, `f() ( …`,
@@ -3155,6 +3591,7 @@ fn expand_alias(
         BRANCH_MOVERS.contains(&sub)
             || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
             || INDEX_PLUMBING.contains(&sub)
+            || OBJECT_PLUMBING.contains(&sub)
             || seen.iter().any(|s| s == sub)
     };
     for _ in 0..MAX_ALIAS_HOPS {
@@ -3302,10 +3739,19 @@ pub fn plane_root_branch_reason(cmd: &str, cwd: &str, root: &str) -> Option<Stri
 /// [`plane_root_branch_reason`], each git question asked once.
 fn branch_reason(cmd: &str, cwd: &str, root: &str) -> Option<String> {
     let root = plane_root(root);
-    let (invocations, too_deep, unlexed) = read_line(cmd, cwd, &root);
+    let (invocations, too_deep, unlexed, left_open) = read_line(cmd, cwd, &root);
     if too_deep {
         // A git in a string handed on past what the walk reads may move the root (#1325).
         return Some(guardcaps::too_deep_refusal());
+    }
+    if left_open {
+        // A git in a text whose end the scanner cannot find may move the root (#9265).
+        return Some(format!(
+            "cannot tell where this command's text ends: a quote, a command substitution, a \
+             heredoc or a `case` in it is left open, so purlis cannot tell whether a `git` in it \
+             moves the branch. Close it, or write the script to a file and run the file. {}",
+            root_tail(default_branch(&root).as_deref())
+        ));
     }
     if unlexed {
         // A line the walk could not split into commands may hold a git that moves the root.

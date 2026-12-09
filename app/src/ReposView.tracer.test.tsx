@@ -188,6 +188,7 @@ const REASON_KINDS: Record<ReasonKind, true> = {
   proposed: true,
   set_aside: true,
   failed: true,
+  no_commit: true,
 };
 
 const EVERY_REASON: Reason[] = (Object.keys(REASON_KINDS) as ReasonKind[]).map((kind) => ({

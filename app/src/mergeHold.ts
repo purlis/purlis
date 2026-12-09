@@ -35,6 +35,14 @@ const said = (facts: MergeShown) => [
 ];
 
 /**
+ * **What a held merge says while a press of it is at the forge** (#9156), in purlis's words, or
+ * nothing where none is. While it says it, the ask's answers are off wherever it is drawn.
+ */
+export function performingOf(ask: Shown): string | undefined {
+  return ask.answer.via === "merge-hold" ? (ask.answer.performing ?? undefined) : undefined;
+}
+
+/**
  * **A held merge read again before Merge asks once more** (Q248): the question to ask once
  * more, of what the forge says now; or why it can't be asked. Neither where the request moved
  * to another head: its row is another ask now (Q242), which asks from the start.

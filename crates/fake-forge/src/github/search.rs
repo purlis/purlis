@@ -10,9 +10,11 @@
 //! sends it), `author:` (`@me` too) and `review-requested:` (`@me` too; the fake never records a
 //! review request, so it matches nothing), each qualifier joined by AND, a quoted value
 //! (`label:"good first issue"`, `milestone:"M1 · UI"`), and a group (`( is:open ) repo:acme/app`,
-//! as gh 2.106 sends `gh issue list --search`), which with no operator is only more AND. Anything
-//! else (a free word, `in:`, a negated `-qualifier`, `is:merged`, a query naming no `repo:`) is a
-//! term it does not model, which the caller answers with the unknown-path rule, never with a list
+//! as gh 2.106 sends `gh issue list --search`), which with no operator is only more AND, and a
+//! free word of letters and digits, which an item has as a whole word of its title, body or a
+//! comment, whatever its case. Anything else (a phrase, `AND`, `OR`, `NOT`, a word with
+//! punctuation, `in:`, a negated `-qualifier`, `is:merged`, a query naming no `repo:`) is a term
+//! it does not model, which the caller answers with the unknown-path rule, never with a list
 //! GitHub would not send.
 
 use std::collections::BTreeMap;
@@ -35,6 +37,8 @@ pub(crate) struct Search {
     milestones: Vec<String>,
     /// A `review-requested:` qualifier: no item has a review requested of anyone in the fake.
     review_requested: bool,
+    /// Each free word, lower-cased: an item has every one.
+    words: Vec<String>,
 }
 
 /// Why a query is not searched.
@@ -67,7 +71,11 @@ impl Search {
                 continue;
             }
             let Some((key, value)) = term.split_once(':').filter(|_| !term.starts_with('-')) else {
-                unmodelled.push(term.clone());
+                if is_word(term) {
+                    search.words.push(term.to_lowercase());
+                } else {
+                    unmodelled.push(term.clone());
+                }
                 continue;
             };
             let value = value.trim_matches('"');
@@ -125,7 +133,24 @@ impl Search {
                 any.iter()
                     .any(|want| item.labels.iter().any(|l| l.eq_ignore_ascii_case(want)))
             })
+            && self.words.iter().all(|want| has_word(item, want))
     }
+}
+
+/// Whether a term with no qualifier is a free word the fake searches for.
+fn is_word(term: &str) -> bool {
+    !matches!(term, "AND" | "OR" | "NOT") && term.chars().all(char::is_alphanumeric)
+}
+
+/// Whether `want`, lower-cased, is a word of the item's title, body or a comment.
+fn has_word(item: &Item, want: &str) -> bool {
+    std::iter::once(item.title.as_str())
+        .chain(item.body.as_deref())
+        .chain(item.comments.iter().map(|c| c.body.as_str()))
+        .any(|text| {
+            text.split(|c: char| !c.is_alphanumeric())
+                .any(|word| word.to_lowercase() == want)
+        })
 }
 
 /// `q`'s terms, split at spaces outside double quotes.
@@ -186,11 +211,19 @@ mod tests {
     }
 
     #[test]
+    fn a_free_word_is_a_whole_word_of_a_title_a_body_or_a_comment_in_any_case() {
+        let search = Search::parse("( Edited ) repo:acme/app").unwrap();
+        assert_eq!(search.words, ["edited"]);
+    }
+
+    #[test]
     fn every_term_it_does_not_model_is_named_and_an_empty_query_is_missing() {
         assert_eq!(
-            Search::parse("is:issue word -label:x sort:created"),
+            Search::parse(r#"is:issue OR two-words "a phrase" -label:x sort:created"#),
             Err(Refusal::Unmodelled(vec![
-                "word".into(),
+                "OR".into(),
+                "two-words".into(),
+                r#""a phrase""#.into(),
                 "-label:x".into(),
                 "sort:created".into(),
                 "(no repo:)".into(),

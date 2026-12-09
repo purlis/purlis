@@ -1,5 +1,5 @@
 {
-  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), repositories.md: List repository tree (GET /projects/:id/repository/tree; ref defaults to the default branch, recursive defaults to false)",
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), repositories.md: List repository tree (GET /projects/:id/repository/tree; ref defaults to the default branch, recursive defaults to false); folders listed before files, as gitlab.com answered the live run of 2026-12-08",
   "exchanges": [
     {
       "call": {
@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "[{\"id\": \"a1\", \"name\": \"Cargo.toml\", \"type\": \"blob\", \"path\": \"Cargo.toml\", \"mode\": \"100644\"}, {\"id\": \"b2\", \"name\": \"src\", \"type\": \"tree\", \"path\": \"src\", \"mode\": \"040000\"}]",
+        "out": "[{\"id\": \"b2\", \"name\": \"src\", \"type\": \"tree\", \"path\": \"src\", \"mode\": \"040000\"}, {\"id\": \"a1\", \"name\": \"Cargo.toml\", \"type\": \"blob\", \"path\": \"Cargo.toml\", \"mode\": \"100644\"}]",
         "err": ""
       }
     }

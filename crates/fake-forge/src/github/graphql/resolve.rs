@@ -21,6 +21,7 @@
 
 use std::rc::Rc;
 
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::exec::{Args, Cx, Fail, GIT_COST, Out, Page, cursor, page};
@@ -28,7 +29,7 @@ use super::schema::{ArgDef, DirectiveDef, EnumDef, FieldDef, Kind, TypeRef, depr
 use super::validate::shown;
 use crate::github::ci::rollup::{self, Node};
 use crate::github::git;
-use crate::github::model::{HTML, Item, State, issue_id, stamp};
+use crate::github::model::{EventKind, HTML, Item, State, issue_id, stamp};
 use crate::github::queue::EntryView;
 use crate::github::search::{Refusal, Search};
 
@@ -68,6 +69,8 @@ pub(crate) enum Obj {
     PageInfo(Rc<Page>),
     /// A value object (a payload, a summary, the rate limit): its fields.
     Map(Rc<Vec<(&'static str, Out)>>),
+    /// A value object that is one of a union's types, by its name.
+    Typed(&'static str, Rc<Vec<(&'static str, Out)>>),
     /// The merge queue of a branch.
     MergeQueue(String),
     /// An entry of a merge queue, as it read when the field was resolved.
@@ -122,6 +125,7 @@ pub(crate) fn typename(obj: &Obj, declared: &'static str) -> &'static str {
         Obj::Enum(_) => "__EnumValue",
         Obj::Directive(_) => "__Directive",
         Obj::Ci(node) => rollup::typename(node),
+        Obj::Typed(name, _) => name,
         Obj::Page(_) | Obj::Edge(..) | Obj::PageInfo(_) | Obj::Map(_) => declared,
     }
 }
@@ -146,7 +150,7 @@ pub(crate) fn field(cx: &Cx<'_>, obj: &Obj, name: &str, args: &Args) -> Result<O
             "url" => Ok(Out::leaf(format!("{HTML}/commit/{}", sha(json)))),
             _ => Err(Fail::NoResolver),
         },
-        Obj::Ref(branch) => git_ref(cx, branch, name),
+        Obj::Ref(branch) => git_ref(cx, branch, name, args),
         Obj::Page(page) => match name {
             "nodes" => Ok(Out::List(
                 page.items.iter().map(|(_, o)| o.clone()).collect(),
@@ -178,7 +182,7 @@ pub(crate) fn field(cx: &Cx<'_>, obj: &Obj, name: &str, args: &Args) -> Result<O
             "endCursor" => Ok(Out::maybe(page.items.last().map(|(n, _)| cursor(*n)))),
             _ => Err(Fail::NoResolver),
         },
-        Obj::Map(fields) => fields
+        Obj::Map(fields) | Obj::Typed(_, fields) => fields
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, o)| o.clone())
@@ -389,8 +393,30 @@ fn not_found_message(id: &str) -> String {
     format!("Could not resolve to a node with the global id of '{id}'")
 }
 
-/// The object global id `id` names, as the model's REST renders ids (`PR_1`, `I_2`, `LA_101`).
+/// The issue a node id of GitHub's first form names: `05:Issue<numeric id>` in base64, by which
+/// the forge proxy places the issues a REST relation names (ADR 0128).
+fn first_form_issue(cx: &Cx<'_>, id: &str) -> Option<Obj> {
+    let decoded = base64::engine::general_purpose::STANDARD.decode(id).ok()?;
+    let wanted: u64 = std::str::from_utf8(&decoded)
+        .ok()?
+        .strip_prefix("05:Issue")?
+        .parse()
+        .ok()?;
+    let model = cx.forge.model();
+    let item = model
+        .github
+        .items
+        .values()
+        .find(|i| i.pull.is_none() && issue_id(i.number) == wanted)?;
+    Some(Obj::Issue(item.number))
+}
+
+/// The object global id `id` names, as the model's REST renders ids (`PR_1`, `I_2`, `LA_101`),
+/// or an issue by the first form of its node id.
 pub(crate) fn node(cx: &Cx<'_>, id: &str) -> Option<Obj> {
+    if let Some(issue) = first_form_issue(cx, id) {
+        return Some(issue);
+    }
     let (prefix, rest) = id.split_once('_')?;
     let model = cx.forge.model();
     let repo = &model.github;
@@ -522,8 +548,9 @@ fn repo(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
         | "mergeCommitAllowed"
         | "squashMergeAllowed"
         | "rebaseMergeAllowed" => leaf(json!(true)),
-        // octocat is the owner of every object the fake makes (`author_association: OWNER`).
-        "viewerPermission" => leaf(json!("ADMIN")),
+        // octocat owns every object the fake makes (`author_association: OWNER`); its permission
+        // on the repo is `admin` until a test sets another (`FakeForge::set_permission`).
+        "viewerPermission" => leaf(json!(cx.forge.model().github.permission.graphql_name())),
         "createdAt" | "updatedAt" | "pushedAt" => leaf(json!(stamp(std::time::Duration::ZERO))),
         "defaultBranchRef" => Ok(Out::Obj(Obj::Ref("main".to_owned()))),
         "ref" => {
@@ -839,8 +866,13 @@ fn repo_labels(cx: &Cx<'_>, args: &Args) -> Result<Out, Fail> {
     conn(found, args)
 }
 
-fn git_ref(cx: &Cx<'_>, branch: &str, name: &str) -> Result<Out, Fail> {
+fn git_ref(cx: &Cx<'_>, branch: &str, name: &str, args: &Args) -> Result<Out, Fail> {
     match name {
+        "compare" => Ok(comparison(
+            cx,
+            branch,
+            args.str("headRef").unwrap_or_default(),
+        )),
         "name" => Ok(Out::leaf(branch)),
         "prefix" => Ok(Out::leaf("refs/heads/")),
         "id" => Ok(Out::leaf(format!("REF_{branch}"))),
@@ -856,6 +888,80 @@ fn git_ref(cx: &Cx<'_>, branch: &str, name: &str) -> Result<Out, Fail> {
         "branchProtectionRule" => Ok(Out::Null),
         _ => Err(Fail::NoResolver),
     }
+}
+
+/// `Ref.compare(headRef:)`, as `gh pr update-branch` asks it of a pull request's base: how far
+/// each of the two branches is ahead of where they parted. `null` for a head that is no branch.
+fn comparison(cx: &Cx<'_>, base: &str, head: &str) -> Out {
+    let head = head.strip_prefix("acme:").unwrap_or(head);
+    let (Some(base), Some(head)) = (cx.forge.tip(base), cx.forge.tip(head)) else {
+        return Out::Null;
+    };
+    // `git` three times: the merge base and a count on each side.
+    cx.charge(3 * GIT_COST);
+    let Some(fork) = git::merge_base(&cx.forge.bare, &base, &head) else {
+        return Out::Null;
+    };
+    let ahead = git::count(&cx.forge.bare, &format!("{fork}..{head}"));
+    let behind = git::count(&cx.forge.bare, &format!("{fork}..{base}"));
+    let status = match (ahead, behind) {
+        (0, 0) => "IDENTICAL",
+        (_, 0) => "AHEAD",
+        (0, _) => "BEHIND",
+        _ => "DIVERGED",
+    };
+    Out::Obj(Obj::Map(Rc::new(vec![
+        ("aheadBy", Out::leaf(ahead)),
+        ("behindBy", Out::leaf(behind)),
+        ("status", Out::leaf(status)),
+    ])))
+}
+
+/// `PullRequest.timelineItems(itemTypes:)` of the merge queue's two events, which are what the
+/// forge proxy carries (ADR 0128, amended 2026-12-02). Any other item, or no `itemTypes`, is not
+/// modelled: a list without it would be one GitHub would not send.
+fn queue_events(cx: &Cx<'_>, n: u64, args: &Args) -> Result<Out, Fail> {
+    const ADDED: &str = "ADDED_TO_MERGE_QUEUE_EVENT";
+    const REMOVED: &str = "REMOVED_FROM_MERGE_QUEUE_EVENT";
+    let asked: Vec<&str> = args
+        .get("itemTypes")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if asked.is_empty() || !asked.iter().all(|t| [ADDED, REMOVED].contains(t)) {
+        return Err(Fail::NotModelled(
+            "PullRequest.timelineItems of other than the merge queue's events".to_owned(),
+        ));
+    }
+    let model = cx.forge.model();
+    let item = model.github.items.get(&n).ok_or(Fail::NoResolver)?;
+    let events = item
+        .timeline
+        .iter()
+        .filter_map(|e| {
+            let (name, reason) = match &e.kind {
+                EventKind::AddedToMergeQueue if asked.contains(&ADDED) => {
+                    ("AddedToMergeQueueEvent", None)
+                }
+                EventKind::RemovedFromMergeQueue(reason) if asked.contains(&REMOVED) => {
+                    ("RemovedFromMergeQueueEvent", Some(reason.clone()))
+                }
+                _ => return None,
+            };
+            let mut fields = vec![
+                ("id", Out::leaf(format!("MQE_{}", e.id))),
+                ("createdAt", Out::leaf(stamp(e.at))),
+                ("actor", Out::Obj(Obj::User)),
+            ];
+            if let Some(reason) = reason {
+                fields.push(("reason", Out::leaf(reason)));
+            }
+            Some(Out::Obj(Obj::Typed(name, Rc::new(fields))))
+        })
+        .collect();
+    conn(events, args)
 }
 
 // ---- an issue and a pull request ----
@@ -931,8 +1037,12 @@ fn shared(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Option<Result<Out, Fa
                 .map(|r| Out::Obj(Obj::ReactionGroup(r)))
                 .collect(),
         ))),
-        // Nothing in the fake assigns, or puts an item on a project.
+        // Nothing in the fake assigns, or puts an item on a project, so no filter of a
+        // project's items (`includeArchived`) can list one.
         "assignees" | "assignedActors" | "projectItems" | "projectsV2" | "projectCards" => {
+            if name == "projectItems" {
+                let _ = args.bool("includeArchived");
+            }
             Some(conn(Vec::new(), args))
         }
         _ => None,
@@ -993,6 +1103,19 @@ fn issue(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
             conn(issues(&|i| blockers.contains(&i.number)), args)
         }
         "blocking" => conn(issues(&|i| i.blocked_by.contains(&n)), args),
+        // The pull requests whose bodies close it: open ones, and closed and merged ones too
+        // where `includeClosedPrs` asks. Nothing links one by hand, so `userLinkedOnly: true`
+        // lists none.
+        "closedByPullRequestsReferences" => {
+            let closed_too = args.bool("includeClosedPrs").unwrap_or(false);
+            let by_hand_only = args.bool("userLinkedOnly").unwrap_or(false);
+            let pulls = issues(&|i| {
+                !by_hand_only
+                    && (closed_too || i.state == State::Open)
+                    && model.github.closing_issues(i.number).contains(&n)
+            });
+            conn(pulls, args)
+        }
         "issueDependenciesSummary" => {
             let open = |list: &[&Item]| list.iter().filter(|i| i.state == State::Open).count();
             let blockers: Vec<&Item> = item
@@ -1086,6 +1209,7 @@ fn pull(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
             }
         }),
         "isInMergeQueue" => Ok(Out::leaf(cx.forge.queue_entry_of(n).is_some())),
+        "timelineItems" => queue_events(cx, n, args),
         "mergeQueueEntry" => Ok(cx
             .forge
             .queue_entry_of(n)
@@ -1115,8 +1239,23 @@ fn pull(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
         | "reviewRequests"
         | "latestReviews"
         | "latestOpinionatedReviews"
-        | "reviewThreads"
-        | "closingIssuesReferences" => conn(Vec::new(), args),
+        | "reviewThreads" => conn(Vec::new(), args),
+        // The issues its body closes; nothing in the fake links one by hand, so
+        // `userLinkedOnly: true` lists none.
+        "closingIssuesReferences" => {
+            let closes = if args.bool("userLinkedOnly").unwrap_or(false) {
+                Vec::new()
+            } else {
+                cx.forge.model().github.closing_issues(n)
+            };
+            conn(
+                closes
+                    .into_iter()
+                    .map(|i| Out::Obj(Obj::Issue(i)))
+                    .collect(),
+                args,
+            )
+        }
         "baseRefOid" => Ok(Out::leaf(full(cx, n)["base"]["sha"].clone())),
         "mergeable" => Ok(Out::leaf(match full(cx, n)["mergeable"] {
             Value::Bool(true) => "MERGEABLE",

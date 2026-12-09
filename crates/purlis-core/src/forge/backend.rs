@@ -233,7 +233,9 @@ pub trait Repos {
     /// Strict.
     fn reachable(&self, caller: &Caller, owner: &Owner) -> Result<Vec<RepoRecord>, ForgeError>;
 
-    /// The top-level file names of `repo` at `git_ref`, or its default branch. Strict.
+    /// The top-level file names of `repo` at `git_ref`, or its default branch, in byte order of
+    /// their names, whichever order the forge lists them in: GitHub's tree is sorted, GitLab's
+    /// lists folders first. Strict.
     fn top_level(
         &self,
         caller: &Caller,
@@ -618,18 +620,13 @@ pub trait WorkItems {
     /// The milestones of the repo at `path`, as `caller`, each with how many of its issues are
     /// open and closed: the open ones, or with `all` the closed ones too, in the forge's own
     /// order, at most [`MILESTONE_PAGES`] pages of them. A page's `purlis.forge_milestones`
-    /// (#6233). Strict. A forge purlis does not read them from yet answers that it cannot.
+    /// (#6233). Strict.
     fn milestone_progress(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         path: &str,
-        _all: bool,
-    ) -> Result<Milestones, ForgeError> {
-        // GitLab's milestones are read by #6476; until then it answers this.
-        Err(ForgeError::new(format!(
-            "purlis does not read the milestones of {path} on this forge yet"
-        )))
-    }
+        all: bool,
+    ) -> Result<Milestones, ForgeError>;
 }
 
 /// The most pages of milestones [`WorkItems::milestone_progress`] reads: a page that asks

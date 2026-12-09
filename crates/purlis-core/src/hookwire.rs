@@ -490,6 +490,14 @@ pub fn sub_agent(agent_id: Option<&str>, env: &dyn Fn(&str) -> Option<String>) -
         .then(|| agent_id.unwrap_or_default().to_owned())
 }
 
+/// **Whether the chat's harness is one whose helpers' tool lines carry no `agent_id`** that is
+/// read ([`sub_agent`]): the chat's harness is known and is not measured to name them (#8949).
+pub fn helpers_unnamed(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    chat_harness(env).is_some_and(|name| {
+        !crate::handoffguard::MEASURED_SUBAGENT_HARNESSES.contains(&name.as_str())
+    })
+}
+
 /// The harness a chat runs, as charter put it into the chat's environment.
 pub const HARNESS_ENV: &str = "PURLIS_HARNESS";
 
@@ -3323,6 +3331,12 @@ pub struct Doing {
     /// chat's own work, so the host says nothing of a helper's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// Whether the chat's harness does NOT name a helper's tool lines (#8949): `agent` is only
+    /// read where `agent_id` was measured to mean a helper ([`sub_agent`]), so on any other
+    /// harness (opencode folds a helper's lines into the chat's) a line with no `agent` may
+    /// still be a helper's, and says nothing of whether the chat's own turn began.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helpers_unnamed: bool,
     /// The harness run the hook ran under (#1601), judged against the run the chat adopted
     /// before the line may say the chat got past its prompt. A line without one is no one's,
     /// and is written without it.

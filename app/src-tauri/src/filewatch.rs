@@ -477,7 +477,7 @@ impl<W: notify::Watcher + Send + 'static> FileWatch<W> {
             crate::watchset::sender(sent),
             // Never into a link: a folder linked from inside the branch to outside it is not
             // the branch's, as the tree's own read refuses it.
-            self.config.with_follow_symlinks(false),
+            self.config.clone().with_follow_symlinks(false),
         )
         .map_err(|e| format!("purlis could not watch the branch's folders: {e}"))
     }

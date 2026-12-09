@@ -360,7 +360,7 @@ fn a_cas_subject_is_read_to_show_beside_its_fingerprint() {
 fn serve(pki: &Pki, server: &str, ca: &str, mut tcp: std::os::unix::net::UnixStream) {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::tlsroute::ring_provider());
     let mut roots = rustls::RootCertStore::empty();
     roots
         .add(CertificateDer::from_pem_file(pki.at(&format!("{ca}.pem"))).unwrap())

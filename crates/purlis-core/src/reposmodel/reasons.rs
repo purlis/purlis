@@ -288,6 +288,18 @@ fn linked_into(by: &[String]) -> Reason {
     reason(ReasonKind::LinkedInto, in_window, None)
 }
 
+/// **Why a row shows no last commit where its clone borrows its objects** (#9112, D41): the
+/// clone's `objects/info/alternates` names another store, which purlis does not read. Not a
+/// reason the folder is kept, so it is never among [`said`]'s: the row adds it where the listing
+/// says the clone borrows.
+pub fn no_commit() -> Reason {
+    reason(
+        ReasonKind::NoCommit,
+        "Its last commit is not shown: its clone borrows objects from another folder.",
+        None,
+    )
+}
+
 /// git's lock in its record (A3b.1): a fresh one is busy; one left behind says how to free it,
 /// in A3b.1's words.
 fn git_busy(said: &str) -> Reason {

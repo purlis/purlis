@@ -419,6 +419,28 @@ impl World {
                 )
                 .expect("the record ends");
             }));
+            let names = config.clone();
+            let names_dispatches = dispatches.clone();
+            proxy = proxy.with_held_names(std::sync::Arc::new(move |host, repo_id, branch| {
+                purlis_core::forge::createdbranches::held_by_another(
+                    &names,
+                    PROJECT_ID,
+                    "chat-listener",
+                    host,
+                    repo_id,
+                    branch,
+                    &|owner| {
+                        names_dispatches.as_ref().is_some_and(|project| {
+                            purlis_core::dispatchrecord::lineage_allows(
+                                project,
+                                "chat-listener",
+                                owner,
+                                branch,
+                            )
+                        })
+                    },
+                )
+            }));
             let tips = config.clone();
             proxy = proxy.with_tips(std::sync::Arc::new(move |host, repo_id, branch| {
                 purlis_core::forge::createdbranches::owned_tip_for(
@@ -602,14 +624,15 @@ pub fn client_config(ca_pem: &str) -> Arc<rustls::ClientConfig> {
     roots
         .add(rustls::pki_types::CertificateDer::from(der))
         .expect("a certificate");
+    // Deprecated upstream; `ring` is still the provider purlis uses (`tlsroute::ring_provider`).
+    #[expect(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
     Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth(),
+        rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
     )
 }
 

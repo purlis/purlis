@@ -377,6 +377,39 @@ fn a_string_handed_on_past_the_cap_is_refused_where_it_may_be_git() {
     assert_eq!(plane_root_branch_reason(&deep("ls"), &root, &root), None);
 }
 
+/// A line whose text the scanner finds left open is refused where it may name git, and says
+/// that where the text ends is not known: it is no nesting past the cap (#9265).
+#[test]
+fn a_line_left_open_is_refused_as_one_whose_end_is_not_known() {
+    let (_dir, root, _elsewhere) = bare_root();
+    for cmd in ["git log '' $(", "git log 'a b' `x"] {
+        let said = plane_root_branch_reason(cmd, &root, &root).unwrap();
+        assert!(
+            said.contains("cannot tell where this command's text ends"),
+            "{said}"
+        );
+        assert!(!said.contains("too deeply nested"), "{said}");
+    }
+}
+
+/// A git in a heredoc fed to a shell inside a substitution in double quotes is read at every
+/// depth, though the script is read once a level, inside the substitution's body (#9265).
+#[test]
+fn a_heredoc_in_a_quoted_substitution_is_read_at_every_depth() {
+    let (_dir, root, _elsewhere) = bare_root();
+    for deep in 1..=4 {
+        let cmd = (0..deep).fold("git checkout feature".to_owned(), |inner, k| {
+            format!("echo \"$(bash <<'E{k}'\n{inner}\nE{k}\n)\"")
+        });
+        assert!(
+            plane_root_git(&cmd, &root, &root)
+                .iter()
+                .any(|inv| inv.sub == "checkout"),
+            "{cmd:?}"
+        );
+    }
+}
+
 /// A git a shell is fed on its stdin (a pipe, a heredoc), or a `find -exec` runs, is read as a
 /// line of its own, from where that shell or that `find` runs (#1325). fish's keywords are read
 /// past in what fish is fed. A pipe into a program that runs nothing, and a git that moves no
@@ -1447,7 +1480,7 @@ fn an_alias_or_a_variable_git_after_a_substitution_is_followed(linked: bool) {
         assert!(said.contains("is not quoted"), "{said}");
     }
     for cmd in [
-        "G=git; $G checkout -b x",
+        "$G checkout -b x",
         "$GIT switch -c x",
         "\"$G\" checkout --detach",
     ] {
@@ -1472,9 +1505,9 @@ fn an_alias_after_a_variable_program_is_followed(linked: bool) {
     git(r, &["config", "alias.zzck", "zzco"]);
     let unnamed = "cannot tell which repository this `git ";
     for cmd in [
-        "G=git; $G zzsw -c x",
-        "G=git; $G zzco -b x",
-        "G=git; $G zzck feature",
+        "$G zzsw -c x",
+        "$G zzco -b x",
+        "$G zzck feature",
         "$GIT zzsw -c x",
         "\"$G\" -c alias.co=checkout co -b x",
     ] {
@@ -1545,7 +1578,7 @@ fn an_alias_book_git_cannot_read_keeps_a_variable_program_refused() {
         .open(format!("{}/.git/config", s.root))
         .unwrap();
     f.write_all(b"[alias]\n\tzzbad = checkout \xff\n").unwrap();
-    let said = plane_root_branch_reason("G=git; $G zzco -b x", &s.session, &s.root).unwrap();
+    let said = plane_root_branch_reason("$G zzco -b x", &s.session, &s.root).unwrap();
     assert!(
         said.starts_with("cannot tell what this command does: its program is named only"),
         "{said}"
@@ -2296,7 +2329,7 @@ fn a_git_command_or_option_the_shell_fills_in_is_read_as_unknown() {
         "f(){ git checkout feature; }; f",
         "function f { git checkout feature; }; f",
         "git \"`echo checkout`\" feature",
-        "M=reset; git $M --hard HEAD~1",
+        "git $M --hard HEAD~1",
         "git --$OPT checkout feature",
     ] {
         assert!(branch(&f, cmd).is_some(), "{cmd:?}");
@@ -2691,9 +2724,9 @@ fn an_alias_an_early_export_defines_is_still_unread_at_the_end_of_a_long_line() 
 fn a_word_after_a_command_word_the_shell_fills_in_is_not_taken_for_the_command() {
     let f = fixture();
     for cmd in [
-        "S=checkout; git $S -b reset",
-        "S=update-ref; git $S -m reset refs/heads/main HEAD~1",
-        "G=git; S=checkout; $G $S -b reset",
+        "git $S -b reset",
+        "git $S -m reset refs/heads/main HEAD~1",
+        "$G $S -b reset",
     ] {
         let said = branch(&f, cmd).expect(cmd);
         assert!(said.starts_with("cannot tell what"), "{cmd:?}: {said}");
@@ -2812,7 +2845,7 @@ fn a_substitution_that_may_be_the_program_is_still_refused() {
 }
 
 /// #8076: git ignores an alias that hides one of its own commands, so `read-tree`,
-/// `write-tree` and `commit-tree` are the commands they name, before or after a writer, and an
+/// `write-tree`, `commit-tree` and `hash-object` (#9253) are the commands they name, before or after a writer, and an
 /// alias of that name in the configuration is never read for them: `read-tree -u` stays the
 /// working-tree write it is.
 #[test]
@@ -2821,7 +2854,8 @@ fn index_plumbing_is_git_s_own_command_whatever_an_alias_of_its_name_says() {
     let r = std::path::Path::new(&f.root);
     git(r, &["config", "alias.read-tree", "status"]);
     git(r, &["config", "alias.write-tree", "checkout feature"]);
-    for sub in INDEX_PLUMBING {
+    git(r, &["config", "alias.hash-object", "checkout feature"]);
+    for &sub in INDEX_PLUMBING.iter().chain(&OBJECT_PLUMBING) {
         let post = vec!["-u".to_string(), "feature".to_string()];
         let (read, words, end) =
             resolve_git_alias_to_its_end(&f.root, sub, &post, &[], &LineEnv::default(), &[]);
@@ -2933,5 +2967,52 @@ fn everyday_bodies_naming_git_in_quotes_and_parentheses_are_read_as_before() {
         "gh pr create --title t --body \"$(cat <<EOF\n- Read \"git push\" (the lock's) as git does\n- Don't refuse it (\"quoted\")\nEOF\n)\"",
     ] {
         assert_eq!(branch(&f, cmd), None, "{cmd:?}");
+    }
+}
+
+/// A value the line sets before a function's body is not the value the body runs with, since
+/// the body runs later, when it is called (#9247 round 2).
+#[test]
+fn a_function_body_is_not_read_with_a_value_set_before_its_definition() {
+    let f = fixture();
+    let cmd = "G=echo; f() { $G checkout -b x; }; G=git; f";
+    assert!(branch(&f, cmd).is_some(), "{cmd:?}");
+    let cmd = "G=echo; f() { $G reset --hard HEAD~1; }; G=git; f";
+    assert!(reset(&f, cmd).is_some(), "{cmd:?}");
+}
+
+/// A name the shell gives a value of its own is not read as the value the line assigns it
+/// (#9247 round 2).
+#[test]
+fn a_name_the_shell_gives_its_own_value_is_not_read_as_the_line_set_it() {
+    let f = fixture();
+    for name in [
+        "SECONDS", "LINENO", "RANDOM", "OPTIND", "HISTCMD", "_", "SHLVL", "PPID", "UID",
+    ] {
+        let cmd = format!("{name}=main; git checkout ${name}");
+        assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
+        let cmd = format!("{name}=--help; git reset --hard ${name}");
+        assert!(reset(&f, &cmd).is_some(), "{cmd:?}");
+        let cmd = format!("{name}=echo; ${name} checkout -b x");
+        assert!(branch(&f, &cmd).is_some(), "{cmd:?}");
+    }
+}
+
+/// A program the line sets in the command right after is read as its value, and its branch
+/// move judged as written (#9247 round 2).
+#[test]
+fn a_program_the_line_sets_just_before_is_read_as_its_value() {
+    let f = fixture();
+    let said = branch(&f, "G=git; \"$G\" checkout feature").unwrap();
+    assert!(said.starts_with("would switch to 'feature'"), "{said}");
+    assert_eq!(branch(&f, "G=echo; \"$G\" checkout feature"), None);
+    // Not where it may not run at once, or runs again.
+    for cmd in [
+        "G=echo; { $G checkout feature; }",
+        "G=echo; ( $G checkout feature )",
+        "G=echo; true; $G checkout feature",
+        "G=echo; $G x; $G checkout feature",
+    ] {
+        assert!(branch(&f, cmd).is_some(), "{cmd:?}");
     }
 }

@@ -244,6 +244,9 @@ impl MergeStance for PolicyMergeStance {
 }
 
 #[cfg(test)]
+mod refusal_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
@@ -376,7 +379,9 @@ mod tests {
     }
 
     /// A plane whose committed file says `text`, the app's view of it, in a config home of its own.
-    fn app_plane(text: &str) -> (tempfile::TempDir, crate::sandbox::local::OwnConfigHome) {
+    pub(super) fn app_plane(
+        text: &str,
+    ) -> (tempfile::TempDir, crate::sandbox::local::OwnConfigHome) {
         let home = crate::sandbox::local::OwnConfigHome::new();
         enforcement::set_in_the_app_for_this_test(true);
         let root = tempfile::tempdir().expect("a folder");
@@ -384,11 +389,11 @@ mod tests {
         (root, home)
     }
 
-    fn commit(root: &Path, text: &str) {
+    pub(super) fn commit(root: &Path, text: &str) {
         std::fs::write(root.join("charter.toml"), text).expect("the committed file");
     }
 
-    fn press(root: &Path) {
+    pub(super) fn press(root: &Path) {
         enforcement::press(root, &enforcement::digest_of(root)).expect("the press is kept");
     }
 

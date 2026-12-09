@@ -65,6 +65,8 @@
 //! the generated cases, `shellseg-generated.jsonl.gz` (ADR 0046) — and
 //! `tests/it/the_shell_is_read_the_way_python_reads_it.rs` replays them with no Python present.
 
+mod handed;
+
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -528,6 +530,22 @@ pub struct Header {
 /// - a backslash-newline outside quotes is removed before the header is read, so it is neither
 ///   a blank nor quoting: `<<E\<newline>OF` is the unquoted delimiter `EOF`, whose body expands.
 pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
+    heredoc_header_noting(line, i, &mut Vec::new()).0
+}
+
+/// [`heredoc_header`], where its reading of the delimiter ended (`usize::MAX` at a quotation
+/// that never closes), and the quotations it read in `quotations`: for each, the first and last
+/// length of a prefix of the line that would end with it still open.
+fn heredoc_header_noting(
+    line: &Line,
+    i: usize,
+    quotations: &mut Vec<(usize, usize)>,
+) -> (Option<Header>, usize) {
+    // A quotation a shell would not find the end of: a shell errors, and nothing runs.
+    let unterminated = |from: usize, quotations: &mut Vec<(usize, usize)>| {
+        quotations.push((from, usize::MAX));
+        (None, usize::MAX)
+    };
     let chars = &line.chars;
     let n = chars.len();
     let mut j = i + 2;
@@ -576,8 +594,9 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
                 }
             }
             if k >= n {
-                return None; // unterminated: a shell errors, nothing runs
+                return unterminated(j + 2, quotations);
             }
+            quotations.push((j + 2, k));
             quoted = true;
             parts.push_str(&shellseg::ansi_c_decode(&raw));
             j = k + 1;
@@ -586,9 +605,10 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
             j += 1; // `$"…"` is the double-quoted word; the `"` is read next
         } else if c == '\'' {
             let Some(off) = chars[j + 1..].iter().position(|&x| x == '\'') else {
-                return None; // unterminated: a shell errors, nothing runs
+                return unterminated(j + 1, quotations);
             };
             let end = j + 1 + off;
+            quotations.push((j + 1, end));
             quoted = true;
             parts.extend(chars[j + 1..end].iter());
             j = end + 1;
@@ -596,7 +616,7 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
             let mut k = j + 1;
             loop {
                 let Some(&x) = chars.get(k) else {
-                    return None; // unterminated: a shell errors, nothing runs
+                    return unterminated(j + 1, quotations);
                 };
                 if x == '"' {
                     break;
@@ -613,6 +633,7 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
                     }
                 }
             }
+            quotations.push((j + 1, k));
             quoted = true;
             j = k + 1;
         } else {
@@ -625,15 +646,16 @@ pub fn heredoc_header(line: &Line, i: usize) -> Option<Header> {
     // `<<` with no word after it is not a heredoc at all. Testing the delimiter alone collapsed
     // the two, and charter refused `<<""` bodies that bash does not expand.
     if parts.is_empty() && !quoted {
-        return None;
+        return (None, j);
     }
-    Some(Header {
+    let header = Header {
         delim: parts,
         expands: !quoted,
         dash,
         end: j,
         shells_disagree,
-    })
+    };
+    (Some(header), j)
 }
 
 /// Where the body of a heredoc ends in `lines`, the lines that follow its command line:
@@ -1060,6 +1082,14 @@ impl<'a> OpenerWalker<'a> {
 
     /// The command the substitution that opened at `at` stands in, which began at `saved`.
     fn enclosing_at(&self, saved: usize, at: usize) -> Enclosing {
+        Enclosing {
+            words: shellseg::py_split(&self.line.slice(saved, at)),
+            own_word: self.starts_its_own_word(saved, at),
+        }
+    }
+
+    /// [`Enclosing::own_word`] of that substitution.
+    fn starts_its_own_word(&self, saved: usize, at: usize) -> bool {
         let chars = &self.line.chars;
         // A `"` right in front belongs to the substitution's word: `"$( … )"` is one.
         let word_start = if at > saved && chars[at - 1] == '"' {
@@ -1067,10 +1097,7 @@ impl<'a> OpenerWalker<'a> {
         } else {
             at
         };
-        Enclosing {
-            words: shellseg::py_split(&self.line.slice(saved, at)),
-            own_word: word_start == saved || is_python_space(chars[word_start - 1]),
-        }
+        word_start == saved || is_python_space(chars[word_start - 1])
     }
 
     fn enclosing(&self) -> Vec<Enclosing> {
@@ -1093,6 +1120,8 @@ struct CouldRun<'a> {
     /// For each frame of the walk's stack, whether it or one below it is a substitution whose
     /// command runs what it is handed ([`runs_what_it_is_handed`]).
     runs: Vec<bool>,
+    /// What has been read of each command a substitution stands in, by where it starts.
+    handed: HashMap<usize, handed::Handed>,
     /// Where each unquoted pipeline break of the line stands, and how long it is.
     breaks: OnceCell<Vec<(usize, usize)>>,
     /// [`line_runs_text`] of each pipeline slice asked about, by its bounds.
@@ -1106,6 +1135,7 @@ impl<'a> CouldRun<'a> {
             walk: OpenerWalker::new(line),
             last: 0,
             runs: Vec::new(),
+            handed: HashMap::new(),
             breaks: OnceCell::new(),
             slices: HashMap::new(),
         }
@@ -1118,8 +1148,13 @@ impl<'a> CouldRun<'a> {
         for k in self.runs.len()..self.walk.stack.len() {
             let below = k > 0 && self.runs[k - 1];
             let (saved, opened) = self.walk.stack[k];
-            let here =
-                opened.is_some_and(|at| runs_what_it_is_handed(&self.walk.enclosing_at(saved, at)));
+            let here = opened.is_some_and(|at| {
+                let own_word = self.walk.starts_its_own_word(saved, at);
+                self.handed
+                    .entry(saved)
+                    .or_insert_with(|| handed::Handed::new(saved))
+                    .runs(self.line, at, own_word)
+            });
             self.runs.push(below || here);
         }
         self.runs.last().copied().unwrap_or(false)
@@ -1166,6 +1201,7 @@ impl<'a> CouldRun<'a> {
             // Not in order: walk again from the front.
             self.walk = OpenerWalker::new(self.line);
             self.runs.clear();
+            self.handed.clear();
         }
         self.last = start;
         self.walk.advance(start);
@@ -1223,8 +1259,12 @@ pub fn opener_program(words: Option<&[String]>) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    let it = shellwrap::split_env_chdir(words);
-    let prog = if through_busybox(&it) {
+    program_named(&shellwrap::split_env_chdir(words))
+}
+
+/// [`opener_program`] of words already placed.
+fn program_named(it: &shellwrap::Invocation) -> Option<String> {
+    let prog = if through_busybox(it) {
         "busybox".to_owned()
     } else {
         base_lower(&it.prog)
@@ -1260,17 +1300,27 @@ pub fn line_runs_text(line: &str) -> bool {
         i = m.header.end;
     }
     blanked.push_str(&line.slice(i, line.len()));
-    for word in blanked.split(|c: char| is_python_space(c) || ";&|()<>{}\"'`".contains(c)) {
-        let word = word.trim_matches(|c| c == '$' || c == '\\');
-        // The oracle asks `_is_executor(word) or _is_executor(basename(word).lower())`, and the
-        // second is INERT: `_is_executor` basenames and lowercases its argument itself, and both
-        // are idempotent. Kept as one call and written down as inert rather than transcribed as
-        // two, because a reader checking the port against the Python will look for the pair.
-        if !word.is_empty() && is_executor(word) {
-            return true;
-        }
-    }
-    false
+    blanked.split(parts_words).any(names_an_executor_word)
+}
+
+/// Whether [`line_runs_text`] ends a word at `c`.
+fn parts_words(c: char) -> bool {
+    is_python_space(c) || ";&|()<>{}\"'`".contains(c)
+}
+
+/// [`names_an_executor_word`] of the characters of one word.
+fn names_an_executor(word: &[char]) -> bool {
+    names_an_executor_word(&word.iter().collect::<String>())
+}
+
+/// Whether one word of [`line_runs_text`] names a program that runs text it is given.
+fn names_an_executor_word(word: &str) -> bool {
+    let word = word.trim_matches(|c| c == '$' || c == '\\');
+    // The oracle asks `_is_executor(word) or _is_executor(basename(word).lower())`, and the
+    // second is INERT: `_is_executor` basenames and lowercases its argument itself, and both
+    // are idempotent. Kept as one call and written down as inert rather than transcribed as
+    // two, because a reader checking the port against the Python will look for the pair.
+    !word.is_empty() && is_executor(word)
 }
 
 /// The text of the pipeline containing the `<<` at `start` — `_pipeline_slice`.
@@ -1346,18 +1396,28 @@ pub fn crowded_substitutions(line: &Line) -> HashSet<usize> {
         }
         i += 1;
     }
+    debug_assert!(openers.windows(2).all(|w| w[0].start < w[1].start));
+    // The spans are outermost and ascending, and so are the openers: each span's openers are the
+    // next ones past the last span's, and one walk goes on from opener to opener over the whole
+    // line, so neither a span nor an opener reads the line from its front again (#8861).
+    let mut walk = OpenerWalker::new(line);
+    let mut next = 0usize;
     for (lo, hi) in spans {
-        let inside: Vec<usize> = openers
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| lo < m.start && m.start < hi)
-            .map(|(k, _)| k)
-            .collect();
+        while next < openers.len() && openers[next].start <= lo {
+            next += 1;
+        }
+        let first = next;
+        while next < openers.len() && openers[next].start < hi {
+            next += 1;
+        }
+        let inside = first..next;
         if inside.len() < 2 {
             continue;
         }
-        if inside.iter().any(|&k| {
-            let words = heredoc_opener_words(line, openers[k].start);
+        if inside.clone().any(|k| {
+            let at = openers[k].start;
+            walk.advance(at);
+            let words = Some(walk.words(at)).filter(|w| !w.is_empty());
             let prog = opener_program(words.as_deref()).unwrap_or_default();
             is_executor(&prog)
         }) {
@@ -1397,40 +1457,12 @@ pub fn heredoc_could_run(line: &Line, start: usize) -> bool {
     CouldRun::new(line).at(start)
 }
 
-/// Whether a command that a substitution stands in — its words before the substitution, from
-/// [`enclosing_commands`] — runs the text the substitution hands it.
-///
-/// **Errs toward yes, as [`heredoc_could_run`] does.** Yes for a shell or interpreter, read from
-/// the command itself rather than from the pipeline slice, which a `;` inside the substitution
-/// cuts short (`fish -c "$(true; cat <<'EOF' … )"`). Yes for a remote shell, which runs its
-/// arguments as a command line on the other machine, for `source` and `.` ([`SOURCING`]), and
-/// for a program that cannot be resolved to a name (`$SHELL -c "$( … )"`). Yes for `su`,
-/// `runuser` and `script` ([`RUNS_ITS_ARGUMENTS`]), and for a shell anywhere in the command's
-/// words ([`line_runs_text`]), which `docker exec c sh -c "$( … )"`, `kubectl exec p -- sh -c`
-/// and `find . -exec sh -c` hand the text to.
-///
-/// The program is named as [`opener_program`] names an opener's, and where it names none the
-/// answer is yes, as it is for an opener — with one exception. A substitution that continues a
-/// word, with nothing but assignments or redirections before it (`x=$( … )`, `x="$( … )"`), is
-/// a value, and runs nothing. One that starts its own word there (`FOO=1 $( … )`,
-/// `exec $( … )`, `2>/dev/null $( … )`) is the program, and runs its output.
-fn runs_what_it_is_handed(around: &Enclosing) -> bool {
-    let words = without_leading_redirections(&around.words);
-    let Some(prog) = opener_program(Some(&words)) else {
-        let (prog, _, _) = shellwrap::split_env(&words);
-        return around.own_word || !prog.is_empty();
-    };
-    is_executor(&prog)
-        || REMOTE_SHELLS.contains(&prog.as_str())
-        || SOURCING.contains(&prog.as_str())
-        || RUNS_ITS_ARGUMENTS.contains(&prog.as_str())
-        || line_runs_text(&around.words.join(" "))
-}
-
-/// Programs that run an argument as a shell command line — `su -c`, `runuser`, `script -c` —
-/// and are no shell or interpreter themselves. Kept to [`runs_what_it_is_handed`] for the
-/// reason [`SOURCING`] is: `script` names a file far more often than it runs one.
-const RUNS_ITS_ARGUMENTS: [&str; 3] = ["su", "runuser", "script"];
+/// Programs that run an argument as a shell command line — `su -c`, `runuser`, `script -c`,
+/// and the runners [`shellwrap`] reads a string of (`watch`, which hands `sh -c` its words,
+/// `flock -c` and GNU `parallel`, #9244) — and are no shell or interpreter themselves. Kept to
+/// [`handed::Handed::runs`] for the reason [`SOURCING`] is: `script` names a file far more often
+/// than it runs one.
+const RUNS_ITS_ARGUMENTS: [&str; 6] = ["su", "runuser", "script", "watch", "flock", "parallel"];
 
 /// `words` with the redirections in front of the program removed, target and all.
 ///
@@ -1438,17 +1470,24 @@ const RUNS_ITS_ARGUMENTS: [&str; 3] = ["su", "runuser", "script"];
 /// it one. These words are split on whitespace alone, so `2>/dev/null` arrives as one word, and
 /// read as a program it would name `null`.
 fn without_leading_redirections(words: &[String]) -> Vec<String> {
+    let mut i = 0usize;
+    while let Some(taken) = words.get(i).and_then(|w| redirection_takes(w)) {
+        i += taken;
+    }
+    words.get(i..).unwrap_or_default().to_vec()
+}
+
+/// How many words a redirection that `word` begins takes, itself among them, or `None` when
+/// `word` is none.
+fn redirection_takes(word: &str) -> Option<usize> {
     static ONCE: OnceLock<Regex> = OnceLock::new();
     let re = ONCE.get_or_init(|| {
         Regex::new(r"^(?:[0-9]+|&)?(?:>>|>&|<&|<>|>\||>|<)(.*)$")
             .expect("a pattern this module wrote")
     });
-    let mut i = 0usize;
-    while let Some(caps) = words.get(i).and_then(|w| re.captures(w)) {
-        // An operator alone takes the next word as its target.
-        i += if caps[1].is_empty() { 2 } else { 1 };
-    }
-    words.get(i..).unwrap_or_default().to_vec()
+    // An operator alone takes the next word as its target.
+    re.captures(word)
+        .map(|caps| if caps[1].is_empty() { 2 } else { 1 })
 }
 
 /// The builtins that run a FILE in the current shell — `source` and `.` — so that
@@ -2113,6 +2152,17 @@ impl SubstitutionContext {
             i += 1;
         }
         note(usize::MAX, &self.stack, &mut open_at, &mut quoted_alone);
+        // The first newline at or after each offset, found in one pass from the right, so asking
+        // whether a close is on an offset's own line costs a comparison, not a scan of the line
+        // from every opener to the close (#8861).
+        let mut newline_from = vec![n; n + 1];
+        for k in (0..n).rev() {
+            newline_from[k] = if chars[k] == '\n' {
+                k
+            } else {
+                newline_from[k + 1]
+            };
+        }
         let enclosed = at
             .iter()
             .zip(open_at)
@@ -2123,7 +2173,7 @@ impl SubstitutionContext {
                 let closes_here = around.iter().any(|(_, id)| {
                     closed_at
                         .get(id)
-                        .is_some_and(|&hi| !chars[a..hi].contains(&'\n'))
+                        .is_some_and(|&hi| newline_from[a.min(n)] >= hi)
                 });
                 let inside = |frame: Frame| around.iter().any(|&(f, _)| f == frame);
                 match (closes_here, inside(Frame::Sub), inside(Frame::Tick)) {
@@ -2554,8 +2604,9 @@ pub struct LayoutLine {
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
 /// layout is a function of the text alone, so the last few are kept, with whether the walk met a
 /// string nested too deep, which a hit reports again as a fresh walk would.
-/// Each is kept with whether every `${` was read the old way ([`shellseg::braces_off`]).
-type Recent = std::collections::VecDeque<(String, bool, Vec<LayoutLine>, bool)>;
+/// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with whether
+/// a walk in it read a `case` ([`shellseg::met_a_case`]), which a hit reports again too.
+type Recent = std::collections::VecDeque<(String, (bool, bool), Vec<LayoutLine>, bool, bool)>;
 
 std::thread_local! {
     static RECENT: std::cell::RefCell<Recent> = const { std::cell::RefCell::new(Recent::new()) };
@@ -2599,21 +2650,25 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
     if cmd.len() < 1024 {
         return layout_of(cmd);
     }
-    let old_way = shellseg::braces_off();
+    let reading = shellseg::reading_now();
     let hit = RECENT.with(|recent| {
         recent
             .borrow()
             .iter()
-            .find(|(text, braces, ..)| text == cmd && *braces == old_way)
-            .map(|(_, _, layout, too_deep)| (layout.clone(), *too_deep))
+            .find(|(text, read, ..)| text == cmd && *read == reading)
+            .map(|(_, _, layout, too_deep, cased)| (layout.clone(), *too_deep, *cased))
     });
-    if let Some((layout, too_deep)) = hit {
+    if let Some((layout, too_deep, cased)) = hit {
         if too_deep {
             shellseg::met_a_string_too_deep();
         }
+        if cased {
+            shellseg::met_a_case();
+        }
         return layout;
     }
-    let (layout, too_deep) = shellseg::too_deep_within(|| layout_of(cmd));
+    let ((layout, too_deep), cased) =
+        shellseg::case_read_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
     if too_deep {
         shellseg::met_a_string_too_deep();
     }
@@ -2622,7 +2677,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         if recent.len() == KEPT {
             recent.pop_back();
         }
-        recent.push_front((cmd.to_owned(), old_way, layout.clone(), too_deep));
+        recent.push_front((cmd.to_owned(), reading, layout.clone(), too_deep, cased));
     });
     layout
 }
@@ -4269,6 +4324,28 @@ mod tests {
         assert!(scripts_a_shell_reads("echo \"$(cat <<'E'\ngit add -A\nE\n)\" | wc -l").is_empty());
     }
 
+    /// A substitution a string runner is handed runs, as one `script -c` is handed does: `watch`
+    /// hands `sh -c` its words, and `flock -c` and GNU parallel run theirs through a shell
+    /// (#9244). The body of one `echo` is handed is data.
+    #[test]
+    fn a_body_a_string_runner_is_handed_runs() {
+        for front in [
+            "watch",
+            "watch -n 5",
+            "flock /tmp/l -c",
+            "script -q -c",
+            "parallel",
+        ] {
+            let cmd = format!("{front} \"$(cat <<'E'\ngit add -A\nE\n)\"");
+            assert!(
+                commands_a_shell_runs(&cmd).contains("git add -A"),
+                "{cmd:?}"
+            );
+        }
+        let data = "echo \"$(cat <<'E'\ngit add -A\nE\n)\"";
+        assert!(!commands_a_shell_runs(data).contains("git add -A"));
+    }
+
     #[test]
     fn programs_are_read_as_a_shell_does() {
         let written = |cmd: &str| programs_built_as(cmd, "git").texts;
@@ -4531,9 +4608,13 @@ mod tests {
             let text = nested(crate::guardcaps::MAX_NESTING + 2);
             forget_everything();
             RECENT.with(|recent| {
-                recent
-                    .borrow_mut()
-                    .push_front((text.clone(), false, layout_of(&text), true));
+                recent.borrow_mut().push_front((
+                    text.clone(),
+                    (false, false),
+                    layout_of(&text),
+                    true,
+                    false,
+                ));
             });
             let (layout, too_deep) = through_the_memo(&text);
             assert_eq!(layout, layout_of(&text));

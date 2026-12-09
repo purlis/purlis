@@ -9,6 +9,18 @@
 //! - Merge requests: create, read, list, update, `merge`, `pipelines`, `approvals` (with
 //!   `approve`, `unapprove` and `approval_state`) and `notes`, each numbered by an `iid` of the
 //!   project's own, apart from the pipelines' `iid`s.
+//! - Issues: create, read, list (by `state`, `labels`, `milestone` and `search`, newest first or
+//!   as `order_by` and `sort` ask), update (title, description, labels, `add_labels`,
+//!   `remove_labels`, `milestone_id`, `assignee_ids` and `state_event` `close` or `reopen`) and
+//!   `notes`, numbered by an `iid` of their own. An issue's write that names a label the project
+//!   lacks makes it, as GitLab does. **Close on merge:** a merge into `main` (the default branch)
+//!   closes each issue its merge request's description names after a closing word (`Closes #4`).
+//!   GitLab adds a system note when it closes one; the fake does not. An issue's and a note's
+//!   answers hold every key, of the same kind, that the contract suite's GitLab recordings
+//!   (`create`, `read`, `search`, `add_comment`) hold.
+//! - Labels (list, with `with_counts`, and create), and milestones (list, read, create, update
+//!   with `state_event` `close` or `activate`, and their `issues`), and `issues_statistics`,
+//!   whose counts with `milestone=<title>` are a milestone's progress.
 //! - Pipelines (list, read, `latest`, `retry`) and their `jobs` and `bridges`; `jobs/{id}`, its
 //!   `trace`, `play` for a manual job and `retry`. A test scripts a pipeline with
 //!   [`FakeForge::gitlab_pipeline`] and finishes a job with [`FakeForge::gitlab_finish_job`].
@@ -33,15 +45,18 @@
 //! `401 Unauthorized`, `405 Method Not Allowed`, `400 Bad request - Unplayable Job`,
 //! `403 Forbidden - Job is not retryable`, `Branch cannot be merged`, `SHA does not match HEAD of
 //! source branch: …`, a list of messages for a refused merge request, `Protected branch '…'
-//! already exists`), and `{"error": "… is missing"}` for a missing parameter. **Every one is
+//! already exists`, `409 Label already exists`, a `400 Failed to create milestone …` for a title
+//! already taken), and `{"error": "… is missing"}` for a missing parameter. **Every one is
 //! unverified**: none has a capture yet (no live GitLab fixture until A5b), so each is this
 //! fake's reading of GitLab's source and documentation, waiting for A7c to confirm it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
+use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::{Change, FakeForge, RefEvent, Reply, git_ok};
@@ -139,17 +154,13 @@ impl Params {
             .pairs
             .iter()
             .filter(|(k, _)| *k == array_key)
-            .filter_map(|(_, v)| v.as_str().map(str::to_owned))
+            .filter_map(|(_, v)| text_of(v))
             .collect();
         if !items.is_empty() {
             return Some(items);
         }
         match self.value(key)? {
-            Value::Array(a) => Some(
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect(),
-            ),
+            Value::Array(a) => Some(a.iter().filter_map(text_of).collect()),
             Value::String(s) => Some(
                 s.split(',')
                     .map(str::trim)
@@ -252,6 +263,15 @@ impl Req<'_> {
     }
 }
 
+/// A list item as text: a string as it is, a number as JSON writes it.
+fn text_of(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
 fn answer(status: u16, body: &Value) -> Reply {
     Reply::new(status, "application/json", body.to_string().into_bytes())
 }
@@ -345,6 +365,20 @@ impl FakeForge {
             ("POST", ["merge_requests", iid, "unapprove"]) => self.mr_unapprove(n(iid)?),
             ("GET", ["merge_requests", iid, "notes"]) => self.notes(n(iid)?, &req),
             ("POST", ["merge_requests", iid, "notes"]) => self.note_create(n(iid)?, &req),
+            ("GET", ["issues"]) => self.gl_issue_list(&req),
+            ("POST", ["issues"]) => self.gl_issue_create(&req),
+            ("GET", ["issues", iid]) => self.gl_issue_get(n(iid)?),
+            ("PUT", ["issues", iid]) => self.gl_issue_update(n(iid)?, &req),
+            ("GET", ["issues", iid, "notes"]) => self.gl_issue_notes(n(iid)?, &req),
+            ("POST", ["issues", iid, "notes"]) => self.gl_issue_note_create(n(iid)?, &req),
+            ("GET", ["issues_statistics"]) => self.gl_issues_statistics(&req),
+            ("GET", ["labels"]) => self.gl_label_list(&req),
+            ("POST", ["labels"]) => self.gl_label_create(&req),
+            ("GET", ["milestones"]) => self.gl_milestone_list(&req),
+            ("POST", ["milestones"]) => self.gl_milestone_create(&req),
+            ("GET", ["milestones", id]) => self.gl_milestone_get(n(id)?),
+            ("PUT", ["milestones", id]) => self.gl_milestone_update(n(id)?, &req),
+            ("GET", ["milestones", id, "issues"]) => self.gl_milestone_issues(n(id)?, &req),
             ("GET", ["pipelines"]) => self.pipelines(&req),
             ("GET", ["pipelines", "latest"]) => self.pipeline_latest(&req),
             ("GET", ["pipelines", id]) => self.pipeline_get(n(id)?),
@@ -891,6 +925,17 @@ impl FakeForge {
         mr.merge_commit_sha = Some(merged);
         mr.check.clean = Some(true);
         let json = mr.json();
+        // GitLab closes the issues a merge request into the default branch says it closes.
+        let closes = if target == "main" {
+            closing_iids(mr.description.as_deref().unwrap_or_default())
+        } else {
+            Vec::new()
+        };
+        for n in closes {
+            if let Some(issue) = model.gitlab.issues.get_mut(&n) {
+                issue.close(now);
+            }
+        }
         drop(model);
         // A moved target makes the other merge requests' checks unknown again.
         self.note_mrs();
@@ -958,22 +1003,13 @@ impl FakeForge {
     }
 
     fn notes(&self, iid: u64, req: &Req) -> Reply {
-        let p = &req.params;
-        let asc = p
-            .one_of("sort", &["asc", "desc"])
-            .is_some_and(|s| s == "asc");
-        // Notes are never edited here, so `updated_at` orders as `created_at` does.
-        p.one_of("order_by", &["created_at", "updated_at"]);
         let model = self.model();
         let Some(mr) = model.gitlab.mrs.get(&iid) else {
             return not_found();
         };
-        let mut notes: Vec<Value> = mr.notes.iter().map(|n| mr.note_json(n)).collect();
-        if !asc {
-            notes.reverse();
-        }
+        let notes: Vec<Value> = mr.notes.iter().map(|n| mr.note_json(n)).collect();
         drop(model);
-        req.page(notes)
+        notes_in_order(req, notes)
     }
 
     fn note_create(&self, iid: u64, req: &Req) -> Reply {
@@ -995,6 +1031,440 @@ impl FakeForge {
         let json = mr.note_json(&note);
         mr.notes.push(note);
         answer(201, &json)
+    }
+
+    // --- issues, labels and milestones ---------------------------------------------------------
+
+    /// A `milestone_id` as an issue's write sends it: `Some(None)` to take the milestone off (`0`
+    /// or empty), `Some(Some(id))` for one of the project's, and `None` where none was sent. An id
+    /// the project has no milestone under is noted as unmodelled: GitLab's answer to it is
+    /// unverified.
+    fn gl_milestone_param(&self, req: &Req) -> Option<Option<u64>> {
+        let value = req.params.str("milestone_id")?;
+        if value.is_empty() || value == "0" {
+            return Some(None);
+        }
+        match value.parse::<u64>() {
+            Ok(id) if self.model().gitlab.milestones.contains_key(&id) => Some(Some(id)),
+            _ => {
+                req.params
+                    .refused
+                    .borrow_mut()
+                    .push(format!("milestone_id={value}"));
+                None
+            }
+        }
+    }
+
+    /// `assignee_ids`: whether tanuki, user `1`, is among them. Another user is unmodelled.
+    fn gl_assignee_param(req: &Req) -> Option<bool> {
+        let ids = req.params.list("assignee_ids")?;
+        let mut assigned = false;
+        for id in ids {
+            match id.as_str() {
+                "1" => assigned = true,
+                "0" => {}
+                other => req
+                    .params
+                    .refused
+                    .borrow_mut()
+                    .push(format!("assignee_ids={other}")),
+            }
+        }
+        Some(assigned)
+    }
+
+    fn gl_issue_create(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let title = p.str("title");
+        let description = p.str("description");
+        let labels = p.list("labels").unwrap_or_default();
+        let milestone = self.gl_milestone_param(req).flatten();
+        let assigned = Self::gl_assignee_param(req).unwrap_or(false);
+        p.one_of("issue_type", &["issue"]);
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let Some(title) = title else {
+            return missing(&["title"]);
+        };
+        let now = self.clock.now();
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        let labels = tidy(labels);
+        project.ensure_labels(&labels);
+        let iid = project.next_issue_iid();
+        let issue = model::Issue {
+            iid,
+            title,
+            description,
+            closed: false,
+            labels,
+            milestone,
+            assigned,
+            created_at: now,
+            updated_at: now,
+            closed_at: None,
+            notes: Vec::new(),
+        };
+        let json = project.issue_json(&issue, now);
+        project.issues.insert(iid, issue);
+        answer(201, &json)
+    }
+
+    fn gl_issue_list(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let state = p.one_of("state", &["opened", "closed", "all"]);
+        let filter = IssueFilter::read(p);
+        let by_update = p
+            .one_of("order_by", &["created_at", "updated_at"])
+            .is_some_and(|o| o == "updated_at");
+        let asc = p
+            .one_of("sort", &["asc", "desc"])
+            .is_some_and(|s| s == "asc");
+        let now = self.clock.now();
+        let model = self.model();
+        let project = &model.gitlab;
+        let mut issues: Vec<&model::Issue> = project
+            .issues
+            .values()
+            .filter(|i| {
+                state
+                    .as_deref()
+                    .is_none_or(|s| s == "all" || s == i.state())
+                    && filter.takes(project, i)
+            })
+            .collect();
+        if by_update {
+            issues.sort_by_key(|i| (i.updated_at, i.iid));
+        } else {
+            issues.sort_by_key(|i| (i.created_at, i.iid));
+        }
+        if !asc {
+            issues.reverse();
+        }
+        let items = issues.iter().map(|i| project.issue_json(i, now)).collect();
+        drop(model);
+        req.page(items)
+    }
+
+    fn gl_issue_get(&self, iid: u64) -> Reply {
+        let now = self.clock.now();
+        let model = self.model();
+        let project = &model.gitlab;
+        let Some(issue) = project.issues.get(&iid) else {
+            return not_found();
+        };
+        let mut json = project.issue_json(issue, now);
+        json["subscribed"] = json!(true);
+        answer(200, &json)
+    }
+
+    fn gl_issue_update(&self, iid: u64, req: &Req) -> Reply {
+        let p = &req.params;
+        let title = p.str("title");
+        let description = p.str("description");
+        let state_event = p.one_of("state_event", &["close", "reopen"]);
+        let labels = p.list("labels");
+        let add = p.list("add_labels");
+        let remove = p.list("remove_labels");
+        let milestone = self.gl_milestone_param(req);
+        let assigned = Self::gl_assignee_param(req);
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let now = self.clock.now();
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        if !project.issues.contains_key(&iid) {
+            return not_found();
+        }
+        for names in [&labels, &add].into_iter().flatten() {
+            project.ensure_labels(names);
+        }
+        let Some(issue) = project.issues.get_mut(&iid) else {
+            return not_found();
+        };
+        if let Some(title) = title {
+            issue.title = title;
+        }
+        if let Some(d) = description {
+            issue.description = Some(d);
+        }
+        if let Some(ls) = labels {
+            issue.labels = tidy(ls);
+        }
+        if let Some(ls) = add {
+            issue.labels.extend(ls);
+            issue.labels = tidy(std::mem::take(&mut issue.labels));
+        }
+        if let Some(ls) = remove {
+            issue.labels.retain(|l| !ls.contains(l));
+        }
+        if let Some(m) = milestone {
+            issue.milestone = m;
+        }
+        if let Some(a) = assigned {
+            issue.assigned = a;
+        }
+        match state_event.as_deref() {
+            Some("close") => {
+                issue.close(now);
+            }
+            Some("reopen") if issue.closed => {
+                issue.closed = false;
+                issue.closed_at = None;
+            }
+            _ => {}
+        }
+        issue.updated_at = now;
+        let project = &model.gitlab;
+        answer(200, &project.issue_json(&project.issues[&iid], now))
+    }
+
+    fn gl_issue_notes(&self, iid: u64, req: &Req) -> Reply {
+        let model = self.model();
+        let Some(issue) = model.gitlab.issues.get(&iid) else {
+            return not_found();
+        };
+        let notes: Vec<Value> = issue.notes.iter().map(|n| issue.note_json(n)).collect();
+        drop(model);
+        notes_in_order(req, notes)
+    }
+
+    fn gl_issue_note_create(&self, iid: u64, req: &Req) -> Reply {
+        let body = req.params.str("body");
+        req.params.one_of("internal", &["false"]);
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let now = self.clock.now();
+        let mut model = self.model();
+        let id = model.gitlab.id();
+        let Some(issue) = model.gitlab.issues.get_mut(&iid) else {
+            return not_found();
+        };
+        let Some(body) = body.filter(|b| !b.is_empty()) else {
+            return missing(&["body"]);
+        };
+        let note = Note { id, body, at: now };
+        let json = issue.note_json(&note);
+        issue.notes.push(note);
+        issue.updated_at = now;
+        answer(201, &json)
+    }
+
+    /// `GET issues_statistics`: how many issues the filters take, open and closed. With
+    /// `milestone=<title>` it is a milestone's progress.
+    fn gl_issues_statistics(&self, req: &Req) -> Reply {
+        let filter = IssueFilter::read(&req.params);
+        let model = self.model();
+        let project = &model.gitlab;
+        let taken: Vec<&model::Issue> = project
+            .issues
+            .values()
+            .filter(|i| filter.takes(project, i))
+            .collect();
+        let closed = taken.iter().filter(|i| i.closed).count();
+        answer(
+            200,
+            &json!({"statistics": {"counts": {
+                "all": taken.len(),
+                "closed": closed,
+                "opened": taken.len() - closed,
+            }}}),
+        )
+    }
+
+    fn gl_label_list(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let with_counts = p.bool("with_counts") == Some(true);
+        // The project is in no group whose labels it would inherit.
+        p.bool("include_ancestor_groups");
+        let search = p.str("search").map(|s| s.to_lowercase());
+        let model = self.model();
+        let project = &model.gitlab;
+        let mut labels: Vec<&model::Label> = project
+            .labels
+            .iter()
+            .filter(|l| {
+                search
+                    .as_deref()
+                    .is_none_or(|s| l.name.to_lowercase().contains(s))
+            })
+            .collect();
+        labels.sort_by(|a, b| a.name.cmp(&b.name));
+        let items = labels
+            .iter()
+            .map(|l| project.label_json(l, with_counts))
+            .collect();
+        drop(model);
+        req.page(items)
+    }
+
+    fn gl_label_create(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let name = p.str("name");
+        let color = p.str("color");
+        let description = p.str("description");
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let absent: Vec<&str> = [("name", name.is_none()), ("color", color.is_none())]
+            .into_iter()
+            .filter_map(|(k, gone)| gone.then_some(k))
+            .collect();
+        let (Some(name), Some(color)) = (name, color) else {
+            return missing(&absent);
+        };
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        if project.labels.iter().any(|l| l.name == name) {
+            return message(409, "Label already exists");
+        }
+        let id = project.id();
+        let label = model::Label {
+            id,
+            name,
+            color,
+            description,
+        };
+        let json = project.label_json(&label, true);
+        project.labels.push(label);
+        answer(201, &json)
+    }
+
+    fn gl_milestone_list(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let state = p.one_of("state", &["active", "closed"]);
+        let title = p.str("title");
+        let search = p.str("search").map(|s| s.to_lowercase());
+        // The project is in no group whose milestones it would inherit.
+        p.bool("include_ancestors");
+        p.bool("include_parent_milestones");
+        let now = self.clock.now();
+        let model = self.model();
+        // Newest first, as GitLab orders them by `due_date` and then `id`; the fake by `id`.
+        let items: Vec<Value> = model
+            .gitlab
+            .milestones
+            .values()
+            .rev()
+            .filter(|m| {
+                state.as_deref().is_none_or(|s| (s == "closed") == m.closed)
+                    && title.as_deref().is_none_or(|t| t == m.title)
+                    && search
+                        .as_deref()
+                        .is_none_or(|s| m.title.to_lowercase().contains(s))
+            })
+            .map(|m| m.json(now))
+            .collect();
+        drop(model);
+        req.page(items)
+    }
+
+    fn gl_milestone_get(&self, id: u64) -> Reply {
+        let now = self.clock.now();
+        self.model()
+            .gitlab
+            .milestones
+            .get(&id)
+            .map_or_else(not_found, |m| answer(200, &m.json(now)))
+    }
+
+    fn gl_milestone_create(&self, req: &Req) -> Reply {
+        let p = &req.params;
+        let title = p.str("title");
+        let description = p.str("description");
+        let due_date = p.str("due_date");
+        let start_date = p.str("start_date");
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let Some(title) = title else {
+            return missing(&["title"]);
+        };
+        let now = self.clock.now();
+        let mut model = self.model();
+        let project = &mut model.gitlab;
+        if project.milestone_titled(&title).is_some() {
+            // Unverified (A7c): GitLab's `Failed to create milestone` with the model's errors.
+            return message(
+                400,
+                "Failed to create milestone {title: [\"already being used for another group or project milestone.\"]}",
+            );
+        }
+        let id = project.id();
+        let iid = project.next_milestone_iid();
+        let milestone = model::Milestone {
+            id,
+            iid,
+            title,
+            description,
+            closed: false,
+            due_date,
+            start_date,
+            created_at: now,
+            updated_at: now,
+        };
+        let json = milestone.json(now);
+        project.milestones.insert(id, milestone);
+        answer(201, &json)
+    }
+
+    fn gl_milestone_update(&self, id: u64, req: &Req) -> Reply {
+        let p = &req.params;
+        let title = p.str("title");
+        let description = p.str("description");
+        let due_date = p.str("due_date");
+        let start_date = p.str("start_date");
+        let state_event = p.one_of("state_event", &["close", "activate"]);
+        if let Some(r) = req.unmodelled(self) {
+            return r;
+        }
+        let now = self.clock.now();
+        let mut model = self.model();
+        let Some(m) = model.gitlab.milestones.get_mut(&id) else {
+            return not_found();
+        };
+        if let Some(t) = title {
+            m.title = t;
+        }
+        if let Some(d) = description {
+            m.description = Some(d);
+        }
+        // An empty date takes the date off.
+        if let Some(d) = due_date {
+            m.due_date = Some(d).filter(|d| !d.is_empty());
+        }
+        if let Some(d) = start_date {
+            m.start_date = Some(d).filter(|d| !d.is_empty());
+        }
+        match state_event.as_deref() {
+            Some("close") => m.closed = true,
+            Some("activate") => m.closed = false,
+            _ => {}
+        }
+        m.updated_at = now;
+        answer(200, &m.json(now))
+    }
+
+    /// `GET milestones/{id}/issues`: the milestone's issues, open and closed, oldest first.
+    fn gl_milestone_issues(&self, id: u64, req: &Req) -> Reply {
+        let now = self.clock.now();
+        let model = self.model();
+        let project = &model.gitlab;
+        if !project.milestones.contains_key(&id) {
+            return not_found();
+        }
+        let items: Vec<Value> = project
+            .issues
+            .values()
+            .filter(|i| i.milestone == Some(id))
+            .map(|i| project.issue_json(i, now))
+            .collect();
+        drop(model);
+        req.page(items)
     }
 
     // --- pipelines and jobs --------------------------------------------------------------------
@@ -1437,6 +1907,120 @@ impl FakeForge {
         }
         Reply::new(204, "application/json", Vec::new())
     }
+}
+
+/// `notes` sorted as `sort` asks (newest first by default) and paged. Notes are never edited
+/// here, so `order_by=updated_at` orders as `created_at` does.
+fn notes_in_order(req: &Req, mut notes: Vec<Value>) -> Reply {
+    let p = &req.params;
+    let asc = p
+        .one_of("sort", &["asc", "desc"])
+        .is_some_and(|s| s == "asc");
+    p.one_of("order_by", &["created_at", "updated_at"]);
+    if !asc {
+        notes.reverse();
+    }
+    req.page(notes)
+}
+
+/// The filters an issue listing and `issues_statistics` share.
+struct IssueFilter {
+    /// Every label named, or `None` (no label) or `Any` (some label).
+    labels: Option<Vec<String>>,
+    /// A milestone's title, or `None` or `Any`.
+    milestone: Option<String>,
+    /// Words an issue's title, or its description, holds every one of.
+    search: Option<Vec<String>>,
+}
+
+impl IssueFilter {
+    fn read(p: &Params) -> Self {
+        // A project's issues are all of them whoever made them, and every one is an `issue`.
+        p.one_of("scope", &["all"]);
+        p.one_of("issue_type", &["issue"]);
+        let search = p.str("search").map(|s| {
+            s.split_whitespace()
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+        });
+        Self {
+            labels: p.list("labels"),
+            milestone: p.str("milestone"),
+            search,
+        }
+    }
+
+    fn takes(&self, project: &model::Project, issue: &model::Issue) -> bool {
+        let labels = match self.labels.as_deref() {
+            None => true,
+            Some([one]) if one.eq_ignore_ascii_case("none") => issue.labels.is_empty(),
+            Some([one]) if one.eq_ignore_ascii_case("any") => !issue.labels.is_empty(),
+            Some(all) => all.iter().all(|l| issue.labels.contains(l)),
+        };
+        let milestone = match self.milestone.as_deref() {
+            None => true,
+            Some(m) if m.eq_ignore_ascii_case("none") => issue.milestone.is_none(),
+            Some(m) if m.eq_ignore_ascii_case("any") => issue.milestone.is_some(),
+            Some(title) => project
+                .milestone_titled(title)
+                .is_some_and(|m| issue.milestone == Some(m.id)),
+        };
+        // GitLab's fuzzy search: every word in one column, the title or the description.
+        let search = self.search.as_ref().is_none_or(|words| {
+            [Some(&issue.title), issue.description.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|text| {
+                    let text = text.to_lowercase();
+                    words.iter().all(|w| text.contains(w.as_str()))
+                })
+        });
+        labels && milestone && search
+    }
+}
+
+/// The issues of `group/proj` that `text` says it closes, by GitLab's default closing pattern:
+/// `Closes #4`, `fixes group/proj#5, #6 and #7`, `Resolves https://gitlab.com/group/proj/-/issues/8`
+/// (any of close, fix, resolve and implement, in any tense, any case, with an optional colon).
+/// Unverified (A7c) beyond those shapes: GitLab's own pattern also takes other projects'
+/// references, which this fake has none of.
+fn closing_iids(text: &str) -> Vec<u64> {
+    static KEYWORD: OnceLock<Regex> = OnceLock::new();
+    static REFERENCE: OnceLock<Regex> = OnceLock::new();
+    static JOINT: OnceLock<Regex> = OnceLock::new();
+    let keyword = KEYWORD.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(?:clos(?:e|es|ed|ing)|fix(?:es|ed|ing)?|resolv(?:e|es|ed|ing)|implement(?:s|ed|ing)?):?[ \t]+",
+        )
+        .expect("the closing keyword pattern compiles")
+    });
+    let reference = REFERENCE.get_or_init(|| {
+        Regex::new(&format!(
+            r"^(?:(?:{path})?#(\d+)|{web}/-/(?:issues|work_items)/(\d+))\b",
+            path = regex::escape(PATH),
+            web = regex::escape(WEB),
+        ))
+        .expect("the issue reference pattern compiles")
+    });
+    let joint = JOINT.get_or_init(|| {
+        Regex::new(r"^(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)")
+            .expect("the list joint pattern compiles")
+    });
+    let mut iids = Vec::new();
+    for found in keyword.find_iter(text) {
+        let mut rest = &text[found.end()..];
+        while let Some(c) = reference.captures(rest) {
+            if let Some(n) = c.get(1).or_else(|| c.get(2)) {
+                iids.extend(n.as_str().parse::<u64>().ok());
+            }
+            rest = &rest[c.get(0).map_or(0, |m| m.end())..];
+            let Some(j) = joint.find(rest) else { break };
+            rest = &rest[j.end()..];
+        }
+    }
+    iids.sort_unstable();
+    iids.dedup();
+    iids
 }
 
 fn html_escape(text: &str) -> String {

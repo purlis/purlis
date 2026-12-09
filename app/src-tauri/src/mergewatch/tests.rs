@@ -224,6 +224,7 @@ fn listing(ws: &str, repos: &[&str], folders: usize) -> Listing {
             .iter()
             .flat_map(|repo| {
                 (0..folders).map(move |n| ListedFolder {
+                    borrows_objects: false,
                     folder: Folder {
                         ws: ws.into(),
                         repo: (*repo).into(),

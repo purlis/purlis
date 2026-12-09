@@ -331,7 +331,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # tauri::generate_context! reads the built frontend, so it has to exist before a build.
       - run: mkdir -p app/dist
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # **The programs the tests run beside their own binaries, built here once.** A test finds
@@ -443,7 +443,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # tauri::generate_context! reads the built frontend, so it has to exist before a build.
       - run: mkdir -p app/dist
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # **The programs the tests run beside their own binaries, built here once.** A test finds
@@ -543,6 +543,11 @@ jobs:
           tauri: true
           packages: bubblewrap socat mold
       - uses: ./.github/actions/rust-toolchain
+      # The `gh` journey J1 and the usage smoke run (spec-verified-forge §6.3, §6.4, #8834): the
+      # version `tools/forge-clients.toml` pins, from its release tarball. They are core `it`
+      # tests, so they run in whichever part the partition puts them, and fail there, rather than
+      # skip, on any other `gh`.
+      - uses: ./.github/actions/pinned-gh
       # `rust-build` saves the Rust cache (on `main`) and a part only restores it, so what a test
       # builds for itself (a program that is not in the archive, `cargo metadata`'s registry)
       # starts warm, as it did when each part built the workspace. The tests' own binaries come
@@ -556,7 +561,7 @@ jobs:
       # cargo-nextest runs every test binary's tests at once, each test in a process of its own,
       # where `cargo test` runs the binaries one after another. Its settings are in
       # `.config/nextest.toml`. A machine without it runs the same tests with `cargo test`.
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # The pinned engine makes its sandbox with user namespaces, which Ubuntu 23.10 and later
@@ -799,7 +804,7 @@ jobs:
       # cargo-nextest runs every test binary's tests at once, each test in a process of its own,
       # where `cargo test` runs the binaries one after another. Its settings are in
       # `.config/nextest.toml`. A machine without it runs the same tests with `cargo test`.
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # The pinned engine makes its sandbox with user namespaces, which Ubuntu 23.10 and later
@@ -902,7 +907,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # tauri::generate_context! reads the built frontend, so it has to exist before a build.
       - run: mkdir -p app/dist
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # `rust-build-app`'s: the programs the tests run beside their own binaries, built once and
@@ -968,7 +973,7 @@ jobs:
           save-if: false
       # tauri::generate_context! reads the built frontend, so it has to exist before a build.
       - run: mkdir -p app/dist
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # `rust-app`'s: the pinned engine's AppArmor profile, as the .deb installs it (#2835).
@@ -1049,7 +1054,7 @@ jobs:
         with:
           shared-key: rust
           save-if: false
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # Where a person's `git lfs install` writes it, for every git of this machine's.
@@ -1074,7 +1079,9 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 45, not 30: after the rust and Tauri 2.13 bumps (#9246, #9268) a cold run outgrew 30 minutes
+    # in its last clippy, and a run cut short saved no cache, so every run on `main` stayed cold.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tauri's Linux build dependencies
@@ -1085,9 +1092,12 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
         with:
           components: rustfmt, clippy
+      # `cache-on-failure` so a run on `main` that fails or is cut short still saves what it
+      # compiled, and the next one starts warm.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       # tauri::generate_context! reads the built frontend, so it has to exist before clippy.
       - run: mkdir -p app/dist
       - run: cargo fmt --all --check
@@ -1187,7 +1197,7 @@ jobs:
         with:
           shared-key: forgeroute-linux
           save-if: false
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # tauri::generate_context! reads the built frontend, so it has to exist before a build.
@@ -1210,7 +1220,7 @@ jobs:
         with:
           shared-key: forgeroute-macos
           save-if: false
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - run: mkdir -p app/dist
@@ -1300,7 +1310,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: steps.scope.outputs.run == 'true'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # tauri::generate_context! reads the built frontend, so it has to exist before a build.
@@ -1449,7 +1459,7 @@ jobs:
         with:
           save-if: false
       - if: steps.scope.outputs.run == 'true'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # The same build the one job made, kept: `purlis` and the fake harness for the machines and
@@ -1501,7 +1511,7 @@ jobs:
           tauri: true
           packages: bubblewrap socat
       - uses: ./.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - name: The build, from remote-parity-build
@@ -1669,7 +1679,7 @@ jobs:
           tauri: true
           packages: bubblewrap socat
       - uses: ./.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - name: The build, from remote-parity-build
@@ -2408,7 +2418,7 @@ jobs:
             curl wget file openssl openssl-devel webkit2gtk4.1-devel libxdo-devel \
             libappindicator-gtk3-devel librsvg2-devel \
             xorg-x11-server-Xvfb xauth dbus-daemon dbus-x11 mesa-dri-drivers bubblewrap socat \
-            nmap-ncat openssh-clients
+            nmap-ncat openssh-clients python3
           test -x /usr/bin/nc
           test -x /usr/bin/ssh
           openssl version
@@ -2422,6 +2432,8 @@ jobs:
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
+      # The core's tests below hold J1 and the usage smoke, which fail on CI on any other gh.
+      - uses: ./.github/actions/pinned-gh
       # A user to build and test as, owning the checkout, with its own rustup.
       - name: A normal user, with Rust
         run: |
@@ -2518,6 +2530,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
+      # J1 and the usage smoke, in whichever part holds them, fail on CI on any other gh.
+      - uses: ./.github/actions/pinned-gh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
@@ -2527,7 +2541,7 @@ jobs:
         run: sudo mdutil -a -i off
       # tauri::generate_context! reads the built frontend, as in the `rust` job.
       - run: mkdir -p app/dist
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       # The names the studio probe's network tests look up, from the hosts file, not outside DNS
@@ -2611,6 +2625,18 @@ jobs:
     # purlis-cli's `it`): on 2026-11-11 (#6202, job 130462236655) purlis-core's lib tests alone
     # were still compiling 20 minutes in when 40 minutes ran out, with no test failed.
     timeout-minutes: 75
+    # **One build for every step.** Each step once ran `cargo test` with its own `-p`, and Cargo
+    # resolves features for the packages a command names: under `-p studio-probe` purlis-core
+    # has neither `fenced` nor `test-support`, and under `-p purlis-cli` tokio lacks
+    # `rt-multi-thread`. So each step built purlis-core and some 140 crates again, and on
+    # 2026-12-04 (#8894, job 144962326295) the probe took 14m31s, purlis-core's `it` 15m37s
+    # and its lib tests 39m36s, one after another, and 75 minutes ran out in purlis-cli's.
+    # Every step now names the same packages and targets (even the targets decide which units
+    # are shared), so the build step below builds each test binary once, side by side, and the
+    # steps after it only run tests. A step's filter that matches no test in a binary runs
+    # nothing there; `tools/tests-ran.sh` still fails a filter that matched no test at all.
+    env:
+      TESTS: -p studio-probe -p purlis-core -p purlis-cli --lib --test it --test a_studio_extension_is_confined
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2649,19 +2675,31 @@ jobs:
         with:
           package-manager-cache: false
           node-version: "22"
+      - name: Every test this job runs, built once
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          cargo test --locked $TESTS --no-run
+      # The probe's own runner (`harness = false`) skips no test for `--skip`, and libtest skips
+      # every test for an empty one: so the probe runs all its tests and the other binaries none.
       - name: The studio probe, confined by Seatbelt
         if: steps.scope.outputs.run == 'true'
-        run: cargo test --locked -p studio-probe
+        run: |
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          tools/tests-ran.sh -- cargo test --locked $TESTS -- --skip ""
       # A wrapped chat's own compiled profile, applied for real: no port bound, nothing listening.
       - name: A wrapped chat listens nowhere, confined by Seatbelt
         if: steps.scope.outputs.run == 'true'
         run: |
-          tools/tests-ran.sh -- cargo test --locked -p purlis-core --test it -- a_sandboxed_chat_listens_nowhere_under_seatbelt::
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          tools/tests-ran.sh -- cargo test --locked $TESTS -- a_sandboxed_chat_listens_nowhere_under_seatbelt::
       # A chat allowed to serve on a port, under its own compiled profile for real (#2019): its
       # own socket and no TCP port, reached through purlis's door alone.
       - name: A chat's server behind its door, confined by Seatbelt
         if: steps.scope.outputs.run == 'true'
-        run: tools/tests-ran.sh -- cargo test --locked -p purlis-core --lib -- sandbox::localport::tests::under_seatbelt
+        run: |
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          tools/tests-ran.sh -- cargo test --locked $TESTS -- sandbox::localport::tests::under_seatbelt
       # A pressed `ports = "off"` under the floor's profile for real (#7105): another program's
       # socket reached, none of purlis's own, by its name or by another a link or a move gives
       # it, and a socket moved at the plain floor, then ports off (round 5). Red unless the tests
@@ -2670,7 +2708,8 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: |
           rm -rf target/tests-that-really-ran
-          tools/tests-ran.sh -- cargo test --locked -p purlis-core --lib -- sandbox::floor_tests::under_a_pressed_ports_off_a_chat_reaches_another_programs_socket_and_none_of_purlis_own sandbox::floor_tests::a_purlis_socket_moved_at_the_plain_floor_is_not_reached_once_ports_off_is_pressed
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          tools/tests-ran.sh -- cargo test --locked $TESTS -- sandbox::floor_tests::under_a_pressed_ports_off_a_chat_reaches_another_programs_socket_and_none_of_purlis_own sandbox::floor_tests::a_purlis_socket_moved_at_the_plain_floor_is_not_reached_once_ports_off_is_pressed
           test -f target/tests-that-really-ran/ports-off-holds-purlis-own-sockets || { echo "::error::the ports-off socket test did not really run"; exit 1; }
           test -f target/tests-that-really-ran/a-moved-purlis-socket-stays-held || { echo "::error::the moved-socket test did not really run"; exit 1; }
       # A wrapped chat's ssh under its own line for real (#5897): its route's `ProxyCommand`, this
@@ -2680,18 +2719,23 @@ jobs:
       - name: A chat's ssh through its route from inside its sandbox, confined by Seatbelt
         if: steps.scope.outputs.run == 'true'
         run: |
-          tools/tests-ran.sh -- cargo test --locked -p purlis-cli --test it -- a_chats_ssh_route_carries_from_inside_its_sandbox::
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          tools/tests-ran.sh -- cargo test --locked $TESTS -- a_chats_ssh_route_carries_from_inside_its_sandbox::
       # A brokered `secret exec` child under its run's real profile: the network through its
       # proxy alone, never a direct connection to this Mac or past it.
       - name: A brokered run reaches the network only through its proxy, confined by Seatbelt
         if: steps.scope.outputs.run == 'true'
-        run: tools/tests-ran.sh -- cargo test --locked -p purlis-core --lib -- secrets::brokered::tests::under_seatbelt_a_brokered_child_reaches_the_network_only_through_its_proxy
+        run: |
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          tools/tests-ran.sh -- cargo test --locked $TESTS -- secrets::brokered::tests::under_seatbelt_a_brokered_child_reaches_the_network_only_through_its_proxy
       # A server's connection a host hands on, received on macOS (#5849): its control buffer holds
       # one descriptor exactly, so more than one is cut off there, and the slot is marked
       # close-on-exec after the receive, which takes no flag for it here.
       - name: A host hands on one connection, and nothing more, on macOS
         if: steps.scope.outputs.run == 'true'
-        run: "tools/tests-ran.sh -- cargo test --locked -p purlis-core --lib -- hookwire::serve::tests::"
+        run: |
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          tools/tests-ran.sh -- cargo test --locked $TESTS -- hookwire::serve::tests::
       # The Keychain's own rule a held item rests on (V90a), in a keychain of the test's own:
       # read by the program that made it, and silently by no other.
       - name: A held keychain item is read silently by no other program
@@ -2701,7 +2745,8 @@ jobs:
         # Red unless each test really ran and passed: it leaves a marker only then.
         run: |
           rm -rf target/tests-that-really-ran
-          tools/tests-ran.sh -- cargo test --locked -p purlis-core --lib -- secrets::keyhold::held_by_the_keychain::
+          # shellcheck disable=SC2086 # the test selection is several words, on purpose.
+          tools/tests-ran.sh -- cargo test --locked $TESTS -- secrets::keyhold::held_by_the_keychain::
           for ran in held-item-read-by-no-other-program item-another-program-holds-refused; do
             test -f "target/tests-that-really-ran/$ran" || { echo "::error::$ran did not really run"; exit 1; }
           done

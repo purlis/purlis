@@ -52,6 +52,19 @@ fn shapes(deep: usize) -> Vec<Shape> {
             }),
         ),
         (
+            // `eval --` and a shell's option values are read past to what runs (#9256).
+            "eval -- and shells with option values on every line",
+            Box::new(|b| {
+                fill(
+                    &format!(
+                        "{}ls\n",
+                        "eval -- bash -o pipefail -c ".repeat(MAX_LAYERS / 3)
+                    ),
+                    b,
+                )
+            }),
+        ),
+        (
             // busybox and `coproc` are read through to what they run (#1325).
             "busybox and coproc in front of every command",
             Box::new(|b| {
@@ -695,6 +708,93 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| fill("git commit -m \"$(cat <<'E' ", b)),
         ),
         (
+            // Many heredoc openers inside ONE closed substitution: `crowded_substitutions` asked
+            // for each opener's program from the front of the line (#8861: 31 ms at 16 KB and
+            // 492 ms at 64 KB, the square of the line).
+            "many heredoc openers in one closed substitution",
+            Box::new(|b| format!("x=$( {} )", fill("cat <<'A' ; ", b))),
+        ),
+        (
+            // Many substitutions in ONE command, a heredoc after a `;` in each: whether the
+            // command runs what each is handed was asked of all its words before it, read whole
+            // each time (#8861: 2 s at 16 KB and 32 s at 64 KB in a debug build).
+            "substitutions of two heredocs each in one command",
+            Box::new(|b| fill("x=$( cat <<A ; cat <<A ) ", b)),
+        ),
+        (
+            // And with no blank among them, so that the command is one word.
+            "substitutions of two heredocs each in one word",
+            Box::new(|b| fill("x=$(cat<<A;cat<<A)", b)),
+        ),
+        (
+            // That one word as a wrapper's command: it was copied and read whole at each
+            // substitution (#9194). One heredoc each, so that the question is asked often
+            // enough for the copies to outweigh the rest of the reading in a debug build: about
+            // 0.37 s at 16 KB and 4 s at 64 KB, and so for the two shapes below.
+            "substitutions in one word behind a wrapper",
+            Box::new(|b| format!("env x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one word behind coproc's name",
+            Box::new(|b| format!("coproc N {}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one word that opens as a descriptor",
+            Box::new(|b| format!("2{}", fill("$(a<<A)", b))),
+        ),
+        (
+            // And words after a descriptor that stands alone: no program was ever settled on,
+            // so all the words before each substitution were placed again.
+            "substitutions in words after a descriptor",
+            Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
+        ),
+        (
+            // Options a wrapper's grammar cannot place, each holding a substitution: the
+            // command was placed again at each substitution, each placing read every option
+            // before it, and each option reported all the words after it (#9240: 4.3 s at 8 KB
+            // and over two minutes at 64 KB in release).
+            "options holding substitutions behind a wrapper",
+            Box::new(|b| format!("env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // And with no substitution: each option still reported all the words after it
+            // (#9240: 7.9 s at 64 KB in release).
+            "options no grammar places behind a wrapper",
+            Box::new(|b| format!("sudo {}", fill("-x ", b))),
+        ),
+        (
+            // Those options behind a coprocess and behind a runner that reads every word, where
+            // they were placed whole at each substitution all the same (#9255: 14 s and 31 s at
+            // 64 KB in release).
+            "options holding substitutions behind a coprocess",
+            Box::new(|b| format!("coproc env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            "options holding substitutions behind a runner",
+            Box::new(|b| format!("parallel {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // One word of substitutions where `env -S` splits it, or in an option of `env`'s:
+            // both were kept whole, so each substitution copied and read all before it (#9204:
+            // 15 s at 64 KB in a debug build, and 1.1 s in a release one).
+            "substitutions in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one option of env's",
+            Box::new(|b| format!("env -x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            // And quoted, or with quotes and backslashes among them: kept whole, those were
+            // still read at each substitution (#9219: 1.7 s at 64 KB in a release build).
+            "substitutions in one quoted word that env -S splits",
+            Box::new(|b| format!("env -S \"x{}\"", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions between quotes and backslashes in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)\"\"\\a", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(
@@ -719,6 +819,27 @@ fn shapes(deep: usize) -> Vec<Shape> {
                     format!("cat <<'E{k}' | bash\nls # \\\n{inner} \\\nE{k}")
                 });
                 fill(&format!("G=git\n{unit}\n"), b)
+            }),
+        ),
+        // A string in double quotes handed to a runner is read again with its escaped openers
+        // unescaped, and an unquoted backtick's body again as a text of its own (#9265).
+        (
+            "escaped substitutions in strings handed to a runner",
+            Box::new(|b| fill("sh -c \"echo \\\"\\$(git status)\\\" \\`ls\\`\"; ", b)),
+        ),
+        (
+            "quoted substitutions in backtick bodies",
+            Box::new(|b| fill("echo `echo \"$(git status)\"`; ", b)),
+        ),
+        (
+            // A script a heredoc in a quoted substitution feeds a shell is read once a level,
+            // inside the substitution's body, not again as the outer text's script (#9265).
+            "heredocs fed to shells in quoted substitutions, nested",
+            Box::new(move |b| {
+                let unit = (0..deep).fold("git status".to_string(), |inner, k| {
+                    format!("echo \"$(bash <<'E{k}'\n{inner}\nE{k}\n)\"")
+                });
+                fill(&format!("{unit}\n"), b)
             }),
         ),
     ]
@@ -828,6 +949,31 @@ fn families(root: &Path) -> Vec<Family<'_>> {
 /// reading in proportion to its length and the sixteen of one in its square.
 const FAMILY_ALLOWANCE: u32 = 10;
 
+/// How many times as long a family may take on sixteen times the command, the two steps of
+/// the family test together: between the sixteen of a reading in proportion to its length and
+/// the 256 of one in its square, and the same eight a step as [`FAMILY_ALLOWANCE`]'s ten
+/// less its slack. The steps alone do not catch a small square: each adds
+/// [`TOO_QUICK_TO_COMPARE`] to what the step before it may take, so across two of them a
+/// reading may grow a hundredfold and pass both (a square that took 10 ms at 16 KB took 160 ms
+/// at 64 KB, inside 10 * 10 ms + 100 ms), which is the hole #8861's issue named.
+const FAMILY_SPAN_ALLOWANCE: u32 = 64;
+
+/// What the largest command may take whatever the smallest took, over [`FAMILY_SPAN_ALLOWANCE`]:
+/// below it the clock, not a guard, decides the ratio. Half of [`TOO_QUICK_TO_COMPARE`], which
+/// is added once here and not once a step.
+const FAMILY_SPAN_SLACK: Duration = Duration::from_millis(50);
+
+/// Whether the step `k` to `k + 1` of the family's three times is within [`FAMILY_ALLOWANCE`].
+fn family_step_within(t: [Duration; 3], k: usize) -> bool {
+    t[k + 1] < t[k] * FAMILY_ALLOWANCE + TOO_QUICK_TO_COMPARE
+}
+
+/// Whether the largest of the family's three times is within [`FAMILY_SPAN_ALLOWANCE`] of the
+/// smallest's.
+fn family_span_within(t: [Duration; 3]) -> bool {
+    t[2] < t[0] * FAMILY_SPAN_ALLOWANCE + FAMILY_SPAN_SLACK
+}
+
 /// How long the family `which` of [`families`] takes on `cmd`, once, cold, on a thread of its
 /// own and on that thread's CPU, as [`Ground::verdict_time`] reads a whole verdict.
 fn family_time(root: &Path, which: usize, cmd: &str) -> Duration {
@@ -844,9 +990,53 @@ fn family_time(root: &Path, which: usize, cmd: &str) -> Duration {
     })
 }
 
+/// Makes one `#[test]` a family, each timing the family it names, and [`TIMED_ONE_A_TEST`], the
+/// names in the order given, from the one list: a name cannot be listed without its test, nor a
+/// test written without its name.
+macro_rules! one_linear_time_test_a_family {
+    ($($test:ident => $family:literal,)*) => {
+        /// The families the tests below time, in [`families`]' order: one test a family, so they
+        /// run in parallel and each stays well inside the module's `slow-timeout`, where one test
+        /// of them all took 483 s of its 900 on a runner (#9271).
+        const TIMED_ONE_A_TEST: &[&str] = &[$($family),*];
+
+        $(
+            #[test]
+            fn $test() {
+                purlis_core::unsteered!();
+                the_family_reads_every_hostile_shape_in_time_proportional_to_its_length($family);
+            }
+        )*
+    };
+}
+
 #[test]
-fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length() {
+fn every_guard_family_has_a_linear_time_test_of_its_own() {
     purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let names: Vec<&str> = families(dir.path()).iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, TIMED_ONE_A_TEST);
+}
+
+one_linear_time_test_a_family! {
+    the_leak_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the leak guard",
+    the_line_with_its_defaults_taken_is_read_in_time_proportional_to_its_length => "the line with its defaults taken",
+    the_one_credential_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the one-credential guard",
+    the_project_root_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the project-root guards",
+    the_release_floor_reads_a_hostile_command_in_time_proportional_to_its_length => "the release floor",
+    the_substitution_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the substitution guards",
+    the_handoff_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the handoff guard",
+    the_consent_spelling_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the consent-spelling guard",
+    the_hook_skip_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the hook-skip guard",
+    the_project_lock_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the project-lock guard",
+    the_clone_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the clone update guard",
+    the_project_root_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the project-root update guard",
+}
+
+/// The family named `family` of [`families`] reads every hostile shape in time proportional to
+/// its length: each of the two steps within [`FAMILY_ALLOWANCE`], and the two together within
+/// [`FAMILY_SPAN_ALLOWANCE`].
+fn the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(named: &str) {
     let dir = tempfile::tempdir().expect("a directory");
     let root = dir.path();
     // A project root with a git directory and a chat folder in it, so the project-lock guard
@@ -857,6 +1047,7 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
     // the project's and the clone update guard reads it (qw349).
     std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
     let names: Vec<&str> = families(root).iter().map(|(name, _)| *name).collect();
+    assert!(names.contains(&named), "no family is named {named}");
     // At the nesting cap: the deepest a command any guard reads may go. Two pairs of sizes: the
     // square of a line read in a fraction of a millisecond at 16 KB hides under the allowance,
     // and shows at four times that (#7709, round 4). Each shape's commands are made here: a
@@ -869,7 +1060,7 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
         // Inside the caps, so it is the guards that are measured.
         assert_eq!(guardcaps::refusal(&sizes[2]), None, "{shape}");
         let mut wrong = Vec::new();
-        for (which, family) in names.iter().enumerate() {
+        for (which, family) in names.iter().enumerate().filter(|(_, name)| **name == named) {
             // The project-root and hook-skip guards read this one faster than linearly on main
             // as well (b013530d94, in release: about 18 ms at 16 KB and 179 ms at 64 KB, and 14
             // ms and 155 ms, the same as here), so it is #7838's to fix, not #7709's. Every
@@ -879,14 +1070,12 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
             {
                 continue;
             }
-            let within = |t: [Duration; 3], k: usize| {
-                t[k + 1] < t[k] * FAMILY_ALLOWANCE + TOO_QUICK_TO_COMPARE
-            };
+            let within = |t: [Duration; 3], k: usize| family_step_within(t, k);
             let mut t = sizes.each_ref().map(|cmd| family_time(root, which, cmd));
             // Each run cold, on a thread of its own: the guards keep what they read on the thread
             // that read it, so a second run on one thread read the first's (#8925). Timed again
             // only on a miss, and the less of the two kept, so a moment of load is not the measure.
-            if !(within(t, 0) && within(t, 1)) {
+            if !(within(t, 0) && within(t, 1) && family_span_within(t)) {
                 let again = sizes.each_ref().map(|cmd| family_time(root, which, cmd));
                 t = [0, 1, 2].map(|k| t[k].min(again[k]));
             }
@@ -900,6 +1089,16 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
                         t[k + 1]
                     ));
                 }
+            }
+            if !family_span_within(t) {
+                wrong.push(format!(
+                    "{family} on {shape}: {} KB took {:?} on the CPU, {} KB took {:?}, over the \
+                     two steps together",
+                    sizes[0].len() / 1024,
+                    t[0],
+                    sizes[2].len() / 1024,
+                    t[2]
+                ));
             }
         }
         wrong
@@ -923,6 +1122,76 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
             .collect()
     });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A work that grows with the square of its size in bytes, `per_byte` steps for each pair of
+/// bytes: the stand-in for a guard that reads from the front for each of its openers.
+fn square_workload(bytes: usize, per_byte: usize) -> usize {
+    let n = bytes / per_byte;
+    let mut sum = 0usize;
+    for i in 0..n {
+        for j in 0..n {
+            sum = std::hint::black_box(sum.wrapping_add(i ^ j));
+        }
+    }
+    sum
+}
+
+/// The same size's worth of work that grows in proportion to it.
+fn linear_workload(bytes: usize, per_byte: usize) -> usize {
+    let mut sum = 0usize;
+    for i in 0..bytes * per_byte {
+        sum = std::hint::black_box(sum.wrapping_add(i));
+    }
+    sum
+}
+
+/// The three sizes of the family test, timed on this thread's CPU.
+fn timed_at_the_three_sizes(work: impl Fn(usize) -> usize) -> [Duration; 3] {
+    [4, 16, 64].map(|kb| {
+        let began = on_the_cpu();
+        std::hint::black_box(work(kb * 1024));
+        on_the_cpu().saturating_sub(began)
+    })
+}
+
+/// The family test's allowance fails a square at 64 KB and passes a line in proportion to its
+/// length (#8861's second item). The first part is the table of times the allowance used to
+/// let through (a square that took 10 ms at 16 KB) and now does not; the second runs a real
+/// workload through the same check, one that grows with the square of its size and takes about a
+/// fifth of a second at 64 KB in an optimised build, and more in a debug one.
+#[test]
+fn the_family_allowance_fails_a_square_that_is_a_fraction_of_a_second_at_64_kb() {
+    purlis_core::unsteered!();
+    let ms = Duration::from_millis;
+    let passes = |t: [Duration; 3]| {
+        family_step_within(t, 0) && family_step_within(t, 1) && family_span_within(t)
+    };
+    // What the steps alone let through: 10 ms at 16 KB, 160 ms at 64 KB, a square.
+    let square = [ms(1), ms(10), ms(160)];
+    assert!(
+        family_step_within(square, 0) && family_step_within(square, 1),
+        "the steps alone were the hole"
+    );
+    assert!(!passes(square), "a square at 64 KB, over the two steps");
+    // A square under about 67 ms at 64 KB is the hole left: it stays inside the slack of both
+    // checks and is left to the clock.
+    // A linear reading, with noise, passes.
+    assert!(passes([ms(1), ms(4), ms(16)]));
+    assert!(
+        passes([ms(1), ms(7), ms(49)]),
+        "the 7 times a step CI has read"
+    );
+    assert!(passes([ms(0), ms(1), ms(4)]));
+
+    // The real workloads, timed as the family test times a guard.
+    let square = timed_at_the_three_sizes(|b| square_workload(b, 4));
+    assert!(
+        !passes(square),
+        "a real square passed the allowance: {square:?}"
+    );
+    let line = timed_at_the_three_sizes(|b| linear_workload(b, 4096));
+    assert!(passes(line), "a real linear workload failed it: {line:?}");
 }
 
 /// The project root, the forges and the chat folder every whole verdict below is asked in.
@@ -1041,6 +1310,25 @@ impl Taken {
         let wall = self.wall.max(again.wall);
         let least = if again.cpu < self.cpu { again } else { self };
         Self { wall, ..least }
+    }
+
+    /// The mean of `runs`, made back to back, with the longest wall time of them.
+    fn mean(runs: &[Self]) -> Self {
+        let count = u32::try_from(runs.len()).expect("a few runs");
+        let splits: Option<Vec<Split>> = runs.iter().map(|run| run.split).collect();
+        Self {
+            wall: runs.iter().map(|run| run.wall).max().unwrap_or_default(),
+            cpu: runs.iter().map(|run| run.cpu).sum::<Duration>() / count,
+            split: splits.map(|splits| Split {
+                user: splits.iter().map(|s| s.user).sum::<Duration>() / count,
+                sys: splits.iter().map(|s| s.sys).sum::<Duration>() / count,
+                minor_faults: splits
+                    .iter()
+                    .map(|s| s.minor_faults)
+                    .sum::<std::ffi::c_long>()
+                    / std::ffi::c_long::from(i32::try_from(count).expect("a few runs")),
+            }),
+        }
     }
 }
 
@@ -1162,9 +1450,10 @@ const GROWTH: usize = 4;
 /// How many times as long the whole verdict on [`GROWTH`] times the command may take: six,
 /// where a square that costs a fifth of the linear part at [`SMALL`] already reads over it
 /// (4a + 16b < 6(a + b) once b > a/5). Cold, on 2026-12-04, every shape that took 100 ms or
-/// more at 64 KB measured at most 4.3 times, but for the one left out. A miss is timed again,
-/// up to [`TRIES`] runs, before it counts. A ratio of two times on one machine a moment apart,
-/// on the CPU ([`Taken::cpu`]), so neither how fast the runner is nor how loaded moves it much.
+/// more at 64 KB measured at most 4.3 times, but for the one left out. A miss is timed again
+/// ([`least_of_tries`]) before it counts. A ratio of two times on one machine a moment apart,
+/// on the CPU ([`Taken::cpu`]), so how fast the runner is does not move it. How loaded it is
+/// can, which is why CI also runs this test with nothing beside it (`.config/nextest.toml`).
 const LINEAR_ALLOWANCE: u32 = 6;
 
 /// What the larger command may take whatever the smaller took: below it the clock and the
@@ -1272,24 +1561,37 @@ enum Size {
 /// command stays over the bound however often it is timed. On a Linux runner beside other tests
 /// (#9121), one run took up to 1.5 times its least, and a runner stayed that loaded across a
 /// retry made at once: two queue drops at 6.7 and 7.0 times, where alone on the runner every
-/// shape read 3.95 times with under 2 % between runs. Five runs, small and large in turn, read
-/// at most 4.04 times beside other tests.
+/// shape read 3.95 times with under 2 % between runs.
 const TRIES: usize = 5;
 
-/// The two commands' times by `time`, the run with the least CPU time kept for each size
-/// ([`Taken::least`]). Timed once, and again, small and large in turn, only while `within`
-/// says the larger is not within its allowance of the smaller, up to [`TRIES`] times: a pass
-/// costs one run, and only a miss is timed again.
+/// The two commands' times by `time`, the least CPU time kept for each size ([`Taken::least`]).
+/// Timed once each, and again only while `within` says the larger is not within its allowance of
+/// the smaller, up to [`TRIES`] times: a pass costs one run, and only a miss is timed again.
+///
+/// Timed again, the smaller command is run [`GROWTH`] times back to back and their mean is one
+/// time of it, so each size is read over as long a stretch of the machine as the other. The
+/// least of single runs is not a fair pair: a short run fits in a quiet moment that a run four
+/// times as long does not, so five tries read the smaller at its cost and the larger at 1.75
+/// times its own (#9183). The first, single, run of the smaller is dropped for the same reason.
 fn least_of_tries(
     within: impl Fn(Duration, Duration) -> bool,
     mut time: impl FnMut(Size) -> Taken,
 ) -> (Taken, Taken) {
-    let (mut small, mut large) = (time(Size::Small), time(Size::Large));
-    for _ in 1..TRIES {
+    let (first, mut large) = (time(Size::Small), time(Size::Large));
+    if within(first.cpu, large.cpu) {
+        return (first, large);
+    }
+    let again = |time: &mut dyn FnMut(Size) -> Taken| {
+        let runs: Vec<Taken> = (0..GROWTH).map(|_| time(Size::Small)).collect();
+        (Taken::mean(&runs), time(Size::Large))
+    };
+    let (mut small, large_again) = again(&mut time);
+    large = large.least(large_again);
+    for _ in 2..TRIES {
         if within(small.cpu, large.cpu) {
             break;
         }
-        let (small_again, large_again) = (time(Size::Small), time(Size::Large));
+        let (small_again, large_again) = again(&mut time);
         small = small.least(small_again);
         large = large.least(large_again);
     }
@@ -1337,6 +1639,87 @@ fn a_load_that_lasts_across_a_retry_does_not_decide_the_ratio_and_a_square_still
     assert!(
         !within(small.cpu, large.cpu),
         "a square under a lasting load: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+}
+
+/// A loaded runner with quiet moments only the short command fits in does not decide the ratio
+/// (#9183: 195 ms at 16 KB, its cost alone, against 1.37 s at 64 KB, 1.75 times its cost, the
+/// least of five runs each). Here every fourth run of the small command finds such a moment, the
+/// first included, and the large never does; a reading in the square of the command, on the same
+/// runner, still does not pass.
+#[test]
+fn a_quiet_moment_only_the_short_command_fits_in_does_not_decide_the_ratio_and_a_square_still_does()
+{
+    purlis_core::unsteered!();
+    let within =
+        |small: Duration, large: Duration| large < small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE;
+    let cost = Duration::from_millis(225);
+    let runs = |large: Duration| {
+        let mut smalls = 0;
+        move |size| {
+            let cpu = match size {
+                Size::Small => {
+                    smalls += 1;
+                    if smalls % GROWTH == 1 {
+                        cost
+                    } else {
+                        cost.mul_f64(1.75)
+                    }
+                }
+                Size::Large => large.mul_f64(1.75),
+            };
+            Taken {
+                wall: cpu,
+                cpu,
+                split: None,
+            }
+        }
+    };
+
+    let (small, large) = least_of_tries(within, runs(cost * 4));
+    assert!(
+        within(small.cpu, large.cpu),
+        "a linear reading with quiet moments for the small command alone: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+
+    let (small, large) = least_of_tries(within, runs(cost * 16));
+    assert!(
+        !within(small.cpu, large.cpu),
+        "a square with quiet moments for the small command alone: {:?} then {:?}",
+        small.cpu,
+        large.cpu
+    );
+}
+
+/// The whole verdict's bound and its tries still fail a real reading in the square of the
+/// command: a workload that is one, timed on this thread's CPU as a verdict is.
+#[test]
+fn a_real_square_is_over_the_whole_verdicts_bound_however_often_it_is_timed() {
+    purlis_core::unsteered!();
+    let within =
+        |small: Duration, large: Duration| large < small * LINEAR_ALLOWANCE + TOO_QUICK_TO_COMPARE;
+    let (small, large) = least_of_tries(within, |size| {
+        let bytes = if size == Size::Large {
+            SMALL * GROWTH
+        } else {
+            SMALL
+        };
+        let began = on_the_cpu();
+        std::hint::black_box(square_workload(bytes, 4));
+        let cpu = on_the_cpu().saturating_sub(began);
+        Taken {
+            wall: cpu,
+            cpu,
+            split: None,
+        }
+    });
+    assert!(
+        !within(small.cpu, large.cpu),
+        "a real square passed: {:?} then {:?}",
         small.cpu,
         large.cpu
     );
@@ -1694,6 +2077,105 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             t_large < t_small * 10 + Duration::from_millis(100),
             "the leak guard on a run of relocations, {shape}: 16 KB took {t_small:?}, 64 KB \
              took {t_large:?}"
+        );
+    }
+}
+
+/// What `env -S` unpacks is put in front of the words after it in time proportional to both:
+/// each unpacked word was put in its place one at a time, moving the words already there, so a
+/// long packed string in front of a long tail cost their product (#9258: 0.23 s at 20 KB and
+/// 5 s at 120 KB for the whole verdict, in a debug build). Asked of the reading of a wrapper
+/// alone, which every guard that names a program shares, so that it costs milliseconds here
+/// rather than a whole verdict's seconds; in each spelling of the flag, and inside `env -S`
+/// itself. At 128 KB and 512 KB, past the caps a hook holds a command to, because this one
+/// reading is quick: the square took 0.3 s at 128 KB in a debug build, where the 100 ms the
+/// ratio allows for the clock would hide it at 16 KB.
+#[test]
+fn what_env_s_unpacks_is_placed_in_front_of_a_long_tail_in_time_proportional_to_both() {
+    purlis_core::unsteered!();
+    for (shape, flag) in [
+        ("env -S", vec!["-S"]),
+        ("env --split-string", vec!["--split-string"]),
+        ("env -iS", vec!["-iS"]),
+        ("env -S inside env -S", vec!["-S"]),
+    ] {
+        let words = |bytes: usize| -> Vec<String> {
+            let half = bytes / 2;
+            let mut packed = fill("a ", half);
+            if shape == "env -S inside env -S" {
+                packed = format!("env -S '{packed}'");
+            }
+            let mut toks = vec!["env".to_string()];
+            toks.extend(flag.iter().map(|f| f.to_string()));
+            toks.push(packed);
+            toks.extend(std::iter::repeat_n("b".to_string(), half / 2));
+            toks
+        };
+        let time = |bytes: usize| {
+            let toks = words(bytes);
+            (0..3)
+                .map(|_| {
+                    let began = Instant::now();
+                    let it = purlis_core::shellwrap::split_env_chdir(&toks);
+                    let took = began.elapsed();
+                    assert_eq!(it.prog, "a", "{shape}");
+                    took
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(128 * 1024), time(512 * 1024));
+        assert!(
+            t_large < t_small * 10 + Duration::from_millis(100),
+            "{shape} before a long tail: 128 KB took {t_small:?}, 512 KB took {t_large:?}"
+        );
+    }
+}
+
+/// The reading of a `case` every guard shares (#9267) is linear in the line: whether a `case`
+/// or an `esac` stands where a command starts is kept as each word comes, never asked of the
+/// words before it, so a long run of keywords before a long run of `case` costs their sum.
+/// Asked of the segmenter alone, at 128 KB and 512 KB, in each shape the reading walks: a run
+/// of headers, a run of arms, and `case` nested in its arms. And on a text that does not lex,
+/// read a line at a time: whether the text holds a `<<` is asked of it once, not once a line
+/// (#9282, which took 9 s at 127 KB).
+#[test]
+fn a_case_is_read_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    for (shape, line) in [
+        (
+            "keywords before a run of case",
+            (|bytes: usize| format!("{}{}", fill("then ", bytes / 2), fill("case ", bytes / 2)))
+                as fn(usize) -> String,
+        ),
+        ("a run of arms", |bytes: usize| {
+            format!("case x in {}esac", fill("a|b) c d;; ", bytes))
+        }),
+        ("case nested in its arms", |bytes: usize| {
+            let n = bytes / 30;
+            format!("{}true{}", "case x in (x) ".repeat(n), ";; esac".repeat(n))
+        }),
+        ("many short lines that do not lex", |bytes: usize| {
+            format!("{}echo '", fill("ls a\n", bytes))
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let text = line(bytes);
+            (0..3)
+                .map(|_| {
+                    let began = Instant::now();
+                    let segments = purlis_core::shellseg::segment_argv(&text);
+                    let took = began.elapsed();
+                    assert!(!segments.is_empty(), "{shape}");
+                    took
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(128 * 1024), time(512 * 1024));
+        assert!(
+            t_large < t_small * 10 + Duration::from_millis(100),
+            "{shape}: 128 KB took {t_small:?}, 512 KB took {t_large:?}"
         );
     }
 }

@@ -2073,6 +2073,9 @@ pub struct Piece {
     pub piece: String,
     pub path: PathBuf,
     pub branch: Option<String>,
+    /// The commit its `HEAD` names, as git's listing says it (#9112): what a folder on no branch
+    /// is at, since it has no branch to read it from.
+    pub head: Option<String>,
     pub prunable: Option<String>,
     /// git's lock on its registration (`git worktree lock`), with the reason it gives, empty
     /// where it gives none; `None` where it is not locked (C45).
@@ -2140,6 +2143,7 @@ pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
             piece,
             path: row.path,
             branch: row.branch,
+            head: row.head,
             prunable: row.prunable,
             locked: row.locked,
             wired,

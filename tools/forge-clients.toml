@@ -9,8 +9,41 @@
 # The minimum is the git of Ubuntu 24.04 LTS, the oldest a person's machine is likely to run a
 # chat with.
 #
-# `gh` and `glab` join this file, pinned by the sha256 of their release tarballs, with J1 and the
-# usage smoke (ticket A3).
+# `gh` is pinned below by the sha256 of its release archives (J1 and the usage smoke, #8834), and
+# `glab` the same way (#9203).
 
 [git]
 minimum = "2.43.0"
+
+# The `gh` J1 and the usage smoke run (#8834): the version CI's runners carry ("gh version 2.106.0
+# (2026-11-25)"), and the one the fake forge's recorded answers were shaped against (#9040).
+# Installed from its release archive, its sha256 checked against the line for the runner's
+# platform, cached, never `go install`. On CI (`CI` or `GITHUB_ACTIONS` is `true`, or
+# `PURLIS_FORGE_CLIENTS_PINNED` is set) a test that runs `gh` fails where the `gh` on PATH is not
+# this version or a line below is not a sha256; off CI it says why and skips.
+[gh]
+version = "2.106.0"
+
+# The sha256 of each platform's release archive (`gh_<version>_<platform>.tar.gz`, or `.zip` on
+# macOS), from the official cli/cli v2.106.0 release downloads.
+[gh.sha256]
+linux_amd64 = "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
+linux_arm64 = "5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67"
+macOS_amd64 = "f43a04a5ffe0717e2e39d7591cbc50db24c6c38d09d0ea4998be27cd197758e3"
+macOS_arm64 = "22b2b723dfbc69b6022b1b08604ff51c0db5aa8b6774b4ced1a47b8413a995d6"
+
+# The `glab` the forge listener, end-to-end and spike jobs run (`.github/actions/pinned-glab`): the
+# version the fake forge's recorded answers were shaped against. Installed from its release
+# archive, its sha256 checked against the line for the runner's platform, cached, never
+# `go install`, whose checksum-database lookup failed mid-stream on CI (#9203). A line that is not
+# a sha256 stops the install.
+[glab]
+version = "1.119.0"
+
+# The sha256 of each platform's release archive (`glab_<version>_<platform>.tar.gz`), from the
+# official gitlab-org/cli v1.119.0 release's `checksums.txt`.
+[glab.sha256]
+linux_amd64 = "4d83375d202ffa634eaf627fd9272b610fa599f20f5b711f55d770583eca2b84"
+linux_arm64 = "8540c4afbe63c4da023c15bfce15f2f1ef9cc1afe4a6fd6812c426b9eeab073b"
+darwin_amd64 = "5dc0b4a5bbf2ae96cd7761ad76fce689c5e085e2ad4a97ec90c4db5691dcdc2a"
+darwin_arm64 = "d9cddd1dbe9a8bea8d5709f90a9ac13c3dd3eb0d0e94e3bc4fae6b27abd6a3db"

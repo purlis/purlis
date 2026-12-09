@@ -6,8 +6,9 @@
 //! **Merge by method.** `PUT pulls/{n}/merge` merges by `merge`, `squash` or `rebase` with
 //! GitHub's default commit text (or the `commit_title` and `commit_message` sent): the base
 //! branch moves to the new commit, the pull request is closed and merged with `merged` and
-//! `closed` on its timeline, and the head branch is deleted where the repository says so
-//! ([`FakeForge::set_delete_branch_on_merge`]). A `sha` that is not the head's is refused with
+//! `closed` on its timeline, a merge into the default branch closes the issues the pull
+//! request's body names with a closing keyword (`state_reason: completed`, #739), and the head
+//! branch is deleted where the repository says so ([`FakeForge::set_delete_branch_on_merge`]). A `sha` that is not the head's is refused with
 //! GitHub's `409`. A base whose ruleset requires the queue ([`MergeQueue::require`]) refuses a
 //! direct merge. A rebase replays each commit with the forge's own author and committer.
 //!
@@ -110,6 +111,11 @@ impl MergeQueue<'_> {
     /// pull request to it can be enqueued.
     pub fn require(&self, base: &str) {
         self.0.model().github.queue_required.insert(base.to_owned());
+    }
+
+    /// Takes the merge queue out of `base`'s ruleset again. Entries already queued stay.
+    pub fn lift(&self, base: &str) {
+        self.0.model().github.queue_required.remove(base);
     }
 
     /// How the queue merges a group (`Merge` by default).
@@ -299,8 +305,10 @@ impl FakeForge {
     }
 
     /// **Lands `sha`**, the commit a merge of pull request `number` made: its base branch moves
-    /// to it, the pull request is merged and closed with its two timeline events, and its head
-    /// branch is deleted where the repository says so. A deleted head takes the open pull
+    /// to it, the pull request is merged and closed with its two timeline events, the issues its
+    /// body closes are closed as `completed` where the base is the default branch
+    /// ([`super::model::Repo::close_what_it_closes`]), and its head branch is deleted where the
+    /// repository says so. A deleted head takes the open pull
     /// requests based on it to the merged one's base ([`Self::retarget`]).
     fn land(&self, number: u64, sha: &str) {
         let now = self.clock.now();
@@ -334,6 +342,7 @@ impl FakeForge {
             }
             repo.event(number, now, EventKind::Merged(sha.to_owned()));
             repo.event(number, now, EventKind::Closed(None));
+            repo.close_what_it_closes(number, now);
         }
         self.moving_refs(|| {
             git_ok(

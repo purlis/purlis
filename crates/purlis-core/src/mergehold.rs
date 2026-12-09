@@ -50,6 +50,7 @@
 //!
 //! In memory only, in the app: a relaunch holds none, and the chat's next try asks again.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::forge::pr::Landing;
@@ -225,6 +226,14 @@ pub enum LandAs {
 }
 
 impl LandAs {
+    /// The words of the button that asks for it.
+    pub fn button(self) -> &'static str {
+        match self {
+            LandAs::Merge => "Merge",
+            LandAs::Enqueue => "Enqueue",
+        }
+    }
+
     fn is_merge(&self) -> bool {
         *self == LandAs::Merge
     }
@@ -1207,9 +1216,19 @@ pub struct Waits {
     /// Whether purlis recorded the asking chat pushing its head (R-124): said by
     /// [`Holds::every`] as it lists it. A head it did not is flagged.
     pub pushed_here: bool,
-    /// **A press of the ask is at the forge now** (#9023): the ask stays listed, and a second
-    /// press answers [`NotMerged::Performing`] instead of finding no ask.
-    pub performing: bool,
+    /// **The press of the ask that is at the forge now** (#9023), where one is: the ask stays
+    /// listed, and a second press answers [`NotMerged::Performing`] instead of finding no ask.
+    pub performing: Option<Running>,
+}
+
+/// **A press at the forge** (#9156).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Running {
+    /// Which press this is, of all its [`Holds`] took: a press that comes back takes only its
+    /// own mark off, never a later one's on an ask raised again at the same key.
+    pub press: u64,
+    /// The act it performs, which a try again may change on the ask while it runs.
+    pub act: LandAs,
 }
 
 impl Facts {
@@ -1316,12 +1335,21 @@ pub enum NotMerged {
     /// No such ask waits: answered already, put away, or its chat gone.
     #[error("this merge is not waiting any more, so nothing was merged")]
     NotHeld,
-    /// An earlier press of this ask is still at the forge: its answer shows when it comes.
+    /// An earlier press of this ask, of the act named, is still at the forge: its answer shows
+    /// when it comes.
     #[error(
-        "an earlier press of Merge on this ask is still being performed, so nothing more was \
-         done. Wait for its answer, which shows here"
+        "an earlier press of {} on this ask is still being performed, so nothing more was \
+         done. Wait for its answer, which shows here",
+        .0.button()
     )]
-    Performing,
+    Performing(LandAs),
+    /// Don't merge, while a press of the act named is at the forge.
+    #[error(
+        "an earlier press of {} on this ask is still being performed, so Don't merge did not put \
+         it away. Wait for its answer, which shows here",
+        .0.button()
+    )]
+    PerformingNotPutAway(LandAs),
     /// The forge refused it, in its words. The ask still waits.
     #[error("the forge did not merge it: {0}")]
     Forge(String),
@@ -1371,6 +1399,8 @@ pub struct Holds {
     hosts: Mutex<Vec<(u32, MergeKey, String)>>,
     /// The commits between heads, as the forge counted them (R-123).
     ahead: Ahead,
+    /// How many presses have reached for the forge: each one's number ([`Running::press`]).
+    presses: AtomicU64,
 }
 
 impl Holds {
@@ -1449,7 +1479,7 @@ impl Holds {
             asked: false,
             look: Look::NotViewed { since: None },
             pushed_here: false,
-            performing: false,
+            performing: None,
         });
         Raised::New
     }
@@ -1519,7 +1549,7 @@ impl Holds {
             asked: false,
             look: Look::NotViewed { since: None },
             pushed_here: false,
-            performing: false,
+            performing: None,
         });
         Ok(Refreshed::Moved)
     }
@@ -1657,7 +1687,7 @@ impl Holds {
         let waiting = self.lock().clone();
         for one in waiting {
             // A row whose press is at the forge is its press's to answer: the watch leaves it.
-            if one.performing {
+            if one.performing.is_some() {
                 continue;
             }
             if let Some(landing @ (Landing::Queued | Landing::Merged | Landing::Closed)) =
@@ -1665,7 +1695,11 @@ impl Holds {
             {
                 let mut held = self.lock();
                 let before = held.len();
-                held.retain(|it| !(it.session == one.session && it.key == one.key));
+                // Read again under the lock: a press that started since the list was taken
+                // has the row, and answers it (#9156).
+                held.retain(|it| {
+                    !(it.session == one.session && it.key == one.key && it.performing.is_none())
+                });
                 if held.len() < before {
                     watched.push(Watched::Settled {
                         session: one.session,
@@ -1749,14 +1783,15 @@ impl Holds {
         by: Answerer,
         forge: &dyn MergeForge,
     ) -> Result<(HumanScope, Merged), NotMerged> {
+        let press = self.presses.fetch_add(1, Ordering::Relaxed);
         let mut taken = {
             let mut held = self.lock();
             let at = held
                 .iter()
                 .position(|one| one.session == session && one.key == *key)
                 .ok_or(NotMerged::NotHeld)?;
-            if held[at].performing {
-                return Err(NotMerged::Performing);
+            if let Some(running) = held[at].performing {
+                return Err(NotMerged::Performing(running.act));
             }
             if !held[at].asked {
                 return Err(NotMerged::NotAsked);
@@ -1765,13 +1800,17 @@ impl Holds {
                 return Err(NotMerged::RulesetChanged);
             }
             // The ask stays listed while the forge is called, marked as being performed.
-            held[at].performing = true;
+            held[at].performing = Some(Running {
+                press,
+                act: held[at].act,
+            });
             held[at].clone()
         };
         let _performing = Performing {
             holds: self,
             session,
             key,
+            press,
         };
         let shown = taken.facts.squash;
         let act = taken.act;
@@ -1836,15 +1875,15 @@ impl Holds {
 
     /// **The person's Don't merge**: the ask waits no more and nothing is merged. An ask whose
     /// press is at the forge is not taken back, its answer is still to come:
-    /// [`NotMerged::Performing`]. One that was not waiting answers [`NotMerged::NotHeld`].
+    /// [`NotMerged::PerformingNotPutAway`]. One that was not waiting answers [`NotMerged::NotHeld`].
     pub fn dont_merge(&self, session: u32, key: &MergeKey, _by: Answerer) -> Result<(), NotMerged> {
         let mut held = self.lock();
         let at = held
             .iter()
             .position(|one| one.session == session && one.key == *key)
             .ok_or(NotMerged::NotHeld)?;
-        if held[at].performing {
-            return Err(NotMerged::Performing);
+        if let Some(running) = held[at].performing {
+            return Err(NotMerged::PerformingNotPutAway(running.act));
         }
         held.remove(at);
         Ok(())
@@ -1867,13 +1906,17 @@ struct Performing<'a> {
     holds: &'a Holds,
     session: u32,
     key: &'a MergeKey,
+    press: u64,
 }
 
 impl Drop for Performing<'_> {
     fn drop(&mut self) {
         for one in self.holds.lock().iter_mut() {
-            if one.session == self.session && one.key == *self.key {
-                one.performing = false;
+            if one.session == self.session
+                && one.key == *self.key
+                && one.performing.is_some_and(|it| it.press == self.press)
+            {
+                one.performing = None;
             }
         }
     }

@@ -275,6 +275,20 @@ impl AllGone {
 /// which is the host having failed, or the person cancels.
 const LOOKS_FOR_A_CANCEL_EVERY: Duration = Duration::from_millis(100);
 
+/// **How often a Probe's wait looks whether the person cancelled it** (#8288, PR 2).
+const A_PROBE_LOOKS_EVERY: Duration = Duration::from_millis(250);
+
+/// **The longest a Probe runs before it is stopped** (#8288, PR 2): its two calls take seconds,
+/// and one whose forge does not answer must not hold a Try it for good. A Probe stopped for it
+/// did not finish, which is never a pass.
+const A_PROBE_RUNS_AT_MOST: Duration = Duration::from_secs(120);
+
+/// **Whether a host of `version` reads a Probe's start** (#8288, PR 2): one before
+/// [`purlis_session_protocol::probe::PROBES_FORGE`] cannot read its kind, so none is sent to it.
+fn takes_a_probe(version: purlis_session_protocol::version::Version) -> bool {
+    version >= purlis_session_protocol::probe::PROBES_FORGE
+}
+
 /// What a window's link and a start's dial wait: as long as the supervisor takes to say the host
 /// is ready or gone, which it always comes to say.
 const UNTIL_THE_HOST_SAYS: Duration = Duration::from_secs(24 * 60 * 60);
@@ -5104,6 +5118,99 @@ impl HostedSessions {
         held_on(&self.holding(), false)
     }
 
+    /// A Probe's run, under its Cancel ([`SessionHost::run_probe`]).
+    fn a_probe_run(
+        &self,
+        probe: &crate::host::ProbeRun,
+        cancel: &Arc<std::sync::atomic::AtomicBool>,
+        runs_at_most: Duration,
+    ) -> Result<crate::host::ProbeOutcome, String> {
+        use crate::host::ProbeOutcome;
+        use purlis_session_protocol::probe::{self, Reading};
+        let cancelled = || cancel.load(Ordering::SeqCst);
+        if self.kill_switch.is_stopped() {
+            return Err(STOPPED.to_owned());
+        }
+        if cancelled() {
+            return Ok(ProbeOutcome::Cancelled);
+        }
+        let (link, project) = self.link_of_a_start()?;
+        if !takes_a_probe(link.version()) {
+            return Ok(ProbeOutcome::HostBefore);
+        }
+        self.sends_the_workspace(&link, &project, false, Some(&probe.workspace))?;
+        // By its names alone: the runner composes the script, its sandbox and its doors, and the
+        // window is handed nothing of them. It is no chat, so it has no number of the window's.
+        let start = StartProgram {
+            program: Some(probe.chat.clone()),
+            run: Some(probe.run.clone()),
+            profile: Some(probe.profile.clone()),
+            workspace: Some(probe.workspace.clone()),
+            forge: Some(probe.forge.clone()),
+            probe_clone: Some(probe.clone.clone()),
+            ..StartProgram::of(project, ProgramKind::Probe)
+        };
+        // One that comes up after the person cancelled is stopped: it is no chat to close.
+        let late = |said: Result<Answer, session::CallError>, client: Arc<Client>| {
+            if let Ok(Answer::ProgramStarted { program, .. }) = said {
+                let handle = tokio::runtime::Handle::current();
+                let program = program.clone();
+                if let Err(why) = handle.block_on(client.call(Command::Stop {
+                    chat: program.clone(),
+                })) {
+                    tracing::warn!("purlis: a forge check was not stopped: {why}");
+                }
+                // No chat of the window's holds it, so nothing else takes it off the runner.
+                if let Err(why) = handle.block_on(client.call(Command::Close { program })) {
+                    tracing::warn!("purlis: a forge check was not closed: {why}");
+                }
+            }
+        };
+        let program = match link.call_start(start, late) {
+            Ok(Answer::ProgramStarted { program, .. }) => program,
+            Ok(other) => {
+                return Err(format!(
+                    "the session host answered a forge check's start with {other:?}"
+                ));
+            }
+            Err(refused) if refused.code == CANCELLED => return Ok(ProbeOutcome::Cancelled),
+            Err(refused) => return Err(refused.why),
+        };
+        let (tell, told) = std::sync::mpsc::channel();
+        link.when_it_ends(
+            &program,
+            Box::new(move |ending| {
+                let _ = tell.send(ending);
+            }),
+        );
+        let began = Instant::now();
+        loop {
+            match told.recv_timeout(A_PROBE_LOOKS_EVERY) {
+                Ok(Ending::Exited(exit)) => {
+                    // Closed once it ended: it is no chat, so it keeps no record on the runner.
+                    link.send(Command::Close { program });
+                    return Ok(ProbeOutcome::Ended(probe::read(&exit)));
+                }
+                // Its host ended with it: it did not finish.
+                Ok(Ending::WithTheHost) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Ok(ProbeOutcome::Ended(Reading::DidNotFinish));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let ran_out = began.elapsed() >= runs_at_most;
+                    if cancelled() || ran_out {
+                        // Closing stops it: one command, so the two never arrive out of order.
+                        link.send(Command::Close { program });
+                        return Ok(if ran_out {
+                            ProbeOutcome::Ended(Reading::DidNotFinish)
+                        } else {
+                            ProbeOutcome::Cancelled
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     /// [`Self::link`] for a chat's start, the one thing that wakes an idle runner: a project held
     /// on a link that is down is held again, and that hold waits for the runner (#4403, #4415).
     /// Its code goes with it.
@@ -6846,6 +6953,18 @@ impl SessionHost for HostedSessions {
             skills_not_there,
             runner,
             forge_ignored,
+        })
+    }
+
+    fn run_probe(
+        &self,
+        probe: &crate::host::ProbeRun,
+        cancel: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<crate::host::ProbeOutcome, String> {
+        // Under the person's Cancel as a chat's start is, so it ends the wait for a runner that
+        // does not answer, and not only a Probe that runs (#8288).
+        cancelled_by(Arc::clone(cancel), || {
+            self.a_probe_run(probe, cancel, A_PROBE_RUNS_AT_MOST)
         })
     }
 

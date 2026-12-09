@@ -6938,7 +6938,12 @@ export type AnswerPath =
  *  `reread_held_merge` reads them again before Merge asks once more (Q248).
  *  `view_held_merge` shows its changes and marks its head viewed (R-302).
  */
-{ via: "merge-hold"; repo: string; number: number; head: string; facts: MergeShown } | 
+{ via: "merge-hold"; repo: string; number: number; head: string; facts: MergeShown; 
+/**
+ *  **What is running, while a press of the ask is at the forge** (#9156), in purlis's
+ *  words: the window says them, and its Merge or Enqueue and Don't merge are off.
+ */
+performing: string | null } | 
 /**
  *  `vouch_clone` for Trust this clone, on the clone at `folder` (relative to the project)
  *  at `place`, the address its remote named when the refusal was raised (R-330): the clone
@@ -16173,6 +16178,12 @@ export type PoolSetupTried = {
 	 *  another machine: `about` is `link`. None for a pool on this machine.
 	 */
 	link: PoolSetupCheck | null,
+	/**
+	 *  **The forge lines** (#8288, ADR 0128): `gh` and `git push`, each as a Probe on the pool's
+	 *  runner proved it by its exit, or `skip` with the reason it was not checked. Empty where
+	 *  Try it stopped before its chat started.
+	 */
+	forge: PoolSetupCheck[],
 	/**  The workspace its chat started in, where it got that far: where Open a chat opens. */
 	workspace: string | null,
 };
@@ -17151,7 +17162,9 @@ export type Reason = {
  *  **Which reason it is**: one per row of design §7.1's table of reasons. There is no
  *  `NotReadYet`: a folder not read yet is [`FolderState::NotRead`] (R-291).
  */
-export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed";
+export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed" | 
+/**  Its last commit is not shown, and why (#9112, D41). */
+"no_commit";
 
 /**  The prefix rebuilds this conversation has paid for (`↻N 696k`). */
 export type Rebuilds = {

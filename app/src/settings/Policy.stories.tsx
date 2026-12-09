@@ -77,3 +77,24 @@ export const LooseningWaits: Story = {
     await expect(canvas.getAllByRole("listitem").length).toBeGreaterThan(2);
   },
 };
+
+/** **The seal key is foreign or lost**: Accept reads Make a new key and accept. */
+export const ForeignKey: Story = {
+  beforeEach: () => {
+    mockIPC((cmd) => {
+      if (cmd === "project_policy_state") return { ...STATE, unsealed: true, key_foreign: true };
+      if (cmd === "policy_log") return TWO_LINES;
+      return null;
+    });
+  },
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByText("Would have blocked: 2");
+    await canvas.findByRole("button", { name: "Make a new key and accept" });
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Make a new key and accept" }),
+      "Tab reaches Make a new key and accept",
+    );
+    expectFocusInSight();
+  },
+};

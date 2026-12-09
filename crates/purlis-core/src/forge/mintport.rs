@@ -389,7 +389,7 @@ fn connected(told: &Told) -> Result<Connected, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let shown = Arc::new(Mutex::new(None));
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::tlsroute::ring_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|why| why.to_string())?

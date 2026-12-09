@@ -68,6 +68,13 @@ export const PLACED_CONTROLS: readonly PlacedControl[] = [
     about: /\b[Pp]ool (\S+) names none\b/,
     at: { settings: POOLS_LIST },
   },
+  {
+    // `secrets/seal.rs`'s FOREIGN_KEY (#9208): drawn only while the seal key is foreign or lost.
+    words: "Make a new key and accept",
+    names: /\bMake a new key and accept\b/,
+    goTo: "Make a new key and accept",
+    at: { settings: { group: "project.policy", setting: "project.policy.standing" } },
+  },
 ];
 
 /** The words of the way to `control` on a message that names it. */
