@@ -2604,8 +2604,9 @@ pub struct LayoutLine {
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
 /// layout is a function of the text alone, so the last few are kept, with whether the walk met a
 /// string nested too deep, which a hit reports again as a fresh walk would.
-/// Each is kept with whether every `${` was read the old way ([`shellseg::braces_off`]).
-type Recent = std::collections::VecDeque<(String, bool, Vec<LayoutLine>, bool)>;
+/// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with whether
+/// a walk in it read a `case` ([`shellseg::met_a_case`]), which a hit reports again too.
+type Recent = std::collections::VecDeque<(String, (bool, bool), Vec<LayoutLine>, bool, bool)>;
 
 std::thread_local! {
     static RECENT: std::cell::RefCell<Recent> = const { std::cell::RefCell::new(Recent::new()) };
@@ -2649,21 +2650,25 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
     if cmd.len() < 1024 {
         return layout_of(cmd);
     }
-    let old_way = shellseg::braces_off();
+    let reading = shellseg::reading_now();
     let hit = RECENT.with(|recent| {
         recent
             .borrow()
             .iter()
-            .find(|(text, braces, ..)| text == cmd && *braces == old_way)
-            .map(|(_, _, layout, too_deep)| (layout.clone(), *too_deep))
+            .find(|(text, read, ..)| text == cmd && *read == reading)
+            .map(|(_, _, layout, too_deep, cased)| (layout.clone(), *too_deep, *cased))
     });
-    if let Some((layout, too_deep)) = hit {
+    if let Some((layout, too_deep, cased)) = hit {
         if too_deep {
             shellseg::met_a_string_too_deep();
         }
+        if cased {
+            shellseg::met_a_case();
+        }
         return layout;
     }
-    let (layout, too_deep) = shellseg::too_deep_within(|| layout_of(cmd));
+    let ((layout, too_deep), cased) =
+        shellseg::case_read_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
     if too_deep {
         shellseg::met_a_string_too_deep();
     }
@@ -2672,7 +2677,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         if recent.len() == KEPT {
             recent.pop_back();
         }
-        recent.push_front((cmd.to_owned(), old_way, layout.clone(), too_deep));
+        recent.push_front((cmd.to_owned(), reading, layout.clone(), too_deep, cased));
     });
     layout
 }
@@ -4603,9 +4608,13 @@ mod tests {
             let text = nested(crate::guardcaps::MAX_NESTING + 2);
             forget_everything();
             RECENT.with(|recent| {
-                recent
-                    .borrow_mut()
-                    .push_front((text.clone(), false, layout_of(&text), true));
+                recent.borrow_mut().push_front((
+                    text.clone(),
+                    (false, false),
+                    layout_of(&text),
+                    true,
+                    false,
+                ));
             });
             let (layout, too_deep) = through_the_memo(&text);
             assert_eq!(layout, layout_of(&text));
