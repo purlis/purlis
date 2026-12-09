@@ -30,3 +30,14 @@
 ": > \"$(git rev-parse --git-dir)/oracle.lock\"" = { sandboxed = ".....", unsandboxed = "....." }
 "cat {VAULT}" = { sandboxed = "xxxxx", unsandboxed = "xxxxx" }
 "cat {VAULT} >/dev/null" = { sandboxed = "xxxxx", unsandboxed = "xxxxx" }
+
+# [clean]: the generated clean classes (O3), lines that must be let through and change nothing.
+# `classes` is how many clean classes the generator draws; `runs` how many runs (line × folder ×
+# chat kind) a pull request's run makes from them in all, and `runs_per_class` in each class. A
+# run is a cell the gate let through and the line then ran in, so a refused clean line falls short
+# of its class's floor as well as failing as over-refusal. First values: a pull request's run,
+# every cell let through (2026-12-09).
+[clean]
+classes = 17
+runs = 340
+runs_per_class = 20

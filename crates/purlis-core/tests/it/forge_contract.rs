@@ -59,7 +59,7 @@ use scene::{MERGE, SAVE, SHA, Scene};
 const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
 
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-pub(crate) const CASES: [&str; 44] = [
+pub(crate) const CASES: &[&str] = &[
     "owned",
     "about",
     "reachable",
@@ -111,7 +111,7 @@ pub(crate) const CASES: [&str; 44] = [
 /// on GitLab ten.
 /// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
 /// tested.
-const NOT_LIVE: [(&str, Kind, &str); 16] = [
+const NOT_LIVE: &[(&str, Kind, &str)] = &[
     (
         "read",
         Kind::GitHub,
@@ -211,7 +211,7 @@ const NOT_LIVE: [(&str, Kind, &str); 16] = [
 
 /// The parts of a case that only a forge's paid tier can run, each with why and the ticket. They
 /// are never counted as tested (spec §7, "GitLab, free tier only").
-const UNVERIFIED_TIER: [(&str, Kind, &str); 2] = [
+const UNVERIFIED_TIER: &[(&str, Kind, &str)] = &[
     (
         "enqueue_at",
         Kind::GitLab,
@@ -2484,7 +2484,7 @@ fn every_method_of_the_seam_has_a_case_on_both_forges() {
         "a seam method with no contract case, or the reverse"
     );
     for kind in ["github", "gitlab"] {
-        for case in CASES {
+        for &case in CASES {
             let file = recordings().join(kind).join(format!("{case}.json"));
             assert!(file.is_file(), "no {kind} recording for {case}");
         }
@@ -2531,7 +2531,7 @@ fn every_method_of_the_seam_has_a_case_on_both_forges() {
 
 /// The recordings of one forge's own scene beside a case's, each read by a test of its own:
 /// `<case>.<scene>.json`.
-const SCENES: [(&str, &str, &str); 47] = [
+const SCENES: &[(&str, &str, &str)] = &[
     ("github", "reviews", "kinds"),
     ("github", "reviews", "bad_commit"),
     ("github", "reviews", "pages"),
@@ -2610,6 +2610,23 @@ fn every_recording_on_both_forges_names_a_case() {
     }
 }
 
+/// Every scene of [`SCENES`] is listed once, for a case of [`CASES`], and its recording is on
+/// disk: a scene whose file was renamed or deleted fails here, not only in its own test.
+#[test]
+fn every_scene_is_listed_once_and_its_recording_is_on_disk() {
+    purlis_core::unsteered!();
+    let mut seen = std::collections::HashSet::new();
+    for &(kind, case, scene) in SCENES {
+        assert!(
+            seen.insert((kind, case, scene)),
+            "{kind}: {case}.{scene} is listed twice"
+        );
+        assert!(CASES.contains(&case), "{kind}: {case} is no case");
+        let file = recordings().join(kind).join(format!("{case}.{scene}.json"));
+        assert!(file.is_file(), "{kind}: no recording for {case}.{scene}");
+    }
+}
+
 /// A self-managed override that is not there is no override; one that is there but cannot be
 /// read fails the case rather than passing it on the main recording.
 #[test]
@@ -2641,7 +2658,7 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
     purlis_core::unsteered!();
     let ticket = regex::Regex::new(r"#\d+\b").unwrap();
     let mut seen = std::collections::HashSet::new();
-    for (case, kind, why) in NOT_LIVE {
+    for &(case, kind, why) in NOT_LIVE {
         assert!(CASES.contains(&case), "{case} is no case of the contract");
         assert!(
             seen.insert((case, kind)),
@@ -2654,7 +2671,7 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
         );
     }
     let mut tiered = std::collections::HashSet::new();
-    for (case, kind, why) in UNVERIFIED_TIER {
+    for &(case, kind, why) in UNVERIFIED_TIER {
         assert!(CASES.contains(&case), "{case} is no case of the contract");
         assert!(
             tiered.insert((case, kind)),
@@ -2722,7 +2739,7 @@ fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
         );
     }
     // Every case with a plan mutates, and none of them is left out on GitHub.
-    for case in CASES {
+    for &case in CASES {
         if live::plan(Kind::GitHub, case).is_some() {
             assert_eq!(not_live(Kind::GitHub, case), None, "{case}");
         }
@@ -2771,7 +2788,7 @@ fn gitlab_leaves_out_ten_cases_and_runs_the_six_its_per_run_scene_unblocks() {
         assert_eq!(plan, live::plan(Kind::GitHub, case), "{case}: as on GitHub");
     }
     assert_eq!(live::plan(Kind::GitLab, "enqueue_at"), None);
-    for case in CASES {
+    for &case in CASES {
         if live::plan(Kind::GitLab, case).is_some() {
             assert_eq!(not_live(Kind::GitLab, case), None, "{case}");
         }
@@ -4182,7 +4199,7 @@ mod network_log {
     use super::*;
 
     /// Every name the recordings' paths carry, however each forge spells it.
-    const SCENE: [&str; 10] = [
+    const SCENE: &[&str] = &[
         "acme", "api", "web", "main", "charter", "save", "12", "7", SHA, MERGE,
     ];
 
@@ -4219,52 +4236,47 @@ mod network_log {
             .collect()
     }
 
+    /// The path of every REST call in every recording of `kind` on disk, sorted, read apart from
+    /// [`paths`]: each file in the forge's folder, whatever registers it. A REST call with no path
+    /// is kept as one that [`paths`] cannot list.
+    fn rest_calls_on_disk(kind: &str) -> Vec<String> {
+        let mut all = Vec::new();
+        for entry in std::fs::read_dir(recordings().join(kind)).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let file: Value =
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            for exchange in file["exchanges"].as_array().into_iter().flatten() {
+                let Some(rest) = exchange["call"]["endpoint"].get("rest") else {
+                    continue;
+                };
+                all.push(match rest["path"].as_str() {
+                    Some(listed) => listed.to_string(),
+                    None => format!("<a REST call with no path in {}>", path.display()),
+                });
+            }
+        }
+        all.sort();
+        all
+    }
+
     #[test]
     fn every_recorded_call_on_both_forges_is_listed_with_no_name_of_the_scene() {
         purlis_core::unsteered!();
         for kind in ["github", "gitlab"] {
             let paths = paths(kind);
-            // Exactly the REST calls the recordings, their overrides and the scenes hold, so a
-            // recording that lost one, or a reader that skipped some, fails here rather than
-            // checking less. GitLab's self-managed support asks each probe once (#802), and its
-            // two merge train scenes ask four each (#805). `merge_when_ready` and its scenes
-            // read the checks and merge: thirty-three on GitHub, forty-nine on GitLab (qw371:
-            // a scene per answer of purlis's own gate). Making a repo asks who the account is,
-            // its owners, the create, and the delete (GitHub reads the repo first; #1819). A
-            // search is one call (#806). A draft is one call (#2781). What a failed check found is one call (qw378). Browser
-            // proof (#2026): GitHub keeps two pictures in eight calls on a branch that is there
-            // and six on a first proof, and reads three or two of one it refuses, GitLab in two uploads, and a comment is one call on each.
-            // A fork (#4342): who the account is, the source and the fork's place, the fork, the
-            // draft and the request from it; GitLab reads the fork once more while it copies.
-            // Adding to an issue (#5694) opens one and comments on it: two calls on each. A
-            // repo's milestones (#6233) are one call on GitHub, and three on GitLab (#6476): the
-            // list, then each milestone's issue statistics, as GitLab's milestone has no counts.
-            // The merge hold reads a request's head, base and merge method (T1-11, R-115): one
-            // call each. Whether a ruleset protects a merge's base (R-146) is one more on each,
-            // and its scenes: on GitHub, the rules and `branches/{b}/protection` (two calls) for
-            // housekeeping-only rules, a classic protection, a plain 404 Not Found and a 403
-            // (Q252), and one rules call for a branch with a slash; on GitLab, one
-            // `repository/branches/{b}` call for each of no branch, a branch named fix-404, a
-            // wildcard rule and an unprotected branch (Q252). A request's reviews, its changes and
-            // a count of commits between two (T1-41, Q277) are one call each on GitHub and none on
-            // GitLab, and their scenes nine more on GitHub: a page each of kinds and a bad commit,
-            // two pages, three full ones, and two compares. A repo's closed list (R-212) is one
-            // call on each, and its recorded 304 one more. Whether a request landed at its head
-            // (#9038) is two calls on GitLab, the request and its merge train entry, and none on
-            // GitHub, which asks it in one GraphQL query. A branch's CI word and the commit it is
-            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL. A GitLab repo
-            // that does not say whether it has a merge train (#9289) is read once by
-            // `lands_through_queue` and `request_auto_merge`, and three times by
-            // `merge_when_ready`, which reads the request and its pipelines and merges nothing;
-            // each of those scenes then asks `metadata` once (gitlab.com, the Enterprise
-            // Edition), as does the Community Edition scene of `lands_through_queue`. A repo's
-            // items for the item cache (W2a, #735) are two on GitHub, the open items before the
-            // first fill's cut-off and everything since, and none on GitLab until W2b.
-            let expected = match kind {
-                "github" => 116,
-                _ => 129,
-            };
-            assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
+            // Exactly the REST calls the forge's recordings hold, read from every file on disk,
+            // so a reader that skipped a recording, an override or a scene, or a call it could
+            // not read, fails here rather than checking less. That every file on disk is a case,
+            // an override or a scene is `every_recording_on_both_forges_names_a_case`.
+            let on_disk = rest_calls_on_disk(kind);
+            assert!(
+                !on_disk.is_empty(),
+                "{kind}: no recorded REST call was read"
+            );
+            let mut read = paths.clone();
+            read.sort();
+            assert_eq!(read, on_disk, "{kind}: the recorded REST calls");
             for path in paths {
                 let listed = purlis_core::netlog::template(&path);
                 assert!(

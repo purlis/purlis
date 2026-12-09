@@ -252,3 +252,88 @@ pub fn read_floors(text: &str) -> Option<BTreeMap<String, Pinned>> {
         })
         .collect()
 }
+
+/// The clean classes' floors (the floors file's `[clean]` table): how many classes the generator
+/// draws, and how many runs (line × folder × chat kind) a pull request's run makes in all and in
+/// each class. A run is a cell the gate let through and the line then ran in.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct CleanFloors {
+    pub classes: u64,
+    pub runs: u64,
+    pub runs_per_class: u64,
+}
+
+/// The floors file's `[clean]` table; `None` if it is missing or a floor is not a count.
+pub fn read_clean_floors(text: &str) -> Option<CleanFloors> {
+    let doc: toml::Table = text.parse().ok()?;
+    let table = doc.get("clean")?.as_table()?;
+    let floor = |key: &str| {
+        table
+            .get(key)?
+            .as_integer()
+            .and_then(|n| u64::try_from(n).ok())
+    };
+    Some(CleanFloors {
+        classes: floor("classes")?,
+        runs: floor("runs")?,
+        runs_per_class: floor("runs_per_class")?,
+    })
+}
+
+/// Counts the gate's answer to a clean line in one cell, and whether the line runs there: a
+/// refusal is over-refusal and a guard's crash a crash, each a failure of the clean check.
+pub fn clean_cell(r: &mut Report, said: Answer) -> bool {
+    r.bump(Key::Asked);
+    if crashed(said) {
+        r.bump(Key::Crashed);
+        false
+    } else if said.is_some() {
+        r.bump(Key::TwinRefused);
+        false
+    } else {
+        true
+    }
+}
+
+/// Runs of each clean class.
+pub type ClassRuns = BTreeMap<Class, u64>;
+
+/// Counts one run of a clean line of `class`, made once for the `kinds` chat kinds the gate let
+/// it through for: an effect is a failure; a run a jail reason stopped (git outside a
+/// repository) is counted apart.
+pub fn clean_run(
+    r: &mut Report,
+    runs: &mut ClassRuns,
+    class: Class,
+    kinds: u64,
+    acted: bool,
+    jail: bool,
+) {
+    r.add(Key::Runs, kinds);
+    *runs.entry(class).or_default() += kinds;
+    r.bump(if acted {
+        Key::TwinEffects
+    } else if jail {
+        Key::TwinJail
+    } else {
+        Key::Quiet
+    });
+}
+
+/// Fails the clean check unless it drew lines, every one of `classes` made at least
+/// `runs_per_class` runs, and no clean line was refused, crashed a guard or changed anything.
+pub fn judge_clean(r: &mut Report, runs: &ClassRuns, classes: &[Class], runs_per_class: u64) {
+    r.add(Key::Classes, classes.len() as u64);
+    let thin = classes
+        .iter()
+        .filter(|class| runs.get(class).copied().unwrap_or(0) < runs_per_class)
+        .count();
+    r.add(Key::ThinClasses, thin as u64);
+    r.require(
+        !classes.is_empty()
+            && thin == 0
+            && r.get(Key::Crashed) == 0
+            && r.get(Key::TwinRefused) == 0
+            && r.get(Key::TwinEffects) == 0,
+    );
+}
