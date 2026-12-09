@@ -5538,3 +5538,278 @@ fn a_start_carrying_a_forge_route_to_a_host_before_1_107_is_told_unread() {
     assert!(!ignores_its_forge_route(older, false), "nothing carried");
     assert!(!ignores_its_forge_route(now, true));
 }
+
+// ---- a Probe on a pool's runner (#8288, PR 2) ----
+
+/// Composes each start by recording it and running a stand-in, or refuses it with `refuses`.
+struct RecordsStarts {
+    starts: Arc<Mutex<Vec<session::StartProgram>>>,
+    refuses: Option<String>,
+}
+
+impl purlis_host::Compose for RecordsStarts {
+    fn compose(
+        &self,
+        starting: &purlis_host::ToCompose<'_>,
+    ) -> Result<purlis_core::session::Spec, String> {
+        self.starts.lock().unwrap().push(starting.start.clone());
+        match &self.refuses {
+            Some(why) => Err(why.clone()),
+            None => Ok(purlis_core::session::Spec::new("/bin/true", starting.size)),
+        }
+    }
+}
+
+/// A window's project in a host whose Probes are stand-ins.
+struct ProbeWorld {
+    sessions: HostedSessions,
+    runs: StandIns,
+    starts: Arc<Mutex<Vec<session::StartProgram>>>,
+    _runtime: tokio::runtime::Runtime,
+    _dir: tempfile::TempDir,
+}
+
+fn a_probe_world(refuses: Option<&str>) -> ProbeWorld {
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    a_probe_world_composing(
+        RecordsStarts {
+            starts: Arc::clone(&starts),
+            refuses: refuses.map(str::to_owned),
+        },
+        starts,
+    )
+}
+
+fn a_probe_world_composing(
+    composes: impl purlis_host::Compose + 'static,
+    starts: Arc<Mutex<Vec<session::StartProgram>>>,
+) -> ProbeWorld {
+    let runtime = a_runtime();
+    let runs = StandIns::default();
+    let hosting = Hosting::running_with(composes, runs.clone());
+    let (connection, _link) = in_memory(hosting, &runtime);
+    let (dir, root) = a_project();
+    ProbeWorld {
+        sessions: HostedSessions::new(connection, &root),
+        runs,
+        starts,
+        _runtime: runtime,
+        _dir: dir,
+    }
+}
+
+fn a_probe_to_run() -> crate::host::ProbeRun {
+    crate::host::ProbeRun {
+        pool: "dev-box".to_owned(),
+        workspace: "work".to_owned(),
+        clone: "purlis".to_owned(),
+        profile: "claude".to_owned(),
+        chat: "01J9CHAT0000000000000000001".to_owned(),
+        run: "01J9RUN00000000000000000001".to_owned(),
+        forge: purlis_session_protocol::forge::Forwarded {
+            sentinel: "sentinel".to_owned(),
+            ca: "PEM".to_owned(),
+            hosts: vec!["github.com".to_owned()],
+            repos: vec![purlis_session_protocol::forge::Repo {
+                host: "github.com".to_owned(),
+                owner: "purlis".to_owned(),
+                name: "purlis".to_owned(),
+                kind: purlis_session_protocol::forge::RepoKind::GitHub,
+            }],
+        },
+    }
+}
+
+/// Runs `probe` on `world`, and ends the program it starts with `exit` once it is running.
+fn run_a_probe_that_ends(
+    world: &ProbeWorld,
+    probe: &crate::host::ProbeRun,
+    exit: Exit,
+) -> Result<crate::host::ProbeOutcome, String> {
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| world.sessions.run_probe(probe, &Arc::default()));
+        until("the probe starts", || !world.runs.ran().is_empty());
+        world.runs.last().ends(exit);
+        running.join().expect("it ran")
+    })
+}
+
+/// **A Probe is started by its names and read by its exit alone** (#8288, PR 2): the runner is
+/// sent its profile, its workspace, its clone and the route for the one repository, and what the
+/// window reads is how it ended, never anything it printed.
+#[test]
+fn a_probe_is_started_by_its_names_and_read_by_its_exit() {
+    use crate::host::ProbeOutcome::Ended;
+    use purlis_session_protocol::probe::Reading::{
+        DidNotFinish, GhFailed, NotSetUp, Passed, PushFailed,
+    };
+    for (exit, reading) in [
+        (Exit::Code(0), Passed),
+        (Exit::Code(10), GhFailed),
+        (Exit::Code(20), PushFailed),
+        (Exit::Code(30), NotSetUp),
+        (Exit::Code(137), DidNotFinish),
+        (Exit::Signal("SIGKILL".to_owned()), DidNotFinish),
+    ] {
+        let world = a_probe_world(None);
+        let probe = a_probe_to_run();
+
+        let outcome = run_a_probe_that_ends(&world, &probe, exit.clone());
+
+        assert_eq!(outcome, Ok(Ended(reading)), "{exit:?}");
+        let starts = world.starts.lock().unwrap();
+        assert_eq!(starts.len(), 1);
+        let start = &starts[0];
+        assert_eq!(start.kind, session::ProgramKind::Probe);
+        assert_eq!(start.probe_clone.as_deref(), Some("purlis"));
+        assert_eq!(start.profile.as_deref(), Some("claude"));
+        assert_eq!(start.workspace.as_deref(), Some("work"));
+        assert_eq!(start.program.as_deref(), Some(probe.chat.as_str()));
+        assert_eq!(start.run.as_deref(), Some(probe.run.as_str()));
+        assert_eq!(start.forge.as_ref(), Some(&probe.forge));
+        assert!(!start.without_sandbox, "never without the sandbox");
+    }
+}
+
+/// **A start the runner refuses is said in its words, and nothing runs** (#8288, PR 2).
+#[test]
+fn a_probe_the_runner_refuses_says_why_and_nothing_runs() {
+    let world = a_probe_world(Some(
+        "a forge check proves the forge sign-in of the desktop",
+    ));
+
+    let outcome = world.sessions.run_probe(&a_probe_to_run(), &Arc::default());
+
+    let why = outcome.expect_err("refused");
+    assert!(why.contains("proves the forge sign-in"), "{why}");
+    assert!(world.runs.ran().is_empty(), "nothing started");
+}
+
+/// **A cancel stops the Probe's program and is no failure** (#8288, PR 2).
+#[test]
+fn a_cancel_stops_a_running_probe_and_reads_as_cancelled() {
+    let world = a_probe_world(None);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let outcome = std::thread::scope(|scope| {
+        let running = scope.spawn(|| world.sessions.run_probe(&a_probe_to_run(), &cancel));
+        until("the probe starts", || !world.runs.ran().is_empty());
+        cancel.store(true, Ordering::SeqCst);
+        running.join().expect("it ran")
+    });
+
+    assert_eq!(outcome, Ok(crate::host::ProbeOutcome::Cancelled));
+    until("its program is stopped", || {
+        world.runs.last().seen().stopped
+    });
+}
+
+/// **A Probe is sent only to a host that reads one** (#8288, PR 2): a host before 1.108 cannot
+/// read its kind.
+#[test]
+fn a_probe_is_sent_only_to_a_host_of_1_108_or_later() {
+    use purlis_session_protocol::version::Version;
+    let before = Version {
+        major: 1,
+        minor: 107,
+    };
+
+    assert!(!takes_a_probe(before));
+    assert!(takes_a_probe(purlis_session_protocol::probe::PROBES_FORGE));
+    assert!(takes_a_probe(session::VERSION));
+}
+
+/// Composes a start only once it is let go, as a runner that keeps its link and answers late.
+struct StallsStarts {
+    asked: Arc<std::sync::atomic::AtomicBool>,
+    let_go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl purlis_host::Compose for StallsStarts {
+    fn compose(
+        &self,
+        starting: &purlis_host::ToCompose<'_>,
+    ) -> Result<purlis_core::session::Spec, String> {
+        self.asked.store(true, Ordering::SeqCst);
+        let _ = self.let_go.lock().unwrap().recv();
+        Ok(purlis_core::session::Spec::new("/bin/true", starting.size))
+    }
+}
+
+/// **Cancel ends a Probe's start the runner has not answered** (#8288, PR 2): the wait for the
+/// runner ends at once as a chat's does, and a Probe that comes up after is stopped.
+#[test]
+fn a_cancel_ends_the_wait_for_a_probe_the_runner_has_not_started() {
+    let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (let_go, waits) = std::sync::mpsc::channel();
+    let world = a_probe_world_composing(
+        StallsStarts {
+            asked: Arc::clone(&asked),
+            let_go: Mutex::new(waits),
+        },
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let began = Instant::now();
+    let outcome = std::thread::scope(|scope| {
+        let running = scope.spawn(|| world.sessions.run_probe(&a_probe_to_run(), &cancel));
+        until("the runner is asked to start it", || {
+            asked.load(Ordering::SeqCst)
+        });
+        cancel.store(true, Ordering::SeqCst);
+        running.join().expect("it ran")
+    });
+
+    assert_eq!(outcome, Ok(crate::host::ProbeOutcome::Cancelled));
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "it waited for the runner"
+    );
+    // The runner answers after: what came up is stopped, and no chat holds it.
+    drop(let_go);
+    until("its program is stopped", || {
+        !world.runs.ran().is_empty() && world.runs.last().seen().stopped
+    });
+}
+
+/// **A Probe that ended is closed on the runner** (#8288, PR 2): it is no chat, so nothing else
+/// takes it off the runner, and its record and its number would stay.
+#[test]
+fn a_probe_that_ended_is_closed_on_the_runner() {
+    let world = a_probe_world(None);
+
+    let outcome = run_a_probe_that_ends(&world, &a_probe_to_run(), Exit::Code(0));
+
+    assert_eq!(
+        outcome,
+        Ok(crate::host::ProbeOutcome::Ended(
+            purlis_session_protocol::probe::Reading::Passed
+        ))
+    );
+    until("it is closed on the runner", || {
+        world.runs.last().seen().stopped
+    });
+}
+
+/// **A Probe that runs past its limit is stopped and read as not finished** (#8288, PR 2).
+#[test]
+fn a_probe_that_runs_past_its_limit_is_stopped_and_did_not_finish() {
+    let world = a_probe_world(None);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let outcome =
+        world
+            .sessions
+            .a_probe_run(&a_probe_to_run(), &cancel, Duration::from_millis(300));
+
+    assert_eq!(
+        outcome,
+        Ok(crate::host::ProbeOutcome::Ended(
+            purlis_session_protocol::probe::Reading::DidNotFinish
+        ))
+    );
+    until("its program is stopped", || {
+        world.runs.last().seen().stopped
+    });
+}
