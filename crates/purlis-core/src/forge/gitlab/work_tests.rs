@@ -144,6 +144,51 @@ fn issues_are_listed_page_by_page_and_written_with_their_fields_as_literals() {
 }
 
 #[test]
+fn an_edit_with_no_milestone_sends_milestone_id_0() {
+    let (gitlab, recorded) = over(json!([rest(
+        Some("PUT"),
+        "projects/acme%2Fapi/issues/8",
+        json!([{"typed": ["milestone_id", "0"]}]),
+        issue(8, "t")
+    )]));
+    gitlab
+        .update_issue(
+            &me(),
+            "acme/api",
+            8,
+            &IssueEdit {
+                milestone_id: Some(None),
+                ..IssueEdit::default()
+            },
+        )
+        .unwrap();
+    spent(&recorded);
+}
+
+#[test]
+fn a_milestone_is_found_by_its_iid_and_one_the_repo_does_not_list_is_not_found() {
+    let (gitlab, recorded) = over(json!([
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?iids%5B%5D=2",
+            json!([]),
+            json!([{"id": 502, "iid": 2, "title": "v2", "state": "active"}])
+        ),
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?iids%5B%5D=4",
+            json!([]),
+            json!([])
+        ),
+    ]));
+    assert_eq!(gitlab.milestone_id(&me(), "acme/api", 2, "t"), Ok(502));
+    let missing = gitlab.milestone_id(&me(), "acme/api", 4, "t").unwrap_err();
+    assert_eq!(missing.failure(), &crate::forge::Failure::NotFound);
+    assert!(missing.to_string().contains("no milestone 4"), "{missing}");
+    spent(&recorded);
+}
+
+#[test]
 fn a_label_with_a_comma_is_refused_before_anything_is_sent() {
     let (gitlab, recorded) = over(json!([]));
     let refused = gitlab.create_issue(

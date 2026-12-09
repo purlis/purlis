@@ -260,7 +260,8 @@ pub struct IssueEdit {
     pub state_event: Option<String>,
     /// Every label it carries afterwards; an empty list clears them.
     pub labels: Option<Vec<String>>,
-    pub milestone_id: Option<u64>,
+    /// The milestone's instance-wide id; `Some(None)` takes the issue out of its milestone.
+    pub milestone_id: Option<Option<u64>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -457,6 +458,22 @@ impl GitLab {
         edit: &IssueEdit,
     ) -> Result<Issue, ForgeError> {
         let doing = format!("changing issue #{iid} of {repo}");
+        let answer = self.update_issue_answer(caller, repo, iid, edit)?;
+        serde_json::from_value(answer).map_err(|e| {
+            ForgeError::new(format!("{doing}: the answer is not what purlis reads: {e}"))
+        })
+    }
+
+    /// [`GitLab::update_issue`], answered as GitLab wrote it: what the neutral model maps,
+    /// which reads more of it than [`Issue`] holds.
+    pub(crate) fn update_issue_answer(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        iid: u64,
+        edit: &IssueEdit,
+    ) -> Result<Value, ForgeError> {
+        let doing = format!("changing issue #{iid} of {repo}");
         let mut fields = Vec::new();
         for (name, value) in [
             ("title", &edit.title),
@@ -471,9 +488,11 @@ impl GitLab {
             fields.push(Field::text("labels", &labels_of(labels, &doing)?));
         }
         if let Some(milestone) = edit.milestone_id {
-            fields.push(Field::typed("milestone_id", &milestone.to_string()));
+            // GitLab takes `0` for no milestone.
+            let id = milestone.unwrap_or_default();
+            fields.push(Field::typed("milestone_id", &id.to_string()));
         }
-        self.typed(
+        self.0.ask(
             caller,
             &Call::write(
                 Method::Put,
@@ -482,6 +501,35 @@ impl GitLab {
             ),
             &doing,
         )
+    }
+
+    /// The instance-wide id of milestone `iid` of `repo`: what an issue is set to by. A
+    /// milestone only its group holds is not the repo's, and is no such milestone here.
+    pub(crate) fn milestone_id(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        iid: u64,
+        doing: &str,
+    ) -> Result<u64, ForgeError> {
+        let listed: Vec<Milestone> = self.typed(
+            caller,
+            &Call::get(
+                format!("{}/milestones?iids%5B%5D={iid}", Self::repo_of(repo)),
+                LIST_TIMEOUT,
+            ),
+            doing,
+        )?;
+        listed
+            .into_iter()
+            .find(|m| m.iid == iid)
+            .map(|m| m.id)
+            .ok_or_else(|| {
+                ForgeError::of(
+                    crate::forge::Failure::NotFound,
+                    format!("{doing}: {repo} has no milestone {iid}"),
+                )
+            })
     }
 
     /// The issues that block issue `iid`: its links whose type, from its side, is

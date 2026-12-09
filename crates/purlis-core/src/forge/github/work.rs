@@ -143,8 +143,10 @@ pub struct IssueEdit {
     pub body: Option<String>,
     /// `open` or `closed`.
     pub state: Option<String>,
+    /// Every label it carries afterwards; an empty list takes every label off.
     pub labels: Option<Vec<String>>,
-    pub milestone: Option<u64>,
+    /// The milestone's number; `Some(None)` takes the issue out of its milestone.
+    pub milestone: Option<Option<u64>>,
     pub issue_type: Option<String>,
 }
 
@@ -680,16 +682,35 @@ impl GitHub {
                 fields.push(Field::text(name, value));
             }
         }
-        if let Some(labels) = &edit.labels {
-            fields.extend(labels.iter().map(|l| Field::text("labels[]", l)));
+        let doing = format!("changing issue #{number} of {repo}");
+        match &edit.labels {
+            // A form field with no value names no empty list, so every label is taken off by
+            // GitHub's own call for it, before the change.
+            Some(labels) if labels.is_empty() => {
+                self.0.ask(
+                    caller,
+                    &Call::write(
+                        Method::Delete,
+                        format!("{issues}/{number}/labels"),
+                        Vec::new(),
+                    ),
+                    &doing,
+                )?;
+            }
+            Some(labels) => fields.extend(labels.iter().map(|l| Field::text("labels[]", l))),
+            None => {}
         }
-        if let Some(milestone) = edit.milestone {
-            fields.push(Field::typed("milestone", &milestone.to_string()));
+        match edit.milestone {
+            Some(Some(milestone)) => {
+                fields.push(Field::typed("milestone", &milestone.to_string()));
+            }
+            Some(None) => fields.push(Field::typed("milestone", "null")),
+            None => {}
         }
         self.typed(
             caller,
             &Call::write(Method::Patch, format!("{issues}/{number}"), fields),
-            &format!("changing issue #{number} of {repo}"),
+            &doing,
         )
     }
 
@@ -1679,6 +1700,37 @@ mod tests {
                 3,
                 &IssueEdit {
                     state: Some("closed".into()),
+                    ..IssueEdit::default()
+                },
+            )
+            .unwrap();
+        spent(&recorded);
+    }
+
+    #[test]
+    fn an_edit_that_takes_every_label_off_deletes_them_and_no_milestone_is_sent_as_null() {
+        let (github, recorded) = over(json!([
+            rest(
+                Some("DELETE"),
+                "repos/o/r/issues/3/labels",
+                json!([]),
+                json!([])
+            ),
+            rest(
+                Some("PATCH"),
+                "repos/o/r/issues/3",
+                json!([{"typed": ["milestone", "null"]}]),
+                issue(3, "t")
+            ),
+        ]));
+        github
+            .update_issue(
+                &me(),
+                "o/r",
+                3,
+                &IssueEdit {
+                    labels: Some(Vec::new()),
+                    milestone: Some(None),
                     ..IssueEdit::default()
                 },
             )

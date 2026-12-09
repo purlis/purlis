@@ -595,6 +595,23 @@ pub trait WorkItems {
         new: &NewWorkItem,
     ) -> Result<crate::work::WorkItem, ForgeError>;
 
+    /// Change issue `number` of the repo at `path` (GitLab's `iid`), as `caller`: each field
+    /// `change` names, and nothing else (W11, #738). The answer is the issue as the forge's
+    /// write answers it, mapped as [`WorkItems::create`] maps its answer, with its body and
+    /// assignees: its own fields, no relation or board. A milestone is named by the number
+    /// [`WorkItems::milestone_progress`] lists it by. Strict.
+    ///
+    /// It is a forge write through the route, with the caller's identity: the transport's
+    /// record of it (`netlog`, `forge/http.rs`) is where the forge-write log (W9, ruling P3)
+    /// will keep it, as it will every other write here.
+    fn update(
+        &self,
+        caller: &Caller,
+        path: &str,
+        number: u64,
+        change: &ItemChange,
+    ) -> Result<crate::work::WorkItem, ForgeError>;
+
     /// The issues of the repo at `path` that match `words`, open and closed alike, at most
     /// `limit` of them, in the forge's own order: what may already cover an issue about to be
     /// filed (`purlis report`, #806). Never a pull or merge request. Each is mapped as
@@ -720,6 +737,22 @@ pub struct NewWorkItem {
     /// The workspace whose FI6 layer-2 label the issue carries, when that label is on for the
     /// repo, spelled by [`workspace_label`].
     pub workspace_label: Option<String>,
+}
+
+/// A change to an issue, in the neutral model ([`WorkItems::update`]): each field that is
+/// `Some` is set, and a `None` one is left as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemChange {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    /// Open or close it.
+    pub state: Option<crate::work::State>,
+    /// Every label it carries afterwards, as the tracker spells them; an empty list takes
+    /// every label off.
+    pub labels: Option<Vec<String>>,
+    /// The milestone it is in afterwards, by the number [`MilestoneProgress::number`] gives
+    /// it; `Some(None)` takes it out of its milestone.
+    pub milestone: Option<Option<u64>>,
 }
 
 /// **A branch's last CI word and the commit it is about** ([`Requests::ci_at`], #8855).

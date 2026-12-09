@@ -535,6 +535,37 @@ impl WorkItems for GitHub {
         self.read_item(caller, path, number)
     }
 
+    /// `PATCH repos/{o}/{r}/issues/{n}` with the fields the change names, after a `DELETE
+    /// …/labels` when it takes every label off.
+    fn update(
+        &self,
+        caller: &Caller,
+        path: &str,
+        number: u64,
+        change: &super::backend::ItemChange,
+    ) -> Result<crate::work::WorkItem, ForgeError> {
+        let issue = self.update_issue(
+            caller,
+            path,
+            number,
+            &work::IssueEdit {
+                title: change.title.clone(),
+                body: change.body.clone(),
+                state: change.state.map(|state| {
+                    match state {
+                        crate::work::State::Open => "open",
+                        crate::work::State::Closed => "closed",
+                    }
+                    .to_string()
+                }),
+                labels: change.labels.clone(),
+                milestone: change.milestone,
+                issue_type: None,
+            },
+        )?;
+        read::item_of(issue, &format!("changing issue #{number} of {path}"))
+    }
+
     /// `GET search/issues`, the repo and `is:issue` in the query beside the words: GitHub's
     /// search asks for one of `is:issue` and `is:pull-request`. Every word is one value of `q`,
     /// percent-encoded, so nothing in it can add a parameter.
