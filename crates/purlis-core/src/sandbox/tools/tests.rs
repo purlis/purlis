@@ -1622,12 +1622,11 @@ fn a_chat_that_only_refuses_writes_its_shims_apart_from_another_chat_s() {
     let _ = std::fs::remove_dir_all(system);
 }
 
-/// **An undeclared `glab` in a chat under the credentials class says the flow and fails** (#1349
-/// part 2): its shim is written apart from another chat's, names the command that sets a token up
-/// on the project's one GitLab host and the persona, exits 1, and never runs the program.
-#[cfg(not(feature = "forge-wiring"))]
+/// **An undeclared `glab` in a chat under the credentials class says to sign in and fails**
+/// (#1349, ADR 0128): its shim is written apart from another chat's, names no token flow (none is
+/// set up for a chat any more, G8 of #7133), exits 1, and never runs the program.
 #[test]
-fn an_undeclared_glab_gets_a_shim_that_names_the_flow_and_exits_1() {
+fn an_undeclared_glab_gets_a_shim_that_says_to_sign_in_and_exits_1() {
     use std::os::unix::fs::PermissionsExt as _;
     let root = outside_temp("guard-root");
     let system = outside_temp("guard-system");
@@ -1651,14 +1650,7 @@ fn an_undeclared_glab_gets_a_shim_that_names_the_flow_and_exits_1() {
     .expect("written")
     .expect("its shim");
 
-    let guarded = guard_forges(
-        None,
-        &root,
-        "devops",
-        &["gitlab.example.com".to_owned()],
-        &[],
-    )
-    .expect("a guard");
+    let guarded = guard_forges(None, &root, "devops").expect("a guard");
     assert!(guarded.only_refuses, "{guarded:?}");
     let written = guarded.write(purlis).expect("written").expect("a shim");
     assert!(
@@ -1677,29 +1669,10 @@ fn an_undeclared_glab_gets_a_shim_that_names_the_flow_and_exits_1() {
     .expect("the shim runs");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        said.contains("purlis gitlab access gitlab.example.com --persona devops"),
-        "{said}"
-    );
-    assert!(
-        said.contains("never uses the person's own glab login"),
-        "{said}"
-    );
+    assert!(said.contains("Sign in under Settings › Accounts"), "{said}");
+    assert!(said.contains("never your own glab login"), "{said}");
+    assert!(!said.contains("gitlab access"), "{said}");
     assert!(!ran.exists(), "the program ran");
-    // Two GitLab hosts: the sentence names none of them for the person, who picks.
-    let two = guard_forges(
-        None,
-        &root,
-        "devops",
-        &["a.example".to_owned(), "b.example".to_owned()],
-        &[],
-    )
-    .expect("a guard");
-    assert!(
-        two.guards[0].1.contains("<your GitLab host>"),
-        "{:?}",
-        two.guards
-    );
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(system);
 }
@@ -1727,36 +1700,18 @@ fn a_declared_glab_keeps_its_own_shim_and_a_guard_goes_when_the_chat_no_longer_h
         )
     };
     // Declared: a guard is not added.
-    let declared =
-        guard_forges(resolved(&[glab.clone()]), &root, "devops", &[], &[]).expect("tools");
+    let declared = guard_forges(resolved(&[glab.clone()]), &root, "devops").expect("tools");
     assert!(declared.guards.is_empty(), "{:?}", declared.guards);
     // Declared by the persona but not ready (waiting for the Allow, or no program found): the
-    // guard says to allow it, and never the flow that declares it.
-    let waiting = guard_forges(
-        resolved(&[kubectl()]),
-        &root,
-        "devops",
-        &[],
-        &["glab".to_owned()],
-    )
-    .expect("tools");
-    assert_eq!(waiting.guards.len(), 1, "{:?}", waiting.guards);
-    assert!(
-        waiting.guards[0]
-            .1
-            .contains("Allow it in Settings › GitLab access"),
-        "{:?}",
-        waiting.guards
-    );
-    assert!(
-        !waiting.guards[0].1.contains("purlis gitlab access"),
-        "{:?}",
-        waiting.guards
+    // guard says to sign in, as for any chat with no route.
+    let waiting = guard_forges(resolved(&[kubectl()]), &root, "devops").expect("tools");
+    assert_eq!(
+        waiting.guards,
+        [("glab".to_owned(), super::GLAB_SIGN_IN_SAID.to_owned())]
     );
     // Not declared, with kubectl ready: the guard sits beside kubectl's shim, in a folder of this
     // chat's own.
-    let with_guard =
-        guard_forges(resolved(&[kubectl()]), &root, "devops", &[], &[]).expect("tools");
+    let with_guard = guard_forges(resolved(&[kubectl()]), &root, "devops").expect("tools");
     assert!(!with_guard.only_refuses);
     let written = with_guard.write(purlis).unwrap().unwrap();
     assert!(written.bin.join("glab").exists() && written.bin.join("kubectl").exists());
@@ -1768,7 +1723,7 @@ fn a_declared_glab_keeps_its_own_shim_and_a_guard_goes_when_the_chat_no_longer_h
     assert!(!unguarded.bin.join("glab").exists());
     assert!(written.bin.join("glab").exists());
     // And the other way: this chat starting again leaves the plain chat's folder alone.
-    guard_forges(resolved(&[kubectl()]), &root, "devops", &[], &[])
+    guard_forges(resolved(&[kubectl()]), &root, "devops")
         .unwrap()
         .write(purlis)
         .unwrap();
@@ -1797,8 +1752,8 @@ fn chats_with_the_same_guard_and_different_ready_tools_have_folders_of_their_own
             &[],
         )
     };
-    let with_allow = guard_forges(resolved(&[kubectl()]), &root, "devops", &[], &[]).unwrap();
-    let without = guard_forges(None, &root, "devops", &[], &[]).unwrap();
+    let with_allow = guard_forges(resolved(&[kubectl()]), &root, "devops").unwrap();
+    let without = guard_forges(None, &root, "devops").unwrap();
     assert_eq!(with_allow.guards, without.guards, "the same guard sentence");
     assert_ne!(with_allow.folder, without.folder);
     let live = with_allow.write(purlis).unwrap().unwrap();
@@ -1811,7 +1766,7 @@ fn chats_with_the_same_guard_and_different_ready_tools_have_folders_of_their_own
     with_allow.write(purlis).unwrap();
     assert!(live.bin.join("kubectl").exists() && live.bin.join("glab").exists());
     // The same ready set is the same folder.
-    let again = guard_forges(resolved(&[kubectl()]), &root, "devops", &[], &[]).unwrap();
+    let again = guard_forges(resolved(&[kubectl()]), &root, "devops").unwrap();
     assert_eq!(again.folder, with_allow.folder);
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(system);
@@ -1914,18 +1869,13 @@ fn a_program_is_an_init_script_only_where_it_or_a_link_on_the_way_sits_in_init_d
     ));
 }
 
-#[cfg(feature = "forge-wiring")]
 #[test]
 fn a_guarded_glab_says_to_sign_in_and_names_no_token_flow() {
-    let said = crate::sandbox::tools::undeclared_glab_said("dev", Some("gitlab.com"));
+    let said = crate::sandbox::tools::GLAB_SIGN_IN_SAID;
     assert!(said.contains("Settings › Accounts"), "{said}");
     assert!(!said.contains("Settings › Forges"), "{said}");
     assert!(!said.contains("never uses the person's own"), "{said}");
     assert!(!said.contains("gitlab access"), "{said}");
-    assert_eq!(
-        crate::sandbox::tools::declared_glab_not_running_said("dev"),
-        said
-    );
 }
 
 /// **`without_guard` takes out the one guard it is asked for** (ADR 0128): a persona with ready
@@ -1956,7 +1906,7 @@ fn without_guard_takes_out_the_one_guard_and_names_the_folder_by_what_is_left() 
     };
     // Ready tools and a guard: the guard goes, the tools stay, and the folder is the persona's.
     let plain = resolved(&[kubectl()]).expect("tools");
-    let guarded = guard_forges(Some(plain.clone()), &root, "devops", &[], &[]).expect("tools");
+    let guarded = guard_forges(Some(plain.clone()), &root, "devops").expect("tools");
     assert_ne!(
         guarded.folder, plain.folder,
         "a guard has a folder of its own"
@@ -1969,25 +1919,18 @@ fn without_guard_takes_out_the_one_guard_and_names_the_folder_by_what_is_left() 
     // A guard of another name stays, and nothing changes.
     assert_eq!(without_guard(guarded.clone(), &root, "gh"), Some(guarded));
     // A program the persona declares but that is not ready loses it too: the route runs it.
-    let waiting = guard_forges(
-        resolved(&[kubectl()]),
-        &root,
-        "devops",
-        &[],
-        &["glab".to_owned()],
-    )
-    .expect("tools");
+    let waiting = guard_forges(resolved(&[kubectl()]), &root, "devops").expect("tools");
     assert_eq!(waiting.guards.len(), 1);
     let open = without_guard(waiting, &root, "glab").expect("kubectl is left");
     assert!(open.guards.is_empty(), "{:?}", open.guards);
     // The persona's own ready tool of that name has no guard to take: it is left as it is.
     let mut own = plain.clone();
     own.ready[0].tool.name = "glab".to_owned();
-    let own = guard_forges(Some(own), &root, "devops", &[], &[]).expect("tools");
+    let own = guard_forges(Some(own), &root, "devops").expect("tools");
     assert!(own.guards.is_empty());
     assert_eq!(without_guard(own.clone(), &root, "glab"), Some(own));
     // A guard and nothing else: nothing is left.
-    let only = guard_forges(None, &root, "devops", &[], &[]).expect("a guard");
+    let only = guard_forges(None, &root, "devops").expect("a guard");
     assert!(only.only_refuses);
     assert_eq!(without_guard(only.clone(), &root, "glab"), None);
     // But tools left out or absent still say they run nothing when armed, so they are kept.

@@ -1078,7 +1078,7 @@ const RAW_HAND_OFF_CEILING: usize = 223;
 /// The commands [`Class::Uncounted`](crate::off_the_main_thread::Class::Uncounted) still holds:
 /// nothing counts what each starts. FS-M1b (#7897) moves each through the door with its ceiling
 /// recorded. Only ever lowered.
-const UNCOUNTED_CEILING: usize = 319;
+const UNCOUNTED_CEILING: usize = 317;
 
 /// `found`, held to `ceiling` both ways: above it a new one fails, under it the ceiling is
 /// lowered, so it is only ever lowered.

@@ -4467,18 +4467,6 @@ pub fn refusing_shim(persona: &str, name: &str, said: &str, passes_on: Option<&P
     )
 }
 
-/// **The flow that gives a chat a GitLab token** (#1349), as a refusal names it: the command that
-/// does it from a terminal and the window's tab. `host` is the project's GitLab host where it has
-/// one, else a placeholder the person fills.
-pub fn gitlab_flow(persona: &str, host: Option<&str>) -> String {
-    format!(
-        "run `purlis gitlab access {host} --persona {persona}` (or Settings › GitLab access in the \
-         purlis window), which keeps a GitLab token in a vault and declares glab for {persona}, \
-         then restart the chat",
-        host = host.unwrap_or("<your GitLab host>"),
-    )
-}
-
 /// **What a minting tool's shim says when there is no token to run it with** (#1349): a chat that
 /// holds the credentials class cannot read the person's own login, and a tool declared with a
 /// `mint` line never runs without the token it mints (#7133), so it says why and the way on.
@@ -4507,42 +4495,12 @@ pub fn no_minted_token_said(name: &str, mints: bool) -> String {
     )
 }
 
-/// **What the shim of an undeclared `glab` says** (#1349): this chat's persona declares no `glab`
-/// tool that is allowed here, and the chat never uses the person's own login, so it names the flow
-/// that sets one up and the Allow that follows it.
-pub fn undeclared_glab_said(persona: &str, host: Option<&str>) -> String {
-    if cfg!(feature = "forge-wiring") {
-        let _ = (persona, host);
-        return SIGN_IN_SAID.to_owned();
-    }
-    format!(
-        "glab has no token in this chat, and a chat never uses the person's own glab login. To \
-         give it one, {}, and allow it ({ALLOW_IS_ASKED}). Or choose a sandbox template where \
-         the credentials class is off.",
-        gitlab_flow(persona, host)
-    )
-}
-
-/// **What the shim of a `glab` the persona declares but that runs nothing here says** (#1349): it
-/// is not allowed yet (or no program was found), and the chat never falls back to the person's
-/// own login.
-pub fn declared_glab_not_running_said(persona: &str) -> String {
-    if cfg!(feature = "forge-wiring") {
-        let _ = persona;
-        return SIGN_IN_SAID.to_owned();
-    }
-    format!(
-        "glab is {persona}'s tool but is not running in this chat, and a chat never uses the \
-         person's own glab login. Allow it in Settings › GitLab access ({ALLOW_IS_ASKED}), make \
-         sure glab is installed, then restart the chat."
-    )
-}
-
-/// What a guarded `glab` says once the sign-in replaces the tokens a chat was handed (ADR 0128):
-/// this chat has no sign-in route to a GitLab host, so `glab` has nothing to act through. The shim
-/// is only written for such a chat: one with a route that covers a GitLab host runs the real `glab`
-/// ([`without_guard`]). Signing in is Settings › Accounts (Forges is where hosts are added).
-const SIGN_IN_SAID: &str = "glab has no token in this chat: this chat has no route to a GitLab \
+/// **What a guarded `glab` says** (ADR 0128, G8 of #7133): this chat has no sign-in route to a
+/// GitLab host, so `glab` has nothing to act through, and no token is ever set up for a chat (the
+/// vault-token flow of #1349 is retired). The shim is only written for such a chat: one with a
+/// route that covers a GitLab host runs the real `glab` ([`without_guard`]). Signing in is
+/// Settings › Accounts (Forges is where hosts are added).
+pub const GLAB_SIGN_IN_SAID: &str = "glab has no token in this chat: this chat has no route to a GitLab \
      host. A chat acts only through your purlis sign-in, never your own glab login. Sign in \
      under Settings › Accounts, then restart the chat.";
 
@@ -4553,18 +4511,10 @@ pub const GUARDED_FORGES: [&str; 1] = ["glab"];
 /// **`resolved`, with a shim that says the way on for each of [`GUARDED_FORGES`] that no tool of
 /// this chat runs** (#1349): where the sandbox holds the person's own credentials back
 /// ([`crate::sandbox::Class::Credentials`]) the program would only fail on that refusal, so its
-/// name in the chat names the flow instead and exits 1. `gitlab_hosts` are the project's GitLab
-/// hosts, one of which the sentence names where there is exactly one. A tool the persona declares
-/// has its own shim, which is never replaced; a name the persona declares that is not ready (not
-/// allowed here yet, or not found) is guarded with a sentence that says to allow it. The shims go
-/// in a folder of this chat's own, named by what they say ([`refusals_folder`]).
-pub fn guard_forges(
-    resolved: Option<Resolved>,
-    root: &Path,
-    persona: &str,
-    gitlab_hosts: &[String],
-    declared: &[String],
-) -> Option<Resolved> {
+/// name in the chat says to sign in instead and exits 1 ([`GLAB_SIGN_IN_SAID`]). A tool the
+/// persona runs has its own shim, which is never replaced. The shims go in a folder of this
+/// chat's own, named by what they say ([`refusals_folder`]).
+pub fn guard_forges(resolved: Option<Resolved>, root: &Path, persona: &str) -> Option<Resolved> {
     let own = |name: &str| {
         resolved.as_ref().is_some_and(|one| {
             one.ready.iter().any(|ready| ready.tool.name == name)
@@ -4574,18 +4524,7 @@ pub fn guard_forges(
     let guards: Vec<(String, String)> = GUARDED_FORGES
         .iter()
         .filter(|name| !own(name))
-        .map(|name| {
-            let host = match gitlab_hosts {
-                [only] => Some(only.as_str()),
-                _ => None,
-            };
-            let said = if declared.iter().any(|tool| tool == name) {
-                declared_glab_not_running_said(persona)
-            } else {
-                undeclared_glab_said(persona, host)
-            };
-            ((*name).to_owned(), said)
-        })
+        .map(|name| ((*name).to_owned(), GLAB_SIGN_IN_SAID.to_owned()))
         .collect();
     if guards.is_empty() {
         return resolved;
