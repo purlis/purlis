@@ -2,17 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **`purlis.forge_milestones`** (#6233, ADR 0122 as amended 2026-11-11): the milestones of a
-//! repo of the asking workspace, each with its progress, read from GitHub.
+//! repo of the asking workspace, each with its progress, read from its forge, GitHub or GitLab.
 //!
-//! - **Only a repo of the asking workspace**, one of its clones whose `origin` is on GitHub,
+//! - **Only a repo of the asking workspace**, one of its clones whose `origin` is on a forge,
 //!   named by `repo` or, with none named, the workspace's only clone. Never an owner/repo the
 //!   caller writes: **the repo is the one the project's inventory records for that clone**
 //!   ([`recorded`], the operator's ruling of 2026-11-12), and a clone whose live origin
 //!   ([`crate::forge::pr::Repo::of_clone`]) names another, or that has no record, is refused.
+//! - **One call on GitHub, more on GitLab**
+//!   ([`crate::forge::backend::WorkItems::milestone_progress`]): a GitHub milestone carries its
+//!   issue counts, so a read is one call per page of a hundred. A GitLab milestone has none, so
+//!   this catalogue is a GitLab caller that also asks one `issues_statistics` call per
+//!   milestone listed (#6476). A page subscribed to the answer asks again every
+//!   [`FRESH_SECONDS`], so a GitLab project with ten open milestones costs eleven calls a
+//!   minute while the page is open; a chat's MCP call asks once.
 //! - **As whoever asks** ([`Reach::caller`]): a page as the person in the window, in the
 //!   background (`Caller::window().background()`), which [`crate::forge::route`] sends on their
-//!   sign-in, else their `gh` login; a chat's MCP call as that chat (`Caller::mcp`), on its own
-//!   `gh` login. No token is read here, and none is in the answer.
+//!   sign-in, else their `gh` or `glab` login; a chat's MCP call as that chat (`Caller::mcp`),
+//!   on its own CLI login. No token is read here, and none is in the answer.
 //! - **Read-only**, and its answer is data. It reads the network for the page, which still has
 //!   none of its own.
 //! - **No login, no network, a spent limit** each answer `failed` with a sentence that says so
@@ -31,7 +38,8 @@ use crate::forge::{Failure, ForgeBackend, ForgeError, Kind};
 pub const NAME: &str = "forge_milestones";
 
 /// How long an answer stays good: a page subscribed to it is asked again after this, and
-/// never sooner, so a live page asks GitHub about once a minute.
+/// never sooner, so a live page asks its forge about once a minute: one call a page on
+/// GitHub, and one more per milestone on GitLab.
 pub const FRESH_SECONDS: u64 = 60;
 
 /// Who asks the forge, and how a repo's backend is made.
@@ -151,7 +159,7 @@ pub fn read(
         }
         (Err(_), None) => {
             return Err(Unanswered::refused(format!(
-                "{} has no origin on a GitHub host this project declares, so it has no \
+                "{} has no origin on a forge host this project declares, so it has no \
                  milestones purlis can read.",
                 clone.name
             )));
@@ -165,15 +173,9 @@ pub fn read(
             )));
         }
     };
-    if repo.forge.kind != Kind::GitHub {
-        return Err(Unanswered::refused(format!(
-            "{} is on GitLab, and purlis reads milestones from GitHub only.",
-            clone.name
-        )));
-    }
     let read = (reach.backend_of)(&repo)
         .milestone_progress(&reach.caller, &repo.path, all)
-        .map_err(|error| unanswered(&repo.path, &error))?;
+        .map_err(|error| unanswered(repo.forge.kind, &repo.path, &error))?;
     Ok(json!({
         "repo": clone.name,
         "path": repo.path,
@@ -222,30 +224,32 @@ fn milestone(m: &MilestoneProgress) -> Value {
     })
 }
 
-/// What a page is told when the forge did not answer. The forge's own words are left out: a
-/// page shows this sentence, and only these causes are worth the reader's knowing.
-fn unanswered(path: &str, error: &ForgeError) -> Unanswered {
+/// What a page is told when the forge, of kind `kind`, did not answer. The forge's own words
+/// are left out: a page shows this sentence, and only these causes are worth the reader's
+/// knowing.
+fn unanswered(kind: Kind, path: &str, error: &ForgeError) -> Unanswered {
+    let (forge, cli) = (kind.display(), kind.cli());
     Unanswered::failed(match error.failure() {
         Failure::Auth => format!(
-            "purlis has no GitHub login to read the milestones of {path}. Sign in to GitHub in \
-             purlis, or run `gh auth login`."
+            "purlis has no {forge} login to read the milestones of {path}. Sign in to {forge} \
+             in purlis, or run `{cli} auth login`."
         ),
         Failure::Transport => format!(
-            "purlis could not reach GitHub for the milestones of {path}. It asks again in a \
+            "purlis could not reach {forge} for the milestones of {path}. It asks again in a \
              minute."
         ),
         Failure::RateLimited { .. } => format!(
-            "GitHub's request limit for this hour is spent, so purlis waits to read the \
+            "{forge}'s request limit for this hour is spent, so purlis waits to read the \
              milestones of {path}."
         ),
         Failure::NotFound => format!(
-            "GitHub does not show {path} to this login, so purlis cannot read its milestones."
+            "{forge} does not show {path} to this login, so purlis cannot read its milestones."
         ),
         // A 403, or a caller `route` gave no credential: a chat whose CLI login is the person's.
         Failure::Forbidden => {
             format!("purlis may not read the milestones of {path} with this login.")
         }
-        _ => format!("GitHub answered the milestones of {path} in a way purlis could not read."),
+        _ => format!("{forge} answered the milestones of {path} in a way purlis could not read."),
     })
 }
 
