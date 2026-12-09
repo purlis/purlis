@@ -485,6 +485,15 @@ impl Repos for GitHub {
 }
 
 impl WorkItems for GitHub {
+    fn list(
+        &self,
+        caller: &Caller,
+        path: &str,
+        since: super::backend::Since<'_>,
+    ) -> Result<super::backend::ItemPage, ForgeError> {
+        GitHub::list(self, caller, path, since)
+    }
+
     fn milestone_progress(
         &self,
         caller: &Caller,

@@ -627,6 +627,54 @@ pub trait WorkItems {
         path: &str,
         all: bool,
     ) -> Result<Milestones, ForgeError>;
+
+    /// **The items of the repo at `path` that the item cache takes** (FW-7, #735), as
+    /// `caller`, at most [`LIST_PAGES`] pages of them, each in the cache's shape: its issues,
+    /// never a pull or merge request. [`Since::First`] is the first fill, bounded by ruling P5:
+    /// every open item, and the closed ones changed in the last [`FIRST_FILL_DAYS`] days.
+    /// [`Since::Cursor`] is a later poll: what changed since an earlier page's cursor. An item
+    /// may come again in a later page; the cache keeps the newer. A forge purlis does not list
+    /// them on says so. Strict.
+    fn list(
+        &self,
+        _caller: &Caller,
+        path: &str,
+        _since: Since<'_>,
+    ) -> Result<ItemPage, ForgeError> {
+        Err(ForgeError::new(format!(
+            "purlis does not list the items of {path} on this forge yet"
+        )))
+    }
+}
+
+/// The most pages of a repo's items [`WorkItems::list`] reads in one call, a hundred to a page:
+/// a poll asks a few requests, and a first fill that needs more says so and goes on at its
+/// next poll (ruling P5, 2026-12-09).
+pub const LIST_PAGES: usize = 5;
+
+/// How far back a first fill reads closed items, in days (ruling P5, 2026-12-09).
+pub const FIRST_FILL_DAYS: i64 = 90;
+
+/// Where a [`WorkItems::list`] starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since<'a> {
+    /// The first fill: every open item, and the closed ones changed in the [`FIRST_FILL_DAYS`]
+    /// days before `now`.
+    First { now: jiff::Timestamp },
+    /// A later poll, or the rest of a first fill: from an earlier [`ItemPage`]'s cursor.
+    Cursor(&'a str),
+}
+
+/// What one [`WorkItems::list`] read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemPage {
+    pub items: Vec<crate::work::cache::Cached>,
+    /// Where the next call starts ([`Since::Cursor`]): the forge's own, which the cache keeps
+    /// beside the items. Only the backend that wrote it reads it.
+    pub cursor: String,
+    /// Whether the forge holds more than these pages had room for: the next call, from
+    /// `cursor`, reads on at once rather than at the next poll.
+    pub more: bool,
 }
 
 /// The most pages of milestones [`WorkItems::milestone_progress`] reads: a page that asks

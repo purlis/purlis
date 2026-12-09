@@ -124,6 +124,24 @@ pub struct CachedMilestone {
 }
 
 impl Cached {
+    /// `item` as the cache holds it, last changed at `updated_at`: what a forge's listing
+    /// answers ([`crate::forge::WorkItems::list`]).
+    pub fn of(item: WorkItem, updated_at: Timestamp) -> Cached {
+        Cached {
+            key: item.key,
+            title: item.title,
+            state: item.state,
+            labels: item.labels,
+            milestone: item.milestone.map(|m| CachedMilestone {
+                title: m.title,
+                due: m.due,
+            }),
+            assignees: item.assignees,
+            updated_at,
+            url: item.url,
+        }
+    }
+
     /// The item in the neutral model. An epic's key is GitLab's `&`; any other is an issue.
     pub fn work_item(&self) -> WorkItem {
         let kind = if self.key.locator().contains('&') {

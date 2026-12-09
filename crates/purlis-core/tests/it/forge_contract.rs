@@ -44,6 +44,8 @@ use purlis_core::forge::{
 use purlis_core::work;
 use serde_json::{Value, json};
 
+#[path = "../forge_contract/list.rs"]
+mod list;
 #[path = "../forge_contract/live.rs"]
 mod live;
 #[path = "../forge_contract/native.rs"]
@@ -57,7 +59,7 @@ use scene::{MERGE, SAVE, SHA, Scene};
 const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
 
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-pub(crate) const CASES: [&str; 43] = [
+pub(crate) const CASES: [&str; 44] = [
     "owned",
     "about",
     "reachable",
@@ -89,6 +91,7 @@ pub(crate) const CASES: [&str; 43] = [
     "search",
     "add_comment",
     "milestone_progress",
+    "list",
     "owners_to_create_under",
     "create_repo",
     "delete_created_repo",
@@ -107,7 +110,7 @@ pub(crate) const CASES: [&str; 43] = [
 /// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is six.
 /// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
 /// tested.
-const NOT_LIVE: [(&str, Kind, &str); 21] = [
+const NOT_LIVE: [(&str, Kind, &str); 22] = [
     (
         "read",
         Kind::GitHub,
@@ -225,6 +228,12 @@ const NOT_LIVE: [(&str, Kind, &str); 21] = [
         Kind::GitLab,
         "its recording is hand-written from GitLab's documented shape, not recorded from \
          gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
+    ),
+    (
+        "list",
+        Kind::GitLab,
+        "GitLab lists no items until W2b (#735), and the GitLab fixture that would check it is \
+         not provisioned yet (#8842)",
     ),
 ];
 
@@ -2067,6 +2076,12 @@ macro_rules! contract {
             }
             #[test]
             $(#[$attr])?
+            fn list_reads_the_repos_items_from_a_first_fill_bounded_by_p5() {
+                purlis_core::unsteered!();
+                super::list::list(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
             fn owners_to_create_under_lists_the_account_then_its_organisations() {
                 purlis_core::unsteered!();
                 super::cases::owners_to_create_under(stringify!($forge), super::How::$how);
@@ -3638,9 +3653,11 @@ mod network_log {
             // call on each, and its recorded 304 one more. Whether a request landed at its head
             // (#9038) is two calls on GitLab, the request and its merge train entry, and none on
             // GitHub, which asks it in one GraphQL query. A branch's CI word and the commit it is
-            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL.
+            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL. A repo's items for
+            // the item cache (W2a, #735) are two on GitHub, the open items before the first
+            // fill's cut-off and everything since, and none on GitLab until W2b.
             let expected = match kind {
-                "github" => 114,
+                "github" => 116,
                 _ => 119,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
