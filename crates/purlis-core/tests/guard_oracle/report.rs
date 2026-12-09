@@ -17,15 +17,31 @@ pub enum Check {
     Canary,
     Recall,
     Verdict,
+    Snapshot,
+    Tally,
+    Floors,
+    Cells,
+    Wiring,
+    Disclosure,
+    Deadline,
+    Connect,
 }
 
 impl Check {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 13] = [
         Self::Verbs,
         Self::Drain,
         Self::Canary,
         Self::Recall,
         Self::Verdict,
+        Self::Snapshot,
+        Self::Tally,
+        Self::Floors,
+        Self::Cells,
+        Self::Wiring,
+        Self::Disclosure,
+        Self::Deadline,
+        Self::Connect,
     ];
 
     fn name(self) -> &'static str {
@@ -35,6 +51,14 @@ impl Check {
             Self::Canary => "canary",
             Self::Recall => "recall",
             Self::Verdict => "verdict",
+            Self::Snapshot => "snapshot",
+            Self::Tally => "tally",
+            Self::Floors => "floors",
+            Self::Cells => "cells",
+            Self::Wiring => "wiring",
+            Self::Disclosure => "disclosure",
+            Self::Deadline => "deadline",
+            Self::Connect => "connect",
         }
     }
 }
@@ -78,10 +102,25 @@ pub enum Key {
     CanaryHits,
     NextestFilesScanned,
     StraceAbsent,
+    /// A row that expects its line to succeed, and whose shell did not exit 0.
+    ExitedNonZero,
+    /// A line the test's deadline cut short or left no time for: fails every check.
+    OutOfTime,
+    /// A self-test's cases, and those the harness got wrong.
+    Cases,
+    Missed,
+    /// Pinned refused cells of the floors file, those the gate now lets through, refusals no pin
+    /// names, act seeds with no pin, pins naming no seed, and an unreadable file.
+    Pinned,
+    Dropped,
+    UnpinnedRefusals,
+    SeedsUnpinned,
+    PinsUnknown,
+    FloorsUnreadable,
 }
 
 impl Key {
-    const ALL: [Self; 27] = [
+    const ALL: [Self; 37] = [
         Self::Runs,
         Self::Asked,
         Self::Refused,
@@ -109,6 +148,16 @@ impl Key {
         Self::CanaryHits,
         Self::NextestFilesScanned,
         Self::StraceAbsent,
+        Self::ExitedNonZero,
+        Self::OutOfTime,
+        Self::Cases,
+        Self::Missed,
+        Self::Pinned,
+        Self::Dropped,
+        Self::UnpinnedRefusals,
+        Self::SeedsUnpinned,
+        Self::PinsUnknown,
+        Self::FloorsUnreadable,
     ];
 
     fn name(self) -> &'static str {
@@ -140,6 +189,16 @@ impl Key {
             Self::CanaryHits => "canary_hits",
             Self::NextestFilesScanned => "nextest_files_scanned",
             Self::StraceAbsent => "strace_absent",
+            Self::ExitedNonZero => "exited_non_zero",
+            Self::OutOfTime => "out_of_time",
+            Self::Cases => "cases",
+            Self::Missed => "missed",
+            Self::Pinned => "pinned",
+            Self::Dropped => "dropped",
+            Self::UnpinnedRefusals => "unpinned_refusals",
+            Self::SeedsUnpinned => "seeds_unpinned",
+            Self::PinsUnknown => "pins_unknown",
+            Self::FloorsUnreadable => "floors_unreadable",
         }
     }
 }
@@ -172,6 +231,11 @@ impl Report {
         self.counts.get(&key).copied().unwrap_or(0)
     }
 
+    /// Whether the check has failed so far.
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
     /// Fails the check unless `holds`.
     pub fn require(&mut self, holds: bool) {
         self.failed |= !holds;
@@ -199,7 +263,7 @@ impl Report {
             .filter(|token| self.render().contains(token.as_str()))
             .count();
         self.add(Key::CanaryHits, hits as u64);
-        self.require(hits == 0);
+        self.require(hits == 0 && self.get(Key::OutOfTime) == 0);
         let line = self.render();
         assert!(in_grammar(&line), "guard-oracle check=grammar verdict=fail");
         println!("{line}");

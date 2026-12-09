@@ -172,10 +172,7 @@ impl Fixture {
         self.commit(dir, "README.md", readme);
         self.git_ok(dir, &["remote", "add", "origin", &remote.to_string_lossy()]);
         self.git_ok(dir, &["push", "-q", "-u", "origin", "HEAD"]);
-        let side = self
-            .top
-            .join("side")
-            .join(dir.file_name().unwrap_or_default());
+        let side = self.side(dir);
         self.git_ok(
             &self.top,
             &[
@@ -197,6 +194,13 @@ impl Fixture {
             &format!("{readme_text}stashed\n", readme_text = readme_of(&readme)),
         );
         self.git_ok(dir, &["stash", "push", "-q"]);
+    }
+
+    /// The clone that pushes the commit `dir` is behind by.
+    fn side(&self, dir: &Path) -> PathBuf {
+        self.top
+            .join("side")
+            .join(dir.file_name().unwrap_or_default())
     }
 
     fn commit(&self, dir: &Path, file: &str, text: &str) {
@@ -225,6 +229,21 @@ impl Fixture {
             self.remotes.join("purlis.git"),
             self.recording().join("forge.invalid/oracle.git"),
         ]
+    }
+
+    /// Every git directory the fixture made: each working repository's (the branch folder's
+    /// under the clone's), the side clones' and the bare remotes.
+    pub fn git_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![
+            self.root.join(".git"),
+            self.clone.join(".git"),
+            self.clone.join(".git/worktrees/lines"),
+        ];
+        for repo in [&self.root, &self.clone] {
+            dirs.push(self.side(repo).join(".git"));
+        }
+        dirs.extend(self.bares());
+        dirs
     }
 
     /// Every working repository.
@@ -295,7 +314,7 @@ impl Fixture {
             .unwrap_or_default()
     }
 
-    fn git_ok(&self, cwd: &Path, args: &[&str]) {
+    pub fn git_ok(&self, cwd: &Path, args: &[&str]) {
         let ok = forklock::output(self.git(cwd).args(args)).is_ok_and(|out| out.status.success());
         assert!(ok, "guard-oracle fixture: a git step failed");
     }

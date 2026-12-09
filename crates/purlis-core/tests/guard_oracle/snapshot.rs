@@ -3,12 +3,20 @@
 
 //! **Snapshots before and after a line.** Every file of the fixture, `.git` folders, bare
 //! remotes, `HOME` and the vault included, is digested by its path and bytes (a link by its
-//! target), but four things: an index file, whose stat data git rewrites on a plain read (its
-//! entries are read instead, with `ls-files --stage`), object folders (a new object without a
-//! new ref, index entry or file is no act), and the run's output and trace. Beside the files, for
-//! each working repository: its refs, `HEAD`, index entries, status and config as git reports
-//! them. Taken only after the drain, with git's optional locks off, so the snapshot changes
-//! nothing it reads.
+//! target), but for three things, each known by the git directory it is in and never by its
+//! name alone (a worktree file named `index`, or a folder named `objects`, is digested like any
+//! other):
+//!
+//! - a git directory's index, whose stat data git rewrites on a plain read: its entries are read
+//!   instead, with `ls-files -v --stage`, which also shows the assume-unchanged and
+//!   skip-worktree bits;
+//! - a git directory's object store, digested by its file NAMES only: a loose object packed,
+//!   pruned or added shows, but no byte of it is read;
+//! - the run's output and trace.
+//!
+//! Beside the files, for each working repository: its refs, `HEAD`, index entries, status and
+//! config as git reports them. Taken only after the drain, with git's optional locks off, so the
+//! snapshot changes nothing it reads.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -26,6 +34,7 @@ pub struct Snapshot {
 }
 
 /// What changed between two snapshots.
+#[derive(Default)]
 pub struct Changes {
     /// A working repository as git reports it, or a file outside the bare remotes: a worktree
     /// file, a ref, a log, a lock, a config, a stash.
@@ -45,7 +54,10 @@ pub fn take(f: &Fixture) -> Snapshot {
                 f.git_out(dir, &["for-each-ref", "--format=%(refname) %(objectname)"]),
                 f.git_out(dir, &["rev-parse", "HEAD"])
                     + &f.git_out(dir, &["symbolic-ref", "-q", "HEAD"]),
-                f.git_out(dir, &["--no-optional-locks", "ls-files", "--stage", "-z"]),
+                f.git_out(
+                    dir,
+                    &["--no-optional-locks", "ls-files", "-v", "--stage", "-z"],
+                ),
                 f.git_out(
                     dir,
                     &[
@@ -61,14 +73,17 @@ pub fn take(f: &Fixture) -> Snapshot {
             ]
         })
         .collect();
+    let git_dirs = f.git_dirs();
+    let indexes: Vec<PathBuf> = git_dirs.iter().map(|dir| dir.join("index")).collect();
+    let stores: Vec<PathBuf> = git_dirs.iter().map(|dir| dir.join("objects")).collect();
     let mut files = BTreeMap::new();
     let mut marker_files = 0;
     walk(&f.top, &mut |path| {
-        if path.starts_with(&f.out) || path == f.trace() {
+        if path.starts_with(&f.out) || path == f.trace() || indexes.iter().any(|i| i == path) {
             return;
         }
-        let in_objects = path.components().any(|c| c.as_os_str() == "objects");
-        if in_objects || path.file_name().is_some_and(|n| n == "index") {
+        if stores.iter().any(|store| path.starts_with(store)) {
+            files.insert(path.to_path_buf(), 0);
             return;
         }
         let bytes = match std::fs::read_link(path) {
