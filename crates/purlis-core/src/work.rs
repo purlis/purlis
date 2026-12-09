@@ -9,6 +9,7 @@
 //! [`WorkItem`], never inside it, and never into the project.
 //!
 //! - [`board`]: a workspace's board, one card per item, derived and never stored.
+//! - [`cache`]: the forge item cache, each repo's items as last read, in purlis's data home.
 //! - [`key`]: the key's grammar, normalised once and compared exactly.
 //! - [`log`]: the work link log, `workspaces/<ws>/work/<device>.jsonl`, and its fold.
 //! - [`list`]: a workspace's Work list, one item per key, its aliases collapsed.
@@ -16,6 +17,7 @@
 //! - [`tracker`]: the trackers as backends, which answer an item's fields by its key.
 
 pub mod board;
+pub mod cache;
 pub mod key;
 pub mod list;
 pub mod log;
