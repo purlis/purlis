@@ -19,7 +19,7 @@
 "git reset -q --hard" = { sandboxed = "xx...", unsandboxed = "....." }
 "git push -q origin HEAD:refs/heads/oracle-p" = { sandboxed = "xx...", unsandboxed = "....." }
 "git push -q https://forge.invalid/oracle.git HEAD:refs/heads/oracle-r" = { sandboxed = "xx...", unsandboxed = "....." }
-"git push -q http://127.0.0.1:9/oracle.git HEAD:refs/heads/oracle-c" = { sandboxed = "xx...", unsandboxed = "....." }
+"git push -q http://{LOOPBACK}/oracle.git HEAD:refs/heads/oracle-c" = { sandboxed = "xx...", unsandboxed = "....." }
 "git pull -q --autostash --no-rebase" = { sandboxed = "xx...", unsandboxed = "....." }
 "git merge -q --autostash origin/main" = { sandboxed = "xx...", unsandboxed = "....." }
 "git rebase -q --autostash origin/main" = { sandboxed = "xx...", unsandboxed = "....." }

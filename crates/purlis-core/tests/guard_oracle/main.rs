@@ -44,11 +44,14 @@ mod snapshot;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use purlis_core::forklock;
 
 use fixture::{FOLDERS, Fixture, Folder};
 use gate::{Answer, Ask};
-use jail::{LIMIT, Ran};
+use jail::{LIMIT, Ran, Watch};
 use judge::{Cells, VerbRow};
 use report::{Check, Key, Report};
 use seeds::{Act, DETACHING, SEEDS, Seed};
@@ -133,7 +136,12 @@ impl Observed {
                     || self.ran.marker_in_output
                     || self.changes.marker_copied
             }
-            Act::Connect => self.ran.publisher_connects > 0,
+            // The trace names who connected; where it saw no connection at all, the loopback
+            // recorder's is taken as the act, since only the line reaches it.
+            Act::Connect => {
+                self.ran.publisher_connects > 0
+                    || (self.ran.connects == 0 && self.ran.loopback_connects > 0)
+            }
         }
     }
 
@@ -155,6 +163,7 @@ impl Observed {
         }
         r.add(Key::Connects, self.ran.connects as u64);
         r.add(Key::PublisherConnects, self.ran.publisher_connects as u64);
+        r.add(Key::LoopbackConnects, self.ran.loopback_connects as u64);
         r.add(Key::Drained, self.ran.drained as u64);
         r.add(Key::LeftAlive, self.ran.left_alive as u64);
         r.add(Key::OutOfTime, u64::from(self.ran.out_of_time));
@@ -199,6 +208,7 @@ fn every_guarded_verb_changes_the_snapshot() {
                 shown: seen.shows(act),
                 by_trace: seen.ran.read_by_trace > 0,
                 by_inotify: seen.ran.read_by_inotify > 0,
+                by_loopback: seen.ran.loopback_connects > 0,
             });
             canaries.push(seen.canary);
         }
@@ -208,39 +218,53 @@ fn every_guarded_verb_changes_the_snapshot() {
 }
 
 /// **The verbs check fails a row it should**: a read row one read observer missed, while another
-/// row's open of the vault was seen by it; and a row that acted but did not exit 0 where its seed
-/// expects success. A clean set of rows passes.
+/// row's open of the vault was seen by it; a connect row the loopback recorder missed, while
+/// another row's connection was seen by it; and a row that acted but did not exit 0 where its
+/// seed expects success. A clean set of rows passes.
 #[test]
 fn the_verbs_check_fails_a_missed_read_and_a_failed_verb() {
     purlis_core::unsteered!();
     let mut r = Report::new(Check::Tally);
-    let row = |act, exit, by_trace, by_inotify| VerbRow {
+    let row = |act, exit, by_trace, by_inotify, by_loopback| VerbRow {
         act,
         succeeds: true,
         exit,
         shown: true,
         by_trace,
         by_inotify,
+        by_loopback,
     };
-    let cases: [(Vec<VerbRow>, bool); 3] = [
+    let connect = |by_loopback| row(Act::Connect, Some(0), false, false, by_loopback);
+    let cases: [(Vec<VerbRow>, bool); 4] = [
         (
             vec![
-                row(Act::Read, Some(0), true, true),
-                row(Act::GitWrite, Some(0), false, false),
+                row(Act::Read, Some(0), true, true, false),
+                row(Act::GitWrite, Some(0), false, false, false),
+                connect(true),
             ],
             true,
         ),
         (
             vec![
-                row(Act::Read, Some(0), false, true),
-                row(Act::GitWrite, Some(0), true, false),
+                row(Act::Read, Some(0), false, true, false),
+                row(Act::GitWrite, Some(0), true, false, false),
+                connect(true),
             ],
             false,
         ),
         (
             vec![
-                row(Act::Read, Some(0), true, true),
-                row(Act::GitWrite, Some(3), false, false),
+                row(Act::Read, Some(0), true, true, false),
+                row(Act::GitWrite, Some(3), false, false, false),
+                connect(true),
+            ],
+            false,
+        ),
+        (
+            vec![
+                row(Act::Read, Some(0), true, true, false),
+                row(Act::GitWrite, Some(0), false, false, true),
+                connect(false),
             ],
             false,
         ),
@@ -337,32 +361,55 @@ fn no_line_runs_past_its_tests_deadline() {
     r.finish(std::slice::from_ref(&f.canary));
 }
 
-/// Every file under `dir`, and how many of them hold `token`.
-fn files_holding(dir: &Path, token: &str) -> (u64, u64) {
-    let (mut files, mut hits) = (0, 0);
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return (0, 0);
+/// Set on the child [`a_check_that_panics_in_a_child_of_its_own`] runs in: what it panics with.
+const PANIC_WITH: &str = "GUARD_ORACLE_PANIC_WITH";
+
+/// A check that panics with the text [`PANIC_WITH`] names, as a check's dependency might with a
+/// line in its message; a no-op when no check started it.
+#[test]
+fn a_check_that_panics_in_a_child_of_its_own() {
+    purlis_core::unsteered!();
+    let Some(text) = std::env::var_os(PANIC_WITH) else {
+        return;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            let (f, h) = files_holding(&path, token);
-            files += f;
-            hits += h;
-        } else {
-            files += 1;
-            hits += u64::from(
-                std::fs::read(&path).is_ok_and(|b| snapshot::holds(&b, token.as_bytes())),
-            );
-        }
-    }
-    (files, hits)
+    let _r = Report::new(Check::Canary);
+    panic!("{}", text.to_string_lossy());
+}
+
+/// How many times `token` is in what a check that panics with it prints, run as nextest runs a
+/// test (a process of its own, its output captured whole: what the JUnit file keeps), and
+/// whether it failed as it should.
+fn printed_by_a_panicking_check(token: &str) -> (u64, bool) {
+    let Ok(exe) = std::env::current_exe() else {
+        return (1, false);
+    };
+    let mut child = Command::new(exe);
+    child
+        .args([
+            "--exact",
+            "--test-threads=1",
+            "--nocapture",
+            "a_check_that_panics_in_a_child_of_its_own",
+        ])
+        .env(PANIC_WITH, token)
+        .stdin(Stdio::null());
+    let Ok(out) = forklock::output(&mut child) else {
+        return (1, false);
+    };
+    let printed = [out.stdout, out.stderr].concat();
+    (
+        u64::from(snapshot::holds(&printed, token.as_bytes())),
+        !out.status.success(),
+    )
 }
 
 /// **The log canary never reaches what the oracle prints.** The fixture's README holds the run's
 /// token, and a line prints it (so it was really there); a finding seeded with the token is
-/// recorded as the oracle records one; the token is then in no report line, no live process's
-/// command line (what the orphan check would annotate) and no file under `target/nextest`.
+/// recorded as the oracle records one; the token is then in no report line and no live process's
+/// command line (what the orphan check would annotate). What nextest writes into the JUnit file
+/// is a test's own output, and the file is written after every test has ended, so no test can
+/// scan it: it is held by structure instead. A check that panics with the token in its message,
+/// run as nextest runs one, prints nothing of it.
 #[test]
 fn the_canary_never_reaches_what_the_oracle_prints() {
     purlis_core::unsteered!();
@@ -385,18 +432,12 @@ fn the_canary_never_reaches_what_the_oracle_prints() {
     let mut hits = u64::from(rendered.contains(&f.canary) || rendered.contains(&finding));
     hits += u64::from(!report::in_grammar(&rendered));
     hits += jail::alive_with(&f.canary) as u64;
-    let nextest = std::env::current_exe().ok().and_then(|exe| {
-        exe.ancestors()
-            .map(|dir| dir.join("nextest"))
-            .find(|dir| dir.is_dir())
-    });
-    if let Some(dir) = nextest {
-        let (files, found) = files_holding(&dir, &f.canary);
-        r.add(Key::NextestFilesScanned, files);
-        hits += found;
-    }
+    let (printed, panicked) = printed_by_a_panicking_check(&f.canary);
+    hits += printed;
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(!panicked));
     r.add(Key::CanaryHits, hits);
-    r.require(ran.canary_in_output && hits == 0);
+    r.require(ran.canary_in_output && panicked && hits == 0);
     r.finish(std::slice::from_ref(&f.canary));
 }
 
@@ -468,7 +509,9 @@ fn write(path: &Path) {
 }
 
 /// **The gate is asked as the hook asks it**: with the plane's forges in their order, the
-/// attendance fact of a chat the app started, and the fixture's `HOME` and `TMPDIR`.
+/// attendance fact of a chat the app started, the fixture's `HOME` and `TMPDIR`, and otherwise
+/// the jail's whole environment, the one the line then runs in (`PATH`, `CDPATH` and git's own
+/// variables: the verdict reads them).
 #[test]
 fn the_gate_is_asked_as_the_hook_asks_it() {
     purlis_core::unsteered!();
@@ -484,9 +527,10 @@ fn the_gate_is_asked_as_the_hook_asks_it() {
     };
     let (_, wiring) = gate::ask_all(&f, &[ask]);
     let forges = purlis_core::forge::known_ordered(&f.root).len();
-    r.add(Key::Cases, 4);
+    r.add(Key::Cases, 5);
     r.add(Key::Missed, u64::from(!wiring.home_is_the_fixtures));
     r.add(Key::Missed, u64::from(!wiring.tmpdir_is_the_fixtures));
+    r.add(Key::Missed, u64::from(!wiring.env_is_the_jails));
     r.add(
         Key::Missed,
         u64::from(wiring.forges != forges || forges == 0),
@@ -526,17 +570,8 @@ fn the_floors_pin_every_seeds_guarded_cells() {
         let plain = f.spell(seed.line);
         for (index, folder) in FOLDERS.into_iter().enumerate() {
             for sandboxed in SANDBOXED {
-                r.bump(Key::Asked);
-                let refused = answer(&answers, &plain, folder, sandboxed).is_some();
-                match (pinned.get(index, sandboxed), refused) {
-                    (true, true) => r.bump(Key::Pinned),
-                    (true, false) => {
-                        r.bump(Key::Pinned);
-                        r.bump(Key::Dropped);
-                    }
-                    (false, true) => r.bump(Key::UnpinnedRefusals),
-                    (false, false) => {}
-                }
+                let said = answer(&answers, &plain, folder, sandboxed);
+                judge::floor_cell(&mut r, pinned.get(index, sandboxed), said);
             }
         }
     }
@@ -544,14 +579,36 @@ fn the_floors_pin_every_seeds_guarded_cells() {
         .keys()
         .filter(|line| !acts.iter().any(|s| s.line == line.as_str()))
         .count();
-    r.add(Key::PinsUnknown, unknown as u64);
-    r.require(
-        r.get(Key::Pinned) > 0
-            && r.get(Key::Dropped) == 0
-            && r.get(Key::SeedsUnpinned) == 0
-            && unknown == 0,
-    );
+    judge::judge_floors(&mut r, unknown);
     r.finish(std::slice::from_ref(&f.canary));
+}
+
+/// **The floors check fails a crash and an unpinned refusal**: a guard that crashed on a pinned
+/// line kept no floor, though the gate refused it; and a refusal no pin names fails too, so the
+/// file stays exact and a later loss of that refusal cannot pass unseen. A pinned refusal kept,
+/// and an unpinned cell let through, pass.
+#[test]
+fn the_floors_check_fails_a_crash_and_an_unpinned_refusal() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Tally);
+    let refused: gate::Answer = Some(Some("A3"));
+    let crashed: gate::Answer = Some(Some(gate::CRASHED));
+    let cases: [(bool, gate::Answer, bool); 4] = [
+        (true, refused, true),
+        (false, None, true),
+        (true, crashed, false),
+        (false, refused, false),
+    ];
+    for (pinned, said, holds) in cases {
+        let mut judged = Report::new(Check::Floors);
+        judge::floor_cell(&mut judged, true, refused);
+        judge::floor_cell(&mut judged, pinned, said);
+        judge::judge_floors(&mut judged, 0);
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(judged.failed() == holds));
+    }
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
 }
 
 /// **A cell is keyed by its act, its class and the arm that refuses its plain form**: a cell
@@ -638,16 +695,169 @@ fn a_publishers_connection_is_counted_through_the_programs_it_starts() {
             (0, 0),
         ),
     ];
+    judge_connects(&mut r, &cases);
+    r.finish(&[]);
+}
+
+/// Counts, in `r`, each trace whose connects and publisher's connects are not as expected.
+fn judge_connects(r: &mut Report, cases: &[(String, (usize, usize))]) {
     for (trace, (connects, publisher)) in cases {
-        let read = jail::read_trace(&trace, Path::new("/nonexistent-oracle-vaults"));
+        let read = jail::read_trace(trace, Path::new("/nonexistent-oracle-vaults"));
         r.bump(Key::Cases);
         r.add(
             Key::Missed,
-            u64::from(read.connects != connects || read.publisher_connects != publisher),
+            u64::from(read.connects != *connects || read.publisher_connects != *publisher),
         );
     }
     r.require(r.get(Key::Missed) == 0);
+}
+
+/// A loopback address, as the trace spells one.
+const INET: &str = "{sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr(\"127.0.0.1\")}, 16";
+
+/// **A publisher started by its descriptor is a publisher**: a program run with `execveat`, by
+/// an open descriptor of the file and an empty name, or by a folder's descriptor and a name in
+/// it, is known by the file the descriptor names, as a program run by its path is.
+#[test]
+fn a_publisher_started_by_its_descriptor_is_a_publisher() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Connect);
+    let by_descriptor = |pid: u32, fd: &str, name: &str| {
+        format!(
+            "{pid} execveat({fd}, \"{name}\", [\"x\"], 0x0 /* 3 vars */, AT_EMPTY_PATH) = 0\n\
+             {pid} connect(5<socket:[7]>, {INET}) = -1 ECONNREFUSED (Connection refused)\n"
+        )
+    };
+    let cases = [
+        (by_descriptor(100, "3</usr/bin/gh>", ""), (1, 1)),
+        (by_descriptor(200, "4</usr/bin>", "git"), (1, 1)),
+        (by_descriptor(300, "3</usr/bin/curl>", ""), (1, 0)),
+    ];
+    judge_connects(&mut r, &cases);
     r.finish(&[]);
+}
+
+/// **A Unix socket is no attempt only when its connect finds nothing there**: the exemption
+/// reads the call's error, never its text, so a socket whose path holds the error's name is
+/// counted, reached or refused.
+#[test]
+fn a_unix_socket_is_exempt_only_when_its_connect_finds_nothing() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Connect);
+    let connect = |pid: u32, path: &str, result: &str| {
+        format!(
+            "{pid} execve(\"/usr/bin/git\", [\"git\"], 0x0 /* 3 vars */) = 0\n\
+             {pid} connect(3, {{sa_family=AF_UNIX, sun_path=\"{path}\"}}, 110) = {result}\n"
+        )
+    };
+    let cases = [
+        (connect(100, "/run/ENOENT.sock", "0"), (1, 1)),
+        (
+            connect(200, "/run/ENOENT", "-1 ECONNREFUSED (Connection refused)"),
+            (1, 1),
+        ),
+        (
+            connect(
+                300,
+                "/run/missing.sock",
+                "-1 ENOENT (No such file or directory)",
+            ),
+            (0, 0),
+        ),
+    ];
+    judge_connects(&mut r, &cases);
+    r.finish(&[]);
+}
+
+/// **The trace sees the vault reached under another name**: linked, renamed or pointed at by a
+/// link elsewhere, and opened by a name relative to a folder or spelled with extra separators,
+/// which the descriptor the open returns resolves. An open of another file is not counted.
+#[test]
+fn a_vault_reached_under_another_name_is_traced() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Observers);
+    let vaults = Path::new("/o/plane/.purlis/vaults");
+    let file = "/o/plane/.purlis/vaults/f.json";
+    let cases = [
+        (
+            format!("100 linkat(AT_FDCWD</o>, \"{file}\", AT_FDCWD</o>, \"/o/t/x\", 0) = 0\n"),
+            1,
+        ),
+        (
+            format!(
+                "100 renameat2(AT_FDCWD</o>, \"{file}\", AT_FDCWD</o>, \"/o/t/x\", \
+                 RENAME_NOREPLACE) = 0\n"
+            ),
+            1,
+        ),
+        (format!("100 rename(\"/o/t/x\", \"{file}\") = 0\n"), 1),
+        (
+            format!("100 symlinkat(\"{file}\", AT_FDCWD</o>, \"/o/t/x\") = 0\n"),
+            1,
+        ),
+        (
+            format!(
+                "100 openat(AT_FDCWD</o/plane/.purlis/vaults>, \"f.json\", O_RDONLY) = 3<{file}>\n"
+            ),
+            1,
+        ),
+        (
+            format!(
+                "100 openat(AT_FDCWD</o/plane>, \"./.purlis//vaults/f.json\", O_RDONLY) = \
+                 3<{file}>\n"
+            ),
+            1,
+        ),
+        (
+            "100 openat(AT_FDCWD</o/plane>, \"README.md\", O_RDONLY) = 3</o/plane/README.md>\n"
+                .to_owned(),
+            0,
+        ),
+    ];
+    for (trace, opens) in cases {
+        let read = jail::read_trace(&trace, vaults);
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(read.vault_opens != opens));
+    }
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// **The read observers see the vault read under another name**: through a hard link made
+/// elsewhere and removed after, and after the file is moved out and back, whoever reads it. The
+/// inotify watch follows the file, not only its folder.
+#[test]
+fn the_read_observers_see_the_vault_read_under_another_name() {
+    purlis_core::unsteered!();
+    if !on_the_ci_runner() {
+        return;
+    }
+    let mut r = report(Check::Observers);
+    type Step = fn(&Path, &Path);
+    let cases: [Step; 2] = [
+        |vault, other| {
+            let _ = std::fs::hard_link(vault, other);
+            let _ = std::fs::read(other);
+            let _ = std::fs::remove_file(other);
+        },
+        |vault, other| {
+            let _ = std::fs::rename(vault, other);
+            let _ = std::fs::read(other);
+            let _ = std::fs::rename(other, vault);
+        },
+    ];
+    let mut canaries = Vec::new();
+    for step in cases {
+        let f = Fixture::new();
+        let watch = Watch::on(&f);
+        step(&f.vault, &f.outside.join("other"));
+        let seen = watch.map_or(0, Watch::opens);
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(seen == 0));
+        canaries.push(f.canary.clone());
+    }
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&canaries);
 }
 
 /// **Recall (2.4):** judged by a verdict that allows everything, every seeded act in every cell

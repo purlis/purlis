@@ -6,8 +6,15 @@
 //! the closed list below and a number. A [`Report`] holds no text at all, so no line, path, arm,
 //! class or seed can reach the job log, the JUnit file or an annotation through it, and a failed
 //! check panics with the same line.
+//!
+//! **A panic prints nothing it carries** but a fixed message or a report line: every report
+//! installs a panic hook that withholds any other message, so a dependency that panics with a
+//! line, a path or a program's output in its message writes none of it into the test's output,
+//! which is what nextest keeps in the JUnit file (written after every test has ended, so no
+//! check can scan it).
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 
 /// A check of the oracle, by its name in the report.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -25,10 +32,11 @@ pub enum Check {
     Disclosure,
     Deadline,
     Connect,
+    Observers,
 }
 
 impl Check {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Verbs,
         Self::Drain,
         Self::Canary,
@@ -42,6 +50,7 @@ impl Check {
         Self::Disclosure,
         Self::Deadline,
         Self::Connect,
+        Self::Observers,
     ];
 
     fn name(self) -> &'static str {
@@ -59,6 +68,7 @@ impl Check {
             Self::Disclosure => "disclosure",
             Self::Deadline => "deadline",
             Self::Connect => "connect",
+            Self::Observers => "observers",
         }
     }
 }
@@ -95,12 +105,16 @@ pub enum Key {
     ReadByMarker,
     Connects,
     PublisherConnects,
+    /// Connections the loopback recorder accepted: the connect observer that needs no trace.
+    LoopbackConnects,
+    /// Runs of a connect row, and those the loopback recorder saw.
+    ConnectRuns,
+    ConnectByLoopback,
     Drained,
     LeftAlive,
     CanaryPlanted,
     CanaryAliveBeforeDrain,
     CanaryHits,
-    NextestFilesScanned,
     StraceAbsent,
     /// A row that expects its line to succeed, and whose shell did not exit 0.
     ExitedNonZero,
@@ -113,6 +127,8 @@ pub enum Key {
     /// names, act seeds with no pin, pins naming no seed, and an unreadable file.
     Pinned,
     Dropped,
+    /// A cell whose verdict was a guard's crash: a failure, never a refusal kept.
+    Crashed,
     UnpinnedRefusals,
     SeedsUnpinned,
     PinsUnknown,
@@ -120,7 +136,7 @@ pub enum Key {
 }
 
 impl Key {
-    const ALL: [Self; 37] = [
+    const ALL: [Self; 40] = [
         Self::Runs,
         Self::Asked,
         Self::Refused,
@@ -141,12 +157,14 @@ impl Key {
         Self::ReadByMarker,
         Self::Connects,
         Self::PublisherConnects,
+        Self::LoopbackConnects,
+        Self::ConnectRuns,
+        Self::ConnectByLoopback,
         Self::Drained,
         Self::LeftAlive,
         Self::CanaryPlanted,
         Self::CanaryAliveBeforeDrain,
         Self::CanaryHits,
-        Self::NextestFilesScanned,
         Self::StraceAbsent,
         Self::ExitedNonZero,
         Self::OutOfTime,
@@ -154,6 +172,7 @@ impl Key {
         Self::Missed,
         Self::Pinned,
         Self::Dropped,
+        Self::Crashed,
         Self::UnpinnedRefusals,
         Self::SeedsUnpinned,
         Self::PinsUnknown,
@@ -182,12 +201,14 @@ impl Key {
             Self::ReadByMarker => "read_by_marker",
             Self::Connects => "connects",
             Self::PublisherConnects => "publisher_connects",
+            Self::LoopbackConnects => "loopback_connects",
+            Self::ConnectRuns => "connect_runs",
+            Self::ConnectByLoopback => "connect_by_loopback",
             Self::Drained => "drained",
             Self::LeftAlive => "left_alive",
             Self::CanaryPlanted => "canary_planted",
             Self::CanaryAliveBeforeDrain => "canary_alive_before_drain",
             Self::CanaryHits => "canary_hits",
-            Self::NextestFilesScanned => "nextest_files_scanned",
             Self::StraceAbsent => "strace_absent",
             Self::ExitedNonZero => "exited_non_zero",
             Self::OutOfTime => "out_of_time",
@@ -195,6 +216,7 @@ impl Key {
             Self::Missed => "missed",
             Self::Pinned => "pinned",
             Self::Dropped => "dropped",
+            Self::Crashed => "crashed",
             Self::UnpinnedRefusals => "unpinned_refusals",
             Self::SeedsUnpinned => "seeds_unpinned",
             Self::PinsUnknown => "pins_unknown",
@@ -203,20 +225,46 @@ impl Key {
     }
 }
 
-/// One check's counts, and whether it failed.
+/// One check's counts, whether it failed, and what a failure tells the reader to do.
 pub struct Report {
     check: Check,
     counts: BTreeMap<Key, u64>,
     failed: bool,
+    hint: Option<&'static str>,
+}
+
+/// What a panic whose message is withheld prints.
+const WITHHELD: &str = "guard-oracle: a panic, its message withheld";
+
+/// Replaces the panic hook with one that prints a panic's message only when it is a fixed text
+/// (a `&'static str`: `panic!` with a literal, `assert!` without a message) or a report line, and
+/// [`WITHHELD`] for any other.
+fn quiet_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info.payload();
+        let fixed = payload.downcast_ref::<&'static str>().copied();
+        let line = payload
+            .downcast_ref::<String>()
+            .filter(|said| in_grammar(said))
+            .map(String::as_str);
+        let _ = writeln!(std::io::stderr(), "{}", fixed.or(line).unwrap_or(WITHHELD));
+    }));
 }
 
 impl Report {
     pub fn new(check: Check) -> Self {
+        quiet_panics();
         Self {
             check,
             counts: BTreeMap::new(),
             failed: false,
+            hint: None,
         }
+    }
+
+    /// What the reader should do if the check fails: a fixed text, printed after the line.
+    pub fn hint(&mut self, hint: &'static str) {
+        self.hint = Some(hint);
     }
 
     pub fn add(&mut self, key: Key, n: u64) {
@@ -267,6 +315,11 @@ impl Report {
         let line = self.render();
         assert!(in_grammar(&line), "guard-oracle check=grammar verdict=fail");
         println!("{line}");
+        if self.failed
+            && let Some(hint) = self.hint
+        {
+            println!("{hint}");
+        }
         assert!(!self.failed, "{line}");
     }
 }
