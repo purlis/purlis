@@ -15,6 +15,9 @@ pub(crate) const HTML: &str = "https://github.com/acme/app";
 /// The repo's id, which [`crate::FakeForge`]'s `GET repos/acme/app` answers and GitHub's `Link`
 /// header names pages by (`repositories/41/…`).
 pub(crate) const REPO_ID: u64 = 41;
+/// `acme/app`'s default branch: a closing keyword in a pull request's body links an issue only
+/// when the pull request is to it, and only a merge into it closes the issue.
+pub(crate) const DEFAULT_BRANCH: &str = "main";
 
 /// The one user the fake knows: every token is octocat's.
 pub(crate) fn user() -> Value {
@@ -27,6 +30,85 @@ pub(crate) fn user() -> Value {
         "url": "https://api.github.com/users/octocat",
         "html_url": "https://github.com/octocat",
     })
+}
+
+/// **The signed-in user's permission on `acme/app`**: GitHub's five repository roles, each
+/// holding the rights of the ones before it. REST's `repos/{o}/{r}` reads it as `permissions`,
+/// GraphQL's `viewerPermission` by its name. The fake's default is `admin`: octocat owns the repo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Permission {
+    Pull,
+    Triage,
+    Push,
+    Maintain,
+    Admin,
+}
+
+impl Permission {
+    /// The permission GitHub's REST names `name` (`pull`, `triage`, `push`, `maintain`,
+    /// `admin`, as its collaborator routes take them).
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name {
+            "pull" => Some(Self::Pull),
+            "triage" => Some(Self::Triage),
+            "push" => Some(Self::Push),
+            "maintain" => Some(Self::Maintain),
+            "admin" => Some(Self::Admin),
+            _ => None,
+        }
+    }
+
+    /// REST's `permissions` object: each right this role holds.
+    pub(crate) fn rights_json(self) -> Value {
+        json!({
+            "admin": self >= Self::Admin,
+            "maintain": self >= Self::Maintain,
+            "push": self >= Self::Push,
+            "triage": self >= Self::Triage,
+            "pull": true,
+        })
+    }
+
+    /// GraphQL's `RepositoryPermission`.
+    pub(crate) fn graphql_name(self) -> &'static str {
+        match self {
+            Self::Pull => "READ",
+            Self::Triage => "TRIAGE",
+            Self::Push => "WRITE",
+            Self::Maintain => "MAINTAIN",
+            Self::Admin => "ADMIN",
+        }
+    }
+}
+
+/// **The issues `text` closes**, by number, in the order it first names them: a closing keyword
+/// (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved`, in
+/// any case, with an optional colon), then whitespace, then `#N`, `acme/app#N` or
+/// `https://github.com/acme/app/issues/N`, as GitHub's "Linking a pull request to an issue"
+/// documents them. A reference to another repository is left out: the fake holds `acme/app`
+/// alone. Whether a number is an issue is the caller's to check ([`Repo::closing_issues`]).
+pub(crate) fn closing_references(text: &str) -> Vec<u64> {
+    let keyword = regex::Regex::new(
+        r"(?i)(?:^|[^\w])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:(?:([\w.-]+/[\w.-]+))?#(\d+)|https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+))\b",
+    )
+    .expect("a regex");
+    let mut numbers = Vec::new();
+    for found in keyword.captures_iter(text) {
+        let (repo, number) = match (found.get(2), found.get(4)) {
+            (Some(n), _) => (found.get(1), n),
+            (None, Some(n)) => (found.get(3), n),
+            (None, None) => continue,
+        };
+        if repo.is_some_and(|r| !r.as_str().eq_ignore_ascii_case("acme/app")) {
+            continue;
+        }
+        if let Ok(number) = number.as_str().parse::<u64>()
+            && !numbers.contains(&number)
+        {
+            numbers.push(number);
+        }
+    }
+    numbers
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +312,8 @@ pub(crate) struct Repo {
     pub(crate) queue_method: MergeMethod,
     /// The repository's "automatically delete head branches" setting, off as GitHub's default.
     pub(crate) delete_branch_on_merge: bool,
+    /// The signed-in user's permission on the repo, `admin` until a test sets another.
+    pub(crate) permission: Permission,
     /// Ids of comments, events and labels, from one counter, as GitHub's are unique.
     next_id: u64,
 }
@@ -264,6 +348,7 @@ impl Default for Repo {
             queue_required: BTreeSet::new(),
             queue_method: MergeMethod::Merge,
             delete_branch_on_merge: false,
+            permission: Permission::Admin,
             next_id: 100,
         };
         for (name, color, description) in defaults {
@@ -403,6 +488,81 @@ impl Repo {
                 self.event(target, at, EventKind::CrossReferenced(from));
             }
         }
+    }
+
+    /// **The issues pull request `number` closes when it merges**, as GraphQL's
+    /// `closingIssuesReferences` lists them: those its body names with a closing keyword
+    /// ([`closing_references`]) that are issues of the repo, not pull requests. None where the
+    /// pull request is to another branch than the default one, where GitHub ignores the
+    /// keywords.
+    pub(crate) fn closing_issues(&self, number: u64) -> Vec<u64> {
+        let Some(item) = self.items.get(&number) else {
+            return Vec::new();
+        };
+        if item.pull.as_ref().is_none_or(|p| p.base != DEFAULT_BRANCH) {
+            return Vec::new();
+        }
+        closing_references(item.body.as_deref().unwrap_or_default())
+            .into_iter()
+            .filter(|n| self.items.get(n).is_some_and(|i| i.pull.is_none()))
+            .collect()
+    }
+
+    /// **Closes the issues merged pull request `number` closes**, each still open one as
+    /// `completed` with its `closed` event, as GitHub does when the pull request merges into
+    /// the default branch.
+    pub(crate) fn close_what_it_closes(&mut self, number: u64, at: Duration) {
+        for issue in self.closing_issues(number) {
+            let Some(item) = self.items.get_mut(&issue) else {
+                continue;
+            };
+            if item.state != State::Open {
+                continue;
+            }
+            item.state = State::Closed;
+            item.state_reason = Some("completed".to_owned());
+            item.closed_at = Some(at);
+            self.event(issue, at, EventKind::Closed(Some("completed".to_owned())));
+        }
+    }
+
+    /// `acme/app` as REST's `repos/acme/app` reads it, with the signed-in user's
+    /// `permissions`.
+    pub(crate) fn repo_json(&self) -> Value {
+        let owner = json!({
+            "login": "acme",
+            "id": 2,
+            "node_id": "O_acme",
+            "type": "Organization",
+            "site_admin": false,
+            "url": "https://api.github.com/users/acme",
+            "html_url": "https://github.com/acme",
+        });
+        json!({
+            "id": REPO_ID,
+            "node_id": "R_acme_app",
+            "name": "app",
+            "full_name": "acme/app",
+            "owner": owner,
+            "private": false,
+            "visibility": "public",
+            "fork": false,
+            "archived": false,
+            "disabled": false,
+            "html_url": HTML,
+            "url": API,
+            "clone_url": format!("{HTML}.git"),
+            "default_branch": DEFAULT_BRANCH,
+            "has_issues": true,
+            "has_projects": false,
+            "has_wiki": false,
+            "delete_branch_on_merge": self.delete_branch_on_merge,
+            "allow_merge_commit": true,
+            "allow_squash_merge": true,
+            "allow_rebase_merge": true,
+            "allow_auto_merge": false,
+            "permissions": self.permission.rights_json(),
+        })
     }
 
     // ---- JSON ----
@@ -753,5 +913,75 @@ mod tests {
             stamp(Duration::from_secs(86_400 * 365)),
             "2027-01-01T00:00:00Z"
         );
+    }
+
+    #[test]
+    fn every_closing_keyword_in_any_case_names_an_issue_by_each_of_githubs_spellings() {
+        for keyword in [
+            "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves",
+            "resolved", "CLOSES", "Fixes", "rEsOlVeD",
+        ] {
+            assert_eq!(
+                closing_references(&format!("{keyword} #4")),
+                [4],
+                "{keyword}"
+            );
+            assert_eq!(
+                closing_references(&format!("{keyword}: #4")),
+                [4],
+                "{keyword}:"
+            );
+        }
+        assert_eq!(
+            closing_references(
+                "Closes #4, fixes acme/app#5\nResolves https://github.com/acme/app/issues/6\n\
+                 Fixes ACME/App#7 and closes #4"
+            ),
+            [4, 5, 6, 7],
+            "each spelling, in the order first named, once each"
+        );
+    }
+
+    #[test]
+    fn a_mention_without_a_closing_keyword_or_of_another_repo_closes_nothing() {
+        for text in [
+            "See #4",
+            "Related to #4",
+            "Unfixes #4",
+            "prefixes #4",
+            "Closes #4abc",
+            "Closes other/proj#4",
+            "Fixes https://github.com/other/proj/issues/4",
+            "Fixes https://github.com/acme/app/pull/4",
+            "Closes 4",
+        ] {
+            assert_eq!(closing_references(text), Vec::<u64>::new(), "{text}");
+        }
+    }
+
+    #[test]
+    fn each_role_holds_the_rights_of_the_ones_before_it() {
+        let rights = |name: &str| Permission::parse(name).expect("a role").rights_json();
+        assert_eq!(
+            rights("pull"),
+            json!({"admin": false, "maintain": false, "push": false, "triage": false, "pull": true})
+        );
+        assert_eq!(
+            rights("triage"),
+            json!({"admin": false, "maintain": false, "push": false, "triage": true, "pull": true})
+        );
+        assert_eq!(
+            rights("push"),
+            json!({"admin": false, "maintain": false, "push": true, "triage": true, "pull": true})
+        );
+        assert_eq!(
+            rights("maintain"),
+            json!({"admin": false, "maintain": true, "push": true, "triage": true, "pull": true})
+        );
+        assert_eq!(
+            rights("admin"),
+            json!({"admin": true, "maintain": true, "push": true, "triage": true, "pull": true})
+        );
+        assert_eq!(Permission::parse("write"), None, "REST's word is push");
     }
 }

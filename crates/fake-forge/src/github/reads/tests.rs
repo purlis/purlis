@@ -723,3 +723,268 @@ fn a_query_key_the_new_paths_do_not_read_is_an_unknown_row() {
         ]
     );
 }
+
+// ---- the repo's own read (#739) ----
+
+#[test]
+fn the_repo_read_gives_the_signed_in_users_permissions_as_a_test_sets_them() {
+    let fx = Fx::new();
+    let read = || {
+        let answer = fx.send("GET", &format!("{ROOT}repos/acme/app"), vec![], &[]);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.body
+    };
+    let repo = read();
+    assert_eq!(repo["full_name"], "acme/app");
+    assert_eq!(repo["default_branch"], "main");
+    assert_eq!(
+        repo["permissions"],
+        json!({"admin": true, "maintain": true, "push": true, "triage": true, "pull": true}),
+        "octocat owns the repo"
+    );
+    fx.forge.set_permission("triage");
+    assert_eq!(
+        read()["permissions"],
+        json!({"admin": false, "maintain": false, "push": false, "triage": true, "pull": true})
+    );
+    fx.forge.set_permission("pull");
+    assert_eq!(
+        read()["permissions"],
+        json!({"admin": false, "maintain": false, "push": false, "triage": false, "pull": true})
+    );
+    fx.no_unknown();
+}
+
+#[test]
+#[should_panic(expected = "\"write\" is none of pull, triage, push, maintain, admin")]
+fn a_permission_github_has_no_rest_name_for_is_refused() {
+    Fx::new().forge.set_permission("write");
+}
+
+// ---- the recorded answers' shapes (phase A's rule) ----
+
+const RECORDINGS: &str = "../purlis-core/tests/forge_contract/github";
+
+/// Where `fake` lacks a key `recorded` has, or holds another kind of value there. A `null` in
+/// the recording says nothing of the kind; a list's first items are compared.
+fn shape_gaps(recorded: &Value, fake: &Value, at: &str, gaps: &mut Vec<String>) {
+    match (recorded, fake) {
+        (Value::Null, _) => {}
+        (Value::Object(r), Value::Object(f)) => {
+            for (key, value) in r {
+                let here = format!("{at}.{key}");
+                match f.get(key) {
+                    Some(f) => shape_gaps(value, f, &here, gaps),
+                    None => gaps.push(format!("{here} is missing")),
+                }
+            }
+        }
+        (Value::Array(r), Value::Array(f)) => match (r.first(), f.first()) {
+            (Some(r), Some(f)) => shape_gaps(r, f, &format!("{at}[]"), gaps),
+            (Some(_), None) => gaps.push(format!("{at} is an empty list")),
+            _ => {}
+        },
+        (Value::Bool(_), Value::Bool(_))
+        | (Value::Number(_), Value::Number(_))
+        | (Value::String(_), Value::String(_)) => {}
+        (r, f) => gaps.push(format!("{at} is {f}, where the recording has {r}")),
+    }
+}
+
+/// An exchange's fields as a JSON object: a `typed` field read as JSON, a `text` one as a
+/// string.
+fn fields(exchange: &Value) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    for field in exchange["call"]["fields"].as_array().into_iter().flatten() {
+        let (kind, pair) = field
+            .as_object()
+            .and_then(|f| f.iter().next())
+            .expect("a field");
+        let (k, v) = (pair[0].as_str().unwrap(), pair[1].as_str().unwrap());
+        let value = if kind == "typed" {
+            serde_json::from_str(v).unwrap_or_else(|_| json!(v))
+        } else {
+            json!(v)
+        };
+        out.insert(k.to_owned(), value);
+    }
+    out
+}
+
+/// Replays each exchange of `recordings/github/<name>.json` that `pick` takes (by its REST
+/// path, or `graphql`) against the fake, with `acme/api` read as `acme/app`, and returns where
+/// an answer's shape is not the recorded one: the whole answer for REST, the part at `pointer`
+/// for GraphQL. `adjust` changes the fields first (a `sha` the fake's head must match). Asserts
+/// it replayed at least one.
+fn recorded_shape_gaps(
+    fx: &Fx,
+    name: &str,
+    pick: &dyn Fn(&str) -> bool,
+    pointer: &str,
+    adjust: &dyn Fn(&mut serde_json::Map<String, Value>),
+) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(RECORDINGS)
+        .join(format!("{name}.json"));
+    let recording: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("the recording reads"))
+            .expect("the recording is JSON");
+    let mut gaps = Vec::new();
+    let mut replayed = 0;
+    for exchange in recording["exchanges"].as_array().expect("exchanges") {
+        let endpoint = &exchange["call"]["endpoint"];
+        let (method, below) = match endpoint["rest"]["path"].as_str() {
+            Some(p) => (
+                endpoint["rest"]["method"].as_str().unwrap_or("GET"),
+                p.replacen("repos/acme/api", "repos/acme/app", 1),
+            ),
+            None if endpoint == "graphql" => ("POST", "graphql".to_owned()),
+            None => continue,
+        };
+        if !pick(&below) {
+            continue;
+        }
+        let mut sent = fields(exchange);
+        adjust(&mut sent);
+        let body = if below == "graphql" {
+            let query = sent.remove("query").expect("a query");
+            if sent.get("name") == Some(&json!("api")) {
+                sent.insert("name".to_owned(), json!("app"));
+            }
+            json!({"query": query, "variables": sent})
+        } else if sent.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(sent)
+        };
+        let bytes = if body.is_null() {
+            Vec::new()
+        } else {
+            body.to_string().into_bytes()
+        };
+        let answer = fx.send(method, &format!("{ROOT}{below}"), vec![], &bytes);
+        assert!(
+            (200..300).contains(&answer.status) && answer.body.get("errors").is_none(),
+            "{name}: {method} {below} answered {}: {}",
+            answer.status,
+            answer.body
+        );
+        let out = exchange["reply"]["out"]
+            .as_str()
+            .expect("a recorded answer");
+        let recorded: Value = serde_json::from_str(out).expect("the recorded answer is JSON");
+        let (recorded, fake) = if below == "graphql" {
+            (
+                recorded
+                    .pointer(pointer)
+                    .expect("the recorded part")
+                    .clone(),
+                answer.body.pointer(pointer).cloned().unwrap_or(Value::Null),
+            )
+        } else {
+            (recorded, answer.body)
+        };
+        shape_gaps(
+            &recorded,
+            &fake,
+            &format!("{name}: {method} {below}"),
+            &mut gaps,
+        );
+        replayed += 1;
+    }
+    assert!(replayed > 0, "{name} has no exchange to replay");
+    gaps
+}
+
+#[test]
+fn the_fakes_repo_merge_and_closed_issue_answers_have_the_shapes_the_github_recordings_hold() {
+    let keep = |_: &mut serde_json::Map<String, Value>| {};
+
+    // The repo's own read, with `permissions`, as two recordings hold it.
+    let fx = Fx::new();
+    fx.forge.set_permission("triage");
+    for name in ["about", "fork_for"] {
+        let gaps = recorded_shape_gaps(&fx, name, &|p| p == "repos/acme/app", "", &keep);
+        assert!(gaps.is_empty(), "{gaps:#?}");
+    }
+
+    // `merge_at` merges pull request 12, pinning its head.
+    let fx = Fx::new();
+    for n in 1..=11 {
+        fx.open_issue(&format!("Issue {n}"));
+    }
+    let head = fx.branch("api-2", "api.txt", "2");
+    let made = fx.call(
+        "POST",
+        "pulls",
+        &json!({"title": "api-2", "head": "api-2", "base": "main", "body": "Closes #11"}),
+    );
+    assert_eq!(made.body["number"], 12, "{}", made.body);
+    let gaps = recorded_shape_gaps(&fx, "merge_at", &|p| p.ends_with("/merge"), "", &|sent| {
+        sent.insert("sha".to_owned(), json!(head));
+    });
+    assert!(gaps.is_empty(), "{gaps:#?}");
+    assert_eq!(fx.get("issues/11").body["state_reason"], "completed");
+
+    // `read` reads issue 12, labelled and in a milestone, which pull request 20 closed by
+    // merging; its GraphQL lists that pull request among `closedByPullRequestsReferences`.
+    let fx = Fx::new();
+    for n in 1..=19 {
+        fx.open_issue(&format!("Issue {n}"));
+    }
+    let made = fx.call(
+        "POST",
+        "milestones",
+        &json!({"title": "v1", "due_on": "2026-10-31T07:00:00Z"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.body);
+    let patched = fx.call(
+        "PATCH",
+        "issues/12",
+        &json!({"labels": ["ws:alpha"], "milestone": 1}),
+    );
+    assert_eq!(patched.status, 200, "{}", patched.body);
+    fx.branch("fix", "fix.txt", "fixed");
+    let made = fx.call(
+        "POST",
+        "pulls",
+        &json!({"title": "Fix", "head": "fix", "base": "main", "body": "Fixes #12"}),
+    );
+    assert_eq!(made.body["number"], 20, "{}", made.body);
+    assert_eq!(fx.call("PUT", "pulls/20/merge", &json!({})).status, 200);
+    let gaps = recorded_shape_gaps(&fx, "read", &|p| p == "repos/acme/app/issues/12", "", &keep);
+    // The two the model has no objects for: nothing in the fake assigns an issue or gives it a
+    // type (`graphql::resolve` answers `assignees` empty and `issueType` null for the same
+    // reason). Every key of the closing (`state`, `state_reason`) is the recording's.
+    assert_eq!(
+        gaps,
+        [
+            "read: GET repos/acme/app/issues/12.assignees is an empty list",
+            "read: GET repos/acme/app/issues/12.type is missing",
+        ],
+    );
+    let gaps = recorded_shape_gaps(
+        &fx,
+        "read",
+        &|p| p == "graphql",
+        "/data/repository/issue/closedByPullRequestsReferences",
+        &keep,
+    );
+    assert!(gaps.is_empty(), "{gaps:#?}");
+    let read = fx.send(
+        "POST",
+        &format!("{ROOT}graphql"),
+        vec![],
+        json!({"query": "{ repository(owner: \"acme\", name: \"app\") { issue(number: 12) { \
+                closedByPullRequestsReferences(first: 5, includeClosedPrs: true) { nodes { number state } } } } }"})
+        .to_string()
+        .as_bytes(),
+    );
+    assert_eq!(
+        read.body["data"]["repository"]["issue"]["closedByPullRequestsReferences"]["nodes"],
+        json!([{"number": 20, "state": "MERGED"}]),
+        "{}",
+        read.body
+    );
+    fx.no_unknown();
+}
