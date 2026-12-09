@@ -1,3 +1,6 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
 # The guard oracle's floors (plan sections 2.5 and 2.7), read by the `guard_oracle` test target
 # (`crates/purlis-core/tests/guard_oracle`). Its home until the one required press moves it to
 # `.github/guard-oracle/floors.toml` (P1). A change to a floor is a pull request of its own.
