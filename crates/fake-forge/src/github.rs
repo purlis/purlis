@@ -289,7 +289,21 @@ impl Req<'_> {
     /// `items` paged as `per_page` and `page` ask (30 a page by default, at most 100), with
     /// GitHub's `Link` header where there is more than one page.
     fn page(&self, items: Vec<Value>) -> Reply {
-        let (slice, link) = self.slice(items);
+        self.page_as(items, Paging::Counted)
+    }
+
+    /// `items` paged as [`Self::page`] pages them, with the `Link` header GitHub's commit list
+    /// (`GET commits`) sends, which does not count: a full page has `next` and `last` (the
+    /// list's true last page) even when nothing follows it, a short page has neither, and a
+    /// page after the first has `first` and `prev`. Captured from github.com on 2026-12-09:
+    /// two commits at `per_page=2` read `next` page 2 and `last` page 1, five at `per_page=2`
+    /// read `next` 2 and `last` 3, and one at `per_page=2` reads no `Link`.
+    fn commit_page(&self, items: Vec<Value>) -> Reply {
+        self.page_as(items, Paging::Commits)
+    }
+
+    fn page_as(&self, items: Vec<Value>, paging: Paging) -> Reply {
+        let (slice, link) = self.slice_as(items, paging);
         let reply = answer(200, &Value::Array(slice));
         match link {
             Some(link) => reply.with_header("Link", &link),
@@ -300,6 +314,11 @@ impl Req<'_> {
     /// The page of `items` that `per_page` and `page` ask for, and the `Link` header's value
     /// where there is more than one page.
     fn slice(&self, items: Vec<Value>) -> (Vec<Value>, Option<String>) {
+        self.slice_as(items, Paging::Counted)
+    }
+
+    /// [`Self::slice`], with the `Link` header written as `paging` says.
+    fn slice_as(&self, items: Vec<Value>, paging: Paging) -> (Vec<Value>, Option<String>) {
         let per = self
             .query
             .get("per_page")
@@ -314,7 +333,11 @@ impl Req<'_> {
             .max(1);
         let last = items.len().div_ceil(per).max(1);
         let slice: Vec<Value> = items.into_iter().skip((page - 1) * per).take(per).collect();
-        if last == 1 && page == 1 {
+        let full = slice.len() == per;
+        if paging == Paging::Commits && !full && page == 1 {
+            return (slice, None);
+        }
+        if paging == Paging::Counted && last == 1 && page == 1 {
             return (slice, None);
         }
         let kept = self.query.without_page();
@@ -326,6 +349,17 @@ impl Req<'_> {
             )
         };
         let mut links = Vec::new();
+        if paging == Paging::Commits {
+            if full {
+                links.push(link(page + 1, "next"));
+                links.push(link(last, "last"));
+            }
+            if page > 1 {
+                links.push(link(1, "first"));
+                links.push(link(page - 1, "prev"));
+            }
+            return (slice, Some(links.join(", ")));
+        }
         if page > 1 {
             links.push(link(page - 1, "prev"));
         }
@@ -338,6 +372,15 @@ impl Req<'_> {
         }
         (slice, Some(links.join(", ")))
     }
+}
+
+/// How a list's `Link` header is written ([`Req::page`], [`Req::commit_page`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Paging {
+    /// From the list's count: `next` and `last` only while a page follows.
+    Counted,
+    /// As GitHub's commit list writes it, by whether the page is full.
+    Commits,
 }
 
 /// A list of label names from a body: `["a"]`, `{"labels": ["a"]}`, or either with

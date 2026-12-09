@@ -332,7 +332,8 @@ impl FakeForge {
     // ---- commits ----
 
     /// `commits`: from `?sha=` (the default branch where it is absent), newest first, only those
-    /// changing `?path=` where it is given.
+    /// changing `?path=` where it is given, paged with the `Link` header GitHub's commit list
+    /// writes ([`Req::commit_page`]).
     fn commits(&self, req: &Req) -> Reply {
         let from = req.query.get("sha").unwrap_or_else(|| "main".into());
         let path = req.query.get("path");
@@ -340,7 +341,7 @@ impl FakeForge {
         let Some(sha) = git::resolve(&self.bare, &from, "commit") else {
             return not_found(COMMITS);
         };
-        req.page(git::history(&self.bare, &sha, path.as_deref()))
+        req.commit_page(git::history(&self.bare, &sha, path.as_deref()))
     }
 
     /// `git/ref/heads/{branch}`: the branch's ref and the commit it points at. A tag, an object id

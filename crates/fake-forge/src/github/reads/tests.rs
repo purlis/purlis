@@ -598,6 +598,57 @@ fn commits_lists_newest_first_from_the_default_branch_a_named_one_and_by_path() 
     fx.no_unknown();
 }
 
+/// GitHub's commit list does not count: a full page names a `next` page and the true `last`
+/// one even when nothing follows, and a short page names neither (captured from github.com on
+/// 2026-12-09; the forge-live scenario `j4-push-and-repush` read it from the real forge).
+#[test]
+fn the_commit_list_links_a_next_page_after_every_full_page_as_github_does() {
+    let fx = Fx::new();
+    let first = fx.forge.tip("main").unwrap();
+    let second = fx.commit(&first, "a.txt", "a");
+    let third = fx.commit(&second, "b.txt", "b");
+    fx.set("live/1/two", &second);
+    fx.set("live/1/three", &third);
+    let url = |query: &str| format!("<https://api.github.com/repositories/41/commits?{query}>");
+
+    let whole = fx.get("commits?sha=live/1/two&per_page=2");
+    assert_eq!(shas(&whole.body), [second.clone(), first.clone()]);
+    assert_eq!(
+        whole.header("Link").map(str::to_owned),
+        Some(format!(
+            "{}; rel=\"next\", {}; rel=\"last\"",
+            url("sha=live/1/two&per_page=2&page=2"),
+            url("sha=live/1/two&per_page=2&page=1"),
+        ))
+    );
+    assert_eq!(
+        fx.get("commits?sha=live/1/two&per_page=3").header("Link"),
+        None,
+        "a short first page names no other"
+    );
+    let after = fx.get("commits?sha=live/1/two&per_page=2&page=2");
+    assert_eq!(shas(&after.body), Vec::<String>::new());
+    assert_eq!(
+        after.header("Link").map(str::to_owned),
+        Some(format!(
+            "{}; rel=\"first\", {}; rel=\"prev\"",
+            url("sha=live/1/two&per_page=2&page=1"),
+            url("sha=live/1/two&per_page=2&page=1"),
+        ))
+    );
+    assert_eq!(
+        fx.get("commits?sha=live/1/three&per_page=2")
+            .header("Link")
+            .map(str::to_owned),
+        Some(format!(
+            "{}; rel=\"next\", {}; rel=\"last\"",
+            url("sha=live/1/three&per_page=2&page=2"),
+            url("sha=live/1/three&per_page=2&page=2"),
+        ))
+    );
+    fx.no_unknown();
+}
+
 #[test]
 fn git_ref_heads_reads_a_branch_with_slashes_and_not_a_tag_or_a_sha() {
     let fx = Fx::new();
