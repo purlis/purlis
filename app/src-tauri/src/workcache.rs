@@ -112,7 +112,10 @@ impl Fill {
         let held = match self.cache.read(&place) {
             Ok(held) => held,
             Err(why) => {
-                self.tell(key, format!("its items could not be read from the cache: {why}"));
+                self.tell(
+                    key,
+                    format!("its items could not be read from the cache: {why}"),
+                );
                 return 0;
             }
         };
@@ -137,7 +140,9 @@ impl Fill {
             }
         };
         let rights = u32::from(!lock(&self.state).rights_read.contains(key));
-        u32::try_from(next).unwrap_or(u32::MAX).saturating_add(rights)
+        u32::try_from(next)
+            .unwrap_or(u32::MAX)
+            .saturating_add(rights)
     }
 
     /// Reads the person's rights on `key`'s repo and keeps them beside its items.

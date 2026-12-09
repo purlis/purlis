@@ -3054,10 +3054,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // it, so none learns a private repo's items through it, and none writes it, so none plants
     // an item the window then shows as the forge's.
     for data in Homes::data_homes(machine) {
-        for dir in [
-            crate::forgewire::OBJECT_CACHE_DIR,
-            crate::work::cache::DIR,
-        ] {
+        for dir in [crate::forgewire::OBJECT_CACHE_DIR, crate::work::cache::DIR] {
             paths.push(Denial {
                 class: Class::Integrity,
                 path: data.join(dir),

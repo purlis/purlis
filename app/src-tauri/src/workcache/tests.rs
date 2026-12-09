@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::backend::{
-    About, ItemPage, Issues, LIST_PAGES, Priority, PushProtection, Since, Visibility,
+    About, Issues, ItemPage, LIST_PAGES, Priority, PushProtection, Since, Visibility,
 };
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forge::poll::WatchKey;
@@ -197,7 +197,11 @@ fn a_repos_first_round_is_the_first_fill_and_each_later_one_reads_from_its_curso
     );
     let (dir, fill) = fill_over(&fake);
 
-    assert_eq!(fill.round(&api()), 1, "a page of changes is the next round's read");
+    assert_eq!(
+        fill.round(&api()),
+        1,
+        "a page of changes is the next round's read"
+    );
     let me = Some(api().account);
     assert_eq!(
         fake.asked(),
@@ -220,7 +224,10 @@ fn a_repos_first_round_is_the_first_fill_and_each_later_one_reads_from_its_curso
     assert_eq!(first.cursor(), Some("2026-12-01T00:00:00Z"));
     assert_eq!(
         numbers(&first),
-        ["github:github.com/acme/api#1", "github:github.com/acme/api#2"]
+        [
+            "github:github.com/acme/api#1",
+            "github:github.com/acme/api#2"
+        ]
     );
 
     assert_eq!(fill.round(&api()), 1);
@@ -237,7 +244,11 @@ fn a_repos_first_round_is_the_first_fill_and_each_later_one_reads_from_its_curso
     let later = held(&dir, &place());
     assert_eq!(later.cursor(), Some("2027-01-15T07:00:00Z"));
     assert_eq!(later.items().len(), 2, "a later page keeps the rest");
-    assert_eq!(later.items()[1].state, State::Open, "and updates what it names");
+    assert_eq!(
+        later.items()[1].state,
+        State::Open,
+        "and updates what it names"
+    );
 }
 
 /// c9, c12: the repo read the fill makes keeps the person's rights beside the items, for the

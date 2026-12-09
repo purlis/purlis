@@ -351,14 +351,21 @@ fn a_repos_rights_and_skipped_rows_survive_its_pages_and_a_reopen() {
     );
     assert_eq!(held.skipped(), 3, "each fill's skipped rows are counted");
     assert_eq!(held.cursor(), Some("2026-12-01T10:00:00Z"));
-    assert_eq!(titles(&held), [("github:github.com/acme/api#12", "Port the picker")]);
+    assert_eq!(
+        titles(&held),
+        [("github:github.com/acme/api#12", "Port the picker")]
+    );
 }
 
 #[test]
 fn every_place_the_cache_holds_is_listed_and_a_stranger_file_is_not() {
     let tmp = tempfile::tempdir().unwrap();
     let cache = ItemCache::at(tmp.path());
-    assert_eq!(cache.every_place().unwrap(), [], "nothing before the first fill");
+    assert_eq!(
+        cache.every_place().unwrap(),
+        [],
+        "nothing before the first fill"
+    );
     let web = Place::github("github.com", "acme/web").unwrap();
     cache.upsert_counting(&api(), &[], Some("c"), 4).unwrap();
     cache.upsert(&web, &[], Some("d")).unwrap();
