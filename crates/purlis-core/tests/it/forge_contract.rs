@@ -107,7 +107,7 @@ pub(crate) const CASES: [&str; 43] = [
 /// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is six.
 /// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
 /// tested.
-const NOT_LIVE: [(&str, Kind, &str); 20] = [
+const NOT_LIVE: [(&str, Kind, &str); 21] = [
     (
         "read",
         Kind::GitHub,
@@ -219,6 +219,12 @@ const NOT_LIVE: [(&str, Kind, &str); 20] = [
         Kind::GitLab,
         "each run would leave one more draft from a fork the account does not have; it runs \
          against the fake (#8845)",
+    ),
+    (
+        "milestone_progress",
+        Kind::GitLab,
+        "its recording is hand-written from GitLab's documented shape, not recorded from \
+         gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
     ),
 ];
 
@@ -1724,20 +1730,10 @@ mod cases {
         };
         let path = over.scene.path("api");
         let read = over.backend.milestone_progress(&over.caller, &path, false);
-        if kind == "gitlab" {
-            // GitLab's milestones are not read yet (#6476): it says so and asks nothing.
-            let why = read.expect_err("GitLab answers that it cannot").to_string();
-            assert!(
-                why.contains("does not read the milestones") && why.contains(&path),
-                "{why}"
-            );
-            spent(&over);
-            return;
-        }
         if let How::Live = how {
             // The fixture provisions no milestones (`docs/forges.md`): whatever the repo holds,
             // the listing reads, and holds only open ones, each on the repo's own page.
-            let read = read.expect("GitHub lists the open milestones");
+            let read = read.expect("the forge lists the open milestones");
             let page = format!("https://{}/{path}/milestone/", over.host);
             for m in &read.listed {
                 assert_eq!(m.state, "open", "{m:?}");
@@ -1764,17 +1760,32 @@ mod cases {
                 )
             })
             .collect();
+        // What differs is each forge's own spelling: GitHub's due date is a time and GitLab's a
+        // day, and each names the milestone's page and its last change its own way. GitLab's
+        // `active` is open, and its counts are the milestone's issue statistics (#6476).
+        let (due, url, updated) = match kind {
+            "github" => (
+                "2026-12-01T08:00:00Z",
+                "https://github.com/acme/api/milestone/4",
+                "2026-11-10T09:00:00Z",
+            ),
+            _ => (
+                "2026-12-01",
+                "https://gitlab.com/acme/api/-/milestones/4",
+                "2026-11-10T09:00:00.000Z",
+            ),
+        };
         assert_eq!(
             shown,
             [
-                (4, "M4", "open", Some("2026-12-01T08:00:00Z"), 3, 9),
+                (4, "M4", "open", Some(due), 3, 9),
                 (5, "M5", "open", None, 1, 0),
             ]
         );
         assert_eq!(read[0].description, "");
         assert_eq!(read[1].description, "The next one.");
-        assert_eq!(read[0].url, "https://github.com/acme/api/milestone/4");
-        assert_eq!(read[0].updated_at, "2026-11-10T09:00:00Z");
+        assert_eq!(read[0].url, url);
+        assert_eq!(read[0].updated_at, updated);
         spent(&over);
     }
 
@@ -3612,7 +3623,8 @@ mod network_log {
             // A fork (#4342): who the account is, the source and the fork's place, the fork, the
             // draft and the request from it; GitLab reads the fork once more while it copies.
             // Adding to an issue (#5694) opens one and comments on it: two calls on each. A
-            // repo's milestones (#6233) are one call on GitHub and none on GitLab (#6476).
+            // repo's milestones (#6233) are one call on GitHub, and three on GitLab (#6476): the
+            // list, then each milestone's issue statistics, as GitLab's milestone has no counts.
             // The merge hold reads a request's head, base and merge method (T1-11, R-115): one
             // call each. Whether a ruleset protects a merge's base (R-146) is one more on each,
             // and its scenes: on GitHub, the rules and `branches/{b}/protection` (two calls) for
@@ -3629,7 +3641,7 @@ mod network_log {
             // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL.
             let expected = match kind {
                 "github" => 114,
-                _ => 116,
+                _ => 119,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
             for path in paths {
