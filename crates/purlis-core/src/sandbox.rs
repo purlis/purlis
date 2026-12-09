@@ -3049,15 +3049,24 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // ...and the forge repos' object caches (ADR 0128, amended 2026-11-24), a held push's base
     // read through an alternate: no chat reads or writes it, under every spelling of the data
     // home, so none plants an object a push is then read against.
+    // ...and the forge item cache (FW-7, #735; #9308's review): what the person's credential read
+    // of each repo's issues, private repos' included, and what the Work view draws. No chat reads
+    // it, so none learns a private repo's items through it, and none writes it, so none plants
+    // an item the window then shows as the forge's.
     for data in Homes::data_homes(machine) {
-        paths.push(Denial {
-            class: Class::Integrity,
-            path: data.join(crate::forgewire::OBJECT_CACHE_DIR),
-            access: Access::ReadWrite,
-            named: None,
-            reach: Reach::AndBelow,
-            any_case: machine.os == Os::MacOs,
-        });
+        for dir in [
+            crate::forgewire::OBJECT_CACHE_DIR,
+            crate::work::cache::DIR,
+        ] {
+            paths.push(Denial {
+                class: Class::Integrity,
+                path: data.join(dir),
+                access: Access::ReadWrite,
+                named: None,
+                reach: Reach::AndBelow,
+                any_case: machine.os == Os::MacOs,
+            });
+        }
     }
     // A list that is not whole is never held by the store alone.
     keyring |= unresolved.is_some();

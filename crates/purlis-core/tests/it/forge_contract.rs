@@ -484,6 +484,8 @@ mod cases {
                 push_protection: PushProtection::Unknown,
                 // GitHub's `permissions.push`; GitLab's Developer access.
                 can_push: Some(true),
+                // GitHub's `permissions.triage`; GitLab's Reporter access and above.
+                can_triage: Some(true),
                 // GitLab's `enforce_auth_checks_on_uploads`, which gitlab.com turns on for a new
                 // project and names to a Developer (the live run of 2026-12-08); GitHub has none.
                 uploads_need_sign_in: match kind {
@@ -3616,6 +3618,7 @@ mod who_can_open_an_issue {
                 issues: Issues::Off,
                 push_protection: PushProtection::Unknown,
                 can_push: None,
+                can_triage: None,
                 uploads_need_sign_in: None,
             }
         );
@@ -3642,6 +3645,8 @@ mod who_can_open_an_issue {
                 issues: Issues::Open,
                 push_protection: PushProtection::Unknown,
                 can_push: Some(false),
+                // A Guest (10) may not triage.
+                can_triage: Some(false),
                 uploads_need_sign_in: None,
             }
         );
@@ -3655,6 +3660,15 @@ mod who_can_open_an_issue {
         assert_eq!(
             (developer.can_push, developer.uploads_need_sign_in),
             (Some(true), Some(true))
+        );
+        // A Reporter may triage the project's issues, and may not push.
+        let reporter = json!({"visibility": "private",
+                              "permissions": {"project_access": {"access_level": 20},
+                                              "group_access": null}});
+        let reporter = gitlab(reporter);
+        assert_eq!(
+            (reporter.can_triage, reporter.can_push),
+            (Some(true), Some(false))
         );
     }
 

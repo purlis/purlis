@@ -481,6 +481,11 @@ pub struct About {
     /// Whether the account may push to the repo: GitHub's `permissions.push`, a GitLab access
     /// level of Developer or above. `None` where the answer does not say.
     pub can_push: Option<bool>,
+    /// Whether the account may triage the repo's issues (labels, assignees, milestones, close
+    /// and reopen): GitHub's `permissions.triage`, a GitLab access level of Reporter or above.
+    /// `None` where the answer does not say. The item cache keeps it beside the repo's items,
+    /// so the Work view hides what the person may not do (#738).
+    pub can_triage: Option<bool>,
     /// Whether opening one of the repo's uploads needs a sign-in that can read the repo:
     /// GitLab's `enforce_auth_checks_on_uploads`. `None` where the forge does not say, and
     /// always on GitHub, which keeps no uploads of a repo's own (#2026).

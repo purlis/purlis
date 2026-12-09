@@ -1,0 +1,414 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The item cache's fill** (W3a, #735): each round over a fake backend that answers what a
+//! test scripts and keeps what it was asked, into an item cache in a temporary folder.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use purlis_core::forge::backend::{
+    About, ItemPage, Issues, LIST_PAGES, Priority, PushProtection, Since, Visibility,
+};
+use purlis_core::forge::budget::VirtualClock;
+use purlis_core::forge::poll::WatchKey;
+use purlis_core::forge::pr::Polled;
+use purlis_core::forge::{Account, Caller, ForgeError, Kind};
+use purlis_core::work::State;
+use purlis_core::work::TrackerKey;
+use purlis_core::work::cache::{Cached, ItemCache, Place, Rights};
+
+use super::{Fill, Reads};
+use crate::mergewatch::Hears;
+
+/// The wall clock, in milliseconds since the epoch: 2027-01-15T08:00:00Z.
+const START: u64 = 1_800_000_000_000;
+
+fn key(kind: Kind, host: &str, path: &str) -> WatchKey {
+    WatchKey {
+        account: Account {
+            kind,
+            host: host.into(),
+            login: "octocat".into(),
+        },
+        path: path.into(),
+    }
+}
+
+fn api() -> WatchKey {
+    key(Kind::GitHub, "github.com", "acme/api")
+}
+
+fn place() -> Place {
+    Place::github("github.com", "acme/api").unwrap()
+}
+
+fn issue(number: u64, state: State, at: &str) -> Cached {
+    Cached {
+        key: TrackerKey::github("github.com", "acme/api", number).unwrap(),
+        title: format!("#{number}"),
+        state,
+        labels: Vec::new(),
+        milestone: None,
+        assignees: Vec::new(),
+        updated_at: at.parse().unwrap(),
+        url: format!("https://github.com/acme/api/issues/{number}"),
+    }
+}
+
+fn page(items: Vec<Cached>, cursor: &str, more: bool, skipped: usize) -> ItemPage {
+    ItemPage {
+        items,
+        cursor: cursor.into(),
+        more,
+        skipped,
+    }
+}
+
+fn about(push: bool, triage: bool) -> About {
+    About {
+        visibility: Visibility::Private,
+        issues: Issues::Open,
+        push_protection: PushProtection::Unknown,
+        can_push: Some(push),
+        can_triage: Some(triage),
+        uploads_need_sign_in: None,
+    }
+}
+
+/// What a round asked the fake: which read, of which repo, from where, as whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    About {
+        path: String,
+        account: Option<Account>,
+        priority: Priority,
+    },
+    List {
+        path: String,
+        since: String,
+        account: Option<Account>,
+        priority: Priority,
+    },
+}
+
+/// **A fake backend**: each listing answers the next of `pages` (a refusal once they run out),
+/// and each repo read `rights`, or a refusal where there are none.
+struct Fake {
+    pages: Mutex<VecDeque<Result<ItemPage, ForgeError>>>,
+    rights: Option<About>,
+    asked: Mutex<Vec<Asked>>,
+}
+
+impl Fake {
+    fn new(rights: Option<About>, pages: Vec<Result<ItemPage, ForgeError>>) -> Arc<Fake> {
+        Arc::new(Fake {
+            pages: Mutex::new(pages.into()),
+            rights,
+            asked: Mutex::default(),
+        })
+    }
+
+    fn asked(&self) -> Vec<Asked> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+}
+
+impl Reads for Fake {
+    fn about(&self, key: &WatchKey, caller: &Caller) -> Result<About, ForgeError> {
+        self.asked.lock().unwrap().push(Asked::About {
+            path: key.path.clone(),
+            account: caller.account().cloned(),
+            priority: caller.priority(),
+        });
+        self.rights
+            .ok_or_else(|| ForgeError::new("the fake reads no repo".to_owned()))
+    }
+
+    fn list(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+        since: Since<'_>,
+    ) -> Result<ItemPage, ForgeError> {
+        let since = match since {
+            Since::First { now } => format!("first {now}"),
+            Since::Cursor(cursor) => cursor.to_owned(),
+        };
+        self.asked.lock().unwrap().push(Asked::List {
+            path: key.path.clone(),
+            since,
+            account: caller.account().cloned(),
+            priority: caller.priority(),
+        });
+        self.pages.lock().unwrap().pop_front().unwrap_or_else(|| {
+            Err(ForgeError::new(format!(
+                "purlis does not list the items of {} on this forge yet",
+                key.path
+            )))
+        })
+    }
+}
+
+fn fill_over(fake: &Arc<Fake>) -> (tempfile::TempDir, Arc<Fill>) {
+    let dir = tempfile::tempdir().unwrap();
+    let fill = Fill::new(
+        ItemCache::at(dir.path()),
+        Arc::clone(fake) as Arc<dyn Reads>,
+        Arc::new(VirtualClock::new(START, 0)),
+    );
+    (dir, fill)
+}
+
+fn held(dir: &tempfile::TempDir, place: &Place) -> purlis_core::work::cache::Held {
+    ItemCache::at(dir.path()).read(place).unwrap()
+}
+
+fn numbers(held: &purlis_core::work::cache::Held) -> Vec<String> {
+    held.items()
+        .iter()
+        .map(|item| item.key.as_str().to_owned())
+        .collect()
+}
+
+/// Ruling P5: a repo's first round is the bounded first fill, from the clock's own now, and
+/// every later round reads only from the cursor the cache keeps.
+#[test]
+fn a_repos_first_round_is_the_first_fill_and_each_later_one_reads_from_its_cursor() {
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![
+            Ok(page(
+                vec![
+                    issue(1, State::Open, "2026-01-01T00:00:00Z"),
+                    issue(2, State::Closed, "2026-12-01T00:00:00Z"),
+                ],
+                "2026-12-01T00:00:00Z",
+                false,
+                0,
+            )),
+            Ok(page(
+                vec![issue(2, State::Open, "2027-01-15T07:00:00Z")],
+                "2027-01-15T07:00:00Z",
+                false,
+                0,
+            )),
+        ],
+    );
+    let (dir, fill) = fill_over(&fake);
+
+    assert_eq!(fill.round(&api()), 1, "a page of changes is the next round's read");
+    let me = Some(api().account);
+    assert_eq!(
+        fake.asked(),
+        [
+            Asked::About {
+                path: "acme/api".into(),
+                account: me.clone(),
+                priority: Priority::Background,
+            },
+            Asked::List {
+                path: "acme/api".into(),
+                since: "first 2027-01-15T08:00:00Z".into(),
+                account: me.clone(),
+                priority: Priority::Background,
+            },
+        ],
+        "the repo read and the first fill, each as the person, in the background"
+    );
+    let first = held(&dir, &place());
+    assert_eq!(first.cursor(), Some("2026-12-01T00:00:00Z"));
+    assert_eq!(
+        numbers(&first),
+        ["github:github.com/acme/api#1", "github:github.com/acme/api#2"]
+    );
+
+    assert_eq!(fill.round(&api()), 1);
+    assert_eq!(
+        fake.asked(),
+        [Asked::List {
+            path: "acme/api".into(),
+            since: "2026-12-01T00:00:00Z".into(),
+            account: me,
+            priority: Priority::Background,
+        }],
+        "the rights are read once a run, and the items from the cursor"
+    );
+    let later = held(&dir, &place());
+    assert_eq!(later.cursor(), Some("2027-01-15T07:00:00Z"));
+    assert_eq!(later.items().len(), 2, "a later page keeps the rest");
+    assert_eq!(later.items()[1].state, State::Open, "and updates what it names");
+}
+
+/// c9, c12: the repo read the fill makes keeps the person's rights beside the items, for the
+/// Work view's controls (#738).
+#[test]
+fn the_repo_read_keeps_the_persons_rights_beside_its_items() {
+    let fake = Fake::new(
+        Some(about(false, true)),
+        vec![Ok(page(Vec::new(), "2026-10-17T08:00:00Z", false, 0))],
+    );
+    let (dir, fill) = fill_over(&fake);
+    fill.round(&api());
+    assert_eq!(
+        held(&dir, &place()).rights(),
+        Some(Rights {
+            push: Some(false),
+            triage: Some(true),
+        })
+    );
+}
+
+/// A repo read that fails keeps no rights, and is asked again at the next round, which counts
+/// it among its reads.
+#[test]
+fn rights_not_read_are_asked_again_at_the_next_round() {
+    let fake = Fake::new(
+        None,
+        vec![
+            Ok(page(Vec::new(), "c1", false, 0)),
+            Ok(page(Vec::new(), "c2", false, 0)),
+        ],
+    );
+    let (dir, fill) = fill_over(&fake);
+    assert_eq!(fill.round(&api()), 2, "a page and the repo read again");
+    assert_eq!(held(&dir, &place()).rights(), None);
+    fill.round(&api());
+    let asked = fake.asked();
+    let reads_of_the_repo = asked
+        .iter()
+        .filter(|one| matches!(one, Asked::About { .. }))
+        .count();
+    assert_eq!(reads_of_the_repo, 2);
+}
+
+/// #9327's review: the rows a listing left out are counted in the cache, which `purlis doctor`
+/// names, beside the items it kept.
+#[test]
+fn rows_the_listing_left_out_are_counted_beside_the_items() {
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![
+            Ok(page(
+                vec![issue(1, State::Open, "2026-12-01T00:00:00Z")],
+                "c1",
+                false,
+                2,
+            )),
+            Ok(page(Vec::new(), "c2", false, 1)),
+        ],
+    );
+    let (dir, fill) = fill_over(&fake);
+    fill.round(&api());
+    fill.round(&api());
+    let held = held(&dir, &place());
+    assert_eq!(held.skipped(), 3);
+    assert_eq!(held.items().len(), 1);
+}
+
+/// A first fill that needs more than a round's pages goes on from its cursor at the next round,
+/// which the watch paces as that many pages.
+#[test]
+fn a_fill_with_more_to_read_paces_its_next_round_as_a_rounds_pages() {
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![
+            Ok(page(Vec::new(), "open - 2026-10-17T08:00:00Z p2", true, 0)),
+            Ok(page(Vec::new(), "2026-10-17T08:00:00Z", false, 0)),
+        ],
+    );
+    let (dir, fill) = fill_over(&fake);
+    assert_eq!(fill.round(&api()), u32::try_from(LIST_PAGES).unwrap());
+    assert_eq!(fill.round(&api()), 1);
+    fake.asked();
+    assert_eq!(held(&dir, &place()).cursor(), Some("2026-10-17T08:00:00Z"));
+}
+
+/// W2b is GitLab's listing: until it lands, GitLab's backend refuses, and a GitLab repo is left
+/// unfilled, with its rights still kept and the refusal told once, not at each round.
+#[test]
+fn a_forge_that_does_not_list_yet_leaves_its_repo_unfilled() {
+    let fake = Fake::new(Some(about(true, true)), Vec::new());
+    let (dir, fill) = fill_over(&fake);
+    let project = key(Kind::GitLab, "gitlab.com", "acme/api");
+    let place = Place::gitlab("gitlab.com", "acme/api").unwrap();
+    for _ in 0..3 {
+        assert_eq!(fill.round(&project), 1);
+    }
+    let held = held(&dir, &place);
+    assert_eq!((held.items().len(), held.cursor()), (0, None));
+    assert!(held.rights().is_some(), "the repo read is GitLab's already");
+    assert_eq!(
+        super::lock(&fill.state).told.len(),
+        1,
+        "told once, and kept until it changes"
+    );
+    // Each round asked again from the first fill: no cursor was kept.
+    let lists: Vec<Asked> = fake
+        .asked()
+        .into_iter()
+        .filter(|one| matches!(one, Asked::List { .. }))
+        .collect();
+    assert_eq!(lists.len(), 3);
+    assert!(
+        lists
+            .iter()
+            .all(|one| matches!(one, Asked::List { since, .. } if since.starts_with("first "))),
+        "{lists:?}"
+    );
+}
+
+/// A failed page keeps the cursor held, so the next round asks the same again, and a page that
+/// is kept after it clears what was told.
+#[test]
+fn a_failed_page_keeps_the_cursor_and_the_next_round_asks_it_again() {
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![
+            Ok(page(Vec::new(), "c1", false, 0)),
+            Err(ForgeError::new("the forge answered 502".to_owned())),
+            Ok(page(Vec::new(), "c2", false, 0)),
+        ],
+    );
+    let (dir, fill) = fill_over(&fake);
+    fill.round(&api());
+    fill.round(&api());
+    assert_eq!(held(&dir, &place()).cursor(), Some("c1"));
+    assert_eq!(super::lock(&fill.state).told.len(), 1);
+    fill.round(&api());
+    assert_eq!(held(&dir, &place()).cursor(), Some("c2"));
+    assert!(super::lock(&fill.state).told.is_empty());
+    let sinces: Vec<String> = fake
+        .asked()
+        .into_iter()
+        .filter_map(|one| match one {
+            Asked::List { since, .. } => Some(since),
+            Asked::About { .. } => None,
+        })
+        .collect();
+    assert_eq!(sinces[1..], ["c1".to_owned(), "c1".to_owned()]);
+}
+
+/// **Hooked where the merge watch polls**: the fill hears each read after the watch's own
+/// consumer, and the further reads both may make are paced together.
+#[test]
+fn the_fill_runs_after_the_merge_watchs_own_consumer_and_adds_its_reads() {
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![Ok(page(Vec::new(), "c1", true, 0))],
+    );
+    let (dir, fill) = fill_over(&fake);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let consumer: Hears = {
+        let heard = Arc::clone(&heard);
+        Arc::new(move |key: &WatchKey, _read: &crate::mergewatch::Read| {
+            heard.lock().unwrap().push(key.path.clone());
+            1
+        })
+    };
+    let hears = fill.after(consumer);
+    let also = hears(&api(), &Ok(Polled::Unchanged));
+    assert_eq!(*heard.lock().unwrap(), ["acme/api"]);
+    assert_eq!(also, 1 + u32::try_from(LIST_PAGES).unwrap());
+    assert_eq!(held(&dir, &place()).cursor(), Some("c1"));
+}

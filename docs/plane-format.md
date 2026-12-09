@@ -1970,22 +1970,30 @@ and its tab says so (#3787).
   `gitlab:gitlab.com/acme`), and `<hash>` is the SHA-256 of it in lower-case hex, so no name
   from a forge reaches a path. One JSON object: `v` (1), `place`, `cursor` (what the next poll
   asks from: the forge's "changed since" timestamp or its own cursor; absent before the first
-  fill) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
+  fill), `rights` (the person's rights on the repo as the fill's read of it answered: `push` and
+  `triage`, each `true`, `false` or null where the forge does not say; absent before that read),
+  `skipped` (how many rows the forge listed, in every fill so far, that are no item purlis can
+  key; absent while none) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
   `title`, `state` (`open` or `closed`), `labels`, `milestone` (`title` and `due`, a day, or
   null), `assignees`, `updated_at` (when the forge last changed it, RFC 3339) and `url`. Nothing
   else: no body, no comment, no `ForgeRef`.
+- **Access:** no chat reads or writes it: the sandbox holds `item-cache` in every spelling of the
+  data home, for every harness (`sandbox::kept_by_purlis`), since it holds what the person's
+  credential read of private repos.
 - **Writes:** a page of items is upserted by key: each replaces the item under its key unless
   that one's `updated_at` is later, and every other item is kept. A page's cursor, when it has
   one, replaces the file's. Each write is whole or not at all (`rewrite::replace`, 0600). A file
   keeps at most 5,000 items: past that, the closed items changed longest ago go first, then the
-  open ones.
+  open ones. `rights` is replaced whole by each read of the repo, and `skipped` only grows.
 - **Status:** **internal**. A file past 16 MiB, of another `v`, naming another place, or that is a
   link reads as empty, and the next fill writes it again.
 - **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. It is never
   in a plane, since a private repo's issues must not reach git.
-- **Written by:** `purlis_core::work::cache::ItemCache::upsert`, from the app's fill (W3a).
+- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting` and `set_rights`, from
+  the app's fill (`app/src-tauri/src/workcache.rs`, W3a), one round per repo the merge watch
+  reads.
 - **Read by:** `purlis_core::work::cache::ItemCache::read`, whose answer is the forges'
-  `work::Tracker`.
+  `work::Tracker`; `purlis doctor`'s `item cache` row reads `skipped`.
 
 ### `workspaces/<ws>/skills/` and `personas/<name>/skills/` — workspace and persona skills
 
