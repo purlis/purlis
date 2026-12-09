@@ -15,11 +15,14 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use jiff::Timestamp;
+
 use super::GitHub;
 use super::graphql::{self, add_project_item, project, project_items, set_project_field};
-use crate::forge::backend::{Caller, ForgeRef};
+use crate::forge::backend::{Caller, FIRST_FILL_DAYS, ForgeRef, ItemPage, LIST_PAGES, Since};
 use crate::forge::transport::{Call, Field, Method};
 use crate::forge::{ForgeError, LIST_TIMEOUT, quote};
+use crate::work::cache::Cached;
 
 /// An issue: the fields charter reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -52,6 +55,10 @@ pub struct Issue {
     /// Present when the number is a pull request's: GitHub answers one as an issue too.
     #[serde(default)]
     pub pull_request: Option<Value>,
+    /// When it last changed, as GitHub says: what the item cache keeps and a listing's cursor
+    /// moves to.
+    #[serde(default)]
+    pub updated_at: Option<jiff::Timestamp>,
 }
 
 /// An account, by its login.
@@ -236,6 +243,111 @@ pub enum FieldValue {
 /// A listing longer than this many pages is refused rather than read without end.
 const MOST_PAGES: usize = 1000;
 
+/// What a [`GitHub::list`] has read so far, and how many pages it may still ask.
+struct Walk {
+    issues: String,
+    doing: String,
+    pages_left: usize,
+    items: Vec<Cached>,
+    /// The rows read that are no item purlis can key, left out.
+    skipped: usize,
+}
+
+impl Walk {
+    /// The items read, each once (a page starts on the change the page before ended on, so it
+    /// may read an item again), and where the next call starts.
+    fn page(self, next: Mark, more: bool) -> ItemPage {
+        let mut seen = std::collections::HashSet::new();
+        let mut items: Vec<Cached> = self
+            .items
+            .into_iter()
+            .rev()
+            .filter(|item| seen.insert(item.key.clone()))
+            .collect();
+        items.reverse();
+        ItemPage {
+            items,
+            cursor: next.to_string(),
+            more,
+            skipped: self.skipped,
+        }
+    }
+}
+
+/// How one state's pages ended.
+enum Walked {
+    /// They ran out, or reached the cut-off: the last change read, if any.
+    Done(Option<Timestamp>),
+    /// The pages were spent with more to read, from this change, at this page of it.
+    Cut(Option<Timestamp>, u32),
+}
+
+/// **A [`GitHub::list`] cursor**: the change a later poll reads from (an RFC 3339 time), or,
+/// in a first fill that ran out of pages among the open items, `open <from> <cut-off>`. Either
+/// ends ` p<n>` when the next call starts at page `n` of that change: a hundred items or more
+/// changed in its one second, and the pages before `n` were read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Since {
+        at: Timestamp,
+        page: u32,
+    },
+    Open {
+        from: Option<Timestamp>,
+        cutoff: Timestamp,
+        page: u32,
+    },
+}
+
+impl Mark {
+    fn parse(text: &str) -> Option<Mark> {
+        let (text, page) = match text.rsplit_once(" p") {
+            Some((text, page)) if page.bytes().all(|b| b.is_ascii_digit()) => {
+                (text, page.parse().ok().filter(|page| *page > 1)?)
+            }
+            _ => (text, 1),
+        };
+        match text.split(' ').collect::<Vec<_>>()[..] {
+            [at] => Some(Mark::Since {
+                at: at.parse().ok()?,
+                page,
+            }),
+            ["open", from, cutoff] => Some(Mark::Open {
+                from: if from == "-" {
+                    None
+                } else {
+                    Some(from.parse().ok()?)
+                },
+                cutoff: cutoff.parse().ok()?,
+                page,
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Mark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let page = match self {
+            Mark::Since { at, page } => {
+                write!(f, "{at}")?;
+                page
+            }
+            Mark::Open { from, cutoff, page } => {
+                match from {
+                    Some(from) => write!(f, "open {from} {cutoff}")?,
+                    None => write!(f, "open - {cutoff}")?,
+                }
+                page
+            }
+        };
+        if *page > 1 {
+            write!(f, " p{page}")?;
+        }
+        Ok(())
+    }
+}
+
 impl GitHub {
     fn issues_of(repo: &str) -> Result<String, ForgeError> {
         match repo.split_once('/') {
@@ -356,6 +468,135 @@ impl GitHub {
                 })
             })
             .collect()
+    }
+
+    /// The items of `repo` the item cache takes, from `since`, at most [`LIST_PAGES`] pages
+    /// ([`crate::forge::WorkItems::list`]).
+    ///
+    /// Each page is `GET repos/{o}/{r}/issues`, oldest change first, from the last change the
+    /// page before ended on (GitHub's `since` takes it again, so nothing at that second is
+    /// skipped, and nothing moves under a page number while an item changes). A first fill
+    /// reads the open items changed before its cut-off (`state=open`), then everything changed
+    /// since the cut-off (`state=all`), which is what a later poll reads from its cursor. Pull
+    /// requests are read for where the next page starts, and left out.
+    pub(crate) fn list(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        since: Since<'_>,
+    ) -> Result<ItemPage, ForgeError> {
+        let issues = Self::issues_of(repo)?;
+        let doing = format!("listing the items of {repo}");
+        let mut walk = Walk {
+            issues,
+            doing,
+            pages_left: LIST_PAGES,
+            items: Vec::new(),
+            skipped: 0,
+        };
+        // Where the open items start, if they are still to read; the cut-off; and the page of
+        // the change the first walk starts at.
+        let (open_from, cutoff, page) = match since {
+            Since::First { now } => (
+                Some(None),
+                Timestamp::from_second(now.as_second() - FIRST_FILL_DAYS * 86_400)
+                    .map_err(|e| ForgeError::new(format!("{}: {e}", walk.doing)))?,
+                1,
+            ),
+            Since::Cursor(text) => match Mark::parse(text) {
+                Some(Mark::Open { from, cutoff, page }) => (Some(from), cutoff, page),
+                Some(Mark::Since { at, page }) => (None, at, page),
+                None => {
+                    return Err(ForgeError::new(format!(
+                        "{}: {text:?} is no cursor purlis wrote",
+                        walk.doing
+                    )));
+                }
+            },
+        };
+        let mut all_page = page;
+        if let Some(from) = open_from {
+            // The open items changed before the cut-off: everything after it is read below.
+            match self.walk(caller, &mut walk, "open", from, page, Some(cutoff))? {
+                Walked::Done(_) => all_page = 1,
+                Walked::Cut(from, page) => {
+                    return Ok(walk.page(Mark::Open { from, cutoff, page }, true));
+                }
+            }
+        }
+        Ok(
+            match self.walk(caller, &mut walk, "all", Some(cutoff), all_page, None)? {
+                Walked::Done(last) => walk.page(
+                    Mark::Since {
+                        at: last.unwrap_or(cutoff),
+                        page: 1,
+                    },
+                    false,
+                ),
+                Walked::Cut(from, page) => walk.page(
+                    Mark::Since {
+                        at: from.unwrap_or(cutoff),
+                        page,
+                    },
+                    true,
+                ),
+            },
+        )
+    }
+
+    /// Pages of `state` from `from`, starting at its page `page`, oldest change first, until a
+    /// short page, an item changed at `until` or later, or the walk's pages are spent.
+    fn walk(
+        &self,
+        caller: &Caller,
+        walk: &mut Walk,
+        state: &str,
+        mut from: Option<Timestamp>,
+        mut page: u32,
+        until: Option<Timestamp>,
+    ) -> Result<Walked, ForgeError> {
+        // The page at `from`: a second, after the first, only when a whole page changed at it.
+        loop {
+            if walk.pages_left == 0 {
+                return Ok(Walked::Cut(from, page));
+            }
+            walk.pages_left -= 1;
+            let mut base = format!("{}?state={state}&sort=updated&direction=asc", walk.issues);
+            if let Some(at) = from {
+                base.push_str(&format!("&since={}", quote(&at.to_string())));
+            }
+            let call = Call::get(format!("{base}&per_page=100&page={page}"), LIST_TIMEOUT);
+            let rows: Vec<Issue> = self.typed(caller, &call, &walk.doing)?;
+            let full = rows.len() == 100;
+            let mut last = None;
+            for row in rows {
+                let Some(at) = row.updated_at else {
+                    return Err(ForgeError::new(format!(
+                        "{}: GitHub answered #{} with no time it changed",
+                        walk.doing, row.number
+                    )));
+                };
+                if until.is_some_and(|until| at >= until) {
+                    return Ok(Walked::Done(last.or(from)));
+                }
+                last = Some(at);
+                if row.pull_request.is_none() {
+                    // A row with no issue page to key it by is left out, not the whole listing.
+                    match super::read::item_of(row, &walk.doing) {
+                        Ok(item) => walk.items.push(Cached::of(item, at)),
+                        Err(_) => walk.skipped += 1,
+                    }
+                }
+            }
+            if !full {
+                return Ok(Walked::Done(last.or(from)));
+            }
+            if last == from {
+                page += 1;
+            } else {
+                (from, page) = (last, 1);
+            }
+        }
     }
 
     /// At most `limit` issues of `repo` that GitHub's issue search matches to `words`, open and
@@ -964,6 +1205,429 @@ mod tests {
 
     fn me() -> Caller {
         Caller::command()
+    }
+
+    /// Issue `number` of `o/r` in `state`, last changed at `at`.
+    fn changed(number: u64, state: &str, at: &str) -> Value {
+        let mut row = issue(number, &format!("#{number}"));
+        row["state"] = json!(state);
+        row["updated_at"] = json!(at);
+        row
+    }
+
+    /// Pull request `number` of `o/r`, as the issues listing answers it, last changed at `at`.
+    fn pull(number: u64, at: &str) -> Value {
+        let mut row = changed(number, "open", at);
+        row["html_url"] = json!(format!("https://github.com/o/r/pull/{number}"));
+        row["pull_request"] =
+            json!({"url": format!("https://api.github.com/repos/o/r/pulls/{number}")});
+        row
+    }
+
+    /// The listing page `GET repos/o/r/issues` answers for `state` from `since`.
+    fn listing(state: &str, since: Option<&str>, page: u32, rows: Vec<Value>) -> Value {
+        let since = since
+            .map(|at| format!("&since={}", crate::forge::quote(at)))
+            .unwrap_or_default();
+        rest(
+            None,
+            &format!(
+                "repos/o/r/issues?state={state}&sort=updated&direction=asc{since}&per_page=100&page={page}"
+            ),
+            json!([]),
+            Value::Array(rows),
+        )
+    }
+
+    /// A full page: a hundred items numbered from `first`, in `state`, changed a minute apart
+    /// from `start`.
+    fn hundred(first: u64, state: &str, start: &str) -> Vec<Value> {
+        let start: jiff::Timestamp = start.parse().unwrap();
+        (0..100)
+            .map(|i| {
+                let at = start + jiff::SignedDuration::from_mins(i);
+                changed(first + i as u64, state, &at.to_string())
+            })
+            .collect()
+    }
+
+    fn numbers(page: &ItemPage) -> Vec<u64> {
+        page.items
+            .iter()
+            .map(|item| {
+                let (_, n) = item.key.as_str().rsplit_once('#').unwrap();
+                n.parse().unwrap()
+            })
+            .collect()
+    }
+
+    fn listed(github: &GitHub, since: Since<'_>) -> ItemPage {
+        use crate::forge::WorkItems;
+        WorkItems::list(github, &me(), "o/r", since).unwrap()
+    }
+
+    /// Ruling P5: a first fill reads every open item and the closed ones changed in the last 90
+    /// days, and stops after five pages, saying there is more, with a cursor to go on from.
+    #[test]
+    fn a_first_fill_stops_at_its_bound() {
+        // 2026-12-09 less 90 days is 2026-09-10.
+        let cutoff = "2026-09-10T00:00:00Z";
+        let mut later = hundred(300, "closed", "2026-09-20T00:00:00Z");
+        later[0] = changed(200, "open", "2026-09-20T00:00:00Z");
+        let (github, recorded) = over(json!([
+            // The open items changed before the cut-off, oldest first...
+            listing("open", None, 1, hundred(1, "open", "2026-01-01T00:00:00Z")),
+            // ...from the last one read, until one changed after the cut-off.
+            listing(
+                "open",
+                Some("2026-01-01T01:39:00Z"),
+                1,
+                vec![
+                    changed(100, "open", "2026-01-01T01:39:00Z"),
+                    changed(200, "open", "2026-09-20T00:00:00Z"),
+                ]
+            ),
+            // Then everything changed since the cut-off, open and closed alike. A closed item
+            // changed before it is never asked for.
+            listing("all", Some(cutoff), 1, hundred(1000, "closed", cutoff)),
+            listing(
+                "all",
+                Some("2026-09-10T01:39:00Z"),
+                1,
+                hundred(1099, "closed", "2026-09-10T01:39:00Z")
+            ),
+            // The fifth page is full: the fill goes on from its last change.
+            listing("all", Some("2026-09-10T03:18:00Z"), 1, later),
+        ]));
+        let page = listed(
+            &github,
+            Since::First {
+                now: "2026-12-09T00:00:00Z".parse().unwrap(),
+            },
+        );
+        spent(&recorded);
+        assert!(page.more, "five full pages leave more to read");
+        assert_eq!(page.cursor, "2026-09-20T01:39:00Z");
+        let read = numbers(&page);
+        // Each item once, though a page starts on the item the page before ended on.
+        assert_eq!(read.len(), 100 + 199 + 100);
+        assert_eq!(read[..2], [1, 2]);
+        assert_eq!(read[99..101], [100, 1000]);
+        assert_eq!(read[298..301], [1198, 200, 301]);
+        // The fill goes on from that cursor, and reads only what changed since.
+        let (github, recorded) = over(json!([listing(
+            "all",
+            Some("2026-09-20T01:39:00Z"),
+            1,
+            vec![changed(399, "closed", "2026-09-20T01:39:00Z")]
+        )]));
+        let rest = listed(&github, Since::Cursor(&page.cursor));
+        spent(&recorded);
+        assert_eq!((numbers(&rest), rest.more), (vec![399], false));
+    }
+
+    /// A first fill that spends its pages among the open items goes on among them at its next
+    /// call, with the same cut-off.
+    #[test]
+    fn a_first_fill_cut_among_the_open_items_goes_on_from_its_cursor() {
+        let mut pages = vec![listing(
+            "open",
+            None,
+            1,
+            hundred(1, "open", "2025-01-01T00:00:00Z"),
+        )];
+        for (n, from) in [
+            (101, "2025-01-01T01:39:00Z"),
+            (201, "2025-01-01T03:18:00Z"),
+            (301, "2025-01-01T04:57:00Z"),
+            (401, "2025-01-01T06:36:00Z"),
+        ] {
+            pages.push(listing("open", Some(from), 1, hundred(n, "open", from)));
+        }
+        let (github, recorded) = over(Value::Array(pages));
+        let page = listed(
+            &github,
+            Since::First {
+                now: "2026-12-09T00:00:00Z".parse().unwrap(),
+            },
+        );
+        spent(&recorded);
+        assert!(page.more);
+        assert_eq!(
+            page.cursor,
+            "open 2025-01-01T08:15:00Z 2026-09-10T00:00:00Z"
+        );
+        let (github, recorded) = over(json!([
+            listing(
+                "open",
+                Some("2025-01-01T08:15:00Z"),
+                1,
+                vec![changed(9, "open", "2026-01-01T00:00:00Z")]
+            ),
+            listing("all", Some("2026-09-10T00:00:00Z"), 1, vec![]),
+        ]));
+        let rest = listed(&github, Since::Cursor(&page.cursor));
+        spent(&recorded);
+        // No change since the cut-off: the next poll reads from it.
+        assert_eq!(
+            (numbers(&rest), rest.cursor.as_str(), rest.more),
+            (vec![9], "2026-09-10T00:00:00Z", false)
+        );
+    }
+
+    /// A later poll asks only for what changed since its cursor, open and closed alike, and a
+    /// poll that finds nothing keeps the cursor it was given.
+    #[test]
+    fn a_later_poll_reads_only_what_changed_since_its_cursor() {
+        let since = "2026-12-01T00:00:00Z";
+        let (github, recorded) = over(json!([
+            listing(
+                "all",
+                Some(since),
+                1,
+                vec![
+                    changed(7, "closed", "2026-12-02T10:00:00Z"),
+                    changed(3, "open", "2026-12-03T11:30:00Z"),
+                ]
+            ),
+            listing("all", Some("2026-12-03T11:30:00Z"), 1, vec![]),
+        ]));
+        let page = listed(&github, Since::Cursor(since));
+        assert_eq!(numbers(&page), [7, 3]);
+        assert_eq!(page.items[0].state, crate::work::State::Closed);
+        assert_eq!(page.items[1].updated_at.to_string(), "2026-12-03T11:30:00Z");
+        assert_eq!(
+            (page.cursor.as_str(), page.more),
+            ("2026-12-03T11:30:00Z", false)
+        );
+        let quiet = listed(&github, Since::Cursor(&page.cursor));
+        assert_eq!(
+            (quiet.items.len(), quiet.cursor.as_str(), quiet.more),
+            (0, "2026-12-03T11:30:00Z", false)
+        );
+        spent(&recorded);
+        // A cursor purlis did not write is refused before anything is asked.
+        let refused =
+            crate::forge::WorkItems::list(&github, &me(), "o/r", Since::Cursor("not a cursor"))
+                .unwrap_err();
+        assert!(
+            refused.to_string().contains("no cursor purlis wrote"),
+            "{refused}"
+        );
+    }
+
+    /// GitHub's issues listing answers pull requests too: they are no item, yet the cursor
+    /// moves past them, so a poll never reads them again.
+    #[test]
+    fn pull_requests_are_not_items() {
+        let since = "2026-12-01T00:00:00Z";
+        let (github, recorded) = over(json!([listing(
+            "all",
+            Some(since),
+            1,
+            vec![
+                changed(5, "open", "2026-12-01T09:00:00Z"),
+                pull(6, "2026-12-02T09:00:00Z"),
+            ]
+        )]));
+        let page = listed(&github, Since::Cursor(since));
+        spent(&recorded);
+        assert_eq!(numbers(&page), [5]);
+        assert!(page.items[0].url.ends_with("/issues/5"));
+        assert_eq!(page.cursor, "2026-12-02T09:00:00Z");
+    }
+
+    /// `count` items numbered from `first`, all changed in the one second `at`: issues, or
+    /// pull requests when `pulls`.
+    fn one_second(first: u64, count: u64, at: &str, pulls: bool) -> Vec<Value> {
+        (first..first + count)
+            .map(|n| {
+                if pulls {
+                    pull(n, at)
+                } else {
+                    changed(n, "open", at)
+                }
+            })
+            .collect()
+    }
+
+    /// More than a hundred items changed in one second fill a page and spill over into the
+    /// next: a call whose pages run out between the two goes on at the second page of that
+    /// second, not at its first again.
+    #[test]
+    fn a_cut_inside_a_crowded_second_goes_on_at_its_next_page() {
+        let at = "2026-12-01T12:00:00Z";
+        // Four pages that move on, the fourth ending at `at`...
+        let mut pages = vec![];
+        let mut from = "2026-12-01T00:00:00Z".to_string();
+        for n in 0..4u64 {
+            let mut rows = hundred(1 + 100 * n, "open", &from);
+            if n == 3 {
+                rows[99] = changed(400, "open", at);
+            }
+            let next = rows[99]["updated_at"].as_str().unwrap().to_string();
+            pages.push(listing("all", Some(&from), 1, rows));
+            from = next;
+        }
+        // ...and a fifth, all in that second, which takes the walk's last page.
+        let mut crowded = vec![changed(400, "open", at)];
+        crowded.extend(one_second(1000, 99, at, false));
+        pages.push(listing("all", Some(at), 1, crowded));
+        let (github, recorded) = over(Value::Array(pages));
+        let page = listed(&github, Since::Cursor("2026-12-01T00:00:00Z"));
+        spent(&recorded);
+        assert!(page.more);
+        assert_eq!(page.cursor, format!("{at} p2"));
+        // The next call reads that second's second page, and no page before it again.
+        let (github, recorded) = over(json!([listing(
+            "all",
+            Some(at),
+            2,
+            one_second(1099, 30, at, false)
+        )]));
+        let rest = listed(&github, Since::Cursor(&page.cursor));
+        spent(&recorded);
+        assert_eq!(numbers(&rest), (1099..1129).collect::<Vec<_>>());
+        assert_eq!((rest.cursor.as_str(), rest.more), (at, false));
+    }
+
+    /// Five hundred items or more changed in one second fill every page a call may ask: the
+    /// next call reads on from the page after them, so the listing moves and ends rather than
+    /// reading the same five pages for ever.
+    #[test]
+    fn five_hundred_items_in_one_second_are_read_across_calls() {
+        let at = "2026-12-01T12:00:00Z";
+        let pages: Vec<Value> = (0..5u32)
+            .map(|p| {
+                listing(
+                    "all",
+                    Some(at),
+                    p + 1,
+                    one_second(1 + 100 * u64::from(p), 100, at, false),
+                )
+            })
+            .collect();
+        let (github, recorded) = over(Value::Array(pages));
+        let page = listed(&github, Since::Cursor(at));
+        spent(&recorded);
+        assert_eq!(numbers(&page), (1..=500).collect::<Vec<_>>());
+        assert_eq!(
+            (page.cursor.as_str(), page.more),
+            ("2026-12-01T12:00:00Z p6", true)
+        );
+        let mut last = one_second(501, 20, at, false);
+        last.push(changed(9, "closed", "2026-12-01T12:00:05Z"));
+        let (github, recorded) = over(json!([listing("all", Some(at), 6, last)]));
+        let rest = listed(&github, Since::Cursor(&page.cursor));
+        spent(&recorded);
+        assert_eq!(rest.items.len(), 21);
+        assert_eq!(
+            (rest.cursor.as_str(), rest.more),
+            ("2026-12-01T12:00:05Z", false)
+        );
+        // A first fill cut in such a second among the open items keeps its page the same way.
+        let at = "2026-03-01T12:00:00Z";
+        let pages: Vec<Value> = (0..5u32)
+            .map(|p| {
+                let since = (p > 0).then_some(at);
+                let page = if p == 0 { 1 } else { p };
+                let first = 1 + 100 * u64::from(p);
+                let mut rows = one_second(first, 100, at, false);
+                if p == 1 {
+                    // The first page ended on `at`: the second asks from it, at its page 1.
+                    rows[0] = changed(100, "open", at);
+                }
+                listing("open", since, page, rows)
+            })
+            .collect();
+        let (github, recorded) = over(Value::Array(pages));
+        let page = listed(
+            &github,
+            Since::First {
+                now: "2026-12-09T00:00:00Z".parse().unwrap(),
+            },
+        );
+        spent(&recorded);
+        assert_eq!(
+            (page.cursor.as_str(), page.more),
+            ("open 2026-03-01T12:00:00Z 2026-09-10T00:00:00Z p5", true)
+        );
+    }
+
+    /// A whole page of pull requests in one second is no item, yet it moves the listing to
+    /// the next page all the same.
+    #[test]
+    fn a_full_page_of_pull_requests_in_one_second_moves_the_page() {
+        let at = "2026-12-01T12:00:00Z";
+        let pages: Vec<Value> = (0..5u32)
+            .map(|p| {
+                listing(
+                    "all",
+                    Some(at),
+                    p + 1,
+                    one_second(1 + 100 * u64::from(p), 100, at, true),
+                )
+            })
+            .collect();
+        let (github, recorded) = over(Value::Array(pages));
+        let page = listed(&github, Since::Cursor(at));
+        spent(&recorded);
+        assert_eq!(
+            (page.items.len(), page.cursor.as_str(), page.more),
+            (0, "2026-12-01T12:00:00Z p6", true)
+        );
+        let (github, recorded) = over(json!([listing(
+            "all",
+            Some(at),
+            6,
+            vec![changed(7, "open", at)]
+        )]));
+        let rest = listed(&github, Since::Cursor(&page.cursor));
+        spent(&recorded);
+        assert_eq!((numbers(&rest), rest.more), (vec![7], false));
+    }
+
+    /// A cursor's page is read only as a number from one up: anything else is refused before
+    /// anything is asked, as is a cursor purlis did not write.
+    #[test]
+    fn a_cursor_with_a_malformed_page_is_refused() {
+        let (github, recorded) = over(json!([]));
+        for cursor in [
+            "2026-12-01T12:00:00Z p0",
+            "2026-12-01T12:00:00Z p",
+            "2026-12-01T12:00:00Z p2&per_page=1",
+            "2026-12-01T12:00:00Z 2",
+            "2026-12-01T12:00:00Z p2 p3",
+            "open - 2026-09-10T00:00:00Z px",
+            "2026-12-01T12:00:00Z p99999999999999999999",
+        ] {
+            let refused =
+                crate::forge::WorkItems::list(&github, &me(), "o/r", Since::Cursor(cursor))
+                    .unwrap_err();
+            assert!(
+                refused.to_string().contains("no cursor purlis wrote"),
+                "{cursor}: {refused}"
+            );
+        }
+        spent(&recorded);
+    }
+
+    /// A row purlis cannot key is left out and counted, and the rest of the listing is read.
+    #[test]
+    fn a_row_with_no_page_to_key_it_by_is_skipped_and_counted() {
+        let since = "2026-12-01T00:00:00Z";
+        let mut odd = changed(4, "open", "2026-12-01T08:00:00Z");
+        odd["html_url"] = json!("https://github.com/o/r/discussions/4");
+        let (github, recorded) = over(json!([listing(
+            "all",
+            Some(since),
+            1,
+            vec![odd, changed(5, "open", "2026-12-01T09:00:00Z")]
+        )]));
+        let page = listed(&github, Since::Cursor(since));
+        spent(&recorded);
+        assert_eq!((numbers(&page), page.skipped), (vec![5], 1));
+        assert_eq!(page.cursor, "2026-12-01T09:00:00Z");
     }
 
     #[test]
