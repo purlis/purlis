@@ -232,8 +232,8 @@ const NOT_LIVE: [(&str, Kind, &str); 22] = [
     (
         "list",
         Kind::GitLab,
-        "GitLab lists no items until W2b (#735), and the GitLab fixture that would check it is \
-         not provisioned yet (#8842)",
+        "its recording is hand-written from GitLab's documented shape, not recorded from \
+         gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
     ),
 ];
 
@@ -3769,11 +3769,11 @@ mod network_log {
             // `merge_when_ready`, which reads the request and its pipelines and merges nothing;
             // each of those scenes then asks `metadata` once (gitlab.com, the Enterprise
             // Edition), as does the Community Edition scene of `lands_through_queue`. A repo's
-            // items for the item cache (W2a, #735) are two on GitHub, the open items before the
-            // first fill's cut-off and everything since, and none on GitLab until W2b.
+            // items for the item cache (W2, #735) are two on each forge, the open items before the
+            // first fill's cut-off and everything since.
             let expected = match kind {
                 "github" => 116,
-                _ => 129,
+                _ => 131,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
             for path in paths {

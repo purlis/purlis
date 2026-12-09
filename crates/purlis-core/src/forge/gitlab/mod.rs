@@ -373,6 +373,15 @@ impl Repos for GitLab {
 }
 
 impl WorkItems for GitLab {
+    fn list(
+        &self,
+        caller: &Caller,
+        path: &str,
+        since: super::backend::Since<'_>,
+    ) -> Result<super::backend::ItemPage, ForgeError> {
+        GitLab::list(self, caller, path, since)
+    }
+
     fn milestone_progress(
         &self,
         caller: &Caller,
@@ -514,6 +523,16 @@ fn item_of(
         )
     });
     Ok(item)
+}
+
+/// The usernames an issue's answer names as its assignees.
+fn assignees_of(issue: &serde_json::Value) -> Vec<String> {
+    issue["assignees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["username"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// The merge request `record` is, as a [`Request`]: its number, page, state and head commit.

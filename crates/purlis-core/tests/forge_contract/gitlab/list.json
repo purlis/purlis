@@ -1,4 +1,37 @@
 {
-  "source": "no exchange: GitLab lists no items for the item cache until W2b (#735), and refuses before it asks",
-  "exchanges": []
+  "source": "hand-written from the documented shape, GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), issues.md: List project issues (state, order_by=updated_at, sort=asc, scope=all, updated_after: on or after the time; updated_at to the millisecond; issues alone, never a merge request); not recorded from gitlab.com",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/issues?state=opened&order_by=updated_at&sort=asc&scope=all&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 84003, \"iid\": 3, \"project_id\": 3, \"title\": \"Port the picker\", \"description\": \"\", \"state\": \"opened\", \"web_url\": \"https://gitlab.com/acme/api/-/work_items/3\", \"references\": {\"short\": \"#3\", \"relative\": \"#3\", \"full\": \"acme/api#3\"}, \"labels\": [\"bug\"], \"milestone\": {\"id\": 51, \"iid\": 4, \"project_id\": 3, \"title\": \"M4\", \"state\": \"active\", \"due_date\": \"2026-12-01\"}, \"assignees\": [{\"id\": 7, \"username\": \"octocat\"}], \"issue_type\": \"issue\", \"updated_at\": \"2026-03-01T10:00:00.120Z\"}, {\"id\": 84012, \"iid\": 12, \"project_id\": 3, \"title\": \"Picker keys\", \"description\": \"\", \"state\": \"opened\", \"web_url\": \"https://gitlab.com/acme/api/-/work_items/12\", \"references\": {\"short\": \"#12\", \"relative\": \"#12\", \"full\": \"acme/api#12\"}, \"labels\": [], \"milestone\": null, \"assignees\": [], \"issue_type\": \"issue\", \"updated_at\": \"2026-11-20T09:00:00.350Z\"}]",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/issues?state=all&order_by=updated_at&sort=asc&scope=all&updated_after=2026-09-10T00%3A00%3A00Z&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 84009, \"iid\": 9, \"project_id\": 3, \"title\": \"The picker crashes on an empty list\", \"description\": \"\", \"state\": \"closed\", \"web_url\": \"https://gitlab.com/acme/api/-/work_items/9\", \"references\": {\"short\": \"#9\", \"relative\": \"#9\", \"full\": \"acme/api#9\"}, \"labels\": [], \"milestone\": null, \"assignees\": [], \"issue_type\": \"issue\", \"updated_at\": \"2026-10-02T12:00:00.600Z\"}, {\"id\": 84012, \"iid\": 12, \"project_id\": 3, \"title\": \"Picker keys\", \"description\": \"\", \"state\": \"opened\", \"web_url\": \"https://gitlab.com/acme/api/-/work_items/12\", \"references\": {\"short\": \"#12\", \"relative\": \"#12\", \"full\": \"acme/api#12\"}, \"labels\": [], \"milestone\": null, \"assignees\": [], \"issue_type\": \"issue\", \"updated_at\": \"2026-11-20T09:00:00.350Z\"}]",
+        "err": ""
+      }
+    }
+  ]
 }
