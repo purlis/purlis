@@ -158,9 +158,12 @@ fn naming_a_host_sets_nothing_up_and_says_to_sign_in() {
     );
     assert_eq!(read(&root.join("charter.toml")), before);
     assert_eq!(read(&root.join(".charter/vaults/dev.json")), "{}");
-    // The setup's flags are gone.
+    // The setup's flags are gone: the parser refuses them (purlis answers every parse error
+    // with 1), before anything is read or written.
     let out = gitlab(&tmp, &[HOST, "--persona", "dev", "--stdin"], Some(TOKEN));
-    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    let err = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("unexpected argument '--persona'"), "{err}");
     assert_eq!(read(&root.join(".charter/vaults/dev.json")), "{}");
 }
 
