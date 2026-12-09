@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796798205730,
+  "lastUpdate": 1796801784537,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73710,6 +73710,48 @@ window.BENCHMARK_DATA = {
             "value": 101.51610099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.931, 101.230, 101.516, 103.255, 103.928 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b6507b895c2ad99f9f064d72489438a2786f6e87",
+          "message": "CI installs glab 1.119.0 from its pinned release archive (#9203) (#9314)\n\ngo install's sum.golang.org lookup failed mid-stream on some listener runs and\nturned the job red before any test ran. A composite action, like pinned-gh,\ninstalls glab's release archive, checked against its sha256 on every run, on\nLinux and macOS.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T06:47:07Z",
+          "tree_id": "3c7dd3acb7fbc89795481d5e4882c5cfa50edea9",
+          "url": "https://github.com/purlis/purlis/commit/b6507b895c2ad99f9f064d72489438a2786f6e87"
+        },
+        "date": 1796801774550,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7155989999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.694, 0.699, 0.716, 0.717, 0.718 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.574578,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.391, 16.456, 16.575, 16.667, 16.799 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.300577,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.715, 102.166, 102.301, 102.632, 102.833 ms"
           }
         ]
       }
