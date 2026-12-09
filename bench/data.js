@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796835986255,
+  "lastUpdate": 1796837157073,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74046,6 +74046,48 @@ window.BENCHMARK_DATA = {
             "value": 101.533684,
             "unit": "ms",
             "extra": "median of 5 runs: 100.543, 101.036, 101.534, 101.541, 101.711 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6f55d6cfd2d149dc14195dd485d263692cb8b1b2",
+          "message": "Forge live: three GitHub reds after the ruleset fix (#9321)\n\n* Forge live: three GitHub reds after the ruleset fix (part of #8842)\n\n- enqueue_at: GitHub pins the head with expectedHeadOid; an entry still\n  waiting for its checks names no headCommit, which purlis read as a\n  refusal while the per-run request sat in the queue and merged (the\n  live case's \"#1 ... Pull request is closed\" was its own per-run PR).\n  Any entry GitHub answers is now in the queue; the live case keeps\n  every distinct answer for its failure message.\n- request_auto_merge: GitHub's \"Protected branch rules not configured\n  for this branch\" (a base no rule protects) is a nothing-to-wait-for\n  refusal, so it reads as NotQueued, with a recorded scene.\n- fake-forge: enablePullRequestAutoMerge is refused in GitHub's words\n  when the repo does not allow auto-merge (new set_allow_auto_merge) or\n  no rule protects the base; GET commits writes GitHub's Link header,\n  which does not count (next and last after every full page), as\n  captured from github.com.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CNSEV187Z1V11FS2K3CEKA\nPurlis-Persona: steward\n\n* Forge scenarios: read the run's id after a percent escape, as a Link URL spells the branch (part of #8842)\n\nGitHub's commit list pages with sha=<branch> in its Link URLs, the slashes\nspelled %2F. The normaliser's whole-word check read the F of the escape as\npart of the run's word, so live%2F<id>%2F... kept the run's id and the\ntranscript scrubber test went red. A percent escape before a word now ends\nthe word before it, as the / it stands for would.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CSJWWTVPP26621T2SJ63A2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T16:39:48Z",
+          "tree_id": "007f887f6ef26cf8753fe4e69b04d525f902099d",
+          "url": "https://github.com/purlis/purlis/commit/6f55d6cfd2d149dc14195dd485d263692cb8b1b2"
+        },
+        "date": 1796837145432,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5739384999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.564, 0.570, 0.574, 0.577, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3030695,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.209, 16.249, 16.303, 16.400, 16.440 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.33359899999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.347, 101.036, 101.334, 102.275, 102.359 ms"
           }
         ]
       }
