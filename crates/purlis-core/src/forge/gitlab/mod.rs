@@ -419,7 +419,8 @@ impl WorkItems for GitLab {
 
     /// `PUT projects/{path}/issues/{iid}` with the fields the change names. A milestone is
     /// listed by its `iid` and set by its instance-wide `id`, so naming one first asks
-    /// `GET projects/{path}/milestones?iids[]=<iid>` (the brackets percent-encoded) for it.
+    /// `GET projects/{path}/milestones?iids[]=<iid>` (the brackets percent-encoded) for it. A
+    /// change that names nothing sends no `PUT`: the issue is read instead.
     fn update(
         &self,
         caller: &Caller,
@@ -428,6 +429,20 @@ impl WorkItems for GitLab {
         change: &super::backend::ItemChange,
     ) -> Result<crate::work::WorkItem, ForgeError> {
         let doing = format!("changing issue #{number} of {path}");
+        if *change == super::backend::ItemChange::default() {
+            // A change that names nothing is no write: GitLab would be sent an empty `PUT`.
+            let issue = self.0.ask(
+                caller,
+                &Call::get(
+                    format!("projects/{}/issues/{number}", crate::forge::quote(path)),
+                    LIST_TIMEOUT,
+                ),
+                &doing,
+            )?;
+            let mut item = item_of(&issue, None, &doing)?;
+            item.assignees = assignees_of(&issue);
+            return Ok(item);
+        }
         let milestone_id = match change.milestone {
             Some(Some(iid)) => Some(Some(self.milestone_id(caller, path, iid, &doing)?)),
             Some(None) => Some(None),

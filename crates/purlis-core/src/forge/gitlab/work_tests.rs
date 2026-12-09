@@ -166,6 +166,28 @@ fn an_edit_with_no_milestone_sends_milestone_id_0() {
 }
 
 #[test]
+fn a_change_that_names_nothing_reads_the_issue_and_sends_no_put() {
+    let mut answer = issue(8, "t");
+    answer["references"] = json!({"full": "acme/api#8"});
+    let (gitlab, recorded) = over(json!([rest(
+        None,
+        "projects/acme%2Fapi/issues/8",
+        json!([]),
+        answer
+    )]));
+    let item = crate::forge::backend::WorkItems::update(
+        &gitlab,
+        &me(),
+        "acme/api",
+        8,
+        &crate::forge::backend::ItemChange::default(),
+    )
+    .unwrap();
+    assert_eq!(item.title, "t");
+    spent(&recorded);
+}
+
+#[test]
 fn a_milestone_is_found_by_its_iid_and_one_the_repo_does_not_list_is_not_found() {
     let (gitlab, recorded) = over(json!([
         rest(

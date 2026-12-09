@@ -599,7 +599,9 @@ pub trait WorkItems {
     /// `change` names, and nothing else (W11, #738). The answer is the issue as the forge's
     /// write answers it, mapped as [`WorkItems::create`] maps its answer, with its body and
     /// assignees: its own fields, no relation or board. A milestone is named by the number
-    /// [`WorkItems::milestone_progress`] lists it by. Strict.
+    /// [`WorkItems::milestone_progress`] lists it by. Strict. On GitHub a change that takes
+    /// every label off is two calls, so its label clear can fail alone, after the rest of the
+    /// change was made.
     ///
     /// It is a forge write through the route, with the caller's identity: the transport's
     /// record of it (`netlog`, `forge/http.rs`) is where the forge-write log (W9, ruling P3)
