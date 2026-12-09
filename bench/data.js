@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796849002418,
+  "lastUpdate": 1796855688786,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74340,6 +74340,48 @@ window.BENCHMARK_DATA = {
             "value": 101.511086,
             "unit": "ms",
             "extra": "median of 5 runs: 101.155, 101.462, 101.511, 101.655, 101.764 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1edf8dee2d7f13762c5bb29eae482b6edba3dd11",
+          "message": "Unblock advisories: move ecdsa 0.17.0 (yanked) to 0.17.1 (#9400)\n\np256 0.14.0, which purlis-browser-engine uses, pulled ecdsa 0.17.0, now\nyanked on crates.io, so cargo deny's advisories check was red on main\nand every PR. ecdsa 0.17.1 needs elliptic-curve 0.14.3 (from 0.14.1).\nOnly those two packages move in Cargo.lock; operator/Cargo.lock and\ntools/artifact-isolation-probe/Cargo.lock hold neither.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E9JJ7AHK8YT3JVBM6SWWXS\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T21:44:27Z",
+          "tree_id": "84f8d9be9f0f37d318742d6cb55250426c2b6765",
+          "url": "https://github.com/purlis/purlis/commit/1edf8dee2d7f13762c5bb29eae482b6edba3dd11"
+        },
+        "date": 1796855672342,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.714277,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.687, 0.702, 0.714, 0.741, 0.755 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.436569500000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.299, 16.368, 16.437, 16.487, 16.698 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.877321,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.173, 101.709, 101.877, 103.049, 103.232 ms"
           }
         ]
       }
