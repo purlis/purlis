@@ -651,9 +651,12 @@ scene.rs`), not literal names, and the live run reads the scene's numbers and co
 fixture when it starts. It never gates a pull request; a red night keeps one issue open.
 
 The cases that do not run live are listed, each with its reason and the ticket that will run
-it, in `NOT_LIVE` (14 of them since A5, #8835): most would land, queue or comment on the
-fixture's one open request and need a request opened per run (A7b), and `read` and `search`
-need fixture issues and a board (A8). A forge with no
+it, in `NOT_LIVE`: six on GitHub and ten on GitLab since G2 (#8842). Each case that would land,
+queue or comment on the fixture's one open request runs on a request opened per run instead
+(A7b on GitHub, G2 on GitLab), but for GitLab's `enqueue_at`, whose merge train is Premium.
+`read` and `search` need fixture issues and a board (A8), the repo and fork cases need rights
+the token is not given (#8845), and GitLab's `annotations`, `list` and `milestone_progress` need
+more of its fixture (#8842). A forge with no
 token or owner set says so in the run's summary and stops, green, and a night that tested
 nothing leaves the nightly's issue as it is: only a night that tested both forges and passed
 closes it.
@@ -739,14 +742,28 @@ case makes its own **per-run** scene (A7b, #8839) and clears it when it ends: th
 `live/<run>/<case>/base` (at `main`) and `live/<run>/<case>/head` (one commit more, a file of
 its own), and the request from the head into the base, which the case merges, comments on or
 leaves open. `enqueue_at` does it on `queue`, with the request into `main` through the merge
-queue, so `queue`'s `main` grows by one merge a night; the request is left to the queue. The
-cases that merge land in `live/**` only, never in `api`'s `main`. A `finally` closes the request
+queue, so `queue`'s `main` grows by one merge a night; the request is left to the queue.
+
+GitLab's per-run scene (G2, #8842) is the same branches and merge request in `api`, made through
+GitLab's own API (`repository/branches`, `repository/commits`, `merge_requests`); the head's
+commit is the machine user's own, under the commit email its profile sets. The machine
+user is a Developer, who may make, merge into and delete any branch that no protected branch
+names; on the fixture only `main` is protected, so nothing is provisioned for it. A protected
+branch whose pattern matches `live/…` would refuse every per-run branch, and the run says so.
+Deleting a source branch closes no merge request on GitLab, as it does on GitHub, so the
+`finally` first closes each merge request still open from the run's head, the draft
+`open_draft` opens itself among them. `keep_images` keeps its images as uploads of the project,
+with no branch: two small files a night, which only a Maintainer can delete. `enqueue_at` has
+no per-run scene on GitLab: its group holds no `queue`, and a merge train is Premium.
+
+On both forges the cases that merge land in `live/**` only, never in `api`'s `main`. A
+`finally` closes the request
 and deletes the branches, then sweeps what an earlier night left, each older than a day: refs that
 start exactly `refs/heads/live/` (one stays while a request that stays names it as head or base,
 or while any ref of its own run is younger), open requests from such a branch of the fixture
 repo itself, and `refs/heads/purlis/browser-proof/pr-<n>` where `<n>` is a request of the
 fixture repo itself from a `live/` branch, in any state. A stranger's fork request or issue is
-never touched, nor a proof ref of any other request. `keep_images` writes its proof branch
+never touched, nor a proof ref of any other request. On GitHub `keep_images` writes its proof branch
 (`purlis/browser-proof/pr-<n>`) outside `live/**`, which `only-live` leaves to the token (the
 operator's ruling of 2026-12-06); the case reads the ref and its tree back, and the run deletes
 it. The nightly otherwise writes only three things there: it
