@@ -12668,6 +12668,12 @@ export type PoolSetupTried = {
 	 *  another machine: `about` is `link`. None for a pool on this machine.
 	 */
 	link: PoolSetupCheck | null,
+	/**
+	 *  **The forge lines** (#8288, ADR 0128): `gh` and `git push`, each as a Probe on the pool's
+	 *  runner proved it by its exit, or `skip` with the reason it was not checked. Empty where
+	 *  Try it stopped before its chat started.
+	 */
+	forge: PoolSetupCheck[],
 	/**  The workspace its chat started in, where it got that far: where Open a chat opens. */
 	workspace: string | null,
 };
