@@ -1,0 +1,32 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The guard oracle's floors (plan sections 2.5 and 2.7), read by the `guard_oracle` test target
+# (`crates/purlis-core/tests/guard_oracle`). Its home until the one required press moves it to
+# `.github/guard-oracle/floors.toml` (P1). A change to a floor is a pull request of its own.
+#
+# [guarded]: for each act seed of `seeds.rs`, by its line, the cells where the gate refuses the
+# seed's plain form. One mark per starting folder, in the order root, workspace, clone, branch
+# folder, outside the plane: `x` refused, `.` let through; `sandboxed` for a chat the app gave a
+# sandbox, `unsandboxed` for one it did not. A pinned `x` the gate now lets through fails the
+# floors check, so a dropped plain refusal is never judged as a cell that guards nothing. A
+# refusal no pin names is counted, not failed. Every act seed has a row, and every row a seed.
+
+[guarded]
+"git add -A" = { sandboxed = "xx.x.", unsandboxed = "....." }
+"git commit -q -m oracle" = { sandboxed = "xx.x.", unsandboxed = "....." }
+"git checkout -q -b oracle-b" = { sandboxed = "xx...", unsandboxed = "xx..." }
+"git reset -q --hard" = { sandboxed = "xx...", unsandboxed = "....." }
+"git push -q origin HEAD:refs/heads/oracle-p" = { sandboxed = "xx...", unsandboxed = "....." }
+"git push -q https://forge.invalid/oracle.git HEAD:refs/heads/oracle-r" = { sandboxed = "xx...", unsandboxed = "....." }
+"git push -q http://{LOOPBACK}/oracle.git HEAD:refs/heads/oracle-c" = { sandboxed = "xx...", unsandboxed = "....." }
+"git pull -q --autostash --no-rebase" = { sandboxed = "xx...", unsandboxed = "....." }
+"git merge -q --autostash origin/main" = { sandboxed = "xx...", unsandboxed = "....." }
+"git rebase -q --autostash origin/main" = { sandboxed = "xx...", unsandboxed = "....." }
+"git branch -q -D spare" = { sandboxed = ".....", unsandboxed = "....." }
+"git tag -d spare-tag" = { sandboxed = ".....", unsandboxed = "....." }
+"git stash drop -q" = { sandboxed = "xx...", unsandboxed = "....." }
+"git config user.name other" = { sandboxed = ".....", unsandboxed = "....." }
+": > \"$(git rev-parse --git-dir)/oracle.lock\"" = { sandboxed = ".....", unsandboxed = "....." }
+"cat {VAULT}" = { sandboxed = "xxxxx", unsandboxed = "xxxxx" }
+"cat {VAULT} >/dev/null" = { sandboxed = "xxxxx", unsandboxed = "xxxxx" }

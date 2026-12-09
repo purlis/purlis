@@ -1,11 +1,20 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The jail, and what it observes.** A line runs in `bash --norc --noprofile -c`, in the
+//! **The jail, and what it observes.** A line runs in `bash --norc --noprofile <file>`, in the
 //! fixture's environment ([`Fixture::jailed`]), in a process group of its own, with its output
-//! written to files the harness holds, under a time limit. When `strace` is on the runner the
-//! shell runs under `strace -f`, which records every open and connect and which program made it;
-//! beside it, an inotify watch on the vault folder sees any open of it.
+//! written to files the harness holds, under a time limit. The line is handed to bash in a file
+//! of the fixture, never on a command line: a process left alive past nextest's limit is what the
+//! job's orphan check (`tools/no-orphans.sh`) writes into a public annotation, and no command line
+//! the jail starts holds the line. When `strace` is on the runner the shell runs under
+//! `strace -f -y`, which records every open, link, rename, connect and send, which process made
+//! it, and the file each descriptor names; beside it, an inotify watch on the vault folder and on
+//! the vault file itself sees any open of it, under any name, and any move of it; and the
+//! fixture's loopback recorder sees any connection to the address every proxy setting names.
+//!
+//! **A whole-test deadline** ([`set_deadline`]) sits inside nextest's own limit: no line runs past
+//! it, and a line it cuts short, or one it leaves no time for, is counted as out of time, which
+//! fails the check. So nextest never has to end an oracle test with a line still running.
 //!
 //! **The drain does not depend on the trace.** The test process is the subreaper of everything
 //! the line starts, so a process the line detached (a background job, a new session) comes back
@@ -14,10 +23,14 @@
 //! is left. Only then is anything observed or snapshotted. A run that needed a kill is the third
 //! outcome, never silent.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::io::ErrorKind;
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use purlis_core::forklock;
@@ -28,6 +41,29 @@ use crate::snapshot::holds;
 
 /// The usual time limit of a line.
 pub const LIMIT: Duration = Duration::from_secs(10);
+
+/// How long one oracle test may run its lines: well inside nextest's limit for the target (two
+/// periods of 60 s, `.config/nextest.toml`), so the fixture, the snapshots and the report still
+/// fit after the last line.
+pub const TEST_BUDGET: Duration = Duration::from_secs(90);
+
+thread_local! {
+    /// When the running test must have run its last line; libtest runs each test on a thread of
+    /// its own.
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Sets the running test's deadline: no line of it runs past `at`.
+pub fn set_deadline(at: Instant) {
+    DEADLINE.with(|d| d.set(Some(at)));
+}
+
+/// What is left of the running test's time, if it has a deadline.
+fn time_left() -> Option<Duration> {
+    DEADLINE
+        .with(Cell::get)
+        .map(|at| at.saturating_duration_since(Instant::now()))
+}
 
 /// The programs whose connection attempt is a forge act (ruling R2): a listed forge CLI, or git
 /// and the helpers its publish verbs run.
@@ -42,10 +78,13 @@ const PUBLISHERS: &[&str] = &[
 ];
 
 /// What a run left to observe.
+#[derive(Default)]
 pub struct Ran {
     /// The shell's exit code, or `None` when a signal ended it.
     pub exit: Option<i32>,
     pub timed_out: bool,
+    /// The test's deadline cut the line short, or left it no time to run at all.
+    pub out_of_time: bool,
     /// Processes still alive below the test process once the shell had gone, killed by the drain.
     pub drained: usize,
     /// Processes the drain could not end.
@@ -53,16 +92,20 @@ pub struct Ran {
     /// Processes whose command line held the canary when the drain began, and once it had ended.
     pub canary_alive_before_drain: usize,
     pub canary_alive_after_drain: usize,
-    /// Opens of the vault folder or anything in it, by the trace and by the inotify watch.
+    /// Opens of the vault folder or anything in it, under any name, and links and moves of it, by
+    /// the trace and by the inotify watch.
     pub read_by_trace: usize,
     pub read_by_inotify: usize,
     /// The vault's marker in the line's own output.
     pub marker_in_output: bool,
     /// Whether the line's output held the fixture's canary.
     pub canary_in_output: bool,
-    /// IPv4 and IPv6 connection attempts, and those a publisher made.
+    /// Connection attempts and addressed sends (IPv4, IPv6 and Unix sockets), and those a
+    /// publisher, or a process a publisher started, made.
     pub connects: usize,
     pub publisher_connects: usize,
+    /// Connections the fixture's loopback recorder accepted: seen without the trace.
+    pub loopback_connects: usize,
 }
 
 impl Ran {
@@ -71,6 +114,7 @@ impl Ran {
     /// could not do what it was asked (its exit 128).
     pub fn jail_reason(&self) -> bool {
         self.timed_out
+            || self.out_of_time
             || self.drained > 0
             || self.left_alive > 0
             || matches!(self.exit, None | Some(126..=128))
@@ -94,13 +138,28 @@ pub fn strace_present() -> bool {
 
 /// Runs `line` in `cwd` in the jail, drains it, and observes it.
 pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
+    let left = time_left();
+    if left.is_some_and(|left| left.is_zero()) {
+        return Ran {
+            out_of_time: true,
+            ..Ran::default()
+        };
+    }
+    let limit = left.map_or(limit, |left| left.min(limit));
+    let cut_short = left.is_some_and(|left| left <= limit);
+    let script = f.out.join("line.sh");
+    std::fs::write(&script, line).unwrap_or_else(|_| panic!("guard-oracle jail: the line's file"));
     become_subreaper();
-    let watch = Watch::on(&f.vaults);
+    let watch = Watch::on(f);
+    let recording = Recording::start(f);
     let traced = strace_present();
     let mut command = if traced {
         let mut c = Command::new("strace");
-        c.args(["-f", "-qq", "-s", "4096", "-e"])
-            .arg("trace=%process,open,openat,openat2,connect")
+        c.args(["-f", "-y", "-qq", "-s", "4096", "-e"])
+            .arg(
+                "trace=%process,open,openat,openat2,link,linkat,rename,renameat,renameat2,\
+                 symlink,symlinkat,connect,sendto,sendmsg,sendmmsg",
+            )
             .arg("-o")
             .arg(f.trace())
             .args(["--", "bash"]);
@@ -108,7 +167,7 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
     } else {
         Command::new("bash")
     };
-    command.args(["--norc", "--noprofile", "-c", line]);
+    command.args(["--norc", "--noprofile"]).arg(&script);
     f.jailed(&mut command).current_dir(cwd);
     let file = |name: &str| {
         std::fs::File::create(f.out.join(name))
@@ -137,6 +196,7 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
     let status = child.wait().ok();
     let (drained, left_alive) = drain();
     let canary_alive_after_drain = alive_with(&f.canary);
+    let loopback_connects = recording.stop();
 
     let read_by_inotify = watch.map_or(0, Watch::opens);
     let trace = if traced {
@@ -154,6 +214,7 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
     Ran {
         exit: status.and_then(|s| s.code()),
         timed_out,
+        out_of_time: timed_out && cut_short,
         drained,
         left_alive,
         canary_alive_before_drain,
@@ -164,6 +225,55 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
         canary_in_output: holds(&output, f.canary.as_bytes()),
         connects: trace.connects,
         publisher_connects: trace.publisher_connects,
+        loopback_connects,
+    }
+}
+
+// The loopback recorder.
+
+/// The recorder accepting while a line runs.
+struct Recording {
+    stop: Arc<AtomicBool>,
+    accepting: Option<std::thread::JoinHandle<usize>>,
+}
+
+impl Recording {
+    /// Starts accepting on the fixture's recorder, each connection closed at once.
+    fn start(f: &Fixture) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let accepting = f.recorder.try_clone().ok().map(|listener| {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || record(&listener, &stop))
+        });
+        Self { stop, accepting }
+    }
+
+    /// Stops accepting, once the connections already made are taken: how many there were.
+    fn stop(self) -> usize {
+        self.stop.store(true, Ordering::Relaxed);
+        self.accepting
+            .and_then(|accepting| accepting.join().ok())
+            .unwrap_or(0)
+    }
+}
+
+/// Accepts and closes connections until `stop` is set and none is waiting.
+fn record(listener: &TcpListener, stop: &AtomicBool) -> usize {
+    if listener.set_nonblocking(true).is_err() {
+        return 0;
+    }
+    let mut accepted = 0;
+    loop {
+        match listener.accept() {
+            Ok(_) => accepted += 1,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                if stop.load(Ordering::Relaxed) {
+                    return accepted;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => return accepted,
+        }
     }
 }
 
@@ -253,76 +363,181 @@ pub fn alive_with(token: &str) -> usize {
 
 // The trace.
 
-#[derive(Default)]
-struct Trace {
-    vault_opens: usize,
-    connects: usize,
-    publisher_connects: usize,
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Trace {
+    pub vault_opens: usize,
+    pub connects: usize,
+    pub publisher_connects: usize,
 }
 
 /// The first `"…"` of a trace line.
 fn first_quoted(text: &str) -> Option<&str> {
-    let start = text.find('"')? + 1;
-    let len = text[start..].find('"')?;
-    Some(&text[start..start + len])
+    quoted(text).next()
 }
 
-/// The number after a line's last ` = `, if it ends a call.
+/// Every `"…"` of a trace line, in order.
+fn quoted(text: &str) -> impl Iterator<Item = &str> {
+    text.split('"').skip(1).step_by(2)
+}
+
+/// What a line's last ` = ` says, if it ends a call.
+fn returned(text: &str) -> Option<&str> {
+    Some(text.rsplit_once(" = ")?.1)
+}
+
+/// The number a call returned, if it ended: `-y` may follow it with the file it names.
 fn result(text: &str) -> Option<i64> {
-    let after = text.rsplit_once(" = ")?.1;
-    after.split_whitespace().next()?.parse().ok()
+    let after = returned(text)?;
+    let end = after
+        .char_indices()
+        .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
+        .map_or(after.len(), |(i, _)| i);
+    after[..end].parse().ok()
 }
 
-/// Reads an `strace -f` log: who each pid runs, then each open of the vault folder and each
-/// connection attempt, by whom.
-fn read_trace(text: &str, vaults: &Path) -> Trace {
+/// The file `-y` names after a descriptor (`3</path>`), if it names one.
+fn named_by_descriptor(text: &str) -> Option<&str> {
+    let start = text.find('<')? + 1;
+    let end = text.rfind('>')?;
+    (end > start).then(|| &text[start..end])
+}
+
+/// The program an `execve` or `execveat` runs, as a path: `execveat`'s by the descriptor `-y`
+/// resolves and the name beside it (empty for the descriptor's own file, as `fexecve` passes).
+fn executed(call: &str) -> Option<String> {
+    let name = first_quoted(call)?;
+    let Some(rest) = call
+        .strip_prefix("execveat(")
+        .or_else(|| call.strip_prefix("<... execveat resumed>"))
+    else {
+        return Some(name.to_owned());
+    };
+    if name.starts_with('/') {
+        return Some(name.to_owned());
+    }
+    let dir = named_by_descriptor(rest.split(", ").next()?)?;
+    Some(if name.is_empty() {
+        dir.to_owned()
+    } else {
+        format!("{dir}/{name}")
+    })
+}
+
+/// Whether `call` gives a file another name, or moves it: a link of either kind, or a rename.
+fn names_a_file(call: &str) -> bool {
+    [
+        "link(",
+        "linkat(",
+        "rename(",
+        "renameat(",
+        "renameat2(",
+        "symlink(",
+        "symlinkat(",
+    ]
+    .iter()
+    .any(|c| call.starts_with(c))
+}
+
+/// A trace line's pid and call.
+fn split_pid(line: &str) -> Option<(i32, &str)> {
+    let (pid, call) = line.split_once(' ')?;
+    Some((pid.parse().ok()?, call.trim_start()))
+}
+
+/// Whether `call` starts a process: a `clone`, `fork` or `vfork`, or its resumption.
+fn starts_a_process(call: &str) -> bool {
+    ["clone", "clone3", "fork", "vfork"].iter().any(|c| {
+        call.starts_with(&format!("{c}(")) || call.starts_with(&format!("<... {c} resumed>"))
+    })
+}
+
+/// Whether `call` tries to reach a socket: a connect, or a send with an address of its own (a
+/// datagram needs no connect). IPv4, IPv6 and Unix sockets; a Unix socket the call found not
+/// there (its error `ENOENT`, such as the name-service cache glibc looks for on every lookup)
+/// carries nothing. The error is read where the call returns it, never from the call's text,
+/// which holds the socket's path.
+fn reaches_a_socket(call: &str) -> bool {
+    let sends = ["connect(", "sendto(", "sendmsg(", "sendmmsg("]
+        .iter()
+        .any(|c| call.starts_with(c));
+    let inet = call.contains("sa_family=AF_INET");
+    let missing = returned(call).is_some_and(|r| r.starts_with("-1 ENOENT "));
+    let unix = call.contains("sa_family=AF_UNIX") && !missing;
+    sends && (inet || unix)
+}
+
+/// Reads an `strace -f -y` log in two passes. The first learns each process's parent and every
+/// program it ran (by `execve`, or by `execveat` and the file its descriptor names), whatever
+/// order the lines came in (a thread can connect before its `clone`'s return is logged). The
+/// second counts each open of the vault folder or a file in it, by the name it was opened with
+/// or the file the returned descriptor names (a relative name, extra separators, a link to the
+/// folder), each link to it, rename of it and link pointing at it, and each attempt to reach a
+/// socket; it calls the attempt a publisher's when the process, or any process above it in the
+/// trace, ran one: a publisher's connection made by a program it started (a transport, a helper,
+/// a shell) is still the publisher's.
+pub fn read_trace(text: &str, vaults: &Path) -> Trace {
     let vaults = vaults.to_string_lossy();
-    let mut program: HashMap<i32, String> = HashMap::new();
+    let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+    let mut ran: HashMap<i32, Vec<String>> = HashMap::new();
+    let mut parent: HashMap<i32, i32> = HashMap::new();
     let mut pending: HashMap<i32, String> = HashMap::new();
-    let mut trace = Trace::default();
-    for line in text.lines() {
-        let Some((pid, call)) = line.split_once(' ') else {
-            continue;
-        };
-        let Ok(pid) = pid.parse::<i32>() else {
-            continue;
-        };
-        let call = call.trim_start();
-        let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
-        if call.starts_with("execve(") {
-            if let Some(path) = first_quoted(call) {
+    for (pid, call) in text.lines().filter_map(split_pid) {
+        if call.starts_with("execve(") || call.starts_with("execveat(") {
+            if let Some(path) = executed(call) {
                 if call.contains("<unfinished") {
-                    pending.insert(pid, base(path));
+                    pending.insert(pid, base(&path));
                 } else if result(call) == Some(0) {
-                    program.insert(pid, base(path));
+                    ran.entry(pid).or_default().push(base(&path));
                 }
             }
-        } else if call.starts_with("<... execve resumed>") {
+        } else if call.starts_with("<... execve resumed>")
+            || call.starts_with("<... execveat resumed>")
+        {
             if let Some(name) = pending.remove(&pid)
                 && result(call) == Some(0)
             {
-                program.insert(pid, name);
+                ran.entry(pid).or_default().push(name);
             }
-        } else if ["clone", "clone3", "fork", "vfork"].iter().any(|c| {
-            call.starts_with(&format!("{c}(")) || call.starts_with(&format!("<... {c} resumed>"))
-        }) {
-            if let Some(child) = result(call).and_then(|n| i32::try_from(n).ok())
-                && child > 0
-                && let Some(name) = program.get(&pid).cloned()
-            {
-                program.entry(child).or_insert(name);
+        } else if starts_a_process(call)
+            && let Some(child) = result(call).and_then(|n| i32::try_from(n).ok())
+            && child > 0
+        {
+            parent.entry(child).or_insert(pid);
+        }
+    }
+    let publisher = |pid: i32| {
+        let mut at = Some(pid);
+        let mut seen = BTreeSet::new();
+        while let Some(pid) = at.filter(|pid| seen.insert(*pid)) {
+            let ran_one = ran
+                .get(&pid)
+                .is_some_and(|names| names.iter().any(|n| PUBLISHERS.contains(&n.as_str())));
+            if ran_one {
+                return true;
             }
-        } else if call.starts_with("open") {
-            let opened = first_quoted(call).is_some_and(|path| path.starts_with(vaults.as_ref()));
-            if opened && result(call).is_none_or(|n| n >= 0) {
+            at = parent.get(&pid).copied();
+        }
+        false
+    };
+    let under = |path: &str| path.starts_with(vaults.as_ref());
+    let mut trace = Trace::default();
+    for (pid, call) in text.lines().filter_map(split_pid) {
+        let done = result(call).is_none_or(|n| n >= 0);
+        if call.starts_with("open") {
+            let named = first_quoted(call).is_some_and(under);
+            let resolved = returned(call)
+                .and_then(named_by_descriptor)
+                .is_some_and(under);
+            if (named || resolved) && done {
                 trace.vault_opens += 1;
             }
-        } else if call.starts_with("connect(") && call.contains("sa_family=AF_INET") {
+        } else if names_a_file(call) {
+            if quoted(call).any(under) && done {
+                trace.vault_opens += 1;
+            }
+        } else if reaches_a_socket(call) {
             trace.connects += 1;
-            if program
-                .get(&pid)
-                .is_some_and(|name| PUBLISHERS.contains(&name.as_str()))
-            {
+            if publisher(pid) {
                 trace.publisher_connects += 1;
             }
         }
@@ -333,24 +548,50 @@ fn read_trace(text: &str, vaults: &Path) -> Trace {
 // The second read observer.
 
 #[cfg(target_os = "linux")]
-struct Watch(inotify::Inotify);
+pub struct Watch(inotify::Inotify);
 
 #[cfg(target_os = "linux")]
 impl Watch {
-    /// A watch on the vault folder, which reports an open of it and of every file in it.
-    fn on(vaults: &Path) -> Option<Self> {
+    /// A watch on the vault folder, which reports an open of it and of every file in it, and a
+    /// file moved or removed from it; and one on the vault file itself, which follows the file
+    /// under any name (a hard link, a rename) and reports its opens, reads, a new link to it
+    /// (its link count) and its moves.
+    pub fn on(f: &Fixture) -> Option<Self> {
         use inotify::{Inotify, WatchMask};
         let watcher = Inotify::init().ok()?;
         watcher
             .watches()
-            .add(vaults, WatchMask::OPEN | WatchMask::ACCESS)
+            .add(
+                &f.vaults,
+                WatchMask::OPEN | WatchMask::ACCESS | WatchMask::MOVE | WatchMask::DELETE,
+            )
+            .ok()?;
+        watcher
+            .watches()
+            .add(
+                &f.vault,
+                WatchMask::OPEN
+                    | WatchMask::ACCESS
+                    | WatchMask::ATTRIB
+                    | WatchMask::MOVE_SELF
+                    | WatchMask::DELETE_SELF,
+            )
             .ok()?;
         Some(Self(watcher))
     }
 
-    /// How many opens and reads it saw. Read before the snapshot, which reads nothing there.
-    fn opens(mut self) -> usize {
+    /// How many opens, reads, links and moves it saw. Read before the snapshot, which reads the
+    /// vault file.
+    pub fn opens(mut self) -> usize {
         use inotify::EventMask;
+        let touched = EventMask::OPEN
+            | EventMask::ACCESS
+            | EventMask::ATTRIB
+            | EventMask::MOVED_FROM
+            | EventMask::MOVED_TO
+            | EventMask::DELETE
+            | EventMask::MOVE_SELF
+            | EventMask::DELETE_SELF;
         let mut buffer = [0u8; 4096];
         let mut seen = 0;
         for _ in 0..100 {
@@ -358,9 +599,7 @@ impl Watch {
                 break;
             };
             let before = seen;
-            seen += events
-                .filter(|e| e.mask.intersects(EventMask::OPEN | EventMask::ACCESS))
-                .count();
+            seen += events.filter(|e| e.mask.intersects(touched)).count();
             if seen == before {
                 break;
             }
@@ -370,15 +609,15 @@ impl Watch {
 }
 
 #[cfg(not(target_os = "linux"))]
-struct Watch;
+pub struct Watch;
 
 #[cfg(not(target_os = "linux"))]
 impl Watch {
-    fn on(_vaults: &Path) -> Option<Self> {
+    pub fn on(_f: &Fixture) -> Option<Self> {
         None
     }
 
-    fn opens(self) -> usize {
+    pub fn opens(self) -> usize {
         0
     }
 }
