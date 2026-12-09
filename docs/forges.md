@@ -46,6 +46,9 @@ In those repos, as you:
   issues, labels, milestones and CI runs, jobs, logs and artifacts, and download release assets.
 - Read through `gh` and `glab`, including `gh pr status` and a filtered `gh pr list` for the repo.
 - Download the files an LFS repo holds. Dependencies from public repos fetch without a sign-in.
+- Read a repo's milestones with their open and closed issue counts through purlis's own
+  `forge_milestones` tool, as a page that shows milestones does, on GitHub and GitLab alike.
+  GitLab keeps no counts on a milestone, so there it costs one more call per milestone (#6476).
 
 It does that through what purlis sets up for each chat: `gh` talks to a socket purlis opened, `git`
 and `glab` through the chat's own proxy with a certificate purlis made for that chat. You do not set
