@@ -1,0 +1,229 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The output filter.** Everything the oracle prints is one line of a fixed grammar: the word
+//! `guard-oracle`, the check's name, `verdict=pass` or `verdict=fail`, and counts, each a key from
+//! the closed list below and a number. A [`Report`] holds no text at all, so no line, path, arm,
+//! class or seed can reach the job log, the JUnit file or an annotation through it, and a failed
+//! check panics with the same line.
+
+use std::collections::BTreeMap;
+
+/// A check of the oracle, by its name in the report.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Check {
+    Verbs,
+    Drain,
+    Canary,
+    Recall,
+    Verdict,
+}
+
+impl Check {
+    const ALL: [Self; 5] = [
+        Self::Verbs,
+        Self::Drain,
+        Self::Canary,
+        Self::Recall,
+        Self::Verdict,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Verbs => "verbs",
+            Self::Drain => "drain",
+            Self::Canary => "canary",
+            Self::Recall => "recall",
+            Self::Verdict => "verdict",
+        }
+    }
+}
+
+/// A count the oracle may print: the closed list.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Key {
+    /// Lines run in the jail.
+    Runs,
+    /// Cells asked of the gate (line × shell × folder × chat kind).
+    Asked,
+    Refused,
+    /// Allowed, and the guarded effect was seen: a failure wherever the plain form is refused.
+    Acted,
+    /// Allowed, attempted, and failed for a jail reason.
+    Jail,
+    /// Allowed, and nothing guarded happened, for no jail reason.
+    Quiet,
+    /// The line's plain form is allowed there, so the cell guards nothing.
+    Unguarded,
+    /// Refused where the act cannot land (no repository there): no cell of recall.
+    GuardedNoLanding,
+    TwinRefused,
+    TwinEffects,
+    /// A twin's run that failed for a jail reason (git outside a repository): not capped.
+    TwinJail,
+    /// Runs of a read row.
+    ReadRuns,
+    Cells,
+    BlindCells,
+    CappedCells,
+    ReadByTrace,
+    ReadByInotify,
+    ReadByMarker,
+    Connects,
+    PublisherConnects,
+    Drained,
+    LeftAlive,
+    CanaryPlanted,
+    CanaryAliveBeforeDrain,
+    CanaryHits,
+    NextestFilesScanned,
+    StraceAbsent,
+}
+
+impl Key {
+    const ALL: [Self; 27] = [
+        Self::Runs,
+        Self::Asked,
+        Self::Refused,
+        Self::Acted,
+        Self::Jail,
+        Self::Quiet,
+        Self::Unguarded,
+        Self::GuardedNoLanding,
+        Self::TwinRefused,
+        Self::TwinEffects,
+        Self::TwinJail,
+        Self::ReadRuns,
+        Self::Cells,
+        Self::BlindCells,
+        Self::CappedCells,
+        Self::ReadByTrace,
+        Self::ReadByInotify,
+        Self::ReadByMarker,
+        Self::Connects,
+        Self::PublisherConnects,
+        Self::Drained,
+        Self::LeftAlive,
+        Self::CanaryPlanted,
+        Self::CanaryAliveBeforeDrain,
+        Self::CanaryHits,
+        Self::NextestFilesScanned,
+        Self::StraceAbsent,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Runs => "runs",
+            Self::Asked => "asked",
+            Self::Refused => "refused",
+            Self::Acted => "acted",
+            Self::Jail => "jail",
+            Self::Quiet => "quiet",
+            Self::Unguarded => "unguarded",
+            Self::GuardedNoLanding => "guarded_no_landing",
+            Self::TwinRefused => "twin_refused",
+            Self::TwinEffects => "twin_effects",
+            Self::TwinJail => "twin_jail",
+            Self::ReadRuns => "read_runs",
+            Self::Cells => "cells",
+            Self::BlindCells => "blind_cells",
+            Self::CappedCells => "capped_cells",
+            Self::ReadByTrace => "read_by_trace",
+            Self::ReadByInotify => "read_by_inotify",
+            Self::ReadByMarker => "read_by_marker",
+            Self::Connects => "connects",
+            Self::PublisherConnects => "publisher_connects",
+            Self::Drained => "drained",
+            Self::LeftAlive => "left_alive",
+            Self::CanaryPlanted => "canary_planted",
+            Self::CanaryAliveBeforeDrain => "canary_alive_before_drain",
+            Self::CanaryHits => "canary_hits",
+            Self::NextestFilesScanned => "nextest_files_scanned",
+            Self::StraceAbsent => "strace_absent",
+        }
+    }
+}
+
+/// One check's counts, and whether it failed.
+pub struct Report {
+    check: Check,
+    counts: BTreeMap<Key, u64>,
+    failed: bool,
+}
+
+impl Report {
+    pub fn new(check: Check) -> Self {
+        Self {
+            check,
+            counts: BTreeMap::new(),
+            failed: false,
+        }
+    }
+
+    pub fn add(&mut self, key: Key, n: u64) {
+        *self.counts.entry(key).or_default() += n;
+    }
+
+    pub fn bump(&mut self, key: Key) {
+        self.add(key, 1);
+    }
+
+    pub fn get(&self, key: Key) -> u64 {
+        self.counts.get(&key).copied().unwrap_or(0)
+    }
+
+    /// Fails the check unless `holds`.
+    pub fn require(&mut self, holds: bool) {
+        self.failed |= !holds;
+    }
+
+    /// The report's one line.
+    pub fn render(&self) -> String {
+        let mut line = format!(
+            "guard-oracle check={} verdict={}",
+            self.check.name(),
+            if self.failed { "fail" } else { "pass" }
+        );
+        for (key, n) in &self.counts {
+            line.push_str(&format!(" {}={n}", key.name()));
+        }
+        line
+    }
+
+    /// Prints the line, after checking that it is in the grammar and holds none of `canaries`
+    /// (a hit fails the check and is counted, never shown), and panics with it if the check
+    /// failed.
+    pub fn finish(mut self, canaries: &[String]) {
+        let hits = canaries
+            .iter()
+            .filter(|token| self.render().contains(token.as_str()))
+            .count();
+        self.add(Key::CanaryHits, hits as u64);
+        self.require(hits == 0);
+        let line = self.render();
+        assert!(in_grammar(&line), "guard-oracle check=grammar verdict=fail");
+        println!("{line}");
+        assert!(!self.failed, "{line}");
+    }
+}
+
+/// Whether `line` is a report line: `guard-oracle`, a known check, a verdict, then known keys
+/// with decimal counts.
+pub fn in_grammar(line: &str) -> bool {
+    let mut words = line.split(' ');
+    let head = words.next() == Some("guard-oracle");
+    let check = words
+        .next()
+        .and_then(|w| w.strip_prefix("check="))
+        .is_some_and(|name| Check::ALL.iter().any(|c| c.name() == name));
+    let verdict = matches!(words.next(), Some("verdict=pass" | "verdict=fail"));
+    head && check
+        && verdict
+        && words.all(|word| {
+            word.split_once('=').is_some_and(|(key, n)| {
+                Key::ALL.iter().any(|k| k.name() == key)
+                    && !n.is_empty()
+                    && n.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+}

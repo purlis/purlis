@@ -95,6 +95,38 @@ pub struct Milestone {
     pub start_date: Option<String>,
 }
 
+/// A milestone as its progress is read: what [`GitLab::milestone_progress`] maps.
+#[derive(Debug, Deserialize)]
+struct Progress {
+    iid: u64,
+    title: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    due_date: Option<String>,
+    /// `active` or `closed`.
+    state: String,
+    web_url: String,
+    updated_at: String,
+}
+
+/// `issues_statistics`'s answer: how many issues are open and closed.
+#[derive(Debug, Deserialize)]
+struct Statistics {
+    statistics: StatisticsOf,
+}
+
+#[derive(Debug, Deserialize)]
+struct StatisticsOf {
+    counts: OpenedAndClosed,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenedAndClosed {
+    opened: u64,
+    closed: u64,
+}
+
 /// An iteration of a group's cadence (Premium).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Iteration {
@@ -609,6 +641,71 @@ impl GitLab {
             &format!("{}/milestones", Self::repo_of(repo)),
             &format!("listing the milestones of {repo}"),
         )
+    }
+
+    /// The milestones of `repo` with their progress: the active ones, or with `all` every one,
+    /// at most [`MILESTONE_PAGES`](crate::forge::backend::MILESTONE_PAGES) pages of them.
+    /// GitLab's milestone carries no issue counts, so each one listed is asked its project's
+    /// issue statistics by its title: one more call per milestone (#6476).
+    pub(crate) fn milestone_progress(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        all: bool,
+    ) -> Result<crate::forge::backend::Milestones, ForgeError> {
+        let project = Self::repo_of(repo);
+        let base = if all {
+            format!("{project}/milestones")
+        } else {
+            format!("{project}/milestones?state=active")
+        };
+        let doing = format!("listing the milestones of {repo}");
+        let mut listed = Vec::new();
+        let mut cut = true;
+        for page in 1..=crate::forge::backend::MILESTONE_PAGES {
+            let joint = if base.contains('?') { '&' } else { '?' };
+            let call = Call::get(
+                format!("{base}{joint}per_page=100&page={page}"),
+                LIST_TIMEOUT,
+            );
+            let batch: Vec<Progress> = self.typed(caller, &call, &doing)?;
+            let short = batch.len() < 100;
+            listed.extend(batch);
+            if short {
+                cut = false;
+                break;
+            }
+        }
+        listed
+            .into_iter()
+            .map(|m| {
+                let counts: Statistics = self.typed(
+                    caller,
+                    &Call::get(
+                        format!("{project}/issues_statistics?milestone={}", quote(&m.title)),
+                        LIST_TIMEOUT,
+                    ),
+                    &format!("counting the issues of milestone {} of {repo}", m.title),
+                )?;
+                let counts = counts.statistics.counts;
+                Ok(crate::forge::backend::MilestoneProgress {
+                    number: m.iid,
+                    state: if m.state == "active" {
+                        "open".into()
+                    } else {
+                        m.state
+                    },
+                    title: m.title,
+                    description: m.description.unwrap_or_default(),
+                    due_on: m.due_date,
+                    open_issues: counts.opened,
+                    closed_issues: counts.closed,
+                    url: m.web_url,
+                    updated_at: m.updated_at,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map(|listed| crate::forge::backend::Milestones { listed, cut })
     }
 
     pub(crate) fn create_milestone(

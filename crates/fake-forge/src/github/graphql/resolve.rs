@@ -548,8 +548,9 @@ fn repo(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
         | "mergeCommitAllowed"
         | "squashMergeAllowed"
         | "rebaseMergeAllowed" => leaf(json!(true)),
-        // octocat is the owner of every object the fake makes (`author_association: OWNER`).
-        "viewerPermission" => leaf(json!("ADMIN")),
+        // octocat owns every object the fake makes (`author_association: OWNER`); its permission
+        // on the repo is `admin` until a test sets another (`FakeForge::set_permission`).
+        "viewerPermission" => leaf(json!(cx.forge.model().github.permission.graphql_name())),
         "createdAt" | "updatedAt" | "pushedAt" => leaf(json!(stamp(std::time::Duration::ZERO))),
         "defaultBranchRef" => Ok(Out::Obj(Obj::Ref("main".to_owned()))),
         "ref" => {
@@ -1036,8 +1037,12 @@ fn shared(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Option<Result<Out, Fa
                 .map(|r| Out::Obj(Obj::ReactionGroup(r)))
                 .collect(),
         ))),
-        // Nothing in the fake assigns, or puts an item on a project.
+        // Nothing in the fake assigns, or puts an item on a project, so no filter of a
+        // project's items (`includeArchived`) can list one.
         "assignees" | "assignedActors" | "projectItems" | "projectsV2" | "projectCards" => {
+            if name == "projectItems" {
+                let _ = args.bool("includeArchived");
+            }
             Some(conn(Vec::new(), args))
         }
         _ => None,
@@ -1098,6 +1103,19 @@ fn issue(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
             conn(issues(&|i| blockers.contains(&i.number)), args)
         }
         "blocking" => conn(issues(&|i| i.blocked_by.contains(&n)), args),
+        // The pull requests whose bodies close it: open ones, and closed and merged ones too
+        // where `includeClosedPrs` asks. Nothing links one by hand, so `userLinkedOnly: true`
+        // lists none.
+        "closedByPullRequestsReferences" => {
+            let closed_too = args.bool("includeClosedPrs").unwrap_or(false);
+            let by_hand_only = args.bool("userLinkedOnly").unwrap_or(false);
+            let pulls = issues(&|i| {
+                !by_hand_only
+                    && (closed_too || i.state == State::Open)
+                    && model.github.closing_issues(i.number).contains(&n)
+            });
+            conn(pulls, args)
+        }
         "issueDependenciesSummary" => {
             let open = |list: &[&Item]| list.iter().filter(|i| i.state == State::Open).count();
             let blockers: Vec<&Item> = item
@@ -1221,8 +1239,23 @@ fn pull(cx: &Cx<'_>, n: u64, name: &str, args: &Args) -> Result<Out, Fail> {
         | "reviewRequests"
         | "latestReviews"
         | "latestOpinionatedReviews"
-        | "reviewThreads"
-        | "closingIssuesReferences" => conn(Vec::new(), args),
+        | "reviewThreads" => conn(Vec::new(), args),
+        // The issues its body closes; nothing in the fake links one by hand, so
+        // `userLinkedOnly: true` lists none.
+        "closingIssuesReferences" => {
+            let closes = if args.bool("userLinkedOnly").unwrap_or(false) {
+                Vec::new()
+            } else {
+                cx.forge.model().github.closing_issues(n)
+            };
+            conn(
+                closes
+                    .into_iter()
+                    .map(|i| Out::Obj(Obj::Issue(i)))
+                    .collect(),
+                args,
+            )
+        }
         "baseRefOid" => Ok(Out::leaf(full(cx, n)["base"]["sha"].clone())),
         "mergeable" => Ok(Out::leaf(match full(cx, n)["mergeable"] {
             Value::Bool(true) => "MERGEABLE",

@@ -791,8 +791,9 @@ pub fn branch_at(
             .collect();
         if !named.is_empty() {
             return Err(format!(
-                "{refused}: rules apply to `{name}` on {repo}: {}. only-live must leave \
-                 live/** out: read the rulesets back with `wizard-forge-live-github.sh --rotate`",
+                "{refused}: rules apply to `{name}` on {repo}: {}. only-live must exclude \
+                 live/**/* (a bare live/** leaves out one level only): read the rulesets back \
+                 with `wizard-forge-live-github.sh --rotate`",
                 named.join(", ")
             ));
         }

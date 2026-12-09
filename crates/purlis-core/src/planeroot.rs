@@ -247,6 +247,12 @@ pub const GIT_KNOWN_SUBCOMMANDS: [&str; 67] = [
 /// answers are drawn from.
 pub const INDEX_PLUMBING: [&str; 3] = ["read-tree", "write-tree", "commit-tree"];
 
+/// git's own plumbing that reads a file and names its object (#9253): `hash-object`, which
+/// writes the object store only with `-w`, and never a ref, an index or a working tree. As for
+/// [`INDEX_PLUMBING`], git ignores an alias of its name, so it is the command it names after a
+/// command that may write too. Kept apart from [`GIT_KNOWN_SUBCOMMANDS`] for the same reason.
+pub const OBJECT_PLUMBING: [&str; 1] = ["hash-object"];
+
 /// How many alias hops are followed — `_MAX_ALIAS_HOPS`. git resolves an alias to an alias
 /// (`ck = co`, `co = checkout` switches branches), so one hop is not enough and unbounded is a
 /// loop.
@@ -468,6 +474,7 @@ impl RootInvocation {
             BRANCH_MOVERS.contains(&sub)
                 || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
                 || INDEX_PLUMBING.contains(&sub)
+                || OBJECT_PLUMBING.contains(&sub)
         };
         if self.after_a_writer && !own(&self.sub) {
             return (self.sub.clone(), self.post.clone(), AliasEnd::Unread);
@@ -1167,11 +1174,11 @@ pub fn plane_root_git(cmd: &str, cwd: &str, root: &str) -> Vec<RootInvocation> {
 }
 
 /// [`plane_root_git`]'s invocations, whether a string a shell is handed was nested past what
-/// the walk reads while it may name git, and whether a line it read did not lex while it may
-/// name git.
-fn read_line(cmd: &str, cwd: &str, root: &str) -> (Vec<RootInvocation>, bool, bool) {
+/// the walk reads while it may name git, whether a line it read did not lex while it may name
+/// git, and whether the line's text is left open while it may name git.
+fn read_line(cmd: &str, cwd: &str, root: &str) -> (Vec<RootInvocation>, bool, bool, bool) {
     let walk = walked(cmd, cwd, root, None);
-    (walk.out, walk.too_deep, walk.unlexed)
+    (walk.out, walk.too_deep, walk.unlexed, walk.left_open)
 }
 
 /// The walk of `cmd`, gathering the git invocations that act elsewhere too where `elsewhere`
@@ -1201,6 +1208,7 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
         configures_git: false,
         too_deep: false,
         unlexed: false,
+        left_open: false,
         budget: STRING_BUDGET_PER_BYTE
             .saturating_mul(cmd.len())
             .saturating_add(STRING_BUDGET_FLOOR),
@@ -1312,7 +1320,7 @@ pub fn line_git(cmd: &str, cwd: &str, root: &str) -> LineGit {
     LineGit {
         root: walk.out,
         elsewhere: walk.elsewhere.unwrap_or_default(),
-        too_deep: walk.too_deep,
+        too_deep: walk.too_deep || walk.left_open,
         quoted_redirection,
         sets_home: cmd.contains("HOME"),
         quoted_patterns: quoted_patterns(cmd),
@@ -1538,6 +1546,10 @@ struct Walk {
     /// A line or a string handed on did not lex (a quote is never closed), where it may name
     /// git: the walk could not read it, so it is refused unread.
     unlexed: bool,
+    /// The line holds a quote, a substitution, a heredoc body or a `case` the scanner finds left
+    /// open, where it may name git: where its text ends is not known, so it is refused unread
+    /// (#9265).
+    left_open: bool,
     /// The bytes of handed-on strings the walk may still read ([`STRING_BUDGET_PER_BYTE`]).
     budget: usize,
     /// The names of the functions the line defines, as met ([`function_body`]).
@@ -1734,6 +1746,20 @@ fn walk_line_as_written(
     // one may be read.
     let fed_heredocs = cmd.contains("<<");
     let fish = fed_heredocs && shellwrap::may_name(cmd, "fish");
+    // Every substitution in double quotes runs as an unquoted one does, and the segments keep
+    // it in its word (#9253): each is read as a line of its own, from every directory the shell
+    // is in at some point of the line, as a heredoc body is.
+    let quoted = crate::shellsubst::in_double_quotes(cmd);
+    // What the scanner cannot read to its end is unread where the line names git (#9265): the
+    // line as written, since bash 3.2's reading of a body line may leave a quote open in prose.
+    if depth == 0 && quoted.unread && shellwrap::may_name(cmd, "git") {
+        if quoted.left_open {
+            walk.left_open = true;
+        } else {
+            walk.too_deep = true;
+        }
+    }
+    let mut in_quotes = quoted.bodies;
     let mut ever = here.clone();
     // The bare assignments an `eval` made: shell variables a later `export NAME` exports.
     let mut evals_set: Vec<String> = Vec::new();
@@ -1766,7 +1792,7 @@ fn walk_line_as_written(
         let own = carried.before(i);
         exported.extend_from_slice(&own[exports_taken..]);
         exports_taken = own.len();
-        if fed_heredocs {
+        if fed_heredocs || !in_quotes.is_empty() {
             ever.merge(here.clone());
         }
         // A function's body runs wherever, and with whatever arguments, the shell calls it:
@@ -2230,7 +2256,7 @@ fn walk_line_as_written(
     // the shell was in: the segments around it are not what says it is fed, since a substitution
     // may hold it and the pipe that feeds it may stand on a later line. One fed to fish is read
     // again as fish reads it, its keywords read past (#1325).
-    if fed_heredocs {
+    if fed_heredocs || !in_quotes.is_empty() {
         // A body fed to fish is read as fish reads it, as every body the layout feeds a
         // program that runs text was before a shell's script was told apart.
         let fed_to_fish = if fish {
@@ -2241,15 +2267,26 @@ fn walk_line_as_written(
         let as_fish = fed_to_fish
             .into_iter()
             .map(|body| shellwrap::as_sh_reads_fish(&body));
-        let mut bodies: Vec<String> = crate::heredoc::scripts_a_shell_reads(cmd)
-            .into_iter()
-            .chain(as_fish)
-            .collect();
+        let mut bodies: Vec<String> = if fed_heredocs {
+            crate::heredoc::scripts_a_shell_reads(cmd)
+        } else {
+            Vec::new()
+        };
+        bodies.extend(as_fish);
         bodies.dedup();
         if bodies.len() > MAX_FED_BODIES {
             walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
             bodies.truncate(MAX_FED_BODIES);
         }
+        in_quotes.dedup();
+        if in_quotes.len() > MAX_FED_BODIES {
+            walk.too_deep |= shellwrap::may_name(cmd, "git") || cmd.contains('$');
+            in_quotes.truncate(MAX_FED_BODIES);
+        }
+        // A script a body in double quotes hands a shell is read when that body is, and only
+        // there: read here as well, each level of nesting would read it twice (#9265).
+        let mut bodies = crate::shellsubst::not_read_in(bodies, &in_quotes);
+        bodies.extend(in_quotes);
         let gives = Outer {
             exported: outer
                 .exported
@@ -3554,6 +3591,7 @@ fn expand_alias(
         BRANCH_MOVERS.contains(&sub)
             || GIT_KNOWN_SUBCOMMANDS.contains(&sub)
             || INDEX_PLUMBING.contains(&sub)
+            || OBJECT_PLUMBING.contains(&sub)
             || seen.iter().any(|s| s == sub)
     };
     for _ in 0..MAX_ALIAS_HOPS {
@@ -3701,10 +3739,19 @@ pub fn plane_root_branch_reason(cmd: &str, cwd: &str, root: &str) -> Option<Stri
 /// [`plane_root_branch_reason`], each git question asked once.
 fn branch_reason(cmd: &str, cwd: &str, root: &str) -> Option<String> {
     let root = plane_root(root);
-    let (invocations, too_deep, unlexed) = read_line(cmd, cwd, &root);
+    let (invocations, too_deep, unlexed, left_open) = read_line(cmd, cwd, &root);
     if too_deep {
         // A git in a string handed on past what the walk reads may move the root (#1325).
         return Some(guardcaps::too_deep_refusal());
+    }
+    if left_open {
+        // A git in a text whose end the scanner cannot find may move the root (#9265).
+        return Some(format!(
+            "cannot tell where this command's text ends: a quote, a command substitution, a \
+             heredoc or a `case` in it is left open, so purlis cannot tell whether a `git` in it \
+             moves the branch. Close it, or write the script to a file and run the file. {}",
+            root_tail(default_branch(&root).as_deref())
+        ));
     }
     if unlexed {
         // A line the walk could not split into commands may hold a git that moves the root.

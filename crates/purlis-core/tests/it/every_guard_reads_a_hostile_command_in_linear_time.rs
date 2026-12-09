@@ -821,6 +821,27 @@ fn shapes(deep: usize) -> Vec<Shape> {
                 fill(&format!("G=git\n{unit}\n"), b)
             }),
         ),
+        // A string in double quotes handed to a runner is read again with its escaped openers
+        // unescaped, and an unquoted backtick's body again as a text of its own (#9265).
+        (
+            "escaped substitutions in strings handed to a runner",
+            Box::new(|b| fill("sh -c \"echo \\\"\\$(git status)\\\" \\`ls\\`\"; ", b)),
+        ),
+        (
+            "quoted substitutions in backtick bodies",
+            Box::new(|b| fill("echo `echo \"$(git status)\"`; ", b)),
+        ),
+        (
+            // A script a heredoc in a quoted substitution feeds a shell is read once a level,
+            // inside the substitution's body, not again as the outer text's script (#9265).
+            "heredocs fed to shells in quoted substitutions, nested",
+            Box::new(move |b| {
+                let unit = (0..deep).fold("git status".to_string(), |inner, k| {
+                    format!("echo \"$(bash <<'E{k}'\n{inner}\nE{k}\n)\"")
+                });
+                fill(&format!("{unit}\n"), b)
+            }),
+        ),
     ]
 }
 
@@ -2107,6 +2128,54 @@ fn what_env_s_unpacks_is_placed_in_front_of_a_long_tail_in_time_proportional_to_
         assert!(
             t_large < t_small * 10 + Duration::from_millis(100),
             "{shape} before a long tail: 128 KB took {t_small:?}, 512 KB took {t_large:?}"
+        );
+    }
+}
+
+/// The reading of a `case` every guard shares (#9267) is linear in the line: whether a `case`
+/// or an `esac` stands where a command starts is kept as each word comes, never asked of the
+/// words before it, so a long run of keywords before a long run of `case` costs their sum.
+/// Asked of the segmenter alone, at 128 KB and 512 KB, in each shape the reading walks: a run
+/// of headers, a run of arms, and `case` nested in its arms. And on a text that does not lex,
+/// read a line at a time: whether the text holds a `<<` is asked of it once, not once a line
+/// (#9282, which took 9 s at 127 KB).
+#[test]
+fn a_case_is_read_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    for (shape, line) in [
+        (
+            "keywords before a run of case",
+            (|bytes: usize| format!("{}{}", fill("then ", bytes / 2), fill("case ", bytes / 2)))
+                as fn(usize) -> String,
+        ),
+        ("a run of arms", |bytes: usize| {
+            format!("case x in {}esac", fill("a|b) c d;; ", bytes))
+        }),
+        ("case nested in its arms", |bytes: usize| {
+            let n = bytes / 30;
+            format!("{}true{}", "case x in (x) ".repeat(n), ";; esac".repeat(n))
+        }),
+        ("many short lines that do not lex", |bytes: usize| {
+            format!("{}echo '", fill("ls a\n", bytes))
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let text = line(bytes);
+            (0..3)
+                .map(|_| {
+                    let began = Instant::now();
+                    let segments = purlis_core::shellseg::segment_argv(&text);
+                    let took = began.elapsed();
+                    assert!(!segments.is_empty(), "{shape}");
+                    took
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(128 * 1024), time(512 * 1024));
+        assert!(
+            t_large < t_small * 10 + Duration::from_millis(100),
+            "{shape}: 128 KB took {t_small:?}, 512 KB took {t_large:?}"
         );
     }
 }
