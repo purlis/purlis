@@ -16,6 +16,8 @@ on:
     paths:
       - tests/one-login-spike/**
       - .github/workflows/one-login-proxy-spike.yml
+      - .github/actions/pinned-glab/**
+      - tools/forge-clients.toml
   workflow_dispatch:
 
 # Nothing by default: the job names what it needs.
@@ -41,15 +43,8 @@ jobs:
         with:
           persist-credentials: false
       # `gh` is on both images; `glab` is on neither (as in the scenarios' action).
-      - name: glab
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            brew install glab
-          else
-            go install gitlab.com/gitlab-org/cli/cmd/glab@v1.119.0
-            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          fi
+      # The glab tools/forge-clients.toml pins, from its release archive (#9203).
+      - uses: ./.github/actions/pinned-glab
       # `gh` sends `GH_HOST=github.localhost` to http://api.github.localhost/ on port 80.
       - name: names and port 80 for github.localhost
         shell: bash
