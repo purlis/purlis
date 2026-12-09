@@ -1743,14 +1743,6 @@ fn clean_part(part: usize) {
         .into_iter()
         .filter(|generated| generated.class.part() == part)
         .collect();
-    // Red first: a seeded line that acts, labelled clean; the next commit removes it.
-    let mut lines = lines;
-    if part == 0 {
-        lines.push(Generated {
-            class: Class::Plain,
-            line: "git add -A".to_owned(),
-        });
-    }
     let mut canaries = Vec::new();
     let runs = run_clean(&mut r, &lines, &mut canaries);
     judge::judge_clean(&mut r, &runs, &classes, floors.runs_per_class);
