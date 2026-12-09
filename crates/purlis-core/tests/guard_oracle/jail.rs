@@ -455,13 +455,15 @@ fn starts_a_process(call: &str) -> bool {
 /// datagram needs no connect). IPv4, IPv6 and Unix sockets; a Unix socket the call found not
 /// there (its error `ENOENT`, such as the name-service cache glibc looks for on every lookup)
 /// carries nothing. The error is read where the call returns it, never from the call's text,
-/// which holds the socket's path.
+/// which holds the socket's path; a call the trace never saw end has no error to read, so it
+/// is an attempt.
 fn reaches_a_socket(call: &str) -> bool {
     let sends = ["connect(", "sendto(", "sendmsg(", "sendmmsg("]
         .iter()
         .any(|c| call.starts_with(c));
     let inet = call.contains("sa_family=AF_INET");
-    let missing = returned(call).is_some_and(|r| r.starts_with("-1 ENOENT "));
+    let missing = !call.contains("<unfinished")
+        && returned(call).is_some_and(|r| r.starts_with("-1 ENOENT "));
     let unix = call.contains("sa_family=AF_UNIX") && !missing;
     sends && (inet || unix)
 }
