@@ -1410,10 +1410,12 @@ impl Requests for GitHub {
             ),
             &doing,
         )?;
-        let entry = &answer["data"]["enqueuePullRequest"]["mergeQueueEntry"];
-        if entry["headCommit"]["oid"].as_str() != Some(head_sha) {
+        // `expectedHeadOid` is what pins the head: GitHub refuses the mutation at any other.
+        // The entry's `headCommit` is no check of it, since an entry still waiting for its
+        // checks names none (the schema lets it be null), so any entry GitHub answers is one.
+        if !answer["data"]["enqueuePullRequest"]["mergeQueueEntry"].is_object() {
             return Err(ForgeError::new(format!(
-                "{doing}: GitHub did not answer with an entry at that commit"
+                "{doing}: GitHub answered with no merge queue entry"
             )));
         }
         Ok(())

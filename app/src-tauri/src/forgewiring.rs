@@ -683,7 +683,7 @@ impl HeldContext for ProjectContext {
             request: request.clone(),
             cwd: cwd.display().to_string(),
         };
-        match crate::mergeholds::asked(&self.held, &ask) {
+        match crate::mergeholds::handed(&self.held, &ask) {
             purlis_core::hookwire::Answer::MergeHeld { .. } => purlis_core::heldact::said::asked(
                 &purlis_core::heldact::Requested::Merge(request.clone()),
             ),

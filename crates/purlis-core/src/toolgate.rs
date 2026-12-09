@@ -775,17 +775,19 @@ fn refused_on_a_panic(judge: impl FnOnce() -> Judged) -> Judged {
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 std::thread_local! {
     /// Set by a test, the arms panic before they read the call: the seam that shows a panic
-    /// in the guard path refuses ([`refused_on_a_panic`]).
-    pub(crate) static PANICS_ON_PURPOSE: std::cell::Cell<bool> =
+    /// in the guard path refuses ([`refused_on_a_panic`]). The guard oracle's gate child sets it
+    /// to see a real guard's crash answered as one (`tests/guard_oracle`), so only a test build
+    /// (`test-support`) has it.
+    pub static PANICS_ON_PURPOSE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
 /// [`verdict`]'s arms, in order, on a command inside every cap.
 fn arms(call: &Call<'_>, plane: Option<&Plane<'_>>, gate: &Gate<'_>) -> Option<Verdict> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     assert!(
         !PANICS_ON_PURPOSE.get(),
         "a guard panics on purpose (a test's seam)"

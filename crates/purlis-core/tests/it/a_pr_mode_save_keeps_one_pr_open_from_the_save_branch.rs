@@ -3072,7 +3072,12 @@ mod pr_saves {
             // A minute on: open, mergeable, no pipeline, and the repository's own pipelines
             // all ran on release.
             the_settle_wait_is_over(&plane);
-            looked(&plane, &head, r#"{"squash_option": "default_off"}"#, "[]");
+            looked(
+                &plane,
+                &head,
+                r#"{"squash_option": "default_off", "merge_trains_enabled": false}"#,
+                "[]",
+            );
             let newest = plane.scene.glab_api(
                 "projects/acme%2Fplane/pipelines?per_page=20",
                 0,

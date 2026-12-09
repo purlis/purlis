@@ -38,8 +38,8 @@ use purlis_core::forge::pr::{
 };
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::{
-    Caller, Capability, Failure, Forge, ForgeBackend, ForgeRef, Fork, ForkPlace, Kind, MadeRepo,
-    NewRepo, Owner, OwnerKind, Reach, RepoOwner, Support,
+    Caller, Capability, Failure, Forge, ForgeBackend, ForgeError, ForgeRef, Fork, ForkPlace, Kind,
+    MadeRepo, NewRepo, Owner, OwnerKind, Reach, RepoOwner, Support,
 };
 use purlis_core::work;
 use serde_json::{Value, json};
@@ -893,19 +893,28 @@ mod cases {
             &open(scene),
             &scene.head,
         );
-        if let How::Live = how {
+        if !scene.queue_named {
+            // A forge that does not say whether the branch has a train may hide one (#9289).
+            unnamed_queue_is_left_to_a_person(asked);
+        } else if let How::Live = how {
             // The per-run base has no required check, so a clean request has nothing to wait
             // for: GitHub refuses it with one of its "nothing to wait for" words, and the
-            // backend answers it as `NotQueued`. The fixture's `api` allows auto-merge (the
+            // backend answers it as `NotQueued`. A base under `live/` that no ruleset names has
+            // no rule at all, and GitHub says so ("Protected branch rules not configured"); one
+            // a rule names is "in clean status". The fixture's `api` allows auto-merge (the
             // wizard sets it), so "Auto merge is not allowed" is no answer here, nor is an
             // error, and nothing is merged into `main`.
             let Ok(AutoMerge::NotQueued(why)) = &asked else {
                 panic!("a clean request into an unprotected base is not queued: {asked:?}");
             };
             assert!(
-                ["clean status", "unstable status"]
-                    .iter()
-                    .any(|word| why.contains(word)),
+                [
+                    "clean status",
+                    "unstable status",
+                    "Protected branch rules not configured"
+                ]
+                .iter()
+                .any(|word| why.contains(word)),
                 "{why}"
             );
         } else {
@@ -951,6 +960,15 @@ mod cases {
             },
             |got| !matches!(got, Ok(Ready::Waiting(_) | Ready::Stalled(_))),
         );
+        if !scene.queue_named {
+            // A forge that does not say whether the branch has a train may hide one (#9289).
+            let Ok(Ready::Refused(why)) = &merged else {
+                panic!("a train the forge does not name is never merged past: {merged:?}");
+            };
+            assert!(why.contains("landed by a person"), "{why}");
+            spent(&over);
+            return;
+        }
         assert_eq!(merged, Ok(Ready::Merged));
         landed_in_the_base(&over, how);
         spent(&over);
@@ -1029,13 +1047,17 @@ mod cases {
         if scene.queue_named {
             assert_eq!(said, Ok(scene.queue));
         } else {
-            // A forge that does not say may hide a queue: never "no queue", always a refusal
-            // that leaves the landing to a person.
-            let refused = said.expect_err("a queue the forge does not name is never read as none");
-            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
-            assert!(refused.said().contains("landed by a person"), "{refused}");
+            unnamed_queue_is_left_to_a_person(said);
         }
         spent(&over);
+    }
+
+    /// A forge that does not say whether the branch has a queue may hide one: never "no queue",
+    /// always a refusal that leaves the landing to a person.
+    fn unnamed_queue_is_left_to_a_person<T: std::fmt::Debug>(said: Result<T, ForgeError>) {
+        let refused = said.expect_err("a queue the forge does not name is never read as none");
+        assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+        assert!(refused.said().contains("landed by a person"), "{refused}");
     }
 
     pub fn merge_at(kind: &str, how: How) {
@@ -1070,21 +1092,29 @@ mod cases {
         };
         let scene = &over.scene;
         // The queue takes a request only once the check it requires has passed at the head.
+        // Each distinct answer is kept, so a red night says what the forge said first, not
+        // only the last of thirty.
+        let mut said: Vec<String> = Vec::new();
         let queued = until(
             how,
             LIVE_ATTEMPTS,
             || {
-                over.backend.enqueue_at(
+                let got = over.backend.enqueue_at(
                     &over.caller,
                     &scene.target(),
                     &open(scene),
                     &scene.head,
                     &merge_as(scene),
-                )
+                );
+                let line = format!("{got:?}");
+                if said.last() != Some(&line) {
+                    said.push(line);
+                }
+                got
             },
             Result::is_ok,
         );
-        assert_eq!(queued, Ok(()));
+        assert_eq!(queued, Ok(()), "every answer, in order: {said:#?}");
         spent(&over);
     }
 
@@ -2495,6 +2525,9 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("github", "keep_images", "merge"),
     ("gitlab", "request_auto_merge", "train"),
     ("gitlab", "request_auto_merge", "train_pre19"),
+    ("gitlab", "request_auto_merge", "unknown_train"),
+    ("gitlab", "lands_through_queue", "unknown_train"),
+    ("gitlab", "lands_through_queue", "community_edition"),
     ("github", "merge_when_ready", "pending"),
     ("github", "merge_when_ready", "failing"),
     ("github", "merge_when_ready", "no_checks"),
@@ -2514,8 +2547,11 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("gitlab", "merge_when_ready", "skipped"),
     ("gitlab", "merge_when_ready", "unrequired"),
     ("gitlab", "merge_when_ready", "queue"),
+    ("gitlab", "merge_when_ready", "unknown_train"),
     ("github", "recently_closed", "unchanged"),
     ("gitlab", "recently_closed", "unchanged"),
+    ("github", "request_auto_merge", "unprotected"),
+    ("github", "enqueue_at", "awaiting_checks"),
 ];
 
 /// Every recording names a case of [`CASES`], by its stem with or without `.self_managed`, or
@@ -3089,7 +3125,7 @@ mod gitlab_statuses {
     fn auto_merge_waits_on_a_pipeline_waiting_for_a_callback() {
         purlis_core::unsteered!();
         let (backend, recorded) = inline(json!([
-            get("projects/acme%2Fapi", json!({"squash_option": "never"})),
+            get("projects/acme%2Fapi", json!({"squash_option": "never", "merge_trains_enabled": false})),
             get(
                 "projects/acme%2Fapi/merge_requests/12",
                 json!({"iid": 12, "head_pipeline": {"status": "waiting_for_callback"}})
@@ -3134,7 +3170,7 @@ mod gitlab_auto_merge_flag {
     /// merge asked with `flag`.
     fn saved(metadata: Value, flag: &str) -> Value {
         json!([
-            get("projects/acme%2Fapi", ok(json!({"squash_option": "default_off"}))),
+            get("projects/acme%2Fapi", ok(json!({"squash_option": "default_off", "merge_trains_enabled": false}))),
             get(
                 "projects/acme%2Fapi/merge_requests/12",
                 ok(json!({"iid": 12, "head_pipeline": {"status": "running"}}))
@@ -3400,6 +3436,80 @@ mod gitlab_merge_train {
             Ok(AutoMerge::Queued)
         );
         spent(&recorded);
+    }
+
+    /// The backend over the scene `<case>.unknown_train.json`, the caller to ask as, and the
+    /// check that every recorded exchange was asked for.
+    fn unknown_train(how: How, case: &str) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        over_scene(how, &format!("{case}.unknown_train"))
+    }
+
+    /// The backend over the GitLab scene `<stem>.json`, as [`unknown_train`] reads it.
+    fn over_scene(how: How, stem: &str) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        let text = recording("gitlab", stem);
+        match how {
+            How::Recorded => {
+                let recorded = Arc::new(Recorded::parse(&text).unwrap());
+                let check = recorded.clone();
+                (
+                    Forge::default_of(Kind::GitLab).backend_over(recorded),
+                    caller(),
+                    Box::new(move || check.spent()),
+                )
+            }
+            _ => {
+                let over = native::over("gitlab", "gitlab.com", &text);
+                (over.backend, over.caller, over.check)
+            }
+        }
+    }
+
+    /// GitLab leaves `merge_trains_enabled` out for a token that cannot read the project's
+    /// settings and on a tier that does not report merge trains (#9289). A repo that does not
+    /// say may have a train, so it is never asked to merge when the pipeline succeeds, which
+    /// below 19.1 merges past a train: nothing is asked after the project, and the request is
+    /// left to a person, as `lands_through_queue` leaves it.
+    #[test]
+    fn a_repo_that_does_not_say_whether_it_has_a_train_is_not_asked_to_merge() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = unknown_train(how, "request_auto_merge");
+            let refused = backend
+                .request_auto_merge(&me, "acme/api", &PR, SHA)
+                .expect_err("a train GitLab does not name is never read as none");
+            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+            assert!(refused.said().contains("landed by a person"), "{refused}");
+            check();
+        }
+    }
+
+    /// The same project answer refuses `lands_through_queue`: never "no queue".
+    #[test]
+    fn a_repo_that_does_not_say_whether_it_has_a_train_lands_through_a_person() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = unknown_train(how, "lands_through_queue");
+            let refused = backend
+                .lands_through_queue(&me, "acme/api", &PR)
+                .expect_err("a train GitLab does not name is never read as none");
+            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+            assert!(refused.said().contains("landed by a person"), "{refused}");
+            check();
+        }
+    }
+
+    /// Merge trains are Premium and Ultimate, in the Enterprise Edition only. An instance whose
+    /// `metadata` says it is the Community Edition has none, so a project answer that does not
+    /// name `merge_trains_enabled` there lands with no train. gitlab.com, Free included, says
+    /// it is the Enterprise Edition, and stays unknown above.
+    #[test]
+    fn a_community_edition_repo_that_does_not_say_lands_with_no_train() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = over_scene(how, "lands_through_queue.community_edition");
+            assert_eq!(backend.lands_through_queue(&me, "acme/api", &PR), Ok(false));
+            check();
+        }
     }
 }
 
@@ -4604,6 +4714,24 @@ mod merge_when_ready_scenes {
         }
     }
 
+    /// A GitLab repo whose project answer has no `merge_trains_enabled` (#9289) may have a
+    /// train, so a request whose pipelines passed is neither merged directly, past a train
+    /// that may be there, nor put on one that may not: it stays open for a person, who lands
+    /// it. Neither a merge call nor a train call is recorded.
+    #[test]
+    fn a_gitlab_repo_that_does_not_say_whether_it_has_a_train_is_left_to_a_person() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "unknown_train", how);
+            let got = backend.merge_when_ready(&me, "acme/api", &PR, &AT, SETTLED);
+            assert!(
+                matches!(&got, Ok(Ready::Refused(why)) if why.contains("landed by a person")),
+                "{got:?}"
+            );
+            check();
+        }
+    }
+
     /// A GitLab train repo whose merge request has no passing pipeline yet is not put on the
     /// train, and not merged past it either.
     #[test]
@@ -4785,7 +4913,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(
                     "projects/acme%2Fapi/merge_requests/12",
@@ -4888,7 +5016,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get("projects/acme%2Fapi/merge_requests/12", fork),
             ],
@@ -4963,7 +5091,7 @@ mod merge_when_ready_scenes {
                     vec![
                         get(
                             "projects/acme%2Fapi",
-                            json!({"squash_option": "default_off"}),
+                            json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                         ),
                         get("projects/acme%2Fapi/merge_requests/12", mr.clone()),
                     ],
@@ -5009,7 +5137,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get("projects/acme%2Fapi/merge_requests/12", fresh),
                 get(
@@ -5034,7 +5162,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(merge, gl_mr("mergeable")),
                 get(
@@ -5075,7 +5203,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(merge, gl_mr("mergeable")),
                 get(
@@ -5541,6 +5669,86 @@ fn the_closed_list_fixtures_are_recorded_pages() {
                 !text.contains(shape),
                 "{kind}: something shaped as a token: {shape}"
             );
+        }
+    }
+}
+
+/// GitHub's answers to a merge request purlis reads as typed outcomes rather than errors: the
+/// refusal of auto-merge on a base no rule protects, and a queue entry still waiting for its
+/// checks. Each scene runs on the recorded and the native transport.
+mod merge_answer_scenes {
+    use super::*;
+
+    const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+    const HOWS: [How; 2] = [How::Recorded, How::Native];
+
+    /// GitHub's backend over the scene `<case>.<name>.json`, the caller to ask as, and the
+    /// check that every recorded exchange was asked for.
+    fn scene(case: &str, name: &str, how: How) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        let text = recording("github", &format!("{case}.{name}"));
+        match how {
+            How::Recorded => {
+                let recorded = Arc::new(Recorded::parse(&text).unwrap());
+                let check = recorded.clone();
+                (
+                    Forge::default_of(Kind::GitHub).backend_over(recorded),
+                    caller(),
+                    Box::new(move || check.spent()),
+                )
+            }
+            _ => {
+                let over = native::over("github", default_host("github"), &text);
+                (over.backend, over.caller, over.check)
+            }
+        }
+    }
+
+    fn pr() -> Pr {
+        Pr {
+            number: 12,
+            url: String::new(),
+        }
+    }
+
+    /// A base no branch protection rule or ruleset protects has nothing for auto-merge to wait
+    /// for, and GitHub refuses it so (github.com, forge-live run 48237526748): not queued, in
+    /// GitHub's words, and no error. Kills: the refusal read as an unrecognised failure.
+    #[test]
+    fn auto_merge_on_a_base_no_rule_protects_is_not_queued_in_githubs_words() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("request_auto_merge", "unprotected", how);
+            let got = backend.request_auto_merge(&me, "acme/api", &pr(), HEAD);
+            let Ok(AutoMerge::NotQueued(why)) = &got else {
+                panic!("not queued: {got:?}");
+            };
+            assert!(
+                why.contains("Protected branch rules not configured for this branch"),
+                "{why}"
+            );
+            check();
+        }
+    }
+
+    /// GitHub enqueues only at `expectedHeadOid`, and an entry still waiting for its checks
+    /// names no head commit yet: the request is in the queue. Kills: an entry refused for the
+    /// commit it does not name, which on github.com left the request queued and merged while
+    /// the case read every try as a failure (forge-live run 48237526748).
+    #[test]
+    fn an_entry_waiting_for_its_checks_is_in_the_queue() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("enqueue_at", "awaiting_checks", how);
+            let how_to = MergeAs {
+                squash: false,
+                title: None,
+                message: None,
+            };
+            assert_eq!(
+                backend.enqueue_at(&me, "acme/api", &pr(), HEAD, &how_to),
+                Ok(())
+            );
+            check();
         }
     }
 }

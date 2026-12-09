@@ -540,8 +540,8 @@ fn repo(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
         | "hasProjectsEnabled"
         | "hasDiscussionsEnabled"
         | "deleteBranchOnMerge"
-        | "autoMergeAllowed"
         | "isSecurityPolicyEnabled" => leaf(json!(false)),
+        "autoMergeAllowed" => leaf(json!(cx.forge.model().github.auto_merge_allowed)),
         "hasIssuesEnabled"
         | "isInOrganization"
         | "isBlankIssuesEnabled"
