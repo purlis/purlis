@@ -121,12 +121,7 @@ impl GitLab {
         );
         let issue = self.0.ask(caller, &call, &doing)?;
         let mut item = super::item_of(&issue, None, &doing)?;
-        item.assignees = issue["assignees"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|a| a["username"].as_str().map(str::to_string))
-            .collect();
+        item.assignees = super::assignees_of(&issue);
 
         // The status is asked only where it is known to be there; elsewhere a GitLab older than
         // 18.1 would refuse the whole query, so the item takes its boards' status instead.

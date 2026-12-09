@@ -204,8 +204,8 @@ const NOT_LIVE: &[(&str, Kind, &str)] = &[
     (
         "list",
         Kind::GitLab,
-        "GitLab lists no items until W2b (#735), and the GitLab fixture that would check it is \
-         not provisioned yet (#8842)",
+        "its recording is hand-written from GitLab's documented shape, not recorded from \
+         gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
     ),
 ];
 
