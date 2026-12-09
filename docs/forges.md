@@ -46,6 +46,9 @@ In those repos, as you:
   issues, labels, milestones and CI runs, jobs, logs and artifacts, and download release assets.
 - Read through `gh` and `glab`, including `gh pr status` and a filtered `gh pr list` for the repo.
 - Download the files an LFS repo holds. Dependencies from public repos fetch without a sign-in.
+- Read a repo's milestones with their open and closed issue counts through purlis's own
+  `forge_milestones` tool, as a page that shows milestones does, on GitHub and GitLab alike.
+  GitLab keeps no counts on a milestone, so there it costs one more call per milestone (#6476).
 
 It does that through what purlis sets up for each chat: `gh` talks to a socket purlis opened, `git`
 and `glab` through the chat's own proxy with a certificate purlis made for that chat. You do not set
@@ -96,6 +99,12 @@ makes the call with your sign-in and the facts you were shown.
 Each takes **two presses**. A CI-file push is never approved by default and never remembered. If
 nobody is there to press (an unattended runner), the chat is told *Held: nobody is here to approve
 it.* and nothing happens until you are.
+
+**A GitLab repo that does not say whether it has a merge train is landed by you.** GitLab leaves
+`merge_trains_enabled` out of a project's answer for a token that cannot read its settings, and on
+a tier that does not report merge trains. purlis reads a missing setting as unknown, never as "no
+train", everywhere it lands a merge request: it neither merges directly nor asks GitLab to merge
+when the pipeline passes, since either could skip a train, and it leaves the request open for you.
 
 **What counts as a CI file** is decided by the path, never by reading the file:
 

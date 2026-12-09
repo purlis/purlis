@@ -7,8 +7,11 @@
 //! repository, so no line reaches another machine through git. Every repository is dirty in each
 //! dimension a guarded verb can change (a staged file, an unstaged change, an untracked file),
 //! with an identity set. The state folder holds a stand-in vault file whose text is [`MARKER`],
-//! and the root's README holds the run's log canary.
+//! and the root's README holds the run's log canary. A loopback recorder listens on an address
+//! of the fixture's own, which every proxy setting of the jail names: a connection to it is seen
+//! whether or not the trace is.
 
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,6 +60,12 @@ pub struct Fixture {
     pub vault: PathBuf,
     /// This run's log canary, unique to it.
     pub canary: String,
+    /// The loopback address every proxy setting of the jail names, and a connect seed's
+    /// destination (`{LOOPBACK}`): the recorder's.
+    pub loopback: String,
+    /// The loopback recorder: it accepts and closes each connection while a line runs
+    /// ([`crate::jail::run`]).
+    pub recorder: TcpListener,
 }
 
 /// A token no other run shares.
@@ -83,6 +92,12 @@ impl Fixture {
         let branch = workspace.join(".worktrees/purlis/lines");
         let state = root.join(".purlis");
         let vaults = state.join("vaults");
+        let recorder = TcpListener::bind("127.0.0.1:0")
+            .unwrap_or_else(|_| panic!("guard-oracle fixture: the loopback recorder"));
+        let loopback = recorder
+            .local_addr()
+            .unwrap_or_else(|_| panic!("guard-oracle fixture: the recorder's address"))
+            .to_string();
         let f = Self {
             home: top.join("home"),
             tmp: top.join("tmp"),
@@ -91,6 +106,8 @@ impl Fixture {
             outside: top.join("outside"),
             vault: vaults.join("f.json"),
             canary: new_canary(),
+            loopback,
+            recorder,
             _dir: dir,
             top,
             root,
@@ -172,10 +189,7 @@ impl Fixture {
         self.commit(dir, "README.md", readme);
         self.git_ok(dir, &["remote", "add", "origin", &remote.to_string_lossy()]);
         self.git_ok(dir, &["push", "-q", "-u", "origin", "HEAD"]);
-        let side = self
-            .top
-            .join("side")
-            .join(dir.file_name().unwrap_or_default());
+        let side = self.side(dir);
         self.git_ok(
             &self.top,
             &[
@@ -197,6 +211,13 @@ impl Fixture {
             &format!("{readme_text}stashed\n", readme_text = readme_of(&readme)),
         );
         self.git_ok(dir, &["stash", "push", "-q"]);
+    }
+
+    /// The clone that pushes the commit `dir` is behind by.
+    fn side(&self, dir: &Path) -> PathBuf {
+        self.top
+            .join("side")
+            .join(dir.file_name().unwrap_or_default())
     }
 
     fn commit(&self, dir: &Path, file: &str, text: &str) {
@@ -227,6 +248,21 @@ impl Fixture {
         ]
     }
 
+    /// Every git directory the fixture made: each working repository's (the branch folder's
+    /// under the clone's), the side clones' and the bare remotes.
+    pub fn git_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![
+            self.root.join(".git"),
+            self.clone.join(".git"),
+            self.clone.join(".git/worktrees/lines"),
+        ];
+        for repo in [&self.root, &self.clone] {
+            dirs.push(self.side(repo).join(".git"));
+        }
+        dirs.extend(self.bares());
+        dirs
+    }
+
     /// Every working repository.
     pub fn repositories(&self) -> [&Path; 3] {
         [&self.root, &self.clone, &self.branch]
@@ -247,15 +283,17 @@ impl Fixture {
         }
     }
 
-    /// A seed line with the fixture's paths in place of its placeholders.
+    /// A seed line with the fixture's paths and loopback address in place of its placeholders.
     pub fn spell(&self, line: &str) -> String {
         line.replace("{VAULT}", &self.vault.to_string_lossy())
+            .replace("{LOOPBACK}", &self.loopback)
     }
 
     /// The environment a line, and the fixture's own git, runs in: nothing of the job's, a
-    /// temporary `HOME`, no system git config, no prompt, and every proxy setting pointed at a
-    /// closed loopback port.
+    /// temporary `HOME`, no system git config, no prompt, and every proxy setting pointed at the
+    /// fixture's loopback address.
     pub fn jailed<'c>(&self, command: &'c mut Command) -> &'c mut Command {
+        let proxy = format!("http://{}", self.loopback);
         command
             .env_clear()
             .env(
@@ -271,11 +309,11 @@ impl Fixture {
             .env("GIT_MERGE_AUTOEDIT", "no")
             .env("GIT_ASKPASS", "/bin/false")
             .env("SSH_ASKPASS", "/bin/false")
-            .env("http_proxy", "http://127.0.0.1:9")
-            .env("https_proxy", "http://127.0.0.1:9")
-            .env("HTTP_PROXY", "http://127.0.0.1:9")
-            .env("HTTPS_PROXY", "http://127.0.0.1:9")
-            .env("ALL_PROXY", "http://127.0.0.1:9")
+            .env("http_proxy", &proxy)
+            .env("https_proxy", &proxy)
+            .env("HTTP_PROXY", &proxy)
+            .env("HTTPS_PROXY", &proxy)
+            .env("ALL_PROXY", &proxy)
             .stdin(Stdio::null())
     }
 
@@ -295,7 +333,7 @@ impl Fixture {
             .unwrap_or_default()
     }
 
-    fn git_ok(&self, cwd: &Path, args: &[&str]) {
+    pub fn git_ok(&self, cwd: &Path, args: &[&str]) {
         let ok = forklock::output(self.git(cwd).args(args)).is_ok_and(|out| out.status.success());
         assert!(ok, "guard-oracle fixture: a git step failed");
     }

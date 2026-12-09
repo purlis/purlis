@@ -205,3 +205,31 @@ fn a_holding_chat_s_hostile_title_is_said_as_one_short_plain_line() {
         Some(Holder::Chat { by, .. }) if by == "chat 7"
     ));
 }
+
+/// **A space that is not the plain one still parts words** (#9112): a no-break space and an
+/// ideographic space are drawn as spaces, so `one_line` and `plain` say them as one, never as
+/// nothing that joins `a` and `b`. What draws as nothing at all still goes.
+#[test]
+fn a_no_break_space_and_an_ideographic_space_part_words() {
+    for space in [
+        '\u{a0}', '\u{3000}', '\u{2003}', '\u{202f}', '\u{205f}', '\u{1680}',
+    ] {
+        let text = format!("Fix{space}the{space}{space}queue");
+        assert_eq!(
+            one_line(&text).as_deref(),
+            Some("Fix the queue"),
+            "U+{:04X}",
+            u32::from(space)
+        );
+        assert_eq!(
+            plain(&text).as_deref(),
+            Some("Fix the queue"),
+            "U+{:04X}",
+            u32::from(space)
+        );
+    }
+    // What draws as nothing still joins, as it did.
+    assert_eq!(one_line("Fix\u{200b}up").as_deref(), Some("Fixup"));
+    // Only spaces: nothing to say.
+    assert_eq!(one_line("\u{a0}\u{3000}"), None);
+}

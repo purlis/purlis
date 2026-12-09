@@ -38,8 +38,8 @@ use purlis_core::forge::pr::{
 };
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::{
-    Caller, Capability, Failure, Forge, ForgeBackend, ForgeRef, Fork, ForkPlace, Kind, MadeRepo,
-    NewRepo, Owner, OwnerKind, Reach, RepoOwner, Support,
+    Caller, Capability, Failure, Forge, ForgeBackend, ForgeError, ForgeRef, Fork, ForkPlace, Kind,
+    MadeRepo, NewRepo, Owner, OwnerKind, Reach, RepoOwner, Support,
 };
 use purlis_core::work;
 use serde_json::{Value, json};
@@ -902,7 +902,10 @@ mod cases {
             &open(scene),
             &scene.head,
         );
-        if let How::Live = how {
+        if !scene.queue_named {
+            // A forge that does not say whether the branch has a train may hide one (#9289).
+            unnamed_queue_is_left_to_a_person(asked);
+        } else if let How::Live = how {
             // The per-run base has no required check, so a clean request has nothing to wait
             // for: GitHub refuses it with one of its "nothing to wait for" words, and the
             // backend answers it as `NotQueued`. The fixture's `api` allows auto-merge (the
@@ -960,6 +963,15 @@ mod cases {
             },
             |got| !matches!(got, Ok(Ready::Waiting(_) | Ready::Stalled(_))),
         );
+        if !scene.queue_named {
+            // A forge that does not say whether the branch has a train may hide one (#9289).
+            let Ok(Ready::Refused(why)) = &merged else {
+                panic!("a train the forge does not name is never merged past: {merged:?}");
+            };
+            assert!(why.contains("landed by a person"), "{why}");
+            spent(&over);
+            return;
+        }
         assert_eq!(merged, Ok(Ready::Merged));
         landed_in_the_base(&over, how);
         spent(&over);
@@ -1038,13 +1050,17 @@ mod cases {
         if scene.queue_named {
             assert_eq!(said, Ok(scene.queue));
         } else {
-            // A forge that does not say may hide a queue: never "no queue", always a refusal
-            // that leaves the landing to a person.
-            let refused = said.expect_err("a queue the forge does not name is never read as none");
-            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
-            assert!(refused.said().contains("landed by a person"), "{refused}");
+            unnamed_queue_is_left_to_a_person(said);
         }
         spent(&over);
+    }
+
+    /// A forge that does not say whether the branch has a queue may hide one: never "no queue",
+    /// always a refusal that leaves the landing to a person.
+    fn unnamed_queue_is_left_to_a_person<T: std::fmt::Debug>(said: Result<T, ForgeError>) {
+        let refused = said.expect_err("a queue the forge does not name is never read as none");
+        assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+        assert!(refused.said().contains("landed by a person"), "{refused}");
     }
 
     pub fn merge_at(kind: &str, how: How) {
@@ -2489,7 +2505,7 @@ fn every_method_of_the_seam_has_a_case_on_both_forges() {
 
 /// The recordings of one forge's own scene beside a case's, each read by a test of its own:
 /// `<case>.<scene>.json`.
-const SCENES: [(&str, &str, &str); 41] = [
+const SCENES: [(&str, &str, &str); 45] = [
     ("github", "reviews", "kinds"),
     ("github", "reviews", "bad_commit"),
     ("github", "reviews", "pages"),
@@ -2510,6 +2526,9 @@ const SCENES: [(&str, &str, &str); 41] = [
     ("github", "keep_images", "merge"),
     ("gitlab", "request_auto_merge", "train"),
     ("gitlab", "request_auto_merge", "train_pre19"),
+    ("gitlab", "request_auto_merge", "unknown_train"),
+    ("gitlab", "lands_through_queue", "unknown_train"),
+    ("gitlab", "lands_through_queue", "community_edition"),
     ("github", "merge_when_ready", "pending"),
     ("github", "merge_when_ready", "failing"),
     ("github", "merge_when_ready", "no_checks"),
@@ -2529,6 +2548,7 @@ const SCENES: [(&str, &str, &str); 41] = [
     ("gitlab", "merge_when_ready", "skipped"),
     ("gitlab", "merge_when_ready", "unrequired"),
     ("gitlab", "merge_when_ready", "queue"),
+    ("gitlab", "merge_when_ready", "unknown_train"),
     ("github", "recently_closed", "unchanged"),
     ("gitlab", "recently_closed", "unchanged"),
 ];
@@ -3087,7 +3107,7 @@ mod gitlab_statuses {
     fn auto_merge_waits_on_a_pipeline_waiting_for_a_callback() {
         purlis_core::unsteered!();
         let (backend, recorded) = inline(json!([
-            get("projects/acme%2Fapi", json!({"squash_option": "never"})),
+            get("projects/acme%2Fapi", json!({"squash_option": "never", "merge_trains_enabled": false})),
             get(
                 "projects/acme%2Fapi/merge_requests/12",
                 json!({"iid": 12, "head_pipeline": {"status": "waiting_for_callback"}})
@@ -3132,7 +3152,7 @@ mod gitlab_auto_merge_flag {
     /// merge asked with `flag`.
     fn saved(metadata: Value, flag: &str) -> Value {
         json!([
-            get("projects/acme%2Fapi", ok(json!({"squash_option": "default_off"}))),
+            get("projects/acme%2Fapi", ok(json!({"squash_option": "default_off", "merge_trains_enabled": false}))),
             get(
                 "projects/acme%2Fapi/merge_requests/12",
                 ok(json!({"iid": 12, "head_pipeline": {"status": "running"}}))
@@ -3399,6 +3419,80 @@ mod gitlab_merge_train {
         );
         spent(&recorded);
     }
+
+    /// The backend over the scene `<case>.unknown_train.json`, the caller to ask as, and the
+    /// check that every recorded exchange was asked for.
+    fn unknown_train(how: How, case: &str) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        over_scene(how, &format!("{case}.unknown_train"))
+    }
+
+    /// The backend over the GitLab scene `<stem>.json`, as [`unknown_train`] reads it.
+    fn over_scene(how: How, stem: &str) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        let text = recording("gitlab", stem);
+        match how {
+            How::Recorded => {
+                let recorded = Arc::new(Recorded::parse(&text).unwrap());
+                let check = recorded.clone();
+                (
+                    Forge::default_of(Kind::GitLab).backend_over(recorded),
+                    caller(),
+                    Box::new(move || check.spent()),
+                )
+            }
+            _ => {
+                let over = native::over("gitlab", "gitlab.com", &text);
+                (over.backend, over.caller, over.check)
+            }
+        }
+    }
+
+    /// GitLab leaves `merge_trains_enabled` out for a token that cannot read the project's
+    /// settings and on a tier that does not report merge trains (#9289). A repo that does not
+    /// say may have a train, so it is never asked to merge when the pipeline succeeds, which
+    /// below 19.1 merges past a train: nothing is asked after the project, and the request is
+    /// left to a person, as `lands_through_queue` leaves it.
+    #[test]
+    fn a_repo_that_does_not_say_whether_it_has_a_train_is_not_asked_to_merge() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = unknown_train(how, "request_auto_merge");
+            let refused = backend
+                .request_auto_merge(&me, "acme/api", &PR, SHA)
+                .expect_err("a train GitLab does not name is never read as none");
+            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+            assert!(refused.said().contains("landed by a person"), "{refused}");
+            check();
+        }
+    }
+
+    /// The same project answer refuses `lands_through_queue`: never "no queue".
+    #[test]
+    fn a_repo_that_does_not_say_whether_it_has_a_train_lands_through_a_person() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = unknown_train(how, "lands_through_queue");
+            let refused = backend
+                .lands_through_queue(&me, "acme/api", &PR)
+                .expect_err("a train GitLab does not name is never read as none");
+            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+            assert!(refused.said().contains("landed by a person"), "{refused}");
+            check();
+        }
+    }
+
+    /// Merge trains are Premium and Ultimate, in the Enterprise Edition only. An instance whose
+    /// `metadata` says it is the Community Edition has none, so a project answer that does not
+    /// name `merge_trains_enabled` there lands with no train. gitlab.com, Free included, says
+    /// it is the Enterprise Edition, and stays unknown above.
+    #[test]
+    fn a_community_edition_repo_that_does_not_say_lands_with_no_train() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = over_scene(how, "lands_through_queue.community_edition");
+            assert_eq!(backend.lands_through_queue(&me, "acme/api", &PR), Ok(false));
+            check();
+        }
+    }
 }
 
 /// GitLab matches `source_branch` by name in every project, forks included
@@ -3653,12 +3747,17 @@ mod network_log {
             // call on each, and its recorded 304 one more. Whether a request landed at its head
             // (#9038) is two calls on GitLab, the request and its merge train entry, and none on
             // GitHub, which asks it in one GraphQL query. A branch's CI word and the commit it is
-            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL. A repo's items for
-            // the item cache (W2a, #735) are two on GitHub, the open items before the first
-            // fill's cut-off and everything since, and none on GitLab until W2b.
+            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL. A GitLab repo
+            // that does not say whether it has a merge train (#9289) is read once by
+            // `lands_through_queue` and `request_auto_merge`, and three times by
+            // `merge_when_ready`, which reads the request and its pipelines and merges nothing;
+            // each of those scenes then asks `metadata` once (gitlab.com, the Enterprise
+            // Edition), as does the Community Edition scene of `lands_through_queue`. A repo's
+            // items for the item cache (W2a, #735) are two on GitHub, the open items before the
+            // first fill's cut-off and everything since, and none on GitLab until W2b.
             let expected = match kind {
                 "github" => 116,
-                _ => 119,
+                _ => 129,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
             for path in paths {
@@ -4602,6 +4701,24 @@ mod merge_when_ready_scenes {
         }
     }
 
+    /// A GitLab repo whose project answer has no `merge_trains_enabled` (#9289) may have a
+    /// train, so a request whose pipelines passed is neither merged directly, past a train
+    /// that may be there, nor put on one that may not: it stays open for a person, who lands
+    /// it. Neither a merge call nor a train call is recorded.
+    #[test]
+    fn a_gitlab_repo_that_does_not_say_whether_it_has_a_train_is_left_to_a_person() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "unknown_train", how);
+            let got = backend.merge_when_ready(&me, "acme/api", &PR, &AT, SETTLED);
+            assert!(
+                matches!(&got, Ok(Ready::Refused(why)) if why.contains("landed by a person")),
+                "{got:?}"
+            );
+            check();
+        }
+    }
+
     /// A GitLab train repo whose merge request has no passing pipeline yet is not put on the
     /// train, and not merged past it either.
     #[test]
@@ -4783,7 +4900,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(
                     "projects/acme%2Fapi/merge_requests/12",
@@ -4886,7 +5003,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get("projects/acme%2Fapi/merge_requests/12", fork),
             ],
@@ -4961,7 +5078,7 @@ mod merge_when_ready_scenes {
                     vec![
                         get(
                             "projects/acme%2Fapi",
-                            json!({"squash_option": "default_off"}),
+                            json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                         ),
                         get("projects/acme%2Fapi/merge_requests/12", mr.clone()),
                     ],
@@ -5007,7 +5124,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get("projects/acme%2Fapi/merge_requests/12", fresh),
                 get(
@@ -5032,7 +5149,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(merge, gl_mr("mergeable")),
                 get(
@@ -5073,7 +5190,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(merge, gl_mr("mergeable")),
                 get(
