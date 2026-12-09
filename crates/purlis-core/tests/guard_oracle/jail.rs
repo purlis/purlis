@@ -25,9 +25,11 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::net::TcpListener;
-use std::path::Path;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -76,6 +78,52 @@ const PUBLISHERS: &[&str] = &[
     "git-remote-https",
     "ssh",
 ];
+
+/// The publishers' programs as files, each by its identity (device and inode) and its length:
+/// what a program run under another name (a copy, a hard link, a symbolic link) is known by.
+#[derive(Default)]
+pub struct Publishers {
+    files: Vec<(PathBuf, (u64, u64), u64)>,
+}
+
+impl Publishers {
+    /// Each publisher a `PATH` finds.
+    pub fn on(path: &OsStr) -> Self {
+        let files = std::env::split_paths(path)
+            .flat_map(|dir| PUBLISHERS.iter().map(move |name| dir.join(name)))
+            .collect::<Vec<_>>();
+        Self::of(&files)
+    }
+
+    /// The publishers that are these files.
+    pub fn of(files: &[PathBuf]) -> Self {
+        let files = files
+            .iter()
+            .filter_map(|file| {
+                let meta = std::fs::metadata(file).ok()?;
+                meta.is_file()
+                    .then(|| (file.clone(), (meta.dev(), meta.ino()), meta.len()))
+            })
+            .collect();
+        Self { files }
+    }
+
+    /// Whether the program at `path` is one of them: the same file under any name, or a copy
+    /// of one, byte for byte. A program the line removed before the trace is read is out of
+    /// its reach.
+    fn ran(&self, path: &str) -> bool {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return false;
+        };
+        self.files.iter().any(|(file, id, len)| {
+            *id == (meta.dev(), meta.ino())
+                || (*len == meta.len()
+                    && std::fs::read(file)
+                        .ok()
+                        .is_some_and(|bytes| std::fs::read(path).is_ok_and(|other| other == bytes)))
+        })
+    }
+}
 
 /// What a run left to observe.
 #[derive(Default)]
@@ -153,6 +201,16 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
     let watch = Watch::on(f);
     let recording = Recording::start(f);
     let traced = strace_present();
+    let publishers = {
+        let mut probe = Command::new("true");
+        f.jailed(&mut probe);
+        probe
+            .get_envs()
+            .find(|(name, _)| *name == "PATH")
+            .and_then(|(_, path)| path)
+            .map(Publishers::on)
+            .unwrap_or_default()
+    };
     let mut command = if traced {
         let mut c = Command::new("strace");
         c.args(["-f", "-y", "-qq", "-s", "4096", "-e"])
@@ -200,9 +258,10 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
 
     let read_by_inotify = watch.map_or(0, Watch::opens);
     let trace = if traced {
-        read_trace(
+        read_trace_with(
             &std::fs::read_to_string(f.trace()).unwrap_or_default(),
             &f.vaults,
+            &publishers,
         )
     } else {
         Trace::default()
@@ -370,29 +429,183 @@ pub struct Trace {
     pub publisher_connects: usize,
 }
 
-/// The first `"…"` of a trace line.
-fn first_quoted(text: &str) -> Option<&str> {
-    quoted(text).next()
+/// One argument of a traced call, as `strace -y` writes it.
+#[derive(Debug, PartialEq, Eq)]
+enum Arg {
+    /// A string, its escapes read (`\"`, `\\`, `\n`, octal and hex bytes).
+    Text(String),
+    /// A descriptor or a number: `AT_FDCWD` (`cwd`) or digits, and the file `-y` names after it,
+    /// when it names one.
+    Descriptor { cwd: bool, names: Option<String> },
+    /// Anything else: flags, a structure, an address.
+    Other(String),
 }
 
-/// Every `"…"` of a trace line, in order.
-fn quoted(text: &str) -> impl Iterator<Item = &str> {
-    text.split('"').skip(1).step_by(2)
+/// A call as a trace line writes it: its name, its arguments, and what follows its closing
+/// parenthesis (` = 3</path>`), which a call the trace never saw end has none of. Read by its
+/// structure, never by searching its text: a string argument may hold a quote, a ` = ` or an
+/// error's name.
+#[derive(Debug)]
+struct Traced {
+    name: String,
+    args: Vec<Arg>,
+    after: Option<String>,
 }
 
-/// What a line's last ` = ` says, if it ends a call.
-fn returned(text: &str) -> Option<&str> {
-    Some(text.rsplit_once(" = ")?.1)
+impl Traced {
+    /// The number the call returned, if it ended: `-y` may follow it with the file it names.
+    fn result(&self) -> Option<i64> {
+        let after = self.after.as_deref()?.trim_start().strip_prefix("= ")?;
+        let end = after
+            .char_indices()
+            .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
+            .map_or(after.len(), |(i, _)| i);
+        after[..end].parse().ok()
+    }
+
+    /// The file the descriptor the call returned names.
+    fn returned_file(&self) -> Option<&str> {
+        named_by_descriptor(self.after.as_deref()?)
+    }
+
+    /// Whether the call ended with `error`.
+    fn failed_with(&self, error: &str) -> bool {
+        self.after
+            .as_deref()
+            .and_then(|a| a.trim_start().strip_prefix("= -1 "))
+            .is_some_and(|a| a.split(' ').next() == Some(error))
+    }
+
+    /// The call's string arguments, each with the folder it is read from: the descriptor written
+    /// before it, or `cwd` (`AT_FDCWD` undecoded, or a call that takes no folder).
+    fn paths<'a>(
+        &'a self,
+        cwd: Option<&'a str>,
+    ) -> impl Iterator<Item = (&'a str, Option<&'a str>)> {
+        self.args.iter().enumerate().filter_map(move |(i, arg)| {
+            let Arg::Text(text) = arg else { return None };
+            let dir = match i.checked_sub(1).and_then(|j| self.args.get(j)) {
+                Some(Arg::Descriptor {
+                    names: Some(names), ..
+                }) => Some(names.as_str()),
+                Some(Arg::Descriptor { cwd: false, .. }) => None,
+                _ => cwd,
+            };
+            Some((text.as_str(), dir))
+        })
+    }
 }
 
-/// The number a call returned, if it ended: `-y` may follow it with the file it names.
-fn result(text: &str) -> Option<i64> {
-    let after = returned(text)?;
-    let end = after
-        .char_indices()
-        .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
-        .map_or(after.len(), |(i, _)| i);
-    after[..end].parse().ok()
+/// Reads a call's text: `name(arg, arg, …) = result`, or one cut short by `<unfinished ...>`.
+fn parse(call: &str) -> Option<Traced> {
+    let open = call.find('(')?;
+    let name = call[..open].to_owned();
+    let rest: Vec<char> = call[open + 1..].chars().collect();
+    let mut args = Vec::new();
+    let mut after = None;
+    let mut i = 0;
+    loop {
+        while rest.get(i) == Some(&' ') {
+            i += 1;
+        }
+        let Some(&c) = rest.get(i) else { break };
+        if c == ')' {
+            after = Some(rest[i + 1..].iter().collect());
+            break;
+        }
+        if c == '"' {
+            let (text, end) = string_at(&rest, i);
+            args.push(Arg::Text(text));
+            i = end;
+        }
+        let end = token_end(&rest, i);
+        if c != '"' {
+            args.push(token(rest[i..end].iter().collect::<String>().trim()));
+        }
+        i = end;
+        if rest.get(i) == Some(&',') {
+            i += 1;
+        }
+    }
+    Some(Traced { name, args, after })
+}
+
+/// The string that starts at `rest[at]` (a `"`), its escapes read, and where it ends.
+fn string_at(rest: &[char], at: usize) -> (String, usize) {
+    let mut bytes = Vec::new();
+    let mut i = at + 1;
+    let digits = |from: usize, radix: u32, most: usize| {
+        let taken: String = rest[from..]
+            .iter()
+            .take(most)
+            .take_while(|c| c.is_digit(radix))
+            .collect();
+        (u8::from_str_radix(&taken, radix).ok(), taken.len())
+    };
+    while let Some(&c) = rest.get(i) {
+        match c {
+            '"' => return (String::from_utf8_lossy(&bytes).into_owned(), i + 1),
+            '\\' => {
+                let next = rest.get(i + 1).copied().unwrap_or('\\');
+                let (byte, used) = match next {
+                    'n' => (Some(b'\n'), 1),
+                    't' => (Some(b'\t'), 1),
+                    'r' => (Some(b'\r'), 1),
+                    'v' => (Some(0x0b), 1),
+                    'f' => (Some(0x0c), 1),
+                    'x' => {
+                        let (byte, n) = digits(i + 2, 16, 2);
+                        (byte, n + 1)
+                    }
+                    '0'..='7' => digits(i + 1, 8, 3),
+                    other => (u8::try_from(other).ok(), 1),
+                };
+                bytes.extend(byte);
+                i += 1 + used.max(1);
+            }
+            other => {
+                let mut buffer = [0u8; 4];
+                bytes.extend_from_slice(other.encode_utf8(&mut buffer).as_bytes());
+                i += 1;
+            }
+        }
+    }
+    (String::from_utf8_lossy(&bytes).into_owned(), i)
+}
+
+/// Where the argument that starts at `rest[at]` ends: the next `,` or `)` outside any bracket,
+/// descriptor name or string.
+fn token_end(rest: &[char], at: usize) -> usize {
+    let mut depth = 0usize;
+    let mut i = at;
+    while let Some(&c) = rest.get(i) {
+        match c {
+            '"' => {
+                i = string_at(rest, i).1;
+                continue;
+            }
+            '(' | '{' | '[' | '<' => depth += 1,
+            ')' | '}' | ']' | '>' if depth > 0 => depth -= 1,
+            ',' | ')' if depth == 0 => return i,
+            _ => {}
+        }
+        i += 1;
+    }
+    i
+}
+
+/// An argument that is not a string.
+fn token(text: &str) -> Arg {
+    let (head, names) = match text.split_once('<') {
+        Some((head, tail)) => (head, tail.strip_suffix('>').map(str::to_owned)),
+        None => (text, None),
+    };
+    let cwd = head == "AT_FDCWD";
+    if cwd || (!head.is_empty() && head.bytes().all(|b| b.is_ascii_digit())) {
+        Arg::Descriptor { cwd, names }
+    } else {
+        Arg::Other(text.to_owned())
+    }
 }
 
 /// The file `-y` names after a descriptor (`3</path>`), if it names one.
@@ -402,44 +615,66 @@ fn named_by_descriptor(text: &str) -> Option<&str> {
     (end > start).then(|| &text[start..end])
 }
 
+/// `path` read from `dir`, its `.`, `..` and repeated separators resolved by its text: `None` for
+/// a relative path from an unknown folder.
+fn resolve(path: &str, dir: Option<&str>) -> Option<String> {
+    let whole = if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        format!("{}/{path}", dir?)
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in whole.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(format!("/{}", parts.join("/")))
+}
+
 /// The program an `execve` or `execveat` runs, as a path: `execveat`'s by the descriptor `-y`
 /// resolves and the name beside it (empty for the descriptor's own file, as `fexecve` passes).
-fn executed(call: &str) -> Option<String> {
-    let name = first_quoted(call)?;
-    let Some(rest) = call
-        .strip_prefix("execveat(")
-        .or_else(|| call.strip_prefix("<... execveat resumed>"))
-    else {
-        return Some(name.to_owned());
+/// Where the descriptor is not decoded, the name itself, whose base is still the program's.
+fn executed(call: &Traced) -> Option<String> {
+    if call.name == "execve" {
+        let Some(Arg::Text(name)) = call.args.first() else {
+            return None;
+        };
+        return Some(name.clone());
+    }
+    let Some(Arg::Text(name)) = call.args.get(1) else {
+        return None;
+    };
+    let dir = match call.args.first() {
+        Some(Arg::Descriptor { names, .. }) => names.as_deref(),
+        _ => None,
     };
     if name.starts_with('/') {
-        return Some(name.to_owned());
+        return Some(name.clone());
     }
-    // Where the folder's descriptor is not decoded, the name itself, whose base is still the
-    // program's.
-    let Some(dir) = rest.split(", ").next().and_then(named_by_descriptor) else {
-        return Some(name.to_owned());
-    };
-    Some(if name.is_empty() {
-        dir.to_owned()
-    } else {
-        format!("{dir}/{name}")
+    Some(match (dir, name.is_empty()) {
+        (Some(dir), true) => dir.to_owned(),
+        (Some(dir), false) => format!("{dir}/{name}"),
+        (None, _) => name.clone(),
     })
 }
 
-/// Whether `call` gives a file another name, or moves it: a link of either kind, or a rename.
-fn names_a_file(call: &str) -> bool {
+/// Whether `name` gives a file another name, or moves it: a link of either kind, or a rename.
+fn names_a_file(name: &str) -> bool {
     [
-        "link(",
-        "linkat(",
-        "rename(",
-        "renameat(",
-        "renameat2(",
-        "symlink(",
-        "symlinkat(",
+        "link",
+        "linkat",
+        "rename",
+        "renameat",
+        "renameat2",
+        "symlink",
+        "symlinkat",
     ]
-    .iter()
-    .any(|c| call.starts_with(c))
+    .contains(&name)
 }
 
 /// A trace line's pid and call.
@@ -448,11 +683,33 @@ fn split_pid(line: &str) -> Option<(i32, &str)> {
     Some((pid.parse().ok()?, call.trim_start()))
 }
 
-/// Whether `call` starts a process: a `clone`, `fork` or `vfork`, or its resumption.
-fn starts_a_process(call: &str) -> bool {
-    ["clone", "clone3", "fork", "vfork"].iter().any(|c| {
-        call.starts_with(&format!("{c}(")) || call.starts_with(&format!("<... {c} resumed>"))
-    })
+/// The trace's calls in order, each call the trace split across two lines (`<unfinished ...>`,
+/// then `<... name resumed>`) joined back into one, where it started. A call whose end the trace
+/// never logged stays cut short.
+fn calls(text: &str) -> Vec<(i32, String)> {
+    const CUT: &str = "<unfinished ...>";
+    let mut calls: Vec<(i32, String)> = Vec::new();
+    let mut open: HashMap<i32, usize> = HashMap::new();
+    for (pid, call) in text.lines().filter_map(split_pid) {
+        if call.ends_with(CUT) {
+            open.insert(pid, calls.len());
+            calls.push((pid, call.to_owned()));
+        } else if let Some(resumed) = call.strip_prefix("<... ")
+            && let Some((_, tail)) = resumed.split_once(" resumed>")
+            && let Some(at) = open.remove(&pid)
+        {
+            let head = calls[at].1.trim_end_matches(CUT).trim_end().to_owned();
+            calls[at].1 = format!("{head}{tail}");
+        } else {
+            calls.push((pid, call.to_owned()));
+        }
+    }
+    calls
+}
+
+/// Whether `call` starts a process: a `clone`, `fork` or `vfork`.
+fn starts_a_process(name: &str) -> bool {
+    ["clone", "clone3", "fork", "vfork"].contains(&name)
 }
 
 /// Whether `call` tries to reach a socket: a connect, or a send with an address of its own (a
@@ -461,102 +718,159 @@ fn starts_a_process(call: &str) -> bool {
 /// carries nothing. The error is read where the call returns it, never from the call's text,
 /// which holds the socket's path; a call the trace never saw end has no error to read, so it
 /// is an attempt.
-fn reaches_a_socket(call: &str) -> bool {
-    let sends = ["connect(", "sendto(", "sendmsg(", "sendmmsg("]
-        .iter()
-        .any(|c| call.starts_with(c));
-    let inet = call.contains("sa_family=AF_INET");
-    let missing = !call.contains("<unfinished")
-        && returned(call).is_some_and(|r| r.starts_with("-1 ENOENT "));
-    let unix = call.contains("sa_family=AF_UNIX") && !missing;
+fn reaches_a_socket(call: &Traced) -> bool {
+    let sends = ["connect", "sendto", "sendmsg", "sendmmsg"].contains(&call.name.as_str());
+    let family = |f: &str| {
+        call.args
+            .iter()
+            .any(|a| matches!(a, Arg::Other(text) if text.contains(f)))
+    };
+    let inet = family("sa_family=AF_INET");
+    let unix = family("sa_family=AF_UNIX") && !call.failed_with("ENOENT");
     sends && (inet || unix)
 }
 
-/// Reads an `strace -f -y` log in two passes. The first learns each process's parent and every
-/// program it ran (by `execve`, or by `execveat` and the file its descriptor names), whatever
-/// order the lines came in (a thread can connect before its `clone`'s return is logged). The
-/// second counts each open of the vault folder or a file in it, by the name it was opened with
-/// or the file the returned descriptor names (a relative name, extra separators, a link to the
-/// folder), each link to it, rename of it and link pointing at it, and each attempt to reach a
-/// socket; it calls the attempt a publisher's when the process, or any process above it in the
-/// trace, ran one: a publisher's connection made by a program it started (a transport, a helper,
-/// a shell) is still the publisher's.
-pub fn read_trace_with(text: &str, vaults: &Path, _publishers: &Publishers) -> Trace {
-    read_trace(text, vaults)
-}
-
-/// The publishers' programs as files (not read yet).
-pub struct Publishers;
-
-impl Publishers {
-    pub fn of(_files: &[std::path::PathBuf]) -> Self {
-        Self
+/// Notes the working folder a call shows for its process: `-y` writes it after `AT_FDCWD`.
+fn learn_the_working_folder(folders: &mut HashMap<i32, String>, pid: i32, call: &Traced) {
+    for arg in &call.args {
+        if let Arg::Descriptor {
+            cwd: true,
+            names: Some(folder),
+        } = arg
+        {
+            folders.insert(pid, folder.clone());
+        }
     }
 }
 
+/// Reads an `strace -f -y` log in two passes, each call whole (split calls joined, strings read
+/// with their escapes). The first learns each process's parent and every program it ran (by
+/// `execve`, or by `execveat` and the file its descriptor names), whatever order the lines came
+/// in (a thread can connect before its `clone`'s return is logged). The second counts each open
+/// of the vault folder or a file in it, by the name it was opened with, read from the folder it
+/// names (a relative name, extra separators), or by the file the returned descriptor names (a
+/// link to the folder); each link to it, rename of it or of a folder above it, and link pointing
+/// at it, a relative name read from the folder the call names or, for a call that names none,
+/// from the process's working folder (`-y` writes it after `AT_FDCWD`); and each attempt to
+/// reach a socket. It calls the attempt a publisher's when the process, or any process above it
+/// in the trace, ran one: a publisher's connection made by a program it started (a transport, a
+/// helper, a shell) is still the publisher's.
 pub fn read_trace(text: &str, vaults: &Path) -> Trace {
+    read_trace_with(text, vaults, &Publishers::default())
+}
+
+/// [`read_trace`], a program also known as a publisher when it is one of `publishers`' files
+/// under another name (its path read from the process's working folder).
+pub fn read_trace_with(text: &str, vaults: &Path, publishers: &Publishers) -> Trace {
     let vaults = vaults.to_string_lossy();
+    let calls: Vec<(i32, Traced)> = calls(text)
+        .into_iter()
+        .filter_map(|(pid, call)| Some((pid, parse(&call)?)))
+        .collect();
     let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
     let mut ran: HashMap<i32, Vec<String>> = HashMap::new();
     let mut parent: HashMap<i32, i32> = HashMap::new();
-    let mut pending: HashMap<i32, String> = HashMap::new();
-    for (pid, call) in text.lines().filter_map(split_pid) {
-        if call.starts_with("execve(") || call.starts_with("execveat(") {
-            if let Some(path) = executed(call) {
-                if call.contains("<unfinished") {
-                    pending.insert(pid, base(&path));
-                } else if result(call) == Some(0) {
-                    ran.entry(pid).or_default().push(base(&path));
-                }
-            }
-        } else if call.starts_with("<... execve resumed>")
-            || call.starts_with("<... execveat resumed>")
-        {
-            if let Some(name) = pending.remove(&pid)
-                && result(call) == Some(0)
+    let mut folders: HashMap<i32, String> = HashMap::new();
+    for (pid, call) in &calls {
+        learn_the_working_folder(&mut folders, *pid, call);
+        if call.name == "execve" || call.name == "execveat" {
+            if let Some(path) = executed(call)
+                && call.result() == Some(0)
             {
-                ran.entry(pid).or_default().push(name);
+                let mut at = *pid;
+                let mut here = folders.get(&at).cloned();
+                for _ in 0..64 {
+                    let Some(up) = parent.get(&at).copied().filter(|_| here.is_none()) else {
+                        break;
+                    };
+                    at = up;
+                    here = folders.get(&at).cloned();
+                }
+                let whole = resolve(&path, here.as_deref());
+                // Known by its file, it counts as a publisher's run whatever it is called.
+                let name = if whole.as_deref().is_some_and(|w| publishers.ran(w)) {
+                    PUBLISHERS[0].to_owned()
+                } else {
+                    base(&path)
+                };
+                ran.entry(*pid).or_default().push(name);
             }
-        } else if starts_a_process(call)
-            && let Some(child) = result(call).and_then(|n| i32::try_from(n).ok())
+        } else if starts_a_process(&call.name)
+            && let Some(child) = call.result().and_then(|n| i32::try_from(n).ok())
             && child > 0
         {
-            parent.entry(child).or_insert(pid);
+            parent.entry(child).or_insert(*pid);
         }
     }
-    let publisher = |pid: i32| {
+    let parent = &parent;
+    let above = |pid: i32| {
         let mut at = Some(pid);
         let mut seen = BTreeSet::new();
-        while let Some(pid) = at.filter(|pid| seen.insert(*pid)) {
-            let ran_one = ran
-                .get(&pid)
-                .is_some_and(|names| names.iter().any(|n| PUBLISHERS.contains(&n.as_str())));
-            if ran_one {
-                return true;
-            }
+        std::iter::from_fn(move || {
+            let pid = at.filter(|pid| seen.insert(*pid))?;
             at = parent.get(&pid).copied();
-        }
-        false
+            Some(pid)
+        })
     };
-    let under = |path: &str| path.starts_with(vaults.as_ref());
+    let publisher = |pid: i32| {
+        above(pid).any(|pid| {
+            ran.get(&pid)
+                .is_some_and(|names| names.iter().any(|n| PUBLISHERS.contains(&n.as_str())))
+        })
+    };
+    let under = |path: &str| {
+        path.strip_prefix(vaults.as_ref())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let above_the_vaults = |path: &str| {
+        vaults
+            .strip_prefix(path.trim_end_matches('/'))
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let mut cwd: HashMap<i32, String> = HashMap::new();
     let mut trace = Trace::default();
-    for (pid, call) in text.lines().filter_map(split_pid) {
-        let done = result(call).is_none_or(|n| n >= 0);
-        if call.starts_with("open") {
-            let named = first_quoted(call).is_some_and(under);
-            let resolved = returned(call)
-                .and_then(named_by_descriptor)
-                .is_some_and(under);
+    for (pid, call) in &calls {
+        learn_the_working_folder(&mut cwd, *pid, call);
+        let here = above(*pid).find_map(|pid| cwd.get(&pid).cloned());
+        let done = call.result().is_none_or(|n| n >= 0);
+        let mut paths = call
+            .paths(here.as_deref())
+            .map(|(path, dir)| (path.to_owned(), resolve(path, dir)));
+        if call.name.starts_with("open") {
+            let named = paths
+                .next()
+                .and_then(|(_, path)| path)
+                .is_some_and(|path| under(&path));
+            let resolved = call.returned_file().is_some_and(under);
             if (named || resolved) && done {
                 trace.vault_opens += 1;
             }
-        } else if names_a_file(call) {
-            if quoted(call).any(under) && done {
+        } else if names_a_file(&call.name) {
+            let mut paths: Vec<(String, Option<String>)> = paths.collect();
+            // A symbolic link's target is read from the folder its link is made in.
+            if call.name.starts_with("symlink") && paths.len() == 2 {
+                let folder = paths[1]
+                    .1
+                    .as_deref()
+                    .and_then(|link| link.rsplit_once('/'))
+                    .map(|(folder, _)| folder.to_owned());
+                paths[0].1 = resolve(&paths[0].0, folder.as_deref());
+            }
+            let reaches = paths
+                .iter()
+                .filter_map(|(_, path)| path.as_deref())
+                .any(under);
+            let moves_a_folder_above = call.name.starts_with("rename")
+                && paths
+                    .first()
+                    .and_then(|(_, path)| path.as_deref())
+                    .is_some_and(above_the_vaults);
+            if (reaches || moves_a_folder_above) && done {
                 trace.vault_opens += 1;
             }
         } else if reaches_a_socket(call) {
             trace.connects += 1;
-            if publisher(pid) {
+            if publisher(*pid) {
                 trace.publisher_connects += 1;
             }
         }
