@@ -1984,8 +1984,9 @@ pub const NO_IDENTITY_IN_THE_PICKER: &str =
 /// **What gh and git push use in a chat on a pool** (#8288, ADR 0128 D9): the person's sign-in,
 /// through the desktop's route to the pool's runner (#8734). Try it checks both there, by a Probe,
 /// and says itself where the runner is still on its token connection.
-pub const POOL_CHATS_USE_YOUR_SIGN_IN: &str = "In a chat on a pool, gh and git push use your \
-     sign-in. Try it checks both on the pool's runner.";
+// SWITCHED OFF (#8288): the copy before.
+pub const POOL_CHATS_USE_YOUR_SIGN_IN: &str = "Try it checks gh and git push where your sign-in \
+     reaches the pool's runner. Until then a chat on a pool uses the runner's token connection.";
 
 /// What the picker says of a pool where a chat can't start.
 pub const CANNOT_START_IN_THE_PICKER: &str =

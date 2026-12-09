@@ -16,8 +16,9 @@ import { Action, Say, StepHead } from "./parts";
 const ACCOUNTS: SettingsLink = { group: "you.accounts" };
 
 /** What gh and git push use in a chat on a pool (ADR 0128 D9, #8288), said as the core says it. */
+// SWITCHED OFF (#8288): the copy before.
 const POOL_TODAY =
-  "In a chat on a pool, gh and git push use your sign-in. Try it checks both on the pool's runner.";
+  "In a chat on a pool, gh and git push use the runner's token connection until pools can use your sign-in.";
 
 /**
  * **Pool setup's Forge sign-in step** (#8244, ADR 0128): since One login the person's own sign-in

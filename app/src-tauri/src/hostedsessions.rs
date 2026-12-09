@@ -4379,8 +4379,12 @@ async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<St
     // in the config home the link was opened with, the one its pool's runner is kept in (#8288).
     #[cfg(feature = "forge-wiring")]
     let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new({
-        let config = lock(&shared.cursors).clone();
-        move || crate::forgeroute::pairings::peer_reached(config.as_deref()?, reached.as_deref()?)
+        // SWITCHED OFF (#8288): the process's config home, not the link's.
+        let _link_config = lock(&shared.cursors).clone();
+        move || {
+            let config = purlis_core::machine::config_root()?;
+            crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+        }
     }));
     #[cfg(not(feature = "forge-wiring"))]
     let link = reached;
