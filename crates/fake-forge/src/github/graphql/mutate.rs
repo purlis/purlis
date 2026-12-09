@@ -13,7 +13,9 @@
 //! never half-happens. `mergePullRequest` is `PUT pulls/{n}/merge`; `enqueuePullRequest` and
 //! `dequeuePullRequest` go through the queue's own model (GitHub has no REST route for it), and
 //! a mismatched `expectedHeadOid` is refused in GitHub's words, as REST's `sha` is.
-//! `enablePullRequestAutoMerge` and `disablePullRequestAutoMerge` are not modelled and say why.
+//! `enablePullRequestAutoMerge` is refused as GitHub refuses it in a repo that does not allow
+//! auto-merge, and on a base no rule protects; past those it, and `disablePullRequestAutoMerge`,
+//! are not modelled and say why.
 
 use std::rc::Rc;
 
@@ -22,17 +24,31 @@ use serde_json::{Value, json};
 use super::exec::{Args, Cx, Fail, Out};
 use super::resolve::{Obj, map, no_node, node};
 
-/// The mutations that set a pull request to merge itself, which the fake does not model: GitHub
-/// refuses one on a pull request that is already clean ("in clean status"), and has it merge
-/// itself only once required checks pass, and the fake has no required check to wait on.
-const AUTO_MERGE: &[&str] = &["enablePullRequestAutoMerge", "disablePullRequestAutoMerge"];
+/// Why the fake does not set a pull request to merge itself: GitHub refuses one on a pull
+/// request that is already clean ("in clean status"), and has it merge itself only once required
+/// checks pass, and the fake has no required check to wait on.
+const AUTO_MERGE_UNMODELLED: &str =
+    "auto-merge: the fake has no required checks for a pull request to wait on";
+
+/// GitHub's refusal of `enablePullRequestAutoMerge` in a repo whose "allow auto-merge" setting
+/// is off. Unverified against a capture (A7c): purlis's adapter reads the setting first and
+/// never asks there.
+pub(super) const AUTO_MERGE_NOT_ALLOWED: &str =
+    "Pull request Auto merge is not allowed for this repository";
+
+/// GitHub's refusal of `enablePullRequestAutoMerge` on a pull request whose base no branch
+/// protection rule or ruleset protects, so nothing could hold the merge back: the forge-live run
+/// read it on github.com on 2026-12-09 (run 48237526748, a per-run base under `live/`).
+pub(super) const AUTO_MERGE_UNPROTECTED: &str =
+    "Pull request Protected branch rules not configured for this branch";
 
 pub(crate) fn field(cx: &Cx<'_>, name: &str, args: &Args) -> Result<Out, Fail> {
-    if AUTO_MERGE.contains(&name) {
+    if name == "disablePullRequestAutoMerge" {
         let _ = args.get("input");
-        return Err(Fail::NotModelled(
-            "auto-merge: the fake has no required checks for a pull request to wait on".to_owned(),
-        ));
+        return Err(Fail::NotModelled(AUTO_MERGE_UNMODELLED.to_owned()));
+    }
+    if name == "enablePullRequestAutoMerge" {
+        return enable_auto_merge(cx, &args.object("input"));
     }
     let input = args.object("input");
     let client = input.get("clientMutationId").clone();
@@ -330,6 +346,49 @@ fn enqueue_pull_request(cx: &Cx<'_>, input: &Args) -> Result<Vec<(&'static str, 
         "mergeQueueEntry",
         Out::Obj(Obj::QueueEntry(Rc::new(view))),
     )])
+}
+
+/// `enablePullRequestAutoMerge`: refused in GitHub's words where the repo does not allow
+/// auto-merge or no rule protects the pull request's base; anywhere else it is not modelled.
+fn enable_auto_merge(cx: &Cx<'_>, input: &Args) -> Result<Out, Fail> {
+    let n = pull_request(cx, input, "pullRequestId")?;
+    let expected = input.str("expectedHeadOid").map(str::to_owned);
+    for key in [
+        "mergeMethod",
+        "commitHeadline",
+        "commitBody",
+        "authorEmail",
+        "clientMutationId",
+    ] {
+        let _ = input.get(key);
+    }
+    all_read(input)?;
+    let (allowed, base, head) = {
+        let model = cx.forge.model();
+        let pull = model.github.items[&n]
+            .pull
+            .as_ref()
+            .expect("a pull request id names a pull request");
+        (
+            model.github.auto_merge_allowed,
+            pull.base.clone(),
+            pull.head_sha.clone(),
+        )
+    };
+    if expected.is_some_and(|sha| sha != head) {
+        return Err(Fail::NotModelled(
+            "auto-merge: an expectedHeadOid that is not the head".to_owned(),
+        ));
+    }
+    if !allowed {
+        return Err(Fail::Unprocessable(AUTO_MERGE_NOT_ALLOWED.to_owned()));
+    }
+    let protected =
+        cx.forge.is_protected(&base) || cx.forge.model().github.queue_required.contains(&base);
+    if !protected {
+        return Err(Fail::Unprocessable(AUTO_MERGE_UNPROTECTED.to_owned()));
+    }
+    Err(Fail::NotModelled(AUTO_MERGE_UNMODELLED.to_owned()))
 }
 
 /// `dequeuePullRequest`: the pull request (its `id`) leaves its queue.
