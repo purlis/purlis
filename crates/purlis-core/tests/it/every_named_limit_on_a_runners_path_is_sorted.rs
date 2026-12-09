@@ -76,6 +76,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "A_PROBE_LOOKS_EVERY",
+        Internal,
+        "how often a forge check's wait looks whether the person cancelled it (#8288)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "A_PROBE_RUNS_AT_MOST",
+        Internal,
+        "how long a forge check runs before it is stopped as not finished: its two calls take seconds (#8288)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "LOOKS_FOR_A_CANCEL_EVERY",
         Internal,
         "how purlis waits or looks",
