@@ -67,4 +67,11 @@ the route of the probe's run, the Probe on the first clone of Try it's workspace
 serves, its exit read as two lines (gh, push), and what a pool still on a token connection, or a
 host before 1.108, says. Try it's own Cancel stops it; a check that runs out of time says it did
 not finish, and the chat's proof is kept. A Probe is dealt no chat number. Pull request 3 runs
-the probe on a real Docker pool against a stand-in forge, and closes #8288 and #8734.
+the probe on a real Docker pool against a stand-in forge, and closes #8288 and #8734: Try it on a
+pool of the parity job's runner image, with the desktop's routes in front of the stand-in, says
+both lines passed where the forge answers, `gh` failed where it refuses the person's call and the
+push failed where it refuses the push, every call carrying the person's sign-in and nothing
+pushed, and on the token connection where the desktop runs no routes. A window's link to a pool's
+runner reads that runner's pairing in the config home it was opened with. With that, a chat on a
+pool uses the person's sign-in, and Pool setup's Forge sign-in step says so, in place of the token
+connection it named until then.

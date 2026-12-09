@@ -2266,7 +2266,8 @@ struct Shared {
     skill_runs: Mutex<HashMap<String, crate::host::SkillRunsHeard>>,
     /// This machine's config home, where how far each project logged its runner's skill runs is
     /// kept (#4219, [`purlis_core::runnercursors`]): none, and the link reads on from the log's
-    /// end and keeps nothing, as before.
+    /// end and keeps nothing, as before. The pairing of the runner a forge stream comes from is
+    /// read there too (#8288): none, and every forge stream on the link is refused.
     cursors: Mutex<Option<PathBuf>>,
     /// The skill lines this link read, and how far each project was told them (#4219).
     skill_lines: Mutex<SkillLines>,
@@ -4374,11 +4375,12 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 /// to), or refused.
 async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
-    // The runner this link reached, looked up at its first forge stream and kept for the link.
+    // The runner this link reached, looked up at its first forge stream and kept for the link,
+    // in the config home the link was opened with, the one its pool's runner is kept in (#8288).
     #[cfg(feature = "forge-wiring")]
-    let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new(move || {
-        let config = purlis_core::machine::config_root()?;
-        crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+    let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new({
+        let config = lock(&shared.cursors).clone();
+        move || crate::forgeroute::pairings::peer_reached(config.as_deref()?, reached.as_deref()?)
     }));
     #[cfg(not(feature = "forge-wiring"))]
     let link = reached;
