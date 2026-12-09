@@ -64,6 +64,8 @@ impl AuditLog {
         if log.len() == Self::CAP {
             log.pop_front();
         }
+        // One that could write is listed in the forge-write log as well (#741), which keeps it.
+        super::super::writelog::routed(chat.as_str(), &record);
         log.push_back(record);
     }
 

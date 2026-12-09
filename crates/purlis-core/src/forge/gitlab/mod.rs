@@ -1493,6 +1493,12 @@ impl Requests for GitLab {
         );
         let doing = format!("commenting on merge request !{} in {path}", pr.number);
         let call = Call::write(Method::Post, api, vec![Field::text("body", body)]);
+        self.0
+            .no_automatic_write_on_a_public_repo(caller, &call, || {
+                Ok(self
+                    .about(caller, &RepoRecord::addressed_by(path, Kind::GitLab))?
+                    .visibility)
+            })?;
         let record = self.0.ask(caller, &call, &doing)?;
         // A note's answer names no page of its own: it is the request's, at the note's anchor.
         match record["id"].as_u64() {

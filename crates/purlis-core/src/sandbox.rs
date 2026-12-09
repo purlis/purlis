@@ -2857,6 +2857,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::forge::etag::DIR),
                 Access::ReadWrite,
             );
+            // The forge-write log (#741): what the window and each chat wrote to a forge. A chat
+            // neither reads another's writes nor writes a line that was never a write.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::forge::writelog::FILE),
+                Access::ReadWrite,
+            );
         }
         // The files each pool over Docker's TLS API names (#6267): its CA, which a chat could
         // otherwise swap, and its client certificate and a key kept where it is, which would

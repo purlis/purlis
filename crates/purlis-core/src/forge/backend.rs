@@ -1558,6 +1558,10 @@ pub(super) fn malformed(
     ))
 }
 
+/// Why a write nobody at the keyboard asked for is refused on a public repo (#741, X39): the
+/// seam's words, which the caller is told and the forge-write log keeps.
+pub const AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO: &str = "purlis does not write to a public repo on its own: nobody at the keyboard asked for this, and everyone can read what it would post";
+
 /// A forge and the transports its requests take: what both backends are built on.
 pub(super) struct Asker {
     pub(super) forge: Forge,
@@ -1571,12 +1575,44 @@ impl Asker {
 
     /// Send `call` for `caller`, through the transport resolved for it. A caller refused any
     /// credential has no answer, in the resolver's words.
+    ///
+    /// Every write is listed in the forge-write log here, whichever transport carried it, with
+    /// what came of it ([`super::writelog`], #741); a read is not.
     pub(super) fn send(&self, caller: &Caller, call: &Call) -> Result<Reply, NoAnswer> {
-        let transport = self
-            .transports
-            .for_caller(caller)
-            .map_err(|refused| NoAnswer::Refused(refused.to_string()))?;
-        transport.send(&self.forge, call)
+        let answer = match self.transports.for_caller(caller) {
+            Ok(transport) => transport.send(&self.forge, call),
+            Err(refused) => Err(NoAnswer::Refused(refused.to_string())),
+        };
+        super::writelog::sent(caller, &self.forge, call, &answer);
+        answer
+    }
+
+    /// **The one check of an automatic write to a public repo** (#741, X39): `call`, asked by a
+    /// [`Surface::Trigger`] (nobody at the keyboard), is refused when the repo is
+    /// [`Visibility::Public`], and listed in the forge-write log as refused. `visibility` is
+    /// asked only of a trigger's write, so no other caller pays for the read.
+    pub(super) fn no_automatic_write_on_a_public_repo(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        visibility: impl FnOnce() -> Result<Visibility, ForgeError>,
+    ) -> Result<(), ForgeError> {
+        if caller.surface() != Surface::Trigger {
+            return Ok(());
+        }
+        if visibility()? == Visibility::Public {
+            super::writelog::refused(
+                caller,
+                &self.forge,
+                call,
+                AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO,
+            );
+            return Err(ForgeError::of(
+                super::Failure::Forbidden,
+                AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO.to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// Send `call` and hand back the forge's reply as it came, its status and headers with it,
