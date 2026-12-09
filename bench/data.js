@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796772811360,
+  "lastUpdate": 1796778276398,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73332,6 +73332,48 @@ window.BENCHMARK_DATA = {
             "value": 102.079372,
             "unit": "ms",
             "extra": "median of 5 runs: 101.408, 101.421, 102.079, 102.367, 102.768 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8667982c3e038c30bf963046a4fd9f578ed0e6e6",
+          "message": "Unyank serde: bump serde, serde_core and serde_derive 1.0.229 -> 1.0.230 (#9302)\n\n1.0.229 of all three is yanked on crates.io, which turns cargo deny's\nyanked check (rust (licences, advisories)) red on every PR. 1.0.230 also\nputs serde_derive back on syn 2. Only these three crates move, in all\nthree lockfiles; checksums match the index and the fetched .crate files.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BYDDRP649VRRTD7HA9BWZ5\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T00:16:54Z",
+          "tree_id": "6b7295cea58b536c4e336bb485c368ad45daa16c",
+          "url": "https://github.com/purlis/purlis/commit/8667982c3e038c30bf963046a4fd9f578ed0e6e6"
+        },
+        "date": 1796778264598,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.529157,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.518, 0.529, 0.529, 0.540, 0.548 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.306683,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.213, 16.292, 16.307, 16.439, 16.473 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.41843549999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.818, 102.208, 102.418, 102.487, 102.637 ms"
           }
         ]
       }
