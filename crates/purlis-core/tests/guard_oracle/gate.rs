@@ -37,6 +37,10 @@ use crate::fixture::{Fixture, Folder};
 /// Set on the child: the file holding what it is asked.
 const ASKED: &str = "GUARD_ORACLE_GATE_ASKED";
 
+/// Set on the child: every guard panics before it reads a line (purlis-core's test seam), so a
+/// check sees the child answer a real guard's crash as [`CRASHED`].
+const GUARDS_PANIC: &str = "GUARD_ORACLE_GUARDS_PANIC";
+
 /// The test the child runs ([`child`]).
 pub const CHILD_TEST: &str = "the_gate_answers_in_a_child_of_its_own";
 
@@ -99,6 +103,15 @@ fn jails_environment(f: &Fixture) -> Vec<String> {
 
 /// Asks the gate every question in one child, and how the child was wired.
 pub fn ask_all(f: &Fixture, asks: &[Ask]) -> (Vec<Answer>, Wiring) {
+    ask(f, asks, false)
+}
+
+/// Asks the gate every question in one child whose guards all panic, as a guard's bug would.
+pub fn ask_with_every_guard_panicking(f: &Fixture, asks: &[Ask]) -> Vec<Answer> {
+    ask(f, asks, true).0
+}
+
+fn ask(f: &Fixture, asks: &[Ask], guards_panic: bool) -> (Vec<Answer>, Wiring) {
     let request = f.out.join("gate-asked");
     let answers = f.out.join("gate-answered");
     let mut text = String::new();
@@ -123,6 +136,9 @@ pub fn ask_all(f: &Fixture, asks: &[Ask]) -> (Vec<Answer>, Wiring) {
     f.jailed(&mut child)
         .args(["--exact", "--test-threads=1", "--nocapture", CHILD_TEST])
         .env(ASKED, &request);
+    if guards_panic {
+        child.env(GUARDS_PANIC, "1");
+    }
     let ran = forklock::output(&mut child).is_ok_and(|out| out.status.success());
     let said = std::fs::read_to_string(&answers).unwrap_or_default();
     let mut lines = said.lines();
@@ -165,8 +181,9 @@ pub fn child() {
     let forges = purlis_core::forge::known_ordered(Path::new(root));
     let attended = || Attendance::Attended;
     let same = |name: &str, path: &str| std::env::var_os(name).is_some_and(|v| v == path);
+    let panics = std::env::var_os(GUARDS_PANIC).is_some();
     let mut mine: Vec<String> = std::env::vars_os()
-        .filter(|(name, _)| name != ASKED)
+        .filter(|(name, _)| name != ASKED && name != GUARDS_PANIC)
         .map(|(name, value)| format!("{}={}", name.to_string_lossy(), value.to_string_lossy()))
         .collect();
     mine.sort();
@@ -189,6 +206,7 @@ pub fn child() {
                 attendance: Some(Attending(&attended)),
             },
         };
+        toolgate::PANICS_ON_PURPOSE.set(panics);
         let verdict = toolgate::verdict(
             &Call {
                 command: line,
