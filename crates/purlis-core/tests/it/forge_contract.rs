@@ -107,7 +107,8 @@ pub(crate) const CASES: &[&str] = &[
 ];
 
 /// The cases the live run does not run on a forge, each with why and the ticket that will run
-/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is six.
+/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is six,
+/// on GitLab ten.
 /// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
 /// tested.
 const NOT_LIVE: &[(&str, Kind, &str)] = &[
@@ -148,29 +149,10 @@ const NOT_LIVE: &[(&str, Kind, &str)] = &[
          against the fake (#8845)",
     ),
     (
-        "open_draft",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
-        "request_auto_merge",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
-        "merge_when_ready",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
-        "merge_at",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
         "enqueue_at",
         Kind::GitLab,
-        "a merge train is Premium, and the per-run scene needs the GitLab fixture (#8842)",
+        "a merge train is Premium, and the GitLab group holds no `queue` to make a per-run \
+         request in (#8842)",
     ),
     (
         "annotations",
@@ -200,16 +182,6 @@ const NOT_LIVE: &[(&str, Kind, &str)] = &[
         Kind::GitLab,
         "it deletes the repo a run made, which needs a token with delete rights; it runs \
          against the fake (#8845)",
-    ),
-    (
-        "keep_images",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
-        "comment",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
     ),
     (
         "make_fork",
@@ -561,10 +533,15 @@ mod cases {
         assert_eq!(opened.number, scene.opened.unwrap_or(opened.number));
         if let How::Live = how {
             assert_eq!(opened.url, scene.request_url(opened.number));
-            let read = (over.peek)(&format!("repos/{}/pulls/{}", scene.target(), opened.number))
+            let read = (over.peek)(&scene.request_api(opened.number))
                 .expect("the harness reads the request");
+            // Both forges name it `draft`.
             assert_eq!(read["draft"], Value::Bool(true), "{read}");
-            assert_eq!(read["base"]["ref"].as_str(), Some(scene.base.as_str()));
+            assert_eq!(
+                scene.request_base(&read),
+                Some(scene.base.clone()),
+                "{read}"
+            );
         }
         spent(&over);
     }
@@ -756,6 +733,32 @@ mod cases {
         let kept =
             over.backend
                 .keep_images(&over.caller, &scene.target(), &open(scene), &proof_images());
+        if let (How::Live, "gitlab") = (how, kind) {
+            // GitLab keeps each image as an upload of the project, at `/uploads/<secret>/
+            // <name>`, with no branch: one address per image, in order, each its own secret.
+            // An upload is read back only by a Maintainer, which the account is not.
+            let kept = kept.expect("the account uploads to the project");
+            let names: Vec<String> = proof_images().iter().map(|i| i.name.clone()).collect();
+            let split: Vec<(&str, &str)> = kept
+                .iter()
+                .map(|url| {
+                    url.strip_prefix("/uploads/")
+                        .and_then(|rest| rest.split_once('/'))
+                        .unwrap_or_else(|| panic!("{url} is no upload address"))
+                })
+                .collect();
+            assert_eq!(
+                split
+                    .iter()
+                    .map(|(_, name)| name.to_string())
+                    .collect::<Vec<_>>(),
+                names
+            );
+            let secrets: std::collections::HashSet<&str> = split.iter().map(|(s, _)| *s).collect();
+            assert_eq!(secrets.len(), kept.len(), "{kept:?}");
+            spent(&over);
+            return;
+        }
         if let How::Live = how {
             // The proof branch is `purlis/browser-proof/pr-<n>`, outside `live/**`: the fixture's
             // `only-live` ruleset leaves it to the token (the operator's ruling of 2026-12-06,
@@ -1039,10 +1042,19 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        let read = (over.peek)(&format!("repos/{}/pulls/{}", scene.target(), scene.open))
-            .expect("the harness reads the request");
-        assert_eq!(read["merged"], Value::Bool(true), "{read}");
-        assert_eq!(read["base"]["ref"].as_str(), Some(scene.base.as_str()));
+        let read =
+            (over.peek)(&scene.request_api(scene.open)).expect("the harness reads the request");
+        // GitHub's `merged` flag; GitLab's `state` word.
+        let merged = match scene.kind {
+            Kind::GitHub => read["merged"] == Value::Bool(true),
+            Kind::GitLab => read["state"] == "merged",
+        };
+        assert!(merged, "{read}");
+        assert_eq!(
+            scene.request_base(&read),
+            Some(scene.base.clone()),
+            "{read}"
+        );
     }
 
     pub fn lands_through_queue(kind: &str, how: How) {
@@ -2721,16 +2733,493 @@ fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
         assert!(CASES.contains(&case));
         assert_eq!(not_live(Kind::GitHub, case), None, "{case} is live");
         assert_eq!(
-            live::plan(case).is_some(),
+            live::plan(Kind::GitHub, case).is_some(),
             case != "annotations",
             "{case}: a mutating case has a per-run plan, and annotations reads charter/red"
         );
     }
     // Every case with a plan mutates, and none of them is left out on GitHub.
     for &case in CASES {
-        if live::plan(case).is_some() {
+        if live::plan(Kind::GitHub, case).is_some() {
             assert_eq!(not_live(Kind::GitHub, case), None, "{case}");
         }
+    }
+}
+
+/// On GitLab the live run leaves out ten cases: the six that would mutate the fixture's open
+/// merge request run on a per-run scene of their own, as on GitHub (G2, #8842), and of the
+/// mutating cases only `enqueue_at` stays out, with no `queue` and no merge train on the free
+/// tier.
+#[test]
+fn gitlab_leaves_out_ten_cases_and_runs_the_six_its_per_run_scene_unblocks() {
+    purlis_core::unsteered!();
+    let mut left: Vec<_> = NOT_LIVE
+        .iter()
+        .filter(|(_, k, _)| *k == Kind::GitLab)
+        .map(|(c, _, _)| *c)
+        .collect();
+    left.sort_unstable();
+    assert_eq!(
+        left,
+        [
+            "annotations",
+            "create_repo",
+            "delete_created_repo",
+            "enqueue_at",
+            "list",
+            "make_fork",
+            "milestone_progress",
+            "open_draft_from_fork",
+            "read",
+            "search"
+        ]
+    );
+    for case in [
+        "open_draft",
+        "request_auto_merge",
+        "merge_when_ready",
+        "merge_at",
+        "keep_images",
+        "comment",
+    ] {
+        assert_eq!(not_live(Kind::GitLab, case), None, "{case} is live");
+        let plan = live::plan(Kind::GitLab, case);
+        assert!(plan.is_some(), "{case}: a mutating case has a per-run plan");
+        assert_eq!(plan, live::plan(Kind::GitHub, case), "{case}: as on GitHub");
+    }
+    assert_eq!(live::plan(Kind::GitLab, "enqueue_at"), None);
+    for &case in CASES {
+        if live::plan(Kind::GitLab, case).is_some() {
+            assert_eq!(not_live(Kind::GitLab, case), None, "{case}");
+        }
+    }
+}
+
+/// A case's per-run scene (`live.rs`, spec §7), made and ended against a fixture that answers
+/// as each forge's REST API does (GitHub REST `2022-11-28`; GitLab's REST docs for branches,
+/// commits and merge requests): the same plan, the same branches and request, each in its
+/// forge's own words, and on GitLab, where deleting a branch closes no merge request, a
+/// clean-up that closes what is still open from the run's head.
+mod the_per_run_scene_by_kind {
+    use super::live::{self, Made, Sweeping};
+    use super::*;
+    use purlis_core::forge::transport::{Call, Endpoint, Field};
+    use std::cell::RefCell;
+
+    const MAIN: &str = "1111111111111111111111111111111111111111";
+    const HEAD: &str = "2222222222222222222222222222222222222222";
+    const RUN: &str = "7-1";
+
+    /// A fixture of `kind` holding `fixture/api`. It refuses the first write whose path holds
+    /// `refuse`, lists `open_from_head` as the merge requests open from any head, and keeps
+    /// every call as `METHOD path`.
+    struct Fixture {
+        kind: Kind,
+        refuse: Option<&'static str>,
+        open_from_head: Vec<u64>,
+        calls: RefCell<Vec<String>>,
+        writes: RefCell<Vec<Call>>,
+    }
+
+    impl Fixture {
+        fn new(kind: Kind) -> Self {
+            Self {
+                kind,
+                refuse: None,
+                open_from_head: Vec::new(),
+                calls: RefCell::default(),
+                writes: RefCell::default(),
+            }
+        }
+
+        fn get(&self, path: &str) -> Result<Value, String> {
+            self.calls.borrow_mut().push(format!("GET {path}"));
+            match self.kind {
+                Kind::GitHub if path == "repos/fixture/api/git/ref/heads/main" => {
+                    Ok(json!({"ref": "refs/heads/main", "object": {"sha": MAIN}}))
+                }
+                Kind::GitLab if path == "projects/fixture%2Fapi/repository/branches/main" => {
+                    Ok(json!({"name": "main", "protected": true, "commit": {"id": MAIN}}))
+                }
+                Kind::GitLab
+                    if path.starts_with(
+                        "projects/fixture%2Fapi/merge_requests?state=opened&source_branch=",
+                    ) =>
+                {
+                    Ok(Value::from(
+                        self.open_from_head
+                            .iter()
+                            .map(|n| json!({"iid": n, "state": "opened"}))
+                            .collect::<Vec<_>>(),
+                    ))
+                }
+                _ => Err(format!("{path}: 404 Not Found")),
+            }
+        }
+
+        fn write(&self, call: &Call) -> Result<Value, String> {
+            let Endpoint::Rest {
+                method: Some(method),
+                path,
+            } = &call.endpoint
+            else {
+                return Err("not a REST write".into());
+            };
+            self.calls
+                .borrow_mut()
+                .push(format!("{} {path}", method.word()));
+            self.writes.borrow_mut().push(call.clone());
+            if self.refuse.is_some_and(|r| path.contains(r)) {
+                return Err(format!("{path}: 403 Forbidden"));
+            }
+            let field = |name: &str| {
+                call.fields.iter().find_map(|f| match f {
+                    Field::Text(n, v) if n == name => Some(v.clone()),
+                    _ => None,
+                })
+            };
+            Ok(match (self.kind, method.word(), path.rsplit('/').next()) {
+                (Kind::GitHub, "POST", Some("refs")) => json!({"ref": field("ref")}),
+                (Kind::GitHub, "PUT", _) => json!({"commit": {"sha": HEAD}}),
+                (Kind::GitHub, "POST", Some("pulls")) => json!({"number": 31}),
+                (Kind::GitLab, "POST", Some("branches")) => json!({"name": field("branch")}),
+                (Kind::GitLab, "POST", Some("commits")) => json!({"id": HEAD}),
+                (Kind::GitLab, "POST", Some("merge_requests")) => json!({"iid": 31}),
+                _ => Value::Null,
+            })
+        }
+
+        fn make(&self, case: &str) -> (Result<scene::PerRun, String>, Made) {
+            let mut made = Made::default();
+            let plan = live::plan(self.kind, case).expect("a mutating case");
+            let got = live::make_per_run(
+                self.kind,
+                "fixture",
+                RUN,
+                case,
+                plan,
+                &|p| self.get(p),
+                &|c| self.write(c),
+                &mut made,
+            );
+            (got, made)
+        }
+
+        fn clean(&self, case: &str, made: &Made) -> Vec<String> {
+            let plan = live::plan(self.kind, case).expect("a mutating case");
+            live::clean_up(
+                self.kind,
+                "fixture",
+                plan.repo,
+                made,
+                plan.through_queue,
+                &|p| self.get(p),
+                &|c| self.write(c),
+            )
+        }
+
+        /// The calls since `from`.
+        fn calls_from(&self, from: usize) -> Vec<String> {
+            self.calls.borrow()[from..].to_vec()
+        }
+
+        fn fields_of(&self, ending: &str) -> Vec<Field> {
+            self.writes
+                .borrow()
+                .iter()
+                .find(|c| matches!(&c.endpoint, Endpoint::Rest { path, .. } if path.ends_with(ending)))
+                .map(|c| c.fields.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    fn per_run(case: &str, number: Option<u64>) -> scene::PerRun {
+        scene::PerRun {
+            repo: "api".into(),
+            base: format!("live/{RUN}/{case}/base"),
+            head_branch: format!("live/{RUN}/{case}/head"),
+            head: HEAD.into(),
+            number,
+            queue: false,
+        }
+    }
+
+    #[test]
+    fn on_gitlab_the_run_makes_its_branches_commit_and_merge_request_in_gitlabs_words() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitLab);
+        let (got, made) = fixture.make("merge_at");
+        assert_eq!(got, Ok(per_run("merge_at", Some(31))));
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "GET projects/fixture%2Fapi/repository/branches/main",
+                "POST projects/fixture%2Fapi/repository/branches",
+                "POST projects/fixture%2Fapi/repository/branches",
+                "POST projects/fixture%2Fapi/repository/commits",
+                "POST projects/fixture%2Fapi/merge_requests",
+            ]
+        );
+        assert_eq!(
+            fixture.writes.borrow()[0].fields,
+            [
+                Field::text("branch", "live/7-1/merge_at/base"),
+                Field::text("ref", MAIN)
+            ]
+        );
+        let commit = fixture.fields_of("repository/commits");
+        for want in [
+            Field::text("branch", "live/7-1/merge_at/head"),
+            Field::text("actions[][action]", "create"),
+            Field::text("actions[][file_path]", "live-7-1-merge_at.txt"),
+        ] {
+            assert!(commit.contains(&want), "{want:?} in {commit:?}");
+        }
+        // The machine user's own commit: no author is named for it.
+        assert!(
+            !commit
+                .iter()
+                .any(|f| matches!(f, Field::Text(n, _) if n.starts_with("author_"))),
+            "{commit:?}"
+        );
+        let request = fixture.fields_of("/merge_requests");
+        assert_eq!(
+            request[..2],
+            [
+                Field::text("source_branch", "live/7-1/merge_at/head"),
+                Field::text("target_branch", "live/7-1/merge_at/base")
+            ]
+        );
+        assert_eq!(
+            made,
+            Made {
+                number: Some(31),
+                branches: vec![
+                    "live/7-1/merge_at/base".into(),
+                    "live/7-1/merge_at/head".into()
+                ]
+            }
+        );
+    }
+
+    #[test]
+    fn on_github_the_same_plan_makes_the_same_scene_in_githubs_words() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitHub);
+        let (got, made) = fixture.make("merge_at");
+        assert_eq!(got, Ok(per_run("merge_at", Some(31))));
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "GET repos/fixture/api/git/ref/heads/main",
+                "POST repos/fixture/api/git/refs",
+                "POST repos/fixture/api/git/refs",
+                "PUT repos/fixture/api/contents/live-7-1-merge_at.txt",
+                "POST repos/fixture/api/pulls",
+            ]
+        );
+        let from = fixture.calls.borrow().len();
+        assert!(fixture.clean("merge_at", &made).is_empty());
+        assert_eq!(
+            fixture.calls_from(from),
+            [
+                "PATCH repos/fixture/api/pulls/31",
+                "DELETE repos/fixture/api/git/refs/heads/live/7-1/merge_at/base",
+                "DELETE repos/fixture/api/git/refs/heads/live/7-1/merge_at/head",
+            ]
+        );
+    }
+
+    /// GitHub's `keep_images` writes a proof branch, which the run deletes with its own; GitLab
+    /// keeps the images as uploads, with no branch to delete.
+    #[test]
+    fn only_github_holds_a_proof_branch_for_the_run_to_delete() {
+        purlis_core::unsteered!();
+        let github = Fixture::new(Kind::GitHub);
+        let (_, made) = github.make("keep_images");
+        assert_eq!(
+            made.branches.last().map(String::as_str),
+            Some("purlis/browser-proof/pr-31")
+        );
+        let gitlab = Fixture::new(Kind::GitLab);
+        let (_, made) = gitlab.make("keep_images");
+        assert_eq!(
+            made.branches,
+            ["live/7-1/keep_images/base", "live/7-1/keep_images/head"]
+        );
+    }
+
+    /// Deleting a source branch closes no merge request on GitLab: the draft `open_draft`
+    /// opened itself, which the run has no number of, is found by its head and closed first.
+    #[test]
+    fn on_gitlab_the_clean_up_closes_what_is_open_from_the_runs_head_then_deletes_its_branches() {
+        purlis_core::unsteered!();
+        let mut fixture = Fixture::new(Kind::GitLab);
+        let (got, made) = fixture.make("open_draft");
+        assert_eq!(got, Ok(per_run("open_draft", None)));
+        assert!(
+            !fixture
+                .calls_from(0)
+                .iter()
+                .any(|c| c.ends_with("/merge_requests")),
+            "the case opens its own draft"
+        );
+        fixture.open_from_head = vec![44];
+        let from = fixture.calls.borrow().len();
+        assert_eq!(fixture.clean("open_draft", &made), Vec::<String>::new());
+        assert_eq!(
+            fixture.calls_from(from),
+            [
+                "GET projects/fixture%2Fapi/merge_requests?state=opened&source_branch=\
+                 live%2F7-1%2Fopen_draft%2Fhead&per_page=100",
+                "PUT projects/fixture%2Fapi/merge_requests/44",
+                "DELETE projects/fixture%2Fapi/repository/branches/live%2F7-1%2Fopen_draft%2Fbase",
+                "DELETE projects/fixture%2Fapi/repository/branches/live%2F7-1%2Fopen_draft%2Fhead",
+            ]
+        );
+        assert_eq!(
+            fixture.writes.borrow().iter().rev().nth(2).unwrap().fields,
+            [Field::text("state_event", "close")]
+        );
+    }
+
+    /// A merge request the case merged is no longer open, so GitLab does not list it and it is
+    /// not closed again; one the listing cannot be read for is closed by the run's own number.
+    #[test]
+    fn on_gitlab_a_merged_request_is_left_and_an_unread_listing_falls_back_to_the_runs_number() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitLab);
+        let (_, made) = fixture.make("merge_at");
+        let from = fixture.calls.borrow().len();
+        assert!(fixture.clean("merge_at", &made).is_empty());
+        assert!(
+            !fixture
+                .calls_from(from)
+                .iter()
+                .any(|c| c.starts_with("PUT")),
+            "{:?}",
+            fixture.calls_from(from)
+        );
+        // A listing that fails: the run closes its own request and says what it could not read.
+        let failed = live::clean_up(
+            Kind::GitLab,
+            "fixture",
+            "api",
+            &made,
+            false,
+            &|p| Err(format!("{p}: 502 Bad Gateway")),
+            &|c| fixture.write(c),
+        );
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(failed[0].contains("listing the requests"), "{failed:?}");
+        assert!(
+            fixture
+                .calls_from(from)
+                .contains(&"PUT projects/fixture%2Fapi/merge_requests/31".to_string())
+        );
+    }
+
+    /// A step that fails leaves in `made` what the steps before it made, for the clean-up.
+    #[test]
+    fn a_step_gitlab_refuses_still_leaves_what_was_made_to_clean_up() {
+        purlis_core::unsteered!();
+        let mut fixture = Fixture::new(Kind::GitLab);
+        fixture.refuse = Some("repository/commits");
+        let (got, made) = fixture.make("comment");
+        assert!(got.unwrap_err().contains("403"));
+        assert_eq!(
+            made,
+            Made {
+                number: None,
+                branches: vec![
+                    "live/7-1/comment/base".into(),
+                    "live/7-1/comment/head".into()
+                ]
+            }
+        );
+        let from = fixture.calls.borrow().len();
+        fixture.clean("comment", &made);
+        assert_eq!(
+            fixture
+                .calls_from(from)
+                .iter()
+                .filter(|c| c.starts_with("DELETE"))
+                .count(),
+            2
+        );
+    }
+
+    /// A branch GitLab refuses names where on the fixture to look: a protected branch that
+    /// matches `live/`, which only the fixture's owner can lift.
+    #[test]
+    fn a_branch_gitlab_refuses_names_the_protected_branches_to_check() {
+        purlis_core::unsteered!();
+        let mut fixture = Fixture::new(Kind::GitLab);
+        fixture.refuse = Some("repository/branches");
+        let (got, made) = fixture.make("merge_at");
+        let said = got.unwrap_err();
+        assert!(
+            said.contains("403") && said.contains("Protected branches") && said.contains("live/"),
+            "{said}"
+        );
+        assert_eq!(made, Made::default());
+    }
+
+    /// The sweep reads GitLab's own lists: the branches that start `live/` with their tips'
+    /// times, and the merge requests by `iid`, `source_branch`, `target_branch`, the projects
+    /// they are from and into, and `state`. It takes only the run's old leftovers.
+    #[test]
+    fn on_gitlab_the_sweep_takes_only_the_runs_old_leftovers_in_gitlabs_words() {
+        purlis_core::unsteered!();
+        let old = "2026-12-01T00:00:00.000+00:00";
+        let young = "2026-12-08T23:00:00.000+00:00";
+        let now = "2026-12-09T00:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        let get = |path: &str| -> Result<Value, String> {
+            match path {
+                "projects/fixture%2Fapi/repository/branches?search=%5Elive%2F&per_page=100" => {
+                    Ok(json!([
+                        {"name": "live/1/merge_at/base", "commit": {"committed_date": old}},
+                        {"name": "live/9/merge_at/base", "commit": {"committed_date": young}},
+                        {"name": "livex/1/a", "commit": {"committed_date": old}},
+                    ]))
+                }
+                "projects/fixture%2Fapi/merge_requests?state=all&per_page=100&page=1" => {
+                    Ok(json!([
+                        {"iid": 5, "state": "opened", "source_branch": "live/1/merge_at/head",
+                         "target_branch": "live/1/merge_at/base", "source_project_id": 3,
+                         "target_project_id": 3, "created_at": old},
+                        {"iid": 6, "state": "opened", "source_branch": "live/1/x",
+                         "target_branch": "main", "source_project_id": 99,
+                         "target_project_id": 3, "created_at": old},
+                        {"iid": 7, "state": "merged", "source_branch": "live/2/merge_at/head",
+                         "target_branch": "live/2/merge_at/base", "source_project_id": 3,
+                         "target_project_id": 3, "created_at": old},
+                    ]))
+                }
+                _ => Err(format!("{path}: 404 Not Found")),
+            }
+        };
+        let fixture = Fixture::new(Kind::GitLab);
+        let took = live::sweep_leftovers(Kind::GitLab, "fixture", "api", now, &get, &|c| {
+            fixture.write(c)
+        });
+        assert_eq!(
+            took,
+            Ok(Sweeping {
+                close: vec![5],
+                delete: vec!["refs/heads/live/1/merge_at/base".into()],
+            })
+        );
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "PUT projects/fixture%2Fapi/merge_requests/5",
+                "DELETE projects/fixture%2Fapi/repository/branches/live%2F1%2Fmerge_at%2Fbase",
+            ]
+        );
     }
 }
 
