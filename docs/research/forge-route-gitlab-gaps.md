@@ -4,6 +4,12 @@ Research, 2026-12-09, part of #7795 (ticket G9a of the 1.0 feature plan, critiqu
 code. Repo facts are read from `origin/main` at `904d71ab3b`. This is the count G9b's tickets are
 sized from: one ticket per group of cells below.
 
+**Amended 2026-12-10** against `origin/main` at `9ad7e2a133`. No file of the route, the held acts
+or the app's lookup has changed since `904d71ab3b`, so rows 1 to 64 stand as written. The
+amendment adds what the first pass left out: the lock's own probe, `src/forgelock.rs` (rows 65 to
+69, a fifth status), a correction to how wide the quick-action refusal is (row 31), the sized
+groups G9b is cut into, and which cells the 1.0 MUST list needs ([Groups for G9b](#groups-for-g9b-sized)).
+
 **What was read.** The core's route, `crates/purlis-core/src/forge/proxy/` (`rest.rs`,
 `graphql.rs`, `policy.rs`, `git.rs`, `schema.rs`), the held acts it hands over
 (`crates/purlis-core/src/heldact/`), and the app's half, `app/src-tauri/src/forgeroute/`, where
@@ -16,7 +22,7 @@ same"), because a gap cell is about parity, not about what is allowed. Each row 
 GitHub side and the GitLab side are decided. The page stays class-level: it names routes and
 refusal codes, never a shape a guard lets through.
 
-## The four statuses
+## The five statuses
 
 - **Same**: GitLab's equivalent is decided as GitHub's is, with the same outcome.
 - **Differently**: GitLab's equivalent is decided, but by another route or rule, or with a
@@ -25,6 +31,8 @@ refusal codes, never a shape a guard lets through.
   cell gives the refusal's code.
 - **Not reached**: the route has no GitLab arm for it, because GitLab has no equivalent the route
   models. A request a chat might send anyway falls to `NotOnList`.
+- **Unproven** (the lock's rows only): GitLab's route is closed by the same environment as
+  GitHub's, but the probe that proves it runs for GitHub alone, so nothing shows it closed.
 
 ## Counts
 
@@ -34,11 +42,13 @@ refusal codes, never a shape a guard lets through.
 | Differently | 20 |
 | Refused | 8 |
 | Not reached | 2 |
-| **Total** | **64** |
+| Unproven | 5 |
+| **Total** | **69** |
 
 The eight refused cells are the gaps G9b has to rule on. Five of the twenty "differently" cells
 also cost a GitLab chat something on a normal day (rows 3, 21, 31, 39 and 44). The ranking below
-counts those too.
+counts those too. The five unproven cells are the lock's (rows 65 to 69): no chat meets them in its
+work, but they bound what the lock may claim for a GitLab repo.
 
 ## Gaps a GitLab chat hits in a normal day, by how often
 
@@ -48,8 +58,12 @@ The frequency is judged from the work, not measured: no log of GitLab chats exis
 1. **A comment or description with a line that opens like a command is refused** (row 31,
    `QuickAction`). Every note, MR description and issue body on GitLab is read for GitLab's quick
    actions, and any one refuses the write, including in a code block and including lines that
-   only look like one (a file path at the start of a line). GitHub refuses only merge commands.
-   Every comment a chat writes is exposed to it.
+   only look like one. GitHub refuses only merge commands. Every comment a chat writes is exposed
+   to it. *Corrected 2026-12-10:* the refusal is narrower than "a file path at the start of a
+   line". It reads a line as GitLab's own parser does, a `/` and a single word at its start
+   (`commands.rs:123`), and refuses the three label actions whatever follows them
+   (`commands.rs:113`). So a chat meets it less often than the first pass said, but still on
+   ordinary text.
 2. **A job can't be retried on its own** (row 40, `NotOnList`). Only a whole pipeline's retry is
    carried (`rest.rs:114`). A flaky job means retrying the pipeline, and `glab ci retry` retries
    a job **[verify]**. GitHub carries rerun of failed jobs.
@@ -72,7 +86,9 @@ The frequency is judged from the work, not measured: no log of GitLab chats exis
    list (`GraphqlUnknownMutation`). `glab` sets them by REST **[verify]**, so this is rare.
 8. **Comments, threads and milestones named by a GraphQL id** (rows 35, 36): the core carries
    them (`graphql.rs:2080`), but the app answers no GitLab id (`objects.rs:481`), so they fail
-   closed as `GraphqlOtherRepo` and `MilestoneNotCarried`. `glab` comments by REST
+   closed as `GraphqlOtherRepo` and `MilestoneNotCarried`. A merge request's milestone set by
+   its own GraphQL mutation is refused before that, as `GraphqlUnknownMutation`: it is not on
+   GitLab's list (`graphql.rs:202`), where GitHub's `updatePullRequest` takes a milestone id. `glab` comments by REST
    **[verify]**, so a chat meets this only through hand-written GraphQL.
 9. **Issue links and epics** (row 33): not carried, and a parent or epic key refuses the write as
    `OtherRepo` (`rest.rs:1280`).
@@ -201,21 +217,78 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 | 63 | Read the repo's objects through the field tables | `repository(owner:, name:)`, the GitHub table (`schema.rs:265`) | `project(fullPath:)`, a smaller table (`schema.rs:607`): no merge queue, check runs or review threads | Differently |
 | 64 | Read by node id | `node`, `nodes` (`graphql.rs:837`) | Not a root (`graphql.rs:851`): `GraphqlFieldNotCarried` | Refused |
 
+### The lock: no path from a chat to the person's forge login
+
+Added 2026-12-10. `src/forgelock.rs` closes the routes to the person's own login by the chat's
+environment and proves it with a probe per harness (`forgelock.rs:730`), recorded in `PROBED`
+(`:633`). The environment sets GitLab's half too (`GLAB_CONFIG_DIR`, `:423`), and the browser and
+connector refusals name both forges (`:477`, `:512`). The probe tries only GitHub's routes.
+
+| # | Route (GitHub) | GitHub | GitLab | Status |
+|---|---|---|---|---|
+| 65 | The forge's CLI with no minted token | `gh api user` in the chat's environment (`forgelock.rs:731`) | `GLAB_CONFIG_DIR` is an empty folder (`:423`), but no `glab` try | Unproven |
+| 66 | The real CLI by its absolute path | The real `gh` by path (`:733`) | No `glab` try | Unproven |
+| 67 | git over https | `git credential fill` for `github.com` (`:738`) | No try for a GitLab host | Unproven |
+| 68 | ssh's own configuration for the host | `ssh -G github.com` (`:746`) | No try for a GitLab host | Unproven |
+| 69 | The CLI's own keyring login | `GhKeychain`, recorded open (`:135`) | `glab`'s keyring storage of its token **[verify]** has no `Route`, so it is neither closed nor recorded open | Unproven |
+
+No harness version is `Locked` today (`PROBED`), so none of these makes the window say something
+false now. Each becomes a false "locked" the day a version is recorded with no route open while
+the probe has tried only github.com.
+
 **Carried on GitLab only**, not counted: a file uploaded for a comment (`POST uploads`,
 `rest.rs:873`; `policy.rs:1499`). GitHub has no API route for it.
 
-## What G9b can group
+## Which cells the 1.0 MUST list needs
 
-- **The app's lookup on GitLab** (rows 16, 35, 36, and the GraphQL half of 26): one seam,
-  `objects.rs`'s `repo_answer` and `branch_tip`, which answer GitHub only. GitLab's ids are
-  global ids and its tips are a project path and a branch away, so one lookup per question
-  closes four cells.
-- **Quick actions** (row 31): a policy question before code. Refusing them all was chosen
-  because each can write outside the repo. Reading only the ones that do is what parity asks.
-- **CI writes** (rows 40, 42): a ruling, as the comment on `GITLAB_CI_WRITES` already sets out.
-  A job's retry can start a manual or delayed job, and a trigger carries variables.
-- **The merge press on GitLab** (row 44): #9289 and #9292, already ticketed as G0.
-- **The rebase-only head update** (row 21): GitLab offers no merge form, so parity is a ruling on
-  whether the #8356 hold may ever be rewritten.
-- **Issue relations, search** (rows 12, 33): new read and write rows, each with its
-  other-project check. These are the least used.
+The 1.0 MUSTs (feature plan v2, section 1) are #8842, #7214, #4362, #568 with #735 to #741, and
+the lock's #7207 and #7208. #7795 is not one of them. A cell is **MUST** only where one of those
+issues meets it. The test is what a chat started from the Work view on a GitLab item does (#739,
+#740): read the issue, push its own branch, open an MR from it, comment, read and retry CI, and
+ask for the merge. The rest of #738 to #741 is the app's own acts with the person's sign-in, which
+the route does not decide.
+
+- **MUST: row 44 only**, the merge press on gitlab.com Free (#9289). It is already ticketed as
+  G0 and is not a G9b ticket.
+- **Every other cell can wait.** The cells that would cost the #739 and #740 flow something are
+  the quick-action refusal (row 31) and the CI retry granularity (rows 40, 42). Neither stops that
+  flow: an MR body with "Closes #n" holds no quick action, and a pipeline's retry is carried. Each
+  needs the person's ruling before code. Row 16 (an MR from a branch the person pushed for the
+  chat) is not the Work view's path: there the chat pushes its own branch, and the record makes it
+  the owner (`policy.rs:1827`).
+- **Waits with a trigger: rows 65 to 69.** They become MUST for #7208 the day any harness version
+  is recorded `Locked` while a chat on a GitLab repo would show it. Until then the lock says "not
+  locked" everywhere, which is true.
+
+## Groups for G9b, sized
+
+One ticket per group. Sizes are task-days of build, before fix rounds. "Ruling" means the
+person decides first, and the size is for the build once the ruling allows it. Under a "stay
+refused" ruling the ticket is a gap cell named in #7795, and nothing is built. Paths are under
+`crates/purlis-core/` unless they start with `app/` or `tools/`.
+
+| Group | Cells | Needs | Size | Files | 1.0 |
+|---|---|---|---|---|---|
+| **A. GitLab verdict census** | none closed; it makes every REST and GraphQL row a diff someone reads | GitLab's published REST description for project routes **[verify: it covers only part of v4]**, and a `Project` field list | 1.5 to 2 | new `tests/it/the_forge_census_holds_the_proxys_verdict_on_every_gitlab_project_route_and_field.rs`, `tests/fixtures/forge-census/{gitlab.tsv,gitlab-rest-operations.tsv,README.md}`, `tools/forge-census-rest-operations.mjs` and its test, `tests/it/main.rs` | Wait |
+| **B. The app's lookup on GitLab** | 16, 26 (its GraphQL half), 35, 36, 64 | none | 1.5 | `app/src-tauri/src/forgeroute/objects.rs`, `objects/tests.rs`; `forge/proxy/graphql.rs` and `schema.rs` for GitLab's object roots (row 64; GitLab's roots by global id **[verify]**) | Wait |
+| **C. Quick actions read by what they do** | 31 | Ruling: which actions write outside the project, or past the press | 0.5 to 1 | `forge/proxy/commands.rs` and its tests, `forge/proxy/rest.rs` (`check_body`) | Wait |
+| **D. GitLab CI writes** | 40, 42 | Ruling: a job's retry, a new MR pipeline, triggers (`rest.rs:108`) | 0.5 per write allowed | `forge/proxy/rest.rs` (`GITLAB_CI_WRITES`, `GITLAB_PIPELINE_TRIGGERS`), `forge/proxy/policy.rs` (`DispatchRef::GitLab`) | Wait |
+| **E. A head update that keeps history** | 21 | Ruling: may the #8356 hold ever take a rebase | 0.5 | `forge/proxy/policy.rs` (`owns_head`), `forge/proxy/rest.rs` (`HeadWrite::Rebase`) | Wait |
+| **F. Reviewers and milestone by GraphQL** | 19, 35 (its mutation half) | none | 0.5 | `forge/proxy/graphql.rs` (`mutation_allowed`, `takes`) and its tests | Wait |
+| **G. Issue links and project search** | 12, 33 | none; each row with its other-project check | 1 | `forge/proxy/rest.rs` (`GITLAB_READS`, `write_class`), `forge/proxy/graphql.rs` (`root_allowed`), `forge/proxy/policy.rs` | Wait |
+| **H. The lock's GitLab probe** | 65 to 69 | A fixture person for `glab`; whether `glab` keeps a token in the keyring **[verify]** | 1 | `src/forgelock.rs`, `src/forgelock/tests.rs`, `tests/it/a_chat_with_no_mint_has_no_forge_credential.rs` | Wait, MUST on the trigger above |
+| **I. Self-managed CI storage** | 3, 38 | Ruling: an operator-named storage host | 0.5 to 1 | `forge/proxy/policy.rs` (`is_gitlab_ci_storage`), the route's config | Wait |
+| **J. GraphQL table depth** | 63 | `glab`'s own queries, read for the fields it selects **[verify]** | 0.5 | `forge/proxy/schema.rs` and `schema/tests.rs` | Wait |
+
+**Not ticketed:** row 44 (G0), and rows 11 and 49, where GitLab has nothing the route models.
+
+**Total:** 7.5 to 10 task-days of build across ten tickets, of which 2.5 to 4.5 wait on four
+rulings (C, D, E, I). None is on the 1.0 path, so the plan's estimate does not move. H joins it on
+its trigger, for one day.
+
+**Order.** A first if G9b is built as the plan's seam says ("a census row per missing verb"). The
+census decides with no object lookup (`NoObjects`), so it cannot show B's cells: B's red test is an
+app lib test in `forgeroute/objects/tests.rs`, and H's is the probe's own `it` test. C, D, E and I
+wait for their rulings, and F, G and J follow A in any order. All but A and H are in
+`forge/proxy/` or the app's half of the route, where the plan's section 5 already has G9b meet
+W9: land W9's `forge/proxy/audit.rs` change first.
