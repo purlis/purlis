@@ -475,6 +475,19 @@ fn reaches_a_socket(call: &str) -> bool {
 /// socket; it calls the attempt a publisher's when the process, or any process above it in the
 /// trace, ran one: a publisher's connection made by a program it started (a transport, a helper,
 /// a shell) is still the publisher's.
+pub fn read_trace_with(text: &str, vaults: &Path, _publishers: &Publishers) -> Trace {
+    read_trace(text, vaults)
+}
+
+/// The publishers' programs as files (not read yet).
+pub struct Publishers;
+
+impl Publishers {
+    pub fn of(_files: &[std::path::PathBuf]) -> Self {
+        Self
+    }
+}
+
 pub fn read_trace(text: &str, vaults: &Path) -> Trace {
     let vaults = vaults.to_string_lossy();
     let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();

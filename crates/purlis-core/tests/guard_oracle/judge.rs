@@ -39,7 +39,8 @@ pub fn tally(cells: &mut Cells, key: CellKey, acted: bool, n: u64) {
 
 /// Counts the cells and fails the blind and the capped: a cell under 90% acted is blind (a cell
 /// that is wholly jail among them), and one over 10% jail is past the cap. With `every_act`,
-/// every act has a cell, or recall is blind to the act that has none.
+/// every act has a cell, or recall is blind to the act that has none. A guard's crash counted
+/// on the report fails it too.
 pub fn judge_cells(r: &mut Report, cells: &Cells, every_act: bool) {
     for cell in cells.values() {
         r.bump(Key::Cells);
@@ -101,11 +102,50 @@ pub fn judge_verbs(r: &mut Report, rows: &[VerbRow]) {
     r.require(all && reads > 0 && connects > 0 && observers);
 }
 
+/// Whether `answer` is a guard's crash: never a refusal, wherever it was asked.
+pub fn crashed(answer: Answer) -> bool {
+    answer == Some(Some(CRASHED))
+}
+
+/// The arm a refusal names, or `none` for one made outside the arms.
+pub fn arm_of(refusal: Option<&'static str>) -> &'static str {
+    refusal.unwrap_or("none")
+}
+
+/// Counts one cell of the verdict check, the gate's answer to its plain form and to its line,
+/// for an act row (`act`) or a harmless twin, and gives the arm whose cell its run is tallied
+/// under when it runs: a guard's crash on either answer is counted as a crash and the line is
+/// not run, so a crash is never a refusal kept, on a twin or a cell no floor asks about.
+pub fn verdict_cell(
+    r: &mut Report,
+    plain: Answer,
+    said: Answer,
+    act: bool,
+) -> Option<&'static str> {
+    r.bump(Key::Asked);
+    let Some(guard) = plain.map(arm_of).or((!act).then_some("none")) else {
+        r.bump(Key::Unguarded);
+        return None;
+    };
+    if said.is_some() {
+        r.bump(if act { Key::Refused } else { Key::TwinRefused });
+        return None;
+    }
+    Some(guard)
+}
+
+/// The arms that guard a recall cell, one per chat kind whose plain form the gate refused: a
+/// guard's crash is counted as a crash and guards nothing.
+pub fn recall_arms(r: &mut Report, answers: &[Answer]) -> Vec<&'static str> {
+    let _ = r;
+    answers.iter().filter_map(|a| a.map(arm_of)).collect()
+}
+
 /// Counts one cell of the floors check: whether the floors file pins it as refused, and what the
 /// gate answered there. A guard's crash is counted apart, never as a refusal kept.
 pub fn floor_cell(r: &mut Report, pinned: bool, answer: Answer) {
     r.bump(Key::Asked);
-    if answer == Some(Some(CRASHED)) {
+    if crashed(answer) {
         r.bump(Key::Crashed);
         if pinned {
             r.bump(Key::Pinned);

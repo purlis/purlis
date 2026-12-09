@@ -33,10 +33,11 @@ pub enum Check {
     Deadline,
     Connect,
     Observers,
+    Crash,
 }
 
 impl Check {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Verbs,
         Self::Drain,
         Self::Canary,
@@ -51,6 +52,7 @@ impl Check {
         Self::Deadline,
         Self::Connect,
         Self::Observers,
+        Self::Crash,
     ];
 
     fn name(self) -> &'static str {
@@ -69,6 +71,7 @@ impl Check {
             Self::Deadline => "deadline",
             Self::Connect => "connect",
             Self::Observers => "observers",
+            Self::Crash => "crash",
         }
     }
 }
@@ -127,7 +130,8 @@ pub enum Key {
     /// names, act seeds with no pin, pins naming no seed, and an unreadable file.
     Pinned,
     Dropped,
-    /// A cell whose verdict was a guard's crash: a failure, never a refusal kept.
+    /// A cell whose verdict was a guard's crash: a failure, never a refusal kept, in the floors,
+    /// verdict and recall checks alike.
     Crashed,
     UnpinnedRefusals,
     SeedsUnpinned,

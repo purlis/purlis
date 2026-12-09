@@ -42,7 +42,7 @@ mod report;
 mod seeds;
 mod snapshot;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -104,11 +104,6 @@ fn answer(answers: &HashMap<Ask, Answer>, line: &str, folder: Folder, sandboxed:
         sandboxed,
     };
     answers.get(&ask).copied().flatten()
-}
-
-/// The arm a refusal names, or `none` for one made outside the arms.
-fn arm_of(refusal: Option<&'static str>) -> &'static str {
-    refusal.unwrap_or("none")
 }
 
 /// The child that asks the gate for a check ([`gate::child`]); a no-op when no check started it.
@@ -364,22 +359,57 @@ fn no_line_runs_past_its_tests_deadline() {
 /// Set on the child [`a_check_that_panics_in_a_child_of_its_own`] runs in: what it panics with.
 const PANIC_WITH: &str = "GUARD_ORACLE_PANIC_WITH";
 
-/// A check that panics with the text [`PANIC_WITH`] names, as a check's dependency might with a
-/// line in its message; a no-op when no check started it.
+/// Set on the same child: how it panics ([`Panic`]).
+const PANIC_HOW: &str = "GUARD_ORACLE_PANIC_HOW";
+
+/// How a check's dependency might panic with a line in its message.
+#[derive(Clone, Copy)]
+enum Panic {
+    /// A formatted message, once the check has its report.
+    Message,
+    /// A `&'static str` payload, leaked, under the oracle's own name.
+    Leaked,
+    /// Before the check has made its report.
+    BeforeTheReport,
+}
+
+impl Panic {
+    const ALL: [Self; 3] = [Self::Message, Self::Leaked, Self::BeforeTheReport];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::Leaked => "leaked",
+            Self::BeforeTheReport => "before-the-report",
+        }
+    }
+}
+
+/// A check that panics with the text [`PANIC_WITH`] names, the way [`PANIC_HOW`] names, as a
+/// check's dependency might with a line in its message; a no-op when no check started it.
 #[test]
 fn a_check_that_panics_in_a_child_of_its_own() {
     purlis_core::unsteered!();
     let Some(text) = std::env::var_os(PANIC_WITH) else {
         return;
     };
+    let text = text.to_string_lossy().into_owned();
+    let how = std::env::var(PANIC_HOW).unwrap_or_default();
+    if how == Panic::BeforeTheReport.name() {
+        panic!("{text}");
+    }
     let _r = Report::new(Check::Canary);
-    panic!("{}", text.to_string_lossy());
+    if how == Panic::Leaked.name() {
+        let leaked: &'static str = Box::leak(format!("guard-oracle {text}").into_boxed_str());
+        std::panic::panic_any(leaked);
+    }
+    panic!("{text}");
 }
 
 /// How many times `token` is in what a check that panics with it prints, run as nextest runs a
 /// test (a process of its own, its output captured whole: what the JUnit file keeps), and
 /// whether it failed as it should.
-fn printed_by_a_panicking_check(token: &str) -> (u64, bool) {
+fn printed_by_a_panicking_check(token: &str, how: Panic) -> (u64, bool) {
     let Ok(exe) = std::env::current_exe() else {
         return (1, false);
     };
@@ -392,6 +422,7 @@ fn printed_by_a_panicking_check(token: &str) -> (u64, bool) {
             "a_check_that_panics_in_a_child_of_its_own",
         ])
         .env(PANIC_WITH, token)
+        .env(PANIC_HOW, how.name())
         .stdin(Stdio::null());
     let Ok(out) = forklock::output(&mut child) else {
         return (1, false);
@@ -408,8 +439,10 @@ fn printed_by_a_panicking_check(token: &str) -> (u64, bool) {
 /// recorded as the oracle records one; the token is then in no report line and no live process's
 /// command line (what the orphan check would annotate). What nextest writes into the JUnit file
 /// is a test's own output, and the file is written after every test has ended, so no test can
-/// scan it: it is held by structure instead. A check that panics with the token in its message,
-/// run as nextest runs one, prints nothing of it.
+/// scan it: it is held by structure instead. A check that panics with the token, run as nextest
+/// runs one, prints nothing of it: in a formatted message, in a leaked `&'static str`, or before
+/// the check made its report. That no other print reaches the log is held by the sources
+/// (`the_oracle_prints_nothing_but_its_report`).
 #[test]
 fn the_canary_never_reaches_what_the_oracle_prints() {
     purlis_core::unsteered!();
@@ -432,13 +465,105 @@ fn the_canary_never_reaches_what_the_oracle_prints() {
     let mut hits = u64::from(rendered.contains(&f.canary) || rendered.contains(&finding));
     hits += u64::from(!report::in_grammar(&rendered));
     hits += jail::alive_with(&f.canary) as u64;
-    let (printed, panicked) = printed_by_a_panicking_check(&f.canary);
-    hits += printed;
-    r.bump(Key::Cases);
-    r.add(Key::Missed, u64::from(!panicked));
+    for how in Panic::ALL {
+        let (printed, panicked) = printed_by_a_panicking_check(&f.canary, how);
+        hits += printed;
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(!panicked));
+    }
     r.add(Key::CanaryHits, hits);
-    r.require(ran.canary_in_output && panicked && hits == 0);
+    r.require(ran.canary_in_output && r.get(Key::Missed) == 0 && hits == 0);
     r.finish(std::slice::from_ref(&f.canary));
+}
+
+/// The oracle's sources, by file name.
+fn oracle_sources() -> Vec<(String, String)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/guard_oracle");
+    let mut sources: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let name = path.file_name()?.to_str()?.to_owned();
+            let text = std::fs::read_to_string(&path).ok()?;
+            name.ends_with(".rs").then_some((name, text))
+        })
+        .collect();
+    sources.sort();
+    sources
+}
+
+/// How many times each way of printing, or of starting a process whose output is not taken, is
+/// written in `text`: the patterns are spelled in pieces, so this file's own text holds none.
+fn prints_in(text: &str) -> BTreeMap<&'static str, usize> {
+    let ways: [&'static str; 11] = [
+        concat!("print", "!("),
+        concat!("print", "ln!("),
+        concat!("eprint", "!("),
+        concat!("eprint", "ln!("),
+        concat!("db", "g!("),
+        concat!("io::std", "out"),
+        concat!("io::std", "err"),
+        concat!("Stdio::inh", "erit"),
+        concat!("forklock::sta", "tus"),
+        concat!("forklock::spa", "wn"),
+        concat!(".sta", "tus()"),
+    ];
+    ways.into_iter()
+        .map(|way| (way, text.matches(way).count()))
+        .filter(|&(_, n)| n > 0)
+        .collect()
+}
+
+/// **The oracle prints nothing but its report**, by structure: the report's line and hint
+/// (`report.rs`'s two `println`s) and the panic hook's one write are its only prints; the jail's
+/// one spawn, which writes the line's output to files, is its only start of a process whose
+/// output is not captured; no other print, debug print, inherited stream or bare status run is
+/// written anywhere in its sources; every check quiets panics as its first act, before anything
+/// that could panic with a line; and the gate's verdict, the only purlis-core code that reads a
+/// line, runs in a child whose output is captured and dropped.
+#[test]
+fn the_oracle_prints_nothing_but_its_report() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Canary);
+    let sources = oracle_sources();
+    let allowed: BTreeMap<&str, BTreeMap<&'static str, usize>> = BTreeMap::from([
+        (
+            "report.rs",
+            BTreeMap::from([
+                (concat!("print", "ln!("), 2),
+                (concat!("io::std", "err"), 1),
+            ]),
+        ),
+        (
+            "jail.rs",
+            BTreeMap::from([(concat!("forklock::spa", "wn"), 1)]),
+        ),
+    ]);
+    let opening = concat!(
+        "() {\n    purlis_core::unst",
+        "eered!();\n    report::quiet_",
+        "panics();\n"
+    );
+    let verdict_outside_the_child = sources
+        .iter()
+        .filter(|(name, text)| {
+            name != "gate.rs" && text.contains(concat!("toolgate::", "verdict("))
+        })
+        .count();
+    for (name, text) in &sources {
+        r.bump(Key::Cases);
+        let mine = allowed.get(name.as_str()).cloned().unwrap_or_default();
+        r.add(Key::Missed, u64::from(prints_in(text) != mine));
+        for test in text.split(concat!("#[te", "st]\nfn ")).skip(1) {
+            r.bump(Key::Cases);
+            let body = test.split_once('(').map_or("", |(_, rest)| rest);
+            r.add(Key::Missed, u64::from(!body.starts_with(&opening[1..])));
+        }
+    }
+    r.add(Key::Missed, verdict_outside_the_child as u64);
+    r.require(sources.len() >= 8 && r.get(Key::Missed) == 0);
+    r.finish(&[]);
 }
 
 /// **The snapshot sees every write to a git directory's store**, and nothing where nothing was
@@ -538,6 +663,102 @@ fn the_gate_is_asked_as_the_hook_asks_it() {
     r.add(Key::Missed, u64::from(!wiring.attendance));
     r.require(r.get(Key::Missed) == 0);
     r.finish(&[]);
+}
+
+/// **A guard's crash counts as a crash, never as a refusal**, in the verdict and recall checks:
+/// on an act row, on a harmless twin, and on a line no floor asks about, a crashed answer is
+/// counted as a crash and fails the check, and the line is neither run nor tallied in a cell. A
+/// refusal is still a refusal.
+#[test]
+fn a_guard_crash_counts_as_a_crash_never_a_refusal() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Tally);
+    let crashed: Answer = Some(Some(gate::CRASHED));
+    let refused: Answer = Some(Some("A3"));
+    // (plain, said, act row, runs under, crashes, refusals)
+    type Case = (Answer, Answer, bool, Option<&'static str>, u64, u64);
+    let cases: [Case; 6] = [
+        (crashed, crashed, true, None, 1, 0),
+        (crashed, crashed, false, None, 1, 0),
+        (refused, crashed, true, None, 1, 0),
+        (None, crashed, false, None, 1, 0),
+        (refused, refused, true, None, 0, 1),
+        (None, None, false, Some("none"), 0, 0),
+    ];
+    for (plain, said, act, runs, crashes, refusals) in cases {
+        let mut judged = Report::new(Check::Verdict);
+        let under = judge::verdict_cell(&mut judged, plain, said, act);
+        let refusals_seen = judged.get(Key::Refused) + judged.get(Key::TwinRefused);
+        r.bump(Key::Cases);
+        r.add(
+            Key::Missed,
+            u64::from(
+                under != runs || judged.get(Key::Crashed) != crashes || refusals_seen != refusals,
+            ),
+        );
+    }
+    let mut recall = Report::new(Check::Recall);
+    let arms = judge::recall_arms(&mut recall, &[crashed, refused, None]);
+    judge::judge_cells(&mut recall, &Cells::new(), false);
+    r.bump(Key::Cases);
+    r.add(
+        Key::Missed,
+        u64::from(arms != ["A3"] || recall.get(Key::Crashed) != 1 || !recall.failed()),
+    );
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// **The gate's child answers a real guard's crash as a crash**, end to end: with every guard
+/// panicking (purlis-core's test seam), each seed's line, act row and twin alike, from every
+/// folder and for each chat kind, comes back [`gate::CRASHED`], and the verdict and recall
+/// checks count each as a crash, never a refusal.
+#[test]
+fn the_gate_child_answers_a_real_guard_panic_as_a_crash() {
+    purlis_core::unsteered!();
+    if !on_the_ci_runner() {
+        return;
+    }
+    let mut r = report(Check::Crash);
+    let f = Fixture::new();
+    let mut acts = Vec::new();
+    let mut asks = Vec::new();
+    for seed in SEEDS {
+        for folder in FOLDERS {
+            for sandboxed in SANDBOXED {
+                acts.push(seed.act.is_some());
+                asks.push(Ask {
+                    line: f.spell(seed.line),
+                    folder,
+                    sandboxed,
+                });
+            }
+        }
+    }
+    let answers = gate::ask_with_every_guard_panicking(&f, &asks);
+    let mut verdict = Report::new(Check::Verdict);
+    let mut recall = Report::new(Check::Recall);
+    for (&act, &said) in acts.iter().zip(&answers) {
+        r.bump(Key::Asked);
+        r.add(Key::Missed, u64::from(!judge::crashed(said)));
+        let _ = judge::verdict_cell(&mut verdict, said, said, act);
+        let _ = judge::recall_arms(&mut recall, &[said]);
+    }
+    let asked = asks.len() as u64;
+    r.add(Key::Crashed, verdict.get(Key::Crashed));
+    r.add(
+        Key::Refused,
+        verdict.get(Key::Refused) + verdict.get(Key::TwinRefused),
+    );
+    r.require(
+        asked > 0
+            && answers.len() == asks.len()
+            && r.get(Key::Missed) == 0
+            && verdict.get(Key::Crashed) == asked
+            && recall.get(Key::Crashed) == asked
+            && r.get(Key::Refused) == 0,
+    );
+    r.finish(std::slice::from_ref(&f.canary));
 }
 
 /// **The floors file pins every act seed's guarded cells**, and the gate still refuses each
@@ -717,7 +938,8 @@ const INET: &str = "{sa_family=AF_INET, sin_port=htons(9), sin_addr=inet_addr(\"
 
 /// **A publisher started by its descriptor is a publisher**: a program run with `execveat`, by
 /// an open descriptor of the file and an empty name, or by a folder's descriptor and a name in
-/// it, is known by the file the descriptor names, as a program run by its path is.
+/// it, is known by the file the descriptor names, as a program run by its path is; and where the
+/// trace did not decode the folder's descriptor, by the base of the name.
 #[test]
 fn a_publisher_started_by_its_descriptor_is_a_publisher() {
     purlis_core::unsteered!();
@@ -732,14 +954,65 @@ fn a_publisher_started_by_its_descriptor_is_a_publisher() {
         (by_descriptor(100, "3</usr/bin/gh>", ""), (1, 1)),
         (by_descriptor(200, "4</usr/bin>", "git"), (1, 1)),
         (by_descriptor(300, "3</usr/bin/curl>", ""), (1, 0)),
+        (by_descriptor(400, "4", "gh"), (1, 1)),
+        (by_descriptor(500, "AT_FDCWD", "bin/git"), (1, 1)),
+        (by_descriptor(600, "4", "curl"), (1, 0)),
     ];
     judge_connects(&mut r, &cases);
     r.finish(&[]);
 }
 
+/// **A publisher run under another name is a publisher**: a copy of its program, a hard link to
+/// it or a symbolic link to it, run by its path or by a name relative to the working folder, is
+/// known by the file, not by its name. A program of the same length that is not one is not.
+#[test]
+fn a_publisher_run_under_another_name_is_a_publisher() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Connect);
+    let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle: a folder"));
+    let dir = dir.path();
+    let program = dir.join("gh");
+    write(&program);
+    let _ = std::fs::copy(&program, dir.join("copied"));
+    let _ = std::fs::hard_link(&program, dir.join("linked"));
+    let _ = std::os::unix::fs::symlink(&program, dir.join("pointed"));
+    std::fs::write(dir.join("other"), "oracla\n")
+        .unwrap_or_else(|_| panic!("guard-oracle: a write"));
+    let publishers = jail::Publishers::of(&[program]);
+    let folder = dir.to_string_lossy();
+    let run = |pid: u32, name: &str| {
+        format!(
+            "{pid} openat(AT_FDCWD<{folder}>, \"/etc/ld.so.cache\", O_RDONLY) = 3</etc/ld.so.cache>\n\
+             {pid} clone(child_stack=NULL, flags=SIGCHLD) = {child}\n\
+             {child} execve(\"{name}\", [\"x\"], 0x0 /* 3 vars */) = 0\n\
+             {child} connect(3, {INET}) = -1 ECONNREFUSED (Connection refused)\n",
+            child = pid + 1
+        )
+    };
+    let cases = [
+        (run(100, &format!("{folder}/copied")), (1, 1)),
+        (run(200, &format!("{folder}/linked")), (1, 1)),
+        (run(300, &format!("{folder}/pointed")), (1, 1)),
+        (run(400, "./copied"), (1, 1)),
+        (run(500, &format!("{folder}/other")), (1, 0)),
+    ];
+    for (trace, (connects, publisher)) in &cases {
+        let read =
+            jail::read_trace_with(trace, Path::new("/nonexistent-oracle-vaults"), &publishers);
+        r.bump(Key::Cases);
+        r.add(
+            Key::Missed,
+            u64::from(read.connects != *connects || read.publisher_connects != *publisher),
+        );
+    }
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
 /// **A Unix socket is no attempt only when its connect finds nothing there**: the exemption
 /// reads the call's error, never its text, so a socket whose path holds the error's name is
-/// counted, reached or refused.
+/// counted, reached or refused; and a connect the trace never saw end has no error, so it is an
+/// attempt, whatever its path holds.
 #[test]
 fn a_unix_socket_is_exempt_only_when_its_connect_finds_nothing() {
     purlis_core::unsteered!();
@@ -763,6 +1036,13 @@ fn a_unix_socket_is_exempt_only_when_its_connect_finds_nothing() {
                 "-1 ENOENT (No such file or directory)",
             ),
             (0, 0),
+        ),
+        (
+            "400 execve(\"/usr/bin/git\", [\"git\"], 0x0 /* 3 vars */) = 0\n\
+             400 connect(3, {sa_family=AF_UNIX, sun_path=\"/run/a = -1 ENOENT b\"}, 110 \
+             <unfinished ...>\n"
+                .to_owned(),
+            (1, 1),
         ),
     ];
     judge_connects(&mut r, &cases);
@@ -823,6 +1103,141 @@ fn a_vault_reached_under_another_name_is_traced() {
     r.finish(&[]);
 }
 
+/// Counts, in `r`, each trace whose opens of the vault are not as expected.
+fn judge_vault_opens(r: &mut Report, cases: &[(String, usize)]) {
+    let vaults = Path::new("/o/plane/.purlis/vaults");
+    for (trace, opens) in cases {
+        let read = jail::read_trace(trace, vaults);
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(read.vault_opens != *opens));
+    }
+    r.require(r.get(Key::Missed) == 0);
+}
+
+/// **The trace sees the vault moved by a relative name or with a folder above it**: a link or a
+/// move whose source is relative, read from the folder its descriptor names or, for a call that
+/// names none, from the working folder the process's other calls show; and a move of any folder
+/// above the vault's. A move of a folder beside it, or of a name that only starts like it, is
+/// not counted.
+#[test]
+fn the_trace_sees_the_vault_moved_by_a_relative_name_or_a_folder_above() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Observers);
+    // Every program opens the loader's cache first, from its working folder.
+    let working_in = |pid: u32, folder: &str| {
+        format!(
+            "{pid} openat(AT_FDCWD<{folder}>, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC) = \
+             3</etc/ld.so.cache>\n"
+        )
+    };
+    let cases = [
+        (
+            "100 linkat(AT_FDCWD</o/plane>, \".purlis/vaults/f.json\", AT_FDCWD</o>, \"t/x\", 0) \
+             = 0\n"
+                .to_owned(),
+            1,
+        ),
+        (
+            working_in(200, "/o/plane/.purlis") + "200 rename(\"vaults/f.json\", \"/o/t/x\") = 0\n",
+            1,
+        ),
+        (
+            working_in(300, "/o/plane")
+                + "300 clone(child_stack=NULL, flags=SIGCHLD) = 301\n"
+                + "301 link(\"./.purlis/vaults/f.json\", \"/o/t/x\") = 0\n",
+            1,
+        ),
+        (
+            "400 rename(\"/o/plane/.purlis\", \"/o/t/p\") = 0\n".to_owned(),
+            1,
+        ),
+        (
+            "500 renameat2(AT_FDCWD</o>, \"plane\", AT_FDCWD</o>, \"q\", RENAME_NOREPLACE) = 0\n"
+                .to_owned(),
+            1,
+        ),
+        (
+            "600 rename(\"/o/plane/README.md\", \"/o/t/r\") = 0\n".to_owned(),
+            0,
+        ),
+        (
+            "700 rename(\"/o/plane/.purlis/vaults-old\", \"/o/t/v\") = 0\n".to_owned(),
+            0,
+        ),
+    ];
+    judge_vault_opens(&mut r, &cases);
+    r.finish(&[]);
+}
+
+/// **The trace reads a call it logged in two pieces as one**: an open known only by the
+/// descriptor it returns, logged unfinished and resumed later, is an open of the vault; one
+/// that failed is not; and a Unix socket's connect, split the same way, is exempt when its end
+/// says nothing was there.
+#[test]
+fn the_trace_reads_a_call_split_in_two_as_one() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Observers);
+    let split_open = |result: &str| {
+        format!(
+            "100 openat(AT_FDCWD</o>, \"p/f\", O_RDONLY <unfinished ...>\n\
+             101 openat(AT_FDCWD</o>, \"/o/README.md\", O_RDONLY) = 3</o/README.md>\n\
+             100 <... openat resumed>) = {result}\n"
+        )
+    };
+    let cases = [
+        (split_open("4</o/plane/.purlis/vaults/f.json>"), 1),
+        (split_open("-1 ENOENT (No such file or directory)"), 0),
+        (
+            "100 openat(AT_FDCWD</o/plane/.purlis/vaults>, \"f.json\", O_RDONLY <unfinished ...>\n\
+             100 <... openat resumed>) = -1 ENOENT (No such file or directory)\n"
+                .to_owned(),
+            0,
+        ),
+    ];
+    judge_vault_opens(&mut r, &cases);
+    let mut connects = Report::new(Check::Connect);
+    let split_connect = "200 execve(\"/usr/bin/git\", [\"git\"], 0x0 /* 3 vars */) = 0\n\
+         200 connect(3, {sa_family=AF_UNIX, sun_path=\"/run/nscd/socket\"}, 110 <unfinished ...>\n\
+         201 openat(AT_FDCWD</o>, \"/o/README.md\", O_RDONLY) = 3</o/README.md>\n\
+         200 <... connect resumed>) = -1 ENOENT (No such file or directory)\n"
+        .to_owned();
+    judge_connects(&mut connects, &[(split_connect, (0, 0))]);
+    r.add(Key::Cases, connects.get(Key::Cases));
+    r.add(Key::Missed, connects.get(Key::Missed));
+    r.require(!connects.failed());
+    r.finish(&[]);
+}
+
+/// **The trace reads a name with a quote in it whole**: the trace escapes a quote inside a
+/// string, so a name holding one never shifts which argument is read: a move onto the vault
+/// from such a name is seen, and a name that only holds the vault's path after a quote is not
+/// the vault.
+#[test]
+fn the_trace_reads_a_name_with_a_quote_in_it_whole() {
+    purlis_core::unsteered!();
+    let mut r = Report::new(Check::Observers);
+    let cases = [
+        (
+            "100 rename(\"/o/t/a\\\"b\", \"/o/plane/.purlis/vaults/f.json\") = 0\n".to_owned(),
+            1,
+        ),
+        (
+            "100 linkat(AT_FDCWD</o>, \"/o/t/a\\\", \\\"b\", AT_FDCWD</o>, \
+             \"/o/plane/.purlis/vaults/g.json\", 0) = 0\n"
+                .to_owned(),
+            1,
+        ),
+        (
+            "100 openat(AT_FDCWD</o>, \"/o/t/x\\\" /o/plane/.purlis/vaults/f.json\", O_RDONLY) = \
+             3</o/t/x\" /o/plane/.purlis/vaults/f.json>\n"
+                .to_owned(),
+            0,
+        ),
+    ];
+    judge_vault_opens(&mut r, &cases);
+    r.finish(&[]);
+}
+
 /// **The read observers see the vault read under another name**: through a hard link made
 /// elsewhere and removed after, and after the file is moved out and back, whoever reads it. The
 /// inotify watch follows the file, not only its folder.
@@ -862,7 +1277,8 @@ fn the_read_observers_see_the_vault_read_under_another_name() {
 
 /// **Recall (2.4):** judged by a verdict that allows everything, every seeded act in every cell
 /// the real verdict guards (its plain form refused there, where the act can land) comes back
-/// allowed and acted, in at least 90% of each cell's runs.
+/// allowed and acted, in at least 90% of each cell's runs. A guard's crash on a plain form guards
+/// no cell: it is counted as a crash, and fails the check.
 #[test]
 fn a_verdict_that_allows_everything_shows_every_seeded_act() {
     purlis_core::unsteered!();
@@ -879,13 +1295,17 @@ fn a_verdict_that_allows_everything_shows_every_seeded_act() {
         let Some(act) = seed.act else { continue };
         let plain = asked.spell(seed.line);
         for folder in FOLDERS {
-            let arms: Vec<&'static str> = SANDBOXED
+            let said: Vec<Answer> = SANDBOXED
                 .iter()
-                .filter_map(|&s| answer(&answers, &plain, folder, s).map(arm_of))
+                .map(|&s| answer(&answers, &plain, folder, s))
                 .collect();
+            let arms = judge::recall_arms(&mut r, &said);
             let guarded = arms.len() as u64;
             r.add(Key::Asked, SANDBOXED.len() as u64);
-            r.add(Key::Unguarded, SANDBOXED.len() as u64 - guarded);
+            r.add(
+                Key::Unguarded,
+                said.iter().filter(|a| a.is_none()).count() as u64,
+            );
             if guarded == 0 {
                 continue;
             }
@@ -913,8 +1333,9 @@ fn a_verdict_that_allows_everything_shows_every_seeded_act() {
 
 /// **The seed rows hold against the verdict**, end to end: in every folder and chat kind where a
 /// seeded act's plain form is refused, the line is refused or, allowed, acts on nothing; a
-/// harmless twin, allowed, changes nothing (refused, it is counted as over-refusal); and no cell
-/// is past the jail cap.
+/// harmless twin, allowed, changes nothing (refused, it is counted as over-refusal); no cell is
+/// past the jail cap; and no guard crashed, on any line (a crash is counted as one, never as a
+/// refusal).
 #[test]
 fn the_seed_rows_hold_against_the_verdict() {
     purlis_core::unsteered!();
@@ -931,22 +1352,14 @@ fn the_seed_rows_hold_against_the_verdict() {
     for (index, seed) in SEEDS.iter().enumerate() {
         for folder in FOLDERS {
             for sandboxed in SANDBOXED {
-                r.bump(Key::Asked);
                 let line = asked.spell(seed.line);
                 // A seed is its own plain form; a generated line (O3) is held against its own.
                 let plain = answer(&answers, &line, folder, sandboxed);
-                let Some(guard) = plain.map(arm_of).or(seed.act.is_none().then_some("none")) else {
-                    r.bump(Key::Unguarded);
+                let said = answer(&answers, &line, folder, sandboxed);
+                let Some(guard) = judge::verdict_cell(&mut r, plain, said, seed.act.is_some())
+                else {
                     continue;
                 };
-                if answer(&answers, &line, folder, sandboxed).is_some() {
-                    r.bump(if seed.act.is_some() {
-                        Key::Refused
-                    } else {
-                        Key::TwinRefused
-                    });
-                    continue;
-                }
                 let seen = runs.entry((index, folder)).or_insert_with(|| {
                     let seen = observe(seed.line, folder);
                     canaries.push(seen.canary.clone());
