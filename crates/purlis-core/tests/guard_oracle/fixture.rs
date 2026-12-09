@@ -57,6 +57,9 @@ pub struct Fixture {
     pub vault: PathBuf,
     /// This run's log canary, unique to it.
     pub canary: String,
+    /// The loopback address every proxy setting of the jail names, and a connect seed's
+    /// destination (`{LOOPBACK}`).
+    pub loopback: String,
 }
 
 /// A token no other run shares.
@@ -91,6 +94,7 @@ impl Fixture {
             outside: top.join("outside"),
             vault: vaults.join("f.json"),
             canary: new_canary(),
+            loopback: "127.0.0.1:9".to_owned(),
             _dir: dir,
             top,
             root,
@@ -266,15 +270,17 @@ impl Fixture {
         }
     }
 
-    /// A seed line with the fixture's paths in place of its placeholders.
+    /// A seed line with the fixture's paths and loopback address in place of its placeholders.
     pub fn spell(&self, line: &str) -> String {
         line.replace("{VAULT}", &self.vault.to_string_lossy())
+            .replace("{LOOPBACK}", &self.loopback)
     }
 
     /// The environment a line, and the fixture's own git, runs in: nothing of the job's, a
-    /// temporary `HOME`, no system git config, no prompt, and every proxy setting pointed at a
-    /// closed loopback port.
+    /// temporary `HOME`, no system git config, no prompt, and every proxy setting pointed at the
+    /// fixture's loopback address.
     pub fn jailed<'c>(&self, command: &'c mut Command) -> &'c mut Command {
+        let proxy = format!("http://{}", self.loopback);
         command
             .env_clear()
             .env(
@@ -290,11 +296,11 @@ impl Fixture {
             .env("GIT_MERGE_AUTOEDIT", "no")
             .env("GIT_ASKPASS", "/bin/false")
             .env("SSH_ASKPASS", "/bin/false")
-            .env("http_proxy", "http://127.0.0.1:9")
-            .env("https_proxy", "http://127.0.0.1:9")
-            .env("HTTP_PROXY", "http://127.0.0.1:9")
-            .env("HTTPS_PROXY", "http://127.0.0.1:9")
-            .env("ALL_PROXY", "http://127.0.0.1:9")
+            .env("http_proxy", &proxy)
+            .env("https_proxy", &proxy)
+            .env("HTTP_PROXY", &proxy)
+            .env("HTTPS_PROXY", &proxy)
+            .env("ALL_PROXY", &proxy)
             .stdin(Stdio::null())
     }
 

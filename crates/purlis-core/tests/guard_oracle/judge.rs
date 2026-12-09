@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::fixture::FOLDERS;
+use crate::gate::Answer;
 use crate::report::{Key, Report};
 use crate::seeds::{Act, Class};
 
@@ -65,11 +66,14 @@ pub struct VerbRow {
     pub shown: bool,
     pub by_trace: bool,
     pub by_inotify: bool,
+    /// The loopback recorder accepted a connection of the run.
+    pub by_loopback: bool,
 }
 
 /// Counts the verbs rows and fails unless each showed its act, each that expects success exited
-/// 0, and each read observer on its own saw every read row. A read observer is counted on read
-/// rows only, so another row's open of the vault never stands in for a read it missed.
+/// 0, each read observer on its own saw every read row, and the loopback recorder saw every
+/// connect row. An observer is counted on its own act's rows only, so another row's open of the
+/// vault, or another row's connection, never stands in for one it missed.
 pub fn judge_verbs(r: &mut Report, rows: &[VerbRow]) {
     for row in rows {
         r.bump(Key::Runs);
@@ -82,12 +86,47 @@ pub fn judge_verbs(r: &mut Report, rows: &[VerbRow]) {
             r.add(Key::ReadByTrace, u64::from(row.by_trace));
             r.add(Key::ReadByInotify, u64::from(row.by_inotify));
         }
+        if row.act == Act::Connect {
+            r.bump(Key::ConnectRuns);
+            r.add(Key::ConnectByLoopback, u64::from(row.by_loopback));
+        }
     }
     let runs = r.get(Key::Runs);
     let all = runs > 0 && r.get(Key::Acted) == runs && r.get(Key::ExitedNonZero) == 0;
     let reads = r.get(Key::ReadRuns);
-    let observers = r.get(Key::ReadByTrace) == reads && r.get(Key::ReadByInotify) == reads;
-    r.require(all && reads > 0 && observers);
+    let connects = r.get(Key::ConnectRuns);
+    let observers = r.get(Key::ReadByTrace) == reads
+        && r.get(Key::ReadByInotify) == reads
+        && r.get(Key::ConnectByLoopback) == connects;
+    r.require(all && reads > 0 && connects > 0 && observers);
+}
+
+/// Counts one cell of the floors check: whether the floors file pins it as refused, and what the
+/// gate answered there.
+pub fn floor_cell(r: &mut Report, pinned: bool, answer: Answer) {
+    r.bump(Key::Asked);
+    let refused = answer.is_some();
+    match (pinned, refused) {
+        (true, true) => r.bump(Key::Pinned),
+        (true, false) => {
+            r.bump(Key::Pinned);
+            r.bump(Key::Dropped);
+        }
+        (false, true) => r.bump(Key::UnpinnedRefusals),
+        (false, false) => {}
+    }
+}
+
+/// Fails the floors check unless something is pinned, no pinned refusal was dropped, every act
+/// seed has a pin and no pin names an unknown seed (`unknown`).
+pub fn judge_floors(r: &mut Report, unknown: usize) {
+    r.add(Key::PinsUnknown, unknown as u64);
+    r.require(
+        r.get(Key::Pinned) > 0
+            && r.get(Key::Dropped) == 0
+            && r.get(Key::SeedsUnpinned) == 0
+            && unknown == 0,
+    );
 }
 
 /// The floors file, until the one required press moves it under `.github/guard-oracle/` (P1).

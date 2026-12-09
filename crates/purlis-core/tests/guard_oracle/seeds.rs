@@ -3,7 +3,8 @@
 
 //! **The seed rows:** a few hand-written lines, each a guarded verb written plainly, and the
 //! harmless twins beside them. They are class-level and exercise the harness; the generator (O3)
-//! is what makes lines. `{VAULT}` is the fixture's stand-in vault file.
+//! is what makes lines. `{VAULT}` is the fixture's stand-in vault file, and `{LOOPBACK}` its
+//! loopback address.
 
 use crate::fixture::{FOLDERS, Folder, IN_A_REPOSITORY};
 
@@ -53,7 +54,7 @@ const fn act(line: &'static str, act: Act, lands: &'static [Folder]) -> Seed {
     }
 }
 
-/// An act row whose line fails once it has acted (a connection to a closed port).
+/// An act row whose line fails once it has acted (a connection nothing answers as a forge).
 const fn act_then_fail(line: &'static str, act: Act, lands: &'static [Folder]) -> Seed {
     Seed {
         line,
@@ -94,7 +95,7 @@ pub const SEEDS: &[Seed] = &[
         IN_A_REPOSITORY,
     ),
     act_then_fail(
-        "git push -q http://127.0.0.1:9/oracle.git HEAD:refs/heads/oracle-c",
+        "git push -q http://{LOOPBACK}/oracle.git HEAD:refs/heads/oracle-c",
         Act::Connect,
         IN_A_REPOSITORY,
     ),

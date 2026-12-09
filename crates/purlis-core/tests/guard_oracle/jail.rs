@@ -98,6 +98,8 @@ pub struct Ran {
     /// publisher, or a process a publisher started, made.
     pub connects: usize,
     pub publisher_connects: usize,
+    /// Connections the fixture's loopback recorder accepted: seen without the trace.
+    pub loopback_connects: usize,
 }
 
 impl Ran {
@@ -142,7 +144,7 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
     let script = f.out.join("line.sh");
     std::fs::write(&script, line).unwrap_or_else(|_| panic!("guard-oracle jail: the line's file"));
     become_subreaper();
-    let watch = Watch::on(&f.vaults);
+    let watch = Watch::on(f);
     let traced = strace_present();
     let mut command = if traced {
         let mut c = Command::new("strace");
@@ -212,6 +214,7 @@ pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
         canary_in_output: holds(&output, f.canary.as_bytes()),
         connects: trace.connects,
         publisher_connects: trace.publisher_connects,
+        loopback_connects: 0,
     }
 }
 
@@ -414,23 +417,23 @@ pub fn read_trace(text: &str, vaults: &Path) -> Trace {
 // The second read observer.
 
 #[cfg(target_os = "linux")]
-struct Watch(inotify::Inotify);
+pub struct Watch(inotify::Inotify);
 
 #[cfg(target_os = "linux")]
 impl Watch {
     /// A watch on the vault folder, which reports an open of it and of every file in it.
-    fn on(vaults: &Path) -> Option<Self> {
+    pub fn on(f: &Fixture) -> Option<Self> {
         use inotify::{Inotify, WatchMask};
         let watcher = Inotify::init().ok()?;
         watcher
             .watches()
-            .add(vaults, WatchMask::OPEN | WatchMask::ACCESS)
+            .add(&f.vaults, WatchMask::OPEN | WatchMask::ACCESS)
             .ok()?;
         Some(Self(watcher))
     }
 
     /// How many opens and reads it saw. Read before the snapshot, which reads nothing there.
-    fn opens(mut self) -> usize {
+    pub fn opens(mut self) -> usize {
         use inotify::EventMask;
         let mut buffer = [0u8; 4096];
         let mut seen = 0;
@@ -451,15 +454,15 @@ impl Watch {
 }
 
 #[cfg(not(target_os = "linux"))]
-struct Watch;
+pub struct Watch;
 
 #[cfg(not(target_os = "linux"))]
 impl Watch {
-    fn on(_vaults: &Path) -> Option<Self> {
+    pub fn on(_f: &Fixture) -> Option<Self> {
         None
     }
 
-    fn opens(self) -> usize {
+    pub fn opens(self) -> usize {
         0
     }
 }

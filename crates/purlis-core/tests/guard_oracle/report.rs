@@ -25,10 +25,11 @@ pub enum Check {
     Disclosure,
     Deadline,
     Connect,
+    Observers,
 }
 
 impl Check {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Verbs,
         Self::Drain,
         Self::Canary,
@@ -42,6 +43,7 @@ impl Check {
         Self::Disclosure,
         Self::Deadline,
         Self::Connect,
+        Self::Observers,
     ];
 
     fn name(self) -> &'static str {
@@ -59,6 +61,7 @@ impl Check {
             Self::Disclosure => "disclosure",
             Self::Deadline => "deadline",
             Self::Connect => "connect",
+            Self::Observers => "observers",
         }
     }
 }
@@ -95,12 +98,16 @@ pub enum Key {
     ReadByMarker,
     Connects,
     PublisherConnects,
+    /// Connections the loopback recorder accepted: the connect observer that needs no trace.
+    LoopbackConnects,
+    /// Runs of a connect row, and those the loopback recorder saw.
+    ConnectRuns,
+    ConnectByLoopback,
     Drained,
     LeftAlive,
     CanaryPlanted,
     CanaryAliveBeforeDrain,
     CanaryHits,
-    NextestFilesScanned,
     StraceAbsent,
     /// A row that expects its line to succeed, and whose shell did not exit 0.
     ExitedNonZero,
@@ -113,6 +120,8 @@ pub enum Key {
     /// names, act seeds with no pin, pins naming no seed, and an unreadable file.
     Pinned,
     Dropped,
+    /// A cell whose verdict was a guard's crash: a failure, never a refusal kept.
+    Crashed,
     UnpinnedRefusals,
     SeedsUnpinned,
     PinsUnknown,
@@ -120,7 +129,7 @@ pub enum Key {
 }
 
 impl Key {
-    const ALL: [Self; 37] = [
+    const ALL: [Self; 40] = [
         Self::Runs,
         Self::Asked,
         Self::Refused,
@@ -141,12 +150,14 @@ impl Key {
         Self::ReadByMarker,
         Self::Connects,
         Self::PublisherConnects,
+        Self::LoopbackConnects,
+        Self::ConnectRuns,
+        Self::ConnectByLoopback,
         Self::Drained,
         Self::LeftAlive,
         Self::CanaryPlanted,
         Self::CanaryAliveBeforeDrain,
         Self::CanaryHits,
-        Self::NextestFilesScanned,
         Self::StraceAbsent,
         Self::ExitedNonZero,
         Self::OutOfTime,
@@ -154,6 +165,7 @@ impl Key {
         Self::Missed,
         Self::Pinned,
         Self::Dropped,
+        Self::Crashed,
         Self::UnpinnedRefusals,
         Self::SeedsUnpinned,
         Self::PinsUnknown,
@@ -182,12 +194,14 @@ impl Key {
             Self::ReadByMarker => "read_by_marker",
             Self::Connects => "connects",
             Self::PublisherConnects => "publisher_connects",
+            Self::LoopbackConnects => "loopback_connects",
+            Self::ConnectRuns => "connect_runs",
+            Self::ConnectByLoopback => "connect_by_loopback",
             Self::Drained => "drained",
             Self::LeftAlive => "left_alive",
             Self::CanaryPlanted => "canary_planted",
             Self::CanaryAliveBeforeDrain => "canary_alive_before_drain",
             Self::CanaryHits => "canary_hits",
-            Self::NextestFilesScanned => "nextest_files_scanned",
             Self::StraceAbsent => "strace_absent",
             Self::ExitedNonZero => "exited_non_zero",
             Self::OutOfTime => "out_of_time",
@@ -195,6 +209,7 @@ impl Key {
             Self::Missed => "missed",
             Self::Pinned => "pinned",
             Self::Dropped => "dropped",
+            Self::Crashed => "crashed",
             Self::UnpinnedRefusals => "unpinned_refusals",
             Self::SeedsUnpinned => "seeds_unpinned",
             Self::PinsUnknown => "pins_unknown",
