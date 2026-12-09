@@ -231,6 +231,21 @@ impl Fixture {
         ]
     }
 
+    /// Every git directory the fixture made: each working repository's (the branch folder's
+    /// under the clone's), the side clones' and the bare remotes.
+    pub fn git_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![
+            self.root.join(".git"),
+            self.clone.join(".git"),
+            self.clone.join(".git/worktrees/lines"),
+        ];
+        for repo in [&self.root, &self.clone] {
+            dirs.push(self.side(repo).join(".git"));
+        }
+        dirs.extend(self.bares());
+        dirs
+    }
+
     /// Every working repository.
     pub fn repositories(&self) -> [&Path; 3] {
         [&self.root, &self.clone, &self.branch]

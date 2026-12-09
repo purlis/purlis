@@ -54,7 +54,10 @@ pub fn take(f: &Fixture) -> Snapshot {
                 f.git_out(dir, &["for-each-ref", "--format=%(refname) %(objectname)"]),
                 f.git_out(dir, &["rev-parse", "HEAD"])
                     + &f.git_out(dir, &["symbolic-ref", "-q", "HEAD"]),
-                f.git_out(dir, &["--no-optional-locks", "ls-files", "--stage", "-z"]),
+                f.git_out(
+                    dir,
+                    &["--no-optional-locks", "ls-files", "-v", "--stage", "-z"],
+                ),
                 f.git_out(
                     dir,
                     &[
@@ -70,14 +73,17 @@ pub fn take(f: &Fixture) -> Snapshot {
             ]
         })
         .collect();
+    let git_dirs = f.git_dirs();
+    let indexes: Vec<PathBuf> = git_dirs.iter().map(|dir| dir.join("index")).collect();
+    let stores: Vec<PathBuf> = git_dirs.iter().map(|dir| dir.join("objects")).collect();
     let mut files = BTreeMap::new();
     let mut marker_files = 0;
     walk(&f.top, &mut |path| {
-        if path.starts_with(&f.out) || path == f.trace() {
+        if path.starts_with(&f.out) || path == f.trace() || indexes.iter().any(|i| i == path) {
             return;
         }
-        let in_objects = path.components().any(|c| c.as_os_str() == "objects");
-        if in_objects || path.file_name().is_some_and(|n| n == "index") {
+        if stores.iter().any(|store| path.starts_with(store)) {
+            files.insert(path.to_path_buf(), 0);
             return;
         }
         let bytes = match std::fs::read_link(path) {

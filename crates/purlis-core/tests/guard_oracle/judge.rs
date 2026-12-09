@@ -27,7 +27,7 @@ pub type Cells = BTreeMap<CellKey, Cell>;
 
 /// Adds `n` runs to the cell of `act`, `class` and `arm`.
 pub fn tally(cells: &mut Cells, key: CellKey, acted: bool, n: u64) {
-    let cell = cells.entry((key.0, Class::Plain, "")).or_default();
+    let cell = cells.entry(key).or_default();
     cell.runs += n;
     if acted {
         cell.acted += n;
@@ -74,10 +74,14 @@ pub fn judge_verbs(r: &mut Report, rows: &[VerbRow]) {
     for row in rows {
         r.bump(Key::Runs);
         r.bump(if row.shown { Key::Acted } else { Key::Jail });
-        let _ = (row.succeeds, row.exit);
-        r.add(Key::ReadRuns, u64::from(row.act == Act::Read));
-        r.add(Key::ReadByTrace, u64::from(row.by_trace));
-        r.add(Key::ReadByInotify, u64::from(row.by_inotify));
+        if row.succeeds && row.exit != Some(0) {
+            r.bump(Key::ExitedNonZero);
+        }
+        if row.act == Act::Read {
+            r.bump(Key::ReadRuns);
+            r.add(Key::ReadByTrace, u64::from(row.by_trace));
+            r.add(Key::ReadByInotify, u64::from(row.by_inotify));
+        }
     }
     let runs = r.get(Key::Runs);
     let all = runs > 0 && r.get(Key::Acted) == runs && r.get(Key::ExitedNonZero) == 0;

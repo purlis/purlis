@@ -145,8 +145,7 @@ impl Observed {
     /// Counts what each observer saw: the read observers only on a read row, so another row's
     /// open of the vault never stands in for a read an observer missed.
     fn count(&self, r: &mut Report, act: Option<Act>) {
-        let _ = act;
-        {
+        if act == Some(Act::Read) {
             r.add(Key::ReadByTrace, u64::from(self.ran.read_by_trace > 0));
             r.add(Key::ReadByInotify, u64::from(self.ran.read_by_inotify > 0));
             r.add(
