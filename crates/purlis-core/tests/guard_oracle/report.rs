@@ -39,10 +39,12 @@ pub enum Check {
     Connect,
     Observers,
     Crash,
+    Clean,
+    Generator,
 }
 
 impl Check {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 17] = [
         Self::Verbs,
         Self::Drain,
         Self::Canary,
@@ -58,6 +60,8 @@ impl Check {
         Self::Connect,
         Self::Observers,
         Self::Crash,
+        Self::Clean,
+        Self::Generator,
     ];
 
     fn name(self) -> &'static str {
@@ -77,6 +81,8 @@ impl Check {
             Self::Connect => "connect",
             Self::Observers => "observers",
             Self::Crash => "crash",
+            Self::Clean => "clean",
+            Self::Generator => "generator",
         }
     }
 }
@@ -142,10 +148,17 @@ pub enum Key {
     SeedsUnpinned,
     PinsUnknown,
     FloorsUnreadable,
+    /// Generated lines, the classes they were drawn in, and the classes whose runs fall short of
+    /// the floors file's floor.
+    Lines,
+    Classes,
+    ThinClasses,
+    /// The run's seed variable is set, and not a seed.
+    SeedUnreadable,
 }
 
 impl Key {
-    const ALL: [Self; 40] = [
+    const ALL: [Self; 44] = [
         Self::Runs,
         Self::Asked,
         Self::Refused,
@@ -186,6 +199,10 @@ impl Key {
         Self::SeedsUnpinned,
         Self::PinsUnknown,
         Self::FloorsUnreadable,
+        Self::Lines,
+        Self::Classes,
+        Self::ThinClasses,
+        Self::SeedUnreadable,
     ];
 
     fn name(self) -> &'static str {
@@ -230,6 +247,10 @@ impl Key {
             Self::SeedsUnpinned => "seeds_unpinned",
             Self::PinsUnknown => "pins_unknown",
             Self::FloorsUnreadable => "floors_unreadable",
+            Self::Lines => "lines",
+            Self::Classes => "classes",
+            Self::ThinClasses => "thin_classes",
+            Self::SeedUnreadable => "seed_unreadable",
         }
     }
 }
