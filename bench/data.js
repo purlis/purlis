@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796785351916,
+  "lastUpdate": 1796798205730,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73668,6 +73668,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4850495,
             "unit": "ms",
             "extra": "median of 5 runs: 100.014, 101.235, 101.485, 101.944, 103.162 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4ccd6770dc46e0996a8d5ba55366b30b626c1d96",
+          "message": "GitLab reads a project's milestones with their issue counts (part of #6476) (#9311)\n\n* GitLab reads a project's milestones with their issue counts (part of #6476)\n\nWorkItems::milestone_progress answers on GitLab what it answers on GitHub:\nthe active milestones (or all), at most MILESTONE_PAGES pages, each with its\nopen and closed issue counts from issues_statistics?milestone=<title>, one\ncall per milestone. The trait's default refusal is dropped. The GitLab\ncontract recording is hand-written from the documented shape and the case is\nin NOT_LIVE (#8842); GitLab's recorded REST calls go from 116 to 119.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BX44NQ3PGR7ANRSE77K7T3\nPurlis-Persona: steward\n\n* GitLab milestone counts: name the statistics type OpenedAndClosed (R-280: Counts is the Repos model's)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9CHV0BTPCTKBSQG845RCJ57\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T05:52:33Z",
+          "tree_id": "9faa0bbc755d6f5f94c17cccc92bab39216c709c",
+          "url": "https://github.com/purlis/purlis/commit/4ccd6770dc46e0996a8d5ba55366b30b626c1d96"
+        },
+        "date": 1796798197058,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.724356,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.701, 0.721, 0.724, 0.727, 0.743 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.442550500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.270, 16.371, 16.443, 16.488, 16.500 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.51610099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.931, 101.230, 101.516, 103.255, 103.928 ms"
           }
         ]
       }
