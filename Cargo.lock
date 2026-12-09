@@ -6460,6 +6460,7 @@ dependencies = [
  "idna",
  "ignore",
  "imagesize",
+ "inotify",
  "jiff 0.2.46",
  "keyring",
  "libc",
