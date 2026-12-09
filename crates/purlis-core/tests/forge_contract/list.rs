@@ -89,6 +89,7 @@ pub fn list(kind: &str, how: How) {
             ],
             cursor: "2026-11-25T00:00:00Z".into(),
             more: false,
+            skipped: 0,
         }
     );
     spent(&over);

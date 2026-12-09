@@ -675,6 +675,9 @@ pub struct ItemPage {
     /// Whether the forge holds more than these pages had room for: the next call, from
     /// `cursor`, reads on at once rather than at the next poll.
     pub more: bool,
+    /// How many rows the forge answered that are no item purlis can key, and were left out
+    /// rather than failing the whole listing.
+    pub skipped: usize,
 }
 
 /// The most pages of milestones [`WorkItems::milestone_progress`] reads: a page that asks
