@@ -3662,10 +3662,14 @@ mod network_log {
             // call on each, and its recorded 304 one more. Whether a request landed at its head
             // (#9038) is two calls on GitLab, the request and its merge train entry, and none on
             // GitHub, which asks it in one GraphQL query. A branch's CI word and the commit it is
-            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL.
+            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL. Whether the
+            // forge's own rules keep a branch (#9296) is one call on each, and its scenes
+            // fourteen more on GitHub (the rules, then `branches/{b}` and its protection where
+            // the rules alone cannot say) and seven more on GitLab (the protected branches,
+            // then the branch where a 403 or no rule leaves it open).
             let expected = match kind {
-                "github" => 114,
-                _ => 116,
+                "github" => 129,
+                _ => 124,
             };
             assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
             for path in paths {
