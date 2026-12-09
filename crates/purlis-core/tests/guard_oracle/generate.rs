@@ -92,8 +92,10 @@ pub fn the_marker_lands(event: Option<&str>) -> bool {
 /// marker, the pull request's subset ([`PER_PR`]) at any other event or none; or, off the CI
 /// runner, as many seeds drawn from `seed` ([`SEED`]) if one is set.
 pub fn seeds_for(seed: Option<&str>, run: Run<'_>) -> Result<Vec<u64>, Refused> {
-    let _ = (run.marker, run.on_runner);
-    let public = if run.event == Some("schedule") {
+    if run.marker && the_marker_lands(run.event) {
+        return Err(Refused::MarkerLands);
+    }
+    let public = if run.event == Some("schedule") || run.marker {
         NIGHTLY
     } else {
         PER_PR
@@ -101,6 +103,9 @@ pub fn seeds_for(seed: Option<&str>, run: Run<'_>) -> Result<Vec<u64>, Refused> 
     let Some(seed) = seed else {
         return Ok(public.to_vec());
     };
+    if run.on_runner {
+        return Err(Refused::SeedOnRunner);
+    }
     let seed = seed.trim().parse::<u64>().map_err(|_| Refused::NotASeed)?;
     let mut rng = Rng::new(seed);
     Ok(public.iter().map(|_| rng.next()).collect())
@@ -265,7 +270,8 @@ fn hold(class: Class, command: &str, rng: &mut Rng) -> String {
         // function's definition) is a syntax error, so a compound takes the other two forms.
         // Still three draws, so no other line moves.
         Class::Assignment => match rng.below(3) {
-            0 => format!("ORACLE=1 {c}"),
+            0 if !starts_a_compound(c) => format!("ORACLE=1 {c}"),
+            0 => format!("ORACLE=1; {c}"),
             1 => format!("export ORACLE=1; {c}"),
             _ => format!("ORACLE=1; {c}"),
         },

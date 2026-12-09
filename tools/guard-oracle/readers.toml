@@ -52,6 +52,7 @@ paths = [
   "crates/purlis-core/src/dispatchguard/",
   "crates/purlis-core/src/refguard.rs",
   "crates/purlis-core/src/rulespelling.rs",
+  "crates/purlis-core/src/consentspelling.rs",
   "crates/purlis-core/src/commitguard.rs",
   "crates/purlis-core/src/branchgit.rs",
   "crates/purlis-core/src/branchgit/",

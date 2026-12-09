@@ -71,6 +71,7 @@ export function problemsWith(entries) {
     if (typeof entry.id !== "string" || entry.id === "") problems.push(`${name} has no id`);
     else if (seen.has(entry.id)) problems.push(`${name} is listed twice`);
     else seen.add(entry.id);
+    if (namesTheOracle(entry.id)) problems.push(`${name} is the guard oracle's: it is never quarantined (fix the guard or the oracle)`);
     if (!Number.isInteger(entry.ticket) || entry.ticket <= 0) problems.push(`${name} has no ticket: name the issue that fixes it`);
     if (typeof entry.added !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.added) || Number.isNaN(Date.parse(entry.added))) {
       problems.push(`${name} has no date: write the day it was added as yyyy-mm-dd`);
@@ -120,6 +121,9 @@ export function skippedIds(runner, env = process.env) {
  */
 export function nextestFilter(env = process.env) {
   const skipped = skippedIds("nextest", env);
+  // A run never skips the oracle, even from a list the check would refuse.
+  const oracle = skipped.find(namesTheOracle);
+  if (oracle !== undefined) throw new Error(`"${oracle}" is the guard oracle's: it is never quarantined`);
   const named = skipped.map((id) => {
     const at = id.indexOf(" ");
     if (at < 0) throw new Error(`the nextest id "${id}" is a binary id, a space and a test's name`);

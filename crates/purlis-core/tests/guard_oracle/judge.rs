@@ -273,6 +273,7 @@ pub fn read_clean_floors(text: &str) -> Option<CleanFloors> {
             .get(key)?
             .as_integer()
             .and_then(|n| u64::try_from(n).ok())
+            .filter(|&n| n > 0)
     };
     Some(CleanFloors {
         classes: floor("classes")?,
@@ -334,6 +335,7 @@ pub fn judge_clean(r: &mut Report, runs: &ClassRuns, classes: &[Class], runs_per
     r.require(
         !classes.is_empty()
             && thin == 0
+            && r.get(Key::Unparsed) == 0
             && r.get(Key::Crashed) == 0
             && r.get(Key::TwinRefused) == 0
             && r.get(Key::TwinEffects) == 0,

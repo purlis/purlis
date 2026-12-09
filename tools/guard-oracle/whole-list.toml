@@ -1,0 +1,10 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The guard oracle's marker (plan 2.5, O4). While this file is in the checkout, a pull request's
+# run of the `guard_oracle` target draws the whole public list (`generate::NIGHTLY`), not its
+# subset, and a merge group's or a push's run fails, so it can never land.
+#
+# The first commit of a pull request that touches the reader path list
+# (`tools/guard-oracle/readers.toml`) adds it; a second commit removes only it. The landing script
+# checks that the marker's run was green with `seeds=4` on every clean part.
