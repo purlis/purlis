@@ -504,7 +504,7 @@ fn oracle_sources() -> Vec<(String, String)> {
 /// How many times each way of printing, or of starting a process whose output is not taken, is
 /// written in `text`: the patterns are spelled in pieces, so this file's own text holds none.
 fn prints_in(text: &str) -> BTreeMap<&'static str, usize> {
-    let ways: [&'static str; 11] = [
+    let ways: [&'static str; 16] = [
         concat!("print", "!("),
         concat!("print", "ln!("),
         concat!("eprint", "!("),
@@ -516,6 +516,11 @@ fn prints_in(text: &str) -> BTreeMap<&'static str, usize> {
         concat!("forklock::sta", "tus"),
         concat!("forklock::spa", "wn"),
         concat!(".sta", "tus()"),
+        concat!(".spa", "wn("),
+        concat!("std", "out()"),
+        concat!("std", "err()"),
+        concat!("std", "out as "),
+        concat!("std", "err as "),
     ];
     ways.into_iter()
         .map(|way| (way, text.matches(way).count()))
@@ -542,6 +547,7 @@ fn the_oracle_prints_nothing_but_its_report() {
             BTreeMap::from([
                 (concat!("print", "ln!("), 2),
                 (concat!("io::std", "err"), 1),
+                (concat!("std", "err()"), 1),
             ]),
         ),
         (
@@ -568,20 +574,32 @@ fn the_oracle_prints_nothing_but_its_report() {
     r.finish(&[]);
 }
 
-/// The tests in `text`, and how many of them do not open with the two lines every check opens
-/// with.
+/// The tests in `text`, at any depth and among any other attributes, and how many of them do
+/// not open with the two lines every check opens with: the test's own line, then those two.
 fn unopened_tests(text: &str) -> (u64, u64) {
-    let opening = concat!(
-        "() {\n    purlis_core::unst",
-        "eered!();\n    report::quiet_",
-        "panics();\n"
-    );
+    let attribute = concat!("#[te", "st]");
+    let opening = [
+        concat!("purlis_core::unst", "eered!();"),
+        concat!("report::quiet_", "panics();"),
+    ];
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
     let mut tests = 0;
     let mut unopened = 0;
-    for test in text.split(concat!("#[te", "st]\nfn ")).skip(1) {
+    for (i, line) in lines.iter().enumerate() {
+        if *line != attribute {
+            continue;
+        }
         tests += 1;
-        let body = test.split_once('(').map_or("", |(_, rest)| rest);
-        unopened += u64::from(!body.starts_with(&opening[1..]));
+        let mut after = lines[i + 1..]
+            .iter()
+            .skip_while(|line| line.starts_with("#["));
+        let signature = after.next().is_some_and(|line| line.ends_with('{'));
+        let opens = after.take(2).eq(opening.iter());
+        unopened += u64::from(!(signature && opens));
     }
     (tests, unopened)
 }

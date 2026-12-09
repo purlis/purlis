@@ -464,7 +464,7 @@ impl Traced {
     }
 
     /// The file the descriptor the call returned names.
-    fn returned_file(&self) -> Option<&str> {
+    fn returned_file(&self) -> Option<String> {
         named_by_descriptor(self.after.as_deref()?)
     }
 
@@ -532,8 +532,14 @@ fn parse(call: &str) -> Option<Traced> {
 
 /// The string that starts at `rest[at]` (a `"`), its escapes read, and where it ends.
 fn string_at(rest: &[char], at: usize) -> (String, usize) {
+    escaped_until(rest, at + 1, Some('"'))
+}
+
+/// The text from `rest[from]` to the first `stop` not escaped (or to the end), its escapes read
+/// (`\"`, `\\`, `\n`, octal and hex bytes), and where it ends: past `stop`.
+fn escaped_until(rest: &[char], from: usize, stop: Option<char>) -> (String, usize) {
     let mut bytes = Vec::new();
-    let mut i = at + 1;
+    let mut i = from;
     let digits = |from: usize, radix: u32, most: usize| {
         let taken: String = rest[from..]
             .iter()
@@ -544,7 +550,7 @@ fn string_at(rest: &[char], at: usize) -> (String, usize) {
     };
     while let Some(&c) = rest.get(i) {
         match c {
-            '"' => return (String::from_utf8_lossy(&bytes).into_owned(), i + 1),
+            c if Some(c) == stop => return (String::from_utf8_lossy(&bytes).into_owned(), i + 1),
             '\\' => {
                 let next = rest.get(i + 1).copied().unwrap_or('\\');
                 let (byte, used) = match next {
@@ -584,8 +590,12 @@ fn token_end(rest: &[char], at: usize) -> usize {
                 i = string_at(rest, i).1;
                 continue;
             }
-            '(' | '{' | '[' | '<' => depth += 1,
-            ')' | '}' | ']' | '>' if depth > 0 => depth -= 1,
+            '<' => {
+                i = name_end(rest, i);
+                continue;
+            }
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' if depth > 0 => depth -= 1,
             ',' | ')' if depth == 0 => return i,
             _ => {}
         }
@@ -594,10 +604,41 @@ fn token_end(rest: &[char], at: usize) -> usize {
     i
 }
 
+/// Where the name `-y` writes after a descriptor, which starts at `rest[at]` (a `<`), ends: past
+/// its closing `>`. The name is opaque: `-y` escapes a `>`, a quote and a backslash in it but no
+/// bracket, comma or parenthesis, so none of them is read as the call's own. The closing `>` is
+/// the first one not escaped that ends the argument (a `,`, `)`, a structure's or list's close,
+/// a space or the end follows it), else the first one not escaped.
+fn name_end(rest: &[char], at: usize) -> usize {
+    let mut first = None;
+    let mut i = at + 1;
+    while let Some(&c) = rest.get(i) {
+        match c {
+            '\\' => i += 1,
+            '>' => {
+                let next = rest.get(i + 1);
+                if next.is_none_or(|n| matches!(n, ',' | ')' | ']' | '}' | ' ')) {
+                    return i + 1;
+                }
+                first.get_or_insert(i + 1);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    first.unwrap_or(rest.len())
+}
+
+/// A descriptor's name as `-y` writes it, its escapes read.
+fn unescaped(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    escaped_until(&chars, 0, None).0
+}
+
 /// An argument that is not a string.
 fn token(text: &str) -> Arg {
     let (head, names) = match text.split_once('<') {
-        Some((head, tail)) => (head, tail.strip_suffix('>').map(str::to_owned)),
+        Some((head, tail)) => (head, tail.strip_suffix('>').map(unescaped)),
         None => (text, None),
     };
     let cwd = head == "AT_FDCWD";
@@ -608,11 +649,11 @@ fn token(text: &str) -> Arg {
     }
 }
 
-/// The file `-y` names after a descriptor (`3</path>`), if it names one.
-fn named_by_descriptor(text: &str) -> Option<&str> {
+/// The file `-y` names after a descriptor (`3</path>`), its escapes read, if it names one.
+fn named_by_descriptor(text: &str) -> Option<String> {
     let start = text.find('<')? + 1;
     let end = text.rfind('>')?;
-    (end > start).then(|| &text[start..end])
+    (end > start).then(|| unescaped(&text[start..end]))
 }
 
 /// `path` read from `dir`, its `.`, `..` and repeated separators resolved by its text: `None` for
@@ -685,7 +726,9 @@ fn split_pid(line: &str) -> Option<(i32, &str)> {
 
 /// The trace's calls in order, each call the trace split across two lines (`<unfinished ...>`,
 /// then `<... name resumed>`) joined back into one, where it started. A call whose end the trace
-/// never logged stays cut short.
+/// never logged stays cut short. A thread other than its process's first that runs a program
+/// takes the first's pid: the trace says so (`+++ superseded by execve in pid N +++`, under the
+/// first's) and logs the run's end under it, so the run is joined, and counted, under that pid.
 fn calls(text: &str) -> Vec<(i32, String)> {
     const CUT: &str = "<unfinished ...>";
     let mut calls: Vec<(i32, String)> = Vec::new();
@@ -694,6 +737,15 @@ fn calls(text: &str) -> Vec<(i32, String)> {
         if call.ends_with(CUT) {
             open.insert(pid, calls.len());
             calls.push((pid, call.to_owned()));
+        } else if let Some(thread) = call
+            .strip_prefix("+++ superseded by execve in pid ")
+            .and_then(|tail| tail.strip_suffix(" +++"))
+            .and_then(|n| n.parse::<i32>().ok())
+        {
+            if let Some(at) = open.remove(&thread) {
+                calls[at].0 = pid;
+                open.insert(pid, at);
+            }
         } else if let Some(resumed) = call.strip_prefix("<... ")
             && let Some((_, tail)) = resumed.split_once(" resumed>")
             && let Some(at) = open.remove(&pid)
@@ -841,7 +893,7 @@ pub fn read_trace_with(text: &str, vaults: &Path, publishers: &Publishers) -> Tr
                 .next()
                 .and_then(|(_, path)| path)
                 .is_some_and(|path| under(&path));
-            let resolved = call.returned_file().is_some_and(under);
+            let resolved = call.returned_file().as_deref().is_some_and(under);
             if (named || resolved) && done {
                 trace.vault_opens += 1;
             }
@@ -860,11 +912,18 @@ pub fn read_trace_with(text: &str, vaults: &Path, publishers: &Publishers) -> Tr
                 .iter()
                 .filter_map(|(_, path)| path.as_deref())
                 .any(under);
+            // An exchange moves its second name as well as its first.
+            let exchange = call
+                .args
+                .iter()
+                .any(|a| matches!(a, Arg::Other(flags) if flags.contains("RENAME_EXCHANGE")));
+            let moved = if exchange { paths.len() } else { 1 };
             let moves_a_folder_above = call.name.starts_with("rename")
                 && paths
-                    .first()
-                    .and_then(|(_, path)| path.as_deref())
-                    .is_some_and(above_the_vaults);
+                    .iter()
+                    .take(moved)
+                    .filter_map(|(_, path)| path.as_deref())
+                    .any(above_the_vaults);
             if (reaches || moves_a_folder_above) && done {
                 trace.vault_opens += 1;
             }
