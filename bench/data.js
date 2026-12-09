@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796841480408,
+  "lastUpdate": 1796846076044,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74214,6 +74214,48 @@ window.BENCHMARK_DATA = {
             "value": 102.3270125,
             "unit": "ms",
             "extra": "median of 5 runs: 100.785, 101.528, 102.327, 102.406, 103.088 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "de99b886f087a1477e77613046ab1111a38022a4",
+          "message": "Guard oracle: generate clean lines by class, with their first floors (part of #7056) (#9384)\n\n* Guard oracle: generate clean lines by class, with their floors (red first: a seeded line that acts) (part of #7056)\n\nO3 of the guard plan. A seeded generator draws one line per clean class per\nseed: a harmless payload set in a context class (quoting, spacing, naming,\nstatus fillers, groups, branches, loops, pipelines, redirections,\nsubstitutions, functions, moves, assignments, mentions, here-documents,\nnesting). A clean line must be let through in every folder and chat kind and\nchange nothing; the clean check runs in four parts and reports counts only.\nThe floors file gets a [clean] table: classes, runs, runs per class.\n\nThe harness reads GUARD_ORACLE_SEED, GITHUB_EVENT_NAME (schedule draws the\nnightly size) and GUARD_ORACLE_VENUE=linux beside the CI runner check.\n\nThis commit seeds a plain index write, labelled clean, into the clean\ncheck's first part, so CI shows the check red; the next commit removes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9DVP2FFFASCVBVT3XJ3XEEA\nPurlis-Persona: steward\n\n* Guard oracle: drop the red-first seed from the clean check (part of #7056)\n\nThe previous commit showed the clean check red on a seeded line that acts,\nlabelled clean. Without it, every generated clean line must be let through\nand change nothing, and each class must meet the [clean] floors.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9DVP2FFFASCVBVT3XJ3XEEA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T19:06:41Z",
+          "tree_id": "3d7adce386f4861e011712ab78772f2ef96c4664",
+          "url": "https://github.com/purlis/purlis/commit/de99b886f087a1477e77613046ab1111a38022a4"
+        },
+        "date": 1796846061414,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.71387,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.682, 0.712, 0.714, 0.716, 0.719 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.490154,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.273, 16.289, 16.490, 16.694, 16.911 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.9790655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.055, 102.071, 102.979, 103.218, 103.533 ms"
           }
         ]
       }
