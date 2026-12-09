@@ -728,7 +728,7 @@ fn scenarios() -> Vec<Scenario> {
         .filter(|s| s.forge == "github")
         .collect();
     let names: Vec<&str> = all.iter().map(|s| s.name.as_str()).collect();
-    let clashes = named_for_a_contract_case(&names, &crate::forge_contract::CASES);
+    let clashes = named_for_a_contract_case(&names, crate::forge_contract::CASES);
     assert!(
         clashes.is_empty(),
         "a scenario is named for a contract case, and their recordings and outcomes would share a \
@@ -910,10 +910,10 @@ mod offline {
         purlis_core::unsteered!();
         let cases = crate::forge_contract::CASES;
         assert_eq!(
-            named_for_a_contract_case(&["j4-push-and-repush", cases[0]], &cases),
+            named_for_a_contract_case(&["j4-push-and-repush", cases[0]], cases),
             [cases[0]]
         );
-        assert!(named_for_a_contract_case(&["j4-push-and-repush"], &cases).is_empty());
+        assert!(named_for_a_contract_case(&["j4-push-and-repush"], cases).is_empty());
     }
 
     #[test]
