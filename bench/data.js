@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796781124158,
+  "lastUpdate": 1796781196709,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73416,6 +73416,48 @@ window.BENCHMARK_DATA = {
             "value": 100.61758900000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.229, 100.579, 100.618, 101.966, 102.557 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7f17c059c0104394d6a639f5e8fb20d8c9d2fc76",
+          "message": "Work links: a public repo's unlabelled issue and a renamed label both keep the link (part of #736) (#9299)\n\n* Work links: a public repo's unlabelled issue and a renamed label both keep the link (part of #736)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BQX9XNRJW1YFT9G67AS979\nPurlis-Persona: steward\n\n* test(work): slice from_ref, not a cloned one-element array (clippy)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T01:02:22Z",
+          "tree_id": "53f362ec9d9c443f63ecbf15ff1b041781fa8ed1",
+          "url": "https://github.com/purlis/purlis/commit/7f17c059c0104394d6a639f5e8fb20d8c9d2fc76"
+        },
+        "date": 1796781184021,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6959474999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.696, 0.696, 0.704, 0.704 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.689831499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.343, 16.527, 16.690, 16.709, 16.743 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9477805,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.391, 101.692, 101.948, 101.949, 102.611 ms"
           }
         ]
       }
