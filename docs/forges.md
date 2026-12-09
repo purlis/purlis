@@ -97,6 +97,12 @@ Each takes **two presses**. A CI-file push is never approved by default and neve
 nobody is there to press (an unattended runner), the chat is told *Held: nobody is here to approve
 it.* and nothing happens until you are.
 
+**A GitLab repo that does not say whether it has a merge train is landed by you.** GitLab leaves
+`merge_trains_enabled` out of a project's answer for a token that cannot read its settings, and on
+a tier that does not report merge trains. purlis reads a missing setting as unknown, never as "no
+train", everywhere it lands a merge request: it neither merges directly nor asks GitLab to merge
+when the pipeline passes, since either could skip a train, and it leaves the request open for you.
+
 **What counts as a CI file** is decided by the path, never by reading the file:
 
 - **GitHub:** anything under `.github/`, and any file named `action.yml` or `action.yaml`.

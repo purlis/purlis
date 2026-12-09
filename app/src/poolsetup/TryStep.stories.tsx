@@ -193,7 +193,7 @@ export const WorksExceptForThis: Story = {
       checks: [
         check("ok", "A chat started on dev-box"),
         check("ok", "work is signed in"),
-        check("skip", "Forge sign-in was skipped", "Try it doesn't check gh or git push."),
+        check("skip", "Forge sign-in was skipped", "Setup didn't sign you in to your forge."),
       ],
     },
   },
@@ -219,6 +219,7 @@ export const LinkRoundTrip: Story = {
     failed: null,
     cancelled: false,
     workspace: "web",
+    forge: [],
     link: {
       about: "link",
       verdict: "ok",
