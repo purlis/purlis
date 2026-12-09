@@ -1370,6 +1370,12 @@ std::thread_local! {
     /// ([`Tok::split_in_braces`]), or an operator character outside a trim pattern, since the
     /// innermost [`on_either_reading`] began.
     static SPLIT_IN_BRACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether [`walk_segments`] reads no `case`, as a reader that knows none: the reading of
+    /// [`on_either_reading`] for a line one did read (#9273 round 2).
+    static CASES_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a walk has read a `case` as the shell does since the innermost
+    /// [`on_either_reading`] began ([`met_a_case`]).
+    static READ_A_CASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// **`judge`, and, when a `${…}` it read held an unquoted blank or operator character, `judge`
@@ -1385,6 +1391,11 @@ std::thread_local! {
 /// or `>` in one counts as a blank does (`eval ${x:-cat<f}`, round 5). A line whose `${…}`
 /// holds neither, or holds an operator only in a `%` or `#` trim pattern, which gives no text
 /// (`f=${t%%|*}`, the line #7709 was filed for), is read once. Nests: inside a second reading, `judge` is read once, already the old way.
+///
+/// **And where a walk read a `case` as the shell does, `judge` again, both ways, with no `case`
+/// read** (#9273 round 2): as every guard read the line before #9267, so that reading the
+/// `case` only ever adds to what is refused. A `case` misread, one in a heredoc body or one
+/// never closed, can hide no command that reading finds.
 pub fn on_either_reading<T>(judge: impl FnMut() -> Option<T>) -> Option<T> {
     read_twice(judge, Option::is_some, Option::or)
 }
@@ -1392,17 +1403,41 @@ pub fn on_either_reading<T>(judge: impl FnMut() -> Option<T>) -> Option<T> {
 /// **`judge` on both readings of [`on_either_reading`], and `both` of the two answers** (#7709,
 /// round 6): for an answer that is a list or a grade, where the first reading's answer is not
 /// the whole of it. `both` gets the first reading's answer, then the old reading's. A line
-/// whose `${…}` holds no blank or operator outside a trim pattern is read once.
-pub fn on_both_readings<T>(judge: impl FnMut() -> T, both: impl FnOnce(T, T) -> T) -> T {
+/// whose `${…}` holds no blank or operator outside a trim pattern, and in which no `case` was
+/// read, is read once.
+pub fn on_both_readings<T>(judge: impl FnMut() -> T, both: impl Fn(T, T) -> T) -> T {
     read_twice(judge, |_| false, both)
+}
+
+/// `judge`, and again with no `case` read where a walk read one ([`CasesOff`]) and the first
+/// answer is not `settled`, each reading in turn [`read_twice_braces`], the answers put together
+/// by `both`.
+fn read_twice<T>(
+    mut judge: impl FnMut() -> T,
+    settled: impl Fn(&T) -> bool,
+    both: impl Fn(T, T) -> T,
+) -> T {
+    if BRACES_OFF.get() || CASES_OFF.get() {
+        return read_twice_braces(judge, &settled, &both);
+    }
+    let _restore = KeepsOuter::new(&READ_A_CASE);
+    let first = read_twice_braces(&mut judge, &settled, &both);
+    if !READ_A_CASE.get() || settled(&first) {
+        return first;
+    }
+    let second = {
+        let _no_case = CasesOff::on();
+        read_twice_braces(&mut judge, &settled, &both)
+    };
+    both(first, second)
 }
 
 /// `judge`, and again the old way where a `${…}` it read asked for that and the first answer is
 /// not `settled`, the two answers put together by `both`.
-fn read_twice<T>(
+fn read_twice_braces<T>(
     mut judge: impl FnMut() -> T,
-    settled: impl FnOnce(&T) -> bool,
-    both: impl FnOnce(T, T) -> T,
+    settled: &impl Fn(&T) -> bool,
+    both: &impl Fn(T, T) -> T,
 ) -> T {
     if BRACES_OFF.get() {
         return judge();
@@ -1420,10 +1455,42 @@ fn read_twice<T>(
     both(first, second)
 }
 
-/// Whether [`lex`] reads every `${` the old way now ([`on_either_reading`]'s second reading).
-/// A cache of what a text reads as keys on it, since the text alone no longer says.
-pub(crate) fn braces_off() -> bool {
-    BRACES_OFF.get()
+/// Which of [`on_either_reading`]'s readings is read now: whether [`lex`] reads every `${` the
+/// old way, and whether [`walk_segments`] reads no `case`. A cache of what a text reads as keys
+/// on it, since the text alone no longer says.
+pub(crate) fn reading_now() -> (bool, bool) {
+    (BRACES_OFF.get(), CASES_OFF.get())
+}
+
+/// Reports to the innermost [`on_either_reading`] that a walk read a `case` as the shell does
+/// ([`walk_segments`]), as a reading kept from before does again on a hit.
+pub(crate) fn met_a_case() {
+    READ_A_CASE.set(true);
+}
+
+/// `read`, and whether a walk inside it read a `case` as the shell does ([`met_a_case`]): what
+/// a cache keeps with a reading, to report it again on a hit.
+pub(crate) fn case_read_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
+    let _restore = KeepsOuter::new(&READ_A_CASE);
+    let answer = read();
+    (answer, READ_A_CASE.get())
+}
+
+/// **No `case` is read as the shell reads it while this lives** ([`on_either_reading`]), and
+/// one is again once it is dropped, a panic's unwinding included.
+struct CasesOff;
+
+impl CasesOff {
+    fn on() -> Self {
+        CASES_OFF.set(true);
+        Self
+    }
+}
+
+impl Drop for CasesOff {
+    fn drop(&mut self) {
+        CASES_OFF.set(false);
+    }
 }
 
 /// **Every `${` is read the old way while this lives** ([`on_either_reading`]), and as before
@@ -1600,23 +1667,26 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     // each walk the same text, and the walk is the cost of it (#7245). A reading is a pure
     // function of the text, so the last few large ones are kept; the one effect it has, the
     // report of a reading nested too deep, is made again on a hit.
-    let old_way = braces_off();
-    if let Some((unread, readings)) = LARGE_READINGS.with(|kept| {
+    let reading = reading_now();
+    if let Some((unread, cased, readings)) = LARGE_READINGS.with(|kept| {
         kept.borrow()
             .iter()
-            .find(|(text, braces, ..)| text == cmd && *braces == old_way)
-            .map(|(.., unread, readings)| (*unread, readings.clone()))
+            .find(|(text, read, ..)| text == cmd && *read == reading)
+            .map(|(_, _, unread, cased, readings)| (*unread, *cased, readings.clone()))
     }) {
         report(unread);
+        if cased {
+            met_a_case();
+        }
         return readings;
     }
-    let (readings, unread) = unread_within(|| read_segments(cmd));
+    let ((readings, unread), cased) = case_read_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
         if kept.len() >= LARGE_READINGS_KEPT {
             kept.remove(0);
         }
-        kept.push((cmd.to_owned(), old_way, unread, readings.clone()));
+        kept.push((cmd.to_owned(), reading, unread, cased, readings.clone()));
     });
     readings
 }
@@ -1628,12 +1698,13 @@ const LARGE_READING: usize = 4096;
 const LARGE_READINGS_KEPT: usize = 4;
 
 /// A large text [`segment_readings`] kept: the text, whether every `${` in it was read the old
-/// way ([`braces_off`]), whether its walk met a nesting past [`MAX_NESTING`], and its readings.
-type KeptReading = (String, bool, Option<Unread>, Vec<Reading>);
+/// way and whether no `case` was read ([`reading_now`]), whether its walk met a nesting past
+/// [`MAX_NESTING`], whether it read a `case` ([`met_a_case`]), and its readings.
+type KeptReading = (String, (bool, bool), Option<Unread>, bool, Vec<Reading>);
 
 std::thread_local! {
     /// The large texts [`segment_readings`] has read on this thread, each with whether it was
-    /// read with every `${` the old way ([`braces_off`]) and whether its walk met a nesting
+    /// read with every `${` the old way ([`reading_now`]) and whether its walk met a nesting
     /// past [`MAX_NESTING`].
     static LARGE_READINGS: std::cell::RefCell<Vec<KeptReading>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -1691,7 +1762,30 @@ fn read_segments(cmd: &str) -> Vec<Reading> {
 /// further out. **A walk that has to stop short like that fails closed**: it is reported to
 /// [`too_deep_within`], and every guard's caller refuses the call as too big to check. An outer
 /// segment that never received a token is not a reading anyone may decide on, so none does.
+///
+/// **A `case` is read as the shell reads it** (#9267): `case WORD in` opens its patterns, each
+/// running to the `)` that closes it, and an arm's first command starts after that `)`, on the
+/// same line or not. The pattern is no word of that command, and a `)` that closes a pattern is
+/// not the `)` of a substitution the `case` stands in. A later arm's pattern is a segment of its
+/// own, never dropped, so a word the shell expands there is still read. `esac` ends the `case`
+/// where a pattern list starts, never after its `(` or a `|`. A `case` that does not read so is
+/// read on as any other words are.
+///
+/// **This reading only ever adds to what a guard judges** (#9273 round 2). A line that holds a
+/// `<<` is never read so: a heredoc body is no command, and a `case` in it, or one left open
+/// across it, would hide the lines after it. And a walk that reads a `case` says so
+/// ([`met_a_case`]), so that [`on_either_reading`] judges the line again as a reader of no
+/// `case` reads it ([`CasesOff`]): whatever that reading refuses stays refused.
 fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
+    walk_segments_reading(toks, true)
+}
+
+/// [`walk_segments`], reading a `case` as the shell does only where `cases` says so: without,
+/// a pattern and its `)` are words of the arm's first command, as a reader that knows no `case`
+/// reads them ([`segment_argv_as_a_reader_of_no_case`]).
+fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
+    let reads_case =
+        cases && !CASES_OFF.get() && !toks.iter().any(|t| t.bare && t.text.contains("<<"));
     /// What is open at this point, innermost last.
     enum Open {
         Subst,
@@ -1706,7 +1800,28 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
     struct Seg {
         outward: Vec<Tok>,
         own: Vec<Tok>,
+        /// A word that is not a keyword a command follows has come: no reserved word stands
+        /// where a command starts any more. Kept as each word comes, so asking costs nothing.
+        past_command_word: bool,
     }
+    /// Where a `case` is: its `case WORD in`, with how many words it has read, its patterns,
+    /// with whether a pattern list starts here (where alone `esac` ends it), or an arm's
+    /// commands.
+    enum CaseAt {
+        Header { words: usize },
+        Patterns { starts: bool },
+        Arm,
+    }
+    // Whether a reserved word would stand where a command starts: nothing yet, or only a
+    // keyword a command follows.
+    let at_command_word = |s: &Seg| !s.past_command_word;
+    let keeps_command_word = |t: &Tok| {
+        t.bare
+            && matches!(
+                t.text.as_str(),
+                "then" | "do" | "else" | "elif" | "if" | "while" | "until" | "!"
+            )
+    };
     let texts = |toks: Vec<Tok>| toks.into_iter().map(|t| t.text).collect::<Vec<_>>();
     // Whether a segment closed now stands in a substitution or a group, and in how many
     // subshells.
@@ -1755,18 +1870,109 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
         });
         *before = Some(after.to_string());
     };
-    for t in split_punctuation(toks) {
+    // Each `case` still open (#9267), innermost last, with how many substitutions and subshells
+    // were open where it began: only a token at that level is one of its own.
+    let mut cases: Vec<(usize, CaseAt)> = Vec::new();
+    let mut toks = split_punctuation(toks).into_iter().peekable();
+    while let Some(t) = toks.next() {
         let goes_on = word_goes_on_at
             .take()
             .is_some_and(|at| at >= 0 && at == t.start);
-        if t.is_op(&["("]) {
-            let prev = open_segs.last().and_then(|s| s.outward.last());
-            let substitution = prev.is_some_and(|p| {
-                p.bare
-                    && (p.text.ends_with('$')
-                        || PROCSUB_LEAD.contains(&p.text.as_str())
-                        || opens_equals_substitution(p, &t))
-            });
+        let substitution = t.is_op(&["("])
+            && open_segs
+                .last()
+                .and_then(|s| s.outward.last())
+                .is_some_and(|p| {
+                    p.bare
+                        && (p.text.ends_with('$')
+                            || PROCSUB_LEAD.contains(&p.text.as_str())
+                            || opens_equals_substitution(p, &t))
+                });
+        // A pattern's `{` or `}` is a word of the pattern, never a group.
+        let mut a_pattern_word = false;
+        let level = stack.len();
+        match cases
+            .last_mut()
+            .filter(|(at, _)| reads_case && *at == level)
+        {
+            Some((_, CaseAt::Header { words })) => {
+                if t.is_op(&["\n"]) {
+                    continue;
+                }
+                if t.bare && t.text == "in" && *words == 1 {
+                    cases.pop();
+                    cases.push((level, CaseAt::Patterns { starts: true }));
+                } else if t.is_any_op() && !substitution {
+                    // Not `case WORD in`: read on as before.
+                    cases.pop();
+                } else if !t.is_any_op() && !goes_on {
+                    *words += 1;
+                    if *words > 1 {
+                        cases.pop();
+                    }
+                }
+            }
+            Some((_, CaseAt::Patterns { starts })) => {
+                if t.is_op(&["\n"]) {
+                    continue;
+                }
+                if t.is_op(&["|"]) || (t.is_op(&["("]) && !substitution) {
+                    *starts = false;
+                    continue;
+                }
+                if t.is_op(&[")"]) {
+                    // The pattern ends: the arm's first command starts after it. The pattern's
+                    // words make a segment of their own, the first one's with the `case WORD
+                    // in` they follow, so a word the shell expands in one is still read.
+                    cases.pop();
+                    cases.push((level, CaseAt::Arm));
+                    if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
+                        close(std::mem::take(seg), before, ")", around(&stack, braces));
+                    }
+                    continue;
+                }
+                let starts = std::mem::replace(starts, false);
+                if t.bare && t.text == "esac" && starts {
+                    // Only where a pattern list starts: after its `(` or a `|`, `esac` is a
+                    // pattern.
+                    cases.pop();
+                } else if t.is_op(&["{", "}"]) {
+                    a_pattern_word = true;
+                } else if t.is_any_op() && !substitution {
+                    // No pattern reads so: read on as before.
+                    cases.pop();
+                }
+            }
+            Some((_, CaseAt::Arm)) => {
+                if t.is_op(&[";;", ";"]) {
+                    // `;;` ends the arm, and so do `;&` and `;;&` (bash) and `;|` (zsh), each
+                    // read as two tokens.
+                    let falls = toks.next_if(|n| {
+                        n.bare
+                            && n.start == t.end
+                            && (n.text == "&" || (n.text == "|" && t.text == ";"))
+                    });
+                    if t.text == ";;" || falls.is_some() {
+                        cases.pop();
+                        cases.push((level, CaseAt::Patterns { starts: true }));
+                    }
+                } else if t.bare
+                    && t.text == "esac"
+                    && open_segs.last().is_some_and(at_command_word)
+                {
+                    cases.pop();
+                }
+            }
+            None => {}
+        }
+        if reads_case && t.bare && t.text == "case" && open_segs.last().is_some_and(at_command_word)
+        {
+            cases.push((level, CaseAt::Header { words: 0 }));
+            met_a_case();
+        }
+        if a_pattern_word {
+            // a word of the pattern, as below
+        } else if t.is_op(&["("]) {
             if substitution {
                 // In its own words, the segment around keeps one word where the substitution
                 // stands, which the shell fills in: `id=$(…)`, `<(…)`.
@@ -1803,6 +2009,9 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                     let mut before = befores.pop().flatten();
                     close(seg, &mut before, ")", around(&stack, braces));
                     stack.pop();
+                    while cases.last().is_some_and(|(at, _)| *at > stack.len()) {
+                        cases.pop();
+                    }
                     // The word the substitution stands in runs in the source to its `)`.
                     if let Some(word) = open_segs.last_mut().and_then(|s| s.own.last_mut()) {
                         word.end = t.end;
@@ -1815,6 +2024,9 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                         close(std::mem::take(seg), before, ")", around(&stack, braces));
                     }
                     stack.pop();
+                    while cases.last().is_some_and(|(at, _)| *at > stack.len()) {
+                        cases.pop();
+                    }
                     continue;
                 }
                 // nothing is open for it to close: an ordinary word, as above.
@@ -1827,6 +2039,9 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
                     let mut before = befores.pop().flatten();
                     close(seg, &mut before, "}", around(&stack, braces));
                     stack.pop();
+                    while cases.last().is_some_and(|(at, _)| *at > stack.len()) {
+                        cases.pop();
+                    }
                 } else if t.text == "{" {
                     braces += 1;
                 } else {
@@ -1850,6 +2065,7 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
         // outward, to every open segment, the outer ones included, as far out as the cap reaches
         let from = open_segs.len().saturating_sub(MAX_NESTING + 1);
         for seg in open_segs[from..].iter_mut() {
+            seg.past_command_word |= !keeps_command_word(&t);
             seg.outward.push(t.clone());
         }
         // in its own words, to the innermost alone, where a word right after a substitution's
@@ -2158,6 +2374,11 @@ fn fallback_segments(cmd: &str) -> (Vec<Vec<String>>, usize) {
 
 /// [`fallback_segments`], each segment as [`walk_segments`] closed it, own words and all.
 fn fallback_walk(cmd: &str) -> (Vec<Walked>, usize) {
+    fallback_walk_reading(cmd, true)
+}
+
+/// [`fallback_walk`], reading a `case` only where `cases` says so ([`walk_segments_reading`]).
+fn fallback_walk_reading(cmd: &str, cases: bool) -> (Vec<Walked>, usize) {
     let spliced = splice_continuations(cmd);
     let chars: Vec<char> = spliced.chars().collect();
     let q = quote_map(&spliced);
@@ -2167,6 +2388,9 @@ fn fallback_walk(cmd: &str) -> (Vec<Walked>, usize) {
         .filter(|&i| chars[i] == '\n' && !q[i])
         .collect();
     bounds.push(chars.len());
+    // A heredoc body is a line of its own here: no `case` is read anywhere on a text that holds
+    // a `<<` ([`walk_segments`]). Asked of the text once, not once a line (#9282).
+    let cases = cases && !cmd.contains("<<");
     let mut start = 0usize;
     for cut in bounds {
         // `start` can pass `cut` only for an empty trailing slice; Python's slice clamps.
@@ -2181,8 +2405,8 @@ fn fallback_walk(cmd: &str) -> (Vec<Walked>, usize) {
             continue;
         }
         let (segments, depth) = match lex(&line) {
-            Ok(toks) => walk_segments(toks),
-            Err(_) => walk_segments(resegment(&py_split(&line))),
+            Ok(toks) => walk_segments_reading(toks, cases),
+            Err(_) => walk_segments_reading(resegment(&py_split(&line)), cases),
         };
         out.extend(segments);
         deepest = deepest.max(depth);
@@ -2248,6 +2472,25 @@ fn read(cmd: &str) -> (Vec<Vec<String>>, bool, usize) {
             let (segments, deepest) = fallback_segments(&cmd);
             (segments, false, deepest)
         }
+    }
+}
+
+/// [`segment_argv`] as a reader that knows no `case` reads it: a pattern and its `)` are words
+/// of the command that opens the arm. What a harness's own rule matcher is taken to see, so a
+/// guard can tell a command only the shell's reading of a `case` finds (#9267).
+pub fn segment_argv_as_a_reader_of_no_case(cmd: &str) -> Vec<Vec<String>> {
+    let cmd = unbacktick(cmd);
+    match lex(&cmd) {
+        Ok(toks) => walk_segments_reading(toks, false)
+            .0
+            .into_iter()
+            .map(|w| w.joined.argv)
+            .collect(),
+        Err(_) => fallback_walk_reading(&cmd, false)
+            .0
+            .into_iter()
+            .map(|w| w.joined.argv)
+            .collect(),
     }
 }
 
@@ -2322,5 +2565,51 @@ mod tests {
             .filter(|&c| is_wordchar(c) != WORDCHARS.contains(c))
             .collect();
         assert!(disagree.is_empty(), "{disagree:?}");
+    }
+
+    /// The segments each reading of [`on_either_reading`] gives `cmd`, in turn.
+    fn segments_on_each_reading(cmd: &str) -> Vec<Vec<Vec<String>>> {
+        let mut seen = Vec::new();
+        let _: Option<()> = on_either_reading(|| {
+            seen.push(
+                segment_readings(cmd)
+                    .into_iter()
+                    .map(|r| r.outward)
+                    .collect(),
+            );
+            None
+        });
+        seen
+    }
+
+    /// #9273 round 2: a line in which a `case` was read is judged again as a reader of no
+    /// `case` reads it, so that what that reading refuses stays refused.
+    #[test]
+    fn a_line_with_a_case_read_is_judged_again_as_one_without() {
+        let cmd = "case x in x) git add -A;; esac";
+        let seen = segments_on_each_reading(cmd);
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert!(seen[0].contains(&vec!["git".into(), "add".into(), "-A".into()]));
+        assert_eq!(seen[1], segment_argv_as_a_reader_of_no_case(cmd));
+        // A line with no `case` read is judged once.
+        assert_eq!(segments_on_each_reading("echo case; git add -A").len(), 1);
+    }
+
+    /// And so is one whose reading was kept from before: a hit says a `case` was read too.
+    #[test]
+    fn a_large_line_with_a_case_read_is_judged_again_when_its_reading_was_kept() {
+        let cmd = format!(
+            "case x in x) git add -A;; esac # {}",
+            "y".repeat(LARGE_READING)
+        );
+        for round in 0..2 {
+            let seen = segments_on_each_reading(&cmd);
+            assert_eq!(seen.len(), 2, "round {round}");
+            assert_eq!(
+                seen[1],
+                segment_argv_as_a_reader_of_no_case(&cmd),
+                "round {round}"
+            );
+        }
     }
 }

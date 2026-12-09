@@ -987,3 +987,107 @@ fn the_commits_a_merge_writes_are_dated_by_the_fakes_clock() {
     let at = format!("{} +0000", EPOCH + 100);
     assert_eq!(fx.author_and_committer_times(sha), [at.clone(), at]);
 }
+
+// ---- a merge closes the issues its body names (#739) ----
+
+impl Fx {
+    /// A pull request from a new branch `head`, changing `file`, to `base`, with `body`.
+    fn pull_with_body(&self, head: &str, file: &str, base: &str, body: &str) -> u64 {
+        self.branch(head, file, head);
+        let made = self.call(
+            "POST",
+            "pulls",
+            &json!({"title": format!("Pull {head}"), "head": head, "base": base, "body": body}),
+        );
+        assert_eq!(made.status, 201, "{}", made.body);
+        made.body["number"].as_u64().unwrap()
+    }
+
+    /// Issue `number`'s `state`, `state_reason` and whether `closed_at` is set.
+    fn issue_state(&self, number: u64) -> (Value, Value, bool) {
+        let issue = self.get(&format!("issues/{number}")).body;
+        (
+            issue["state"].clone(),
+            issue["state_reason"].clone(),
+            !issue["closed_at"].is_null(),
+        )
+    }
+}
+
+#[test]
+fn a_merge_into_the_default_branch_closes_the_issues_its_body_names_as_completed() {
+    let fx = Fx::new();
+    fx.open_issue("Named by #");
+    fx.open_issue("Named by its url");
+    fx.open_issue("Only mentioned");
+    let pull = fx.pull_with_body(
+        "fix",
+        "fix.txt",
+        "main",
+        "Fixes #1\nResolves https://github.com/acme/app/issues/2\nSee #3",
+    );
+    assert_eq!(pull, 4);
+    fx.tick();
+    assert_eq!(fx.issue_state(1), (json!("open"), Value::Null, false));
+
+    assert_eq!(fx.merge(4, &json!({})).status, 200);
+    for closed in [1, 2] {
+        assert_eq!(
+            fx.issue_state(closed),
+            (json!("closed"), json!("completed"), true),
+            "issue {closed}"
+        );
+        let closing = fx.events_of(closed).pop().expect("an event");
+        assert_eq!(closing["event"], "closed");
+        assert_eq!(closing["state_reason"], "completed");
+    }
+    assert_eq!(
+        fx.issue_state(3),
+        (json!("open"), Value::Null, false),
+        "a mention without a keyword closes nothing"
+    );
+    fx.no_unknown();
+}
+
+#[test]
+fn a_merge_into_another_branch_closes_nothing() {
+    let fx = Fx::new();
+    fx.open_issue("Stays open");
+    fx.set("release", &fx.forge.tip("main").unwrap());
+    let pull = fx.pull_with_body("fix", "fix.txt", "release", "Closes #1");
+    assert_eq!(fx.merge(pull, &json!({})).status, 200);
+    assert_eq!(fx.get(&format!("pulls/{pull}")).body["merged"], true);
+    assert_eq!(fx.issue_state(1), (json!("open"), Value::Null, false));
+    fx.no_unknown();
+}
+
+#[test]
+fn a_merge_through_the_queue_closes_the_issues_too_and_an_already_closed_one_keeps_its_reason() {
+    let fx = Fx::new();
+    fx.queue_on_main(Conclusion::Success, 30);
+    fx.open_issue("Closed by the queue's merge");
+    fx.open_issue("Closed before, as not planned");
+    let closed = fx.call(
+        "PATCH",
+        "issues/2",
+        &json!({"state": "closed", "state_reason": "not_planned"}),
+    );
+    assert_eq!(closed.status, 200, "{}", closed.body);
+    let pull = fx.pull_with_body("fix", "fix.txt", "main", "closes #1, closes #2");
+    let queue = fx.forge.merge_queue();
+    queue.enqueue(pull).unwrap();
+    fx.wait(1);
+    assert_eq!(queue.entries("main")[0].state, "AWAITING_CHECKS");
+    fx.wait(60);
+    assert_eq!(queue.entries("main"), [], "merged");
+    assert_eq!(fx.get(&format!("pulls/{pull}")).body["merged"], true);
+    assert_eq!(
+        fx.issue_state(1),
+        (json!("closed"), json!("completed"), true)
+    );
+    assert_eq!(
+        fx.issue_state(2),
+        (json!("closed"), json!("not_planned"), true)
+    );
+    fx.no_unknown();
+}

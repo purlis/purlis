@@ -958,3 +958,45 @@ fn renaming_back_to_the_old_name_is_said_and_writes_no_cycle() {
     assert_eq!(back.refused, [renamed_todo()]);
     assert!(fold(root).cycles().is_empty());
 }
+
+/// FW-8's acceptance (#736): a renamed label keeps the link. Links are lines naming tracker keys,
+/// never a label, so an item the forge answers with its workspace label renamed, and then with
+/// no label at all, is still the workspace's, and its chat still works on it.
+#[test]
+fn a_renamed_label_keeps_the_link() {
+    let p = project();
+    let root = p.path();
+    let ws = crate::workspaces::Plane::open(root)
+        .workspace("alpha")
+        .unwrap();
+    append(root, "alpha", DEVICE, at(1), &Op::link(issue())).unwrap();
+    append(root, "alpha", DEVICE, at(2), &Op::link_chat(issue(), CHAT)).unwrap();
+
+    for labels in [vec!["ws:alpha"], vec!["team:alpha"], vec![]] {
+        let mut answered =
+            crate::work::WorkItem::new(issue(), crate::work::Kind::Issue, "Port the picker");
+        answered.labels = labels.iter().map(|l| l.to_string()).collect();
+        let folded = fold(root);
+        assert_eq!(
+            folded.items_of("alpha"),
+            [issue()],
+            "labelled {labels:?}, the workspace still holds the item"
+        );
+        assert_eq!(folded.chat_link(CHAT), Some(issue()), "labelled {labels:?}");
+        assert_eq!(folded.chats_on(&issue()), [CHAT], "labelled {labels:?}");
+
+        let answers = vec![answered];
+        let board = crate::work::board::of(&ws, &folded, &[&answers]).unwrap();
+        let card = board
+            .cards
+            .iter()
+            .find(|c| c.key == issue())
+            .unwrap_or_else(|| panic!("labelled {labels:?}, the item is a card: {board:?}"));
+        assert_eq!(card.chats, [CHAT], "labelled {labels:?}");
+        assert_eq!(
+            card.item.as_ref().map(|i| &i.labels),
+            Some(&answers[0].labels),
+            "the card is the forge's answer, label and all"
+        );
+    }
+}
