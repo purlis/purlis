@@ -2287,6 +2287,60 @@ fn a_config_less_git_planted_at_a_nested_planes_root_reads_strict() {
 }
 
 #[test]
+fn a_plane_root_that_is_gone_reads_strict_saying_purlis_could_not_look() {
+    // #8978: a root that is gone is no `.git` that differs from the record, and no repository git
+    // does not read: it reads strict, saying purlis could not look.
+    let _home = OwnConfigHome::new();
+    let strict = "[policy]\ntemplate = \"strict\"\n";
+    for anchored in [true, false] {
+        let root = plane(strict, None);
+        committed_repository(root.path());
+        if anchored {
+            crate::secrets::answers::recorded_for_test(root.path());
+        }
+        let gone = root.path().to_path_buf();
+        drop(root);
+        let want = if anchored {
+            crate::secrets::answers::ROOT_GIT_UNSEEN
+        } else {
+            crate::worktree::link::UNSEEN
+        };
+        assert_eq!(
+            unread_for(&gone).as_deref(),
+            Some(want),
+            "anchored: {anchored}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plane_root_that_cannot_be_searched_reads_strict_saying_purlis_could_not_look() {
+    // #8978: as for a root that is gone, a root inside a folder purlis cannot search.
+    use std::os::unix::fs::PermissionsExt;
+    let _home = OwnConfigHome::new();
+    let holder = tempfile::tempdir().expect("a folder");
+    let root = holder.path().join("plane");
+    std::fs::create_dir_all(&root).expect("the plane");
+    std::fs::write(root.join("charter.toml"), OPEN).expect("the committed file");
+    committed_repository(&root);
+    let set = |mode: u32| {
+        std::fs::set_permissions(holder.path(), std::fs::Permissions::from_mode(mode))
+            .expect("mode")
+    };
+    set(0o600);
+    let kept_out = matches!(std::fs::symlink_metadata(root.join(".git")),
+        Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied);
+    let why = unread_for(&root);
+    set(0o700);
+    if !kept_out {
+        // Run where a mode holds no one back (as root): there is nothing to see.
+        return;
+    }
+    assert_eq!(why.as_deref(), Some(crate::worktree::link::UNSEEN));
+}
+
+#[test]
 fn a_config_less_git_planted_at_an_un_versioned_planes_root_reads_strict() {
     // #8761: an anchored plane that is no repository, recorded with no `.git`. A `.git` made at
     // its root afterwards, holding a commit of its maker's, is not the one recorded: strict.
@@ -4259,6 +4313,28 @@ fn plant_at(point: &'static str, at: &Path, committed: &'static str) {
 const OPEN: &str = "[policy]\ntemplate = \"open\"\n";
 
 #[test]
+fn a_recorded_git_taken_away_between_the_check_and_the_walk_is_never_no_repository() {
+    // Review of #8978: the record names the `.git` at the root, and it stands there at the check.
+    // A chat takes it away before the walk: the walk's "no repository" contradicts the record, so
+    // it is the error, never a plane with none.
+    let _home = OwnConfigHome::new();
+    let root = plane("[policy]\ntemplate = \"strict\"\n", None);
+    committed_repository(root.path());
+    crate::secrets::answers::recorded_for_test(root.path());
+    let dot_git = root.path().join(".git");
+    let mut taken = false;
+    crate::secrets::answers::rootgit_seam::set(Some(Box::new(move |here| {
+        if here == "open" && !taken {
+            taken = true;
+            std::fs::remove_dir_all(&dot_git).expect("taken away");
+        }
+    })));
+    let held = held_repository(root.path());
+    crate::secrets::answers::rootgit_seam::set(None);
+    assert_eq!(held, Err(crate::secrets::answers::DIFFERS));
+}
+
+#[test]
 fn a_git_put_at_the_root_between_the_check_and_the_open_is_never_read() {
     // #8761: the record says no `.git` stood at the root, and none stands at the check. A chat
     // puts one there before the open: what was opened is checked, not what the check saw, so
@@ -4279,7 +4355,10 @@ fn a_git_put_at_the_root_between_the_check_and_the_open_is_never_read() {
     plant_at("open", root.path(), OPEN);
     let held = held_repository(root.path());
     crate::secrets::answers::rootgit_seam::set(None);
-    assert!(held.is_err(), "the repository git is held to was read");
+    assert!(
+        held.is_err(),
+        "the repository git is held to was read: {held:?}"
+    );
 }
 
 #[test]

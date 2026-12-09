@@ -215,13 +215,29 @@ fn is_commit_id(said: &str) -> bool {
 /// Kept by what it was read from ([`kept`], #7901): read again with `HEAD`, the manifest there,
 /// the upstream fetched and the repository's grafts and shallow file unchanged, it starts no
 /// program.
+///
+/// **Only from the repository the project's record holds, as found** (#8761, #8978): the read
+/// is of the repository [`crate::worktree::git::head::open_own`] opened for the stamp (or, with
+/// no stamp, [`crate::enforcement::held_repository`]'s), git pinned to its git directory and its
+/// top, as the committed policy is read. Where the `.git` at an anchored root is not the
+/// one recorded, or one stands between a nested project and the repository it is in, no commit
+/// is the project's, so none turns the sandbox off, as none of its committed policy is read.
 fn arrival(root: &Path) -> Option<Arrival> {
+    crate::secrets::answers::root_git_as_recorded(root).ok()?;
     let stamp = kept::stamp(root);
     if let Some(arrival) = stamp.as_ref().and_then(|stamp| kept::kept(root, stamp)) {
         return arrival;
     }
+    // The repository the stamp was read from, as `open_own` checked it in this process, which
+    // is the check the committed policy's own in-process read makes; git is asked to find it
+    // only where nothing was stamped, and only on a read: a kept answer starts no program
+    // (#7901, #9173).
+    let held = match &stamp {
+        Some(stamp) => stamp.held.clone(),
+        None => crate::enforcement::held_repository(root).ok()??,
+    };
     // The read asks for what was stamped, by its ids.
-    let history = History::read_from(root, stamp.as_ref());
+    let history = History::read_from(root, stamp.as_ref(), &held);
     let arrival = arrival_read(&history);
     #[cfg(test)]
     tests::after_read(&history);
@@ -240,6 +256,10 @@ fn arrival(root: &Path) -> Option<Arrival> {
 /// What one read of a project's history asks git, and whether git answered all of it.
 struct History<'a> {
     root: &'a Path,
+    /// The repository every ask is pinned to: `--git-dir` and `--work-tree`, as the stamp holds
+    /// it ([`crate::worktree::git::head::open_own`] opened it), or, with no stamp, as
+    /// [`crate::enforcement::held_repository`] found it, so git never discovers another.
+    pin: [String; 2],
     /// The commit the history is read back from: `HEAD`'s, by the id it was stamped with, or
     /// `HEAD` itself where it was not stamped.
     head: String,
@@ -258,10 +278,19 @@ struct History<'a> {
 }
 
 impl History<'_> {
-    /// A read of the history of the project at `root`, of what `stamp` says where there is one.
-    fn read_from<'a>(root: &'a Path, stamp: Option<&kept::Stamp>) -> History<'a> {
+    /// A read of the history of the project at `root`, of what `stamp` says where there is one,
+    /// from the repository `held` (its top and git directory).
+    fn read_from<'a>(
+        root: &'a Path,
+        stamp: Option<&kept::Stamp>,
+        (top, git_dir): &(std::path::PathBuf, std::path::PathBuf),
+    ) -> History<'a> {
         History {
             root,
+            pin: [
+                format!("--git-dir={}", git_dir.display()),
+                format!("--work-tree={}", top.display()),
+            ],
             head: stamp.map_or_else(|| "HEAD".to_owned(), |stamp| stamp.head.to_string()),
             manifest_at_head: stamp.map(|stamp| stamp.manifest.is_some()),
             upstream: match stamp {
@@ -277,13 +306,23 @@ impl History<'_> {
     /// A read of the history of the project at `root`, stamped here.
     #[cfg(test)]
     fn of(root: &Path) -> History<'_> {
-        History::read_from(root, kept::stamp(root).as_ref())
+        let held = crate::enforcement::held_repository(root)
+            .expect("the project's repository")
+            .expect("a repository");
+        History::read_from(root, kept::stamp(root).as_ref(), &held)
+    }
+
+    /// `args`, after the options that pin git to the repository held.
+    fn pinned<'b>(&'b self, args: &[&'b str]) -> Vec<&'b str> {
+        let mut all: Vec<&str> = self.pin.iter().map(String::as_str).collect();
+        all.extend_from_slice(args);
+        all
     }
 
     /// git's answer to `args` where it exited 0; none, noted unanswered, otherwise.
     fn git(&self, args: &[&str]) -> Option<crate::worktree::git::Run> {
         self.answer(
-            crate::worktree::git::run(self.root, args, GIT_WAIT).ok(),
+            crate::worktree::git::run(self.root, &self.pinned(args), GIT_WAIT).ok(),
             |run| run.code,
             false,
         )
@@ -292,7 +331,7 @@ impl History<'_> {
     /// git's answer to `args` whatever its exit; none, noted unanswered, where it gave none.
     fn git_whatever_exit(&self, args: &[&str]) -> Option<crate::worktree::git::Run> {
         self.answer(
-            crate::worktree::git::run(self.root, args, GIT_WAIT).ok(),
+            crate::worktree::git::run(self.root, &self.pinned(args), GIT_WAIT).ok(),
             |run| run.code,
             true,
         )
@@ -306,7 +345,8 @@ impl History<'_> {
         input: Vec<u8>,
     ) -> Option<crate::worktree::git::RawRun> {
         self.answer(
-            crate::worktree::git::run_with_input(self.root, args, input, GIT_WAIT).ok(),
+            crate::worktree::git::run_with_input(self.root, &self.pinned(args), input, GIT_WAIT)
+                .ok(),
             |run| run.code,
             false,
         )

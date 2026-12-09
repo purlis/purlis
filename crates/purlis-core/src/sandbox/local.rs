@@ -204,15 +204,22 @@ fn seen(folder: &Path) -> Option<Seen> {
 
 /// **The identity of the `.git` that stands at the plane root `root` now** (#8761), as the record
 /// of it in `app/anchored-planes/` holds it: its volume's UUID and inode as a clone key names them
-/// ([`Seen`]), the `.git` itself never followed. `None` where no `.git` stands there; the error
-/// where one does and cannot be looked at, or this platform says nothing that tells one `.git`
-/// from another. Where there is no inode (not unix), its creation time, which a `.git` made
-/// again does not keep.
+/// ([`Seen`]), the `.git` itself never followed. `None` where no `.git` stands in the folder
+/// there; the error where one does and cannot be looked at, where the root is no folder that
+/// is there (#8978: a root gone is not a root with no `.git`), or this platform says nothing
+/// that tells one `.git` from another. Where there is no inode (not unix), its creation time,
+/// which a `.git` made again does not keep.
 pub(crate) fn root_git_identity(root: &Path) -> Result<Option<String>, ()> {
-    let dot_git = super::real(root).join(".git");
+    let real = super::real(root);
+    let dot_git = real.join(".git");
     let meta = match std::fs::symlink_metadata(&dot_git) {
         Ok(meta) => meta,
-        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => {
+            return match std::fs::metadata(&real) {
+                Ok(folder) if folder.is_dir() => Ok(None),
+                _ => Err(()),
+            };
+        }
         Err(_) => return Err(()),
     };
     #[cfg(unix)]

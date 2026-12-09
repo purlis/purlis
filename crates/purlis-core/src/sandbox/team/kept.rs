@@ -61,6 +61,11 @@ pub(super) struct Stamp {
     pub(super) grafts: bool,
     /// The SHA-256 of the `shallow` file, or none where the repository is not shallow.
     pub(super) shallow: Option<[u8; 32]>,
+    /// The repository all of this was read from, its top and git directory, as
+    /// [`crate::worktree::git::head::open_own`] opened and checked it: the project's own, and at
+    /// an anchored root the `.git` purlis recorded. The history read is pinned to it (#9173), so
+    /// git is not asked again to find what this read already found.
+    pub(super) held: (PathBuf, PathBuf),
 }
 
 /// An arrival as it was read (none where no commit turns the sandbox off), and what from.
@@ -70,10 +75,11 @@ type Kept = (Stamp, Option<Arrival>);
 static KEPT: LazyLock<Mutex<HashMap<PathBuf, Kept>>> = LazyLock::new(Default::default);
 
 /// What the arrival of the off in the project at `root` would be read from now, or none where
-/// purlis cannot say: no repository [`crate::worktree::git::head::open`] reads there, no commit
-/// at `HEAD`, or a file it cannot read.
+/// purlis cannot say: no repository [`crate::worktree::git::head::open_own`] reads there (the
+/// project's own, and at an anchored root only the `.git` purlis recorded, #8761, #8978), no
+/// commit at `HEAD`, or a file it cannot read.
 pub(super) fn stamp(root: &Path) -> Option<Stamp> {
-    let head = crate::worktree::git::head::open(root)?;
+    let head = crate::worktree::git::head::open_own(root)?;
     let at = head.path_of(&crate::names::manifest(root))?;
     let manifest = head.entry(&at)?.map(|entry| entry.object_id());
     let repo = head.repo();
@@ -93,6 +99,7 @@ pub(super) fn stamp(root: &Path) -> Option<Stamp> {
         upstream: super::super::local::fetched_upstream(root),
         grafts: repo.common_dir().join("info/grafts").try_exists().ok()?,
         shallow,
+        held: head.held(),
     })
 }
 

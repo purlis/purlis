@@ -1807,6 +1807,33 @@ fn in_a_clone_a_move_run_below_its_top_is_judged() {
     assert_eq!(Asked.top(&f.root), Top::NoRepository);
 }
 
+/// #8978: **a folder purlis cannot look into is not one in no repository**. The guard's walk
+/// once read a folder it could not search as holding no `.git`, and the move went ahead
+/// unchecked; it is unread, so a move from another commit does not start there. A folder that
+/// is not there holds none.
+#[cfg(unix)]
+#[test]
+fn a_folder_the_guard_cannot_look_into_is_unread_not_one_in_no_repository() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let shut = dir.path().join("shut");
+    std::fs::create_dir_all(&shut).unwrap();
+    let missing = dir.path().join("missing");
+    assert_eq!(Asked.top(&missing.to_string_lossy()), Top::NoRepository);
+    let set = |mode: u32| std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(mode));
+    set(0o600).unwrap();
+    let looked = std::fs::symlink_metadata(shut.join(".git"));
+    let kept_out =
+        matches!(&looked, Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied);
+    let top = Asked.top(&shut.to_string_lossy());
+    set(0o700).unwrap();
+    if !kept_out {
+        // Run where a mode holds no one back (as root): there is nothing to see.
+        return;
+    }
+    assert!(matches!(top, Top::Unread(_)), "{top:?}");
+}
+
 // What the independent review of the arm found (PR 1933, P1 to P9).
 
 /// A folder with no commit yet has nothing to compare with: git writes the whole tree of the

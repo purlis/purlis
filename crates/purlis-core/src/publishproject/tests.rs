@@ -975,7 +975,11 @@ fn publish_asks_the_window_about_its_chats_once_the_git_stands_and_before_git_fi
     });
     let said = std::sync::Arc::clone(&seen);
     made_holding(dir.path(), Some(&hold), move |point, _| {
-        said.lock().unwrap().push(point.to_owned());
+        // "walk" is the folder walk's own point (#8978), reached by every git purlis runs:
+        // this test is about Publish's.
+        if point != "walk" {
+            said.lock().unwrap().push(point.to_owned());
+        }
     })
     .expect("made");
     assert_eq!(*seen.lock().unwrap(), ["hold:true", "init", "config"]);

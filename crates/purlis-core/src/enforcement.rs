@@ -1066,7 +1066,8 @@ pub fn committed_files(root: &Path, files: &[&[&'static str]]) -> Vec<Committed>
         });
     }
     // Where git does not find and read the `.git` purlis found (a `HEAD` that names nothing,
-    // another user's repository, a link purlis will not follow), it does not read as the plane's.
+    // another user's repository, a link purlis will not follow), it does not read as the plane's;
+    // where purlis could not look, it says that (#8978).
     let held = match held_repository(root) {
         Ok(held) => held,
         Err(why) => {
@@ -1348,8 +1349,8 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// top and its git directory, to which every git call of a committed read is held, so git never
 /// reads another `.git` than the first one purlis finds up from `root` (git skips one that is
 /// no repository, an empty folder, and goes on up). None where no `.git` stands at or above
-/// `root`, as the walk that looked found it ([`crate::worktree::link::of_own`]); the error where
-/// purlis will not follow the folder's link, or could not look.
+/// `root`, as the walk that looked found it ([`crate::worktree::link::of_own`]); the error, the
+/// sentence that says why, where purlis will not follow the folder's link, or could not look.
 ///
 /// **A clone is one git itself finds and reads at its top**: naming a git directory outright
 /// skips git's ownership check (`safe.directory`), so git is first asked unpinned where its git
@@ -1359,12 +1360,14 @@ fn folders_to(root: &Path) -> Result<(PathBuf, Vec<String>), String> {
 /// link to a git directory nothing keeps for the plane is the error, so the read is strict.
 /// **And only one the plane's record holds, as found** (#8761): the repository purlis found is
 /// checked after it was found ([`crate::secrets::answers::opened_as_recorded`]), so a `.git` put
-/// there after the check of the record is the error too.
+/// there after the check of the record is the error too; and so is no repository found where the
+/// record names a `.git` ([`crate::secrets::answers::none_as_recorded`]).
 ///
 /// The error is the sentence the strict read says: the record's ([`crate::secrets::answers`]),
-/// a `.git` between the plane and its repository's top among them, or [`NOT_ITS_REPOSITORY`].
+/// a `.git` between the plane and its repository's top among them, [`NOT_GITS`], or why the walk
+/// could not look.
 pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
-    let held = found_repository(root).map_err(|()| NOT_ITS_REPOSITORY)?;
+    let held = found_repository(root)?;
     if let Some((top, _)) = &held {
         crate::secrets::answers::opened_as_recorded(root, top)?;
     }
@@ -1372,7 +1375,7 @@ pub(crate) fn held_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>,
 }
 
 /// What the committed read says where git does not find and read the `.git` purlis found.
-const NOT_ITS_REPOSITORY: &str = "git does not read the plane's .git as its repository";
+pub(crate) const NOT_GITS: &str = "git does not read the plane's .git as its repository";
 
 /// **Why the committed policy of the plane root `root` reads strict for its repository** (#8761,
 /// #8892), or `None` where its repository is the one purlis recorded: the sentence the read says
@@ -1391,7 +1394,7 @@ pub fn root_git_refused(root: &Path) -> Option<&'static str> {
 }
 
 /// [`held_repository`], before the repository found is checked against the plane's record.
-fn found_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
+fn found_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
     use crate::worktree::link::{self, Link};
     match link::of_own(root) {
         Ok(Link::Clone { top }) => {
@@ -1401,20 +1404,21 @@ fn found_repository(root: &Path) -> Result<Option<(PathBuf, PathBuf)>, ()> {
             // top would otherwise never be read as its repository's (#8388).
             let found =
                 crate::worktree::git::run(&top, &["rev-parse", "--absolute-git-dir"], GIT_WAIT)
-                    .map_err(|_| ())?;
+                    .map_err(|_| NOT_GITS)?;
             let same = found.ok()
                 && matches!(
                     (std::fs::canonicalize(found.line()), std::fs::canonicalize(&git_dir)),
                     (Ok(theirs), Ok(ours)) if theirs == ours
                 );
             if !same {
-                return Err(());
+                return Err(NOT_GITS);
             }
             Ok(Some((top, git_dir)))
         }
         Ok(Link::Linked { top, git_dir }) => Ok(Some((top, git_dir))),
-        Ok(Link::None) => Ok(None),
-        Err(_) => Err(()),
+        // No `.git` found where the plane's record names one is the error (review of #8978).
+        Ok(Link::None) => crate::secrets::answers::none_as_recorded(root).map(|()| None),
+        Err(why) => Err(why),
     }
 }
 

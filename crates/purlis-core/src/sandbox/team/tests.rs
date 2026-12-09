@@ -905,7 +905,10 @@ fn the_read_asks_for_the_commit_stamped() {
         .trim()
         .to_owned();
     fetched(root.path(), &bob);
-    let history = History::read_from(root.path(), Some(&stamp));
+    let held = crate::enforcement::held_repository(root.path())
+        .expect("the project's repository")
+        .expect("a repository");
+    let history = History::read_from(root.path(), Some(&stamp), &held);
     assert_eq!(
         history.upstream.as_deref(),
         Some(sha.as_str()),
@@ -1080,4 +1083,117 @@ fn a_shallow_clone_s_first_parent_present_with_its_tree_missing_is_unanswered() 
     assert!(history.shallow);
     assert_eq!(written_arrival(&history, &sha), None);
     assert!(!history.answered(), "the parent's tree is missing");
+}
+
+/// #8978: **an off is read only from the `.git` purlis recorded at an anchored project's
+/// root** (#8761): a `.git` it holds no record of, or one other than the one recorded, turns
+/// nothing off, so nobody is asked; and the read is never kept under a stamp of that
+/// repository. The `.git` recorded is read as before.
+#[test]
+fn an_off_in_a_git_purlis_did_not_record_at_an_anchored_root_turns_nothing_off() {
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let root = project(OFF, "Ada Lovelace");
+    let sha = head(root.path());
+    fetched(root.path(), &sha);
+    for record in [None, Some("none")] {
+        crate::secrets::answers::listed_for_test(root.path(), record);
+        assert_eq!(kept::stamp(root.path()), None, "{record:?}: stamped");
+        let off = team_off(root.path());
+        assert_eq!(off, TeamOff::NotCommitted, "{record:?}");
+    }
+    crate::secrets::answers::recorded_for_test(root.path());
+    assert!(kept::stamp(root.path()).is_some(), "the recorded .git");
+    let off = team_off(root.path());
+    assert_eq!(
+        upstream(&off).map(|a| a.commit.as_str()),
+        Some(sha.as_str())
+    );
+}
+
+/// Review of #8978: **an off is read only from the repository the plane's record holds, as
+/// found**. A nested plane recorded with no `.git` of its own reads its anchored top's
+/// repository; a repository a chat puts in a folder between the two is found first going up,
+/// and no commit of it turns the sandbox off.
+#[test]
+fn an_off_in_a_git_planted_between_a_nested_plane_and_its_top_turns_nothing_off() {
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let top = tempfile::tempdir().unwrap();
+    let between = top.path().join("between");
+    let inner = between.join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    let commit_in = |repo: &Path, file: &str, author: &str| {
+        let made = crate::testgit::run(repo, &["init", "-q"]);
+        assert!(made.ok(), "{made:?}");
+        let added = crate::testgit::run(repo, &["add", file]);
+        assert!(added.ok(), "{added:?}");
+        let name = format!("user.name={author}");
+        let args = ["-c", &name, "-c", "user.email=someone@example.invalid"];
+        let ran = crate::testgit::run(repo, &[&args[..], &["commit", "-q", "-m", "off"]].concat());
+        assert!(ran.ok(), "{ran:?}");
+        head(repo)
+    };
+    std::fs::write(inner.join("charter.toml"), OFF).unwrap();
+    let sha = commit_in(top.path(), "between/inner/charter.toml", "Ada Lovelace");
+    fetched(&inner, &sha);
+    crate::secrets::answers::recorded_for_test(top.path());
+    crate::secrets::answers::recorded_for_test(&inner);
+    let off = team_off(&inner);
+    assert_eq!(
+        upstream(&off).map(|a| a.author.as_str()),
+        Some("Ada Lovelace"),
+        "{off:?}"
+    );
+
+    commit_in(&between, "inner/charter.toml", "Mallory");
+    assert_eq!(team_off(&inner), TeamOff::NotCommitted);
+}
+
+/// #9230: **the history is pinned to the repository the stamp holds**, so that is the one
+/// [`crate::enforcement::held_repository`] pins it to where nothing was stamped: a clone's
+/// `.git`, a worktree's entry in its clone, and the repository a nested plane is in.
+#[test]
+fn the_stamp_holds_the_repository_held_repository_holds() {
+    let _home = crate::sandbox::local::OwnConfigHome::new();
+    let held_alike = |root: &Path| {
+        let stamp = kept::stamp(root).expect("stamped");
+        let held = crate::enforcement::held_repository(root).expect("the project's repository");
+        assert_eq!(Some(stamp.held), held, "{}", root.display());
+    };
+
+    let clone = project(OFF, "Ada Lovelace");
+    let clone_root = std::fs::canonicalize(clone.path()).unwrap();
+    held_alike(&clone_root);
+
+    let away = tempfile::tempdir().unwrap();
+    let worktree = std::fs::canonicalize(away.path()).unwrap().join("worktree");
+    let added = crate::testgit::run(
+        &clone_root,
+        &["worktree", "add", "-q", &worktree.to_string_lossy()],
+    );
+    assert!(added.ok(), "{added:?}");
+    held_alike(&worktree);
+
+    let top = tempfile::tempdir().unwrap();
+    let top_root = std::fs::canonicalize(top.path()).unwrap();
+    let inner = top_root.join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("charter.toml"), OFF).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "inner/charter.toml"],
+        &[
+            "-c",
+            "user.name=Ada Lovelace",
+            "-c",
+            "user.email=someone@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "a nested plane",
+        ],
+    ] {
+        let ran = crate::testgit::run(&top_root, args);
+        assert!(ran.ok(), "{args:?}: {ran:?}");
+    }
+    held_alike(&inner);
 }
