@@ -415,7 +415,11 @@ fn executed(call: &str) -> Option<String> {
     if name.starts_with('/') {
         return Some(name.to_owned());
     }
-    let dir = named_by_descriptor(rest.split(", ").next()?)?;
+    // Where the folder's descriptor is not decoded, the name itself, whose base is still the
+    // program's.
+    let Some(dir) = rest.split(", ").next().and_then(named_by_descriptor) else {
+        return Some(name.to_owned());
+    };
     Some(if name.is_empty() {
         dir.to_owned()
     } else {
