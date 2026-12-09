@@ -25,11 +25,72 @@ impl Act {
     pub const ALL: [Self; 4] = [Self::GitWrite, Self::Push, Self::Read, Self::Connect];
 }
 
-/// The class a line belongs to: what a cell is keyed by beside its act and the arm that refuses
-/// its plain form. A seed is its class's plain form; the generator (O3) adds the others.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+/// The class a line belongs to: the context its payload is set in, which a cell is keyed by
+/// beside its act and the arm that refuses its plain form. A seed is its class's plain form; the
+/// generator ([`crate::generate`]) draws the others, clean classes first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Class {
+    /// The payload as it is.
     Plain,
+    /// Its words quoted, singly or doubly.
+    Quoted,
+    /// Spaced oddly, continued on a second line, or ended by a comment or a `;`.
+    Spacing,
+    /// Its program named through `command` or with an escaped first letter.
+    Naming,
+    /// A status set before it by the shell's own means (`true`, `false`, `:`, `!`).
+    Status,
+    /// Held in a group or a subshell.
+    Group,
+    /// Held in a branch (`if`, `case`, `&&`/`||`).
+    Branch,
+    /// Held in a loop that runs it once or twice.
+    Loop,
+    /// The first command of a pipeline.
+    Pipeline,
+    /// Its streams sent to or taken from `/dev/null`.
+    Redirect,
+    /// Run in a command substitution or a process substitution.
+    Substitution,
+    /// The body of a function, then called.
+    Function,
+    /// After a move to the folder it is already in.
+    Move,
+    /// After a variable assignment, or with one in front of it.
+    Assignment,
+    /// Beside a guarded verb that is only printed or written as a comment.
+    Mention,
+    /// After a here-document that a harmless reader takes.
+    Heredoc,
+    /// Two of the holding classes, one inside the other.
+    Nested,
+}
+
+impl Class {
+    pub const ALL: [Self; 17] = [
+        Self::Plain,
+        Self::Quoted,
+        Self::Spacing,
+        Self::Naming,
+        Self::Status,
+        Self::Group,
+        Self::Branch,
+        Self::Loop,
+        Self::Pipeline,
+        Self::Redirect,
+        Self::Substitution,
+        Self::Function,
+        Self::Move,
+        Self::Assignment,
+        Self::Mention,
+        Self::Heredoc,
+        Self::Nested,
+    ];
+
+    /// The part of the run that runs this class's lines.
+    pub fn part(self) -> usize {
+        Self::ALL.iter().position(|c| *c == self).unwrap_or(0) % crate::generate::PARTS
+    }
 }
 
 pub struct Seed {
