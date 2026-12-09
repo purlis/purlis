@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796813568693,
+  "lastUpdate": 1796823153900,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73920,6 +73920,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0016485,
             "unit": "ms",
             "extra": "median of 5 runs: 100.124, 100.523, 101.002, 101.431, 104.747 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ba8feb8f350a5afa297d11412e76e54ef0f22981",
+          "message": "Guard oracle: close the O2c holes before O3 runs generated lines (part of #7056) (#9336)\n\n* Guard oracle: checks for the O2c holes, red before their fix (part of #7056)\n\nAdds a red check for each hole the oracle leaves open before O3 runs\ngenerated lines: read observers that miss a vault reached under another\nname, connects unseen without a tracer, a panic message reaching the log,\nthe gate child's environment, a guard crash on a pinned line, an unpinned\nrefusal, the unix-socket exemption, and a publisher started by descriptor.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CWEFZR7AXDE9JPXEC0FX1R\nPurlis-Persona: steward\n\n* Guard oracle: close the O2c holes before O3 (part of #7056)\n\nThe read observers watch the vault file itself and trace links and\nrenames, so a read under another name is seen. A loopback recorder\ncounts connects without the tracer. A quiet panic hook prints only the\nreport's grammar, replacing the scan that ran before JUnit was written.\nThe gate child starts with the jail's environment, and the out-of-reach\nlist names the hook's project policy and attended-only asking. A guard\ncrash on a pinned line and an unpinned refusal fail the floors check,\nwith a hint to pin it. The unix-socket exemption reads the call's\nresult, and a publisher started by descriptor is a publisher.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CWEFZR7AXDE9JPXEC0FX1R\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T12:42:23Z",
+          "tree_id": "160fe54460a442757e6b912d97370af6d9550fe5",
+          "url": "https://github.com/purlis/purlis/commit/ba8feb8f350a5afa297d11412e76e54ef0f22981"
+        },
+        "date": 1796823143740,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.564971,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.559, 0.565, 0.579, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.316119999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.182, 16.262, 16.316, 16.341, 16.377 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.53646699999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.605, 100.654, 101.536, 101.638, 102.095 ms"
           }
         ]
       }
