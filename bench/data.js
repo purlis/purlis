@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796783451990,
+  "lastUpdate": 1796784158438,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73500,6 +73500,48 @@ window.BENCHMARK_DATA = {
             "value": 101.65193099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.733, 101.243, 101.652, 101.693, 102.423 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "06dd9a30b1e6886756ead49c1ec07f0535d21796",
+          "message": "fake-forge GitLab: issues, labels, milestones and close on merge (part of #740) (#9304)\n\nGitLab mode serves a project's issues (list with state, labels, milestone\nand search filters and pagination, read, create, update, notes), labels\n(list with counts, create), milestones (list, read, create, update, their\nissues) and issues_statistics, and closes the issues a merge request into\nmain names after a closing word when it merges. Tests hold the issue and\nnote answers to the shapes of the contract suite's GitLab recordings, and\nreplay glab's issue commands with no unknown row.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BY0C32HA3YJNQ1YD8RVS8S\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T01:56:46Z",
+          "tree_id": "58c5c2368e031ce0355894676d0c2e5afa71ae2d",
+          "url": "https://github.com/purlis/purlis/commit/06dd9a30b1e6886756ead49c1ec07f0535d21796"
+        },
+        "date": 1796784147422,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7025475,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.681, 0.692, 0.703, 0.712, 0.737 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.651743500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.472, 16.582, 16.652, 16.710, 16.794 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.710786,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.475, 101.660, 101.711, 102.009, 102.804 ms"
           }
         ]
       }
