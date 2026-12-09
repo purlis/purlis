@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796823153900,
+  "lastUpdate": 1796834037148,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73962,6 +73962,48 @@ window.BENCHMARK_DATA = {
             "value": 101.53646699999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.605, 100.654, 101.536, 101.638, 102.095 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "23e81d0c4469a13bf281b2acf707264eab8c55e6",
+          "message": "Last commit follow-ups: detached rows, borrowed objects said only where they are why, delta bounds (#9112, replaces #9138) (#9379)\n\n#9138's changes (d657054c5a..2facae6299) onto current main, with its review's fixes:\n\n- borrows_objects is set only where the store was refused for its\n  alternates file (Unread::Borrows); a commit refused for its own reason\n  in a borrowing clone is Unread::Other, and no extra read is counted.\n- The bound's docs say what gix-pack 0.78 does: one buffer of twice the\n  chain's largest object plus every delta's bytes, under most, so a\n  delta-stored commit over about most/2 is refused.\n- Hand-made packs: ref- and ofs-delta cycles, a chain of 50 and 51,\n  and declared sizes of 2^40.\n- The 40-digit check's survival as a mutant is proved at the check.\n- bindings.ts and uiRpc.ts regenerated.\n- A changes fragment.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9CS2VTY7BXZHQZJEVCGA41N\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T15:41:51Z",
+          "tree_id": "15221c90498abef0171e933e9d396f0b1afcd4e1",
+          "url": "https://github.com/purlis/purlis/commit/23e81d0c4469a13bf281b2acf707264eab8c55e6"
+        },
+        "date": 1796834024953,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6984079999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.684, 0.687, 0.698, 0.706, 0.714 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.480252,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.140, 16.370, 16.480, 16.660, 16.661 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.723061,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.411, 101.551, 101.723, 101.932, 102.364 ms"
           }
         ]
       }
