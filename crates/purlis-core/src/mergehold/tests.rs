@@ -367,6 +367,56 @@ fn a_slow_checks_read_is_unknown_and_the_ask_is_still_raised() {
     );
 }
 
+/// #9317: a head the forge gives later than the hook's wait, as GitHub's pull request read does
+/// on a cold connection, is read where no hook waits: a merge the route hands over, and the
+/// window's re-reads. Red where they were read within the hook's [`THE_FORGE_IS_READ_WITHIN`].
+#[test]
+fn a_cold_head_read_slower_than_the_hooks_wait_is_read_off_the_hook() {
+    let rules = serde_json::json!({"code": 0, "err": "", "out": "[]"});
+    let backend = github_over(std::sync::Arc::new(Slow {
+        recorded: recorded(request_12(rules)),
+        slow: "pulls/12",
+        late: THE_FORGE_IS_READ_WITHIN + std::time::Duration::from_millis(600),
+    }));
+
+    let read = read(
+        std::sync::Arc::from(backend),
+        "o/r",
+        12,
+        THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+        40,
+    );
+
+    let read = read.expect("a cold head read fits the wait off the hook");
+    assert_eq!(read.at.sha, HEAD);
+}
+
+/// #9317: a head read past its wait says which read it was and how long it was waited for, so a
+/// refused merge names what to look at.
+#[test]
+fn a_head_read_past_its_wait_names_the_read_and_the_wait() {
+    let rules = serde_json::json!({"code": 0, "err": "", "out": "[]"});
+    let backend = github_over(std::sync::Arc::new(Slow {
+        recorded: recorded(request_12(rules)),
+        slow: "pulls/12",
+        late: std::time::Duration::from_millis(800),
+    }));
+
+    let why = read(
+        std::sync::Arc::from(backend),
+        "o/r",
+        12,
+        std::time::Duration::from_millis(100),
+        40,
+    )
+    .expect_err("the head came too late");
+
+    assert!(
+        why.contains("request #12 of o/r") && why.contains("head") && why.contains("100ms"),
+        "{why}"
+    );
+}
+
 /// A ruleset read the forge fails is unknown, in its words, never none.
 ///
 /// A pin (Q208, Q252): it was never seen red, since the read already kept the forge's error.

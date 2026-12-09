@@ -156,8 +156,15 @@ pub(crate) trait Project {
     /// The merge asks the project holds.
     fn holds(&self) -> &MergeHolds;
     /// Request `number` of the repo `on` names, as the forge says it stands, read with the
-    /// app's own login ([`mergehold::read`]) within [`mergehold::THE_FORGE_IS_READ_WITHIN`].
-    fn read(&self, on: &OnForge, number: u64) -> Result<mergehold::Read, String>;
+    /// app's own login ([`mergehold::read`]) within `within`: the hook's
+    /// [`mergehold::THE_FORGE_IS_READ_WITHIN`] where a hook waits on it, else
+    /// [`mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN`] (#9317).
+    fn read(
+        &self,
+        on: &OnForge,
+        number: u64,
+        within: std::time::Duration,
+    ) -> Result<mergehold::Read, String>;
     /// Writes one stop of chat `chat` into the event log.
     fn record(&self, chat: u32, stop: Stop);
     /// The asks may have moved.
@@ -194,12 +201,17 @@ impl Project for Held {
         self.merge_holds()
     }
 
-    fn read(&self, on: &OnForge, number: u64) -> Result<mergehold::Read, String> {
+    fn read(
+        &self,
+        on: &OnForge,
+        number: u64,
+        within: std::time::Duration,
+    ) -> Result<mergehold::Read, String> {
         mergehold::read(
             on.backend().into(),
             &on.path,
             number,
-            mergehold::THE_FORGE_IS_READ_WITHIN,
+            within,
             crate::sandboxing::now_secs(),
         )
     }
@@ -304,8 +316,20 @@ pub(crate) fn found(root: &Path, ask: &MergeAsk) -> Result<(OnForge, Repo), Stri
 /// merge ask is one more thing a chat puts before the person, and a separate allowance would
 /// let a chat fill the person's Asks twice as fast. A refusal by the rate is said and recorded.
 pub fn asked(held: &Weak<Held>, ask: &MergeAsk) -> Answer {
+    asked_within(held, ask, mergehold::THE_FORGE_IS_READ_WITHIN)
+}
+
+/// **The forge route held a merge** and hands its request over, as [`asked`] does for a hook.
+/// No hook waits on it (the chat's own request does), so the forge is read for as long as a
+/// cold read takes ([`mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN`], #9317).
+pub fn handed(held: &Weak<Held>, ask: &MergeAsk) -> Answer {
+    asked_within(held, ask, mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN)
+}
+
+/// [`asked`], the forge read within `within`.
+fn asked_within(held: &Weak<Held>, ask: &MergeAsk, within: std::time::Duration) -> Answer {
     let answered = match held.upgrade() {
-        Some(project) => answer(project.as_ref(), ask),
+        Some(project) => answer_within(project.as_ref(), ask, within),
         None => Answer::No {
             why: "this project has been closed.".to_owned(),
         },
@@ -375,7 +399,13 @@ fn watched_once(project: &dyn Project) -> bool {
     }
     let read = |key: &MergeKey| {
         let on = holds.forge_for(key)?;
-        let read = project.read(&on, key.number).ok()?;
+        let read = project
+            .read(
+                &on,
+                key.number,
+                mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            )
+            .ok()?;
         let now = key_at(key, &read.at).ok()?;
         Some((now, read.facts))
     };
@@ -487,9 +517,13 @@ pub fn pushed(held: &Held, chat: u32, workspace: &str, repo: &str, piece: &str, 
     }
 }
 
-/// [`asked`], of `project`.
-pub(crate) fn answer(project: &dyn Project, ask: &MergeAsk) -> Answer {
-    match raise(project, ask) {
+/// [`asked`], of `project`, the forge read within `within`.
+pub(crate) fn answer_within(
+    project: &dyn Project,
+    ask: &MergeAsk,
+    within: std::time::Duration,
+) -> Answer {
+    match raise(project, ask, within) {
         Ok(said) => Answer::MergeHeld { said },
         Err(why) => {
             tracing::warn!(
@@ -503,7 +537,11 @@ pub(crate) fn answer(project: &dyn Project, ask: &MergeAsk) -> Answer {
 
 /// Raises chat `ask.chat`'s merge ask, and answers what the chat is told; or why nobody was
 /// asked.
-fn raise(project: &dyn Project, ask: &MergeAsk) -> Result<String, String> {
+fn raise(
+    project: &dyn Project,
+    ask: &MergeAsk,
+    within: std::time::Duration,
+) -> Result<String, String> {
     let chat = ask.chat;
     if !project.is_open(chat) {
         return Err(format!("chat {chat} is not one this app has open."));
@@ -519,7 +557,7 @@ fn raise(project: &dyn Project, ask: &MergeAsk) -> Result<String, String> {
     let holds = project.holds();
     let resolve = |request: &Request| -> Result<(MergeKey, mergehold::Facts), String> {
         let read = project
-            .read(&on, request.number)
+            .read(&on, request.number, within)
             .map_err(|why| format!("purlis could not read it from the forge ({why})."))?;
         let key = MergeKey {
             repo: repo.clone(),
@@ -703,7 +741,11 @@ pub(crate) fn viewed(
     let holds = project.holds();
     let (key, on) = waiting(holds, session, repo, number, head)?;
     let read = project
-        .read(&on, u64::from(number))
+        .read(
+            &on,
+            u64::from(number),
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+        )
         .map_err(|why| format!("purlis could not read it from the forge ({why})."))?;
     if read.at.sha != key.head.as_str() || read.at.base != key.base.as_str() {
         // Its row is redrawn where the request is now (Q242), which nobody has viewed; that
@@ -742,7 +784,11 @@ pub(crate) fn reread(
     let holds = project.holds();
     let (was, on) = waiting(holds, session, repo, number, head)?;
     let read = project
-        .read(&on, u64::from(number))
+        .read(
+            &on,
+            u64::from(number),
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+        )
         .map_err(|why| format!("purlis could not read it from the forge again ({why})."))?;
     let now = key_at(&was, &read.at).map_err(|why| why.to_string())?;
     let refreshed = holds
