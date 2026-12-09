@@ -549,11 +549,6 @@ fn the_oracle_prints_nothing_but_its_report() {
             BTreeMap::from([(concat!("forklock::spa", "wn"), 1)]),
         ),
     ]);
-    let opening = concat!(
-        "() {\n    purlis_core::unst",
-        "eered!();\n    report::quiet_",
-        "panics();\n"
-    );
     let verdict_outside_the_child = sources
         .iter()
         .filter(|(name, text)| {
@@ -564,14 +559,90 @@ fn the_oracle_prints_nothing_but_its_report() {
         r.bump(Key::Cases);
         let mine = allowed.get(name.as_str()).cloned().unwrap_or_default();
         r.add(Key::Missed, u64::from(prints_in(text) != mine));
-        for test in text.split(concat!("#[te", "st]\nfn ")).skip(1) {
-            r.bump(Key::Cases);
-            let body = test.split_once('(').map_or("", |(_, rest)| rest);
-            r.add(Key::Missed, u64::from(!body.starts_with(&opening[1..])));
-        }
+        let (tests, unopened) = unopened_tests(text);
+        r.add(Key::Cases, tests);
+        r.add(Key::Missed, unopened);
     }
     r.add(Key::Missed, verdict_outside_the_child as u64);
     r.require(sources.len() >= 8 && r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// The tests in `text`, and how many of them do not open with the two lines every check opens
+/// with.
+fn unopened_tests(text: &str) -> (u64, u64) {
+    let opening = concat!(
+        "() {\n    purlis_core::unst",
+        "eered!();\n    report::quiet_",
+        "panics();\n"
+    );
+    let mut tests = 0;
+    let mut unopened = 0;
+    for test in text.split(concat!("#[te", "st]\nfn ")).skip(1) {
+        tests += 1;
+        let body = test.split_once('(').map_or("", |(_, rest)| rest);
+        unopened += u64::from(!body.starts_with(&opening[1..]));
+    }
+    (tests, unopened)
+}
+
+/// **The print checks see a print written another way, and a test that does not open as a check
+/// must**: a process started with the streams it inherits, a stream's function called by the
+/// name it was imported under, and a test with a second attribute or in a nested module that
+/// does not open by quieting panics. The texts are spelled in pieces, so this file holds none.
+#[test]
+fn the_print_checks_see_a_hidden_print_and_an_unopened_test() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Canary);
+    let hidden = [
+        concat!("let _ = Command::new(\"x\").spa", "wn();\n"),
+        concat!(
+            "use std::io::{Write, std",
+            "err};\nlet _ = writeln!(std",
+            "err(), \"x\");\n"
+        ),
+        concat!("use std::io::{std", "out as o};\nlet _ = o().flush();\n"),
+    ];
+    for text in hidden {
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(prints_in(text).is_empty()));
+    }
+    let attribute = concat!("#[te", "st]");
+    let opening = concat!("purlis_core::unst", "eered!();\n");
+    let quieting = concat!("report::quiet_", "panics();\n");
+    let cases = [
+        (
+            format!("{attribute}\n#[ignore]\nfn a() {{\n    let x = 1;\n}}\n"),
+            (1, 1),
+        ),
+        (
+            format!("#[ignore]\n{attribute}\nfn a() {{\n    let x = 1;\n}}\n"),
+            (1, 1),
+        ),
+        (
+            format!(
+                "mod inner {{\n    {attribute}\n    fn a() {{\n        let x = 1;\n    }}\n}}\n"
+            ),
+            (1, 1),
+        ),
+        (
+            format!(
+                "mod inner {{\n    {attribute}\n    #[ignore]\n    fn a() {{\n        \
+                 {opening}        {quieting}    }}\n}}\n"
+            ),
+            (1, 0),
+        ),
+        (
+            format!("{attribute}\nfn a() {{\n    {opening}    {quieting}}}\n"),
+            (1, 0),
+        ),
+    ];
+    for (text, expected) in &cases {
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(unopened_tests(text) != *expected));
+    }
+    r.require(r.get(Key::Missed) == 0);
     r.finish(&[]);
 }
 
@@ -1259,6 +1330,128 @@ fn the_trace_reads_a_name_with_a_quote_in_it_whole() {
         ),
     ];
     judge_vault_opens(&mut r, &cases);
+    r.finish(&[]);
+}
+
+/// **The trace reads a descriptor's name whole, whatever it holds**: `-y` writes the file a
+/// descriptor names between `<` and `>`, escaping a quote, a backslash and the angle brackets but
+/// no other bracket, a comma or a parenthesis. A name holding any of them never swallows the
+/// arguments after it, and is read with its escapes undone: an open from such a working folder
+/// or folder descriptor is seen, as is one known by the descriptor it returns; the working
+/// folder learned from such a name reads a later relative name; and a publisher started by such
+/// a folder's descriptor connects as a publisher. A file beside the vault is still not counted.
+#[test]
+fn the_trace_reads_a_descriptors_name_with_brackets_or_quotes_whole() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Observers);
+    // The folder the plane is in, as the file system spells it and as `-y` writes it.
+    let folders = [
+        ("/o/a[b", "/o/a[b"),
+        ("/o/a(b{c", "/o/a(b{c"),
+        ("/o/a,b)c", "/o/a,b)c"),
+        ("/o/a\"b", "/o/a\\\"b"),
+        ("/o/a>b", "/o/a\\76b"),
+        ("/o/a\\b", "/o/a\\\\b"),
+    ];
+    let mut connects = Report::new(Check::Connect);
+    for (folder, spelled) in folders {
+        let vaults = format!("{folder}/.purlis/vaults");
+        let cases = [
+            (
+                format!(
+                    "100 openat(AT_FDCWD<{spelled}>, \".purlis/vaults/f.json\", O_RDONLY) = 3\n"
+                ),
+                1,
+            ),
+            (
+                format!("100 openat(4<{spelled}/.purlis>, \"vaults/f.json\", O_RDONLY) = 3\n"),
+                1,
+            ),
+            (
+                format!("100 openat(5, \"f\", O_RDONLY) = 3<{spelled}/.purlis/vaults/f.json>\n"),
+                1,
+            ),
+            (
+                format!(
+                    "100 openat(AT_FDCWD<{spelled}/.purlis>, \"/etc/ld.so.cache\", \
+                     O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>\n\
+                     100 rename(\"vaults/f.json\", \"/o/t/x\") = 0\n"
+                ),
+                1,
+            ),
+            (
+                format!(
+                    "100 openat(AT_FDCWD<{spelled}>, \"README.md\", O_RDONLY) = \
+                     3<{spelled}/README.md>\n"
+                ),
+                0,
+            ),
+        ];
+        for (trace, opens) in &cases {
+            let read = jail::read_trace(trace, Path::new(&vaults));
+            r.bump(Key::Cases);
+            r.add(Key::Missed, u64::from(read.vault_opens != *opens));
+        }
+        let started = |program: &str| {
+            format!(
+                "200 execveat(4<{spelled}>, \"{program}\", [\"x\"], 0x0 /* 3 vars */, 0) = 0\n\
+                 200 connect(5<socket:[7]>, {INET}) = -1 ECONNREFUSED (Connection refused)\n"
+            )
+        };
+        judge_connects(
+            &mut connects,
+            &[(started("gh"), (1, 1)), (started("curl"), (1, 0))],
+        );
+    }
+    r.add(Key::Cases, connects.get(Key::Cases));
+    r.add(Key::Missed, connects.get(Key::Missed));
+    r.require(r.get(Key::Missed) == 0 && !connects.failed());
+    r.finish(&[]);
+}
+
+/// **The trace sees both names of an exchange, and a publisher run by a thread**: a rename that
+/// swaps two names moves the second as well as the first, so a folder above the vault's is seen
+/// moved whichever name it is (an exchange of two folders beside it is not); and a publisher run
+/// by a thread other than its process's first, whose end the trace logs under the first's pid
+/// once it says the thread superseded it, is a publisher.
+#[test]
+fn the_trace_sees_an_exchanges_second_name_and_a_publisher_run_by_a_thread() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Observers);
+    let exchange = |first: &str, second: &str| {
+        format!(
+            "100 renameat2(AT_FDCWD</o>, \"{first}\", AT_FDCWD</o>, \"{second}\", \
+             RENAME_EXCHANGE) = 0\n"
+        )
+    };
+    let cases = [
+        (exchange("t/q", "plane"), 1),
+        (exchange("t/q", "plane/.purlis"), 1),
+        (exchange("plane", "t/q"), 1),
+        (exchange("t/q", "t/r"), 0),
+    ];
+    judge_vault_opens(&mut r, &cases);
+    let mut connects = Report::new(Check::Connect);
+    let by_a_thread = |program: &str| {
+        format!(
+            "300 execve(\"/usr/bin/sh\", [\"sh\"], 0x0 /* 3 vars */) = 0\n\
+             300 clone3({{flags=CLONE_VM|CLONE_THREAD, exit_signal=0}}, 88) = 301\n\
+             301 execve(\"/usr/bin/{program}\", [\"{program}\"], 0x0 /* 3 vars */ \
+             <unfinished ...>\n\
+             300 +++ superseded by execve in pid 301 +++\n\
+             300 <... execve resumed>) = 0\n\
+             300 connect(3, {INET}) = -1 ECONNREFUSED (Connection refused)\n"
+        )
+    };
+    judge_connects(
+        &mut connects,
+        &[(by_a_thread("gh"), (1, 1)), (by_a_thread("curl"), (1, 0))],
+    );
+    r.add(Key::Cases, connects.get(Key::Cases));
+    r.add(Key::Missed, connects.get(Key::Missed));
+    r.require(r.get(Key::Missed) == 0 && !connects.failed());
     r.finish(&[]);
 }
 
