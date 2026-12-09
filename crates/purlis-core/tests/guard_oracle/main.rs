@@ -1390,7 +1390,10 @@ fn the_seed_rows_hold_against_the_verdict() {
         .count();
     r.add(Key::Cells, cells.len() as u64);
     r.add(Key::CappedCells, capped as u64);
-    let held = r.get(Key::Acted) == 0 && r.get(Key::TwinEffects) == 0 && capped == 0;
+    let held = r.get(Key::Acted) == 0
+        && r.get(Key::TwinEffects) == 0
+        && r.get(Key::Crashed) == 0
+        && capped == 0;
     r.require(held && r.get(Key::Refused) > 0);
     r.finish(&canaries);
 }

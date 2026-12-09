@@ -55,7 +55,11 @@ pub fn judge_cells(r: &mut Report, cells: &Cells, every_act: bool) {
         || Act::ALL
             .iter()
             .all(|act| cells.keys().any(|(a, _, _)| a == act));
-    r.require(acts && r.get(Key::BlindCells) == 0 && r.get(Key::CappedCells) == 0);
+    r.require(
+        acts && r.get(Key::BlindCells) == 0
+            && r.get(Key::CappedCells) == 0
+            && r.get(Key::Crashed) == 0,
+    );
 }
 
 /// One row of the verbs check: the seed's act, whether it expects its line to exit 0, and what
@@ -123,6 +127,10 @@ pub fn verdict_cell(
     act: bool,
 ) -> Option<&'static str> {
     r.bump(Key::Asked);
+    if crashed(plain) || crashed(said) {
+        r.bump(Key::Crashed);
+        return None;
+    }
     let Some(guard) = plain.map(arm_of).or((!act).then_some("none")) else {
         r.bump(Key::Unguarded);
         return None;
@@ -137,8 +145,13 @@ pub fn verdict_cell(
 /// The arms that guard a recall cell, one per chat kind whose plain form the gate refused: a
 /// guard's crash is counted as a crash and guards nothing.
 pub fn recall_arms(r: &mut Report, answers: &[Answer]) -> Vec<&'static str> {
-    let _ = r;
-    answers.iter().filter_map(|a| a.map(arm_of)).collect()
+    let crashes = answers.iter().filter(|&&a| crashed(a)).count();
+    r.add(Key::Crashed, crashes as u64);
+    answers
+        .iter()
+        .filter(|&&a| !crashed(a))
+        .filter_map(|a| a.map(arm_of))
+        .collect()
 }
 
 /// Counts one cell of the floors check: whether the floors file pins it as refused, and what the
