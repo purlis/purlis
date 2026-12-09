@@ -31,12 +31,19 @@
 //!
 //! - **The seed:** `GUARD_ORACLE_SEED`, a decimal `u64`. Unset, a run draws from the fixed public
 //!   seeds, which are clean on main; set, it draws as many seeds from this one, for a list drawn
-//!   privately. A value that is not a seed fails the check ([`generate::seeds_for`]).
+//!   privately. A value that is not a seed fails the check ([`generate::seeds_for`]), and so does
+//!   any value on the CI runner (`CI` and `GITHUB_ACTIONS` set), so a pull request cannot move
+//!   its own run off the public seeds.
 //! - **The generator:** a line's [`Class`] is the context its payload is set in, and a cell is
 //!   keyed by it; the generator draws one line of each class per seed ([`generate::clean_lines`]).
 //! - **The tier:** `GITHUB_EVENT_NAME`. `schedule` draws the nightly's size
 //!   ([`generate::NIGHTLY`]); any other event, or none, the pull request's subset
 //!   ([`generate::PER_PR`]).
+//! - **The marker:** `tools/guard-oracle/whole-list.toml` ([`generate::MARKER_FILE`]). While it
+//!   is in the checkout a pull request's run draws the whole public list, and a merge group's or
+//!   a push's fails, so it never lands. Every pull request that touches the reader path list
+//!   (`tools/guard-oracle/readers.toml`) runs the whole list this way before it lands; the
+//!   landing script checks that it did, from the `seeds=` count of each clean part's report.
 //! - **The venue:** `GUARD_ORACLE_VENUE=linux` turns the checks that run lines on at a Linux
 //!   machine that is not the CI runner (a container with bash, `strace` and inotify), without
 //!   pretending to be CI ([`lines_run_here`]); `on_the_ci_runner` is unchanged beside it.
@@ -88,9 +95,22 @@ fn report(check: Check) -> Report {
 }
 
 fn on_the_ci_runner() -> bool {
-    cfg!(target_os = "linux")
-        && std::env::var_os("CI").is_some()
-        && std::env::var_os("GITHUB_ACTIONS").is_some()
+    cfg!(target_os = "linux") && on_actions()
+}
+
+/// Whether this is a GitHub Actions job, on any system: `CI` and `GITHUB_ACTIONS` set.
+fn on_actions() -> bool {
+    std::env::var_os("CI").is_some() && std::env::var_os("GITHUB_ACTIONS").is_some()
+}
+
+/// The repository's root, from this crate's.
+fn repository_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Whether the marker file ([`generate::MARKER_FILE`]) is in the checkout.
+fn marker_present() -> bool {
+    repository_root().join(generate::MARKER_FILE).exists()
 }
 
 /// The variable that names a venue the line checks run at besides the CI runner: `linux`, for a
@@ -103,12 +123,26 @@ fn lines_run_here() -> bool {
         || (cfg!(target_os = "linux") && std::env::var(VENUE).is_ok_and(|venue| venue == "linux"))
 }
 
-/// The seeds this run draws its generated lines from ([`generate::seeds_for`]), or `None` if
-/// [`generate::SEED`] is set but not a seed.
-fn run_seeds() -> Option<Vec<u64>> {
+/// The seeds this run draws its generated lines from ([`generate::seeds_for`]), or why it draws
+/// none.
+fn run_seeds() -> Result<Vec<u64>, generate::Refused> {
     let seed = std::env::var(generate::SEED).ok();
     let event = std::env::var("GITHUB_EVENT_NAME").ok();
-    generate::seeds_for(seed.as_deref(), event.as_deref())
+    let run = generate::Run {
+        event: event.as_deref(),
+        marker: marker_present(),
+        on_runner: on_actions(),
+    };
+    generate::seeds_for(seed.as_deref(), run)
+}
+
+/// The key a refusal of the run's seeds is counted under.
+fn refused_key(refused: generate::Refused) -> Key {
+    match refused {
+        generate::Refused::NotASeed => Key::SeedUnreadable,
+        generate::Refused::SeedOnRunner => Key::SeedOnRunner,
+        generate::Refused::MarkerLands => Key::MarkerLands,
+    }
 }
 
 /// The chat kinds asked, by whether the app sandboxed the chat; each in the default mode.
@@ -567,8 +601,8 @@ fn prints_in(text: &str) -> BTreeMap<&'static str, usize> {
 
 /// **The oracle prints nothing but its report**, by structure: the report's line and hint
 /// (`report.rs`'s two `println`s) and the panic hook's one write are its only prints; the jail's
-/// one spawn, which writes the line's output to files, is its only start of a process whose
-/// output is not captured; no other print, debug print, inherited stream or bare status run is
+/// two spawns, the line's run, which writes the line's output to files, and the parse check,
+/// whose output is dropped, are its only starts of a process whose output is not captured; no other print, debug print, inherited stream or bare status run is
 /// written anywhere in its sources; every check quiets panics as its first act, before anything
 /// that could panic with a line; and the gate's verdict, the only purlis-core code that reads a
 /// line, runs in a child whose output is captured and dropped.
@@ -589,7 +623,7 @@ fn the_oracle_prints_nothing_but_its_report() {
         ),
         (
             "jail.rs",
-            BTreeMap::from([(concat!("forklock::spa", "wn"), 1)]),
+            BTreeMap::from([(concat!("forklock::spa", "wn"), 2)]),
         ),
     ]);
     let verdict_outside_the_child = sources
@@ -1692,6 +1726,10 @@ fn run_clean(r: &mut Report, lines: &[Generated], canaries: &mut Vec<String>) ->
     let mut runs = judge::ClassRuns::new();
     for generated in lines {
         r.bump(Key::Lines);
+        if !jail::parses(&asked.out, &generated.line) {
+            r.bump(Key::Unparsed);
+            continue;
+        }
         let line = asked.spell(&generated.line);
         for folder in FOLDERS {
             let kinds = SANDBOXED
@@ -1733,12 +1771,16 @@ fn clean_part(part: usize) {
         .into_iter()
         .filter(|class| class.part() == part)
         .collect();
-    let Some(seeds) = run_seeds() else {
-        r.bump(Key::SeedUnreadable);
-        r.require(false);
-        r.finish(&[]);
-        return;
+    let seeds = match run_seeds() {
+        Ok(seeds) => seeds,
+        Err(refused) => {
+            r.bump(refused_key(refused));
+            r.require(false);
+            r.finish(&[]);
+            return;
+        }
     };
+    r.add(Key::Seeds, seeds.len() as u64);
     let lines: Vec<Generated> = generate::clean_lines(&seeds)
         .into_iter()
         .filter(|generated| generated.class.part() == part)
@@ -1870,7 +1912,11 @@ fn the_generator_is_seeded_and_covers_its_floors() {
             .any(|word| generated.line.contains(word));
         r.add(Key::Missed, u64::from(named));
     }
-    let seeds_for = generate::seeds_for;
+    let at = |event| generate::Run {
+        event,
+        ..generate::Run::default()
+    };
+    let seeds_for = |seed, event| generate::seeds_for(seed, at(event)).ok();
     let own = seeds_for(Some("7056"), None);
     let tiers = [
         seeds_for(None, None) == Some(generate::PER_PR.to_vec()),
@@ -1937,5 +1983,359 @@ fn the_clean_check_fails_a_refusal_a_crash_an_effect_and_a_thin_class() {
         r.add(Key::Missed, u64::from(judged.failed() == holds));
     }
     r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// **The marker never passes a merge group or a push, and runs the whole list on a pull
+/// request** (O4, plan 2.5): with the marker file, a pull request's run, a nightly and a run
+/// with no event draw the whole public list, and a merge group's or a push's run is refused;
+/// without it each tier draws its own. Then this run's own: the marker in a merge group's or a
+/// push's checkout fails here, on every system, whether or not lines run.
+#[test]
+fn the_marker_never_passes_a_merge_group_or_a_push() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Marker);
+    let nightly = Ok(generate::NIGHTLY.to_vec());
+    let per_pr = Ok(generate::PER_PR.to_vec());
+    let lands = Err(generate::Refused::MarkerLands);
+    // (the event, whether the marker is there, the seeds the run draws)
+    let cases = [
+        (Some("pull_request"), true, nightly.clone()),
+        (None, true, nightly.clone()),
+        (Some("schedule"), true, nightly.clone()),
+        (Some("merge_group"), true, lands.clone()),
+        (Some("push"), true, lands),
+        (Some("pull_request"), false, per_pr.clone()),
+        (Some("merge_group"), false, per_pr.clone()),
+        (Some("push"), false, per_pr),
+        (Some("schedule"), false, nightly),
+    ];
+    for (event, marker, drawn) in cases {
+        let run = generate::Run {
+            event,
+            marker,
+            on_runner: true,
+        };
+        r.bump(Key::Cases);
+        r.add(
+            Key::Missed,
+            u64::from(generate::seeds_for(None, run) != drawn),
+        );
+    }
+    let event = std::env::var("GITHUB_EVENT_NAME").ok();
+    let here = marker_present() && generate::the_marker_lands(event.as_deref());
+    r.add(Key::MarkerLands, u64::from(here));
+    r.require(r.get(Key::Missed) == 0 && !here);
+    r.finish(&[]);
+}
+
+/// **A seed of the run's own is refused on the CI runner** (O4): with `CI` and `GITHUB_ACTIONS`
+/// set, any value of the seed variable fails the run, so a pull request cannot move its own run
+/// off the public seeds; off the runner a seed draws a list of its own, and a value that is not
+/// a seed is refused. Then this run's own seeds, on every system.
+#[test]
+fn a_seed_of_its_own_is_refused_on_the_runner() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Generator);
+    let run = |on_runner| generate::Run {
+        event: Some("pull_request"),
+        marker: false,
+        on_runner,
+    };
+    let on_runner = Err(generate::Refused::SeedOnRunner);
+    let cases = [
+        (
+            generate::seeds_for(Some("7056"), run(true)),
+            on_runner.clone(),
+        ),
+        (
+            generate::seeds_for(Some("seven"), run(true)),
+            on_runner.clone(),
+        ),
+        (generate::seeds_for(Some(""), run(true)), on_runner),
+        (
+            generate::seeds_for(None, run(true)),
+            Ok(generate::PER_PR.to_vec()),
+        ),
+        (
+            generate::seeds_for(Some("seven"), run(false)),
+            Err(generate::Refused::NotASeed),
+        ),
+    ];
+    for (drawn, expected) in cases {
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(drawn != expected));
+    }
+    r.bump(Key::Cases);
+    let own = generate::seeds_for(Some("7056"), run(false));
+    r.add(
+        Key::Missed,
+        u64::from(own.as_ref().map_or(true, |s| s == generate::PER_PR)),
+    );
+    match run_seeds() {
+        Ok(seeds) => r.add(Key::Seeds, seeds.len() as u64),
+        Err(refused) => r.bump(refused_key(refused)),
+    }
+    r.require(
+        r.get(Key::Missed) == 0
+            && r.get(Key::SeedOnRunner) == 0
+            && r.get(Key::SeedUnreadable) == 0
+            && r.get(Key::MarkerLands) == 0,
+    );
+    r.finish(&[]);
+}
+
+/// **A clean floor of 0 is refused** (O4): a floors table with any floor at 0, or below, reads
+/// as unreadable, which fails every clean check; the floors file's own table reads.
+#[test]
+fn a_clean_floor_of_zero_is_refused() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Tally);
+    let table = |classes: i64, runs: i64, per_class: i64| {
+        format!("[clean]\nclasses = {classes}\nruns = {runs}\nruns_per_class = {per_class}\n")
+    };
+    let cases = [
+        (table(17, 340, 20), true),
+        (table(0, 340, 20), false),
+        (table(17, 0, 20), false),
+        (table(17, 340, 0), false),
+        (table(17, 340, -1), false),
+    ];
+    for (text, reads) in cases {
+        r.bump(Key::Cases);
+        let read = judge::read_clean_floors(&text).is_some();
+        r.add(Key::Missed, u64::from(read != reads));
+    }
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(clean_floors().is_none()));
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// The seeds the parse check draws its many lines from, past the public ones.
+const PARSE_SEEDS: u64 = 400;
+
+/// **Every generated line is one bash can read, and a line it cannot fails the clean check**
+/// (O4): `bash -n` reads every line of the whole public list, and every holding line
+/// ([`Class::Nested`], [`Class::Assignment`]) of many more seeds, with none refused; a line it
+/// cannot read is told apart; and a clean run that counts one fails. Runs wherever bash is, and
+/// fails on the runner if bash is not there.
+#[test]
+fn every_generated_line_is_one_bash_can_read() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Generator);
+    let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle: a folder"));
+    // No bash here reads even `:`: nothing to check, but on the runner, where bash must be.
+    if !jail::parses(dir.path(), ":") {
+        r.require(!on_the_ci_runner());
+        r.finish(&[]);
+        return;
+    }
+    let mut lines = generate::clean_lines(generate::NIGHTLY);
+    let more: Vec<u64> = (0..PARSE_SEEDS).collect();
+    lines.extend(
+        generate::clean_lines(&more)
+            .into_iter()
+            .filter(|g| matches!(g.class, Class::Nested | Class::Assignment)),
+    );
+    for generated in &lines {
+        r.bump(Key::Lines);
+        if !jail::parses(dir.path(), &generated.line) {
+            r.bump(Key::Unparsed);
+        }
+    }
+    // (a line, whether bash reads it)
+    let told = [
+        ("echo oracle", true),
+        ("ORACLE=1 echo oracle", true),
+        ("ORACLE=1 { echo oracle; }", false),
+        ("ORACLE=1 if true; then echo oracle; fi", false),
+        ("ORACLE=1 ( echo oracle )", false),
+    ];
+    for (line, reads) in told {
+        r.bump(Key::Cases);
+        r.add(
+            Key::Missed,
+            u64::from(jail::parses(dir.path(), line) != reads),
+        );
+        r.bump(Key::Cases);
+        let flagged = generate::starts_a_compound(line.trim_start_matches("ORACLE=1 "));
+        r.add(
+            Key::Missed,
+            u64::from(line.starts_with("ORACLE") && flagged == reads),
+        );
+    }
+    let mut judged = Report::new(Check::Clean);
+    let mut runs = judge::ClassRuns::new();
+    judge::clean_run(&mut judged, &mut runs, Class::Plain, 2, false, false);
+    judged.bump(Key::Unparsed);
+    judge::judge_clean(&mut judged, &runs, &[Class::Plain], 1);
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(!judged.failed()));
+    r.require(r.get(Key::Missed) == 0 && r.get(Key::Unparsed) == 0);
+    r.finish(&[]);
+}
+
+/// The reader path list ([`READERS_FILE`]): the paths, and the modules exempted with a reason.
+const READERS_FILE: &str = "tools/guard-oracle/readers.toml";
+
+/// The shell readers, listed whether or not the verdict names them directly.
+const SHELL_READERS: [&str; 9] = [
+    "shellseg",
+    "shellwrap",
+    "shellsubst",
+    "heredoc",
+    "plainlead",
+    "paramword",
+    "guardcaps",
+    "shellguard",
+    "leakguard",
+];
+
+/// The modules `text`, a source with its tests at the end, names outside its tests and its
+/// comments: `crate::name` and the names of a `use crate::{…}` group.
+fn modules_named(text: &str) -> BTreeMap<String, ()> {
+    let code: String = text
+        .lines()
+        .take_while(|line| line.trim() != "#[cfg(test)]")
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut named = BTreeMap::new();
+    let word = |s: &str| -> String {
+        s.chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect()
+    };
+    for (at, _) in code.match_indices("crate::") {
+        let rest = &code[at + "crate::".len()..];
+        if let Some(group) = rest.strip_prefix('{') {
+            // The group's items at its own depth: `d::{self, E}` names `d` alone.
+            let mut depth = 1;
+            let mut item = String::new();
+            let mut items = Vec::new();
+            for c in group.chars() {
+                match c {
+                    '{' => depth += 1,
+                    '}' if depth == 1 => break,
+                    '}' => depth -= 1,
+                    ',' if depth == 1 => items.push(std::mem::take(&mut item)),
+                    _ if depth == 1 => item.push(c),
+                    _ => {}
+                }
+            }
+            items.push(item);
+            for item in items {
+                let name = word(item.trim());
+                if !name.is_empty() {
+                    named.insert(name, ());
+                }
+            }
+        } else {
+            let name = word(rest);
+            if !name.is_empty() {
+                named.insert(name, ());
+            }
+        }
+    }
+    named
+}
+
+/// **The reader path list holds every module the verdict names** (O4, plan 2.5): every module
+/// `toolgate.rs` names outside its tests, and every shell reader, is listed (its file, its folder
+/// if it has one, and its `<module>_*` siblings but tests) or exempted with a reason in
+/// `[outside]`; every exemption names a module the verdict names; and every listed path exists.
+/// A module the verdict comes to call joins the marker rule with it, or says why not.
+#[test]
+fn the_reader_path_list_holds_every_module_the_verdict_names() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Readers);
+    let root = repository_root();
+    let src = root.join("crates/purlis-core/src");
+    let doc: Option<toml::Table> = std::fs::read_to_string(root.join(READERS_FILE))
+        .ok()
+        .and_then(|text| text.parse().ok());
+    let Some(doc) = doc else {
+        r.bump(Key::FloorsUnreadable);
+        r.require(false);
+        r.finish(&[]);
+        return;
+    };
+    let paths: Vec<String> = doc
+        .get("paths")
+        .and_then(toml::Value::as_array)
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(|p| p.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let outside: Vec<String> = doc
+        .get("outside")
+        .and_then(toml::Value::as_table)
+        .map(|t| t.keys().cloned().collect())
+        .unwrap_or_default();
+    for path in &paths {
+        r.bump(Key::Cases);
+        r.add(Key::Missing, u64::from(!root.join(path).exists()));
+    }
+    let toolgate = std::fs::read_to_string(src.join("toolgate.rs")).unwrap_or_default();
+    let named = modules_named(&toolgate);
+    let mut modules: Vec<String> = named
+        .keys()
+        .filter(|m| src.join(format!("{m}.rs")).exists() || src.join(m.as_str()).is_dir())
+        .cloned()
+        .collect();
+    modules.extend(SHELL_READERS.iter().map(|m| (*m).to_owned()));
+    modules.push("toolgate".to_owned());
+    let listed = |path: String| paths.contains(&path);
+    let entries: Vec<String> = std::fs::read_dir(&src)
+        .map(|dir| {
+            dir.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    for module in &modules {
+        r.bump(Key::Cases);
+        if outside.contains(module) {
+            continue;
+        }
+        let base = format!("crates/purlis-core/src/{module}");
+        let mut wanted = vec![format!("{base}.rs")];
+        if src.join(module.as_str()).is_dir() {
+            wanted.push(format!("{base}/"));
+        }
+        for entry in &entries {
+            let sibling = entry
+                .strip_prefix(module.as_str())
+                .is_some_and(|rest| rest.starts_with('_'));
+            if sibling && !entry.contains("tests") {
+                let dir = src.join(entry).is_dir();
+                wanted.push(format!(
+                    "crates/purlis-core/src/{entry}{}",
+                    if dir { "/" } else { "" }
+                ));
+            }
+        }
+        let unlisted = wanted.into_iter().filter(|w| !listed(w.clone())).count();
+        r.add(Key::Unlisted, unlisted as u64);
+    }
+    for module in &outside {
+        r.bump(Key::Cases);
+        r.add(Key::Missing, u64::from(!named.contains_key(module)));
+    }
+    // The reading of `use crate::{…}` groups, on a text of its own.
+    let sample = "use crate::a::B;\nuse crate::{\n    c, d::{self, E},\n};\n// crate::f\n#[cfg(test)]\nuse crate::g;";
+    let seen: Vec<String> = modules_named(sample).into_keys().collect();
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(seen != ["a", "c", "d"]));
+    r.require(r.get(Key::Unlisted) == 0 && r.get(Key::Missing) == 0 && r.get(Key::Missed) == 0);
     r.finish(&[]);
 }

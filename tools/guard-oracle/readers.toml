@@ -1,0 +1,82 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The reader path list (plan sections 0.5 and 2.5): the sources of the Bash guard's verdict that
+# read a command line, `toolgate` and the arms and shell readers it calls, plus the hook's two
+# arms beside it. One committed list, shared by:
+#
+# - the marker rule: every pull request that touches a path here runs the whole public list of
+#   the guard oracle before it lands. Its first commit adds `tools/guard-oracle/whole-list.toml`
+#   (the marker), a second commit removes only the marker, and the landing script checks that
+#   the marker's run was green at the whole list's size. The oracle fails in a merge group while
+#   the marker is there, so it cannot land;
+# - the landing script's finding rule: while a finding is open, a pull request that touches a
+#   path here lands only if it is the one that closes it;
+# - the freeze test (0.5), when it lands.
+#
+# A path is a file, or a folder ending in `/`. The `guard_oracle` target's
+# `the_reader_path_list_holds_every_module_the_verdict_names` fails when `toolgate.rs` names a
+# module (outside its tests) that is neither listed here nor in `[outside]`, when a listed module
+# has a folder or a sibling (`<module>_*`, its tests aside) that is not listed, or when a path here
+# does not exist.
+
+paths = [
+  # The verdict.
+  "crates/purlis-core/src/toolgate.rs",
+  "crates/purlis-core/src/toolgate/",
+  # The shell readers.
+  "crates/purlis-core/src/shellseg.rs",
+  "crates/purlis-core/src/shellwrap.rs",
+  "crates/purlis-core/src/shellsubst.rs",
+  "crates/purlis-core/src/heredoc.rs",
+  "crates/purlis-core/src/heredoc/",
+  "crates/purlis-core/src/plainlead.rs",
+  "crates/purlis-core/src/plainlead/",
+  "crates/purlis-core/src/paramword.rs",
+  "crates/purlis-core/src/guardcaps.rs",
+  "crates/purlis-core/src/shellguard.rs",
+  # The arms the verdict runs, and what decides their families and modes.
+  "crates/purlis-core/src/leakguard.rs",
+  "crates/purlis-core/src/credguard.rs",
+  "crates/purlis-core/src/planeroot.rs",
+  "crates/purlis-core/src/planeroot/",
+  "crates/purlis-core/src/rootupdate.rs",
+  "crates/purlis-core/src/rootupdate/",
+  "crates/purlis-core/src/cloneupdate.rs",
+  "crates/purlis-core/src/cloneupdate/",
+  "crates/purlis-core/src/floorguard.rs",
+  "crates/purlis-core/src/floorguard/",
+  "crates/purlis-core/src/proseguard.rs",
+  "crates/purlis-core/src/handoffguard.rs",
+  "crates/purlis-core/src/dispatchguard.rs",
+  "crates/purlis-core/src/dispatchguard/",
+  "crates/purlis-core/src/refguard.rs",
+  "crates/purlis-core/src/rulespelling.rs",
+  "crates/purlis-core/src/commitguard.rs",
+  "crates/purlis-core/src/branchgit.rs",
+  "crates/purlis-core/src/branchgit/",
+  "crates/purlis-core/src/projectgit.rs",
+  "crates/purlis-core/src/mergehold.rs",
+  "crates/purlis-core/src/mergehold/",
+  "crates/purlis-core/src/enforcement.rs",
+  "crates/purlis-core/src/enforcement/",
+  "crates/purlis-core/src/attendance.rs",
+  "crates/purlis-core/src/dispatchunattended.rs",
+  # The hook's arms beside the verdict.
+  "crates/purlis-core/src/sandboxblock.rs",
+  "crates/purlis-core/src/sandboxblock/",
+  "crates/purlis-core/src/sandboxblock_background.rs",
+  "crates/purlis-core/src/sandboxblock_command.rs",
+  "crates/purlis-core/src/sandboxblock_denial.rs",
+  "crates/purlis-core/src/sandboxblock_denial/",
+  "crates/purlis-core/src/sandboxblock_drivers.rs",
+  "crates/purlis-core/src/sandboxblock_record.rs",
+  "crates/purlis-core/src/sandboxblock_stop.rs",
+  "crates/purlis-core/src/personagate.rs",
+]
+
+# Modules `toolgate.rs` names that read no command line, each with why.
+[outside]
+forge = "the forge list's type, handed to the gated arms as data"
+harness = "which harness asked, handed in as data"
+pyjson = "writes the verdict's JSON; reads no line"

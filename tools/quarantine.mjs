@@ -5,7 +5,8 @@
 // times in seven days, and every runner skips them except in the nightly run.
 //
 //   node tools/quarantine.mjs nextest   the filterset the `rust` job's nextest run adds
-//   node tools/quarantine.mjs check     refuses an entry without a ticket or a date
+//   node tools/quarantine.mjs check     refuses an entry without a ticket or a date, or one
+//                                       naming the guard oracle
 //
 // The id of an entry is the id the flake was annotated with (`tools/flake-annotation.mjs`), so
 // ci-health can copy a flake into the list: nextest's is `<binary id> <test name>`, vitest's is
@@ -48,7 +49,20 @@ export function parseQuarantine(text) {
   return entries;
 }
 
-/** What is wrong with `entries`, one sentence each: a test without its ticket or its date, or twice. */
+/**
+ * The guard oracle's test target (plan 2.7, O4): never quarantined. Its red is a guard letting a
+ * line through or refusing a clean one, and a quarantined oracle would be skipped by every run
+ * but the nightly, which gates nothing: the gate would be off with nothing said.
+ */
+export const ORACLE_BINARY = "purlis-core::guard_oracle";
+
+/** Whether `id` names a test of the guard oracle's target, however it is spaced. */
+export const namesTheOracle = (id) => typeof id === "string" && id.trim().split(/\s+/)[0] === ORACLE_BINARY;
+
+/**
+ * What is wrong with `entries`, one sentence each: a test without its ticket or its date, twice,
+ * or one of the guard oracle's.
+ */
 export function problemsWith(entries) {
   const problems = [];
   const seen = new Set();
@@ -105,7 +119,8 @@ export function skippedIds(runner, env = process.env) {
  * nothing is skipped. A test is named by its binary id and its name, exactly.
  */
 export function nextestFilter(env = process.env) {
-  const named = skippedIds("nextest", env).map((id) => {
+  const skipped = skippedIds("nextest", env);
+  const named = skipped.map((id) => {
     const at = id.indexOf(" ");
     if (at < 0) throw new Error(`the nextest id "${id}" is a binary id, a space and a test's name`);
     return `(binary_id(=${id.slice(0, at)}) & test(=${id.slice(at + 1)}))`;

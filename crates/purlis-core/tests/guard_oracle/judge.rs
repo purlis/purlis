@@ -263,7 +263,8 @@ pub struct CleanFloors {
     pub runs_per_class: u64,
 }
 
-/// The floors file's `[clean]` table; `None` if it is missing or a floor is not a count.
+/// The floors file's `[clean]` table; `None` if it is missing or a floor is not a count above
+/// 0. A floor of 0 holds nothing: it would pass a run with no classes or no runs at all.
 pub fn read_clean_floors(text: &str) -> Option<CleanFloors> {
     let doc: toml::Table = text.parse().ok()?;
     let table = doc.get("clean")?.as_table()?;
@@ -321,7 +322,8 @@ pub fn clean_run(
 }
 
 /// Fails the clean check unless it drew lines, every one of `classes` made at least
-/// `runs_per_class` runs, and no clean line was refused, crashed a guard or changed anything.
+/// `runs_per_class` runs, every line was one the shell can read ([`Key::Unparsed`]), and no
+/// clean line was refused, crashed a guard or changed anything.
 pub fn judge_clean(r: &mut Report, runs: &ClassRuns, classes: &[Class], runs_per_class: u64) {
     r.add(Key::Classes, classes.len() as u64);
     let thin = classes

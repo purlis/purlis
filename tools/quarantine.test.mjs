@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { QUARANTINE_FILE, nextestFilter, parseQuarantine, problemsWith, runnerOf, skippedIds, skipsQuarantine } from "./quarantine.mjs";
+import { QUARANTINE_FILE, namesTheOracle, nextestFilter, parseQuarantine, problemsWith, runnerOf, skippedIds, skipsQuarantine } from "./quarantine.mjs";
 
 const LIST = `# a comment
 [[test]]
@@ -62,6 +62,19 @@ test("a test listed twice is refused", () => {
 test("a line the reader does not know is refused rather than skipped", () => {
   assert.throws(() => parseQuarantine("[[test]]\nid = 'single quotes'\n"), /line 2/);
   assert.throws(() => parseQuarantine('id = "outside an entry"\n'), /line 1/);
+});
+
+test("an entry naming the guard oracle's target is refused, and no run skips it", () => {
+  for (const id of ["purlis-core::guard_oracle the_seed_rows_hold_against_the_verdict", "  purlis-core::guard_oracle   a_test", "purlis-core::guard_oracle"]) {
+    assert.ok(namesTheOracle(id), id);
+    const entries = [{ id, ticket: 7056, added: "2026-12-10" }];
+    assert.match(problemsWith(entries).join("\n"), /guard oracle's: it is never quarantined/);
+    const text = `[[test]]\nid = "${id}"\nticket = 7056\nadded = "2026-12-10"\n`;
+    assert.throws(() => nextestFilter(listed(text, PR)), /never quarantined/);
+  }
+  for (const id of ["purlis-core::it guard_oracle_like", "purlis-core::guard_oracle_x a_test", "src/guard_oracle.test.ts > a > b"]) {
+    assert.ok(!namesTheOracle(id), id);
+  }
 });
 
 test("the checked-in list is valid", () => {

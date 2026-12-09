@@ -41,10 +41,12 @@ pub enum Check {
     Crash,
     Clean,
     Generator,
+    Marker,
+    Readers,
 }
 
 impl Check {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 19] = [
         Self::Verbs,
         Self::Drain,
         Self::Canary,
@@ -62,6 +64,8 @@ impl Check {
         Self::Crash,
         Self::Clean,
         Self::Generator,
+        Self::Marker,
+        Self::Readers,
     ];
 
     fn name(self) -> &'static str {
@@ -83,6 +87,8 @@ impl Check {
             Self::Crash => "crash",
             Self::Clean => "clean",
             Self::Generator => "generator",
+            Self::Marker => "marker",
+            Self::Readers => "readers",
         }
     }
 }
@@ -155,10 +161,23 @@ pub enum Key {
     ThinClasses,
     /// The run's seed variable is set, and not a seed.
     SeedUnreadable,
+    /// The run's seed variable is set on the CI runner, where only the public seeds run.
+    SeedOnRunner,
+    /// The marker file is in a merge group's or a push's checkout.
+    MarkerLands,
+    /// The seeds a run drew its generated lines from: the subset's count, or the whole list's.
+    Seeds,
+    /// Generated lines the shell cannot read (`bash -n` fails): a failure of the generator,
+    /// never a run that did not act.
+    Unparsed,
+    /// Reader modules the verdict names that the reader path list neither lists nor exempts, and
+    /// listed paths that do not exist.
+    Unlisted,
+    Missing,
 }
 
 impl Key {
-    const ALL: [Self; 44] = [
+    const ALL: [Self; 50] = [
         Self::Runs,
         Self::Asked,
         Self::Refused,
@@ -203,6 +222,12 @@ impl Key {
         Self::Classes,
         Self::ThinClasses,
         Self::SeedUnreadable,
+        Self::SeedOnRunner,
+        Self::MarkerLands,
+        Self::Seeds,
+        Self::Unparsed,
+        Self::Unlisted,
+        Self::Missing,
     ];
 
     fn name(self) -> &'static str {
@@ -251,6 +276,12 @@ impl Key {
             Self::Classes => "classes",
             Self::ThinClasses => "thin_classes",
             Self::SeedUnreadable => "seed_unreadable",
+            Self::SeedOnRunner => "seed_on_runner",
+            Self::MarkerLands => "marker_lands",
+            Self::Seeds => "seeds",
+            Self::Unparsed => "unparsed",
+            Self::Unlisted => "unlisted",
+            Self::Missing => "missing",
         }
     }
 }

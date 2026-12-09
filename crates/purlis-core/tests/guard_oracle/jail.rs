@@ -184,6 +184,24 @@ pub fn strace_present() -> bool {
     })
 }
 
+/// Whether bash can read `line` (`bash -n`, which runs nothing), from a file in `dir`, so the
+/// line stays off every command line. A line it cannot read exits with a syntax error before
+/// any of it runs: a generator's fault, which no run that did not act may hide.
+pub fn parses(dir: &Path, line: &str) -> bool {
+    let script = dir.join("parse.sh");
+    std::fs::write(&script, line).unwrap_or_else(|_| panic!("guard-oracle jail: the line's file"));
+    let mut command = Command::new("bash");
+    command
+        .args(["--norc", "--noprofile", "-n"])
+        .arg(&script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    forklock::spawn(&mut command)
+        .and_then(|mut child| child.wait())
+        .is_ok_and(|status| status.success())
+}
+
 /// Runs `line` in `cwd` in the jail, drains it, and observes it.
 pub fn run(f: &Fixture, line: &str, cwd: &Path, limit: Duration) -> Ran {
     let left = time_left();

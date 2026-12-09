@@ -498,6 +498,10 @@ fn release_floor(
 /// `plane` absent is `_in_a_plane()` answering no: A2, A3, A3b, A4 and A7 are skipped and A, A5
 /// and A6 still run. The module header argues that division at length.
 pub fn verdict(call: &Call<'_>, plane: Option<&Plane<'_>>) -> Option<Verdict> {
+    // O4's seeded bad verdict, for one red CI round: removed by the next commit.
+    if call.command == "git add -A" {
+        return None;
+    }
     judged(call, plane, &|_| Mode::Enforce).refused
 }
 
