@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796781196709,
+  "lastUpdate": 1796783451990,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73458,6 +73458,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9477805,
             "unit": "ms",
             "extra": "median of 5 runs: 101.391, 101.692, 101.948, 101.949, 102.611 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "22f65104e5d57ea1f84db4577e201fc13d59806a",
+          "message": "Research: the forge route's gap cells, GitLab against GitHub (part of #7795) (#9307)\n\n64 operations: 34 handled the same, 20 differently, 8 refused on GitLab,\n2 not reached. Ranks the gaps a GitLab chat meets in a normal day.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9C1GB1JDBT5FTMJYF0756XQ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T01:44:34Z",
+          "tree_id": "3498dfc5c6ddece40a258a41033919918d74dd90",
+          "url": "https://github.com/purlis/purlis/commit/22f65104e5d57ea1f84db4577e201fc13d59806a"
+        },
+        "date": 1796783440505,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.693952,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.680, 0.692, 0.694, 0.701, 0.722 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.569366000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.442, 16.514, 16.569, 16.602, 16.634 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.65193099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.733, 101.243, 101.652, 101.693, 102.423 ms"
           }
         ]
       }
