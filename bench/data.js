@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796837157073,
+  "lastUpdate": 1796840951672,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74088,6 +74088,48 @@ window.BENCHMARK_DATA = {
             "value": 101.33359899999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.347, 101.036, 101.334, 102.275, 102.359 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "02955f360c54cf18e2395bb270cc54ca4f1c1fcb",
+          "message": "Work: WorkItems::list, a repo's items for the item cache, on GitHub (part of #735) (#9327)\n\n* Work: WorkItems::list, a repo's items for the item cache, on GitHub (part of #735)\n\nA trait method over the issues listing: a first fill bounded by ruling P5 (every open\nissue, and the closed ones changed in the last 90 days), a later poll from the cursor\nof the page before, at most five pages a call with `more` when there is more. Pull\nrequests are dropped. Each item maps to the item cache's shape (Cached::of). GitLab\nkeeps the trait's refusal until W2b, and the contract case pins it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CR4WDWJKCAPMD1DB10THXN\nPurlis-Persona: steward\n\n* GitHub listing: carry the page of a crowded second in the cursor, and skip a row it cannot key\n\nA cut inside a run of items changed in one second restarted at page 1 of that\nsecond, so 500 or more such items read the same five pages for ever. The cursor\nnow ends \" p<n>\" (also in the open form) and the next call reads on from that\npage. A malformed page is refused before any request. A row item_of cannot key\nis left out and counted in ItemPage::skipped instead of failing the call.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CTNKRRMYXV6KGJT4JV9YD5\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T17:39:35Z",
+          "tree_id": "af7f87b5f25b62e802d4e477f3eca28321032408",
+          "url": "https://github.com/purlis/purlis/commit/02955f360c54cf18e2395bb270cc54ca4f1c1fcb"
+        },
+        "date": 1796840939652,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.571108,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.562, 0.567, 0.571, 0.575, 0.619 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3818715,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.296, 16.318, 16.382, 16.429, 16.465 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.869557,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.700, 101.206, 101.870, 102.382, 102.383 ms"
           }
         ]
       }
