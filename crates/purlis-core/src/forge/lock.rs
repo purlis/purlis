@@ -1,0 +1,450 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The lock state of a repo** (#7207, restated under ADR 0128): a pure function from what the
+//! forge recorded about a repo's rulesets and protection to one [`Lock`], with no forge I/O. The
+//! reads that fill [`Facts`] come later (G6a); so do the cache and the person's acceptances (G7).
+//!
+//! **Who acts.** Under ADR 0128 a chat holds no token: the forge route acts with the person's own
+//! sign-in, for the chat's recorded repos only. So the lock answers what the forge itself still
+//! stops **for that sign-in** on the protected refs, and every [`Lock`] names it
+//! ([`Lock::who_acts`]). Where the sign-in can bypass, the forge is no boundary for a chat, and
+//! the state says so with [`Gap::PersonCanBypass`]: the route's allowlist and the person's press
+//! are the boundary there.
+//!
+//! **The refs.** The default branch, every branch that publishes (a merge in effect), and every
+//! tag. A ref is locked when an *active* ruleset that restricts updates targets it and does not
+//! exclude it. Rulesets of the repository and of its organization layer: every one that touches
+//! a ref is read, and a bypass actor on any of them is named. Classic branch protection is read
+//! for its bypassers only; it locks nothing here, since the lock is the rulesets
+//! (`docs/research/forge-credential-lock.md`, section 8).
+//!
+//! **Residuals** the lock does not close ([`RESIDUALS`]) are information, accepted by default,
+//! and never move the state.
+
+use std::collections::BTreeSet;
+
+/// The person's sign-in, as the forge route acts with it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SignIn {
+    /// The forge's login for the person.
+    pub login: String,
+}
+
+/// **What the forge recorded about one repo**, as the person's sign-in read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facts {
+    /// `owner/name`.
+    pub repo: String,
+    /// Who acts for a chat on this repo: the person's sign-in, through the route.
+    pub who_acts: SignIn,
+    /// The rulesets and protection, or why they could not be read (no admin, a missing scope, the
+    /// forge did not answer).
+    pub read: Result<Protection, String>,
+}
+
+/// The rulesets and protection of a repo, and the refs the lock must cover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Protection {
+    pub default_branch: String,
+    /// The branches that publish (nightly, dev, gh-pages, a release branch), by name.
+    pub publishing_branches: Vec<String>,
+    /// Every ruleset that applies, the organization's included.
+    pub rulesets: Vec<Ruleset>,
+    /// Classic branch protection, one entry per protected branch.
+    pub classic: Vec<ClassicProtection>,
+    /// The forge's own answer to "can this sign-in bypass" (GitHub's `current_user_can_bypass`
+    /// other than `never`), where it gave one.
+    pub sign_in_can_bypass: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ruleset {
+    pub name: String,
+    pub level: Level,
+    pub target: Target,
+    pub enforcement: Enforcement,
+    /// Whether it restricts updates (and so merges) of the refs it targets: the rule the lock
+    /// needs. One that does not locks nothing.
+    pub restricts_updates: bool,
+    /// `conditions.ref_name.include`: `~DEFAULT_BRANCH`, `~ALL`, or a full ref pattern
+    /// (`refs/heads/release/*`).
+    pub include: Vec<String>,
+    /// `conditions.ref_name.exclude`.
+    pub exclude: Vec<String>,
+    /// Its bypass list, or `None` where the forge did not show it to this sign-in (GitHub shows
+    /// it only to who can edit the ruleset).
+    pub bypass: Option<Vec<Bypass>>,
+}
+
+/// Where a ruleset was set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Repository,
+    Organization,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Branch,
+    Tag,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Enforcement {
+    Active,
+    Evaluate,
+    Disabled,
+}
+
+/// One entry of a bypass list.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Bypass {
+    pub actor: Actor,
+    pub mode: BypassMode,
+}
+
+/// Who a bypass list names.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Actor {
+    /// A user, by login.
+    User(String),
+    Team(String),
+    /// A GitHub App, by its name or id.
+    Integration(String),
+    DeployKey,
+    OrganizationAdmin,
+    /// A repository role (built in or custom), by name.
+    RepositoryRole(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BypassMode {
+    Always,
+    /// Only by merging a pull request.
+    PullRequest,
+    /// No rule applies at all, and nothing is audited.
+    Exempt,
+}
+
+/// Classic branch protection of one branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassicProtection {
+    pub branch: String,
+    /// Who it lets bypass (its bypass allowances, or push restrictions' allowed actors).
+    pub bypass: Vec<Actor>,
+}
+
+/// **A named way past the lock.** Only [`Gap::PersonCanBypass`] is accepted by default; any other
+/// leaves the repo not locked until the person accepts it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Gap {
+    /// The person's sign-in, which the route acts with, can bypass on a protected ref. The forge
+    /// is then no boundary for a chat: the route's allowlist and the person's press are
+    /// ([`Gap::boundary`]).
+    PersonCanBypass,
+    /// A ruleset that would lock a protected ref is not active (disabled, or evaluate only).
+    NotEnforced {
+        ruleset: String,
+        enforcement: Enforcement,
+    },
+    /// A ruleset that targets a protected ref excludes it.
+    ExcludedRef { ruleset: String, pattern: String },
+    /// A bypass list names someone other than the person.
+    OtherBypassActor { ruleset: String, actor: Actor },
+    /// A bypass actor with mode `exempt`: no rule applies to it and nothing is audited.
+    ExemptBypass { ruleset: String, actor: Actor },
+    /// The default branch is targeted by no active ruleset that restricts updates.
+    DefaultBranchNotLocked { branch: String },
+    /// A publishing branch is outside every active ruleset's pattern.
+    PublishingBranchOutside { branch: String },
+    /// Tags are not all targeted by an active ruleset that restricts updates.
+    TagsNotLocked,
+    /// Classic branch protection lets someone other than the person bypass.
+    ClassicProtectionBypass { branch: String, actor: Actor },
+    /// An organization ruleset layers on a protected ref, and its bypass list was not shown.
+    OrganizationRulesetUnread { ruleset: String },
+}
+
+/// What stands where the forge does not: named with [`Gap::PersonCanBypass`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boundary {
+    /// The route's allowlist, and the person's press for a merge, a release or a CI-file push.
+    RouteAllowlistAndPress,
+}
+
+impl Gap {
+    /// Whether the person need not accept it: only that the person can bypass, which ADR 0128
+    /// makes the design.
+    pub fn accepted_by_default(&self) -> bool {
+        matches!(self, Gap::PersonCanBypass)
+    }
+
+    /// What is the boundary for a chat where this gap stands, if not the forge.
+    pub fn boundary(&self) -> Option<Boundary> {
+        matches!(self, Gap::PersonCanBypass).then_some(Boundary::RouteAllowlistAndPress)
+    }
+}
+
+/// **What the lock does not close** (slice 0), shown as information, accepted by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Residual {
+    /// A published release can be deleted, its tag surviving (R5b).
+    ReleaseDelete,
+    /// A draft release can be made on an existing tag (R3).
+    DraftOnExistingTag,
+    /// A published release's notes can be edited (R6).
+    ReleaseNotesEdit,
+    /// `repository_dispatch` can start a workflow (D1).
+    RepositoryDispatch,
+    /// A pull request's base can be retargeted onto a protected branch; it still cannot be
+    /// merged by the chat (P8).
+    RetargetBase,
+}
+
+/// Every residual, the same for every repo the lock reads.
+pub const RESIDUALS: [Residual; 5] = [
+    Residual::ReleaseDelete,
+    Residual::DraftOnExistingTag,
+    Residual::ReleaseNotesEdit,
+    Residual::RepositoryDispatch,
+    Residual::RetargetBase,
+];
+
+/// **One repo's lock**: its state, and who acts for a chat there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lock {
+    pub repo: String,
+    pub who_acts: SignIn,
+    pub state: LockState,
+}
+
+impl Lock {
+    /// The residuals shown beside the state: information, never a failure.
+    pub fn residuals(&self) -> &'static [Residual] {
+        &RESIDUALS
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LockState {
+    /// No gap.
+    Locked,
+    /// Gaps, each accepted (by default, or by the person).
+    LockedExcept { accepted: Vec<Gap> },
+    /// At least one gap not accepted.
+    NotLocked { open: Vec<Gap>, accepted: Vec<Gap> },
+    /// The rulesets or their bypass lists could not be read, and why.
+    CannotRead(String),
+}
+
+/// **The lock state of one repo**, from its recorded facts and the gaps the person accepted for
+/// it.
+pub fn read(facts: &Facts, accepted: &[Gap]) -> Lock {
+    let state = match &facts.read {
+        Err(why) => LockState::CannotRead(why.clone()),
+        Ok(protection) => match gaps(protection, &facts.who_acts) {
+            Err(why) => LockState::CannotRead(why),
+            Ok(gaps) => state_of(gaps, accepted),
+        },
+    };
+    Lock {
+        repo: facts.repo.clone(),
+        who_acts: facts.who_acts.clone(),
+        state,
+    }
+}
+
+fn state_of(gaps: BTreeSet<Gap>, accepted: &[Gap]) -> LockState {
+    if gaps.is_empty() {
+        return LockState::Locked;
+    }
+    let (accepted, open): (Vec<Gap>, Vec<Gap>) = gaps
+        .into_iter()
+        .partition(|gap| gap.accepted_by_default() || accepted.contains(gap));
+    if open.is_empty() {
+        LockState::LockedExcept { accepted }
+    } else {
+        LockState::NotLocked { open, accepted }
+    }
+}
+
+/// A ref the lock must cover.
+enum Ref<'a> {
+    DefaultBranch(&'a str),
+    Publishing(&'a str),
+    Tags,
+}
+
+impl Ref<'_> {
+    fn uncovered(&self) -> Gap {
+        match self {
+            Ref::DefaultBranch(branch) => Gap::DefaultBranchNotLocked {
+                branch: (*branch).to_owned(),
+            },
+            Ref::Publishing(branch) => Gap::PublishingBranchOutside {
+                branch: (*branch).to_owned(),
+            },
+            Ref::Tags => Gap::TagsNotLocked,
+        }
+    }
+}
+
+/// Every gap of `protection` for `who`, or why it cannot be read.
+fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> {
+    let mut gaps = BTreeSet::new();
+    let refs = std::iter::once(Ref::DefaultBranch(&protection.default_branch))
+        .chain(
+            protection
+                .publishing_branches
+                .iter()
+                .map(|branch| Ref::Publishing(branch)),
+        )
+        .chain(std::iter::once(Ref::Tags));
+    for r in refs {
+        let targeting: Vec<&Ruleset> = protection
+            .rulesets
+            .iter()
+            .filter(|ruleset| ruleset.restricts_updates && includes(ruleset, &r, protection))
+            .collect();
+        let covering: Vec<&Ruleset> = targeting
+            .iter()
+            .copied()
+            .filter(|ruleset| {
+                ruleset.enforcement == Enforcement::Active
+                    && excluded_by(ruleset, &r, &protection.default_branch).is_none()
+            })
+            .collect();
+        if covering.is_empty() {
+            gaps.insert(why_uncovered(&targeting, &r, &protection.default_branch));
+        }
+        for ruleset in covering {
+            let Some(bypass) = &ruleset.bypass else {
+                if ruleset.level == Level::Organization {
+                    gaps.insert(Gap::OrganizationRulesetUnread {
+                        ruleset: ruleset.name.clone(),
+                    });
+                    continue;
+                }
+                return Err(format!(
+                    "the bypass list of ruleset {} was not shown to {}",
+                    ruleset.name, who.login
+                ));
+            };
+            for entry in bypass {
+                gaps.insert(bypass_gap(&ruleset.name, entry, who));
+            }
+        }
+    }
+    for classic in &protection.classic {
+        for actor in &classic.bypass {
+            gaps.insert(if is_person(actor, who) {
+                Gap::PersonCanBypass
+            } else {
+                Gap::ClassicProtectionBypass {
+                    branch: classic.branch.clone(),
+                    actor: actor.clone(),
+                }
+            });
+        }
+    }
+    if protection.sign_in_can_bypass == Some(true) {
+        gaps.insert(Gap::PersonCanBypass);
+    }
+    Ok(gaps)
+}
+
+/// Why no active ruleset covers `r`: the first that excludes it, else the first not active, else
+/// that none targets it.
+fn why_uncovered(targeting: &[&Ruleset], r: &Ref, default_branch: &str) -> Gap {
+    if let Some(gap) = targeting.iter().find_map(|ruleset| {
+        excluded_by(ruleset, r, default_branch).map(|pattern| Gap::ExcludedRef {
+            ruleset: ruleset.name.clone(),
+            pattern: pattern.to_owned(),
+        })
+    }) {
+        return gap;
+    }
+    if let Some(ruleset) = targeting.first() {
+        return Gap::NotEnforced {
+            ruleset: ruleset.name.clone(),
+            enforcement: ruleset.enforcement,
+        };
+    }
+    r.uncovered()
+}
+
+fn bypass_gap(ruleset: &str, entry: &Bypass, who: &SignIn) -> Gap {
+    if entry.mode == BypassMode::Exempt {
+        Gap::ExemptBypass {
+            ruleset: ruleset.to_owned(),
+            actor: entry.actor.clone(),
+        }
+    } else if is_person(&entry.actor, who) {
+        Gap::PersonCanBypass
+    } else {
+        Gap::OtherBypassActor {
+            ruleset: ruleset.to_owned(),
+            actor: entry.actor.clone(),
+        }
+    }
+}
+
+fn is_person(actor: &Actor, who: &SignIn) -> bool {
+    matches!(actor, Actor::User(login) if login.eq_ignore_ascii_case(&who.login))
+}
+
+/// Whether `ruleset`'s include list targets `r`.
+fn includes(ruleset: &Ruleset, r: &Ref, protection: &Protection) -> bool {
+    match (r, ruleset.target) {
+        (Ref::Tags, Target::Tag) => ruleset.include.iter().any(|p| covers_every_tag(p)),
+        (Ref::DefaultBranch(branch) | Ref::Publishing(branch), Target::Branch) => ruleset
+            .include
+            .iter()
+            .any(|p| branch_matches(p, branch, &protection.default_branch)),
+        _ => false,
+    }
+}
+
+/// The first of `ruleset`'s exclude patterns that takes `r` out of its target. For tags, any
+/// exclude does: the lock covers every tag.
+fn excluded_by<'a>(ruleset: &'a Ruleset, r: &Ref, default_branch: &str) -> Option<&'a str> {
+    ruleset
+        .exclude
+        .iter()
+        .find(|p| match r {
+            Ref::Tags => true,
+            Ref::DefaultBranch(branch) | Ref::Publishing(branch) => {
+                branch_matches(p, branch, default_branch)
+            }
+        })
+        .map(String::as_str)
+}
+
+fn covers_every_tag(pattern: &str) -> bool {
+    matches!(pattern, "~ALL" | "refs/tags/*" | "refs/tags/**")
+}
+
+/// Whether a ruleset's ref pattern matches `branch`. GitHub reads the pattern with `fnmatch`
+/// under `FNM_PATHNAME`: `*` stops at a `/`, and `**` matches one level, as `*` does.
+fn branch_matches(pattern: &str, branch: &str, default_branch: &str) -> bool {
+    match pattern {
+        "~ALL" => true,
+        "~DEFAULT_BRANCH" => branch == default_branch,
+        _ => {
+            let Some(pattern) = pattern.strip_prefix("refs/heads/") else {
+                return false;
+            };
+            let options = glob::MatchOptions {
+                case_sensitive: true,
+                require_literal_separator: true,
+                require_literal_leading_dot: false,
+            };
+            glob::Pattern::new(&pattern.replace("**", "*"))
+                .is_ok_and(|pattern| pattern.matches_with(branch, options))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
