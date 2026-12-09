@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796846449819,
+  "lastUpdate": 1796849002418,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74298,6 +74298,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1967545,
             "unit": "ms",
             "extra": "median of 5 runs: 101.425, 101.603, 102.197, 102.347, 103.444 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9ad7e2a133c163d9e9ea2ddea48af4541b3abbd6",
+          "message": "CI: the macOS forge route tests restore main's macOS cache and get 90 minutes (#9335) (#9382)\n\nThe job's cache key, forgeroute-macos, was never saved, so every run built\ncold. Most of its time is purlis-app's lib tests in one rustc: 10-14 min on\none macos-latest machine, 33-59 on the 7 GB M1, growing with the crate. It\nnow restores the macOS app job's cache (shared-key: app), prints which\nmachine it drew, and has 90 minutes, as the M1 needs.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D2NANWD1JHRBQ08TJ4JAKK\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T19:57:43Z",
+          "tree_id": "60c14c0f978155609114e888693d4b86ef9db55b",
+          "url": "https://github.com/purlis/purlis/commit/9ad7e2a133c163d9e9ea2ddea48af4541b3abbd6"
+        },
+        "date": 1796848991534,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7280424999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.703, 0.723, 0.728, 0.737, 0.742 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.417108,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.228, 16.312, 16.417, 16.461, 16.520 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.511086,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.155, 101.462, 101.511, 101.655, 101.764 ms"
           }
         ]
       }
