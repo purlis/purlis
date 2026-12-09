@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796803700943,
+  "lastUpdate": 1796808969791,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -21418,6 +21418,126 @@ window.BENCHMARK_DATA = {
             "value": 128,
             "unit": "ms",
             "extra": "median of 10 switches: 117, 120, 134, 157, 120, 144, 131, 129, 122, 127 ms; worst 157 ms; commit 45a92a805062d1a8057199b06f6dc892eba17e60, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2f04bea7b8347935638d78e6abd236f8d903b7b4",
+          "message": "GitLab: a repo that does not name merge_trains_enabled is never merged past a train (#9289) (#9324)\n\n* GitLab live contract: follow gitlab.com on four drifts (part of #8842)\n\n- about: the GitLab recording names enforce_auth_checks_on_uploads, as\n  gitlab.com tells a Developer; the adapter already read it.\n- create: gitlab.com gives an issue's web_url as /-/work_items/N. The\n  adapter keeps the URL GitLab returns; the scene and recordings follow,\n  and panelinks reads a /-/work_items/N page as the issue's own page.\n- lands_through_queue: a Developer on gitlab.com Free is told no\n  merge_trains_enabled, and nothing it can read proves no train exists,\n  so the refusal stays; the live scene expects it (Scene::queue_named),\n  and docs/forges.md no longer says an absent field is no.\n- top_level: names come back in byte order on both forges; GitLab lists\n  folders first, and its recording now does too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BDZHYDM28PF1FV5CZ213CV\nPurlis-Persona: steward\n\n* GitLab: a repo that does not name merge_trains_enabled is never merged past a train (#9289)\n\nrequest_auto_merge and merge_when_ready read an absent merge_trains_enabled\nas \"no train\", while lands_through_queue read it as unknown and refused.\nGitLab leaves the field out for a token that cannot read the repo's settings\nand on a tier that does not report trains, so a Developer token on a Premium\nproject could merge directly past a train.\n\nAll three now share one reading (merge_train: Some(bool), or None for\nunknown) and one refusal (train_unknown). An unknown merges nothing directly\nand asks GitLab to merge nothing later: request_auto_merge answers an error\nafter reading the project, merge_when_ready answers Refused where it would\nhave merged, and lands_through_queue refuses as before. Each is landed by a\nperson.\n\nRecorded contract scenes with the field absent, one per path\n(*.unknown_train.json). The recordings and inline answers that stand for a\nrepo with no train now name merge_trains_enabled: false. The contract cases\nfor request_auto_merge and merge_when_ready take the same unnamed-train\nbranch as lands_through_queue, for the live GitLab fixture once #8842\nprovisions it. docs/forges.md states the rule.\n\nCloses #9289. Part of #8842.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9BHPK72NDV6BMHZXH7HQM1N\nPurlis-Persona: steward\n\n* GitLab: the it fixtures that stand for a repo with no train name merge_trains_enabled: false (#9289)\n\nThe gitlab_project helper of a_pr_is_opened_or_updated_and_set_to_auto_merge\n(four tests) and the pr-merge save look in a_pr_mode_save_keeps_one_pr_open\nanswered a project with no merge_trains_enabled and expected a merge, which\n#9289 now refuses. They now say false. docs/forges.md's merge_when_ready and\nrequest_auto_merge rows state the absent-field refusal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9BMRC19BCMY6VKYYMCXXCKG\nPurlis-Persona: steward\n\n* GitLab: a Community Edition instance has no merge train, so an unnamed one lands there (#9289)\n\nWhere the project answer leaves out merge_trains_enabled, GET metadata is\nread: enterprise: false (the Community Edition, which has no trains) lands\nwith none on all three paths. gitlab.com, Free included, says it is the\nEnterprise Edition and stays unknown, left to a person. The unknown_train\nscenes now answer metadata as gitlab.com does, and a new\nlands_through_queue.community_edition scene records the CE answer.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CM5YEW49V8WAXXRERGQVAX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T08:28:47Z",
+          "tree_id": "572fd87e94b49dbe15cbc8bc3ebf5f4ca5e2a134",
+          "url": "https://github.com/purlis/purlis/commit/2f04bea7b8347935638d78e6abd236f8d903b7b4"
+        },
+        "date": 1796808957298,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 41, 38, 41, 39, 45, 38, 38, 40 ms; worst 49 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 43, 42, 45, 44, 43, 44, 42, 47, 43 ms; worst 53 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 47, 50, 51, 52, 50, 51, 51, 51 ms; worst 54 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 57, 49, 50, 48, 49, 45, 50, 47, 49 ms; worst 57 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 38, 51, 46, 53, 36, 52, 41, 48, 43 ms; worst 53 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 305.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 307, 300, 311, 298, 325, 301, 315, 304, 302, 317 ms; worst 325 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 52, 42, 46, 48, 41, 43, 46, 41, 47 ms; worst 52 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 135.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 145, 136, 138, 136, 135, 131, 132, 144, 128, 124 ms; worst 145 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 38, 39, 41, 43, 40, 41, 38, 43 ms; worst 45 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 40, 40, 39, 36, 38, 37, 40, 38, 40 ms; worst 40 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 42, 44, 42, 43, 43, 44, 42, 44 ms; worst 47 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 33, 41, 42, 39, 44, 41, 43, 40, 42 ms; worst 58 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 42, 44, 40, 42, 44, 50, 42, 46 ms; worst 50 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 265, 259, 255, 295, 278, 271, 270, 264, 262, 258 ms; worst 295 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 49, 40, 53, 47, 40, 48, 46, 40, 46 ms; worst 53 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 110, 128, 131, 116, 124, 127, 126, 123, 141, 125 ms; worst 141 ms; commit 2f04bea7b8347935638d78e6abd236f8d903b7b4, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
