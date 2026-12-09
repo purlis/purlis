@@ -24,6 +24,8 @@ on:
       - crates/purlis-core/Cargo.toml
       - crates/purlis-core/src/forge/**
       - .github/workflows/one-login-e2e.yml
+      - .github/actions/pinned-glab/**
+      - tools/forge-clients.toml
   # The merge queue's run, on the paths of the filter above (`workflow-scope`, #7420).
   merge_group:
     types: [checks_requested]
@@ -77,15 +79,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # `gh` is on both images; `glab` is on neither. Built from one pinned release on both, so a
-      # runner image's `brew` bump cannot move what the test runs.
-      - name: glab
-        shell: bash
-        run: |
-          # macOS images carry no Go; Linux's has it.
-          if [ "$RUNNER_OS" = macOS ]; then brew install go; fi
-          go install gitlab.com/gitlab-org/cli/cmd/glab@v1.119.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      # `gh` is on both images; `glab` is on neither. One pinned release on both, from its release
+      # archive (tools/forge-clients.toml, #9203), so a runner image's `brew` bump cannot move what
+      # the test runs.
+      - uses: ./.github/actions/pinned-glab
       - name: the scenario, on its own
         timeout-minutes: 20
         shell: bash

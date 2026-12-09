@@ -160,6 +160,11 @@ fn in_a_docker_pool() {
             cancelled: false,
             // A pool on this machine has no link to another to measure (#6272).
             link: None,
+            // A pool on this machine is not paired with a runner of its own: its forge lines
+            // say so (#8288).
+            forge: crate::poolsetuptab::forge_lines_unchecked(
+                crate::poolsetuptab::POOL_ON_A_TOKEN_CONNECTION,
+            ),
             workspace: Some(WORKSPACE.to_owned()),
         },
         "Try it passed"

@@ -367,6 +367,14 @@ impl Recorded for ConfirmedRecorded {
     /// project's clones under its chosen account, signed in and allowed, whose clone is trusted
     /// with it by the id it was confirmed with.
     fn serving(&self, project: &Path) -> Vec<(String, String)> {
+        self.serving_clones(project)
+            .into_iter()
+            .map(|(host, path, _)| (host, path))
+            .collect()
+    }
+
+    /// The same, with the clone each is confirmed for.
+    fn serving_clones(&self, project: &Path) -> Vec<(String, String, PathBuf)> {
         let listed = accounts::listed(&self.config_root).unwrap_or_default();
         self.confirmed_for(project)
             .into_iter()
@@ -386,7 +394,7 @@ impl Recorded for ConfirmedRecorded {
                     Ok(Admission::Confirmed(_))
                 )
             })
-            .map(|(repo, _)| (confirmed::address_of(&repo.host).0, repo.path))
+            .map(|(repo, clone)| (confirmed::address_of(&repo.host).0, repo.path, clone))
             .collect()
     }
 
