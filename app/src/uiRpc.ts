@@ -9194,14 +9194,14 @@ export type LimitRefused = {
 	 *  (`pool_setup_runner_update`). Only where this machine found it so ([`runner_behind`]),
 	 *  never read from words. Absent for every other refusal.
 	 */
-	runner_behind?: RunnerBehind | null,
+	runner_behind?: RunnerOnAnotherVersion | null,
 	/**
 	 *  **The pool a sign-in was to run on, where its runner runs a newer purlis than this
 	 *  desktop** (#8711): nothing started, and replacing the runner would take it back, so the
 	 *  window offers to update purlis where an update is waiting. Only where this machine found
 	 *  it so ([`runner_ahead`]), never read from words. Absent for every other refusal.
 	 */
-	runner_ahead?: RunnerBehind | null,
+	runner_ahead?: RunnerOnAnotherVersion | null,
 };
 
 /**  A range of lines, as the window names one: both ends counted from 1 and included. */
@@ -15088,14 +15088,6 @@ export type RunnerAway = {
 	ended: RunEndedOnARunner[],
 };
 
-/**
- *  **A sign-in's pool whose runner runs another purlis than this desktop**: an older one
- *  (#8650) or a newer one (#8711).
- */
-export type RunnerBehind = {
-	pool: string,
-};
-
 /**  One branch of a pool's runner, as this machine last fetched it (#2046). */
 export type RunnerBranch = {
 	pool: string,
@@ -15187,6 +15179,14 @@ export type RunnerLogRead =
 "partly" | 
 /**  Not at all: no link to it is open, or the runner is from a purlis before 1.41. */
 "not_read";
+
+/**
+ *  **A sign-in's pool whose runner runs another purlis than this desktop**: an older one
+ *  (#8650) or a newer one (#8711).
+ */
+export type RunnerOnAnotherVersion = {
+	pool: string,
+};
 
 /**  One runner, as its row lists it before it is asked how it is. */
 export type RunnerOnTheList = {

@@ -1120,19 +1120,19 @@ pub struct LimitRefused {
     /// (`pool_setup_runner_update`). Only where this machine found it so ([`runner_behind`]),
     /// never read from words. Absent for every other refusal.
     #[specta(optional)]
-    pub runner_behind: Option<Box<RunnerBehind>>,
+    pub runner_behind: Option<Box<RunnerOnAnotherVersion>>,
     /// **The pool a sign-in was to run on, where its runner runs a newer purlis than this
     /// desktop** (#8711): nothing started, and replacing the runner would take it back, so the
     /// window offers to update purlis where an update is waiting. Only where this machine found
     /// it so ([`runner_ahead`]), never read from words. Absent for every other refusal.
     #[specta(optional)]
-    pub runner_ahead: Option<Box<RunnerBehind>>,
+    pub runner_ahead: Option<Box<RunnerOnAnotherVersion>>,
 }
 
 /// **A sign-in's pool whose runner runs another purlis than this desktop**: an older one
 /// (#8650) or a newer one (#8711).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct RunnerBehind {
+pub struct RunnerOnAnotherVersion {
     pub pool: String,
 }
 
@@ -1255,8 +1255,8 @@ pub(crate) fn offering_limits<T>(
         };
         let (pool_unavailable, runner_behind, runner_ahead) = (
             pool_of(Marked::Unavailable),
-            pool_of(Marked::RunnerBehind).map(|pool| Box::new(RunnerBehind { pool })),
-            pool_of(Marked::RunnerAhead).map(|pool| Box::new(RunnerBehind { pool })),
+            pool_of(Marked::RunnerBehind).map(|pool| Box::new(RunnerOnAnotherVersion { pool })),
+            pool_of(Marked::RunnerAhead).map(|pool| Box::new(RunnerOnAnotherVersion { pool })),
         );
         let secret_ask = asked
             .filter(|asked| words.contains(asked.said.as_str()))
@@ -2671,14 +2671,14 @@ fn this_desktops_runner(config: &Path, pool: &str) -> Result<purlis_core::runner
 /// is offered Update purlis; one whose version could not be read is offered neither.
 fn another_version(pool: &str, why: &str, theirs: Option<&str>, ours: &str) -> String {
     use purlis_core::runnerimage::behind;
+    let older = || {
+        format!(
+            "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, \
+             or once the runner runs this desktop's version."
+        )
+    };
     match theirs {
-        Some(theirs) if behind(theirs, ours) => runner_behind(
-            pool,
-            format!(
-                "{why}, so purlis signs nothing in or out there itself. Sign in with Open in \
-                 terminal, or once the runner runs this desktop's version."
-            ),
-        ),
+        Some(theirs) if behind(theirs, ours) => runner_behind(pool, older()),
         Some(theirs) if behind(ours, theirs) => runner_ahead(
             pool,
             format!(
@@ -2686,10 +2686,7 @@ fn another_version(pool: &str, why: &str, theirs: Option<&str>, ours: &str) -> S
                  there itself. Update purlis, or sign in with Open in terminal."
             ),
         ),
-        _ => format!(
-            "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, \
-             or once the runner runs this desktop's version."
-        ),
+        _ => older(),
     }
 }
 
