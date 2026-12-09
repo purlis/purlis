@@ -34,6 +34,7 @@ on:
       - tests/fixtures/one-login-graphql/**
       - .github/workflows/one-login-proxy-listener.yml
       - .github/actions/pinned-gh/**
+      - .github/actions/pinned-glab/**
       - tools/forge-clients.toml
   # The merge queue's run, on the paths of the filter above (`workflow-scope`, #7420).
   merge_group:
@@ -90,15 +91,8 @@ jobs:
         with:
           persist-credentials: false
       # `gh` is on both images; `glab` is on neither (as in the spike's job).
-      - name: glab
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            brew install glab
-          else
-            go install gitlab.com/gitlab-org/cli/cmd/glab@v1.119.0
-            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          fi
+      # The glab tools/forge-clients.toml pins, from its release archive (#9203).
+      - uses: ./.github/actions/pinned-glab
       - name: Tauri's Linux build dependencies
         if: runner.os == 'Linux'
         timeout-minutes: 11
