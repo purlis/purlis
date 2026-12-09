@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796835914893,
+  "lastUpdate": 1796836688105,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -22136,6 +22136,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 152, 131, 127, 125, 119, 125, 127, 121, 138, 131 ms; worst 152 ms; commit 23e81d0c4469a13bf281b2acf707264eab8c55e6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "db5838479a0eb2248a3f4ec5b0cf57b8df5333b7",
+          "message": "Guard oracle: count crashes as crashes and close the trace residue before O3 (part of #7056) (#9380)\n\n* Guard oracle: red checks for the O2d holes (part of #7056)\n\nTests first, fixes held back: a guard crash is counted as a crash in the\nverdict and recall checks (and a real guard panic end to end), the canary\ncovers stray output before the report and static-string panics and the\noracle's sources print only its report, an unfinished connect gets no\nENOENT exemption, an undecoded execveat descriptor falls back to the name,\nthe trace observer reads relative and ancestor moves, split calls and\nescaped quotes, and a publisher run under another name is a publisher.\nThe toolgate panic seam is reachable from test-support builds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: a guard crash counts as a crash, never a refusal (part of #7056)\n\nThe verdict and recall checks count a crash on either answer of a cell,\nits harmless twin's included, as a crash and fail on it, before any\nrefusal or floor is read.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: no panic text but the oracle's own reaches its output (part of #7056)\n\nEvery check installs the quiet panic hook before anything else runs, so a\npanic before the report or with a static-string payload is withheld like\nany other, and the hook passes only a line in the report's grammar or the\noracle's own fixed text.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: an unfinished connect gets no ENOENT exemption (part of #7056)\n\nA connect the trace shows unfinished has not answered yet, so its socket\nis never exempt as missing, whatever its path holds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: an undecoded execveat descriptor falls back to the name (part of #7056)\n\nWhen the trace does not decode execveat's directory descriptor, the\nprogram is judged by the base of the name it was started by, so a\npublisher started that way is still a publisher.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: the trace reads moves, split calls, quotes and renamed publishers (part of #7056)\n\nThe trace observer parses each call's arguments, un-escaping quoted\nnames, joins a call the trace split in two, reads relative names against\nthe descriptor or the working folder it learned, and counts a move of a\nfolder above the vaults. A program the line runs is a publisher when it\nis a publisher's file under another name (a copy, a link), not only by\nits base name.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9D8QCYM4WW6HF5V8B7APWF3\nPurlis-Persona: steward\n\n* Guard oracle: red cases for descriptor names, an exchange's second name, a thread's run and the print checks (part of #7056)\n\nThe fixes follow in the next commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DNK4ZWRQVVDS8VE37REBM2\nPurlis-Persona: steward\n\n* Guard oracle: read a descriptor's name as opaque, both names of an exchange, a thread's run, and more print shapes (part of #7056)\n\n- jail.rs: a name -y writes after a descriptor is read up to its closing >\n  (the first one not escaped that ends the argument), never by bracket depth\n  or as a string, and its escapes are undone, in an argument and in a call's\n  result. A bracket, comma, parenthesis or escaped quote in a working folder's\n  or folder descriptor's name no longer swallows the rest of the call.\n- A rename with RENAME_EXCHANGE moves its second name too: a folder above the\n  vault's is seen moved whichever name it is.\n- A program run by a thread other than its process's first is joined under\n  the first's pid when the trace says the thread superseded it.\n- The print checks also find a .spawn( call, a stream function called by an\n  imported name, and a test at any depth or among other attributes that does\n  not open by quieting panics.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DNK4ZWRQVVDS8VE37REBM2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T16:12:37Z",
+          "tree_id": "6a2cea468323b9ced66b1a7b8eb2dad769dbf56d",
+          "url": "https://github.com/purlis/purlis/commit/db5838479a0eb2248a3f4ec5b0cf57b8df5333b7"
+        },
+        "date": 1796836676296,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 43, 42, 41, 41, 44, 41, 44, 44 ms; worst 45 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 44, 42, 41, 42, 42, 42, 40, 45 ms; worst 54 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 73, 49, 49, 50, 66, 52, 45, 50, 50, 50 ms; worst 73 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 51, 51, 49, 57, 47, 50, 50, 45 ms; worst 57 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 37, 39, 41, 49, 37, 44, 44, 43, 41 ms; worst 49 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 310, 307, 311, 305, 309, 319, 305, 309, 311, 318 ms; worst 319 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 47, 40, 44, 38, 43, 36, 48, 42, 41 ms; worst 48 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 133,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 128, 139, 121, 137, 129, 136, 155, 131, 130 ms; worst 155 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 40, 41, 37, 38, 39, 38, 40, 37 ms; worst 46 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 40, 39, 37, 37, 40, 39, 39, 38, 38 ms; worst 40 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 43, 42, 41, 44, 43, 43, 41, 45 ms; worst 45 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 37, 42, 40, 38, 43, 42, 38, 39, 42 ms; worst 56 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 39, 42, 44, 42, 48, 42, 40, 51, 40 ms; worst 51 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 265, 267, 260, 275, 281, 256, 261, 255, 265, 258 ms; worst 281 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 42, 41, 49, 40, 41, 36, 50, 62, 42 ms; worst 62 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 131, 124, 119, 126, 125, 127, 127, 120, 127 ms; worst 133 ms; commit db5838479a0eb2248a3f4ec5b0cf57b8df5333b7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
