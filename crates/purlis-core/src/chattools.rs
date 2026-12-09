@@ -1761,7 +1761,8 @@ pub fn forge_milestones(
     }
     if data["cut"] == true {
         lines.push(format!(
-            "GitHub lists more milestones of {path} than these: purlis reads the first {} at most.",
+            "The forge lists more milestones of {path} than these: purlis reads the first {} at \
+             most.",
             listed.len()
         ));
     }

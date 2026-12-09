@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"id\": 1, \"squash_option\": \"default_off\", \"merge_method\": \"merge\"}",
+        "out": "{\"id\": 1, \"squash_option\": \"default_off\", \"merge_method\": \"merge\", \"merge_trains_enabled\": false}",
         "err": ""
       }
     },
