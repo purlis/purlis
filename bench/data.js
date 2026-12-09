@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796808230059,
+  "lastUpdate": 1796810094160,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73836,6 +73836,48 @@ window.BENCHMARK_DATA = {
             "value": 102.58434600000001,
             "unit": "ms",
             "extra": "median of 5 runs: 102.280, 102.292, 102.584, 103.484, 103.567 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a6a967879173c3dac59a59c676a578a79425d0de",
+          "message": "Guard oracle: the O2 review residue before O3 (part of #7056) (#9313)\n\n* Guard oracle: red-first self-tests for the O2 review residue (part of #7056)\n\nTests only, with the harness as #9301 left it: the snapshot's exclusions,\nthe verbs tally, the floors, the cells' key, the gate's wiring, the line\non argv, the whole-test deadline, and connect attribution. Each is red\nhere; the next commit holds the fixes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CJ6PGQRZRE9WR22EXNNPZY\nPurlis-Persona: steward\n\n* Guard oracle: close the O2 review residue before O3 (part of #7056)\n\n- Snapshot: store files excluded by their git directory, not by name; the\n  index read with ls-files -v; object file names digested.\n- Verbs: read observers counted on read rows only; exit 0 required where a\n  seed expects success.\n- Floors: tools/guard-oracle/floors.toml pins each act seed's refused cells.\n- Cells keyed by act, class and arm.\n- Gate asked as the hook asks it (known_ordered forges, attendance), in a\n  child with the fixture's HOME and TMPDIR and a quiet panic hook; the\n  merge hold, A11 and the persona depth gate recorded as out of reach.\n- The line handed to bash in a file, never on argv; a whole-test deadline\n  inside nextest's.\n- Connections attributed by process ancestry; sends and Unix sockets\n  counted.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CJ6PGQRZRE9WR22EXNNPZY\nPurlis-Persona: steward\n\n* Guard oracle: the floors file carries its licence header (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9CJ6PGQRZRE9WR22EXNNPZY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T09:02:01Z",
+          "tree_id": "ea5981348a8d25e1752adec11fb93910c7dda791",
+          "url": "https://github.com/purlis/purlis/commit/a6a967879173c3dac59a59c676a578a79425d0de"
+        },
+        "date": 1796810081837,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.46249799999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.450, 0.460, 0.462, 0.482, 0.487 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4665845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.168, 16.395, 16.467, 16.524, 16.569 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.9228885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.718, 100.809, 100.923, 101.037, 102.120 ms"
           }
         ]
       }
