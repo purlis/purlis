@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796784158438,
+  "lastUpdate": 1796784465228,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -73542,6 +73542,48 @@ window.BENCHMARK_DATA = {
             "value": 101.710786,
             "unit": "ms",
             "extra": "median of 5 runs: 101.475, 101.660, 101.711, 102.009, 102.804 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "038e8dddae05da7f833b6e808976c2fb8272249b",
+          "message": "Work: the forge item cache, a store with upsert and a cursor per repo, and a Tracker over it (part of #735) (#9308)\n\nW1 of the 1.0 feature plan. item-cache/<hash>.json in purlis's data home,\none file per repo: the fields the Work view draws, upserted by key per page,\nthe repo's cursor kept across a reopen, written whole or not at all, at most\n5,000 items. The held snapshot is a work::Tracker. Recorded in\ndocs/plane-format.md (Machine, device-bound, rebuildable).\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9C021CRB08NM9BD4PQ6M86H\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T02:02:50Z",
+          "tree_id": "1e1b41fe63ee6b3d87858b496ae665eaf694905f",
+          "url": "https://github.com/purlis/purlis/commit/038e8dddae05da7f833b6e808976c2fb8272249b"
+        },
+        "date": 1796784457396,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7050095000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.701, 0.703, 0.705, 0.708, 0.740 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.515114500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.352, 16.493, 16.515, 16.587, 16.668 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.671538,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.673, 101.382, 101.672, 102.472, 102.525 ms"
           }
         ]
       }
