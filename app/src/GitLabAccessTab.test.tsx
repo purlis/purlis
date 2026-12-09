@@ -11,11 +11,9 @@ import { GitLabAccessTab } from "./GitLabAccessTab";
 
 const NONE: GitlabShown = {
   rows: [{ host: "git.acme.internal", personas: [], by_hand: [] }],
-  personas: ["steward", "reviewer"],
 };
 const SET_UP: GitlabShown = {
   rows: [{ host: "git.acme.internal", personas: ["steward"], by_hand: [] }],
-  personas: ["steward", "reviewer"],
 };
 
 function fake(answers: Record<string, unknown>) {
@@ -39,14 +37,13 @@ afterEach(() => {
 
 describe("GitLab access", () => {
   it("sets nothing up: no token box and no Set up button", async () => {
-    const asked = fake({ gitlab_access_list: NONE });
+    fake({ gitlab_access_list: NONE });
     render(<GitLabAccessTab plane="p" />);
     expect(await screen.findByRole("heading", { name: "git.acme.internal" })).toBeTruthy();
     expect(screen.getByText("This host has no token set up.")).toBeTruthy();
     expect(screen.queryByLabelText(/GitLab token/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Set up GitLab access" })).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(asked.filter((one) => /^gitlab_access_(set|lines)$/.test(one.cmd))).toEqual([]);
   });
 
   it("removes a token set up before, only after asking", async () => {

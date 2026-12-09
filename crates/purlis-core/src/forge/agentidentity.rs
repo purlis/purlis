@@ -699,20 +699,19 @@ fn found_in(root: &Path, named: fn(&str) -> String) -> Vec<HostFound> {
 /// forge, and nothing gives the chat a token for it (#1349): a plain `gh` or `glab` then has no
 /// login to use, and said nothing until a call failed on its own config. The sentence is
 /// purlis's own and names the way out for each forge it concerns: Agent identity where the forge
-/// is GitHub, which mints, the GitLab access flow where it is GitLab, which keeps a token in a
-/// vault, and a template where the class is off.
+/// is GitHub, which mints, the sign-in where it is GitLab (no token is set up for a chat there any
+/// more, ADR 0128), and a template where the class is off.
 ///
 /// `holds`: the class is in the chat's sandbox. `routes`: the forge and host each tool of the chat
 /// reaches with a token ([`crate::sandbox::tools::forge_routes`]; `true` is glab's). `forges`: the
 /// hosts the project's clones have remotes on ([`hosts_of_the_project`]). A forge host is served
 /// only by a route to that very host: a `glab` tool whose `host` is another's serves none, and
-/// the sentence says it. `persona` is whom the chat runs as, where the flow's command names it.
+/// the sentence says it.
 #[must_use]
 pub fn credentials_note(
     holds: bool,
     routes: &[(bool, String)],
     forges: &[HostFound],
-    persona: Option<&str>,
 ) -> Option<String> {
     if !holds {
         return None;
@@ -780,12 +779,9 @@ pub fn credentials_note(
                 astray.join(", ")
             )
         };
+        // No token is set up for a chat on GitLab any more (ADR 0128, G8 of #7133).
         ways.push(format!(
-            "For GitLab, {}.{mismatch}",
-            crate::sandbox::tools::gitlab_flow(
-                persona.unwrap_or("<persona>"),
-                gitlab.first().copied()
-            )
+            "For GitLab, sign in under Settings › Accounts.{mismatch}"
         ));
     }
     let hosts: Vec<&str> = github.iter().chain(gitlab.iter()).copied().collect();
@@ -800,14 +796,10 @@ pub fn credentials_note(
 }
 
 /// [`credentials_note`] for a chat whose sandbox was compiled as `confines`, in the project at
-/// `root`, running as `persona`: the class holds where a denial of it stands, and the chat's
-/// routes are those of its tools. The remotes are read only where the class holds.
+/// `root`: the class holds where a denial of it stands, and the chat's routes are those of its
+/// tools. The remotes are read only where the class holds.
 #[must_use]
-pub fn start_note(
-    root: &Path,
-    confines: &crate::sandbox::Confines,
-    persona: Option<&str>,
-) -> Option<String> {
+pub fn start_note(root: &Path, confines: &crate::sandbox::Confines) -> Option<String> {
     let holds = confines
         .denied
         .iter()
@@ -818,7 +810,7 @@ pub fn start_note(
     let routes = crate::sandbox::tools::forge_routes(&confines.tools);
     // Read fresh, as the guard of the chat's own `glab` reads it: a kept answer could say
     // "covered" for a remote that has since changed, or keep a failed `git` read as no hosts.
-    credentials_note(holds, &routes, &hosts_of_the_project(root), persona)
+    credentials_note(holds, &routes, &hosts_of_the_project(root))
 }
 
 /// **An App a persona's tool line names**, read from the project file.
