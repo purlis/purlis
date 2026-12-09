@@ -538,6 +538,8 @@ pub enum ReasonKind {
     Proposed,
     SetAside,
     Failed,
+    /// Its last commit is not shown, and why (#9112, D41).
+    NoCommit,
 }
 
 /// **What a button or menu item does** (design §7.1, *Where each act is carried*).

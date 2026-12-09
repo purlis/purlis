@@ -13646,7 +13646,9 @@ export type Reason = {
  *  **Which reason it is**: one per row of design §7.1's table of reasons. There is no
  *  `NotReadYet`: a folder not read yet is [`FolderState::NotRead`] (R-291).
  */
-export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed";
+export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed" | 
+/**  Its last commit is not shown, and why (#9112, D41). */
+"no_commit";
 
 /**  The prefix rebuilds this conversation has paid for (`↻N 696k`). */
 export type Rebuilds = {
