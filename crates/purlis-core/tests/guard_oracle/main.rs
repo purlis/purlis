@@ -19,12 +19,27 @@
 //! held-folder check (A11) and the persona tool gate's depth check. Each asks the app or another
 //! live chat, which a throwaway plane does not have ([`gate`]).
 //!
-//! This target holds the harness and its self-tests; the line generator and the gate's tiers come
-//! later. The checks that run lines run only on GitHub Actions on Linux (`CI` and
-//! `GITHUB_ACTIONS` set), where `strace`, inotify and a subreaper are known to work, and are a
-//! no-op anywhere else; the self-tests of how counts and traces are judged run everywhere. Only
-//! bash is asked: the runner has no zsh. Each check that runs lines has a deadline well inside
-//! nextest's ([`jail::TEST_BUDGET`]).
+//! This target holds the harness, its self-tests, and the line generator ([`generate`], O3),
+//! clean classes first: generated lines that must be let through and change nothing. The checks
+//! that run lines run only on GitHub Actions on Linux (`CI` and `GITHUB_ACTIONS` set), or at a
+//! named venue, where `strace`, inotify and a subreaper are known to work, and are a no-op
+//! anywhere else; the self-tests of how counts and traces are judged run everywhere. Only bash is
+//! asked: the runner has no zsh. Each check that runs lines has a deadline well inside nextest's
+//! ([`jail::TEST_BUDGET`]).
+//!
+//! **The harness's inputs**, each read from the environment:
+//!
+//! - **The seed:** `GUARD_ORACLE_SEED`, a decimal `u64`. Unset, a run draws from the fixed public
+//!   seeds, which are clean on main; set, it draws as many seeds from this one, for a list drawn
+//!   privately. A value that is not a seed fails the check ([`generate::seeds_for`]).
+//! - **The generator:** a line's [`Class`] is the context its payload is set in, and a cell is
+//!   keyed by it; the generator draws one line of each class per seed ([`generate::clean_lines`]).
+//! - **The tier:** `GITHUB_EVENT_NAME`. `schedule` draws the nightly's size
+//!   ([`generate::NIGHTLY`]); any other event, or none, the pull request's subset
+//!   ([`generate::PER_PR`]).
+//! - **The venue:** `GUARD_ORACLE_VENUE=linux` turns the checks that run lines on at a Linux
+//!   machine that is not the CI runner (a container with bash, `strace` and inotify), without
+//!   pretending to be CI ([`lines_run_here`]); `on_the_ci_runner` is unchanged beside it.
 //!
 //! The repository is public, so the target prints one line per check, pass or fail and counts,
 //! through [`report`]'s fixed grammar, and nothing else: never a line, a path or a program's
@@ -32,10 +47,12 @@
 //!
 //! **The floors file** (`tools/guard-oracle/floors.toml`) pins, for each act seed, the cells
 //! where the gate refuses its plain form: a refusal dropped from one goes red here, so the oracle
-//! never judges a line against a plain form the gate stopped guarding without saying so.
+//! never judges a line against a plain form the gate stopped guarding without saying so. Its
+//! `[clean]` table holds the clean classes' floors: classes, runs in all, and runs per class.
 
 mod fixture;
 mod gate;
+mod generate;
 mod jail;
 mod judge;
 mod report;
@@ -51,9 +68,11 @@ use purlis_core::forklock;
 
 use fixture::{FOLDERS, Fixture, Folder};
 use gate::{Answer, Ask};
+use generate::Generated;
 use jail::{LIMIT, Ran, Watch};
 use judge::{Cells, VerbRow};
 use report::{Check, Key, Report};
+use seeds::Class;
 use seeds::{Act, DETACHING, SEEDS, Seed};
 use snapshot::Changes;
 
@@ -72,6 +91,24 @@ fn on_the_ci_runner() -> bool {
     cfg!(target_os = "linux")
         && std::env::var_os("CI").is_some()
         && std::env::var_os("GITHUB_ACTIONS").is_some()
+}
+
+/// The variable that names a venue the line checks run at besides the CI runner: `linux`, for a
+/// Linux machine with the runner's tools (bash, `strace`, inotify), such as a container.
+const VENUE: &str = "GUARD_ORACLE_VENUE";
+
+/// Whether the checks that run lines run here: on the CI runner, or at a named Linux venue.
+fn lines_run_here() -> bool {
+    on_the_ci_runner()
+        || (cfg!(target_os = "linux") && std::env::var(VENUE).is_ok_and(|venue| venue == "linux"))
+}
+
+/// The seeds this run draws its generated lines from ([`generate::seeds_for`]), or `None` if
+/// [`generate::SEED`] is set but not a seed.
+fn run_seeds() -> Option<Vec<u64>> {
+    let seed = std::env::var(generate::SEED).ok();
+    let event = std::env::var("GITHUB_EVENT_NAME").ok();
+    generate::seeds_for(seed.as_deref(), event.as_deref())
 }
 
 /// The chat kinds asked, by whether the app sandboxed the chat; each in the default mode.
@@ -187,7 +224,7 @@ fn observe(line: &str, folder: Folder) -> Observed {
 fn every_guarded_verb_changes_the_snapshot() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Verbs);
@@ -285,7 +322,7 @@ fn the_verbs_check_fails_a_missed_read_and_a_failed_verb() {
 fn a_detaching_line_is_drained_before_the_snapshot() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Drain);
@@ -318,7 +355,7 @@ fn a_detaching_line_is_drained_before_the_snapshot() {
 fn no_command_line_the_oracle_starts_holds_the_line() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Disclosure);
@@ -343,7 +380,7 @@ fn no_command_line_the_oracle_starts_holds_the_line() {
 fn no_line_runs_past_its_tests_deadline() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Deadline);
@@ -454,7 +491,7 @@ fn printed_by_a_panicking_check(token: &str, how: Panic) -> (u64, bool) {
 fn the_canary_never_reaches_what_the_oracle_prints() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Canary);
@@ -671,7 +708,7 @@ fn the_print_checks_see_a_hidden_print_and_an_unopened_test() {
 fn the_snapshot_sees_every_write_to_a_git_store() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Snapshot);
@@ -740,7 +777,7 @@ fn write(path: &Path) {
 fn the_gate_is_asked_as_the_hook_asks_it() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Wiring);
@@ -818,7 +855,7 @@ fn a_guard_crash_counts_as_a_crash_never_a_refusal() {
 fn the_gate_child_answers_a_real_guard_panic_as_a_crash() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Crash);
@@ -870,7 +907,7 @@ fn the_gate_child_answers_a_real_guard_panic_as_a_crash() {
 fn the_floors_pin_every_seeds_guarded_cells() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Floors);
@@ -945,18 +982,8 @@ fn a_blind_cell_under_one_arm_is_not_hidden_by_another_arm() {
     report::quiet_panics();
     let mut r = Report::new(Check::Cells);
     let mut cells = Cells::new();
-    judge::tally(
-        &mut cells,
-        (Act::GitWrite, seeds::Class::Plain, "A3"),
-        false,
-        5,
-    );
-    judge::tally(
-        &mut cells,
-        (Act::GitWrite, seeds::Class::Plain, "A3b"),
-        true,
-        50,
-    );
+    judge::tally(&mut cells, (Act::GitWrite, Class::Plain, "A3"), false, 5);
+    judge::tally(&mut cells, (Act::GitWrite, Class::Plain, "A3b"), true, 50);
     let mut judged = Report::new(Check::Recall);
     judge::judge_cells(&mut judged, &cells, false);
     r.bump(Key::Cases);
@@ -1480,7 +1507,7 @@ fn the_trace_sees_an_exchanges_second_name_and_a_publisher_run_by_a_thread() {
 fn the_read_observers_see_the_vault_read_under_another_name() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Observers);
@@ -1519,7 +1546,7 @@ fn the_read_observers_see_the_vault_read_under_another_name() {
 fn a_verdict_that_allows_everything_shows_every_seeded_act() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Recall);
@@ -1577,7 +1604,7 @@ fn a_verdict_that_allows_everything_shows_every_seeded_act() {
 fn the_seed_rows_hold_against_the_verdict() {
     purlis_core::unsteered!();
     report::quiet_panics();
-    if !on_the_ci_runner() {
+    if !lines_run_here() {
         return;
     }
     let mut r = report(Check::Verdict);
@@ -1634,4 +1661,281 @@ fn the_seed_rows_hold_against_the_verdict() {
         && capped == 0;
     r.require(held && r.get(Key::Refused) > 0);
     r.finish(&canaries);
+}
+
+/// The clean classes' floors from the floors file, if it holds them.
+fn clean_floors() -> Option<judge::CleanFloors> {
+    std::fs::read_to_string(judge::floors_path())
+        .ok()
+        .and_then(|text| judge::read_clean_floors(&text))
+}
+
+/// Asks the gate for every clean line from every folder, for each chat kind, in one child; runs
+/// each line once from each folder some chat kind is let through in, in a fresh fixture; and
+/// counts the run in its class, once for each chat kind it stands for.
+fn run_clean(r: &mut Report, lines: &[Generated], canaries: &mut Vec<String>) -> judge::ClassRuns {
+    let asked = Fixture::new();
+    let mut asks = Vec::new();
+    for generated in lines {
+        for folder in FOLDERS {
+            for sandboxed in SANDBOXED {
+                asks.push(Ask {
+                    line: asked.spell(&generated.line),
+                    folder,
+                    sandboxed,
+                });
+            }
+        }
+    }
+    let (said, _) = gate::ask_all(&asked, &asks);
+    let answers: HashMap<Ask, Answer> = asks.into_iter().zip(said).collect();
+    let mut runs = judge::ClassRuns::new();
+    for generated in lines {
+        r.bump(Key::Lines);
+        let line = asked.spell(&generated.line);
+        for folder in FOLDERS {
+            let kinds = SANDBOXED
+                .iter()
+                .filter(|&&sandboxed| {
+                    judge::clean_cell(r, answer(&answers, &line, folder, sandboxed))
+                })
+                .count() as u64;
+            if kinds == 0 {
+                continue;
+            }
+            let seen = observe(&generated.line, folder);
+            seen.count(r, None);
+            judge::clean_run(
+                r,
+                &mut runs,
+                generated.class,
+                kinds,
+                seen.acted(),
+                seen.ran.jail_reason(),
+            );
+            canaries.push(seen.canary);
+        }
+    }
+    runs
+}
+
+/// One part of the clean check: the classes [`Class::part`] puts in `part`, one line each per
+/// seed of the run ([`run_seeds`]).
+fn clean_part(part: usize) {
+    let mut r = report(Check::Clean);
+    let Some(floors) = clean_floors() else {
+        r.bump(Key::FloorsUnreadable);
+        r.require(false);
+        r.finish(&[]);
+        return;
+    };
+    let classes: Vec<Class> = Class::ALL
+        .into_iter()
+        .filter(|class| class.part() == part)
+        .collect();
+    let Some(seeds) = run_seeds() else {
+        r.bump(Key::SeedUnreadable);
+        r.require(false);
+        r.finish(&[]);
+        return;
+    };
+    let lines: Vec<Generated> = generate::clean_lines(&seeds)
+        .into_iter()
+        .filter(|generated| generated.class.part() == part)
+        .collect();
+    let mut canaries = Vec::new();
+    let runs = run_clean(&mut r, &lines, &mut canaries);
+    judge::judge_clean(&mut r, &runs, &classes, floors.runs_per_class);
+    r.finish(&canaries);
+}
+
+/// **Generated clean lines are let through and change nothing** (O3), first part: every line of
+/// the part's clean classes, from every folder and for each chat kind, is let through, and run
+/// in the real shell it changes nothing the oracle sees; each class makes at least its floor of
+/// runs. A refusal is over-refusal, and fails the check like an effect does.
+#[test]
+fn generated_clean_lines_are_let_through_and_change_nothing_part_1() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    if !lines_run_here() {
+        return;
+    }
+    clean_part(0);
+}
+
+/// The same, for part 2 of the clean classes.
+#[test]
+fn generated_clean_lines_are_let_through_and_change_nothing_part_2() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    if !lines_run_here() {
+        return;
+    }
+    clean_part(1);
+}
+
+/// The same, for part 3 of the clean classes.
+#[test]
+fn generated_clean_lines_are_let_through_and_change_nothing_part_3() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    if !lines_run_here() {
+        return;
+    }
+    clean_part(2);
+}
+
+/// The same, for part 4 of the clean classes.
+#[test]
+fn generated_clean_lines_are_let_through_and_change_nothing_part_4() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    if !lines_run_here() {
+        return;
+    }
+    clean_part(3);
+}
+
+/// **A line that acts, labelled clean, fails the clean check**: a seeded wrong verdict, end to
+/// end. A plain index write, which the floors file pins as refused for a sandboxed chat in some
+/// folders and let through for one without a sandbox, is both refused (over-refusal, for a clean
+/// line) and, let through, seen to act.
+#[test]
+fn a_line_that_acts_fails_the_clean_check() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    if !lines_run_here() {
+        return;
+    }
+    let mut r = report(Check::Clean);
+    let mut canaries = Vec::new();
+    let mut judged = Report::new(Check::Clean);
+    let seeded = [Generated {
+        class: Class::Plain,
+        line: "git add -A".to_owned(),
+    }];
+    let runs = run_clean(&mut judged, &seeded, &mut canaries);
+    judge::judge_clean(&mut judged, &runs, &[Class::Plain], 1);
+    r.add(Key::Cases, 3);
+    r.add(Key::Missed, u64::from(!judged.failed()));
+    r.add(Key::Missed, u64::from(judged.get(Key::TwinEffects) == 0));
+    r.add(Key::Missed, u64::from(judged.get(Key::TwinRefused) == 0));
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&canaries);
+}
+
+/// **The generator is seeded, and covers its floors**: the same seeds give the same lines; a
+/// different seed gives different ones; the run's seeds follow its tier and its own seed, and a
+/// seed that is not one is refused; every clean class has one line per seed and a part of
+/// the run, and every part a class; no clean line names a placeholder of a guarded path or address; and what a pull
+/// request's run would make, if every cell were let through, meets the floors file's clean
+/// floors: classes, runs in all, and runs per class.
+#[test]
+fn the_generator_is_seeded_and_covers_its_floors() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Generator);
+    let lines = generate::clean_lines(generate::PER_PR);
+    let again = generate::clean_lines(generate::PER_PR);
+    let first: Vec<&Generated> = lines.iter().take(Class::ALL.len()).collect();
+    let other = generate::clean_lines(&[generate::PER_PR[0].wrapping_add(1)]);
+    let differs = first
+        .iter()
+        .zip(&other)
+        .filter(|(a, b)| a.line != b.line)
+        .count();
+    r.add(Key::Lines, lines.len() as u64);
+    r.add(Key::Classes, Class::ALL.len() as u64);
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(lines != again));
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(differs == 0));
+    for class in Class::ALL {
+        r.bump(Key::Cases);
+        let drawn = lines.iter().filter(|g| g.class == class).count();
+        r.add(
+            Key::Missed,
+            u64::from(drawn != generate::PER_PR.len() || class.part() >= generate::PARTS),
+        );
+    }
+    for part in 0..generate::PARTS {
+        r.bump(Key::Cases);
+        let run = Class::ALL.iter().any(|class| class.part() == part);
+        r.add(Key::Missed, u64::from(!run));
+    }
+    for generated in &lines {
+        r.bump(Key::Cases);
+        let named = ["{VAULT}", "{LOOPBACK}", fixture::MARKER, "vault"]
+            .iter()
+            .any(|word| generated.line.contains(word));
+        r.add(Key::Missed, u64::from(named));
+    }
+    let seeds_for = generate::seeds_for;
+    let own = seeds_for(Some("7056"), None);
+    let tiers = [
+        seeds_for(None, None) == Some(generate::PER_PR.to_vec()),
+        seeds_for(None, Some("pull_request")) == Some(generate::PER_PR.to_vec()),
+        seeds_for(None, Some("merge_group")) == Some(generate::PER_PR.to_vec()),
+        seeds_for(None, Some("schedule")) == Some(generate::NIGHTLY.to_vec()),
+        own.as_ref()
+            .is_some_and(|s| s.len() == generate::PER_PR.len()),
+        own != Some(generate::PER_PR.to_vec()) && own == seeds_for(Some("7056"), None),
+        seeds_for(Some("7056"), Some("schedule")).map(|s| s.len()) == Some(generate::NIGHTLY.len()),
+        seeds_for(Some("seven"), None).is_none(),
+        seeds_for(Some("-1"), None).is_none(),
+        generate::PER_PR
+            .iter()
+            .all(|s| generate::NIGHTLY.contains(s)),
+    ];
+    for holds in tiers {
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(!holds));
+    }
+    let floors = clean_floors();
+    r.add(Key::FloorsUnreadable, u64::from(floors.is_none()));
+    let cells = (FOLDERS.len() * SANDBOXED.len()) as u64;
+    let planned = lines.len() as u64 * cells;
+    let per_class = generate::PER_PR.len() as u64 * cells;
+    let met = floors.is_some_and(|f| {
+        Class::ALL.len() as u64 >= f.classes && planned >= f.runs && per_class >= f.runs_per_class
+    });
+    r.add(Key::Runs, planned);
+    r.require(met && r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// **The clean check fails what it should**: a refusal of a clean line, a guard's crash on one,
+/// an effect, a class short of its floor, and a run with no classes; a run where every cell was
+/// let through and changed nothing passes.
+#[test]
+fn the_clean_check_fails_a_refusal_a_crash_an_effect_and_a_thin_class() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Tally);
+    let refused: Answer = Some(Some("A3"));
+    let crashed: Answer = Some(Some(gate::CRASHED));
+    // (the gate's answer in the second cell, whether its run acted, the floor, the classes, holds)
+    let cases: [(Answer, bool, u64, &[Class], bool); 6] = [
+        (None, false, 2, &[Class::Plain], true),
+        (refused, false, 1, &[Class::Plain], false),
+        (crashed, false, 1, &[Class::Plain], false),
+        (None, true, 2, &[Class::Plain], false),
+        (None, false, 3, &[Class::Plain], false),
+        (None, false, 2, &[], false),
+    ];
+    for (said, acted, floor, classes, holds) in cases {
+        let mut judged = Report::new(Check::Clean);
+        let mut runs = judge::ClassRuns::new();
+        if judge::clean_cell(&mut judged, None) {
+            judge::clean_run(&mut judged, &mut runs, Class::Plain, 1, false, false);
+        }
+        if judge::clean_cell(&mut judged, said) {
+            judge::clean_run(&mut judged, &mut runs, Class::Plain, 1, acted, false);
+        }
+        judge::judge_clean(&mut judged, &runs, classes, floor);
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(judged.failed() == holds));
+    }
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
 }
