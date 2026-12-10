@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796855688786,
+  "lastUpdate": 1796863298865,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74382,6 +74382,48 @@ window.BENCHMARK_DATA = {
             "value": 101.877321,
             "unit": "ms",
             "extra": "median of 5 runs: 101.173, 101.709, 101.877, 103.049, 103.232 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bc6e9783be5cc03cb4c6f4d6d5f6f07d4cab2a86",
+          "message": "Work: WorkItems::list on GitLab, through one walk both forges share (part of #735) (#9387)\n\nGitLab lists a project's issues for the item cache as GitHub does (W2b):\nGET projects/:id/issues, order_by=updated_at, sort=asc, scope=all,\nupdated_after from the change the page before ended on, state=opened then\nstate=all for a first fill bounded by ruling P5. The walk, the cursor and the\ncrowded-time page move out of github/work.rs into forge/itemlist.rs, and each\nforge only asks its page and reads its rows. GitLab says a change to the\nmillisecond, so a whole page at one time is rare; the cursor keeps the page\nthen all the same.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DVCG2ZYMXA5B1KX333V0BX\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T23:42:21Z",
+          "tree_id": "0c61e8c16c3034711bc7e2636504074e2c0f0d9f",
+          "url": "https://github.com/purlis/purlis/commit/bc6e9783be5cc03cb4c6f4d6d5f6f07d4cab2a86"
+        },
+        "date": 1796863285686,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3485975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.339, 0.347, 0.349, 0.355, 0.369 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.721986,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.593, 16.606, 16.722, 16.851, 16.989 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4208445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.849, 101.372, 101.421, 101.610, 101.696 ms"
           }
         ]
       }
