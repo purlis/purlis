@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The lock state of a repo** (#7207, restated under ADR 0128): a pure function from what the
-//! forge recorded about a repo's rulesets and protection to one [`Lock`], with no forge I/O. The
-//! reads that fill [`Facts`] come later (G6a); so do the cache and the person's acceptances (G7).
+//! forge recorded about a repo's rulesets and protection to one [`Lock`], with no forge I/O.
+//! GitHub's reads fill [`Facts`] in `forge/github/lock.rs` ([`super::Forge::lock_facts_for`],
+//! G6a); the cache and the person's acceptances come later (G7).
 //!
 //! **Who acts.** Under ADR 0128 a chat holds no token: the forge route acts with the person's own
 //! sign-in, for the chat's recorded repos only. So the lock answers what the forge itself still

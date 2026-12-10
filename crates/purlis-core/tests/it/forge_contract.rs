@@ -48,6 +48,7 @@ use serde_json::{Value, json};
 mod list;
 #[path = "../forge_contract/live.rs"]
 mod live;
+mod lock;
 #[path = "../forge_contract/native.rs"]
 mod native;
 #[path = "../forge_contract/scene.rs"]
@@ -2605,8 +2606,9 @@ const SCENES: &[(&str, &str, &str)] = &[
 ];
 
 /// Every recording names a case of [`CASES`], by its stem with or without `.self_managed`, or
-/// is one of [`SCENES`]. A self-managed override whose case was renamed would otherwise go
-/// unread, and the self-managed run would quietly fall back to the case's main recording.
+/// is one of [`SCENES`], or is a GitHub lock scene of [`lock::SCENES`]. A self-managed override
+/// whose case was renamed would otherwise go unread, and the self-managed run would quietly fall
+/// back to the case's main recording.
 #[test]
 fn every_recording_on_both_forges_names_a_case() {
     purlis_core::unsteered!();
@@ -2621,6 +2623,13 @@ fn every_recording_on_both_forges_names_a_case() {
             if SCENES
                 .iter()
                 .any(|(k, case, scene)| *k == kind && stem == format!("{case}.{scene}"))
+            {
+                continue;
+            }
+            if kind == "github"
+                && stem
+                    .strip_prefix("lock.")
+                    .is_some_and(|scene| lock::SCENES.contains(&scene))
             {
                 continue;
             }
