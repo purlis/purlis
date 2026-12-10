@@ -21,7 +21,7 @@ fn branches(bypass: Vec<Bypass>) -> Ruleset {
         level: Level::Repository,
         target: Target::Branch,
         enforcement: Enforcement::Active,
-        restricts_updates: true,
+        rules: RefRules::ALL,
         include: vec![
             "~DEFAULT_BRANCH".to_owned(),
             "refs/heads/nightly".to_owned(),
@@ -38,7 +38,7 @@ fn tags(bypass: Vec<Bypass>) -> Ruleset {
         level: Level::Repository,
         target: Target::Tag,
         enforcement: Enforcement::Active,
-        restricts_updates: true,
+        rules: RefRules::ALL,
         include: vec!["~ALL".to_owned()],
         exclude: vec![],
         bypass: Some(bypass),
@@ -300,8 +300,105 @@ fn a_default_branch_no_ruleset_targets_reads_not_locked() {
 #[test]
 fn a_ruleset_that_does_not_restrict_updates_locks_nothing() {
     let mut protection = the_person_alone();
-    protection.rulesets[1].restricts_updates = false;
+    protection.rulesets[1].rules.update = false;
     assert_eq!(open(protection), [Gap::TagsNotLocked]);
+}
+
+/// The branch ruleset with only `rules`, the tag ruleset whole.
+fn branches_with(rules: RefRules) -> Vec<Gap> {
+    let mut protection = the_person_alone();
+    protection.rulesets[0].rules = rules;
+    open(protection)
+}
+
+/// The tag ruleset with only `rules`, the branch ruleset whole.
+fn tags_with(rules: RefRules) -> Vec<Gap> {
+    let mut protection = the_person_alone();
+    protection.rulesets[1].rules = rules;
+    open(protection)
+}
+
+fn every_branch_uncovered() -> Vec<Gap> {
+    vec![
+        Gap::DefaultBranchNotLocked {
+            branch: "main".to_owned(),
+        },
+        Gap::PublishingBranchOutside {
+            branch: "nightly".to_owned(),
+        },
+        Gap::PublishingBranchOutside {
+            branch: "release/1.0".to_owned(),
+        },
+    ]
+}
+
+fn the_publishing_branches_uncovered() -> Vec<Gap> {
+    every_branch_uncovered().split_off(1)
+}
+
+#[test]
+fn a_branch_ruleset_that_restricts_only_updates_locks_no_branch() {
+    let rules = RefRules {
+        update: true,
+        ..RefRules::default()
+    };
+    assert_eq!(branches_with(rules), every_branch_uncovered());
+}
+
+#[test]
+fn a_branch_ruleset_that_does_not_restrict_deletions_locks_no_branch() {
+    let rules = RefRules {
+        deletion: false,
+        ..RefRules::ALL
+    };
+    assert_eq!(branches_with(rules), every_branch_uncovered());
+}
+
+#[test]
+fn a_branch_ruleset_that_does_not_restrict_updates_locks_no_branch() {
+    let rules = RefRules {
+        update: false,
+        ..RefRules::ALL
+    };
+    assert_eq!(branches_with(rules), every_branch_uncovered());
+}
+
+/// The default branch always exists, so it is locked without creations restricted; a
+/// publishing branch can be made where none was, so it is not.
+#[test]
+fn a_branch_ruleset_that_does_not_restrict_creations_locks_the_default_branch_alone() {
+    let rules = RefRules {
+        creation: false,
+        ..RefRules::ALL
+    };
+    assert_eq!(branches_with(rules), the_publishing_branches_uncovered());
+}
+
+#[test]
+fn a_tag_ruleset_that_restricts_only_updates_reads_tags_not_locked() {
+    let rules = RefRules {
+        update: true,
+        ..RefRules::default()
+    };
+    assert_eq!(tags_with(rules), [Gap::TagsNotLocked]);
+}
+
+#[test]
+fn a_tag_ruleset_that_restricts_updates_and_deletions_but_not_creations_reads_tags_not_locked() {
+    let rules = RefRules {
+        creation: false,
+        ..RefRules::ALL
+    };
+    assert_eq!(tags_with(rules), [Gap::TagsNotLocked]);
+}
+
+#[test]
+fn a_tag_ruleset_that_does_not_restrict_deletions_reads_tags_not_locked() {
+    let rules = RefRules {
+        deletion: false,
+        ..RefRules::ALL
+    };
+    assert_eq!(tags_with(rules), [Gap::TagsNotLocked]);
 }
 
 #[test]
