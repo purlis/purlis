@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796875770322,
+  "lastUpdate": 1796884776087,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74676,6 +74676,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2157335,
             "unit": "ms",
             "extra": "median of 5 runs: 100.600, 100.718, 101.216, 102.501, 102.529 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "44f103ebf947a055eb720dda2d0d8ea468a9ec3c",
+          "message": "Work: the core of starting work on an item: branch, link and \"Closes #n\" in the request's block (W14, part of #739) (#9422)\n\n* Work: the core of starting work on an item: branch, link and \"Closes #n\" in the request's block (W14, part of #739)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ETPPW28BEX85JASBAPYX7G\nPurlis-Persona: steward\n\n* W14 fix round: a push keeps the closing line its block holds, a closing names its host, says reads prose only\n\n- A push not handed a Closing keeps the Closes #n line the block already holds, so a plain\n  purlis change push or the window's Push after a start never strips it; a handed closing for\n  that member replaces it. push_confirmed_closing_with gives the window's route closings (W15).\n- Closing carries the Repo (forge kind and host with the path), so a mirror on another host at\n  the same path and branch is not handed the line.\n- says skips code fences and HTML comments, which neither forge reads for closing words.\n- work::start::plan is pub(crate) and Start's fields private: begin, with its public-repo\n  check, is the only way to a Start from outside the crate. Start::closing takes the branch\n  the folder is really on, so a retitled item still closes on its original branch.\n- A GitLab push-with-closing test, and the it test's plain push keeps the line.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EYTPEYX86D21T3NM1P8AAF\nPurlis-Persona: steward\n\n* W14 fix round 2: one-line block markers no longer panic the held-closing read\n\nheld_closing sliced lines[begin + 1..end], which panics when one line holds both\nmarkers (begin == end), on every push not handed a closing. It now reads the\ninside with lines.get(..)? and holds nothing. splice, markers' other user, keeps\nbegin == end in range. Tests: a push on one-line markers writes the block with no\nheld line (red first: slice index starts at 3 but ends at 2), and held_closing's\nnegatives (a line under it, no blank above, trailing text).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F2WKF7HT3ZRVFRAZY0FBN1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T05:51:13Z",
+          "tree_id": "dced3cf8d60138ab2c7ed78712469e018f28e34f",
+          "url": "https://github.com/purlis/purlis/commit/44f103ebf947a055eb720dda2d0d8ea468a9ec3c"
+        },
+        "date": 1796884767460,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7267870000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.718, 0.721, 0.727, 0.727, 0.731 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.501264,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.437, 16.471, 16.501, 16.508, 17.119 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.781991,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.219, 101.677, 101.782, 101.886, 102.522 ms"
           }
         ]
       }
