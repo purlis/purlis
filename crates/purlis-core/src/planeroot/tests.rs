@@ -3016,3 +3016,50 @@ fn a_program_the_line_sets_just_before_is_read_as_its_value() {
         assert!(branch(&f, cmd).is_some(), "{cmd:?}");
     }
 }
+
+/// A git read held in a compound (a function, a loop, a `case`) inside a command substitution
+/// moves no branch, and is let through as the same read outside the substitution is (O5).
+#[test]
+fn a_git_read_in_a_compound_inside_a_substitution_is_let_through() {
+    let f = fixture();
+    let refused: Vec<(&str, String)> = [
+        "x=$(function g { git show --stat --oneline HEAD; }; g); echo \"$x\"",
+        "x=$(function g { git status; }; g); echo ok",
+        "x=$(g() { git log -1; }; g); echo \"$x\"",
+        "x=$(case a in a) git log -1;; esac); echo \"$x\"",
+        "echo \"$(case a in a) git log -1;; esac)\"",
+        "x=$(for i in 1; do git log -1; done); echo \"$x\"",
+        "echo \"$(for i in 1; do git log -1; done)\"",
+        "x=$(cat <(git branch --list)); echo \"$x\"",
+        "x=$(while false; do :; done; git branch --list); echo \"$x\"",
+    ]
+    .into_iter()
+    .filter_map(|cmd| {
+        // On both readings the gate reads a line with, the second with no `case` read.
+        shellseg::on_either_reading(|| branch(&f, cmd)).map(|why| (cmd, why))
+    })
+    .collect();
+    assert!(refused.is_empty(), "{refused:#?}");
+}
+
+/// The same compounds holding a branch move inside a substitution are refused as the move
+/// written plainly is, and a line with any git that may write is read as before (O5).
+#[test]
+fn a_branch_move_in_a_compound_inside_a_substitution_is_refused() {
+    let f = fixture();
+    let let_through: Vec<&str> = [
+        "x=$(function g { git checkout feature; }; g); echo \"$x\"",
+        "x=$(g() { git checkout feature; }; g); echo \"$x\"",
+        "echo $(g() { git checkout feature; }; g)",
+        "x=$(case a in a) git checkout feature;; esac); echo \"$x\"",
+        "x=$(for i in 1; do git checkout feature; done); echo \"$x\"",
+        "x=$(while false; do :; done; git checkout feature); echo \"$x\"",
+        "x=$(cat <(git checkout feature)); echo \"$x\"",
+        "x=$(for i in 1; do git log -1; done) git checkout feature",
+        "x=$(git log -1; git checkout feature); echo \"$x\"",
+    ]
+    .into_iter()
+    .filter(|cmd| shellseg::on_either_reading(|| branch(&f, cmd)).is_none())
+    .collect();
+    assert!(let_through.is_empty(), "{let_through:#?}");
+}

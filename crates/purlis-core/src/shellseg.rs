@@ -1349,6 +1349,12 @@ pub struct JoinedSegment {
     pub groups: usize,
     /// It stands inside a substitution, whose moves never outlive it (#9000).
     pub substituted: bool,
+    /// Its own words ([`Reading::own`]) are all assignments, each unquoted, so it runs no
+    /// program: `id=$(…)` runs only its substitution, whose commands are segments of their own,
+    /// and the words of it [`JoinedSegment::argv`] hands out are not a command of this one.
+    pub assigns_only: bool,
+    /// Its own words ([`Reading::own`]), each substitution one word in its place.
+    pub own: Vec<String>,
 }
 
 /// [`segment_tokens`] with each segment's [`JoinedSegment::before`] and
@@ -1780,6 +1786,15 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
     walk_segments_reading(toks, true)
 }
 
+/// Whether a segment's own words are all assignments, each unquoted ([`Tok::bare`]): a
+/// [`JoinedSegment::assigns_only`] segment, which runs no program.
+fn assigns_only(own: &[Tok]) -> bool {
+    !own.is_empty()
+        && own
+            .iter()
+            .all(|t| t.bare && crate::shellwrap::is_env_assignment(&t.text))
+}
+
 /// [`walk_segments`], reading a `case` as the shell does only where `cases` says so: without,
 /// a pattern and its `)` are words of the arm's first command, as a reader that knows no `case`
 /// reads them ([`segment_argv_as_a_reader_of_no_case`]).
@@ -1848,6 +1863,8 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
     // Where the last substitution closed: a word that starts there is, in the own reading, the
     // rest of the word the substitution stands in (`A=$(true)x`).
     let mut word_goes_on_at: Option<isize> = None;
+    // The `(` just read opened a function's definition (`name ( )`): the `)` next is its word.
+    let mut definition_parens = false;
     // How many `{ … }` groups are open, at any level.
     let mut braces = 0usize;
     let mut close = |seg: Seg,
@@ -1857,6 +1874,8 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
+                assigns_only: assigns_only(&seg.own),
+                own: seg.own.iter().map(|t| t.text.clone()).collect(),
                 argv: texts(seg.outward),
                 before: before.clone(),
                 after: Some(after.to_string()),
@@ -2000,8 +2019,19 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
                 }
                 continue;
             }
+            // `name ( )` after the one word of a command is a function's definition: its `)` is
+            // the definition's, not the close of a substitution or a subshell around it, as
+            // it already is where nothing is open (O5).
+            let names_a_function = |s: &Seg| match s.outward.as_slice() {
+                [name] => name.bare && !name.text.ends_with('$'),
+                _ => false,
+            };
+            definition_parens = open_segs.last().is_some_and(names_a_function)
+                && toks.peek().is_some_and(|n| n.is_op(&[")"]));
             // `cat ( x` — a shell does not start a subshell mid-command; it fails to parse.
             // Treat it as the word it is rather than stranding `cat`'s operand.
+        } else if t.is_op(&[")"]) && std::mem::take(&mut definition_parens) {
+            // The `)` of a function's definition: a word, as above.
         } else if t.is_op(&[")"]) {
             match stack.last() {
                 Some(Open::Subst) => {
@@ -2098,6 +2128,8 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
+                assigns_only: assigns_only(&seg.own),
+                own: seg.own.iter().map(|t| t.text.clone()).collect(),
                 argv: texts(seg.outward),
                 before,
                 after: None,
@@ -2517,6 +2549,8 @@ pub fn segment_joined_parsed(cmd: &str) -> (Vec<JoinedSegment>, bool) {
                     subshells: 0,
                     groups: 0,
                     substituted: true,
+                    assigns_only: false,
+                    own: Vec::new(),
                 })
                 .collect();
             (joined, false)

@@ -395,7 +395,7 @@ const ONLY_READ: &[&str] = &[
 /// command that may also write (`branch` listing, `config --get`, `stash list`, a `fetch` that
 /// names no local ref to update). Anything else may write, a subcommand this does not know
 /// included. Each word is looked at a bounded number of times.
-fn reads_only(sub: &str, post: &[String]) -> bool {
+pub(crate) fn reads_only(sub: &str, post: &[String]) -> bool {
     if ONLY_READ.contains(&sub) {
         return true;
     }

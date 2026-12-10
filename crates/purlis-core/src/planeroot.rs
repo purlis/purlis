@@ -1737,6 +1737,10 @@ fn walk_line_as_written(
         }
     };
     let segments = read_as_the_line_set(segments);
+    // Whether every git on the line only reads: only then is a segment that only assigns, or a
+    // git its own reading names, read exactly (O5). A line with a git that may write is read
+    // as before.
+    let reads_alone = only_git_reads(&segments);
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let carried = shellwrap::exported_env_shared(&argvs);
     let aliases = &shared.aliases;
@@ -1831,10 +1835,19 @@ fn walk_line_as_written(
         // An unquoted substitution in the assignments before the program (#6327): the
         // program is the first word after them, read from the segment with the
         // substitution's words left out, or lost among them.
-        let assigned_splice = assignment_splice(&seg.argv);
+        // A segment that only assigns (`x=$(…)`) runs no program: the words of its
+        // substitutions handed out to it are no command of its own, and each command of them is
+        // read as a segment of its own (O5).
+        let program_words: &[String] = if seg.assigns_only && reads_alone {
+            &[]
+        } else {
+            &seg.argv
+        };
+        let own: &[String] = if reads_alone { &seg.own } else { &[] };
+        let assigned_splice = assignment_splice(program_words, own);
         let call = match &assigned_splice {
             Some(AssignmentSplice::Program(argv)) => shellwrap::split_env_chdir(argv),
-            _ => shellwrap::split_env_chdir(&seg.argv),
+            _ => shellwrap::split_env_chdir(program_words),
         };
         let (prog, env, args, chdir) = (call.prog, call.env, call.argv, call.chdir);
         // A program only the shell names, or a function the line defines, may be git or a
@@ -1964,7 +1977,7 @@ fn walk_line_as_written(
         } else if let Some(at) = match &assigned_splice {
             Some(AssignmentSplice::Lost(at)) => Some(*at),
             Some(AssignmentSplice::Program(_)) => None,
-            None => spliced_before_program(&seg.argv, &prog),
+            None => spliced_before_program(program_words, &prog),
         } {
             // The program itself is lost in a substitution's words (#1354): `GIT_DIR=$(…) git …`
             // and `env -C $(…) git …` read as running the substitution's first word. A git
@@ -2732,7 +2745,12 @@ enum AssignmentSplice {
 
 /// The [`AssignmentSplice`] of a segment, or `None` for one whose assignments before the program
 /// hold no unquoted substitution, or that has no `git` after one.
-fn assignment_splice(argv: &[String]) -> Option<AssignmentSplice> {
+///
+/// `own` is the segment's own reading ([`shellseg::Reading::own`]), each substitution one word:
+/// where it names `git` as the program, after assignments alone, and its words from `git` on
+/// are the last words of `argv`, that `git` is the program, however the substitution's words
+/// read (O5).
+fn assignment_splice(argv: &[String], own: &[String]) -> Option<AssignmentSplice> {
     let mut mark = None;
     for (i, word) in argv.iter().enumerate() {
         if shellwrap::is_env_assignment(word) {
@@ -2746,6 +2764,9 @@ fn assignment_splice(argv: &[String]) -> Option<AssignmentSplice> {
     }
     let mark = mark?;
     let after = mark + 1;
+    if let Some(program) = own_git_program(argv, after, own) {
+        return Some(AssignmentSplice::Program(program));
+    }
     let mut gits = argv
         .iter()
         .enumerate()
@@ -2774,6 +2795,68 @@ fn assignment_splice(argv: &[String]) -> Option<AssignmentSplice> {
             .cloned()
             .collect(),
     ))
+}
+
+/// Whether no git on the line may write ([`walk_line`]'s `reads_alone`): in every segment but
+/// one that only assigns, whose words are its substitutions' own, handed out to it, no program
+/// is one only the shell names, and every word that may name git is a `git` program word with
+/// its subcommand right after it, which only reads ([`crate::branchgit::reads_only`]): no option
+/// of git's own, an alias or a function of that name. A word whose end the reading cannot tell
+/// reads as a write, so the answer errs toward reading the line as before.
+fn only_git_reads(segments: &[shellseg::JoinedSegment]) -> bool {
+    segments.iter().filter(|seg| !seg.assigns_only).all(|seg| {
+        let argv = &seg.argv;
+        let program = argv.iter().find(|word| {
+            !shellwrap::SHELL_KEYWORDS.contains(&word.as_str())
+                && !shellwrap::is_env_assignment(word)
+        });
+        if program.is_some_and(|word| word.contains(['$', '`'])) {
+            return false;
+        }
+        argv.iter().enumerate().all(|(j, word)| {
+            if !word.to_lowercase().contains("git") {
+                return true;
+            }
+            word == "git"
+                && argv.get(j + 1).is_some_and(|sub| {
+                    !sub.starts_with('-')
+                        && crate::branchgit::reads_only(sub, argv.get(j + 2..).unwrap_or(&[]))
+                })
+        })
+    })
+}
+
+/// The segment re-read with git as its program, where its own reading names one exactly
+/// ([`assignment_splice`]): the words up to the substitution's mark, every assignment the own
+/// reading has after the first, with a substitution's written as the reader spreads it
+/// (`y=$`), then git's words. `None` where the own reading has no plain `git` program after
+/// assignments alone, or its words from `git` on are not the last words of `argv`.
+fn own_git_program(argv: &[String], after: usize, own: &[String]) -> Option<Vec<String>> {
+    let at = own
+        .iter()
+        .position(|word| !shellwrap::is_env_assignment(word))?;
+    let words = &own[at..];
+    if words.first().map(String::as_str) != Some("git")
+        || words
+            .iter()
+            .any(|word| word.contains(shellseg::SUBSTITUTED))
+        || words.len() > argv.len().saturating_sub(after)
+        || !argv.ends_with(words)
+    {
+        return None;
+    }
+    let assignments = own[..at].iter().skip(1).map(|word| {
+        word.strip_suffix(shellseg::SUBSTITUTED)
+            .map_or_else(|| word.clone(), str::to_string)
+    });
+    Some(
+        argv[..after]
+            .iter()
+            .cloned()
+            .chain(assignments)
+            .chain(words.iter().cloned())
+            .collect(),
+    )
 }
 
 /// Where a git invocation may begin in a segment whose PROGRAM was taken from a substitution's
