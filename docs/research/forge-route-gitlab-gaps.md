@@ -21,6 +21,13 @@ adding), and its table reaches the merge train, the jobs and a diff note's place
 mutation half is carried: a merge request's own milestone mutation places its milestone as row
 35 does.
 
+**Amended 2026-12-10 by G9b-C** (the person's ruling on #7795). Row 31 stays "differently", but
+narrower: a GitLab quick action that only changes the item it is written on (`/label`,
+`/unlabel`, `/assign_reviewer` or `/reviewer`, `/estimate`, each with arguments of one strict
+shape) is carried, and a line in a closed backtick block is not read as one. `/milestone` stays
+refused: the text cannot say whether a `%name` is the project's milestone or a group's. The
+counts do not move. Citations in row 31 are read from the G9b-C branch at `2a8cf5faec`.
+
 **What was read.** The core's route, `crates/purlis-core/src/forge/proxy/` (`rest.rs`,
 `graphql.rs`, `policy.rs`, `git.rs`, `schema.rs`), the held acts it hands over
 (`crates/purlis-core/src/heldact/`), and the app's half, `app/src-tauri/src/forgeroute/`, where
@@ -67,7 +74,10 @@ Ranked by how often a chat working through issue → MR → review → CI → me
 The frequency is judged from the work, not measured: no log of GitLab chats exists yet.
 
 1. **A comment or description with a line that opens like a command is refused** (row 31,
-   `QuickAction`). Every note, MR description and issue body on GitLab is read for GitLab's quick
+   `QuickAction`). *Narrowed by G9b-C, 2026-12-10:* `/label` and `/unlabel` with labels by name,
+   `/assign_reviewer` (or `/reviewer`) with `@username`s and `/estimate` with a duration are
+   carried, and a line in a closed backtick block is not read; every other action, `/milestone`
+   included, still refuses the whole text. What follows is the first pass's reading. Every note, MR description and issue body on GitLab is read for GitLab's quick
    actions, and any one refuses the write, including in a code block and including lines that
    only look like one. GitHub refuses only merge commands. Every comment a chat writes is exposed
    to it. *Corrected 2026-12-10:* the refusal is narrower than "a file path at the start of a
@@ -170,7 +180,7 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 | 28 | Open | `rest.rs:828` | `rest.rs:869`. A parent or epic key is `OtherRepo` (`rest.rs:1280`) | Same |
 | 29 | Edit, close, reopen | `rest.rs:829` | `rest.rs:870` | Same |
 | 30 | Comment, edit a comment, read comments | `rest.rs:830`–`831`, `:899` | Notes (`rest.rs:871`–`872`, `:933`) | Same |
-| 31 | What a comment's or a body's text may say | Merge commands refused: `MergeCommand` (`rest.rs:1269`) | The same, and any line read as a quick action: `QuickAction` (`rest.rs:1275`; `commands.rs:118`) | Differently |
+| 31 | What a comment's or a body's text may say | Merge commands refused: `MergeCommand` (`rest.rs:1312`) | The same, and any quick action but `/label`, `/unlabel`, `/assign_reviewer` (`/reviewer`) and `/estimate` with arguments of their strict shape, outside a closed backtick block: `QuickAction` (`rest.rs:1320`, `graphql.rs:1834`; `commands.rs:132`, `:253`) | Differently |
 | 32 | Add and remove labels | Their own routes (`rest.rs:832`–`833`) | Inside the issue's or MR's `PUT` (`rest.rs:870`). Labels by id are `LabelById` on both | Differently |
 | 33 | Sub-issues, blocked-by | `rest.rs:1352`, `:1387` | Issue links not on the write list: `NotOnList`. Epic or parent keys: `OtherRepo` (`rest.rs:1280`). *Since G9b-G:* a link to an issue of the recorded project is carried (`check_issue_link`); one to another project is `OtherRepo`; reading and removing links stay `NotOnList` (the link id can't be placed) | Same (adding) |
 | 34 | Create and update by GraphQL | `graphql.rs:181` | `createIssue`, `updateIssue` by project path (`graphql.rs:202`) | Same |
@@ -289,7 +299,7 @@ refused" ruling the ticket is a gap cell named in #7795, and nothing is built. P
 |---|---|---|---|---|---|
 | **A. GitLab verdict census** | none closed; it makes every REST and GraphQL row a diff someone reads | GitLab's published REST description for project routes **[verify: it covers only part of v4]**, and a `Project` field list | 1.5 to 2 | new `tests/it/the_forge_census_holds_the_proxys_verdict_on_every_gitlab_project_route_and_field.rs`, `tests/fixtures/forge-census/{gitlab.tsv,gitlab-rest-operations.tsv,README.md}`, `tools/forge-census-rest-operations.mjs` and its test, `tests/it/main.rs` | Wait |
 | **B. The app's lookup on GitLab** | 16, 26 (its GraphQL half), 35, 36, 64 | none | 1.5 | `app/src-tauri/src/forgeroute/objects.rs`, `objects/tests.rs`; `forge/proxy/graphql.rs` and `schema.rs` for GitLab's object roots (row 64; GitLab's roots by global id **[verify]**) | Wait |
-| **C. Quick actions read by what they do** | 31 | Ruling: which actions write outside the project, or past the press | 0.5 to 1 | `forge/proxy/commands.rs` and its tests, `forge/proxy/rest.rs` (`check_body`) | Wait |
+| **C. Quick actions read by what they do** | 31 | Ruled 2026-12-10: `/label`, `/unlabel`, `/assign_reviewer`, `/milestone`, `/estimate`; built without `/milestone`, whose `%name` the text cannot place | 0.5 to 1 | `forge/proxy/commands.rs` and its tests, `forge/proxy/rest.rs` (`check_body`) | Wait |
 | **D. GitLab CI writes** | 40, 42 | Ruling: a job's retry, a new MR pipeline, triggers (`rest.rs:108`) | 0.5 per write allowed | `forge/proxy/rest.rs` (`GITLAB_CI_WRITES`, `GITLAB_PIPELINE_TRIGGERS`), `forge/proxy/policy.rs` (`DispatchRef::GitLab`) | Wait |
 | **E. A head update that keeps history** | 21 | Ruling: may the #8356 hold ever take a rebase | 0.5 | `forge/proxy/policy.rs` (`owns_head`), `forge/proxy/rest.rs` (`HeadWrite::Rebase`) | Wait |
 | **F. Reviewers and milestone by GraphQL** | 19, 35 (its mutation half) | none | 0.5 | `forge/proxy/graphql.rs` (`mutation_allowed`, `takes`) and its tests | Wait |
