@@ -107,9 +107,9 @@ const CI_WRITES: &[&[&str]] = &[
 ];
 
 /// GitLab's writes: retry a pipeline or a job, with an empty body, as GitHub's rerun, and **only
-/// where GitLab says it ran on a branch the chat owns** ([`check_retry`]; G9b-D, the person's
-/// ruling of 2026-12-10 on #7795), never the default or a protected branch, a tag or a merge
-/// request's ref. A job's retry can enqueue a manual or delayed job at once, which is why it is
+/// where GitLab says it ran on a branch the chat owns, at the commit the chat owns**
+/// ([`check_retry`]; G9b-D, the person's ruling of 2026-12-10 on #7795), never the default or a
+/// protected branch, an earlier commit, a tag or a merge request's ref. A job's retry can enqueue a manual or delayed job at once, which is why it is
 /// carried on the chat's own branch alone, where whatever it starts is the chat's code. **Never
 /// `play`**: it starts a manual job, which can carry variables, and a manual job is gated code (a
 /// deploy, a job on a protected ref) that is the person's to start, as GitHub's `approve` is.
@@ -1700,7 +1700,7 @@ fn check_dispatch(
         Err(reason) => return why(reason),
     };
     match owned_branch(kind, branch, repo, objects, owns) {
-        Ok(()) => Ok(()),
+        Ok(_) => Ok(()),
         Err(Unowned::Default) => why(DispatchRef::DefaultBranch),
         Err(Unowned::Protected) => why(DispatchRef::Protected),
         Err(Unowned::NotOwned) => why(DispatchRef::NotOwned),
@@ -1717,14 +1717,15 @@ enum Unowned {
 /// **Whether `branch` of `repo` is the chat's to run CI on** (#8381, G9b-D): neither the default
 /// nor a protected branch, and owned as update-branch decides a head ([`OwnsHead`], merge form):
 /// the forge's tip now is the one the record holds for this chat, or one the chat holds in a
-/// branch folder of its own (#8452). A tip the forge cannot say refuses.
+/// branch folder of its own (#8452). A tip the forge cannot say refuses. `Ok` holds that tip: the
+/// one commit of the branch the chat owns.
 fn owned_branch(
     kind: Kind,
     branch: &str,
     repo: &AllowedRepo,
     objects: &dyn ObjectRepo,
     owns: OwnsHead<'_>,
-) -> Result<(), Unowned> {
+) -> Result<String, Unowned> {
     if branch.eq_ignore_ascii_case(&repo.default_branch) {
         return Err(Unowned::Default);
     }
@@ -1732,30 +1733,28 @@ fn owned_branch(
         return Err(Unowned::Protected);
     }
     let path = repo.path.to_ascii_lowercase();
-    let owned = objects
+    let head = objects
         .branch_tip(kind, &repo.host, repo.port, &path, branch)
-        .is_some_and(|oid| {
-            let head = PullHead {
-                repo: path.clone(),
-                branch: branch.to_owned(),
-                oid,
-                deletes_on_merge: None,
-            };
-            owns(repo, &head, HeadWrite::Merge)
+        .map(|oid| PullHead {
+            repo: path.clone(),
+            branch: branch.to_owned(),
+            oid,
+            deletes_on_merge: None,
         });
-    if owned {
-        Ok(())
-    } else {
-        Err(Unowned::NotOwned)
+    match head {
+        Some(head) if owns(repo, &head, HeadWrite::Merge) => Ok(head.oid),
+        _ => Err(Unowned::NotOwned),
     }
 }
 
 /// **Whether a GitLab retry may run** (G9b-D, the person's ruling of 2026-12-10 on #7795): the
 /// job or pipeline `rel` names is one GitLab places in the recorded project, on a ref GitLab
-/// names ([`ObjectRepo::ci_ref`], asked at this very retry), and that ref is a branch the chat
-/// owns ([`owned_branch`]): the rule a workflow dispatch's branch is held to. A tag, a merge
-/// request's ref (`refs/merge-requests/…`), a ref GitLab did not name and a job of another project
-/// (GitLab answers no such job in this one) are refused, each saying why.
+/// names ([`ObjectRepo::ci_ref`], asked at this very retry), that ref is a branch the chat owns
+/// ([`owned_branch`]), the rule a workflow dispatch's branch is held to, and the commit GitLab
+/// says it ran on is the tip the chat owns there now ([`RetryRef::NotTheOwnedCommit`]). A tag, a
+/// merge request's ref (`refs/merge-requests/…`), a ref GitLab did not name, an earlier commit, a
+/// commit GitLab did not name and a job of another project (GitLab answers no such job in this
+/// one) are refused, each saying why.
 fn check_retry(
     kind: Kind,
     rel: &[String],
@@ -1784,8 +1783,17 @@ fn check_retry(
     let Ok(branch) = dispatch_branch(&ran_on.name) else {
         return why(RetryRef::NotABranch);
     };
+    // The commit it ran on is the one the chat owns there now: a job or pipeline of an earlier
+    // commit, under a name the chat owns today, is not the chat's code.
+    let at = |tip: &str| {
+        ran_on
+            .sha
+            .as_deref()
+            .is_some_and(|sha| sha.eq_ignore_ascii_case(tip))
+    };
     match owned_branch(kind, branch, repo, objects, owns) {
-        Ok(()) => Ok(()),
+        Ok(tip) if at(&tip) => Ok(()),
+        Ok(_) => why(RetryRef::NotTheOwnedCommit),
         Err(Unowned::Default) => why(RetryRef::DefaultBranch),
         Err(Unowned::Protected) => why(RetryRef::Protected),
         Err(Unowned::NotOwned) => why(RetryRef::NotOwned),

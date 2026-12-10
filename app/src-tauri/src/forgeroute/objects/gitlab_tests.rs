@@ -163,8 +163,10 @@ impl NodeRepos for GitLab {
         }
     }
 
-    /// G9b-D: job 5 and pipeline 9 ran on `work`, job 6 on `main`, job 7 on a tag, job 8 on a
-    /// merge request's ref; job 404 is not the project's (GitLab's 404), job 500 not answered.
+    /// G9b-D: job 5 and pipeline 9 ran on `work` at [`TIP`], job 6 on `main`, job 7 on a tag,
+    /// job 8 on a merge request's ref; job and pipeline 20 on `work` at an earlier commit
+    /// ([`MOVED`]), job and pipeline 21 on `work` at a commit GitLab did not name; job 404 is not
+    /// the project's (GitLab's 404), job 500 not answered.
     fn ci_ref(
         &self,
         request: &CredentialRequest,
@@ -173,17 +175,21 @@ impl NodeRepos for GitLab {
         self.asked.fetch_add(1, Ordering::SeqCst);
         assert_eq!(request.repo, MINE);
         assert_eq!(request.repo_id, Some(PROJECT_ID));
-        let ran_on = |name: &str, tag| {
+        let ran_on_at = |name: &str, tag, sha: Option<&str>| {
             Ok(Some(CiRef {
                 name: name.to_owned(),
                 tag,
+                sha: sha.map(str::to_owned),
             }))
         };
+        let ran_on = |name: &str, tag| ran_on_at(name, tag, Some(TIP));
         match object {
             CiObject::Job(5) | CiObject::Pipeline(9) => ran_on("work", false),
             CiObject::Job(6) => ran_on("main", false),
             CiObject::Job(7) => ran_on("v1.0.0", true),
             CiObject::Job(8) => ran_on("refs/merge-requests/3/head", false),
+            CiObject::Job(20) | CiObject::Pipeline(20) => ran_on_at("work", false, Some(MOVED)),
+            CiObject::Job(21) | CiObject::Pipeline(21) => ran_on_at("work", false, None),
             CiObject::Job(500) => Err("timed out".to_owned()),
             _ => Ok(None),
         }
@@ -1066,11 +1072,15 @@ fn rows_40_and_42_a_retry_on_a_branch_the_chat_holds_at_gitlabs_tip_is_carried()
 }
 
 #[test]
-fn rows_40_and_42_a_retry_fails_closed_off_the_chats_own_branch_or_with_no_answer() {
+fn rows_40_and_42_a_retry_fails_closed_off_the_chats_own_commit_or_with_no_answer() {
     for (rest, why) in [
         ("jobs/6", RetryRef::DefaultBranch),
         ("jobs/7", RetryRef::NotABranch),
         ("jobs/8", RetryRef::NotABranch),
+        ("jobs/20", RetryRef::NotTheOwnedCommit),
+        ("pipelines/20", RetryRef::NotTheOwnedCommit),
+        ("jobs/21", RetryRef::NotTheOwnedCommit),
+        ("pipelines/21", RetryRef::NotTheOwnedCommit),
         ("jobs/404", RetryRef::Unread),
         ("jobs/500", RetryRef::Unread),
         ("pipelines/404", RetryRef::Unread),
@@ -1082,10 +1092,11 @@ fn rows_40_and_42_a_retry_fails_closed_off_the_chats_own_branch_or_with_no_answe
 
 #[test]
 fn a_gitlab_jobs_or_pipelines_ref_is_read_only_from_that_very_object_of_that_project() {
-    let job = r#"{"id":5,"ref":"work","tag":false,"pipeline":{"id":9,"project_id":42}}"#;
+    let job = r#"{"id":5,"ref":"work","tag":false,"commit":{"id":"0123456789abcdef0123456789abcdef01234567"},"pipeline":{"id":9,"project_id":42,"sha":"0123456789abcdef0123456789abcdef01234567"}}"#;
     let work = Some(CiRef {
         name: "work".to_owned(),
         tag: false,
+        sha: Some(TIP.to_owned()),
     });
     assert_eq!(
         gitlab_ci_ref_in(job, CiObject::Job(5), Some(PROJECT_ID)),
@@ -1104,7 +1115,7 @@ fn a_gitlab_jobs_or_pipelines_ref_is_read_only_from_that_very_object_of_that_pro
         gitlab_ci_ref_in(job, CiObject::Job(5), None),
         Ok(work.clone())
     );
-    let pipeline = r#"{"id":9,"project_id":42,"ref":"work","tag":false}"#;
+    let pipeline = r#"{"id":9,"project_id":42,"ref":"work","tag":false,"sha":"0123456789abcdef0123456789abcdef01234567"}"#;
     assert_eq!(
         gitlab_ci_ref_in(pipeline, CiObject::Pipeline(9), Some(PROJECT_ID)),
         Ok(work)
@@ -1126,6 +1137,41 @@ fn a_gitlab_jobs_or_pipelines_ref_is_read_only_from_that_very_object_of_that_pro
         Ok(None)
     );
     assert!(gitlab_ci_ref_in("<html>", CiObject::Job(5), None).is_err());
+}
+
+#[test]
+fn a_gitlab_jobs_or_pipelines_commit_is_read_with_its_ref_and_is_none_where_unsaid_or_split() {
+    let sha_of = |answer: &str, object| {
+        gitlab_ci_ref_in(answer, object, Some(PROJECT_ID))
+            .expect("JSON")
+            .expect("a ref")
+            .sha
+    };
+    let tip = Some(TIP.to_owned());
+    // A job's own commit, or its pipeline's where the job names none.
+    let by_commit = format!(
+        r#"{{"id":5,"ref":"work","tag":false,"commit":{{"id":"{TIP}"}},"pipeline":{{"project_id":42}}}}"#
+    );
+    let by_pipeline = format!(
+        r#"{{"id":5,"ref":"work","tag":false,"pipeline":{{"project_id":42,"sha":"{TIP}"}}}}"#
+    );
+    assert_eq!(sha_of(&by_commit, CiObject::Job(5)), tip);
+    assert_eq!(sha_of(&by_pipeline, CiObject::Job(5)), tip);
+    // The two disagree, neither is said, or one is no whole commit id.
+    let split = format!(
+        r#"{{"id":5,"ref":"work","tag":false,"commit":{{"id":"{TIP}"}},"pipeline":{{"project_id":42,"sha":"{MOVED}"}}}}"#
+    );
+    let unsaid = r#"{"id":5,"ref":"work","tag":false,"pipeline":{"project_id":42}}"#;
+    let short = r#"{"id":5,"ref":"work","tag":false,"commit":{"id":"0123456"},"pipeline":{"project_id":42}}"#;
+    for answer in [split.as_str(), unsaid, short] {
+        assert_eq!(sha_of(answer, CiObject::Job(5)), None, "{answer}");
+    }
+    // A pipeline's `sha`; a pipeline is not read by a job's fields.
+    let pipeline = format!(r#"{{"id":9,"project_id":42,"ref":"work","tag":false,"sha":"{TIP}"}}"#);
+    let pipeline_unsaid =
+        format!(r#"{{"id":9,"project_id":42,"ref":"work","tag":false,"commit":{{"id":"{TIP}"}}}}"#);
+    assert_eq!(sha_of(&pipeline, CiObject::Pipeline(9)), tip);
+    assert_eq!(sha_of(&pipeline_unsaid, CiObject::Pipeline(9)), None);
 }
 
 /// A GitLab transport that answers every REST read with `answer`, and records each path asked.

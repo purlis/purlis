@@ -196,6 +196,9 @@ pub enum RetryRef {
     Protected,
     /// It ran on a branch this chat does not own at the forge's tip now.
     NotOwned,
+    /// It ran on a branch this chat owns, at a commit that is not the one the chat owns there
+    /// now (an earlier one), or GitLab did not say which commit it ran on.
+    NotTheOwnedCommit,
 }
 
 impl RetryRef {
@@ -218,6 +221,9 @@ impl RetryRef {
             Self::NotOwned => {
                 "a chat retries a job or a pipeline only on a branch this chat owns: one it pushed, at the tip it pushed (push first; if the branch moved since, push again), or one the person pushed for it, held in this chat's own branch folder at that very commit. Another chat's branch, or nobody's, is the person's to run"
             }
+            Self::NotTheOwnedCommit => {
+                "a chat retries a job or a pipeline only at the commit it owns on its branch: one that ran on an earlier commit of the branch, or on a commit GitLab did not name, is the person's to run. Push the branch and retry the pipeline its tip ran"
+            }
         }
     }
 }
@@ -236,6 +242,10 @@ pub struct CiRef {
     pub name: String,
     /// Whether GitLab says the ref is a tag.
     pub tag: bool,
+    /// The commit GitLab says it ran on (a pipeline's `sha`, a job's `commit.id`), or `None`
+    /// where the answer names no whole commit id. A retry is carried only where this is the tip
+    /// the chat owns ([`RetryRef::NotTheOwnedCommit`]).
+    pub sha: Option<String>,
 }
 
 /// **Why a workflow dispatch was refused** (#8381): the route carries GitHub's

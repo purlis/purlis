@@ -129,11 +129,19 @@ impl ObjectsWithHeads {
     }
 
     /// GitLab's job or pipeline `object` (`jobs/5`, `pipelines/9`) of `repo` ran on `name`, a tag
-    /// where `tag`.
-    pub fn ran_on(mut self, repo: &str, object: &str, name: &str, tag: bool) -> Self {
+    /// where `tag`, at the commit `sha` (`None`: GitLab named none).
+    pub fn ran_on(
+        mut self,
+        repo: &str,
+        object: &str,
+        name: &str,
+        tag: bool,
+        sha: Option<&str>,
+    ) -> Self {
         let ran_on = CiRef {
             name: name.into(),
             tag,
+            sha: sha.map(str::to_owned),
         };
         self.ci.insert(format!("{repo}:{object}"), ran_on);
         self

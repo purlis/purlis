@@ -166,6 +166,7 @@ impl ObjectRepo for InTheProject {
         Some(CiRef {
             name: RETRIED.to_owned(),
             tag: false,
+            sha: Some(SHA.to_owned()),
         })
     }
 }

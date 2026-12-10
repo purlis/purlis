@@ -2228,6 +2228,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::CiRetry(purlis_core::forge::proxy::RetryRef::Unread) => {
             "GitLab did not say which branch of the chat's project the job or pipeline ran on"
         }
+        Refusal::CiRetry(purlis_core::forge::proxy::RetryRef::NotTheOwnedCommit) => {
+            "a job or pipeline is retried from a chat only at the commit the chat owns on its branch, never an earlier one"
+        }
         Refusal::CiRetry(_) => {
             "a job or pipeline is retried from a chat only on a branch the chat owns, never the default, a protected one, a tag or a merge request's ref"
         }

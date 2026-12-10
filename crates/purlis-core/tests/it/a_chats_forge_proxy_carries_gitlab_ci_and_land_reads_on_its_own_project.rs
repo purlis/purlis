@@ -26,8 +26,8 @@ fn retrying() -> Scene {
     let mut objects = ObjectsWithHeads::default();
     for project in ["group/proj", "grp/sub/proj"] {
         objects = objects
-            .ran_on(project, "pipelines/9", "work", false)
-            .ran_on(project, "jobs/5", "work", false)
+            .ran_on(project, "pipelines/9", "work", false, Some(&at))
+            .ran_on(project, "jobs/5", "work", false, Some(&at))
             .branch_at(project, "work", &at);
     }
     Scene::tuned(objects, |proxy| proxy)

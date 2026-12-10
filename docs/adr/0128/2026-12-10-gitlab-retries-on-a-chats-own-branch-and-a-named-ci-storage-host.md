@@ -8,8 +8,8 @@ GitLab's redirect is not followed". Part of #7795; the person's rulings of 2026-
 
 **Decision.** The route carries GitLab's `POST projects/:id/jobs/:job_id/retry` and
 `POST projects/:id/pipelines/:pipeline_id/retry` **only where GitLab says the job or pipeline ran
-on a branch the chat owns**, decided as a workflow dispatch's branch is (amendment of
-2026-12-01, #8381):
+on a branch the chat owns, at the commit the chat owns**, decided as a workflow dispatch's branch is
+(amendment of 2026-12-01, #8381):
 
 - the ref is read from GitLab at the retry, through the app's object lookup
   (`ObjectRepo::ci_ref`: REST's `projects/<path>/jobs/<id>` or `pipelines/<id>`, asked in that
@@ -23,12 +23,17 @@ on a branch the chat owns**, decided as a workflow dispatch's branch is (amendme
 - the forge's tip of it now is the one the record holds for this chat, or the chat holds it in a
   branch folder of its own at that tip (`NotOwned` otherwise). The dispatch's check and this one
   share `owned_branch` in `rest.rs`.
+- the commit GitLab says the job or pipeline ran on (a pipeline's `sha`; a job's `commit.id`, or
+  its `pipeline.sha`, which must agree where both are given) is that very tip. A job or pipeline
+  that ran on an earlier commit of the branch, under a name the chat owns today, would re-run code
+  the chat never pushed; it, and one whose commit GitLab does not name, is refused
+  (`RetryRef::NotTheOwnedCommit`).
 
 The body stays empty, as before. Each refusal is `Refusal::CiRetry(RetryRef)`, whose advice says
 why and what a chat may retry.
 
 **What moved.** A pipeline's retry was carried on any ref of the project. It is now carried on
-the chat's own branch only, a narrowing. A job's retry, refused before because it can put a manual
+the chat's own branch, at the commit it owns there, only: a narrowing. A job's retry, refused before because it can put a manual
 or delayed job in the queue at once, is carried on the same terms: on a branch the chat owns,
 whatever it starts runs the chat's own code. GitHub's `rerun` and `rerun-failed-jobs` are
 unchanged (any run of the repo).

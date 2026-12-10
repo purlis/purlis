@@ -4,8 +4,9 @@
 //! G9b-D (the person's ruling of 2026-12-10 on #7795): the route carries GitLab's retry of a job
 //! (`POST projects/:id/jobs/:job_id/retry`) or of a pipeline (`POST
 //! projects/:id/pipelines/:pipeline_id/retry`) **only where GitLab says it ran on a branch the
-//! chat owns**, decided as GitHub's workflow dispatch decides its branch: a tip of the chat's own
-//! on it, at the tip the forge reports now. The ref is read from GitLab at the retry, through the
+//! chat owns, at the commit the chat owns**, decided as GitHub's workflow dispatch decides its
+//! branch: a tip of the chat's own on it, at the tip the forge reports now, and the job or
+//! pipeline ran at that very tip (an earlier commit of the branch is not the chat's to re-run). The ref is read from GitLab at the retry, through the
 //! object lookup; one GitLab does not name (a job of another project is GitLab's 404 in this one)
 //! is refused. Another chat's branch, the default branch, a protected one, a tag and a merge
 //! request's ref are refused, each saying why. The pipeline triggers and a new pipeline stay
@@ -28,20 +29,31 @@ const BY_ID: &str = "/api/v4/projects/42";
 /// What GitLab says each job and pipeline of `group/proj` ran on. chat-a pushed `work` at [`AT`]
 /// (the scene's own branch), and `moved` at [`AT`], which is at [`ELSEWHERE`] now; `theirs` is at
 /// [`AT`] with no tip of chat-a's on it. Job 16 is another project's: GitLab places it in
-/// `group/other` alone.
+/// `group/other` alone. Job and pipeline 17 ran on `work` at an earlier commit, [`ELSEWHERE`]; 18
+/// on `work` at a commit GitLab did not name.
 fn objects() -> ObjectsWithHeads {
     ObjectsWithHeads::default()
-        .ran_on("group/proj", "jobs/5", "work", false)
-        .ran_on("group/proj", "pipelines/9", "work", false)
-        .ran_on("group/proj", "jobs/11", "theirs", false)
-        .ran_on("group/proj", "pipelines/11", "moved", false)
-        .ran_on("group/proj", "jobs/12", "main", false)
-        .ran_on("group/proj", "pipelines/12", "MAIN", false)
-        .ran_on("group/proj", "jobs/13", "release", false)
-        .ran_on("group/proj", "jobs/14", "v1.0.0", true)
-        .ran_on("group/proj", "jobs/15", "refs/merge-requests/3/head", false)
-        .ran_on("group/proj", "pipelines/15", AT, false)
-        .ran_on("group/other", "jobs/16", "work", false)
+        .ran_on("group/proj", "jobs/5", "work", false, Some(AT))
+        .ran_on("group/proj", "pipelines/9", "work", false, Some(AT))
+        .ran_on("group/proj", "jobs/11", "theirs", false, Some(AT))
+        .ran_on("group/proj", "pipelines/11", "moved", false, Some(AT))
+        .ran_on("group/proj", "jobs/12", "main", false, Some(AT))
+        .ran_on("group/proj", "pipelines/12", "MAIN", false, Some(AT))
+        .ran_on("group/proj", "jobs/13", "release", false, Some(AT))
+        .ran_on("group/proj", "jobs/14", "v1.0.0", true, Some(AT))
+        .ran_on(
+            "group/proj",
+            "jobs/15",
+            "refs/merge-requests/3/head",
+            false,
+            Some(AT),
+        )
+        .ran_on("group/proj", "pipelines/15", AT, false, Some(AT))
+        .ran_on("group/other", "jobs/16", "work", false, Some(AT))
+        .ran_on("group/proj", "jobs/17", "work", false, Some(ELSEWHERE))
+        .ran_on("group/proj", "pipelines/17", "work", false, Some(ELSEWHERE))
+        .ran_on("group/proj", "jobs/18", "work", false, None)
+        .ran_on("group/proj", "pipelines/18", "work", false, None)
         .branch_at("group/proj", "work", AT)
         .branch_at("group/proj", "moved", ELSEWHERE)
         .branch_at("group/proj", "theirs", AT)
@@ -80,6 +92,32 @@ fn a_retry_of_a_job_or_a_pipeline_on_a_branch_the_chat_pushed_is_carried() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_retry_of_a_job_or_a_pipeline_that_ran_on_an_earlier_commit_of_the_chats_branch_is_refused() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for object in ["jobs/17", "pipelines/17"] {
+        let out = retry(&s, BY_PATH, object);
+        assert!(
+            refused_as(&out, RetryRef::NotTheOwnedCommit),
+            "{object}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn a_retry_whose_commit_gitlab_does_not_name_is_refused() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for object in ["jobs/18", "pipelines/18"] {
+        let out = retry(&s, BY_ID, object);
+        assert!(
+            refused_as(&out, RetryRef::NotTheOwnedCommit),
+            "{object}: {out:?}"
+        );
     }
 }
 
@@ -202,6 +240,7 @@ fn each_retry_refusal_says_what_a_chat_may_retry() {
         RetryRef::DefaultBranch,
         RetryRef::Protected,
         RetryRef::NotOwned,
+        RetryRef::NotTheOwnedCommit,
     ] {
         let advice = Refusal::CiRetry(why).advice().expect("advice");
         assert!(advice.contains("retries"), "{why:?}: {advice}");

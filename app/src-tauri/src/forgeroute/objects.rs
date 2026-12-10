@@ -67,8 +67,10 @@
 //! core carries only on a branch the chat owns: REST's `projects/<path>/jobs/<id>` or
 //! `projects/<path>/pipelines/<id>`, asked in the terms of that very recorded project, so a job
 //! of another project is GitLab's own 404. The answer must name the id asked, and, where the
-//! project's forge id is on record, that project ([`gitlab_ci_ref_in`]). Not cached (a retry is
-//! rare, and a pipeline's ref never moves, but a branch's owner does); fail closed as a tip is.
+//! project's forge id is on record, that project ([`gitlab_ci_ref_in`]). The commit it ran on is
+//! read with the ref, and the core carries the retry only at the tip the chat owns. Not cached (a
+//! retry is rare, and a pipeline's ref never moves, but a branch's owner does); fail closed as a
+//! tip is.
 //!
 //! **Tier** (ADR 0069): nothing is stored. The cache is this run's memory.
 
@@ -485,8 +487,8 @@ impl NodeRepos for ForgeLookup {
     }
 }
 
-/// The ref GitLab's answer for one job or pipeline names (G9b-D): its `ref` and whether it is a
-/// tag, where the answer is that very object's (its `id`) and, where `project` (the recorded forge
+/// The ref GitLab's answer for one job or pipeline names (G9b-D): its `ref`, whether it is a
+/// tag and the commit it ran on ([`gitlab_ci_sha_in`]), where the answer is that very object's (its `id`) and, where `project` (the recorded forge
 /// id) is known, of that project (a pipeline's `project_id`, a job's `pipeline.project_id`).
 /// `Ok(None)` for an answer about another object or project, or with no ref.
 fn gitlab_ci_ref_in(
@@ -513,7 +515,23 @@ fn gitlab_ci_ref_in(
         name: name.to_owned(),
         // Only GitLab's own `false` says it is no tag; anything else is read as one.
         tag: json["tag"].as_bool() != Some(false),
+        sha: gitlab_ci_sha_in(&json, object),
     }))
+}
+
+/// The commit GitLab says a job or pipeline ran on: a pipeline's `sha`; a job's `commit.id`, and
+/// its `pipeline.sha`, which must agree where both are given. `None` where no whole commit id is
+/// named, or a job's two disagree: the core refuses the retry then.
+fn gitlab_ci_sha_in(json: &serde_json::Value, object: CiObject) -> Option<String> {
+    let oid = |v: &serde_json::Value| v.as_str().filter(|oid| is_oid(oid)).map(str::to_owned);
+    match object {
+        CiObject::Pipeline(_) => oid(&json["sha"]),
+        CiObject::Job(_) => match (oid(&json["commit"]["id"]), oid(&json["pipeline"]["sha"])) {
+            (Some(commit), Some(pipeline)) if !commit.eq_ignore_ascii_case(&pipeline) => None,
+            (Some(sha), _) | (None, Some(sha)) => Some(sha),
+            (None, None) => None,
+        },
+    }
 }
 
 /// The tip a branch lookup's answer names: `Ok(None)` where the forge knows no such branch.
