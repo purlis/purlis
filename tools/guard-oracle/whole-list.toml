@@ -1,5 +1,0 @@
-# Copyright 2026 Purlis
-# SPDX-License-Identifier: Apache-2.0
-
-# The marker (plan 2.5): this pull request touches reader paths, so its run draws the guard
-# oracle's whole public list. A second commit removes only this file.
