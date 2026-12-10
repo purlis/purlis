@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796903065939,
+  "lastUpdate": 1796903905772,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74844,6 +74844,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0540255,
             "unit": "ms",
             "extra": "median of 5 runs: 100.931, 100.957, 101.054, 101.451, 102.366 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d2e9073443087087c6d5b2206739e9a455847c16",
+          "message": "The lock cache and the person's acceptances, each with its tier (G7, part of #7207) (#9441)\n\n* The lock cache and the person's acceptances, each with its tier (G7, part of #7207)\n\nTwo Machine-tier stores in purlis's data home, one file per repo named by the\nSHA-256 of its place, as the item cache names its files:\n\n- lock-cache/<hash>.json: each repo's last lock read (facts, the lock they gave,\n  read_at). Device-bound, rebuildable.\n- lock-accepted/<hash>.json: the gaps the person accepted, with when. Device-bound,\n  not rebuildable; its one writer is the window's accept press (G12b).\n\nThe sandbox holds both folders from every chat, reading and writing, beside the\nitem cache (a_lock_acceptance_never_reaches_a_chat), and plane-format.md names\nboth with their tiers (the_lock_stores_have_the_tiers_the_lock_issue_gives_them).\nThe lock's types gain serde derives; its reading is unchanged.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FGP299GG8K16XSKWTGFVVA\nPurlis-Persona: steward\n\n* G7 review fixes: the acceptance store's fail-safe tested, an accept never writes over a newer file, the cache keeps facts only\n\n- Each way an acceptances file reads as none is tested and seen red with its guard\n  removed: a newer v, not JSON, past the size, a link. Also 0600, and a file the system\n  will not let purlis read.\n- A file the system refuses is now an error (the caller reads it as no acceptance), not an\n  empty store, and a link is still told apart as none.\n- accept over a file a newer purlis wrote is refused and leaves it as it is.\n- LastRead no longer keeps the derived lock state; the reader recomputes it from the facts\n  and the acceptances held now. LockCache::read reads facts of another repo as no entry.\n- The lock stores' tier test reads the marks before the dash, however the line wraps.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FMJRENCXCMSQBTWQ6PXAWR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T11:12:07Z",
+          "tree_id": "5faaf86ec6293551532de52179159629f837687f",
+          "url": "https://github.com/purlis/purlis/commit/d2e9073443087087c6d5b2206739e9a455847c16"
+        },
+        "date": 1796903893629,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.369452,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.344, 0.356, 0.369, 0.375, 0.385 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.409396,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.182, 16.239, 16.409, 16.484, 16.570 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.865934,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.186, 100.798, 101.866, 102.099, 102.478 ms"
           }
         ]
       }
