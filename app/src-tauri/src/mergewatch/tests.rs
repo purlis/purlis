@@ -561,6 +561,34 @@ fn the_poll_interval_follows_the_focus_tier() {
     );
 }
 
+/// W3b (#735's fourth box): each focus the window can say is the poll's own, so a Work view
+/// open, a workspace visible, any window shown and every window hidden each poll at their tier,
+/// the last not at all.
+#[test]
+fn each_focus_the_window_says_is_its_poll_focus() {
+    use purlis_core::forge::poll::Focus;
+    assert_eq!(
+        [
+            MergeFocus::Work,
+            MergeFocus::Workspace,
+            MergeFocus::Elsewhere,
+            MergeFocus::Hidden,
+        ]
+        .map(MergeFocus::poll),
+        [
+            Focus::WorkView,
+            Focus::Visible,
+            Focus::Background,
+            Focus::Hidden,
+        ]
+    );
+    assert_eq!(
+        MergeFocus::Hidden.poll().base(),
+        None,
+        "hidden polls nothing"
+    );
+}
+
 #[test]
 fn merge_watch_focus_takes_effect_at_once() {
     // R-228, through the command: hidden ends reads from that moment; workspace prompts one.

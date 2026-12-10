@@ -3727,6 +3727,197 @@ fn the_doctor_shows_each_accounts_request_budget_and_its_use() {
     assert!(names(&doctor(&root)).is_empty());
 }
 
+/// A forge's route for [`polled_two_minutes`]: it answers each call as `reply` says, and keeps
+/// how many it was sent.
+struct AnsweredBy {
+    sent: std::sync::Mutex<u32>,
+    reply: fn(u32) -> crate::forge::transport::Reply,
+}
+
+impl AnsweredBy {
+    fn new(reply: fn(u32) -> crate::forge::transport::Reply) -> std::sync::Arc<AnsweredBy> {
+        std::sync::Arc::new(AnsweredBy {
+            sent: std::sync::Mutex::new(0),
+            reply,
+        })
+    }
+
+    fn sent(&self) -> u32 {
+        *self.sent.lock().unwrap()
+    }
+}
+
+impl crate::forge::transport::Transport for AnsweredBy {
+    fn send(
+        &self,
+        _forge: &crate::forge::Forge,
+        _call: &crate::forge::transport::Call,
+    ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+        let mut sent = self.sent.lock().unwrap();
+        *sent += 1;
+        Ok((self.reply)(*sent))
+    }
+
+    fn check_auth(&self, _forge: &crate::forge::Forge) -> Result<(), crate::forge::ForgeError> {
+        Ok(())
+    }
+}
+
+struct AToken;
+
+impl crate::forge::http::TokenSource for AToken {
+    fn token(&self) -> Result<secrecy::SecretString, crate::forge::ForgeError> {
+        Ok(secrecy::SecretString::from("a-test-token"))
+    }
+}
+
+fn octo_person() -> crate::forge::Account {
+    crate::forge::Account {
+        kind: crate::forge::Kind::GitHub,
+        host: "github.com".into(),
+        login: "octo-person".into(),
+    }
+}
+
+/// **What the window does** (W3b, FW-7): one `Poller` for the account, a Work view open, its
+/// one watch, the repo's closed list, read for two minutes, each due read sent as a background
+/// call through `resolver.for_caller`. Answers the closed-list call it sent.
+fn polled_two_minutes(resolver: &crate::forge::route::Resolver) -> crate::forge::transport::Call {
+    use crate::forge::backend::Transports as _;
+    use crate::forge::poll::{self, Focus, Poller, WatchKey};
+    let account = octo_person();
+    let call = crate::forge::closed::call(account.kind, "acme/api", None).unwrap();
+    let mut poller = Poller::new(std::time::Duration::ZERO);
+    poller.watch(
+        WatchKey {
+            account: account.clone(),
+            path: "acme/api".into(),
+        },
+        call.clone(),
+    );
+    let caller = crate::forge::Caller::window()
+        .as_account(account.clone())
+        .background();
+    let forge = crate::forge::Forge::default_of(account.kind);
+    let meter = resolver.meter(&account);
+    let mut now = 0;
+    while now < 120 {
+        let every = poll::interval(Focus::WorkView, poller.len(), &meter.usage(), now);
+        for (_, due) in poller.due(now, every) {
+            let reply = resolver
+                .for_caller(&caller)
+                .unwrap()
+                .send(&forge, &due)
+                .unwrap();
+            assert!(reply.ok(), "{reply:?}");
+        }
+        now = poller.next_due(now, every).unwrap().max(now + 1);
+    }
+    call
+}
+
+/// **#735's fourth box, the native route** (W3b): the window's polling, through a resolver
+/// built with `budgets_in`, keeps the account's budget where `purlis doctor` reads it, so after
+/// polling its `forge budget` row shows the reads, the `304` the second one was answered and
+/// the forge's own limit. A person signed in to purlis polls natively, never through `gh`.
+#[test]
+fn after_polling_on_the_native_route_the_doctor_shows_the_forge_budget_row() {
+    let (_d, root) = plane("schema = 1\n");
+    let config = tempfile::tempdir().unwrap();
+    let native = AnsweredBy::new(|n| github_reply(if n == 1 { 200 } else { 304 }, 4_000));
+    let cli = AnsweredBy::new(|_| github_reply(200, 4_000));
+    let through = std::sync::Arc::clone(&native);
+    let resolver = crate::forge::route::Resolver::new(crate::forge::Kind::GitHub, "github.com")
+        .budgets_in(config.path())
+        .cli_over(cli.clone())
+        .signed_in(
+            &crate::forge::route::HostScope::for_a_test(),
+            octo_person(),
+            crate::forge::route::SignIn {
+                tokens: std::sync::Arc::new(AToken),
+                imported_from_cli: false,
+            },
+        )
+        .native_through(std::sync::Arc::new(move |_tokens| {
+            std::sync::Arc::clone(&through)
+                as std::sync::Arc<dyn crate::forge::transport::Transport>
+        }));
+    let rows = |d: &Doctor| -> Vec<Row> {
+        d.run()
+            .into_iter()
+            .filter(|r| r.name == "forge budget")
+            .collect()
+    };
+    assert!(
+        rows(&doctor(&root).reading_budgets_in(config.path())).is_empty(),
+        "before polling, no row"
+    );
+
+    polled_two_minutes(&resolver);
+
+    assert_eq!((native.sent(), cli.sent()), (2, 0), "polled natively");
+    let rows = rows(&doctor(&root).reading_budgets_in(config.path()));
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, Status::Ok);
+    assert_eq!(
+        rows[0].detail,
+        format!(
+            "github {}@{}: 1 of 1000 counted requests this hour (2 sent, 1 answered 304 Not \
+             Modified); the forge says core 4000 of 5000 left",
+            octo_person().login,
+            octo_person().host
+        )
+    );
+}
+
+/// **#735's fourth box, the CLI route** (ADR 0070 as amended by FW-4, item 2): an account with
+/// no purlis sign-in is polled through `gh`. Each read is counted on its meter, so the `forge
+/// budget` row shows after polling, but none is conditional (the CLI's argv has no `--include`
+/// and sends no `If-None-Match`) and none tells the budget the forge's limit.
+#[test]
+fn a_poll_on_the_cli_route_is_counted_but_never_conditional_and_reads_no_limit() {
+    let (_d, root) = plane("schema = 1\n");
+    let config = tempfile::tempdir().unwrap();
+    // What `gh api` answers: the body alone, with no status and no headers.
+    let cli = AnsweredBy::new(|_| crate::forge::transport::Reply {
+        code: 0,
+        out: "[]".into(),
+        err: String::new(),
+        status: None,
+        headers: Vec::new(),
+    });
+    let resolver = crate::forge::route::Resolver::new(crate::forge::Kind::GitHub, "github.com")
+        .budgets_in(config.path())
+        .cli_over(cli.clone());
+
+    let call = polled_two_minutes(&resolver);
+
+    assert_eq!(cli.sent(), 2, "each due read went through the CLI");
+    let argv = crate::forge::cli::argv(&crate::forge::Forge::default_of(octo_person().kind), &call);
+    assert!(
+        !argv.iter().any(|word| word == "--include"
+            || word == "-i"
+            || word.to_ascii_lowercase().contains("if-none-match")),
+        "the CLI asks whole: {argv:?}"
+    );
+    let rows: Vec<Row> = doctor(&root)
+        .reading_budgets_in(config.path())
+        .run()
+        .into_iter()
+        .filter(|r| r.name == "forge budget")
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0].detail,
+        format!(
+            "github {}@{}: 2 of 1000 counted requests this hour (2 sent, 0 answered 304 Not \
+             Modified); the forge has stated no limit",
+            octo_person().login,
+            octo_person().host
+        )
+    );
+}
+
 /// FW-7 (#735, #9327's review): the rows a forge listed for the item cache that are no item
 /// purlis can key are counted, one `item cache` row per repo, and only when there are some.
 #[test]
@@ -3747,13 +3938,17 @@ fn the_doctor_counts_the_rows_the_item_cache_left_out() {
     let cache = ItemCache::at(dir.path());
     let api = Place::github("github.com", "acme/api").unwrap();
     let web = Place::github("github.com", "acme/web").unwrap();
-    cache.upsert_counting(&web, &[], Some("c"), 0).unwrap();
+    cache
+        .upsert_counting(&web, &[], Some("c"), 0, None)
+        .unwrap();
     assert!(
         rows(&doctor(&root).reading_item_cache_in(dir.path())).is_empty(),
         "nothing left out, no row"
     );
-    cache.upsert_counting(&api, &[], Some("c"), 2).unwrap();
-    cache.upsert_counting(&api, &[], None, 1).unwrap();
+    cache
+        .upsert_counting(&api, &[], Some("c"), 2, None)
+        .unwrap();
+    cache.upsert_counting(&api, &[], None, 1, None).unwrap();
     let said = rows(&doctor(&root).reading_item_cache_in(dir.path()));
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].status, Status::Warn);

@@ -17,6 +17,9 @@
 //! - **A cursor per repo**: what the next poll asks from (the forge's "changed since"
 //!   timestamp, or its own cursor), written with the page that reached it, so it survives a
 //!   reopen. A page with no cursor keeps the one held.
+//! - **When the forge last answered for it** ([`Held::read_at`]): the time of the last page the
+//!   fill took, so a reader offline, or whose forge refuses, still has every item and can say how
+//!   old they are. A read of the cache never asks the forge, so it never fails for want of one.
 //! - **The person's rights on the repo** ([`Rights`]), as the fill's repo read answered them,
 //!   so the Work view hides what the person may not do there (#738), and **how many rows the
 //!   forge listed that are no item purlis can key** ([`Held::skipped`]), which `purlis doctor`
@@ -201,6 +204,8 @@ struct File {
     rights: Option<Rights>,
     #[serde(default, skip_serializing_if = "is_zero")]
     skipped: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_at: Option<Timestamp>,
     #[serde(default)]
     items: Vec<Cached>,
 }
@@ -217,6 +222,7 @@ pub struct Held {
     cursor: Option<String>,
     rights: Option<Rights>,
     skipped: u64,
+    read_at: Option<Timestamp>,
 }
 
 impl Held {
@@ -239,6 +245,12 @@ impl Held {
     /// and were left out (`ItemPage::skipped`).
     pub fn skipped(&self) -> u64 {
         self.skipped
+    }
+
+    /// **When the forge last answered for the repo**: the time of the last page the fill took;
+    /// `None` before the first. What the Work view says its items are as of, offline included.
+    pub fn read_at(&self) -> Option<Timestamp> {
+        self.read_at
     }
 }
 
@@ -318,6 +330,7 @@ impl ItemCache {
             cursor: file.cursor,
             rights: file.rights,
             skipped: file.skipped,
+            read_at: file.read_at,
         }
     }
 
@@ -356,17 +369,19 @@ impl ItemCache {
     /// the one held changed later, every other item is kept, and `cursor`, when given, becomes
     /// the repo's. Refused, with nothing written, when an item is not `place`'s.
     pub fn upsert(&self, place: &Place, page: &[Cached], cursor: Option<&str>) -> io::Result<()> {
-        self.upsert_counting(place, page, cursor, 0)
+        self.upsert_counting(place, page, cursor, 0, None)
     }
 
-    /// **Takes one page of a fill**, as [`ItemCache::upsert`] does, and counts the `skipped`
-    /// rows the forge listed beside it that are no item purlis can key.
+    /// **Takes one page of a fill**, as [`ItemCache::upsert`] does, counts the `skipped` rows
+    /// the forge listed beside it that are no item purlis can key, and, when given, keeps
+    /// `read_at`, when the forge answered it, as the repo's [`Held::read_at`].
     pub fn upsert_counting(
         &self,
         place: &Place,
         page: &[Cached],
         cursor: Option<&str>,
         skipped: usize,
+        read_at: Option<Timestamp>,
     ) -> io::Result<()> {
         if let Some(stray) = page
             .iter()
@@ -394,6 +409,9 @@ impl ItemCache {
             held.skipped = held
                 .skipped
                 .saturating_add(u64::try_from(skipped).unwrap_or(u64::MAX));
+            if let Some(at) = read_at {
+                held.read_at = Some(at);
+            }
         })
     }
 
@@ -416,6 +434,7 @@ impl ItemCache {
             cursor: held.cursor,
             rights: held.rights,
             skipped: held.skipped,
+            read_at: held.read_at,
             items: held.items,
         };
         self.write(place, &file)

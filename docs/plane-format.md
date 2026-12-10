@@ -1973,7 +1973,9 @@ and its tab says so (#3787).
   fill), `rights` (the person's rights on the repo as the fill's read of it answered: `push` and
   `triage`, each `true`, `false` or null where the forge does not say; absent before that read),
   `skipped` (how many rows the forge listed, in every fill so far, that are no item purlis can
-  key; absent while none) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
+  key; absent while none), `read_at` (when the forge last answered a page of the repo's items,
+  RFC 3339: what the Work view says its items are as of, offline included; absent before the
+  first fill) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
   `title`, `state` (`open` or `closed`), `labels`, `milestone` (`title` and `due`, a day, or
   null), `assignees`, `updated_at` (when the forge last changed it, RFC 3339) and `url`. Nothing
   else: no body, no comment, no `ForgeRef`.
@@ -1984,7 +1986,8 @@ and its tab says so (#3787).
   that one's `updated_at` is later, and every other item is kept. A page's cursor, when it has
   one, replaces the file's. Each write is whole or not at all (`rewrite::replace`, 0600). A file
   keeps at most 5,000 items: past that, the closed items changed longest ago go first, then the
-  open ones. `rights` is replaced whole by each read of the repo, and `skipped` only grows.
+  open ones. `rights` is replaced whole by each read of the repo, `skipped` only grows, and
+  `read_at` moves only with a page the forge answered: a failed read leaves the file as it was.
 - **Status:** **internal**. A file past 16 MiB, of another `v`, naming another place, or that is a
   link reads as empty, and the next fill writes it again.
 - **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. It is never
@@ -1993,7 +1996,8 @@ and its tab says so (#3787).
   the app's fill (`app/src-tauri/src/workcache.rs`, W3a), one round per repo the merge watch
   reads.
 - **Read by:** `purlis_core::work::cache::ItemCache::read`, whose answer is the forges'
-  `work::Tracker`; `purlis doctor`'s `item cache` row reads `skipped`.
+  `work::Tracker`, and which never asks the forge, so it answers offline; `purlis doctor`'s
+  `item cache` row reads `skipped`.
 
 ### `workspaces/<ws>/skills/` and `personas/<name>/skills/` — workspace and persona skills
 
