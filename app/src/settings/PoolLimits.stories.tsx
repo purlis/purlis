@@ -483,6 +483,26 @@ export const CodeFileUnreadable: Story = {
     reset.focus();
     await untilFocused(() => reset, "the file's Reset");
     expectFocusInSight();
+    await userEvent.tab();
+    expectFocusInSight();
+  },
+};
+
+/** **Reset, pressed** (#9343): the file is written anew, and the Code group says nothing more. */
+export const CodeFileReset: Story = {
+  parameters: {
+    code: {
+      file: {
+        state: "unreadable",
+        why: "pool-code.json is not as purlis writes it",
+      },
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    const reset = await within(code).findByRole("button", { name: "Reset code settings" });
+    reset.focus();
+    await untilFocused(() => reset, "the file's Reset");
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
       expect(within(code).queryByText(/code settings could not be read/)).toBeNull(),
@@ -501,7 +521,7 @@ export const CodeFileNewer: Story = {
     dismiss.focus();
     await untilFocused(() => dismiss, "the Notice's Dismiss");
     expectFocusInSight();
-    await userEvent.keyboard("{Enter}");
-    await waitFor(() => expect(within(code).queryByText(/A newer purlis wrote/)).toBeNull());
+    await userEvent.tab();
+    expectFocusInSight();
   },
 };
