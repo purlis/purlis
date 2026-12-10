@@ -715,10 +715,28 @@ fn every_harness_denies_a_chat_reading_or_writing_the_dispatch_records() {
 /// fetched. Denied for reading and writing, in what every harness is compiled, on both systems.
 #[test]
 fn every_harness_denies_a_chat_reading_or_writing_the_forge_object_caches() {
+    every_harness_denies_reading_and_writing(crate::forgewire::object_cache_root);
+}
+
+/// FW-7 (#735, #9308's review): the item cache holds what the person's credential read of each
+/// repo's issues, a private repo's included, and the Work view draws it as the forge's. A chat
+/// that read it would learn a private repo's items; one that wrote it would plant an item the
+/// window shows. Denied for reading and writing, in what every harness is compiled, on both
+/// systems, before the app's first fill writes it.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_forge_item_cache() {
+    every_harness_denies_reading_and_writing(crate::work::cache::root);
+}
+
+/// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
+/// list, in each harness's settings and the file tools' own denial, and in the seatbelt profile.
+fn every_harness_denies_reading_and_writing(
+    root_on: fn(&crate::sandbox::Machine) -> Option<std::path::PathBuf>,
+) {
     for os in [Os::MacOs, Os::Linux] {
         let (_plane, denied) = denied_with(None, os);
         let machine = machine(os);
-        let cache = crate::forgewire::object_cache_root(&machine).expect("a data home");
+        let cache = root_on(&machine).expect("a data home");
         let held = paths(&denied, Class::Integrity, Access::ReadWrite);
         assert!(held.contains(&cache), "{} not in {held:?}", cache.display());
 

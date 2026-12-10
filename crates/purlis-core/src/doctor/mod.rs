@@ -402,6 +402,9 @@ pub struct Doctor {
     /// The machine store whose forge request budgets the `forge budget` rows read (FW-4).
     /// `None` for a doctor a test names, which must never read the operator's own.
     pub(crate) budgets: Option<PathBuf>,
+    /// The forge item cache whose left-out rows the `item cache` row counts (FW-7, #735).
+    /// `None` for a doctor a test names, which must never read the operator's own.
+    pub(crate) item_cache: Option<PathBuf>,
     /// This machine's network record, which the `sandbox blocks` row counts (#1662). `None` for
     /// a doctor a test names, which must never read the operator's own.
     pub(crate) network: Option<crate::sandboxblock::record::Record>,
@@ -450,6 +453,7 @@ impl Doctor {
         d.persona_env = crate::envvar::var(crate::active::PERSONA_ENV);
         d.home = crate::profiles::home();
         d.budgets = crate::machine::config_root_if_there();
+        d.item_cache = crate::work::cache::root(&crate::sandbox::Machine::this());
         d.network = crate::sandboxblock::record::Record::to_read();
         d.extensions = d
             .budgets
@@ -494,6 +498,12 @@ impl Doctor {
         self
     }
 
+    /// This doctor, reading the forge item cache kept in `dir`.
+    pub fn reading_item_cache_in(mut self, dir: &Path) -> Self {
+        self.item_cache = Some(dir.to_path_buf());
+        self
+    }
+
     /// This doctor, reading the forge request budgets kept under the machine store
     /// `config_root`.
     pub fn reading_budgets_in(mut self, config_root: &Path) -> Self {
@@ -532,6 +542,7 @@ impl Doctor {
             home: None,
             forges: None,
             budgets: None,
+            item_cache: None,
             network: None,
             extensions: None,
             cache_home: None,
@@ -597,6 +608,7 @@ impl Doctor {
         rows.extend(readiness::project_readiness(self));
         rows.extend(capabilities::forge_capabilities(self));
         rows.extend(budget::budgets(self));
+        rows.extend(budget::item_cache(self));
         rows.push(session::session_root(self));
         rows.push(session::session_layer(self));
         rows.push(harnesses::harness(self));

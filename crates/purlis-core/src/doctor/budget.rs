@@ -6,6 +6,9 @@
 //! One row per account charter has sent requests as, read from what the sending process kept
 //! in the machine tier ([`crate::forge::budget::kept`]). **Shown only when there is one**: a
 //! machine that has signed in to no forge has nothing to report.
+//!
+//! Beside them, `item cache`: the rows a forge listed for the item cache that are no item purlis
+//! can key, and were left out of it (FW-7, #735). **Shown only when there are some.**
 
 use super::{Doctor, Row};
 use crate::forge::budget::{self, Clock, SystemClock};
@@ -42,6 +45,39 @@ pub(super) fn budgets(d: &Doctor) -> Vec<Row> {
             } else {
                 Row::ok(NAME, said)
             }
+        })
+        .collect()
+}
+
+const ITEM_CACHE: &str = "item cache";
+
+/// One `item cache` row per repo whose listing had rows purlis could not key. A cache it cannot
+/// read (a chat's sandbox holds it, #9308) says nothing.
+pub(super) fn item_cache(d: &Doctor) -> Vec<Row> {
+    let Some(dir) = &d.item_cache else {
+        return Vec::new();
+    };
+    let Ok(mut every) = crate::work::cache::ItemCache::at(dir).every_place() else {
+        return Vec::new();
+    };
+    every.sort_by(|a, b| a.0.cmp(&b.0));
+    every
+        .into_iter()
+        .filter(|(_, held)| held.skipped() > 0)
+        .map(|(place, held)| {
+            let rows = match held.skipped() {
+                1 => "1 row".to_owned(),
+                n => format!("{n} rows"),
+            };
+            Row::warn(
+                ITEM_CACHE,
+                format!(
+                    "{}: {rows} the forge listed are no item purlis can key",
+                    place.as_str()
+                ),
+                "The Work view leaves them out and shows the rest. Report it if they are issues \
+                 you expected to see.",
+            )
         })
         .collect()
 }

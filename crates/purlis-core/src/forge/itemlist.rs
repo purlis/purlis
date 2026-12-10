@@ -62,6 +62,7 @@ pub(crate) fn list(
         pages_left: LIST_PAGES,
         items: Vec::new(),
         skipped: 0,
+        doing,
     };
     // Where the open items start, if they are still to read; the cut-off; and the page of the
     // change the first walk starts at.
@@ -82,32 +83,37 @@ pub(crate) fn list(
             }
         },
     };
-    let mut all_page = page;
+    // A cursor at the first page of a change starts on the last change a call before read: the
+    // rows the forge answers at it again were counted then.
+    let read = if page == 1 { READ_ALL } else { 0 };
+    let (mut all_page, mut all_read) = (page, read);
     if let Some(from) = open_from {
         // The open items changed before the cut-off: everything after it is read below.
-        match walk.walk(true, from, page, Some(cutoff))? {
-            Walked::Done(_) => all_page = 1,
+        match walk.walk(true, from, page, read, Some(cutoff))? {
+            Walked::Done(_) => (all_page, all_read) = (1, 0),
             Walked::Cut(from, page) => {
                 return Ok(walk.page(Mark::Open { from, cutoff, page }, true));
             }
         }
     }
-    Ok(match walk.walk(false, Some(cutoff), all_page, None)? {
-        Walked::Done(last) => walk.page(
-            Mark::Since {
-                at: last.unwrap_or(cutoff),
-                page: 1,
-            },
-            false,
-        ),
-        Walked::Cut(from, page) => walk.page(
-            Mark::Since {
-                at: from.unwrap_or(cutoff),
-                page,
-            },
-            true,
-        ),
-    })
+    Ok(
+        match walk.walk(false, Some(cutoff), all_page, all_read, None)? {
+            Walked::Done(last) => walk.page(
+                Mark::Since {
+                    at: last.unwrap_or(cutoff),
+                    page: 1,
+                },
+                false,
+            ),
+            Walked::Cut(from, page) => walk.page(
+                Mark::Since {
+                    at: from.unwrap_or(cutoff),
+                    page,
+                },
+                true,
+            ),
+        },
+    )
 }
 
 /// What a [`list`] has read so far, and how many pages it may still ask.
@@ -115,9 +121,14 @@ struct Walk<'a, F> {
     ask: &'a mut F,
     pages_left: usize,
     items: Vec<Cached>,
-    /// The rows read that are no item purlis can key, left out.
+    /// The rows read that are no item purlis can key, left out, each counted once.
     skipped: usize,
+    doing: &'a str,
 }
+
+/// Every row a page answers at the change it starts from was read before: a cursor's first
+/// page of the change it holds, which a call before read to its last row (#9398's review).
+const READ_ALL: usize = usize::MAX;
 
 /// How one state's pages ended.
 enum Walked {
@@ -130,12 +141,19 @@ enum Walked {
 impl<F: FnMut(Ask) -> Result<Vec<Row>, ForgeError>> Walk<'_, F> {
     /// Pages of the open items or of every state from `from`, starting at its page `page`,
     /// oldest change first, until a short page, an item changed at `until` or later, or the
-    /// walk's pages are spent.
+    /// walk's pages are spent. The first `read` rows at `from` that are no item were counted
+    /// already ([`READ_ALL`]: all of them).
+    ///
+    /// A page asked from the last change the page before ended on answers that change's rows
+    /// again, as GitHub's `since` and GitLab's `updated_after` do: items are kept once by key,
+    /// and an unkeyable row, which has none, is counted once by leaving out of the count as
+    /// many at that change as the page before counted.
     fn walk(
         &mut self,
         open: bool,
         mut from: Option<Timestamp>,
         mut page: u32,
+        mut read: usize,
         until: Option<Timestamp>,
     ) -> Result<Walked, ForgeError> {
         // The page at `from`: a second, after the first, only when a whole page changed at it.
@@ -147,24 +165,41 @@ impl<F: FnMut(Ask) -> Result<Vec<Row>, ForgeError>> Walk<'_, F> {
             let rows = (self.ask)(Ask { open, from, page })?;
             let full = rows.len() == PER_PAGE;
             let mut last = None;
+            // The rows that are no item at `last`, counted on this page.
+            let mut counted_at_last = 0;
             for Row { at, listed } in rows {
                 if until.is_some_and(|until| at >= until) {
                     return Ok(Walked::Done(last.or(from)));
+                }
+                if last != Some(at) {
+                    counted_at_last = 0;
                 }
                 last = Some(at);
                 match listed {
                     Listed::Item(item) => self.items.push(item),
                     Listed::NotItem => {}
-                    Listed::Unkeyable => self.skipped += 1,
+                    Listed::Unkeyable if Some(at) == from && read > 0 => read -= 1,
+                    Listed::Unkeyable => {
+                        self.skipped += 1;
+                        counted_at_last += 1;
+                    }
                 }
             }
             if !full {
                 return Ok(Walked::Done(last.or(from)));
             }
             if last == from {
-                page += 1;
+                // The whole page changed at `from`: its next page holds rows not read yet.
+                page = page.checked_add(1).ok_or_else(|| {
+                    ForgeError::new(format!(
+                        "{}: more pages changed at {} than purlis can count",
+                        self.doing,
+                        from.map_or_else(|| "one time".to_owned(), |at| at.to_string())
+                    ))
+                })?;
+                read = 0;
             } else {
-                (from, page) = (last, 1);
+                (from, page, read) = (last, 1, counted_at_last);
             }
         }
     }
@@ -194,6 +229,17 @@ impl<F: FnMut(Ask) -> Result<Vec<Row>, ForgeError>> Walk<'_, F> {
 /// open items, `open <from> <cut-off>`. Either ends ` p<n>` when the next call starts at page
 /// `n` of that change: a whole page or more changed at that one time, and the pages before `n`
 /// were read.
+///
+/// Two corners a cursor cannot see, both rare and both bounded:
+///
+/// - **A stale page.** ` p<n>` is a position in the listing at that time, not a row. If an item
+///   read on an earlier page of it changes before the next call, it moves to a later time, the
+///   rows behind it each move up a place, and the one that moves onto page `n - 1` is not read
+///   until it changes again. The item that changed is read at its new time all the same.
+/// - **An unkeyable row's count.** A call that starts at the first page of its cursor's change
+///   counts none of the rows that are no item at that change, as the call before counted them.
+///   Where the call before was cut with that change's rows running past its last page, those
+///   past it go uncounted; they are left out of the cache either way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mark {
     Since {

@@ -3727,6 +3727,44 @@ fn the_doctor_shows_each_accounts_request_budget_and_its_use() {
     assert!(names(&doctor(&root)).is_empty());
 }
 
+/// FW-7 (#735, #9327's review): the rows a forge listed for the item cache that are no item
+/// purlis can key are counted, one `item cache` row per repo, and only when there are some.
+#[test]
+fn the_doctor_counts_the_rows_the_item_cache_left_out() {
+    use crate::work::cache::{ItemCache, Place};
+    let (_d, root) = plane("schema = 1\n");
+    let dir = tempfile::tempdir().unwrap();
+    let rows = |d: &Doctor| -> Vec<Row> {
+        d.run()
+            .into_iter()
+            .filter(|r| r.name == "item cache")
+            .collect()
+    };
+    assert!(
+        rows(&doctor(&root).reading_item_cache_in(dir.path())).is_empty(),
+        "no cache, no row"
+    );
+    let cache = ItemCache::at(dir.path());
+    let api = Place::github("github.com", "acme/api").unwrap();
+    let web = Place::github("github.com", "acme/web").unwrap();
+    cache.upsert_counting(&web, &[], Some("c"), 0).unwrap();
+    assert!(
+        rows(&doctor(&root).reading_item_cache_in(dir.path())).is_empty(),
+        "nothing left out, no row"
+    );
+    cache.upsert_counting(&api, &[], Some("c"), 2).unwrap();
+    cache.upsert_counting(&api, &[], None, 1).unwrap();
+    let said = rows(&doctor(&root).reading_item_cache_in(dir.path()));
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].status, Status::Warn);
+    assert_eq!(
+        said[0].detail,
+        "github:github.com/acme/api: 3 rows the forge listed are no item purlis can key"
+    );
+    // A doctor a test names reads no cache of the machine's.
+    assert!(rows(&doctor(&root)).is_empty());
+}
+
 // ---- the #480 survivors: rows nothing pinned yet ----------------------------------------------
 
 #[test]

@@ -314,3 +314,76 @@ fn a_cached_issue_and_a_gitlab_epic_name_their_own_places() {
     );
     assert_eq!(Place::of(&key("todo:alpha/20261002-081200-port")), None);
 }
+
+#[test]
+fn a_repos_rights_and_skipped_rows_survive_its_pages_and_a_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let cache = ItemCache::at(tmp.path());
+        cache
+            .set_rights(
+                &api(),
+                Rights {
+                    push: Some(false),
+                    triage: Some(true),
+                },
+            )
+            .unwrap();
+        cache
+            .upsert_counting(
+                &api(),
+                &[issue(12, "Port the picker", "2026-12-01T10:00:00Z")],
+                Some("2026-12-01T10:00:00Z"),
+                2,
+            )
+            .unwrap();
+        cache.upsert_counting(&api(), &[], None, 1).unwrap();
+    }
+
+    let held = ItemCache::at(tmp.path()).read(&api()).unwrap();
+    assert_eq!(
+        held.rights(),
+        Some(Rights {
+            push: Some(false),
+            triage: Some(true),
+        }),
+        "a page keeps the rights its repo's read answered"
+    );
+    assert_eq!(held.skipped(), 3, "each fill's skipped rows are counted");
+    assert_eq!(held.cursor(), Some("2026-12-01T10:00:00Z"));
+    assert_eq!(
+        titles(&held),
+        [("github:github.com/acme/api#12", "Port the picker")]
+    );
+}
+
+#[test]
+fn every_place_the_cache_holds_is_listed_and_a_stranger_file_is_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = ItemCache::at(tmp.path());
+    assert_eq!(
+        cache.every_place().unwrap(),
+        [],
+        "nothing before the first fill"
+    );
+    let web = Place::github("github.com", "acme/web").unwrap();
+    cache.upsert_counting(&api(), &[], Some("c"), 4).unwrap();
+    cache.upsert(&web, &[], Some("d")).unwrap();
+    // A file of the cache's version under a name that is not its place's hash.
+    std::fs::copy(cache.file_of(&web), tmp.path().join("stranger.json")).unwrap();
+
+    let mut every: Vec<(String, u64)> = cache
+        .every_place()
+        .unwrap()
+        .into_iter()
+        .map(|(place, held)| (place.as_str().to_string(), held.skipped()))
+        .collect();
+    every.sort();
+    assert_eq!(
+        every,
+        [
+            ("github:github.com/acme/api".to_string(), 4),
+            ("github:github.com/acme/web".to_string(), 0),
+        ]
+    );
+}

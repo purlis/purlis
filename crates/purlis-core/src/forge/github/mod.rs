@@ -476,6 +476,7 @@ impl Repos for GitHub {
         );
         Ok(About {
             can_push: answer["permissions"]["push"].as_bool(),
+            can_triage: answer["permissions"]["triage"].as_bool(),
             uploads_need_sign_in: None,
             visibility,
             issues,
