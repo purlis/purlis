@@ -120,7 +120,7 @@ fn pool_code_says_a_file_it_cannot_read_and_resets_it() {
     let path = put_code_file(config, "not json");
     let out = purlis(config, &["pool", "code", "builds"], &[]);
     assert!(out.status.success(), "{}", said(&out));
-    assert!(said(&out).contains("could not be read"), "{}", said(&out));
+    assert!(said(&out).contains("on their safe values"), "{}", said(&out));
     assert!(said(&out).contains("--reset"), "{}", said(&out));
 
     let reset = purlis(config, &["pool", "code", "builds", "--reset"], &[]);
