@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796916744859,
+  "lastUpdate": 1796920921072,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75096,6 +75096,48 @@ window.BENCHMARK_DATA = {
             "value": 101.990609,
             "unit": "ms",
             "extra": "median of 5 runs: 99.898, 101.806, 101.991, 102.080, 102.509 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2a8cf5faec9b2f101a2307a8a2253192f95a83fe",
+          "message": "Forge route: GitLab reviewers and milestone by GraphQL, and the table's depth (G9b-F, G9b-J, part of #7795) (#9452)\n\nmergeRequestSetReviewers is carried on the chat's own project's merge\nrequests with operationMode APPEND and usernames only, as GitHub's carried\nreviewer request only adds; mergeRequestSetMilestone sets the project's own\nmilestone or clears it. Any other input key is GraphqlEditNotCarried.\n\nGitLab's table reaches the merge trains and their cars, the project's jobs,\nand a diff note's position and diff refs (row 63), with nothing that leads\nto another project.\n\nAlso from #9446's re-review: ObjectRepo's docs name host and port, and a\ntransport-level stand-in test shows ForgeLookup holds a milestone's project\nto the request's recorded id.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9G1VPC9RX4286KTVZ7KK9XC\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T15:54:57Z",
+          "tree_id": "dc906fcc32d9c7bc8392343491666b622774def4",
+          "url": "https://github.com/purlis/purlis/commit/2a8cf5faec9b2f101a2307a8a2253192f95a83fe"
+        },
+        "date": 1796920912662,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7095655000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.708, 0.709, 0.710, 0.714, 0.718 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.741749,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.307, 16.371, 16.742, 16.764, 16.828 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.867478,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.230, 101.489, 101.867, 102.064, 102.622 ms"
           }
         ]
       }
