@@ -526,7 +526,9 @@ async fn a_take_held_while_time_is_advanced_lands_once_let_go() {
 }
 
 /// **A take is waited for from when it is asked after** (#9344): once one send's take has begun,
-/// [`super::Taken::taking`] for the next send waits until that send's own take begins.
+/// [`super::Taken::taking`] for the next send waits until that send's own take begins. A window
+/// sends the project's code once on its link, so the next send is another window's, of a commit
+/// the runner lacks.
 #[tokio::test(start_paused = true)]
 async fn taking_waits_for_the_next_take_once_one_has_begun() {
     let world = World::on_paused_time().await;
@@ -537,9 +539,10 @@ async fn taking_waits_for_the_next_take_once_one_has_begun() {
     first.await.unwrap().expect("the first send landed");
 
     super::committed(&world.root, "second", "two\n");
+    let other = Arc::new(world.on_the_window(World::another_window).await.unwrap());
     let before = world.taken.begun.load(Ordering::SeqCst);
     world.taken.hold();
-    let mut second = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    let mut second = world.on_the_window(move |_| other.hold_with_the_code());
     world.taken.taking(&mut second).await;
 
     assert!(
