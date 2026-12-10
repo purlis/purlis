@@ -14,6 +14,7 @@
 //! - [`log`]: the work link log, `workspaces/<ws>/work/<device>.jsonl`, and its fold.
 //! - [`list`]: a workspace's Work list, one item per key, its aliases collapsed.
 //! - [`promote`]: a todo promoted to an issue, which closes the todo and leaves an alias.
+//! - [`start`]: starting work on an item: its branch, its chat link and its closing words.
 //! - [`tracker`]: the trackers as backends, which answer an item's fields by its key.
 
 pub mod board;
@@ -22,6 +23,7 @@ pub mod key;
 pub mod list;
 pub mod log;
 pub mod promote;
+pub mod start;
 pub mod tracker;
 
 pub use key::TrackerKey;
