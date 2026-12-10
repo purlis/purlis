@@ -1497,7 +1497,7 @@ fn a_waiting_merge_ask_is_found_by_its_repo_number_and_forge() {
         head: HEAD.try_into().expect("a head"),
         base: "main".try_into().expect("a base"),
     };
-    assert!(!holds.waits_on("github.com", "o/r", 12), "no ask yet");
+    assert!(!holds.waits_on("github.com", 443, "o/r", 12), "no ask yet");
     holds.holds.raise(4, key.clone(), facts(), 1_000);
     holds.on_forge(
         4,
@@ -1510,12 +1510,42 @@ fn a_waiting_merge_ask_is_found_by_its_repo_number_and_forge() {
             path: "o/r".to_owned(),
         },
     );
-    assert!(holds.waits_on("GitHub.com", "O/R", 12));
-    assert!(!holds.waits_on("github.com", "o/r", 13), "another request");
+    assert!(holds.waits_on("GitHub.com", 443, "O/R", 12));
     assert!(
-        !holds.waits_on("ghe.example.com", "o/r", 12),
+        !holds.waits_on("github.com", 443, "o/r", 13),
+        "another request"
+    );
+    assert!(
+        !holds.waits_on("ghe.example.com", 443, "o/r", 12),
         "another forge"
     );
+    assert!(
+        holds.waits_on("github.com", 443, "o/r", 12)
+            && !holds.waits_on("github.com", 8443, "o/r", 12),
+        "another port is another forge"
+    );
+    // A forge off the default port is named with it.
+    let gitlab = mergehold::MergeKey {
+        repo: "g/p".try_into().expect("a repo"),
+        ..key.clone()
+    };
+    holds.holds.raise(5, gitlab.clone(), facts(), 1_000);
+    holds.on_forge(
+        5,
+        &gitlab,
+        OnForge {
+            forge: Forge {
+                kind: Kind::GitLab,
+                host: "gitlab.example.com:8443".to_owned(),
+            },
+            path: "g/p".to_owned(),
+        },
+    );
+    assert!(holds.waits_on("gitlab.example.com", 8443, "g/p", 12));
+    assert!(!holds.waits_on("gitlab.example.com", 443, "g/p", 12));
     holds.forget(4);
-    assert!(!holds.waits_on("github.com", "o/r", 12), "its chat closed");
+    assert!(
+        !holds.waits_on("github.com", 443, "o/r", 12),
+        "its chat closed"
+    );
 }

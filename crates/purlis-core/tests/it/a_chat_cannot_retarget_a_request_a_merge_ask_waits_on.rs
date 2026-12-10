@@ -18,8 +18,8 @@ use serde_json::json;
 
 use crate::support::forge_proxy::{ObjectsWithHeads, Scene, graphql, is_refused, kept_pulls};
 
-/// What the route asked the app: `(host, repo path, number)`.
-type Asked = Arc<Mutex<Vec<(String, String, u64)>>>;
+/// What the route asked the app: `(host, port, repo path, number)`.
+type Asked = Arc<Mutex<Vec<(String, u16, String, u64)>>>;
 
 /// The forge of the merge tests ([`kept_pulls`]), which also places a pull request's node id
 /// by its repo and number, as a held merge's lookup does: `PR_kwDO_1` is `acme/app`'s 7. It
@@ -27,21 +27,22 @@ type Asked = Arc<Mutex<Vec<(String, String, u64)>>>;
 struct Placed(ObjectsWithHeads);
 
 impl ObjectRepo for Placed {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
-        self.0.repo_of(kind, host, id)
+    fn repo_of(&self, kind: Kind, host: &str, port: u16, id: &str) -> Option<Node> {
+        self.0.repo_of(kind, host, port, id)
     }
 
     fn pull_of(
         &self,
         _: Kind,
         _: &str,
+        _: u16,
         node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         Ok((node_id == "PR_kwDO_1").then(|| ("acme/app".to_owned(), 7)))
     }
 
-    fn pull_head(&self, kind: Kind, host: &str, pull: PullRef<'_>) -> Option<PullHead> {
-        self.0.pull_head(kind, host, pull)
+    fn pull_head(&self, kind: Kind, host: &str, port: u16, pull: PullRef<'_>) -> Option<PullHead> {
+        self.0.pull_head(kind, host, port, pull)
     }
 }
 
@@ -50,11 +51,11 @@ impl ObjectRepo for Placed {
 fn scene(waiting: &'static [(&'static str, u64)]) -> (Scene, Asked) {
     let asked: Asked = Arc::default();
     let noted = asked.clone();
-    let waits: WaitingMerges = Arc::new(move |host, repo, number| {
+    let waits: WaitingMerges = Arc::new(move |host, port, repo, number| {
         noted
             .lock()
             .unwrap()
-            .push((host.to_owned(), repo.to_owned(), number));
+            .push((host.to_owned(), port, repo.to_owned(), number));
         waiting
             .iter()
             .any(|(r, n)| r.eq_ignore_ascii_case(repo) && *n == number)
@@ -148,11 +149,11 @@ fn a_retarget_of_a_request_a_merge_ask_waits_on_is_refused_on_both_forges() {
     // Asked by the repo's own host and path, with the request's number.
     let asked = asked.lock().unwrap().clone();
     assert!(
-        asked.contains(&("github.com".to_owned(), "acme/app".to_owned(), 7)),
+        asked.contains(&("github.com".to_owned(), 443, "acme/app".to_owned(), 7)),
         "{asked:?}"
     );
     assert!(
-        asked.contains(&("gitlab.com".to_owned(), "group/proj".to_owned(), 3)),
+        asked.contains(&("gitlab.com".to_owned(), 443, "group/proj".to_owned(), 3)),
         "{asked:?}"
     );
     let said = Refusal::RetargetWhileAsked.advice().unwrap();

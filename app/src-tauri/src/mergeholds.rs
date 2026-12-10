@@ -89,17 +89,20 @@ impl MergeHolds {
         self.prune();
     }
 
-    /// **Whether a merge ask waits on request `number` of `repo` on the forge at `host`**, by any
-    /// chat (#9444): what the forge route asks before it carries a chat's retarget of it. The
-    /// repo and host are compared in any case; an ask whose forge is not known counts, whatever
-    /// its host.
-    pub fn waits_on(&self, host: &str, repo: &str, number: u64) -> bool {
+    /// **Whether a merge ask waits on request `number` of `repo` on the forge at `host` and
+    /// `port`**, by any chat (#9444): what the forge route asks before it carries a chat's
+    /// retarget of it. A forge's host names its port where it is not 443 (`host:8443`). The repo
+    /// and host are compared in any case; an ask whose forge is not known counts, whatever its
+    /// host.
+    pub fn waits_on(&self, host: &str, port: u16, repo: &str, number: u64) -> bool {
+        let with_port = format!("{host}:{port}");
         self.holds.every().iter().any(|one| {
             one.key.number == number
                 && one.key.repo.as_str().eq_ignore_ascii_case(repo)
-                && self
-                    .forge_of(one.session, &one.key)
-                    .is_none_or(|on| on.forge.host.eq_ignore_ascii_case(host))
+                && self.forge_of(one.session, &one.key).is_none_or(|on| {
+                    on.forge.host.eq_ignore_ascii_case(&with_port)
+                        || (port == 443 && on.forge.host.eq_ignore_ascii_case(host))
+                })
         })
     }
 

@@ -774,11 +774,11 @@ pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> bool + Send + Sync>;
 /// all, dispatches nothing.
 pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
 
-/// **Whether a merge ask waits on a request** (#9444), `(host, repo path, number)`: asked at
+/// **Whether a merge ask waits on a request** (#9444), `(host, port, repo path, number)`: asked at
 /// **every** edit that moves a request to another base, and never kept, so an ask raised a moment
 /// ago is seen at once. Yes refuses the edit ([`Refusal::RetargetWhileAsked`]). With no source,
 /// no merge is held for the chat's project, and the edit is carried.
-pub type WaitingMerges = Arc<dyn Fn(&str, &str, u64) -> bool + Send + Sync>;
+pub type WaitingMerges = Arc<dyn Fn(&str, u16, &str, u64) -> bool + Send + Sync>;
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -838,13 +838,15 @@ impl ChatPolicy {
     }
 
     /// **A retarget is refused while a merge ask waits on its request** (#9444): each request
-    /// `retargets` names is asked of [`WaitingMerges`] by its repo's path and number on `host`.
+    /// `retargets` names is asked of [`WaitingMerges`] by its repo's path and number on `host`
+    /// (the forge at `host` and `port`).
     /// One it cannot name, or whose pull request the forge does not place, is refused: fail
     /// closed. With no source, every one is carried.
     fn no_merge_waits(
         &self,
         kind: Kind,
         host: &str,
+        port: u16,
         retargets: &[graphql::Retarget],
         objects: &dyn ObjectRepo,
     ) -> Result<(), Refusal> {
@@ -853,12 +855,12 @@ impl ChatPolicy {
         };
         for retarget in retargets {
             let named = match retarget {
-                graphql::Retarget::Node(id) => objects.pull_of(kind, host, id).ok().flatten(),
+                graphql::Retarget::Node(id) => objects.pull_of(kind, host, port, id).ok().flatten(),
                 graphql::Retarget::Number { path, number } => Some((path.clone(), *number)),
                 graphql::Retarget::Unnamed => None,
             };
             match named {
-                Some((path, number)) if !waiting(host, &path, number) => {}
+                Some((path, number)) if !waiting(host, port, &path, number) => {}
                 _ => return Err(Refusal::RetargetWhileAsked),
             }
         }
@@ -1560,7 +1562,7 @@ impl ChatPolicy {
                     repo: r.path.clone(),
                 })
                 .collect();
-            self.no_merge_waits(kind, &first.host, &decided.retargets, objects)?;
+            self.no_merge_waits(kind, &first.host, first.port, &decided.retargets, objects)?;
             let (repo_id, repo) = match touched.first() {
                 Some(one) => (one.repo_id, one.repo.clone()),
                 None => (None, String::new()),
@@ -1621,7 +1623,7 @@ impl ChatPolicy {
             if let Some(number) = rest::retargets(kind, method, &rel, &target, parsed.as_ref()) {
                 let path = repo.path.clone();
                 let named = [graphql::Retarget::Number { path, number }];
-                self.no_merge_waits(kind, &repo.host, &named, objects)?;
+                self.no_merge_waits(kind, &repo.host, repo.port, &named, objects)?;
             }
             let mut parsed = parsed;
             // A dispatch's `ref` is sent as `refs/heads/<branch>`, the branch that was checked
