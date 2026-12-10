@@ -16,7 +16,8 @@
 
 use super::*;
 use purlis_core::forge::lock::{
-    self, Actor, BypassMode, Enforcement, Facts, Gap, Lock, LockState, ProtectedRef,
+    self, Actor, BypassMode, Covers, Enforcement, Facts, Gap, Level, Lock, LockState, Named,
+    ProtectedRef, RulesetId, RulesetRef, Target,
 };
 
 /// Every lock scene recorded under `tests/forge_contract/github/`, as `lock.<scene>.json`.
@@ -137,6 +138,60 @@ fn main_branch() -> ProtectedRef {
     ProtectedRef::Branch("main".to_owned())
 }
 
+/// A ruleset as a gap names it: by `id`, `level` and `target`, with `name` shown.
+fn ruleset(id: RulesetId, level: Level, target: Target, name: &str) -> RulesetRef {
+    RulesetRef {
+        id,
+        level,
+        target,
+        name: name.to_owned(),
+    }
+}
+
+/// The recordings' repository ruleset 101 on the default branch.
+fn branches() -> RulesetRef {
+    ruleset(
+        RulesetId::Id(101),
+        Level::Repository,
+        Target::Branch,
+        "purlis: branches",
+    )
+}
+
+/// The recordings' repository ruleset 102 on every tag.
+fn tags() -> RulesetRef {
+    ruleset(
+        RulesetId::Id(102),
+        Level::Repository,
+        Target::Tag,
+        "purlis: tags",
+    )
+}
+
+/// The recordings' organization ruleset 103 on the default branch.
+fn org_branches() -> RulesetRef {
+    ruleset(
+        RulesetId::Id(103),
+        Level::Organization,
+        Target::Branch,
+        "purlis org: branches",
+    )
+}
+
+fn covers(include: &[&str]) -> Covers {
+    Covers {
+        include: include.iter().map(|p| (*p).to_owned()).collect(),
+        exclude: vec![],
+    }
+}
+
+fn named(id: u64, name: &str) -> Named {
+    Named {
+        id,
+        name: name.to_owned(),
+    }
+}
+
 #[test]
 fn every_lock_scene_is_listed_once_and_its_recording_is_on_disk() {
     purlis_core::unsteered!();
@@ -183,7 +238,8 @@ fn githubs_own_answer_that_the_sign_in_can_bypass_is_named_beside_the_role_it_li
             lock_of("role", how, &[]).state,
             LockState::NotLocked {
                 open: vec![Gap::OtherBypassActor {
-                    ruleset: "purlis: branches".to_owned(),
+                    ruleset: branches(),
+                    covers: covers(&["~DEFAULT_BRANCH"]),
                     actor: Actor::RepositoryRole("role 5".to_owned()),
                     mode: BypassMode::Always,
                 }],
@@ -200,7 +256,7 @@ fn a_github_ruleset_in_evaluate_mode_reads_not_enforced() {
         assert_eq!(
             lock_of("not_enforced", how, &[]).state,
             open(vec![Gap::NotEnforced {
-                ruleset: "purlis: branches".to_owned(),
+                ruleset: branches(),
                 enforcement: Enforcement::Evaluate,
                 uncovered: main_branch(),
             }])
@@ -215,7 +271,7 @@ fn a_github_ruleset_that_excludes_the_default_branch_reads_the_excluded_ref() {
         assert_eq!(
             lock_of("excluded", how, &[]).state,
             open(vec![Gap::ExcludedRef {
-                ruleset: "purlis: branches".to_owned(),
+                ruleset: branches(),
                 pattern: "refs/heads/main".to_owned(),
                 uncovered: main_branch(),
             }])
@@ -230,8 +286,9 @@ fn an_app_on_a_github_bypass_list_reads_another_bypass_actor() {
         assert_eq!(
             lock_of("other_actor", how, &[]).state,
             open(vec![Gap::OtherBypassActor {
-                ruleset: "purlis: branches".to_owned(),
-                actor: Actor::Integration("app 15368".to_owned()),
+                ruleset: branches(),
+                covers: covers(&["~DEFAULT_BRANCH"]),
+                actor: Actor::Integration(named(15368, "app 15368")),
                 mode: BypassMode::Always,
             }])
         );
@@ -245,8 +302,9 @@ fn a_team_exempt_from_a_github_ruleset_reads_an_exempt_bypass() {
         assert_eq!(
             lock_of("exempt", how, &[]).state,
             open(vec![Gap::ExemptBypass {
-                ruleset: "purlis: tags".to_owned(),
-                actor: Actor::Team("team 7".to_owned()),
+                ruleset: tags(),
+                covers: covers(&["refs/tags/**/*"]),
+                actor: Actor::Team(named(7, "team 7")),
             }])
         );
     }
@@ -298,7 +356,7 @@ fn githubs_classic_protection_that_lets_another_user_bypass_reads_a_classic_bypa
             lock_of("classic", how, &[]).state,
             open(vec![Gap::ClassicProtectionBypass {
                 branch: "main".to_owned(),
-                actor: Actor::User("octocat".to_owned()),
+                actor: Actor::User("user 1".to_owned()),
             }])
         );
     }
@@ -311,7 +369,8 @@ fn a_github_organization_ruleset_shown_without_its_bypass_list_reads_unread() {
         assert_eq!(
             lock_of("organization", how, &[]).state,
             open(vec![Gap::OrganizationRulesetUnread {
-                ruleset: "purlis org: branches".to_owned()
+                ruleset: org_branches(),
+                covers: covers(&["~DEFAULT_BRANCH"]),
             }])
         );
     }
@@ -426,7 +485,7 @@ fn a_disabled_github_ruleset_reads_not_enforced() {
         assert_eq!(
             lock_of("disabled", how, &[]).state,
             open(vec![Gap::NotEnforced {
-                ruleset: "purlis: branches".to_owned(),
+                ruleset: branches(),
                 enforcement: Enforcement::Disabled,
                 uncovered: main_branch(),
             }])
@@ -534,7 +593,7 @@ fn githubs_classic_push_restrictions_that_allow_another_user_read_a_classic_bypa
             lock_of("restrictions", how, &[]).state,
             open(vec![Gap::ClassicProtectionBypass {
                 branch: "main".to_owned(),
-                actor: Actor::User("octo-other".to_owned()),
+                actor: Actor::User("user 1000002".to_owned()),
             }])
         );
     }
@@ -562,7 +621,8 @@ fn a_github_organization_ruleset_with_an_empty_bypass_list_reads_unread() {
         assert_eq!(
             lock_of("organization_empty", how, &[]).state,
             open(vec![Gap::OrganizationRulesetUnread {
-                ruleset: "purlis org: branches".to_owned()
+                ruleset: org_branches(),
+                covers: covers(&["~DEFAULT_BRANCH"]),
             }])
         );
     }
@@ -623,10 +683,35 @@ mod gitlab {
         lock
     }
 
+    /// A GitLab rule as a gap names it, and the refs it covers.
+    type Rule = (RulesetRef, Covers);
+
+    /// The rule on `main`, the default branch: protected branch rule 1.
+    fn main_rule() -> Rule {
+        (
+            ruleset(RulesetId::Id(1), Level::Repository, Target::Branch, MAIN),
+            covers(&["~DEFAULT_BRANCH"]),
+        )
+    }
+
+    /// The rule on every tag, `*`, which GitLab answers no id for.
+    fn tags_rule() -> Rule {
+        (
+            ruleset(
+                RulesetId::Pattern("*".to_owned()),
+                Level::Repository,
+                Target::Tag,
+                TAGS,
+            ),
+            covers(&["~ALL"]),
+        )
+    }
+
     /// `rule` lets `actor` past by `mode`.
-    fn past(rule: &str, actor: Actor, mode: BypassMode) -> Gap {
+    fn past((ruleset, covers): Rule, actor: Actor, mode: BypassMode) -> Gap {
         Gap::OtherBypassActor {
-            ruleset: rule.to_owned(),
+            ruleset,
+            covers,
             actor,
             mode,
         }
@@ -637,7 +722,7 @@ mod gitlab {
     }
 
     /// Every Maintainer past `rule`: they may delete what it protects.
-    fn maintainers(rule: &str) -> Gap {
+    fn maintainers(rule: Rule) -> Gap {
         past(rule, role("maintainer"), BypassMode::Always)
     }
 
@@ -670,7 +755,7 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("maintainers", how, &[]).state,
-                with_the_person(vec![maintainers(MAIN), maintainers(TAGS)])
+                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
             );
         }
     }
@@ -683,9 +768,9 @@ mod gitlab {
             assert_eq!(
                 lock_of("developers_merge", how, &[]).state,
                 with_the_person(vec![
-                    past(MAIN, role("developer"), BypassMode::PullRequest),
-                    maintainers(MAIN),
-                    maintainers(TAGS),
+                    past(main_rule(), role("developer"), BypassMode::PullRequest),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
                 ])
             );
         }
@@ -700,7 +785,7 @@ mod gitlab {
             assert_eq!(
                 lock_of("no_one", how, &[]).state,
                 LockState::NotLocked {
-                    open: vec![maintainers(MAIN), maintainers(TAGS)],
+                    open: vec![maintainers(main_rule()), maintainers(tags_rule())],
                     accepted: Vec::new(),
                 }
             );
@@ -716,10 +801,10 @@ mod gitlab {
             assert_eq!(
                 lock_of("person_user", how, &[]).state,
                 with_the_person(vec![
-                    past(MAIN, role("admin"), BypassMode::Always),
-                    maintainers(MAIN),
-                    past(TAGS, role("admin"), BypassMode::Always),
-                    maintainers(TAGS),
+                    past(main_rule(), role("admin"), BypassMode::Always),
+                    maintainers(main_rule()),
+                    past(tags_rule(), role("admin"), BypassMode::Always),
+                    maintainers(tags_rule()),
                 ])
             );
         }
@@ -732,9 +817,13 @@ mod gitlab {
             assert_eq!(
                 lock_of("other_user", how, &[]).state,
                 with_the_person(vec![
-                    past(MAIN, Actor::User("user 42".to_owned()), BypassMode::Always),
-                    maintainers(MAIN),
-                    maintainers(TAGS),
+                    past(
+                        main_rule(),
+                        Actor::User("user 42".to_owned()),
+                        BypassMode::Always
+                    ),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
                 ])
             );
         }
@@ -748,12 +837,12 @@ mod gitlab {
                 lock_of("group", how, &[]).state,
                 with_the_person(vec![
                     past(
-                        MAIN,
-                        Actor::Team("group 7".to_owned()),
+                        main_rule(),
+                        Actor::Team(named(7, "acme-reviewers")),
                         BypassMode::PullRequest
                     ),
-                    maintainers(MAIN),
-                    maintainers(TAGS),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
                 ])
             );
         }
@@ -766,9 +855,9 @@ mod gitlab {
             assert_eq!(
                 lock_of("deploy_key", how, &[]).state,
                 with_the_person(vec![
-                    past(MAIN, Actor::DeployKey, BypassMode::Always),
-                    maintainers(MAIN),
-                    maintainers(TAGS),
+                    past(main_rule(), Actor::DeployKey(Some(9)), BypassMode::Always),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
                 ])
             );
         }
@@ -781,7 +870,7 @@ mod gitlab {
             assert_eq!(
                 lock_of("default_branch", how, &[]).state,
                 with_the_person(vec![
-                    maintainers(TAGS),
+                    maintainers(tags_rule()),
                     Gap::DefaultBranchNotLocked {
                         branch: "main".to_owned()
                     },
@@ -799,9 +888,17 @@ mod gitlab {
             assert_eq!(
                 lock_of("wildcard", how, &["release/v1/next"]).state,
                 with_the_person(vec![
-                    maintainers(MAIN),
-                    maintainers("protected branch release/*"),
-                    maintainers(TAGS),
+                    maintainers(main_rule()),
+                    maintainers((
+                        ruleset(
+                            RulesetId::Id(2),
+                            Level::Repository,
+                            Target::Branch,
+                            "protected branch release/*",
+                        ),
+                        covers(&["refs/heads/release/v1/next"]),
+                    )),
+                    maintainers(tags_rule()),
                 ])
             );
         }
@@ -814,8 +911,8 @@ mod gitlab {
             assert_eq!(
                 lock_of("publishing", how, &["pages"]).state,
                 with_the_person(vec![
-                    maintainers(MAIN),
-                    maintainers(TAGS),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
                     Gap::PublishingBranchOutside {
                         branch: "pages".to_owned()
                     },
@@ -830,7 +927,7 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("tags", how, &[]).state,
-                with_the_person(vec![maintainers(MAIN), Gap::TagsNotLocked])
+                with_the_person(vec![maintainers(main_rule()), Gap::TagsNotLocked])
             );
         }
     }
@@ -843,7 +940,7 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("tags_nested", how, &[]).state,
-                with_the_person(vec![maintainers(MAIN), Gap::TagsNotLocked])
+                with_the_person(vec![maintainers(main_rule()), Gap::TagsNotLocked])
             );
         }
     }
@@ -856,7 +953,7 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("group_maintainer", how, &[]).state,
-                with_the_person(vec![maintainers(MAIN), maintainers(TAGS)])
+                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
             );
         }
     }
@@ -868,7 +965,7 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("instance_admin", how, &[]).state,
-                with_the_person(vec![maintainers(MAIN), maintainers(TAGS)])
+                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
             );
         }
     }
@@ -880,7 +977,7 @@ mod gitlab {
         for how in HOWS {
             assert_eq!(
                 lock_of("owner", how, &[]).state,
-                with_the_person(vec![maintainers(MAIN), maintainers(TAGS)])
+                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
             );
         }
     }

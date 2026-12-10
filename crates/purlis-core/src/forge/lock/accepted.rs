@@ -11,8 +11,21 @@
 //! holds its folder from every chat (`sandbox::kept_by_purlis`), so no chat can accept a way
 //! past the lock for the person, nor learn which ones the person left open.
 //!
-//! A file of another version, of another place, past its size, not JSON or that is a link reads
-//! as no acceptance, and one the system will not let purlis read is an error its caller reads the
+//! **Bound to the repo, not only its path** (#9434): a file names the forge's own id of the repo
+//! (GitHub's repository id, GitLab's project id, [`super::Facts::repo_id`]) beside its place, and
+//! is read only for that id. A repo deleted and made again at the same path, or a path another
+//! repo takes after a transfer, starts with no acceptance. Each gap is matched by its identity
+//! ([`Gap`]), never by a name.
+//!
+//! **One writer.** [`Acceptances::accept`] reads, changes and writes the file, and only one does
+//! so at a time *in this process* ([`WRITING`]); nothing locks the file across processes. That
+//! holds while the window's accept press, in the app, is the one writer: no CLI, MCP tool or
+//! link calls [`Acceptances::accept`] or [`Acceptances::withdraw`]
+//! (`tests/it/lock_acceptances_are_written_by_the_window_alone.rs`). A second writing process
+//! would need a file lock first.
+//!
+//! A file of another version, of another place or repo id, past its size, not JSON, of an older
+//! gap shape, or that is a link reads as no acceptance, and one the system will not let purlis read is an error its caller reads the
 //! same way: the repo then reads *not locked* where it has an open gap, the safe side, until the
 //! person accepts again. An accept never writes over a file a newer purlis wrote: it is refused,
 //! and the file is left as it is.
@@ -51,6 +64,8 @@ pub struct Accepted {
 struct File {
     v: u32,
     place: Place,
+    /// The forge's own id of the repo the person accepted these for.
+    repo_id: u64,
     accepted: Vec<Accepted>,
 }
 
@@ -60,7 +75,8 @@ struct Versioned {
     v: u32,
 }
 
-/// One change of a file at a time in this process: each accept reads, changes and writes.
+/// One change of a file at a time in this process: each accept reads, changes and writes. Per
+/// process only: the module's doc says why that is enough.
 static WRITING: Mutex<()> = Mutex::new(());
 
 /// **The acceptances in `dir`**: nothing is made on disk until the first accept.
@@ -80,26 +96,39 @@ impl Acceptances {
         stored::file_of(&self.dir, place)
     }
 
-    /// **What the person accepted for `place`**, oldest first: none before an accept, and none
-    /// for a file that is not one this store wrote for `place`. An error only where the file is
-    /// there and cannot be read, which the caller reads as no acceptance.
-    pub fn read(&self, place: &Place) -> io::Result<Vec<Accepted>> {
+    /// **What the person accepted for `place`, the repo the forge identifies as `repo_id`**,
+    /// oldest first: none before an accept, and none for a file that is not one this store wrote
+    /// for that place and repo. An error only where the file is there and cannot be read, which
+    /// the caller reads as no acceptance.
+    pub fn read(&self, place: &Place, repo_id: u64) -> io::Result<Vec<Accepted>> {
         Ok(stored::read::<File>(&self.dir, place)?
-            .filter(|file| file.v == V && &file.place == place)
+            .filter(|file| file.v == V && &file.place == place && file.repo_id == repo_id)
             .map(|file| file.accepted)
             .unwrap_or_default())
     }
 
-    /// **The gaps the person accepted for `place`**, as [`super::read`] takes them.
-    pub fn gaps(&self, place: &Place) -> io::Result<Vec<Gap>> {
-        Ok(self.read(place)?.into_iter().map(|one| one.gap).collect())
+    /// **The gaps the person accepted for `place` as the repo `repo_id`**, as [`super::read`]
+    /// takes them.
+    pub fn gaps(&self, place: &Place, repo_id: u64) -> io::Result<Vec<Gap>> {
+        Ok(self
+            .read(place, repo_id)?
+            .into_iter()
+            .map(|one| one.gap)
+            .collect())
     }
 
-    /// **Keeps the person's acceptance of `gaps` for `place`, at `at`**: each gap not already
-    /// accepted is added, and one accepted before keeps its first time. Only the window's accept
-    /// press calls it. A file a newer purlis wrote is refused and left as it is: its
-    /// acceptances are not this build's to drop.
-    pub fn accept(&self, place: &Place, gaps: &[Gap], at: Timestamp) -> io::Result<()> {
+    /// **Keeps the person's acceptance of `gaps` for `place`, the repo `repo_id`, at `at`**: each
+    /// gap not already accepted is added, and one accepted before keeps its first time. A file
+    /// held for another repo at the same place is replaced: its acceptances were of a repo that
+    /// is no longer there. Only the window's accept press calls it. A file a newer purlis wrote
+    /// is refused and left as it is: its acceptances are not this build's to drop.
+    pub fn accept(
+        &self,
+        place: &Place,
+        repo_id: u64,
+        gaps: &[Gap],
+        at: Timestamp,
+    ) -> io::Result<()> {
         let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(Versioned { v }) = stored::read::<Versioned>(&self.dir, place)?
             && v > V
@@ -113,7 +142,7 @@ impl Acceptances {
                 ),
             ));
         }
-        let mut accepted = self.read(place)?;
+        let mut accepted = self.read(place, repo_id)?;
         for gap in gaps {
             if !accepted.iter().any(|one| &one.gap == gap) {
                 accepted.push(Accepted {
@@ -128,6 +157,7 @@ impl Acceptances {
             &File {
                 v: V,
                 place: place.clone(),
+                repo_id,
                 accepted,
             },
         )

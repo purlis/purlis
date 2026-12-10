@@ -42,8 +42,13 @@
 //!   and names the ones it matches (`~DEFAULT_BRANCH`, or the full ref). A branch name holds no
 //!   `*`, `?`, `[` or `\` (`git check-ref-format`), so G5's glob reads it as itself.
 //! - **A tag rule** `*`, exactly, names every tag (`~ALL`). Any other names only some, so it
-//!   includes nothing the lock reads, and its pattern stays in the ruleset's name only: the lock
-//!   covers every tag, and such a rule never reads as covering them.
+//!   includes nothing the lock reads, and its pattern stays in the ruleset's name (and its id,
+//!   where GitLab answers none) only: the lock covers every tag, and such a rule never reads as
+//!   covering them.
+//!
+//! **Identity** (#9434): a branch rule is named by GitLab's id, a tag rule by its id where GitLab
+//! answers one and else by its pattern ([`RulesetId`]); a group by its id, with its
+//! `access_level_description` shown; a deploy key by its id.
 //!
 //! **A read that fails is a fact, and it fails closed.** A refused or failed read (a sign-in
 //! below the role a list needs, a forge that did not answer) fills [`Facts::read`] with `Err`,
@@ -58,8 +63,8 @@ use serde_json::Value;
 
 use super::super::backend::{Asker, Caller};
 use super::super::lock::{
-    Actor, Bypass, BypassMode, Enforcement, Facts, Level, Protection, RefRules, Ruleset, SignIn,
-    Target,
+    Actor, Bypass, BypassMode, Enforcement, Facts, Level, Named, Protection, RefRules, Ruleset,
+    RulesetId, SignIn, Target,
 };
 use super::super::transport::Call;
 use super::super::{ForgeError, LIST_TIMEOUT, quote};
@@ -152,6 +157,9 @@ fn protection(
         .filter(|branch| !branch.is_empty())
         .ok_or_else(|| ForgeError::new(format!("{doing}: GitLab named no default branch")))?
         .to_owned();
+    let repo_id = answer["id"]
+        .as_u64()
+        .ok_or_else(|| ForgeError::new(format!("{doing}: GitLab named no project id")))?;
     let person = Person {
         sign_in: person.sign_in.clone(),
         id: person.id,
@@ -181,6 +189,7 @@ fn protection(
     }
 
     Ok(Protection {
+        repo_id,
         default_branch,
         publishing_branches: publishing.to_vec(),
         rulesets,
@@ -251,6 +260,9 @@ fn branch_rule(
 ) -> Result<Option<Ruleset>, String> {
     let pattern = text(rule, "name")?;
     let name = format!("protected branch {pattern}");
+    let id = rule["id"]
+        .as_u64()
+        .ok_or_else(|| format!("{name} has no id"))?;
     let mut include = Vec::new();
     if gitlab_matches(pattern, default_branch) {
         include.push("~DEFAULT_BRANCH".to_owned());
@@ -277,15 +289,33 @@ fn branch_rule(
     if include.is_empty() {
         return Ok(None);
     }
-    Ok(Some(ruleset(name, Target::Branch, include, bypass)))
+    Ok(Some(ruleset(
+        RulesetId::Id(id),
+        name,
+        Target::Branch,
+        include,
+        bypass,
+    )))
 }
 
 /// A protected tag rule as a [`Ruleset`]: GitLab's `*` names every tag (`~ALL`). Any other
 /// pattern names only some and includes nothing: handed on, G5 would read it with GitHub's
 /// meaning, where GitLab's `**/*` (only tags holding a `/`) names every tag.
+///
+/// GitLab's documented answer for a protected tag holds no id (`name`, `create_access_levels`),
+/// and its API names a rule by its pattern, one rule per pattern: the rule is identified by its
+/// id where GitLab answers one, else by its pattern ([verify] against the fixture, as G10's
+/// probe settles).
 fn tag_rule(rule: &Value, person: &Person) -> Result<Ruleset, String> {
     let pattern = text(rule, "name")?;
     let name = format!("protected tags {pattern}");
+    let id = match &rule["id"] {
+        Value::Null => RulesetId::Pattern(pattern.to_owned()),
+        id => RulesetId::Id(
+            id.as_u64()
+                .ok_or_else(|| format!("{name} has an id that is no number"))?,
+        ),
+    };
     let include = if pattern == "*" {
         vec!["~ALL".to_owned()]
     } else {
@@ -299,11 +329,18 @@ fn tag_rule(rule: &Value, person: &Person) -> Result<Ruleset, String> {
         &name,
     )?;
     bypass.unprotect(rule, person, &name)?;
-    Ok(ruleset(name, Target::Tag, include, bypass))
+    Ok(ruleset(id, name, Target::Tag, include, bypass))
 }
 
-fn ruleset(name: String, target: Target, include: Vec<String>, bypass: Bypassers) -> Ruleset {
+fn ruleset(
+    id: RulesetId,
+    name: String,
+    target: Target,
+    include: Vec<String>,
+    bypass: Bypassers,
+) -> Ruleset {
     Ruleset {
+        id,
         name,
         level: Level::Repository,
         target,
@@ -379,7 +416,8 @@ fn levels<'a>(rule: &'a Value, list: &str, name: &str) -> Result<&'a [Value], St
 }
 
 /// Who one access level entry names: a user, a group or a deploy key by its id (the user by
-/// login where it is the sign-in), or else a role, which is no one at level 0.
+/// login where it is the sign-in; a group with its `access_level_description` for showing), or
+/// else a role, which is no one at level 0.
 fn actors_of(entry: &Value, person: &Person, rule: &str) -> Result<Vec<Actor>, String> {
     if let Some(id) = entry["user_id"].as_u64() {
         return Ok(vec![if id == person.id {
@@ -389,10 +427,14 @@ fn actors_of(entry: &Value, person: &Person, rule: &str) -> Result<Vec<Actor>, S
         }]);
     }
     if let Some(id) = entry["group_id"].as_u64() {
-        return Ok(vec![Actor::Team(format!("group {id}"))]);
+        let name = entry["access_level_description"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| format!("group {id}"), str::to_owned);
+        return Ok(vec![Actor::Team(Named { id, name })]);
     }
-    if entry["deploy_key_id"].as_u64().is_some() {
-        return Ok(vec![Actor::DeployKey]);
+    if let Some(id) = entry["deploy_key_id"].as_u64() {
+        return Ok(vec![Actor::DeployKey(Some(id))]);
     }
     let level = entry["access_level"]
         .as_u64()
@@ -452,6 +494,47 @@ fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn person() -> Person {
+        Person {
+            sign_in: SignIn {
+                login: "octo-person".to_owned(),
+            },
+            id: 1000001,
+            level: MAINTAINER,
+        }
+    }
+
+    fn maintainers_may_create() -> Value {
+        json!([{"access_level": 40, "user_id": null, "group_id": null, "deploy_key_id": null}])
+    }
+
+    /// GitLab's documented protected tag holds no id; where an answer holds one, it is the id.
+    #[test]
+    fn a_gitlab_tag_rule_is_identified_by_its_id_where_answered_and_else_by_its_pattern() {
+        let without = json!({"name": "v*", "create_access_levels": maintainers_may_create()});
+        assert_eq!(
+            tag_rule(&without, &person()).unwrap().id,
+            RulesetId::Pattern("v*".to_owned())
+        );
+        let with = json!({"id": 5, "name": "v*", "create_access_levels": maintainers_may_create()});
+        assert_eq!(tag_rule(&with, &person()).unwrap().id, RulesetId::Id(5));
+        let odd =
+            json!({"id": "5", "name": "v*", "create_access_levels": maintainers_may_create()});
+        assert!(tag_rule(&odd, &person()).is_err());
+    }
+
+    #[test]
+    fn a_gitlab_branch_rule_with_no_id_cannot_be_read() {
+        let rule = json!({
+            "name": "main",
+            "push_access_levels": maintainers_may_create(),
+            "merge_access_levels": maintainers_may_create(),
+        });
+        let why = branch_rule(&rule, "main", &[], &person()).unwrap_err();
+        assert!(why.contains("has no id"), "{why}");
+    }
 
     #[test]
     fn a_gitlab_wildcard_stands_for_any_run_of_characters_slashes_included() {

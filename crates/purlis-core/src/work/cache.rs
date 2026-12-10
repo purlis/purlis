@@ -21,7 +21,9 @@
 //!   fill took, so a reader offline, or whose forge refuses, still has every item and can say how
 //!   old they are. A read of the cache never asks the forge, so it never fails for want of one.
 //! - **The person's rights on the repo** ([`Rights`]), as the fill's repo read answered them,
-//!   so the Work view hides what the person may not do there (#738), and **how many rows the
+//!   so the Work view hides what the person may not do there (#738), **who can read the
+//!   repo**, as the same read said ([`Held::visibility`]: a display hint, never a gate), and
+//!   **how many rows the
 //!   forge listed that are no item purlis can key** ([`Held::skipped`]), which `purlis doctor`
 //!   names.
 //! - **Whole or not at all**: each write is a temp file renamed over the old one
@@ -42,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{Kind, Milestone, State, Tracker, TrackerKey, WorkItem};
+use crate::forge::backend::{About, Visibility};
 
 /// The folder of [`root`], in a data home.
 pub const DIR: &str = "item-cache";
@@ -202,6 +205,10 @@ struct File {
     cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rights: Option<Rights>,
+    /// The forge's word for who can read the repo (`public`, `internal`, `private`); absent
+    /// before the first read, and in files written before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visibility: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     skipped: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -215,12 +222,13 @@ fn is_zero(n: &u64) -> bool {
 }
 
 /// **What the cache holds for one repo**, read once: its items by key, its cursor, the person's
-/// rights on it and how many rows it left out.
+/// rights on it, who can read it and how many rows it left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Held {
     items: Vec<Cached>,
     cursor: Option<String>,
     rights: Option<Rights>,
+    visibility: Option<Visibility>,
     skipped: u64,
     read_at: Option<Timestamp>,
 }
@@ -239,6 +247,16 @@ impl Held {
     /// The person's rights on the repo, as its last read answered; `None` before one.
     pub fn rights(&self) -> Option<Rights> {
         self.rights
+    }
+
+    /// **Who can read the repo**, as the fill's last read of it answered, once per run; `None`
+    /// before one, and for a word purlis does not know.
+    ///
+    /// **A display hint, never a gate.** It may be a run old, so nothing decides with it
+    /// whether text may be written to the forge: `None` and [`Visibility::Private`] are never
+    /// read as safe to write (W12, W14 or anyone), and W9's refusal asks the forge live.
+    pub fn visibility(&self) -> Option<Visibility> {
+        self.visibility
     }
 
     /// How many rows the forge listed, in every fill so far, that are no item purlis can key,
@@ -329,6 +347,7 @@ impl ItemCache {
                 .collect(),
             cursor: file.cursor,
             rights: file.rights,
+            visibility: file.visibility.as_deref().and_then(Visibility::parse),
             skipped: file.skipped,
             read_at: file.read_at,
         }
@@ -421,6 +440,17 @@ impl ItemCache {
         self.change(place, |held| held.rights = Some(rights))
     }
 
+    /// **Keeps what the fill's read of `place`'s repo answered** (`Repos::about`): the person's
+    /// rights on it and who can read it, in place of those held. Its items and cursor stay.
+    pub fn set_about(&self, place: &Place, about: &About) -> io::Result<()> {
+        let rights = Rights::of(about);
+        let visibility = about.visibility;
+        self.change(place, |held| {
+            held.rights = Some(rights);
+            held.visibility = Some(visibility);
+        })
+    }
+
     /// Reads what `place` holds, makes `change`, bounds it and writes it whole, one change at a
     /// time in this process.
     fn change(&self, place: &Place, change: impl FnOnce(&mut Held)) -> io::Result<()> {
@@ -433,6 +463,7 @@ impl ItemCache {
             place: place.clone(),
             cursor: held.cursor,
             rights: held.rights,
+            visibility: held.visibility.map(|v| v.word().to_owned()),
             skipped: held.skipped,
             read_at: held.read_at,
             items: held.items,

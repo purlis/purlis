@@ -316,16 +316,21 @@ fn a_cached_issue_and_a_gitlab_epic_name_their_own_places() {
 }
 
 #[test]
-fn a_repos_rights_and_skipped_rows_survive_its_pages_and_a_reopen() {
+fn a_repos_rights_visibility_and_skipped_rows_survive_its_pages_and_a_reopen() {
+    use crate::forge::backend::{About, Issues, PushProtection, Visibility};
     let tmp = tempfile::tempdir().unwrap();
     {
         let cache = ItemCache::at(tmp.path());
         cache
-            .set_rights(
+            .set_about(
                 &api(),
-                Rights {
-                    push: Some(false),
-                    triage: Some(true),
+                &About {
+                    visibility: Visibility::Internal,
+                    issues: Issues::Open,
+                    push_protection: PushProtection::Unknown,
+                    can_push: Some(false),
+                    can_triage: Some(true),
+                    uploads_need_sign_in: None,
                 },
             )
             .unwrap();
@@ -349,6 +354,12 @@ fn a_repos_rights_and_skipped_rows_survive_its_pages_and_a_reopen() {
             triage: Some(true),
         }),
         "a page keeps the rights its repo's read answered"
+    );
+    assert_eq!(
+        held.visibility(),
+        Some(Visibility::Internal),
+        "and who can read the repo, as the same read said: GitLab's internal is kept as such, \
+         not folded into public or private"
     );
     assert_eq!(held.skipped(), 3, "each fill's skipped rows are counted");
     assert_eq!(held.cursor(), Some("2026-12-01T10:00:00Z"));
@@ -392,6 +403,45 @@ fn when_the_forge_last_answered_is_kept_and_only_a_page_it_answered_moves_it() {
         Some(at("2026-12-10T09:05:00Z")),
         "an empty page the forge answered is a read all the same"
     );
+}
+
+#[test]
+fn a_v1_file_written_before_the_visibility_was_kept_reads_with_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = ItemCache::at(tmp.path());
+    // As W3a's fill wrote it, before the repo's visibility was kept.
+    std::fs::write(
+        cache.file_of(&api()),
+        br#"{"v":1,"place":"github:github.com/acme/api","cursor":"2026-12-01T10:00:00Z","rights":{"push":true,"triage":null},"skipped":2,"items":[{"key":"github:github.com/acme/api#12","title":"Port the picker","state":"open","labels":[],"milestone":null,"assignees":[],"updated_at":"2026-12-01T10:00:00Z","url":"https://github.com/acme/api/issues/12"}]}"#,
+    )
+    .unwrap();
+    let held = cache.read(&api()).unwrap();
+    assert_eq!(held.visibility(), None, "no read of the repo is kept yet");
+    assert_eq!(
+        titles(&held),
+        [("github:github.com/acme/api#12", "Port the picker")],
+        "and the rest of the file reads as before"
+    );
+    assert_eq!(
+        held.rights(),
+        Some(Rights {
+            push: Some(true),
+            triage: None,
+        })
+    );
+    assert_eq!(held.skipped(), 2);
+}
+
+#[test]
+fn a_visibility_word_purlis_does_not_know_reads_as_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = ItemCache::at(tmp.path());
+    std::fs::write(
+        cache.file_of(&api()),
+        br#"{"v":1,"place":"github:github.com/acme/api","visibility":"everyone","items":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(cache.read(&api()).unwrap().visibility(), None);
 }
 
 #[test]

@@ -353,9 +353,11 @@ mod gh_pr_create_and_update_branch_are_answered_on_the_chats_repo;
 mod gh_pr_edit_is_carried_on_the_chats_repo;
 mod gh_run_view_jobs_pr_list_search_and_dependabot_alerts_are_answered_on_the_chats_repo;
 mod github_review_requests_go_by_rest_never_by_graphql;
+mod glab_reviewers_and_milestone_are_carried_on_the_chats_own_merge_request;
 mod harness_profiles;
 #[cfg(all(unix, feature = "forge-wiring"))]
 mod journey_j1_a_chat_uses_gh_on_its_repo;
+mod lock_acceptances_are_written_by_the_window_alone;
 mod measure;
 mod no_automatic_read_takes_the_index_lock;
 mod no_count_says_thing_s;
