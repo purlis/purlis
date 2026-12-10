@@ -148,7 +148,7 @@ type Measured = {
  *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
  *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50
  *   chats).
- * - **A focus:** 13 asks, among them the asks, the saving rows, the alerts and the sandbox's
+ * - **A focus:** 14 asks, among them the asks, the saving rows, the alerts and the sandbox's
  *   standing, `sandbox_state` once. Before W0, 16: four sandbox notices each asked it at once,
  *   now one ask they share (`reads.ts`).
  * - **`plane-changed`:** each kind reads what holds its answer. `settings` costs 16 asks
@@ -265,6 +265,10 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     clones_to_vouch: 1,
     draw_native_window: 1,
     harness_cards: 1,
+    // The window tells the forge poller what it shows, once each time it gains the focus, so the
+    // window the person is in says last (W3b, #735; `useMergeFocus`, `mergeFocus.ts`). It is a
+    // window `focus` listener of the DOM's, not a Tauri one: the listeners above do not move.
+    merge_watch_focus: 1,
     plane_fetch: 1,
     plane_saving: 1,
     // No `project_policy_state`: the policy is read on the prerequisites event, never on a focus

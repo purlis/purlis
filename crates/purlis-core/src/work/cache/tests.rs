@@ -335,9 +335,10 @@ fn a_repos_rights_and_skipped_rows_survive_its_pages_and_a_reopen() {
                 &[issue(12, "Port the picker", "2026-12-01T10:00:00Z")],
                 Some("2026-12-01T10:00:00Z"),
                 2,
+                None,
             )
             .unwrap();
-        cache.upsert_counting(&api(), &[], None, 1).unwrap();
+        cache.upsert_counting(&api(), &[], None, 1, None).unwrap();
     }
 
     let held = ItemCache::at(tmp.path()).read(&api()).unwrap();
@@ -357,6 +358,42 @@ fn a_repos_rights_and_skipped_rows_survive_its_pages_and_a_reopen() {
     );
 }
 
+/// W3b (#735): when the forge last answered for a repo is kept beside its items, through a
+/// reopen, and a write that took no page from the forge (a page with no time, the rights)
+/// leaves it as it was. A reader offline still has every item, and how old they are.
+#[test]
+fn when_the_forge_last_answered_is_kept_and_only_a_page_it_answered_moves_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |text: &str| -> jiff::Timestamp { text.parse().unwrap() };
+    {
+        let cache = ItemCache::at(tmp.path());
+        assert_eq!(cache.read(&api()).unwrap().read_at(), None, "never filled");
+        cache
+            .upsert_counting(
+                &api(),
+                &[issue(12, "Port the picker", "2026-12-01T10:00:00Z")],
+                Some("2026-12-01T10:00:00Z"),
+                0,
+                Some(at("2026-12-10T09:00:00Z")),
+            )
+            .unwrap();
+        cache.upsert(&api(), &[], None).unwrap();
+        cache.set_rights(&api(), Rights::default()).unwrap();
+    }
+    let held = ItemCache::at(tmp.path()).read(&api()).unwrap();
+    assert_eq!(held.read_at(), Some(at("2026-12-10T09:00:00Z")));
+    assert_eq!(held.items().len(), 1);
+    let cache = ItemCache::at(tmp.path());
+    cache
+        .upsert_counting(&api(), &[], None, 0, Some(at("2026-12-10T09:05:00Z")))
+        .unwrap();
+    assert_eq!(
+        cache.read(&api()).unwrap().read_at(),
+        Some(at("2026-12-10T09:05:00Z")),
+        "an empty page the forge answered is a read all the same"
+    );
+}
+
 #[test]
 fn every_place_the_cache_holds_is_listed_and_a_stranger_file_is_not() {
     let tmp = tempfile::tempdir().unwrap();
@@ -367,7 +404,9 @@ fn every_place_the_cache_holds_is_listed_and_a_stranger_file_is_not() {
         "nothing before the first fill"
     );
     let web = Place::github("github.com", "acme/web").unwrap();
-    cache.upsert_counting(&api(), &[], Some("c"), 4).unwrap();
+    cache
+        .upsert_counting(&api(), &[], Some("c"), 4, None)
+        .unwrap();
     cache.upsert(&web, &[], Some("d")).unwrap();
     // A file of the cache's version under a name that is not its place's hash.
     std::fs::copy(cache.file_of(&web), tmp.path().join("stranger.json")).unwrap();
