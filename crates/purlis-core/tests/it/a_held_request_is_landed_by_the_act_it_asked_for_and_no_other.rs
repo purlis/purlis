@@ -325,7 +325,8 @@ fn an_enqueue_through_the_github_backend_on_a_repo_with_no_queue_makes_no_merge_
 }
 
 /// The recorded enqueue, read as the press asks it: how the request lands (once, by the press)
-/// and then the enqueue's own read of its node id, so the probe is recorded twice.
+/// and then the enqueue's own read of its node id, so the probe is recorded twice; and the read
+/// of its base just before the enqueue (#9444), into `main` as the ask was.
 fn recorded_enqueue() -> Arc<Recorded> {
     let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/forge_contract/github/enqueue_at.json");
@@ -337,6 +338,14 @@ fn recorded_enqueue() -> Arc<Recorded> {
         .unwrap()
         .clone();
     exchanges.insert(0, exchanges[0].clone());
+    exchanges.push(json!({
+        "call": {"endpoint": {"rest": {"method": null, "path": "repos/acme/api/pulls/12"}},
+                 "fields": []},
+        "reply": {"code": 0, "err": "", "out": json!({
+            "number": 12, "title": "Add the parser", "user": {"login": "octo"},
+            "head": {"sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e"},
+            "base": {"ref": "main", "repo": {"allow_merge_commit": true}}}).to_string()}
+    }));
     let text =
         json!({"source": "the forge contract's recording of enqueue_at", "exchanges": exchanges});
     Arc::new(Recorded::parse(&text.to_string()).unwrap())

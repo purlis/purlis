@@ -1059,6 +1059,11 @@ pub fn record_pool_locked(
              otherwise"
         )));
     }
+    // An entry its name has already is forgotten, so the pool starts from defaults whatever left
+    // it (#9342, D3); one that stays is never a reason to stop the add.
+    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
+        tracing::warn!("purlis: an earlier pool {name}'s code settings are kept: {why}");
+    }
     held.pools.push(pool.clone());
     write(config_root, &held)
 }
@@ -1614,6 +1619,11 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
         if let Err(why) = write_not_warmed(config_root, &cold) {
             tracing::warn!("purlis: pool {name} is still named as not warmed: {why}");
         }
+    }
+    // Its code settings go with it, so a pool added again under the name starts from defaults
+    // (#9342, D3). Kept, they are on a name no pool has: never a reason to stop a removal.
+    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
+        tracing::warn!("purlis: pool {name}'s code settings are kept: {why}");
     }
     // A pin change found of it goes with it (#6270).
     crate::poolsetup::pinchange::holds(name);
@@ -3347,6 +3357,11 @@ pub fn record_cluster_pool_locked(
             "a pool or a runner named {name} is on this machine already; name the pool \
              otherwise"
         )));
+    }
+    // An entry its name has already is forgotten, so the pool starts from defaults whatever left
+    // it (#9342, D3); one that stays is never a reason to stop the add.
+    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
+        tracing::warn!("purlis: an earlier pool {name}'s code settings are kept: {why}");
     }
     held.clusters.push(pool.clone());
     write(config_root, &held)
