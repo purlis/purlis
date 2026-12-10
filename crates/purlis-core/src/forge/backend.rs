@@ -1366,8 +1366,8 @@ impl Forge {
     /// **The lock facts of `repo`** (`owner/name`; G6a, #7207): what this forge recorded about
     /// its rulesets and protection, as the sign-in `caller` resolves to reads them, for
     /// [`super::lock::read`]. `publishing` names the branches that publish. A read that fails is
-    /// in [`super::lock::Facts::read`], so it reads as cannot read, never as locked. GitLab's
-    /// facts are not read yet (G11, #7214), which reads the same way.
+    /// in [`super::lock::Facts::read`], so it reads as cannot read, never as locked. On GitLab
+    /// the rules are its protected branches and tags (G11, #7214).
     pub fn lock_facts_for(
         &self,
         transports: Arc<dyn Transports>,
@@ -1381,13 +1381,7 @@ impl Forge {
         };
         match self.kind {
             Kind::GitHub => super::github::lock::facts(&asker, caller, repo, publishing),
-            Kind::GitLab => super::lock::Facts {
-                repo: repo.to_owned(),
-                who_acts: super::lock::SignIn {
-                    login: String::new(),
-                },
-                read: Err("purlis does not read GitLab's lock facts yet (#7214)".to_owned()),
-            },
+            Kind::GitLab => super::gitlab::lock::facts(&asker, caller, repo, publishing),
         }
     }
 

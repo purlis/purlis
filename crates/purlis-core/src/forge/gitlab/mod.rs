@@ -26,6 +26,7 @@ use super::{
     listed_description, listed_id, listed_str, listed_topics, mapped, quote, truthy, word_of,
 };
 
+pub(super) mod lock;
 mod making;
 mod read;
 mod readiness;
