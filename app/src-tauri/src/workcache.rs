@@ -16,7 +16,7 @@
 //!   goes on from its cursor at the next round.
 //! - **The person's rights** (c9, c12): a repo's first round in each run also reads the repo
 //!   itself ([`purlis_core::forge::Repos::about`]), as the person, and keeps what they may do
-//!   there beside its items, for the Work view's controls (#738), and whether it is public.
+//!   there beside its items, for the Work view's controls (#738), and who can read it.
 //! - **Rows left out are said**: a listing's rows that are no item purlis can key
 //!   ([`ItemPage::skipped`]) are counted in the cache, which `purlis doctor`'s `item cache` row
 //!   names, and logged.

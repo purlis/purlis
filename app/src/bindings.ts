@@ -5721,8 +5721,8 @@ export const commands = {
 	chatWorkItem: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("chat_work_item", { plane, session })),
 	/**
 	 *  **The Work model of `workspace`** (W5): its repos' cached items with the chats linked to
-	 *  each, at most 200 rows, open ones first. Past 200, `total` says how many there were.
-	 *  Nothing is written.
+	 *  each, at most 200 open rows and 200 closed ones, open ones first; `open_total` and
+	 *  `closed_total` say how many there were. Nothing is written.
 	 */
 	workModel: (plane: PlaneId, workspace: string) => typedError<WorkModel, string>(__TAURI_INVOKE("work_model", { plane, workspace })),
 	/**
@@ -23636,7 +23636,7 @@ export type WorkChat = {
 	id: string,
 	/**  Its name, where this app has it open. */
 	name: string | null,
-	/**  The branch its folder is on, where it has one. */
+	/**  The branch its folder is on, where it is on one: `null` for a detached HEAD. */
 	branch: string | null,
 	/**  Whether this app has it open: a link outlives its chat until it is unlinked. */
 	open: boolean,
@@ -23657,13 +23657,18 @@ export type WorkMilestone = {
 
 /**  **The Work model of a workspace**: its rows, in the order the view draws them. */
 export type WorkModel = {
-	/**  At most [`MOST_ROWS`]: open before closed, then the latest changed first. */
+	/**
+	 *  The open rows, then the closed ones, each the latest changed first: at most
+	 *  [`MOST_ROWS`] of each.
+	 */
 	rows: WorkRow[],
 	/**
-	 *  How many rows there were before the cap: more than `rows` holds when some were left
-	 *  out.
+	 *  How many open rows there were before the cap: more than `rows` holds when some were
+	 *  left out.
 	 */
-	total: number,
+	open_total: number,
+	/**  How many closed rows there were before the cap. */
+	closed_total: number,
 };
 
 /**  **One forge item**, with the chats that work on it. */
@@ -23676,8 +23681,12 @@ export type WorkRow = {
 	forge: ForgeKind,
 	/**  The repo it is in, as its keys begin: `github:github.com/acme/api`. */
 	repo: string,
-	/**  Whether everyone can read the repo; `null` until the fill has read the repo. */
-	public: boolean | null,
+	/**
+	 *  Who can read the repo, as the fill's read of it said once this run; `null` until it has
+	 *  read the repo. **A display hint, never a gate**: `null` and `private` are never safe to
+	 *  write by, and nothing decides from it what may be sent to the forge.
+	 */
+	visibility: WorkVisibility | null,
 	labels: string[],
 	milestone: WorkMilestone | null,
 	assignees: string[],
@@ -23685,14 +23694,29 @@ export type WorkRow = {
 	updated_at: string,
 	/**  Its page on the forge. */
 	url: string,
-	/**  Whether the workspace's link log holds it: a link of its own, or a chat's written there. */
+	/**
+	 *  Whether **this workspace's** link log holds it: a link of its own, or a chat's written
+	 *  there.
+	 */
 	linked: boolean,
-	/**  The chats whose work link names it, through its aliases. */
+	/**
+	 *  The chats whose work link names it, through its aliases, **from every workspace's log**:
+	 *  a chat of another workspace working on the item is listed too.
+	 */
 	chats: WorkChat[],
 };
 
 /**  Whether an item is still open. */
 export type WorkState = "open" | "closed";
+
+/**  Who can read a repo, in the forge's word. */
+export type WorkVisibility = 
+/**  Everyone. */
+"public" | 
+/**  Everyone signed in to the instance: GitLab's `internal`. */
+"internal" | 
+/**  Only those given access. */
+"private";
 
 /**  The personas one workspace's chats ran as, as the reopen record keeps them (#3593). */
 export type WorkedIn = {

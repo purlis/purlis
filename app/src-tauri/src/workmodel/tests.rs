@@ -242,7 +242,7 @@ fn layer_one_is_every_cached_item_of_both_repos_open_first_then_the_latest_chang
         ],
         "the closed item comes after every open one, though it changed last"
     );
-    assert_eq!(model.total, 5);
+    assert_eq!((model.open_total, model.closed_total), (4, 1));
     assert_eq!(
         row(&model, "github:github.com/acme/api#13").state,
         WorkState::Closed
@@ -250,7 +250,7 @@ fn layer_one_is_every_cached_item_of_both_repos_open_first_then_the_latest_chang
 }
 
 #[test]
-fn each_row_carries_the_items_fields_its_forge_and_repo_and_whether_the_repo_is_public() {
+fn each_row_carries_the_items_fields_its_forge_and_repo_and_who_can_read_the_repo() {
     let f = fixture();
     let model = model_of(&f);
     let picker = row(&model, "github:github.com/acme/api#12");
@@ -259,7 +259,7 @@ fn each_row_carries_the_items_fields_its_forge_and_repo_and_whether_the_repo_is_
     assert_eq!(picker.kind, WorkKind::Issue);
     assert_eq!(picker.forge, ForgeKind::Github);
     assert_eq!(picker.repo, "github:github.com/acme/api");
-    assert_eq!(picker.public, Some(true));
+    assert_eq!(picker.visibility, Some(WorkVisibility::Public));
     assert_eq!(picker.labels, ["bug"]);
     assert_eq!(picker.assignees, ["ana"]);
     assert_eq!(
@@ -275,11 +275,15 @@ fn each_row_carries_the_items_fields_its_forge_and_repo_and_whether_the_repo_is_
     let build = row(&model, "gitlab:gitlab.example.com/team/app#3");
     assert_eq!(build.forge, ForgeKind::Gitlab);
     assert_eq!(build.repo, "gitlab:gitlab.example.com/team/app");
-    assert_eq!(build.public, Some(false), "the GitLab project is private");
+    assert_eq!(
+        build.visibility,
+        Some(WorkVisibility::Private),
+        "the GitLab project is private"
+    );
 }
 
 #[test]
-fn a_repo_the_fill_has_not_read_says_nothing_of_whether_it_is_public() {
+fn a_repo_the_fill_has_not_read_says_nothing_of_who_can_read_it() {
     let f = fixture();
     let unread = Place::github("github.com", "acme/web").unwrap();
     f.cache
@@ -296,7 +300,56 @@ fn a_repo_the_fill_has_not_read_says_nothing_of_whether_it_is_public() {
         .unwrap();
     let (repos, links) = read(&f.root, &f.cache, &BTreeSet::from([unread]));
     let model = model("alpha", &repos, &links, &[]);
-    assert_eq!(row(&model, "github:github.com/acme/web#1").public, None);
+    assert_eq!(row(&model, "github:github.com/acme/web#1").visibility, None);
+}
+
+#[test]
+fn a_gitlab_projects_internal_visibility_is_its_own_word_not_public_or_private() {
+    let f = fixture();
+    f.cache
+        .set_about(&app(), &about(Visibility::Internal))
+        .unwrap();
+    let model = model_of(&f);
+    assert_eq!(
+        row(&model, "gitlab:gitlab.example.com/team/app#3").visibility,
+        Some(WorkVisibility::Internal)
+    );
+}
+
+#[test]
+fn items_changed_at_the_same_time_are_ordered_by_number_not_by_text() {
+    let f = fixture();
+    let same = "2026-12-08T10:00:00Z";
+    f.cache
+        .upsert(
+            &api(),
+            &[
+                item(
+                    "github:github.com/acme/api#100",
+                    "Hundred",
+                    State::Open,
+                    same,
+                ),
+                item(
+                    "github:github.com/acme/api#13",
+                    "Thirteen",
+                    State::Open,
+                    same,
+                ),
+                item("github:github.com/acme/api#9", "Nine", State::Open, same),
+            ],
+            None,
+        )
+        .unwrap();
+    let model = model_of(&f);
+    assert_eq!(
+        keys(&model)[..3],
+        [
+            "github:github.com/acme/api#9",
+            "github:github.com/acme/api#13",
+            "github:github.com/acme/api#100",
+        ]
+    );
 }
 
 #[test]
@@ -367,7 +420,7 @@ fn an_item_the_workspaces_log_links_is_marked_linked_and_one_it_does_not_is_not(
 }
 
 #[test]
-fn past_200_rows_the_closed_changed_longest_ago_are_left_out_and_the_total_counts_them() {
+fn past_200_closed_rows_those_changed_longest_ago_are_left_out_and_the_total_counts_them() {
     let f = fixture();
     let many: Vec<Cached> = (100..300)
         .map(|n| {
@@ -386,9 +439,13 @@ fn past_200_rows_the_closed_changed_longest_ago_are_left_out_and_the_total_count
         .collect();
     f.cache.upsert(&api(), &many, None).unwrap();
     let model = model_of(&f);
-    assert_eq!(model.total, 205, "the model counts every row it had");
-    assert_eq!(model.rows.len(), MOST_ROWS);
-    let left_out: Vec<String> = (100..105)
+    assert_eq!(
+        (model.open_total, model.closed_total),
+        (4, 201),
+        "the model counts every row it had"
+    );
+    assert_eq!(model.rows.len(), 4 + MOST_ROWS);
+    let left_out: Vec<String> = (100..101)
         .map(|n| format!("github:github.com/acme/api#{n}"))
         .collect();
     for gone in &left_out {
@@ -444,5 +501,50 @@ fn building_the_model_twice_from_the_same_inputs_gives_the_same_model_and_writes
         files_under(&f.dir),
         before,
         "reading and building the model wrote, removed or touched no file"
+    );
+}
+
+/// W6's toggle shows the closed list as well as the open one, so 205 open items must not starve
+/// the 3 closed ones: each state is capped at [`MOST_ROWS`] on its own.
+#[test]
+fn past_200_open_items_the_closed_ones_are_still_in_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    let cache = ItemCache::at(base.join("item-cache"));
+    let mut items: Vec<Cached> = (1..=205)
+        .map(|n| {
+            item(
+                &format!("github:github.com/acme/api#{n}"),
+                &format!("Open {n}"),
+                State::Open,
+                "2026-12-01T10:00:00Z",
+            )
+        })
+        .collect();
+    items.extend((1001..=1003).map(|n| {
+        item(
+            &format!("github:github.com/acme/api#{n}"),
+            &format!("Closed {n}"),
+            State::Closed,
+            "2026-12-09T10:00:00Z",
+        )
+    }));
+    cache.upsert(&api(), &items, None).unwrap();
+    let (repos, links) = read(&root, &cache, &BTreeSet::from([api()]));
+    let model = model("alpha", &repos, &links, &[]);
+    let closed = model
+        .rows
+        .iter()
+        .filter(|row| row.state == WorkState::Closed)
+        .count();
+    let open = model.rows.len() - closed;
+    assert_eq!(closed, 3, "every closed item is kept beside 205 open ones");
+    assert_eq!(open, MOST_ROWS, "the open items are capped on their own");
+    assert_eq!(
+        (model.open_total, model.closed_total),
+        (205, 3),
+        "each state's total, for W6's \"200 of N\""
     );
 }
