@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796920921072,
+  "lastUpdate": 1796931005239,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75138,6 +75138,48 @@ window.BENCHMARK_DATA = {
             "value": 101.867478,
             "unit": "ms",
             "extra": "median of 5 runs: 100.230, 101.489, 101.867, 102.064, 102.622 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fc581311b3393829687144d15e002a2030839eec",
+          "message": "C1: a pool's code settings have their own file, pool-code.json, read key by key and denied to chats (part of #9337) (#9454)\n\n* C1: a pool's code settings have their own file, pool-code.json, read key by key and denied to chats (#9342)\n\nCarried from #9424 (9acb562750) onto current main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FF0TB0VF4R5BXJTKD76EJK\nPurlis-Persona: steward\n\n* C1 review fixes: forget a pool's code entry at add, named read limit, rename_locked pub(crate), behaviour probe (#9342)\n\nNot yet built or tested: the first build was stopped for low memory.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FF0TB0VF4R5BXJTKD76EJK\nPurlis-Persona: steward\n\n* C1 review fixes, red: the new tests without the fixes (#9342)\n\nThe fixes of 6a09acffc9 are taken back out of poolcode.rs and runners.rs, the tests and\nthe AT_MOST name kept, so CI shows which tests fail before the fixes. The next commit puts\nthem back.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FF0TB0VF4R5BXJTKD76EJK\nPurlis-Persona: steward\n\n* C1 review fixes, green: the fixes back, and rustfmt (#9342)\n\nPuts back what dbefc83985 took out: a pool's code entry forgotten as a pool is added under\nits name, the file read and written to AT_MOST, rename_locked pub(crate). And formats the\nnew code.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FF0TB0VF4R5BXJTKD76EJK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T18:42:17Z",
+          "tree_id": "ca5b86502d8dd5351ec020b3148cc5d7fced399c",
+          "url": "https://github.com/purlis/purlis/commit/fc581311b3393829687144d15e002a2030839eec"
+        },
+        "date": 1796930996681,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3582975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.355, 0.355, 0.358, 0.362, 0.369 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.303306499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.183, 16.274, 16.303, 16.346, 16.517 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.38663549999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.962, 101.244, 101.387, 101.580, 102.471 ms"
           }
         ]
       }
