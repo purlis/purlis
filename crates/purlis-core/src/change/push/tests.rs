@@ -907,6 +907,52 @@ fn a_push_handed_another_closing_for_the_member_writes_the_one_it_was_handed() {
 }
 
 #[test]
+fn a_plain_push_on_a_description_with_both_markers_on_one_line_writes_the_block_and_no_held_line() {
+    let world = World::new("schema = 1\n");
+    world.clone("widget");
+    world.change(&[("widget", &[])]);
+    // Anyone who may edit the description can put both markers on one line, a closing between.
+    let one_line = format!("bump the api\n\n{BLOCK_BEGIN} Closes #12 {BLOCK_END}");
+    let lone = LONE_NEW.replace("| widget | — |", "| widget | acme/widget#7 |");
+    let (code, said, recorded) = world.push(json!([
+        open_from_the_branch("widget", 7),
+        body_is("widget", 7, &one_line),
+        body_set("widget", 7, &lone),
+    ]));
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(recorded.unspent(), Vec::new(), "{said}");
+}
+
+/// `lone_closing`'s block with its closing line's surroundings changed by `edit`.
+fn held_after(edit: impl Fn(&str) -> String) -> Option<String> {
+    held_closing(&edit(&lone_closing()))
+}
+
+#[test]
+fn the_held_closing_is_the_blocks_last_line_under_a_blank_one_and_nothing_else() {
+    assert_eq!(held_after(str::to_string), Some("Closes #12".to_string()));
+    // A line under it: the closing is not the block's last line.
+    assert_eq!(
+        held_after(|b| b.replace("Closes #12\n", "Closes #12\nthanks\n")),
+        None
+    );
+    // No blank line above it: it is one more row of the table.
+    assert_eq!(
+        held_after(|b| b.replace("|\n\nCloses #12", "|\nCloses #12")),
+        None
+    );
+    // Trailing text after the number.
+    assert_eq!(
+        held_after(|b| b.replace("Closes #12\n", "Closes #12.\n")),
+        None
+    );
+    assert_eq!(
+        held_after(|b| b.replace("Closes #12\n", "Closes #12 and #13\n")),
+        None
+    );
+}
+
+#[test]
 fn the_closing_line_in_a_fence_or_an_html_comment_outside_the_block_is_not_read_as_said() {
     let world = World::new("schema = 1\n");
     world.clone("widget");

@@ -210,7 +210,9 @@ fn a_closing_line(line: &str) -> bool {
 fn held_closing(body: &str) -> Option<String> {
     let lines: Vec<&str> = body.split_inclusive('\n').collect();
     let (begin, end) = markers(&lines)?;
-    let inside: Vec<&str> = lines[begin + 1..end]
+    // Both markers on one line (`begin == end`) leave no lines inside: nothing is held.
+    let inside: Vec<&str> = lines
+        .get(begin + 1..end)?
         .iter()
         .map(|l| l.trim_end_matches(['\n', '\r']))
         .collect();
