@@ -17,10 +17,13 @@
 //! ([`in_a_docker_pool`]). Where it runs them, they go to a stand-in forge behind the desktop's
 //! own listener (`crates/fake-forge`, journey J4's, through `CoreListenerTo`), which answers both
 //! ([`the_forge_answers`]), refuses the person's `gh` call ([`gh_is_refused`]) or refuses the
-//! push ([`the_push_is_refused`]); or the chat leaves the runner's clone with no commit, so the
-//! Probe cannot set its push up ([`the_clone_has_no_commit`]). The chat makes the same two calls
-//! itself first, so a chat on the pool is proved as a Probe is. The container reaches no forge of
-//! its own: every call it makes crosses the link to this desktop.
+//! push ([`the_push_is_refused`]). The chat makes the same two calls itself first, so a chat on
+//! the pool is proved as a Probe is. The container reaches no forge of its own: every call it
+//! makes crosses the link to this desktop.
+//!
+//! A Probe that could not set its push up (exit 30) is not tried here: its start sends the clone
+//! to the runner again, so a clone the runner cannot read is refused before it runs. Its line is
+//! `poolsetuptab`'s tests'.
 
 use super::*;
 
@@ -40,7 +43,7 @@ const QUIET: &str = "quiet";
 /// What the harness leaves on the runner's container once it runs there, and nowhere else.
 const RAN_ON_THE_RUNNER: &str = "/tmp/try-it-ran-in-a-container";
 
-/// What the stand-in forge refuses, or what the chat leaves the Probe.
+/// What the stand-in forge refuses, where it refuses anything.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Refuses {
     Nothing,
@@ -48,9 +51,6 @@ enum Refuses {
     Gh,
     /// Git's push to the repository: as a forge refuses a sign-in that may not push there.
     Push,
-    /// Nothing, and the chat leaves the runner's clone with no commit, so the Probe there cannot
-    /// set its push up (exit 30): the forge is not at fault.
-    NothingButTheCloneHasNoCommit,
 }
 
 /// **Try it on a Docker pool, its forge lines on the token connection** (#8288): this process
@@ -138,39 +138,6 @@ mod the_push_is_refused {
                 )
             ],
             "gh passed and the push failed: {:?}",
-            tried.forge
-        );
-    }
-}
-
-/// **The push line is not checked where the runner's clone has no commit** (#8288): `gh`
-/// passed, and the Probe exits 30, which says nothing of the forge.
-#[cfg(feature = "forge-wiring")]
-mod the_clone_has_no_commit {
-    use super::*;
-
-    #[test]
-    fn in_a_docker_pool() {
-        let Some(Tried { tried, .. }) =
-            tried_on_a_pool(Some(Refuses::NothingButTheCloneHasNoCommit))
-        else {
-            return;
-        };
-        assert_eq!(
-            verdicts(&tried.forge),
-            [
-                ("gh works as your sign-in", "ok"),
-                ("git push wasn't checked", "skip")
-            ],
-            "gh passed and the push could not be set up: {:?}",
-            tried.forge
-        );
-        assert!(
-            tried.forge[1]
-                .more
-                .as_deref()
-                .is_some_and(|why| why.contains("couldn't set the push up")),
-            "the push line says the runner could not set it up: {:?}",
             tried.forge
         );
     }
@@ -276,7 +243,7 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
         let forge = tempfile::tempdir().expect("the stand-in forge's folder");
         let fake = fake_forge::FakeForge::new(forge.path());
         let refusing = match refuses {
-            Refuses::Nothing | Refuses::NothingButTheCloneHasNoCommit => Refusing::Nothing,
+            Refuses::Nothing => Refusing::Nothing,
             Refuses::Gh => Refusing::Gh,
             Refuses::Push => Refusing::Push,
         };
@@ -300,17 +267,13 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
     // Where the desktop runs forge routes, the chat makes the same two calls a Probe makes, in
     // its own sandbox on the runner, so a chat is proved as well as a Probe (#8734): what it
     // prints is not read, and the stand-in forge says what reached it.
-    let chat_calls = match forge {
-        None => String::new(),
-        Some(refuses) => format!(
+    let chat_calls = if forge.is_some() {
+        format!(
             "[ -e /.dockerenv ] && {{ gh api user >/dev/null 2>&1; \
-             git -C {CLONE} push --dry-run origin HEAD:refs/heads/purlis-chat >/dev/null 2>&1; }}\n{}",
-            if refuses == Refuses::NothingButTheCloneHasNoCommit {
-                format!("[ -e /.dockerenv ] && git -C {CLONE} update-ref -d refs/heads/main\n")
-            } else {
-                String::new()
-            }
-        ),
+             git -C {CLONE} push --dry-run origin HEAD:refs/heads/purlis-chat >/dev/null 2>&1; }}\n"
+        )
+    } else {
+        String::new()
     };
     let bin = tempfile::tempdir().expect("a folder for the harness");
     let harness = stand_in::claude_code(
