@@ -54,6 +54,12 @@ pub(crate) struct WorkModel {
     pub open_total: u32,
     /// How many closed rows there were before the cap.
     pub closed_total: u32,
+    /// **The repos the forge has not answered for yet** (W6), as their keys begin
+    /// (`github:github.com/acme/api`): a clone of the workspace whose items the fill has never
+    /// taken, or whose cache file cannot be read. Their items are not "none": the view says they
+    /// have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
+    /// where this machine has no item cache at all.
+    pub unread: Vec<String>,
 }
 
 /// **One forge item**, with the chats that work on it.
@@ -144,11 +150,15 @@ pub(crate) struct WorkChat {
     pub branch: Option<String>,
     /// Whether this app has it open: a link outlives its chat until it is unlinked.
     pub open: bool,
+    /// Its session in this run, which the window shows it by (W6); `null` where it is not open.
+    pub session: Option<u32>,
 }
 
 /// **A chat this app has open**, as the model is handed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OpenChat {
+    /// Its session in this run.
+    pub session: u32,
     pub id: String,
     pub name: String,
     pub branch: Option<String>,
@@ -195,7 +205,18 @@ pub(crate) fn model(
         rows,
         open_total,
         closed_total,
+        unread: repos
+            .iter()
+            .filter(|(_, held)| never_read(held))
+            .map(|(place, _)| place.as_str().to_owned())
+            .collect(),
     }
+}
+
+/// Whether the forge has never answered for the repo `held` is of: no fill has taken a page of
+/// it, and it holds no item.
+fn never_read(held: &Held) -> bool {
+    held.read_at().is_none() && held.items().is_empty()
 }
 
 /// The view's order: open before closed, then the latest changed first, then by repo and by
@@ -268,19 +289,22 @@ fn linked_chat(id: String, open: &[OpenChat]) -> WorkChat {
             name: Some(chat.name.clone()),
             branch: chat.branch.clone(),
             open: true,
+            session: Some(chat.session),
         },
         None => WorkChat {
             id,
             name: None,
             branch: None,
             open: false,
+            session: None,
         },
     }
 }
 
 /// **What the model of `ws` is built from**, read from `cache` and the project at `root`: each
 /// of `places` as the cache holds it, and every workspace's link log, folded. Reads only. A
-/// repo whose cache file cannot be read is left out, and logged.
+/// repo whose cache file cannot be read is held as never filled, and logged: the view names it
+/// unread rather than leaving it out, so its tracker is never said to list nothing.
 pub(crate) fn read(
     root: &Path,
     cache: &ItemCache,
@@ -288,11 +312,11 @@ pub(crate) fn read(
 ) -> (Vec<(Place, Held)>, Fold) {
     let repos = places
         .iter()
-        .filter_map(|place| match cache.read(place) {
-            Ok(held) => Some((place.clone(), held)),
+        .map(|place| match cache.read(place) {
+            Ok(held) => (place.clone(), held),
             Err(why) => {
                 tracing::info!("purlis: a repo's items are not in the Work view: {why}");
-                None
+                (place.clone(), Held::default())
             }
         })
         .collect();
@@ -323,6 +347,7 @@ fn open_chats(chats: &crate::chats::Chats) -> Vec<OpenChat> {
         .listed(&|_, _, _| Default::default(), &|_| None)
         .into_iter()
         .map(|(session, chat)| OpenChat {
+            session,
             id: chat.id,
             name: chat.name,
             branch: chats
@@ -346,14 +371,19 @@ pub(crate) fn answer(
     purlis_core::workspaces::Plane::open(root)
         .workspace(workspace)
         .map_err(|why| why.to_string())?;
+    let places = places_of(root, workspace)?;
     let Some(cache) = cache else {
         return Ok(WorkModel {
             rows: Vec::new(),
             open_total: 0,
             closed_total: 0,
+            unread: places
+                .iter()
+                .map(|place| place.as_str().to_owned())
+                .collect(),
         });
     };
-    let (repos, links) = read(root, cache, &places_of(root, workspace)?);
+    let (repos, links) = read(root, cache, &places);
     Ok(model(workspace, &repos, &links, chats))
 }
 
