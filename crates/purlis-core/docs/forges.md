@@ -881,7 +881,8 @@ mixed-forge example.
 sign in to purlis and work. It is not part of `ForgeBackend`: its forge-specific reads are a
 separate trait, `readiness::Probe`, implemented in `github/readiness.rs` and `gitlab/readiness.rs`
 (so no request is built outside those two), and the default branch's protection is read through
-the seam's own `Requests::ruleset_protects`, the reading the hold on landing a change uses.
+the seam's own `Requests::ruleset_protects`. The merge hold reads the lock instead
+(`lock::covers_branch`, G6b), which needs the bypass lists only a repo's admins are shown.
 Nothing is stored (a report is derived on each ask), so there is no tier to name.
 
 | Check | GitHub | GitLab | Applies to |
