@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796872053800,
+  "lastUpdate": 1796875770322,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74634,6 +74634,48 @@ window.BENCHMARK_DATA = {
             "value": 101.689325,
             "unit": "ms",
             "extra": "median of 5 runs: 101.464, 101.474, 101.689, 101.731, 101.917 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "33c8c7c021c674ebf696069b884546596e23080c",
+          "message": "Work: the app fills the item cache from each watched repo (W3a, part of #735) (#9415)\n\n* Item cache fill (W3a): the sandbox holds item-cache, rights and skipped rows kept, the app's fill\n\nPart of #735.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DVG05D1P3K517YJMCQSVK3\nPurlis-Persona: steward\n\n* Format\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DVG05D1P3K517YJMCQSVK3\nPurlis-Persona: steward\n\n* Test: an open cursor with a page resumes there and reads all from its first page (#9327 review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9DVG05D1P3K517YJMCQSVK3\nPurlis-Persona: steward\n\n* Work: an unkeyable row the forge answers again is counted once, and a failing repo read is told once (#9398's review)\n\nThe walk asks each page from the last change it read, and GitHub's since\n(GitLab's updated_after) answers that change again. Items were kept once by\nkey, but an unkeyable row was counted at every answer: a quiet repo whose\nlatest row is unkeyable added one at each poll. A cursor's first page of\nits change no longer counts the rows at it, and within a call the step to\n(last, 1) leaves out as many as the page before counted there.\n\nThe fill's told map is keyed by repo and read, so a listing that succeeds\nno longer clears a repo read that keeps failing, which was logged at every\nround. Also from #9387's review: checked_add for the walk's page, the\nstale-page corner documented on Mark, and a GitLab twin of the open-cursor\nresume test through the shared walk.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EQ0Y0THWX6Z72XYH7XD51H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T03:20:57Z",
+          "tree_id": "09f692d9bd9e80b5314c72178688d1ea5fdcfa2c",
+          "url": "https://github.com/purlis/purlis/commit/33c8c7c021c674ebf696069b884546596e23080c"
+        },
+        "date": 1796875757527,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.515979,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.506, 0.511, 0.516, 0.520, 0.536 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.351045499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.254, 16.344, 16.351, 16.372, 16.660 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2157335,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.600, 100.718, 101.216, 102.501, 102.529 ms"
           }
         ]
       }
