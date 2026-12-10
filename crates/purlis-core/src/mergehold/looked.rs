@@ -16,7 +16,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use super::{HeadSha, MergeKey, Repo};
+use super::{Base, HeadSha, MergeKey, Repo};
 use crate::forge::pr::{Review, ReviewState, Reviewer};
 
 /// **How many presses a merge takes**, whatever was looked at (Q268, Q269): Merge, then the
@@ -120,31 +120,37 @@ impl Look {
     }
 }
 
-/// **The head the person last viewed of each request** (R-122, R-302), in memory only.
+/// **The head the person last viewed of each request** (R-122, R-302), and the base it was
+/// viewed against, in memory only. The diff shown depends on both, so a head viewed against
+/// another base than the request's now is not viewed (#9444).
 #[derive(Debug, Default)]
 pub struct Viewed {
-    heads: Mutex<Vec<((OnHost, u64), HeadSha)>>,
+    heads: Mutex<Vec<((OnHost, u64), ViewedAt)>>,
 }
 
+/// The head a request was viewed at, and the base it was viewed against.
+type ViewedAt = (HeadSha, Base);
+
 impl Viewed {
-    /// The person viewed `head` of request `number` of `repo`.
-    pub fn mark(&self, repo: &OnHost, number: u64, head: &HeadSha) {
+    /// The person viewed `head` of request `number` of `repo`, merging into `base`.
+    pub fn mark(&self, repo: &OnHost, number: u64, head: &HeadSha, base: &Base) {
         let mut heads = self.heads.lock().unwrap_or_else(PoisonError::into_inner);
         heads.retain(|((of, n), _)| !(of == repo && *n == number));
         if heads.len() >= AT_MOST {
             heads.remove(0);
         }
-        heads.push(((repo.clone(), number), head.clone()));
+        heads.push(((repo.clone(), number), (head.clone(), base.clone())));
     }
 
-    /// The head of request `number` of `repo` the person last viewed, if any.
-    pub fn of(&self, repo: &OnHost, number: u64) -> Option<HeadSha> {
+    /// The head of request `number` of `repo` the person last viewed against `base`, if any. A
+    /// head viewed against another base is none (#9444).
+    pub fn of(&self, repo: &OnHost, number: u64, base: &Base) -> Option<HeadSha> {
         self.heads
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .find(|((of, n), _)| of == repo && *n == number)
-            .map(|(_, head)| head.clone())
+            .find(|((of, n), (_, at))| of == repo && *n == number && at == base)
+            .map(|(_, (head, _))| head.clone())
     }
 }
 

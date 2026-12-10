@@ -2940,9 +2940,10 @@ describe("the palette at fifty chats", () => {
     // project, two settings rows of You › Accounts. 1494 since #7408: Clones to confirm, a
     // setting's row of You › Accounts. 1496 since #7864: Your settings: Diagnostics, and its
     // Detailed remote log for one hour, a setting's row. 1498 since #7637: the project's Chats
-    // group and its Hibernate after, a setting's row. 1499 since W6: Open work, for the workspace
-    // in front.
-    expect(offers).toHaveLength(1499);
+    // group and its Hibernate after, a setting's row. 1500 since G12a (#7208): the project's
+    // Repo locks group and its lock row, a setting's row. 1501 since W6: Open work, for the
+    // workspace in front.
+    expect(offers).toHaveLength(1501);
     // Fifty tabs of one chat each: the palette has their chats' Rename chat rows instead.
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.rename:"))).toHaveLength(0);
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.closeOthers:"))).toHaveLength(

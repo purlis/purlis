@@ -58,6 +58,7 @@ mod a_carried_merge_that_may_delete_a_head_the_chat_does_not_own_is_held;
 mod a_change_is_shown_with_each_members_request_and_checks;
 mod a_change_s_branch_is_never_merged_alone;
 mod a_chat_can_neither_read_nor_write_the_trash_for_real;
+mod a_chat_cannot_retarget_a_request_a_merge_ask_waits_on;
 mod a_chat_holds_a_pushed_branch_only_in_a_folder_of_its_own_at_that_commit;
 mod a_chat_in_a_worktree_gets_the_planes_layer;
 mod a_chat_in_its_own_worktree_gets_an_agents_md;
@@ -352,6 +353,7 @@ mod gh_milestone_is_carried_on_the_chats_repo;
 mod gh_pr_create_and_update_branch_are_answered_on_the_chats_repo;
 mod gh_pr_edit_is_carried_on_the_chats_repo;
 mod gh_run_view_jobs_pr_list_search_and_dependabot_alerts_are_answered_on_the_chats_repo;
+mod github_review_requests_go_by_rest_never_by_graphql;
 mod glab_reviewers_and_milestone_are_carried_on_the_chats_own_merge_request;
 mod harness_profiles;
 #[cfg(all(unix, feature = "forge-wiring"))]

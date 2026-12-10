@@ -39,6 +39,10 @@ fn on(host: &str) -> OnHost {
     OnHost::new(host, repo())
 }
 
+fn into_main() -> mergehold::Base {
+    "main".try_into().unwrap()
+}
+
 fn key(at: &str) -> MergeKey {
     MergeKey {
         repo: repo(),
@@ -149,17 +153,22 @@ fn the_press_count_comes_from_the_viewed_sha_and_the_forges_reviews() {
 
     // The viewed head is held in memory, per request and forge.
     let viewed = Viewed::default();
-    assert_eq!(viewed.of(&on(GITHUB), 12), None);
-    viewed.mark(&on(GITHUB), 12, &at);
-    assert_eq!(viewed.of(&on(GITHUB), 12), Some(at.clone()));
+    assert_eq!(viewed.of(&on(GITHUB), 12, &into_main()), None);
+    viewed.mark(&on(GITHUB), 12, &at, &into_main());
+    assert_eq!(viewed.of(&on(GITHUB), 12, &into_main()), Some(at.clone()));
     assert_eq!(
-        viewed.of(&on(GITHUB), 13),
+        viewed.of(&on(GITHUB), 13, &into_main()),
         None,
         "another request is not viewed"
     );
 
     let look = |viewed: &Viewed, approved_by: Option<&str>, since: Option<u32>| {
-        Look::of(viewed.of(&on(GITHUB), 12).as_ref(), &at, approved_by, since)
+        Look::of(
+            viewed.of(&on(GITHUB), 12, &into_main()).as_ref(),
+            &at,
+            approved_by,
+            since,
+        )
     };
     assert_eq!(look(&viewed, None, None), Look::Viewed);
     assert_eq!(
@@ -173,7 +182,7 @@ fn the_press_count_comes_from_the_viewed_sha_and_the_forges_reviews() {
         Look::NotViewed { since: None }
     );
     let older = Viewed::default();
-    older.mark(&on(GITHUB), 12, &head(OLDER));
+    older.mark(&on(GITHUB), 12, &head(OLDER), &into_main());
     assert_eq!(
         look(&older, None, Some(2)),
         Look::NotViewed { since: Some(2) }
@@ -282,10 +291,14 @@ fn a_pr_head_the_chat_did_not_push_is_flagged_from_the_recorded_pushes() {
 fn a_viewed_head_and_a_push_on_one_forge_say_nothing_of_another_forges_repo_of_that_name() {
     purlis_core::unsteered!();
     let viewed = Viewed::default();
-    viewed.mark(&on(GITHUB), 12, &head(HEAD));
-    assert_eq!(viewed.of(&on(ENTERPRISE), 12), None, "another forge's o/r");
+    viewed.mark(&on(GITHUB), 12, &head(HEAD), &into_main());
     assert_eq!(
-        viewed.of(&on("GitHub.com"), 12),
+        viewed.of(&on(ENTERPRISE), 12, &into_main()),
+        None,
+        "another forge's o/r"
+    );
+    assert_eq!(
+        viewed.of(&on("GitHub.com"), 12, &into_main()),
         Some(head(HEAD)),
         "the same host, in another case"
     );
@@ -535,4 +548,48 @@ fn the_approval_a_merge_ask_shows_is_read_from_the_forges_reviews_of_its_head() 
         None,
         "of an older head"
     );
+}
+
+/// #9444: the diff the person viewed depends on the base as well as the head, so a request
+/// moved to another base at the same head shows as not viewed; moved back, the head viewed
+/// against that base is viewed again. Kills: the viewed mark keyed on the head alone.
+#[test]
+fn a_viewed_head_is_not_viewed_once_the_request_moves_to_another_base() {
+    purlis_core::unsteered!();
+    let holds = Holds::default();
+    raised(&holds, 4, key(HEAD), 1_000, GITHUB);
+    holds.view(4, &key(HEAD));
+    assert_eq!(holds.every()[0].look, Look::Viewed);
+
+    let retargeted = MergeKey {
+        base: "nightly".try_into().unwrap(),
+        ..key(HEAD)
+    };
+    assert_eq!(
+        holds.refresh(
+            4,
+            &key(HEAD),
+            retargeted.clone(),
+            facts(1_060),
+            Reread::Watches
+        ),
+        Ok(Refreshed::Moved)
+    );
+    let every = holds.every();
+    assert_eq!(every[0].key, retargeted);
+    assert_eq!(
+        every[0].look,
+        Look::NotViewed { since: None },
+        "viewed against main, not nightly"
+    );
+    assert!(
+        holds.uncounted().is_empty(),
+        "no commits to count at one head"
+    );
+
+    // A raw mark says the same: a head viewed against one base is not viewed against another.
+    let viewed = Viewed::default();
+    viewed.mark(&on(GITHUB), 12, &head(HEAD), &into_main());
+    assert_eq!(viewed.of(&on(GITHUB), 12, &retargeted.base), None);
+    assert_eq!(viewed.of(&on(GITHUB), 12, &into_main()), Some(head(HEAD)));
 }
