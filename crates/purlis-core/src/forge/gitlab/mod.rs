@@ -373,6 +373,15 @@ impl Repos for GitLab {
 }
 
 impl WorkItems for GitLab {
+    fn list(
+        &self,
+        caller: &Caller,
+        path: &str,
+        since: super::backend::Since<'_>,
+    ) -> Result<super::backend::ItemPage, ForgeError> {
+        GitLab::list(self, caller, path, since)
+    }
+
     fn milestone_progress(
         &self,
         caller: &Caller,
