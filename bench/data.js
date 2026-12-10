@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796908816303,
+  "lastUpdate": 1796912747741,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74970,6 +74970,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5784795,
             "unit": "ms",
             "extra": "median of 5 runs: 101.029, 101.508, 101.578, 101.702, 102.050 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a4ebd72277ae6077429111256e2bf165085cde05",
+          "message": "Merge hold: a press that finds the base moved asks again, even once it moves back (#7213) (#9445)\n\n* Merge hold: a press that finds the base moved asks again, even once it moves back (#7213)\n\nThe ask was already keyed on the request's base (Q239) and the press reads it fresh, refusing a\nmoved base and a failed read. But a press refused for a moved base kept the ask's asked mark, so\na chat that retargets the base and puts it back between presses could have the next press merge\nwithout the person being asked again. The refusal now takes the mark away.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FQPVX7EYZHJTX51FDCDCYF\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (part of #7213's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FVPE3ENRV0M8BZ0XKKB3H3\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (part of #7213's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FVPE3ENRV0M8BZ0XKKB3H3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T13:38:25Z",
+          "tree_id": "a14497b367150d13747b89f3b42ac2a574544feb",
+          "url": "https://github.com/purlis/purlis/commit/a4ebd72277ae6077429111256e2bf165085cde05"
+        },
+        "date": 1796912733387,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.69081,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.651, 0.691, 0.691, 0.700, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5558615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.467, 16.516, 16.556, 16.613, 16.814 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9400425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.379, 101.858, 101.940, 101.971, 102.937 ms"
           }
         ]
       }
