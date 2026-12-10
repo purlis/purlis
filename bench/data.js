@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796890836205,
+  "lastUpdate": 1796893530491,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74760,6 +74760,48 @@ window.BENCHMARK_DATA = {
             "value": 101.45994300000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.927, 100.995, 101.460, 101.772, 102.518 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "37ceb339d6f357e8a7dfde1095350ea1fbd4c9e4",
+          "message": "Forge census: the GitLab verdict on every project route, Project field and mutation (G9b-A, part of #7795) (#9428)\n\n* Forge census: the GitLab verdict on every project route, Project field and project mutation (G9b-A, part of #7795)\n\nThe GitLab twin of the GitHub verdict census (#8827). ChatPolicy::decide is\nasked for every operation under /api/v4/projects/{id} in GitLab's REST\ndescription (708), every field of GraphQL Project (321) and every mutation\nwhose input takes a projectPath (169), and the answers are committed as\ntests/fixtures/forge-census/gitlab.tsv. tools/forge-census-gitlab.mjs derives\nthe two trimmed input TSVs from the descriptions fetched 2026-12-10, pinned by\nsha256. No verdict changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F8YXGCZEYN3GZJCJG9V18N\nPurlis-Persona: steward\n\n* Forge census: carried GitLab routes, every mutation, both forms of an optional group (G9b-A fix round, part of #7795)\n\n- gitlab-rest-carried.tsv: purlis's own list of the routes the proxy's GitLab tables carry\n  that openapi_v2.yaml lacks (notes, discussions, labels, milestones, approval rules, merge\n  trains), and the writes beside them it refuses. A new test reads the tables from rest.rs\n  and fails on a pattern no row of either file asks.\n- Every mutation is censused (773), not only those taking a projectPath; the census's object\n  lookup places a global id in the recorded project, so the note mutations show allow.\n- A template with an optional group is asked in both forms; a *splat is sent as a concrete\n  segment.\n- The README states what is vendored (identifiers only) and under which licence, that an\n  allow on a write is the verdict for an empty body, and links the openapi_v3 follow-up #9427.\n- The fetched date in each input TSV's header is the input file's mtime.\n\nNo proxy verdict changes; src/ and github.tsv are untouched.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FBG29NZF91TP8RY68JY8TA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T08:14:32Z",
+          "tree_id": "df92ac3eba26de8b2531ff10b5ceb2eed893a999",
+          "url": "https://github.com/purlis/purlis/commit/37ceb339d6f357e8a7dfde1095350ea1fbd4c9e4"
+        },
+        "date": 1796893520003,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5996295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.565, 0.582, 0.600, 0.602, 0.626 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.42427,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.296, 16.389, 16.424, 16.432, 16.478 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.09403549999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.781, 101.545, 102.094, 102.256, 104.245 ms"
           }
         ]
       }
