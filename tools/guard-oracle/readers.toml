@@ -20,7 +20,11 @@
 # (`crate::m` or `super::m` reaching the crate's top, outside a `#[cfg(test)]` module) that is
 # neither listed here nor in `[outside]`, when a listed module has a folder or a sibling
 # (`<module>_*`, its tests aside) that is not listed, when an `[outside]` module is named by no
-# listed source, or when a path here does not exist.
+# listed source, or when a path here does not exist. It reads what a listed source names of the
+# workspace's other crates the same way (`purlis_skills::fence` wants `crates/skills/src/fence.rs`,
+# an item that is no module its crate's `lib.rs`), unless the crate (`purlis_x`) or the item
+# (`"purlis_x::m"`) is in `[outside]`; and every child module a read source declares
+# (`mod x;`, its tests aside) must be read too.
 
 paths = [
   # The verdict.
@@ -86,9 +90,13 @@ paths = [
   "crates/purlis-core/src/handoff.rs",
   "crates/purlis-core/src/names.rs",
   "crates/purlis-core/src/names/",
+  # What the readers call in the workspace's other crates.
+  "crates/skills/src/fence.rs",
+  "crates/unicode/src/",
 ]
 
-# Modules a listed source names that read no command line, each with why.
+# Modules, and items of the workspace's other crates, a listed source names that read no command
+# line, each with why.
 [outside]
 active = "which workspace and persona a command acts on when none is named: plane state"
 askrisk = "what a yes risks, read from the project's settings file"
@@ -112,7 +120,7 @@ hookstate = "the hooks' machine-local state, and an id made a filename"
 hookwire = "carries an ask to the app over its socket"
 inventory = "the plane's list of repos, read from its file"
 machine = "what purlis keeps outside a plane: config and stores"
-memstore = "the memory store; the readers take only `is_python_space` and `py_strip`, which it re-exports from `purlis-skills`"
+memstore = "the memory store; the readers take only `is_python_space` and `py_strip`, which it re-exports from `purlis_skills::fence`, listed on its own"
 panel = "what a panel may draw, for a handoff's text"
 personagrant = "whether a file is executable, and a persona's own scripts: files, not the line"
 personas = "persona definitions, read from their files"
@@ -121,6 +129,7 @@ plane = "finds the plane's root from a folder"
 plugin = "the bundled plugin's names, as constants"
 profiles = "a harness profile's home folder"
 programs = "looks up on PATH a program word the reader has already taken"
+"purlis_linux_sandbox::refusal" = "the type of a call the Linux supervisor refused, and the channel that tells it: data, it reads no line"
 pyjson = "writes the verdict's JSON; reads no line"
 reopen = "labels of what was open at the last quit, for a handoff's text"
 rewrite = "writes plane files whole; writes, reads no line"

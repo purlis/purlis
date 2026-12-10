@@ -2305,9 +2305,10 @@ fn is_a_test_source(rel: &str) -> bool {
     rel.contains("tests")
 }
 
-/// Every source the reader path list holds that is not a test's, as its path under `src` and its
-/// text: each listed `.rs` file, and each `.rs` file anywhere under a listed folder.
-fn reader_sources(src: &Path, paths: &[String]) -> Vec<(String, String)> {
+/// Every source the reader path list holds under `prefix` (a crate's `src/`, as the list spells
+/// it) that is not a test's, as its path under `src` (that folder on disk) and its text: each
+/// listed `.rs` file, and each `.rs` file anywhere under a listed folder.
+fn reader_sources(src: &Path, prefix: &str, paths: &[String]) -> Vec<(String, String)> {
     fn under(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -2324,7 +2325,7 @@ fn reader_sources(src: &Path, paths: &[String]) -> Vec<(String, String)> {
     }
     let mut found = Vec::new();
     for path in paths {
-        let Some(rel) = path.strip_prefix("crates/purlis-core/src/") else {
+        let Some(rel) = path.strip_prefix(prefix) else {
             continue;
         };
         let full = src.join(rel);
@@ -2344,12 +2345,135 @@ fn reader_sources(src: &Path, paths: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The workspace's other `purlis-*` crates, by the name Rust code gives them (`purlis_skills`),
+/// each with its folder (`crates/skills`), as each `crates/*/Cargo.toml` names its package.
+fn sibling_crates(root: &Path) -> BTreeMap<String, String> {
+    let mut crates = BTreeMap::new();
+    let Ok(dir) = std::fs::read_dir(root.join("crates")) else {
+        return crates;
+    };
+    for entry in dir.filter_map(Result::ok) {
+        let manifest: Option<toml::Table> =
+            std::fs::read_to_string(entry.path().join("Cargo.toml"))
+                .ok()
+                .and_then(|text| text.parse().ok());
+        let name = manifest
+            .as_ref()
+            .and_then(|m| m.get("package"))
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+            .map(|name| name.replace('-', "_"));
+        if let Some(name) = name.filter(|n| n.starts_with("purlis_") && n != "purlis_core") {
+            let folder = format!("crates/{}", entry.file_name().to_string_lossy());
+            crates.insert(name, folder);
+        }
+    }
+    crates
+}
+
+/// What `text` names of a crate in `crates` outside its tests and its comments, as the crate and
+/// the item at its top (`purlis_skills::fence::lines` is `("purlis_skills", "fence")`; a bare
+/// `purlis_x` or `purlis_x::{self}` is the crate's root, an empty item), the names of a
+/// `use purlis_x::{…}` group included. A name inside another path (`a::purlis_x`) is not one.
+fn crate_items_named(text: &str, crates: &BTreeMap<String, String>) -> BTreeSet<(String, String)> {
+    let code = outside_tests(text);
+    let mut named = BTreeSet::new();
+    for (at, _) in code.char_indices() {
+        let rest = &code[at..];
+        if !rest.starts_with("purlis_") {
+            continue;
+        }
+        let before = code[..at].trim_end_matches("::").chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':') {
+            continue;
+        }
+        let name = word(rest);
+        if !crates.contains_key(&name) {
+            continue;
+        }
+        let items = match rest[name.len()..].strip_prefix("::") {
+            Some(path) => match path.strip_prefix('{') {
+                Some(group) => group_items(group),
+                None => vec![word(path)],
+            },
+            None => vec![String::new()],
+        };
+        named.extend(items.into_iter().map(|item| {
+            let item = if item == "self" { String::new() } else { item };
+            (name.clone(), item)
+        }));
+    }
+    named
+}
+
+/// The source that holds `item` at the top of the crate whose `src/` is `src` (a path from the
+/// repository's root, `crates/skills/src`): its module's file, or the crate's `lib.rs` for an
+/// item that is no module (`purlis_unicode::default_ignorable`) or the crate's root.
+fn crate_item_source(root: &Path, src: &str, item: &str) -> String {
+    if !item.is_empty() {
+        for file in [format!("{src}/{item}.rs"), format!("{src}/{item}/mod.rs")] {
+            if root.join(&file).is_file() {
+                return file;
+            }
+        }
+    }
+    format!("{src}/lib.rs")
+}
+
+/// The child modules `text`, the source at `rel` (a path from the repository's root), declares
+/// out of line (`mod x;`) outside its tests, each as the files that may hold it: `x.rs` or
+/// `x/mod.rs` in `rel`'s own folder (in the folder `rel` is in, for a `lib.rs`, `main.rs` or
+/// `mod.rs`), or a `#[path]`'s file. A test module (one under `#[cfg(test)]`, or named for tests)
+/// is not one.
+fn child_modules(rel: &str, text: &str) -> Vec<Vec<String>> {
+    let (folder, file) = rel.rsplit_once('/').unwrap_or(("", rel));
+    let own = if matches!(file, "lib.rs" | "main.rs" | "mod.rs") {
+        folder.to_owned()
+    } else {
+        rel.trim_end_matches(".rs").to_owned()
+    };
+    let code = outside_tests(text);
+    let lines: Vec<&str> = code.lines().map(str::trim).collect();
+    let mut children = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let line = ["pub(crate) ", "pub(super) ", "pub "]
+            .iter()
+            .find_map(|p| line.strip_prefix(p))
+            .unwrap_or(line);
+        let Some(name) = line.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) else {
+            continue;
+        };
+        let attributes: Vec<&str> = lines[..at]
+            .iter()
+            .rev()
+            .take_while(|l| l.starts_with("#["))
+            .copied()
+            .collect();
+        if name.contains("tests") || attributes.contains(&"#[cfg(test)]") {
+            continue;
+        }
+        let path = attributes.iter().find_map(|a| {
+            a.strip_prefix("#[path = \"")
+                .and_then(|p| p.strip_suffix("\"]"))
+        });
+        children.push(match path {
+            Some(path) => vec![format!("{folder}/{path}")],
+            None => vec![format!("{own}/{name}.rs"), format!("{own}/{name}/mod.rs")],
+        });
+    }
+    children
+}
+
 /// **The reader path list holds every module the verdict names** (O4, plan 2.5): every module a
 /// listed source names outside its tests (every listed file but a test's, and every file under a
 /// listed folder, a new one included), and every shell reader, is listed (its file, its folder if
 /// it has one, and its `<module>_*` siblings but tests) or exempted with a reason in `[outside]`;
-/// every exemption names a module a listed source names; and every listed path exists. A module
-/// the verdict comes to call joins the marker rule with it, or says why not.
+/// every item of another workspace crate a listed source names (`purlis_skills::fence`) is
+/// listed (its module's file, or the crate's `lib.rs`, or a folder above it) or its crate or
+/// item is in `[outside]`, and a listed source of such a crate is read the same way; every child
+/// module a read source declares out of line (`mod x;`) is read; every exemption names a module
+/// or crate a listed source names; and every listed path exists. A module the verdict comes to
+/// call joins the marker rule with it, or says why not.
 #[test]
 fn the_reader_path_list_holds_every_module_the_verdict_names() {
     purlis_core::unsteered!();
@@ -2385,7 +2509,7 @@ fn the_reader_path_list_holds_every_module_the_verdict_names() {
         r.bump(Key::Cases);
         r.add(Key::Missing, u64::from(!root.join(path).exists()));
     }
-    let sources = reader_sources(&src, &paths);
+    let sources = reader_sources(&src, "crates/purlis-core/src/", &paths);
     // `toolgate.rs` is read whether or not it is listed: the list cannot drop the verdict itself.
     r.bump(Key::Cases);
     r.add(
@@ -2439,9 +2563,62 @@ fn the_reader_path_list_holds_every_module_the_verdict_names() {
         let unlisted = wanted.into_iter().filter(|w| !listed(w.clone())).count();
         r.add(Key::Unlisted, unlisted as u64);
     }
+    // The workspace's other crates: what a listed source names of one (`purlis_skills::fence`)
+    // is listed (the item's module file, or the crate's `lib.rs`, or a folder above it), or the
+    // crate (`purlis_x`) or the item (`"purlis_x::m"`) is in `[outside]`. A listed source of
+    // such a crate is read the same way, and its `crate::m` names an item of its own crate.
+    let crates = sibling_crates(&root);
+    let mut read: Vec<(String, String)> = sources
+        .iter()
+        .map(|(rel, text)| (format!("crates/purlis-core/src/{rel}"), text.clone()))
+        .collect();
+    let mut items: BTreeSet<(String, String)> = sources
+        .iter()
+        .flat_map(|(_, text)| crate_items_named(text, &crates))
+        .collect();
+    for (name, folder) in &crates {
+        let prefix = format!("{folder}/src/");
+        for (rel, text) in reader_sources(&root.join(&prefix), &prefix, &paths) {
+            items.extend(crate_items_named(&text, &crates));
+            items.extend(
+                modules_named(&rel, &text)
+                    .into_iter()
+                    .map(|m| (name.clone(), m)),
+            );
+            read.push((format!("{prefix}{rel}"), text));
+        }
+    }
+    let is_read = |path: &str| {
+        paths
+            .iter()
+            .any(|p| p == path || (p.ends_with('/') && path.starts_with(p.as_str())))
+    };
+    let mut crate_keys = BTreeSet::new();
+    for (name, item) in &items {
+        r.bump(Key::Cases);
+        let key = format!("{name}::{item}");
+        crate_keys.insert(name.clone());
+        crate_keys.insert(key.clone());
+        if outside.contains(name) || outside.contains(&key) {
+            continue;
+        }
+        let source = crate_item_source(&root, &format!("{}/src", crates[name]), item);
+        r.add(Key::Unlisted, u64::from(!is_read(&source)));
+    }
+    // Every child module a read source declares out of line is read too, so a file nested under
+    // a listed one cannot hide (`mod x;` in `fence.rs` would be `fence/x.rs`).
+    let read_paths: BTreeSet<&str> = read.iter().map(|(path, _)| path.as_str()).collect();
+    for (path, text) in &read {
+        for child in child_modules(path, text) {
+            r.bump(Key::Cases);
+            let seen = child.iter().any(|c| read_paths.contains(c.as_str()));
+            r.add(Key::Unlisted, u64::from(!seen));
+        }
+    }
     for module in &outside {
         r.bump(Key::Cases);
-        r.add(Key::Missing, u64::from(!named.contains(module)));
+        let used = named.contains(module) || crate_keys.contains(module);
+        r.add(Key::Missing, u64::from(!used));
     }
     // The reading of names, on texts of its own: `use crate::{…}` groups, a `super::` that
     // reaches the crate's top and one that does not, a test-only line that is not a module (read)
@@ -2467,16 +2644,73 @@ fn the_reader_path_list_holds_every_module_the_verdict_names() {
         r.bump(Key::Cases);
         r.add(Key::Missed, u64::from(seen != want));
     }
+    // A sibling crate's names: a path, a `use` group with `self`, a `::`-rooted path; not one
+    // inside another path, in a comment, in a test module, or a longer word.
+    let two: BTreeMap<String, String> = [
+        ("purlis_skills", "crates/skills"),
+        ("purlis_unicode", "crates/unicode"),
+    ]
+    .into_iter()
+    .map(|(n, f)| (n.to_owned(), f.to_owned()))
+    .collect();
+    let seen: Vec<(String, String)> = crate_items_named(
+        "use purlis_skills::fence::{lines, split_lines};\nuse purlis_unicode::{self, tables::X};\n\
+         fn f() { ::purlis_unicode::default_ignorable('a'); a::purlis_skills::x(); }\n\
+         // purlis_skills::commented\nfn g() { purlis_dark; purlis_skills_more::y(); }\n\
+         #[cfg(test)]\nmod tests {\n    use purlis_skills::tested;\n}\n",
+        &two,
+    )
+    .into_iter()
+    .collect();
+    let want: Vec<(String, String)> = [
+        ("purlis_skills", "fence"),
+        ("purlis_unicode", ""),
+        ("purlis_unicode", "default_ignorable"),
+        ("purlis_unicode", "tables"),
+    ]
+    .into_iter()
+    .map(|(n, i)| (n.to_owned(), i.to_owned()))
+    .collect();
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(seen != want));
+    // A child module's files: beside a crate root and a module's own file, by `#[path]`; not a
+    // test module, under `#[cfg(test)]` or named for tests, nor an inline one.
+    let children: [(&str, &str, &[&[&str]]); 2] = [
+        (
+            "crates/x/src/lib.rs",
+            "pub mod a;\n#[cfg(test)]\nmod helpers;\nmod tests;\n#[path = \"c_impl.rs\"]\n\
+             mod c;\nmod d {\n}\n",
+            &[
+                &["crates/x/src/a.rs", "crates/x/src/a/mod.rs"],
+                &["crates/x/src/c_impl.rs"],
+            ],
+        ),
+        (
+            "crates/x/src/fence.rs",
+            "pub(super) mod inner;\n",
+            &[&[
+                "crates/x/src/fence/inner.rs",
+                "crates/x/src/fence/inner/mod.rs",
+            ]],
+        ),
+    ];
+    for (rel, text, want) in children {
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(child_modules(rel, text) != want));
+    }
     // A new source under a listed folder is read, and a test's is not.
     let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle: a folder"));
     let made = std::fs::create_dir_all(dir.path().join("gate/inner")).is_ok()
         && std::fs::write(dir.path().join("gate/inner/added.rs"), "use crate::q;\n").is_ok()
         && std::fs::write(dir.path().join("gate/tests.rs"), "use crate::t;\n").is_ok();
-    let read: Vec<String> =
-        reader_sources(dir.path(), &["crates/purlis-core/src/gate/".to_owned()])
-            .into_iter()
-            .map(|(rel, _)| rel)
-            .collect();
+    let read: Vec<String> = reader_sources(
+        dir.path(),
+        "crates/purlis-core/src/",
+        &["crates/purlis-core/src/gate/".to_owned()],
+    )
+    .into_iter()
+    .map(|(rel, _)| rel)
+    .collect();
     r.bump(Key::Cases);
     r.add(
         Key::Missed,
