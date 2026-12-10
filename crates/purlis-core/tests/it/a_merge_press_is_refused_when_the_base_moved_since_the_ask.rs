@@ -186,6 +186,9 @@ fn a_press_whose_base_read_fails_merges_nothing() {
     );
     assert_eq!(forge.merged(), 0);
     assert_eq!(holds.every().len(), 1, "the ask still waits");
+    // A read that failed showed nothing moved: the ask keeps its mark, and a press once the
+    // forge answers again reads the base afresh before anything merges.
+    assert!(holds.every()[0].asked, "a failed read is no change");
 }
 
 /// A re-read (the window's, a press's or the watch's) that finds the request into another base

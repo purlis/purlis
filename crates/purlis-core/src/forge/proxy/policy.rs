@@ -57,6 +57,13 @@ pub enum Refusal {
     /// A milestone (`milestoneId`) the forge does not place in the repo of the issue or pull
     /// request the mutation writes: one it cannot place, or another repo's (#8360).
     MilestoneNotCarried,
+    /// **A request moved to another base while a merge ask waits on it** (#9444): GitHub's
+    /// `PATCH pulls/{n}` with `base` or `updatePullRequest` with `baseRefName`, GitLab's `PUT
+    /// merge_requests/{iid}` with `target_branch` or `mergeRequestUpdate` with `targetBranch`.
+    /// The person's press merges at the base the ask was raised at, and neither forge's merge
+    /// call can be held to a base, so a retarget then could merge into a base the person never
+    /// approved. One whose request purlis cannot name is refused too.
+    RetargetWhileAsked,
     /// A pull request or issue edit by GraphQL that asks for more than the REST write does
     /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
     /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
@@ -217,6 +224,9 @@ impl Refusal {
                 "set labels through the API's labels field, not a /label, /unlabel or /relabel line, and leave other quick actions out of the text",
             ),
             Self::LabelById => Some("name labels in the API's labels field, not by id"),
+            Self::RetargetWhileAsked => Some(
+                "a merge ask waits on this request in the window, so a chat does not change its base while it waits: ask the person to withdraw the ask (Don't merge) first, or retarget once it is settled and ask for the merge again",
+            ),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
             ),
@@ -732,6 +742,8 @@ pub struct ChatPolicy {
     held_names: Option<HeldNames>,
     /// Where the workflows a chat may dispatch in a repo are read, at each dispatch (#8381).
     dispatchable: Option<DispatchableWorkflows>,
+    /// Where a retarget asks whether a merge ask waits on its request (#9444).
+    waiting: Option<WaitingMerges>,
 }
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
@@ -764,6 +776,12 @@ pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> bool + Send + Sync>;
 /// project drops from its list is refused on the very next one. An empty list, or no source at
 /// all, dispatches nothing.
 pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
+
+/// **Whether a merge ask waits on a request** (#9444), `(host, port, repo path, number)`: asked at
+/// **every** edit that moves a request to another base, and never kept, so an ask raised a moment
+/// ago is seen at once. Yes refuses the edit ([`Refusal::RetargetWhileAsked`]). With no source,
+/// no merge is held for the chat's project, and the edit is carried.
+pub type WaitingMerges = Arc<dyn Fn(&str, u16, &str, u64) -> bool + Send + Sync>;
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -810,7 +828,46 @@ impl ChatPolicy {
             held: None,
             held_names: None,
             dispatchable: None,
+            waiting: None,
         }
+    }
+
+    /// Ask `waiting` whether a merge ask waits on a request, at each edit that retargets one
+    /// ([`WaitingMerges`], #9444).
+    #[must_use]
+    pub fn with_waiting_merges(mut self, waiting: WaitingMerges) -> Self {
+        self.waiting = Some(waiting);
+        self
+    }
+
+    /// **A retarget is refused while a merge ask waits on its request** (#9444): each request
+    /// `retargets` names is asked of [`WaitingMerges`] by its repo's path and number on `host`
+    /// (the forge at `host` and `port`).
+    /// One it cannot name, or whose pull request the forge does not place, is refused: fail
+    /// closed. With no source, every one is carried.
+    fn no_merge_waits(
+        &self,
+        kind: Kind,
+        host: &str,
+        port: u16,
+        retargets: &[graphql::Retarget],
+        objects: &dyn ObjectRepo,
+    ) -> Result<(), Refusal> {
+        let Some(waiting) = &self.waiting else {
+            return Ok(());
+        };
+        for retarget in retargets {
+            let named = match retarget {
+                graphql::Retarget::Node(id) => objects.pull_of(kind, host, port, id).ok().flatten(),
+                graphql::Retarget::Number { path, number } => Some((path.clone(), *number)),
+                graphql::Retarget::Unnamed => None,
+            };
+            match named {
+                Some((path, number)) if !waiting(host, port, &path, number) => {}
+                _ => return Err(Refusal::RetargetWhileAsked),
+            }
+        }
+        Ok(())
     }
 
     /// Ask `held` whether this chat holds a pull request's head in a branch folder of its own,
@@ -1508,6 +1565,7 @@ impl ChatPolicy {
                     repo: r.path.clone(),
                 })
                 .collect();
+            self.no_merge_waits(kind, &first.host, first.port, &decided.retargets, objects)?;
             let (repo_id, repo) = match touched.first() {
                 Some(one) => (one.repo_id, one.repo.clone()),
                 None => (None, String::new()),
@@ -1565,6 +1623,11 @@ impl ChatPolicy {
                 &|r, file| self.dispatches(r, file),
                 merging,
             )?;
+            if let Some(number) = rest::retargets(kind, method, &rel, &target, parsed.as_ref()) {
+                let path = repo.path.clone();
+                let named = [graphql::Retarget::Number { path, number }];
+                self.no_merge_waits(kind, &repo.host, repo.port, &named, objects)?;
+            }
             let mut parsed = parsed;
             // A dispatch's `ref` is sent as `refs/heads/<branch>`, the branch that was checked
             // (#8381, N1).
