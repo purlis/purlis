@@ -402,3 +402,199 @@ fn a_removal_or_rename_leaves_an_unreadable_file_and_keeps_a_newer_ones_keys() {
         serde_json::json!({"version": 2, "teams": {"a": 1}, "pools": {"build-box": {"x": 1}}})
     );
 }
+
+/// R-019: an entry already there for a name is forgotten as a pool is added under it, a Docker
+/// pool or a cluster pool, so the pool starts from defaults whatever left the entry (a removal
+/// by an older purlis, or a file restored from elsewhere), and every other pool's stays.
+#[test]
+fn a_pool_added_under_a_name_with_an_entry_starts_from_defaults() {
+    let config = tempfile::tempdir().unwrap();
+    put(
+        config.path(),
+        r#"{"version": 1, "pools": {
+            "build-box": {"someTries": 7},
+            "team": {"someSource": "link"},
+            "laptop": {"someTries": 2}
+        }}"#,
+    );
+    crate::runners::record_pool(
+        config.path(),
+        &crate::runners::tests::pool("build-box", crate::runners::Set::default()),
+    )
+    .unwrap();
+
+    crate::runners::tests::a_cluster_pool_in(config.path());
+    let team = crate::runners::cluster_pools(config.path())
+        .unwrap()
+        .remove(0);
+    // Its record alone goes, as an older purlis's removal leaves it: the entry stays.
+    std::fs::remove_file(crate::machine::dir(config.path()).join(crate::machine::RUNNERS_FILE))
+        .unwrap();
+    crate::runners::record_cluster_pool_locked(
+        config.path(),
+        &team,
+        &crate::runners::lock(config.path()),
+    )
+    .unwrap();
+
+    assert_eq!(
+        the_file(config.path()),
+        serde_json::json!({"version": 1, "pools": {"laptop": {"someTries": 2}}})
+    );
+    let read = read_with(config.path(), KEYS_HERE);
+    for pool in ["build-box", "team"] {
+        for key in KEYS_HERE {
+            assert_eq!(
+                in_force(&read, pool, key),
+                InForce {
+                    value: (key.default)(),
+                    from: Source::Default
+                },
+                "{pool}'s {}",
+                key.name
+            );
+        }
+    }
+}
+
+/// R-019: a removal while the file cannot be read (`0640` after a restore) leaves the pool's
+/// entry, and a pool added under the name once the file is readable again starts from defaults.
+#[test]
+fn a_pool_removed_while_the_file_is_unreadable_and_added_again_starts_from_defaults() {
+    let config = tempfile::tempdir().unwrap();
+    let path = put(
+        config.path(),
+        r#"{"version": 1, "pools": {"build-box": {"someTries": 7}}}"#,
+    );
+    crate::runners::record_pool(
+        config.path(),
+        &crate::runners::tests::pool("build-box", crate::runners::Set::default()),
+    )
+    .unwrap();
+    put(
+        config.path(),
+        r#"{"version": 1, "pools": {"build-box": {"someTries": 7}}}"#,
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    crate::runners::forget_pool(config.path(), "build-box").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        in_force(&read_with(config.path(), KEYS_HERE), "build-box", &TRIES),
+        set(serde_json::json!(7)),
+        "the removal could not forget it"
+    );
+
+    crate::runners::record_pool(
+        config.path(),
+        &crate::runners::tests::pool("build-box", crate::runners::Set::default()),
+    )
+    .unwrap();
+    assert_eq!(
+        in_force(&read_with(config.path(), KEYS_HERE), "build-box", &TRIES),
+        InForce {
+            value: serde_json::json!(3),
+            from: Source::Default
+        }
+    );
+}
+
+/// Every key accepts its own default and its own safe value, so a pool on either reads back as
+/// set; the keys these tests make are held to it beside the keys this build ships.
+#[test]
+fn every_key_accepts_its_default_and_its_safe_value() {
+    for key in KEYS.iter().chain(KEYS_HERE) {
+        assert!((key.accepts)(&(key.default)()), "{}'s default", key.name);
+        assert!((key.accepts)(&(key.safe)()), "{}'s safe value", key.name);
+    }
+}
+
+/// A link at the file's name is not read, wherever it points, and is never written through:
+/// every pool acts on safe values, and a removal or rename leaves what it points at as it was.
+#[test]
+fn a_link_at_the_files_name_is_unreadable_and_never_written_through() {
+    let config = tempfile::tempdir().unwrap();
+    let path = put(config.path(), "{}");
+    std::fs::remove_file(&path).unwrap();
+    let elsewhere = config.path().join("elsewhere.json");
+    let text = r#"{"version": 1, "pools": {"build-box": {"someTries": 7}}}"#;
+    std::fs::write(&elsewhere, text).unwrap();
+    std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+
+    let read = read_with(config.path(), KEYS_HERE);
+    assert!(matches!(&read.file, File::Unreadable(why) if why.contains("link")), "{:?}", read.file);
+    assert_eq!(
+        in_force(&read, "build-box", &TRIES).from,
+        Source::FileUnreadable
+    );
+    crate::runners::forget_pool(config.path(), "build-box").unwrap();
+    assert!(
+        rename_locked(
+            config.path(),
+            "build-box",
+            "big-box",
+            &crate::runners::lock(config.path())
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), text);
+    assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+}
+
+/// A file longer than [`AT_MOST`] is not read: every pool acts on safe values, and it is said.
+#[test]
+fn a_pool_code_file_longer_than_its_limit_is_unreadable() {
+    let config = tempfile::tempdir().unwrap();
+    let entry = r#""build-box": {"someTries": 7}"#;
+    let padding = " ".repeat(usize::try_from(AT_MOST).unwrap());
+    put(
+        config.path(),
+        &format!(r#"{{"version": 1, "pools": {{{entry}}}}}{padding}"#),
+    );
+    let read = read_with(config.path(), KEYS_HERE);
+    assert!(
+        matches!(&read.file, File::Unreadable(why) if why.contains("longer than")),
+        "{:?}",
+        read.file
+    );
+    assert_eq!(
+        in_force(&read, "build-box", &TRIES).from,
+        Source::FileUnreadable
+    );
+}
+
+/// A change that would leave the file longer than [`AT_MOST`] is refused, and the file stays as
+/// it was: purlis never writes a file it would not read back.
+#[test]
+fn a_change_that_would_leave_the_file_past_its_limit_is_refused() {
+    let config = tempfile::tempdir().unwrap();
+    // Written compact, just within the limit; written as purlis writes, indented, past it.
+    let shell = r#"{"version":1,"pools":{}}"#.len();
+    let mut entries: Vec<String> = Vec::new();
+    let mut length = shell;
+    loop {
+        let entry = format!(r#""pool-{}":{{"someTries":7}}"#, entries.len());
+        let more = entry.len() + usize::from(!entries.is_empty());
+        if (length + more) as u64 > AT_MOST {
+            break;
+        }
+        length += more;
+        entries.push(entry);
+    }
+    let text = format!(r#"{{"version":1,"pools":{{{}}}}}"#, entries.join(","));
+    assert_eq!(text.len(), length);
+    put(config.path(), &text);
+    assert_eq!(read_with(config.path(), KEYS_HERE).file, File::Read);
+    let refused = rename_locked(
+        config.path(),
+        "pool-0",
+        "pool-renamed",
+        &crate::runners::lock(config.path()),
+    )
+    .expect_err("past the limit");
+    assert!(refused.to_string().contains("longer than"), "{refused}");
+    assert_eq!(
+        std::fs::read_to_string(crate::machine::dir(config.path()).join(FILE)).unwrap(),
+        text
+    );
+}
