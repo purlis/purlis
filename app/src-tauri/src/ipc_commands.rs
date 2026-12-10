@@ -401,6 +401,7 @@ macro_rules! app_commands {
                 agentidentity::agent_identities,
                 agentidentity::agent_identity_remove,
                 gitlabaccess::gitlab_access_list,
+                lockshown::lock_shown,
                 gitlabaccess::gitlab_access_remove,
                 forgepkce::forge_pkce_sign_in,
                 forgepkce::forge_pkce_sign_in_cancel,

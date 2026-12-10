@@ -1329,6 +1329,14 @@ impl HeldSinks for AppHeldSinks {
         }
     }
 
+    fn merge_waits(&self, project: &Path, host: &str, port: u16, repo: &str, number: u64) -> bool {
+        use tauri::Manager as _;
+        self.app
+            .state::<crate::planes::Planes>()
+            .held_at(project)
+            .is_some_and(|held| held.merge_holds().waits_on(host, port, repo, number))
+    }
+
     fn push_gate(
         &self,
         project: &Path,

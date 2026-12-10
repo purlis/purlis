@@ -182,6 +182,9 @@ fn read_request(body: &[u8]) -> Option<(String, serde_json::Map<String, Json>)> 
 pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
     // The mutations that take only label ids (`addLabelsToLabelable`, `mergeRequestSetLabels`,
     // `issueSetLabels`…) are not on the list: the proxy cannot read a label's name from its id.
+    // Nor is `requestReviews` (part of #7795): the route places no user or team id, so the form
+    // it could check named no one, and with `union` absent or false that clears the requested
+    // set. REST's `POST pulls/{n}/requested_reviewers` adds, and is the way.
     const GITHUB: &[&str] = &[
         "createPullRequest",
         "updatePullRequest",
@@ -190,7 +193,6 @@ pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
         "markPullRequestReadyForReview",
         "convertPullRequestToDraft",
         "updatePullRequestBranch",
-        "requestReviews",
         "addComment",
         "updateIssueComment",
         "addPullRequestReviewComment",
@@ -208,6 +210,9 @@ pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
         "mergeRequestUpdate",
         "mergeRequestSetDraft",
         "mergeRequestSetAssignees",
+        // G9b-F (rows 19 and 35): read by [`check_merge_request_set`].
+        "mergeRequestSetReviewers",
+        "mergeRequestSetMilestone",
         "createNote",
         "updateNote",
         "createDiffNote",
@@ -478,6 +483,93 @@ fn check_pull_request_edit(
     } else {
         Err(Refusal::GraphqlEditNotCarried)
     }
+}
+
+/// Whether `val` holds `key` as a field, at any depth, set to anything but `null`.
+fn sets_non_null(val: &Val, key: &str) -> bool {
+    match val {
+        Val::Obj(fields) => fields
+            .iter()
+            .any(|(k, v)| (k == key && !matches!(v, Val::Null)) || sets_non_null(v, key)),
+        Val::List(items) => items.iter().any(|v| sets_non_null(v, key)),
+        _ => false,
+    }
+}
+
+/// **GitLab's `mergeRequestSetReviewers` and `mergeRequestSetMilestone`** (G9b-F, rows 19 and
+/// 35 of the GitLab gap census), carried with GitHub's bounds. Its one argument is `input`, an
+/// object naming one merge request by `projectPath` and `iid` (which [`Context::check_scoped`]
+/// ties to the chat's own project), with `clientMutationId` and:
+///
+/// - **for reviewers, `reviewerUsernames` and `operationMode: APPEND`.** A chat on GitHub adds
+///   reviewers by login (REST's `POST pulls/{n}/requested_reviewers`), and the `DELETE` that
+///   removes one is not carried; so here reviewers are only added: `REPLACE` (GitLab's default,
+///   which drops every reviewer not named) and `REMOVE` are refused. Each name must have the
+///   shape of a GitLab username ([`is_username`]), and at least one is named.
+/// - **for the milestone, `milestoneId`**: an id, which [`Context::check_milestones`] places in
+///   the same project (#9446), or `null`, which clears it as GitHub's `milestoneId: null` does.
+///
+/// Anything else, a key either mutation takes elsewhere included, is
+/// [`Refusal::GraphqlEditNotCarried`], as an `updatePullRequest` key REST's edit lacks is.
+fn check_merge_request_set(
+    name: &str,
+    arguments: &[(String, Value<'_, String>)],
+    vars: &Vars<'_>,
+) -> Result<(), Refusal> {
+    let refused = Err(Refusal::GraphqlEditNotCarried);
+    let [(argument, value)] = arguments else {
+        return refused;
+    };
+    let input = match vars.resolve(value) {
+        Ok(Val::Obj(fields)) if argument == "input" => fields,
+        _ => return refused,
+    };
+    let reviewers = name == "mergeRequestSetReviewers";
+    let (mut project, mut iid, mut named, mut appends) = (false, false, false, false);
+    for (key, val) in &input {
+        let carried = match key.as_str() {
+            "projectPath" => {
+                project = matches!(val, Val::Str(_));
+                project
+            }
+            "iid" => {
+                iid = matches!(val, Val::Str(_));
+                iid
+            }
+            "clientMutationId" => matches!(val, Val::Str(_) | Val::Null),
+            "reviewerUsernames" if reviewers => {
+                named = matches!(val, Val::List(names) if !names.is_empty()
+                    && names.iter().all(|n| matches!(n, Val::Str(n) if is_username(n))));
+                named
+            }
+            "operationMode" if reviewers => {
+                appends = matches!(val, Val::Str(mode) | Val::Enum(mode) if mode == "APPEND");
+                appends
+            }
+            MILESTONE_KEY if !reviewers => matches!(val, Val::Str(_) | Val::Null),
+            _ => false,
+        };
+        if !carried {
+            return refused;
+        }
+    }
+    if project && iid && (!reviewers || (named && appends)) {
+        Ok(())
+    } else {
+        refused
+    }
+}
+
+/// Whether `name` has the shape of a GitLab username: 1 to 255 ASCII letters, digits, `_`, `.`
+/// and `-`, not starting with `-` or `.` and not ending with `.`. Its shape only: whether
+/// someone has it is the forge's to say.
+fn is_username(name: &str) -> bool {
+    (1..=255).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        && !name.starts_with(['-', '.'])
+        && !name.ends_with('.')
 }
 
 /// Whether `val` holds any of `keys` as a field, at any depth.
@@ -787,9 +879,12 @@ fn named_mutation_refusal(name: &str) -> Refusal {
     if n == "addlabelstolabelable" || n == "removelabelsfromlabelable" {
         return Refusal::LabelById;
     }
+    // Review requests go by REST, which adds and never removes (part of #7795).
     if n == "addassigneestoassignable"
         || n == "removeassigneesfromassignable"
         || n == "replaceactorsforassignable"
+        || n == "requestreviews"
+        || n == "requestreviewsbylogin"
     {
         return Refusal::GraphqlEditNotCarried;
     }
@@ -881,6 +976,21 @@ pub(crate) struct Decided<'a> {
     /// object id tied to one), each once. Empty for a document that touches none (`viewer`). The
     /// credential is requested for each of these, never for a repo the document does not name.
     pub touched: Vec<&'a AllowedRepo>,
+    /// **Each request the document moves to another base** (#9444): an `updatePullRequest` with
+    /// a `baseRefName`, or a `mergeRequestUpdate` with a `targetBranch`, that is not `null`.
+    /// The policy refuses it where a merge ask waits on the request, or where it cannot be named.
+    pub retargets: Vec<Retarget>,
+}
+
+/// **A request a GraphQL document moves to another base** (#9444), as the document names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Retarget {
+    /// A GitHub pull request, by its node id, which the forge places.
+    Node(String),
+    /// A GitLab merge request: the recorded repo's path and its `iid`.
+    Number { path: String, number: u64 },
+    /// One the document does not name in a way purlis reads: refused.
+    Unnamed,
 }
 
 /// Decide a GraphQL request body. `repos` are the chat's repos that this host serves.
@@ -917,6 +1027,7 @@ pub(crate) fn decide<'a>(
         merging,
         fragments,
         touched: std::cell::RefCell::new(Vec::new()),
+        retargets: std::cell::RefCell::new(Vec::new()),
     };
     let mut class = Class::GraphqlQuery;
     for definition in &document.definitions {
@@ -967,7 +1078,11 @@ pub(crate) fn decide<'a>(
         .into_iter()
         .map(|at| repos[at])
         .collect();
-    Ok(Decided { class, touched })
+    Ok(Decided {
+        class,
+        touched,
+        retargets: ctx.retargets.into_inner(),
+    })
 }
 
 /// The index in `repos` of the one repo a search query names, or `None` when it is not a search
@@ -1368,6 +1483,8 @@ struct Context<'a, 'd> {
     fragments: HashMap<&'d str, &'d FragmentDefinition<'d, String>>,
     /// Indexes into `repos` of each repo the document named, once each, in the order met.
     touched: std::cell::RefCell<Vec<usize>>,
+    /// Each request a mutation moves to another base ([`Decided::retargets`]).
+    retargets: std::cell::RefCell<Vec<Retarget>>,
 }
 
 impl<'d> Context<'_, 'd> {
@@ -1702,6 +1819,17 @@ impl<'d> Context<'_, 'd> {
             if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
                 check_pull_request_edit(&field.arguments, vars)?;
             }
+            if self.kind == Kind::GitLab
+                && matches!(
+                    field.name.as_str(),
+                    "mergeRequestSetReviewers" | "mergeRequestSetMilestone"
+                )
+            {
+                check_merge_request_set(&field.name, &field.arguments, vars)?;
+            }
+            if let Some(retarget) = self.retarget(&field.name, &field.arguments, vars) {
+                self.retargets.borrow_mut().push(retarget);
+            }
             let mut ids = Vec::new();
             for (name, value) in &field.arguments {
                 let val = vars
@@ -1797,6 +1925,63 @@ impl<'d> Context<'_, 'd> {
             class = Some(Class::GraphqlMutation(field.name.clone()));
         }
         class.ok_or(Refusal::GraphqlUnknownMutation)
+    }
+
+    /// **The request a mutation moves to another base, if it moves one** (#9444): GitHub's
+    /// `updatePullRequest` that sets `baseRefName`, and GitLab's `mergeRequestUpdate` that sets
+    /// `targetBranch`, to anything but `null`. An argument that does not resolve names nothing.
+    fn retarget(
+        &self,
+        name: &str,
+        arguments: &[(String, Value<'d, String>)],
+        vars: &Vars<'_>,
+    ) -> Option<Retarget> {
+        let base_key = match (self.kind, name) {
+            (Kind::GitHub, "updatePullRequest") => "baseRefName",
+            (Kind::GitLab, "mergeRequestUpdate") => "targetBranch",
+            _ => return None,
+        };
+        let mut resolved = Vec::new();
+        for (key, value) in arguments {
+            match vars.resolve(value) {
+                Ok(val) => resolved.push((key.clone(), val)),
+                Err(()) => return Some(Retarget::Unnamed),
+            }
+        }
+        let val = Val::Obj(resolved);
+        if !sets_non_null(&val, base_key) {
+            return None;
+        }
+        let named = |key: &str| {
+            let mut out = Vec::new();
+            collect_named(key, &val, &mut out);
+            out
+        };
+        Some(match self.kind {
+            Kind::GitHub => match named("pullRequestId").as_slice() {
+                [id] => Retarget::Node(id.clone()),
+                _ => Retarget::Unnamed,
+            },
+            Kind::GitLab => {
+                let (paths, iids) = (named("projectPath"), named("iid"));
+                let number = match iids.as_slice() {
+                    [iid] if !iid.is_empty() && iid.bytes().all(|b| b.is_ascii_digit()) => {
+                        iid.parse::<u64>().ok()
+                    }
+                    _ => None,
+                };
+                let path = match paths.as_slice() {
+                    [path] => normalise_repo_path(self.kind, path)
+                        .ok()
+                        .filter(|path| self.repos.iter().any(|r| r.path == *path)),
+                    _ => None,
+                };
+                match (path, number) {
+                    (Some(path), Some(number)) => Retarget::Number { path, number },
+                    _ => Retarget::Unnamed,
+                }
+            }
+        })
     }
 
     /// `updatePullRequestBranch` merges (or, with `updateMethod: REBASE`, rebases) the base into
