@@ -222,7 +222,7 @@ impl Refusal {
     pub fn advice(self) -> Option<&'static str> {
         match self {
             Self::QuickAction => Some(
-                "set labels through the API's labels field, not a /label, /unlabel or /relabel line, and leave other quick actions out of the text",
+                "of GitLab's quick actions only /label and /unlabel with labels by name (~bug, ~\"needs review\"), /assign_reviewer or /reviewer with @usernames, and /estimate with a duration (1d 4h) are carried, one action to a line: leave every other one out of the text, set a milestone through the API's milestone_id, and set other labels through the API's labels field",
             ),
             Self::LabelById => Some("name labels in the API's labels field, not by id"),
             Self::RetargetWhileAsked => Some(
