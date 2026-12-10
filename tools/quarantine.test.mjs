@@ -72,8 +72,21 @@ test("an entry naming the guard oracle's target is refused, and no run skips it"
     const text = `[[test]]\nid = "${id}"\nticket = 7056\nadded = "2026-12-10"\n`;
     assert.throws(() => nextestFilter(listed(text, PR)), /never quarantined/);
   }
-  for (const id of ["purlis-core::it guard_oracle_like", "purlis-core::guard_oracle_x a_test", "src/guard_oracle.test.ts > a > b"]) {
-    assert.ok(!namesTheOracle(id), id);
+  for (const id of ["purlis-core::it guard_oracle_like", "purlis-core::guard_oracle_x a_test", "purlis-core::it a_test guard_oracle"]) {
+    assert.ok(namesTheOracle(id), id);
+  }
+  assert.ok(!namesTheOracle("purlis-core::it a_flaky_test"));
+});
+
+test("a nextest id that is not a binary id and a test's name is refused, by the check and by the run", () => {
+  for (const id of ["purlis-core::it a_test)) | (all", "purlis-core::it a test", "purlis-core::it a_test(x)", "purlis-core::it", "purlis core::it a_test"]) {
+    const entries = [{ id, ticket: 7056, added: "2026-12-10" }];
+    assert.match(problemsWith(entries).join("\n"), /not a binary id and a test's name/, id);
+    const text = `[[test]]\nid = "${id}"\nticket = 7056\nadded = "2026-12-10"\n`;
+    assert.throws(() => nextestFilter(listed(text, PR)), /not a binary id and a test's name/, id);
+  }
+  for (const id of ["purlis-core::it a_flaky_test", "purlis-core a_module::a_test", "studio-probe::it a_test"]) {
+    assert.deepEqual(problemsWith([{ id, ticket: 7056, added: "2026-12-10" }]), [], id);
   }
 });
 
