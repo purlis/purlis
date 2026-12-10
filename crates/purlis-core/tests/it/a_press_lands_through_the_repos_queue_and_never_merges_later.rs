@@ -9,6 +9,10 @@
 //! GitLab clients over a recorded transport (`purlis_core::forge::recorded`), whose exchanges
 //! are the forge contract's recordings (`tests/forge_contract/`).
 //!
+//! The base is read again just before the merge or enqueue call, and a moved one merges
+//! nothing; after a merge, the merged request's base is read, and one other than the ask's is
+//! said (#9444).
+//!
 //! A press merges as the forge's own Merge button would (#8559): no call carries a commit
 //! subject or message of purlis's, so the forge writes its default text or the project's
 //! template, for a merge commit and a squash, merged now or through a queue or train.
@@ -118,6 +122,39 @@ fn github_pull() -> Value {
     github_pull_of(json!({"allow_merge_commit": true}))
 }
 
+/// The pull request, into `base`, in a repo that merges by a merge commit.
+fn github_pull_into(base: &str) -> Value {
+    rest(
+        None,
+        "repos/acme/api/pulls/12",
+        json!([]),
+        json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
+               "head": {"sha": HEAD},
+               "base": {"ref": base, "repo": {"allow_merge_commit": true}}}),
+    )
+}
+
+/// GitHub's merge of the pull request at [`HEAD`], by `method`.
+fn github_merge(method: &str) -> Value {
+    rest(
+        Some("PUT"),
+        "repos/acme/api/pulls/12/merge",
+        json!([{"text": ["merge_method", method]}, {"text": ["sha", HEAD]}]),
+        json!({"merged": true, "message": "Pull Request successfully merged"}),
+    )
+}
+
+/// GitHub's answer that the repo lands with no merge queue.
+fn github_no_queue() -> Vec<Value> {
+    let mut probe = recorded("github", "lands_through_queue");
+    probe[0]["reply"]["out"] = json!(
+        json!({"data": {"repository": {"pullRequest": {"id": "PR_kwDOAbc",
+               "isMergeQueueEnabled": false}}}})
+        .to_string()
+    );
+    probe
+}
+
 /// The pull request, in a repo whose merge settings are `repo`.
 fn github_pull_of(repo: Value) -> Value {
     rest(
@@ -135,6 +172,7 @@ fn a_press_on_a_repo_with_a_merge_queue_puts_the_request_in_the_queue() {
     purlis_core::unsteered!();
     let mut exchanges = vec![github_pull()];
     exchanges.extend(recorded("github", "lands_through_queue"));
+    exchanges.push(github_pull());
     exchanges.extend(recorded("github", "enqueue_at"));
     let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
     assert_eq!(merged, Ok(Merged::Queued));
@@ -153,13 +191,9 @@ fn a_press_on_a_repo_with_no_queue_merges_at_the_asks_head() {
     );
     let mut exchanges = vec![github_pull()];
     exchanges.extend(probe);
-    exchanges.push(rest(
-        Some("PUT"),
-        "repos/acme/api/pulls/12/merge",
-        json!([{"text": ["merge_method", "merge"]},
-               {"text": ["sha", HEAD]}]),
-        json!({"merged": true, "message": "Pull Request successfully merged"}),
-    ));
+    exchanges.push(github_pull());
+    exchanges.push(github_merge("merge"));
+    exchanges.push(github_pull());
     let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
     assert_eq!(merged, Ok(Merged::Now));
     assert!(holds.every().is_empty());
@@ -173,6 +207,7 @@ fn a_forge_that_sets_the_request_to_merge_later_is_an_error_and_the_ask_waits() 
     probe[0]["reply"]["out"] = json!(json!({"id": 3, "merge_trains_enabled": false}).to_string());
     let mut exchanges = vec![gitlab_request(false)];
     exchanges.extend(probe);
+    exchanges.push(gitlab_request(false));
     exchanges.push(rest(
         Some("PUT"),
         "projects/acme%2Fapi/merge_requests/12/merge",
@@ -204,16 +239,13 @@ fn a_squash_press_on_github_leaves_the_commit_text_to_the_repo() {
                "isMergeQueueEnabled": false}}}})
         .to_string()
     );
-    let mut exchanges = vec![github_pull_of(
-        json!({"allow_merge_commit": false, "allow_squash_merge": true}),
-    )];
+    let squashing =
+        || github_pull_of(json!({"allow_merge_commit": false, "allow_squash_merge": true}));
+    let mut exchanges = vec![squashing()];
     exchanges.extend(probe);
-    exchanges.push(rest(
-        Some("PUT"),
-        "repos/acme/api/pulls/12/merge",
-        json!([{"text": ["merge_method", "squash"]}, {"text": ["sha", HEAD]}]),
-        json!({"merged": true, "message": "Pull Request successfully merged"}),
-    ));
+    exchanges.push(squashing());
+    exchanges.push(github_merge("squash"));
+    exchanges.push(squashing());
     let (merged, holds, unspent) = pressed_as(Kind::GitHub, exchanges, true);
     assert_eq!(merged, Ok(Merged::Now));
     assert!(holds.every().is_empty());
@@ -237,12 +269,14 @@ fn a_squash_press_on_gitlab_leaves_both_commit_messages_to_the_project() {
     probe[0]["reply"]["out"] = json!(json!({"id": 3, "merge_trains_enabled": false}).to_string());
     let mut exchanges = vec![gitlab_request(true)];
     exchanges.extend(probe);
+    exchanges.push(gitlab_request(true));
     exchanges.push(rest(
         Some("PUT"),
         "projects/acme%2Fapi/merge_requests/12/merge",
         json!([{"typed": ["squash", "true"]}, {"text": ["sha", HEAD]}]),
         json!({"iid": 12, "state": "merged"}),
     ));
+    exchanges.push(gitlab_request(true));
     let (merged, holds, unspent) = pressed_as(Kind::GitLab, exchanges, true);
     assert_eq!(merged, Ok(Merged::Now));
     assert!(holds.every().is_empty());
@@ -254,6 +288,7 @@ fn a_press_on_gitlab_with_a_merge_train_adds_it_with_no_commit_text() {
     purlis_core::unsteered!();
     let mut exchanges = vec![gitlab_request(false)];
     exchanges.extend(recorded("gitlab", "lands_through_queue"));
+    exchanges.push(gitlab_request(false));
     exchanges.extend(recorded("gitlab", "enqueue_at"));
     let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
     assert_eq!(merged, Ok(Merged::Queued));
@@ -277,4 +312,80 @@ fn facts(squash: bool) -> purlis_core::mergehold::Facts {
         squash,
         read_at: 40,
     }
+}
+
+/// #9444: a retarget that lands after the press's first read, while it asks how the request
+/// lands, is caught by the read just before the merge call: nothing is merged, the ask waits,
+/// and the person is asked again before any press merges.
+#[test]
+fn a_base_moved_between_the_first_read_and_the_merge_call_merges_nothing() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(github_no_queue());
+    exchanges.push(github_pull_into("nightly"));
+    // Recorded, so a merge that was made would be spent; it must not be.
+    exchanges.push(github_merge("merge"));
+    let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
+    assert_eq!(
+        merged,
+        Err(NotMerged::BaseMoved {
+            was: "main".to_owned(),
+            now: "nightly".to_owned()
+        })
+    );
+    let waiting = holds.every();
+    assert_eq!(waiting.len(), 1, "the ask waits");
+    assert!(!waiting[0].asked, "asked of again before any press merges");
+    assert_eq!(unspent.len(), 1, "only the merge is left: {unspent:?}");
+    assert!(unspent[0].contains("pulls/12/merge"), "{unspent:?}");
+}
+
+/// #9444: the same on a repo that lands through a merge train: nothing is put in it.
+#[test]
+fn a_base_moved_before_the_enqueue_call_queues_nothing() {
+    purlis_core::unsteered!();
+    let mut moved = gitlab_request(false);
+    moved["reply"]["out"] = json!(
+        json!({"iid": 12, "sha": HEAD, "target_branch": "nightly", "squash_on_merge": false,
+               "title": "Add the parser", "author": {"username": "octo"}})
+        .to_string()
+    );
+    let mut exchanges = vec![gitlab_request(false)];
+    exchanges.extend(recorded("gitlab", "lands_through_queue"));
+    exchanges.push(moved);
+    let train = recorded("gitlab", "enqueue_at");
+    let trains = train.len();
+    exchanges.extend(train);
+    let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
+    assert!(
+        matches!(merged, Err(NotMerged::BaseMoved { .. })),
+        "{merged:?}"
+    );
+    assert_eq!(holds.every().len(), 1, "the ask waits");
+    assert_eq!(
+        unspent.len(),
+        trains,
+        "nothing put in the train: {unspent:?}"
+    );
+}
+
+/// #9444: a retarget that lands after the last read, between it and the merge, is seen when the
+/// merged request is read: the press says where it merged, for the app to tell the person.
+#[test]
+fn a_merge_into_another_base_than_the_asks_is_said() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(github_no_queue());
+    exchanges.push(github_pull());
+    exchanges.push(github_merge("merge"));
+    exchanges.push(github_pull_into("nightly"));
+    let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
+    assert_eq!(
+        merged,
+        Ok(Merged::NowInto {
+            base: "nightly".try_into().unwrap()
+        })
+    );
+    assert!(holds.every().is_empty(), "it merged: the ask is answered");
+    assert_eq!(unspent, Vec::<String>::new());
 }

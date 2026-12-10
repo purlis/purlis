@@ -422,6 +422,19 @@ pub trait HeldSinks: Send + Sync {
     ) -> Option<Arc<dyn PushGate>>;
     /// A chat's session closed: the quarantines of its waiting pushes go.
     fn forget(&self, _session: u32) {}
+    /// **Whether a merge ask of project `project` waits on request `number` of `repo` on the
+    /// forge at `host` and `port`** (#9444): asked before the route carries a chat's retarget of
+    /// it. No where the project holds no merges.
+    fn merge_waits(
+        &self,
+        _project: &Path,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _number: u64,
+    ) -> bool {
+        false
+    }
     /// **What chat `chat`'s merge stance reads of it on each ask** (#7729): its chain floor and
     /// whether the person's Accept reached it, from the records its hook's answer is made from,
     /// with `chain` its chain floor as the route is made. Where the app holds no such record,
@@ -1064,6 +1077,15 @@ impl ForgeRoutes {
                 owner_of: Box::new(move |host, repo_id, branch| {
                     owners.branch_owner(host, repo_id, branch)
                 }),
+            }));
+        }
+        // A request a merge ask waits on is not retargeted from a chat (#9444): the press merges
+        // into the base the ask was raised at, and no forge's merge call can be held to one.
+        {
+            let held = self.seams.held.clone();
+            let project = project.to_owned();
+            proxy = proxy.with_waiting_merges(Arc::new(move |host, port, repo, number| {
+                held.merge_waits(&project, host, port, repo, number)
             }));
         }
         // Held acts (ADR 0128 D8) are asked by the proxy itself, through the project's own
@@ -2135,6 +2157,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::QuickAction => "the text holds a quick action",
         Refusal::LabelById => "labels were named by id",
         Refusal::MilestoneNotCarried => "the milestone is not one of the same repo's",
+        Refusal::RetargetWhileAsked => {
+            "a merge ask waits on the request, so its base is not changed from a chat"
+        }
         Refusal::GraphqlEditNotCarried => {
             "the edit asks for more than a chat's pull request edit carries"
         }

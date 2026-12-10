@@ -1984,6 +1984,33 @@ fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
     }
 }
 
+/// A pool's code settings (D3, R-015) are the person's alone to set: a chat neither reads,
+/// writes nor replaces `pool-code.json`, under every name the config home has. The file is denied
+/// reading and writing, and the folder that holds it is denied writing, so no rename over it
+/// either.
+#[test]
+fn a_chat_can_neither_read_write_nor_replace_the_pool_code_file() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        let folders = paths(&denied, Class::HumanPowers, Access::Write);
+        for config in ["purlis", "charter"] {
+            let home = std::path::PathBuf::from(format!("/nonexistent-home/op/.config/{config}"));
+            let file = home.join(crate::poolcode::FILE);
+            assert!(
+                held.contains(&file),
+                "{os:?}: {} is not held",
+                file.display()
+            );
+            assert!(
+                folders.contains(&home),
+                "{os:?}: {} may be written, so the file could be replaced",
+                home.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
     // The native forge transport's ETag store holds raw answers the human's sign-in token
@@ -2001,6 +2028,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pools-not-warmed.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
             // When each of them ran (#3492).
@@ -2016,6 +2044,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-hours.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),

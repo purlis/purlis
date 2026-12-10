@@ -1601,7 +1601,7 @@ fn a_pools_profiles_leave_its_definition_digest_as_it_was() {
 }
 
 /// A cluster pool as purlis writes it, with its one runner, in `config`'s `runners.json`.
-fn a_cluster_pool_in(config: &Path) {
+pub(crate) fn a_cluster_pool_in(config: &Path) {
     let folder = purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config)).unwrap();
     let file = serde_json::json!({
         "version": 1,
