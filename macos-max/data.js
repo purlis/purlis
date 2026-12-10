@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796872561158,
+  "lastUpdate": 1796873804041,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -23696,6 +23696,126 @@ window.BENCHMARK_DATA = {
             "value": 133,
             "unit": "ms",
             "extra": "median of 10 switches: 149, 129, 121, 113, 134, 145, 129, 132, 141, 134 ms; worst 149 ms; commit b77c6201f9432b179cc0c4bca990ca4d1941fe67, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "068dcce32949c68aa7b27e765cb5f481014adc84",
+          "message": "Guard oracle: the gate on, per PR and nightly, with the marker rule (O4, part of #7056) (#9414)\n\n* Guard oracle gate (O4), red first: the checks, with every fix reverted and a seeded bad verdict\n\nThe marker rule, the seed refused on the runner, a zero clean floor, unparsed generated\nlines, the reader path list and the oracle's quarantine refusal, each as a check that fails\nhere. toolgate::verdict lets the plain index write through, so the per-PR oracle turns red.\nThe next commit removes the seed and puts the fixes in. Part of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E38AS68KBGES3JTYGVBQ8E\nPurlis-Persona: steward\n\n* Guard oracle gate (O4): the fixes, and the seeded verdict gone; the marker runs the whole list\n\nseeds_for refuses the marker in a merge group or on a push, and a seed of the run's own on the\nCI runner; the marker draws the whole public list on a pull request. A clean floor of 0 does\nnot read. A generated line bash cannot read fails the clean check, and the generator writes no\nassignment before a compound. The quarantine refuses the oracle. The reader path list holds\nconsentspelling. This commit carries the marker, so its run is the whole list's; the next\nremoves only the marker. Part of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E38AS68KBGES3JTYGVBQ8E\nPurlis-Persona: steward\n\n* Guard oracle gate (O4): remove the marker\n\nThe whole list ran green on the previous commit (seeds=4 on all four clean parts). Part of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E38AS68KBGES3JTYGVBQ8E\nPurlis-Persona: steward\n\n* Quarantine: refuse a nextest id of any other shape, and any id holding the oracle's name\n\nAn id's test-name part reached the nextest filterset as it was written, and\nonly the id's first word was compared with the oracle's target, so an id of\nanother shape could carry filter syntax past the check. Both the check and\nthe filterset now take a nextest id only in the shape\n`<crate>[::<target>] <test path>`, and refuse any id that holds\n`guard_oracle` wherever it falls.\n\nPart of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EJZ9F3ZJ52NW15SHKWWSR8\nPurlis-Persona: steward\n\n* Guard oracle: the reader list's drift check reads every listed source\n\nThe check read only toolgate.rs, so a module that a listed arm or shell\nreader calls could change how a line is read without the marker rule\nseeing it. It now reads every listed source that is not a test, and every\nsource under a listed folder (a new one included), reads `super::` names\nthat reach the crate's top as well as `crate::` ones, and cuts at\n`#[cfg(test)]` only where a test module's block opens.\n\nThe list gains the readers the deeper walk found (livesub, pypath,\ncasefold, gitconfig, cliname, extension/cli.rs, handoff.rs, names), and\n`[outside]` names each other module a listed source calls, with why it\nreads no command line.\n\nPart of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EJZ9F3ZJ52NW15SHKWWSR8\nPurlis-Persona: steward\n\n* Guard oracle: the reader list's drift check reads the workspace's other crates\n\nThe drift check read only `crate::` and `super::` names, so a reader in another\nworkspace crate was invisible: `purlis_skills::fence` (is_python_space, py_strip,\nlines, split_lines) and `purlis_unicode::default_ignorable` were unlisted.\n\nIt now also reads what a listed source names of a `purlis_*` crate\n(`purlis_x::m`, `use purlis_x::{…}`): the item's module file, or the crate's\nlib.rs for an item that is no module, must be listed or under a listed folder,\nor the crate or item exempted in `[outside]`. A listed source of such a crate is\nread the same way. Every child module a read source declares out of line\n(`mod x;`, tests aside) must be read too, so a nested file cannot hide.\n\nreaders.toml lists crates/skills/src/fence.rs and crates/unicode/src/, exempts\n`purlis_linux_sandbox::refusal` (the refusal type and its teller: data), and\nrewords memstore's reason. Red first on #9412's list: unlisted=3.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EN5RBPKCQKX4TFQ8M2K2DX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T02:23:10Z",
+          "tree_id": "9c836ddcd7b0bb04c4e552adba3a8eafdfc28a7c",
+          "url": "https://github.com/purlis/purlis/commit/068dcce32949c68aa7b27e765cb5f481014adc84"
+        },
+        "date": 1796873789211,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 43, 40, 41, 43, 39, 42, 39, 42 ms; worst 46 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 44, 43, 42, 43, 45, 43, 40, 43 ms; worst 54 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 51, 51, 49, 51, 51, 51, 50, 52, 51 ms; worst 52 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 49, 45, 51, 49, 47, 46, 51, 45 ms; worst 51 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 44, 47, 44, 34, 40, 42, 39, 50 ms; worst 50 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 306, 311, 320, 307, 311, 309, 314, 335, 326, 318 ms; worst 335 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 49, 48, 52, 45, 45, 67, 50, 49, 47 ms; worst 67 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 127, 134, 131, 130, 123, 154, 128, 127, 121 ms; worst 154 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 44, 40, 40, 42, 43, 40, 39, 39, 43 ms; worst 45 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 41, 38, 42, 38, 40, 39, 38, 40 ms; worst 42 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 39, 42, 43, 39, 43, 42, 44, 41, 42 ms; worst 44 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 35, 41, 42, 44, 42, 41, 44, 43, 42 ms; worst 44 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 45, 44, 44, 49, 42, 40, 46, 46 ms; worst 49 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 266,
+            "unit": "ms",
+            "extra": "median of 10 switches: 284, 270, 262, 258, 264, 266, 272, 279, 257, 266 ms; worst 284 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 46, 41, 49, 39, 39, 73, 51, 63, 43 ms; worst 73 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 154, 118, 136, 117, 119, 123, 139, 138, 132, 123 ms; worst 154 ms; commit 068dcce32949c68aa7b27e765cb5f481014adc84, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
