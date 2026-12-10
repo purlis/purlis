@@ -699,3 +699,42 @@ fn a_chat_touches_a_file(run: &Path) {
     drop(reading);
     drop(recorder);
 }
+
+/// G7 (#7207): the lock's two stores have the tiers the issue gives them. The lock cache is
+/// Machine and rebuildable (nothing in it is not on the forge); the person's acceptances are
+/// Machine and device-bound, and **not** rebuildable, since no forge holds the person's decision.
+/// Each is found by the folder its module names, so a store moved in the code and not in the
+/// document fails here.
+#[test]
+fn the_lock_stores_have_the_tiers_the_lock_issue_gives_them() {
+    purlis_core::unsteered!();
+    let doc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plane-format.md");
+    let text = std::fs::read_to_string(&doc).expect("docs/plane-format.md is readable");
+    let tier_of = |dir: &str| -> String {
+        let start = format!("### `{dir}/<hash>.json`");
+        let heading = text
+            .lines()
+            .find(|line| line.starts_with(&start))
+            .unwrap_or_else(|| panic!("no `{start}` heading"));
+        let tier = section(&text, heading.trim_start_matches("### "))
+            .lines()
+            .find_map(tier_on)
+            .unwrap_or_else(|| panic!("`{dir}` has no **Tier:** line"))
+            .to_owned();
+        assert_eq!(check(&tier), None, "{tier}");
+        tier
+    };
+
+    let cache = tier_of(purlis_core::forge::lock::cache::DIR);
+    assert!(
+        cache.starts_with("Machine, device-bound, rebuildable"),
+        "{cache}"
+    );
+
+    let accepted = tier_of(purlis_core::forge::lock::accepted::DIR);
+    assert!(accepted.starts_with("Machine, device-bound"), "{accepted}");
+    assert!(
+        !accepted.contains("rebuildable"),
+        "an acceptance is the person's decision, not derived: {accepted}"
+    );
+}

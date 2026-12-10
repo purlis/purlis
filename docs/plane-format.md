@@ -1995,6 +1995,59 @@ and its tab says so (#3787).
 - **Read by:** `purlis_core::work::cache::ItemCache::read`, whose answer is the forges'
   `work::Tracker`; `purlis doctor`'s `item cache` row reads `skipped`.
 
+### `lock-cache/<hash>.json` — each forge repo's last lock read
+
+- **Format:** `lock-cache/<hash>.json` in purlis's data home on the machine (G7, #7207), one
+  file per repo, named as `item-cache/<hash>.json` names its files: `<hash>` is the SHA-256, in
+  lower-case hex, of the repo's place (`github:github.com/acme/api`), so no name from a forge
+  reaches a path. One JSON object: `v`
+  (1), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
+  sign-in read of the repo's rulesets and protection: `repo`, `who_acts`, and `read`, either
+  `{"Ok": …}` with the rulesets, classic protection and the forge's own "can this sign-in
+  bypass", or `{"Err": "<why it could not be read>"}`) and `lock` (the state those facts gave,
+  with the acceptances held at that moment: `repo`, `who_acts`, `state`). Both are
+  `purlis_core::forge::lock`'s types as serde writes them, so a renamed variant reads as no
+  entry.
+- **Access:** no chat reads or writes it: the sandbox holds `lock-cache` in every spelling of the
+  data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could show a
+  repo locked that is not; one that read it would learn which ways past the lock stand.
+- **Writes:** each read of a repo replaces its file whole (`rewrite::replace`, 0600).
+- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
+  parsing, or that is a link reads as no entry, and the next read writes it again.
+- **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. Never in a
+  plane, since a private repo's protection must not reach git.
+- **Written by:** `purlis_core::forge::lock::cache::LockCache::write`, from the app's lock read
+  (G12a).
+- **Read by:** `purlis_core::forge::lock::cache::LockCache::read`, for the window's lock row per
+  repo (G12a). A reader that needs the state now reads it again from `facts` with the
+  acceptances held now (`forge::lock::read`).
+
+### `lock-accepted/<hash>.json` — the gaps in a repo's lock the person accepted
+
+- **Format:** `lock-accepted/<hash>.json` in purlis's data home on the machine (G7, #7207), one
+  file per repo, named as `lock-cache/<hash>.json` names its files. One JSON object: `v` (1),
+  `place`, and `accepted`, in the order the person accepted them, each with `gap` (a
+  `purlis_core::forge::lock::Gap` as serde writes it, such as
+  `{"PublishingBranchOutside": {"branch": "nightly"}}`) and `at` (when, RFC 3339). A gap named
+  by a ruleset is keyed by the ruleset's name, as the lock names it.
+- **Access:** no chat reads or writes it: the sandbox holds `lock-accepted` in every spelling of
+  the data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could
+  accept a way past the lock for the person; one that read it would learn which ways the
+  person left open.
+- **Writes:** an accept adds each gap not already accepted, and a gap accepted again keeps its
+  first time; a withdrawal removes the file. Each write is whole or not at all
+  (`rewrite::replace`, 0600).
+- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
+  parsing, or that is a link reads as no acceptance: the repo then reads not locked where it
+  has an open gap, the safe side, until the person accepts again.
+- **Tier:** Machine, device-bound — the person's decision for this machine's reading of the
+  lock, which no forge holds, so not rebuildable: deleting it loses the acceptances, and the
+  person accepts again. Never synced and never in a plane.
+- **Written by:** `purlis_core::forge::lock::accepted::Acceptances::accept` and `withdraw`, from
+  the window's accept press only (G12b).
+- **Read by:** `purlis_core::forge::lock::accepted::Acceptances::gaps`, whose answer
+  `forge::lock::read` takes as the accepted gaps.
+
 ### `workspaces/<ws>/skills/` and `personas/<name>/skills/` — workspace and persona skills
 
 - **Format:** as [`skills/`](#skills--the-projects-skills), one folder per skill, with a
