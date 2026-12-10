@@ -1,0 +1,497 @@
+# GitLab's GraphQL schema: every field of Project, and every mutation whose input takes a
+# projectPath. Columns: FIELD or MUTATION, name, the arguments a request must give (a
+# mutation's: its input's keys) as name:Type, Type=FIRST_VALUE for an enum, {Type} for an input
+# object, [..] for a list; and leaf or object, what it returns.
+# From an introspection of gitlab.com's /api/graphql (sha256 6621e58c35b4e1b922a307ee321889a5353f91a5dc9d9dcba737b0543f3dd7a8), fetched 2026-12-10.
+# Its licence is in this folder's README.
+# Written by tools/forge-census-gitlab.mjs graphql; never edit by hand.
+FIELD	Project.actualRepositorySizeLimit		leaf
+FIELD	Project.adminEditPath		leaf
+FIELD	Project.adminShowPath		leaf
+FIELD	Project.agentConfigurations		object
+FIELD	Project.aiAgentIdentities		object
+FIELD	Project.aiCatalogItem	id:AiCatalogItemID	object
+FIELD	Project.aiCatalogItemConsumerForItem	id:AiCatalogItemID	object
+FIELD	Project.aiCatalogItems		object
+FIELD	Project.aiFlowTriggers		object
+FIELD	Project.aiGovernanceMetrics		object
+FIELD	Project.aiGovernanceSessions		object
+FIELD	Project.aiGovernanceToolCalls		object
+FIELD	Project.aiMetrics		object
+FIELD	Project.aiUsageData		object
+FIELD	Project.aiUserMetrics		object
+FIELD	Project.aiXrayReports		object
+FIELD	Project.alertManagementAlert		object
+FIELD	Project.alertManagementAlertStatusCounts		object
+FIELD	Project.alertManagementAlerts		object
+FIELD	Project.alertManagementHttpIntegrations		object
+FIELD	Project.alertManagementIntegrations		object
+FIELD	Project.alertManagementPayloadFields	payloadExample:String	object
+FIELD	Project.allowMergeOnSkippedPipeline		leaf
+FIELD	Project.allowsMultipleMergeRequestAssignees		leaf
+FIELD	Project.allowsMultipleMergeRequestReviewers		leaf
+FIELD	Project.analytics		object
+FIELD	Project.analyzerStatuses		object
+FIELD	Project.apiFuzzingCiConfiguration		object
+FIELD	Project.approvalPolicies		object
+FIELD	Project.archived		leaf
+FIELD	Project.ascpComponents		object
+FIELD	Project.ascpScans		object
+FIELD	Project.autocloseReferencedIssues		leaf
+FIELD	Project.autocompleteUsers		object
+FIELD	Project.availableDeployKeys		object
+FIELD	Project.avatarUrl		leaf
+FIELD	Project.board	id:BoardID	object
+FIELD	Project.boards		object
+FIELD	Project.branchRules		object
+FIELD	Project.ciAccessAuthorizedAgents		object
+FIELD	Project.ciCdSettings		object
+FIELD	Project.ciConfigPathOrDefault		leaf
+FIELD	Project.ciConfigVariables	ref:String	object
+FIELD	Project.ciDownstreamProjectSubscriptions		object
+FIELD	Project.ciJobTokenAuthLogs		object
+FIELD	Project.ciJobTokenScope		object
+FIELD	Project.ciJobTokenScopeAllowlist		object
+FIELD	Project.ciPipelineCreationInputs	ref:String	object
+FIELD	Project.ciPipelineCreationRequest	requestId:String	object
+FIELD	Project.ciSubscribedProjects		object
+FIELD	Project.ciSubscriptionsProjects		object
+FIELD	Project.ciTemplate	name:String	object
+FIELD	Project.ciUpstreamProjectSubscriptions		object
+FIELD	Project.ciVariables		object
+FIELD	Project.clusterAgent	name:String	object
+FIELD	Project.clusterAgents		object
+FIELD	Project.codeCoverageSummary		object
+FIELD	Project.commitReferences	commitSha:String	object
+FIELD	Project.complianceControlStatus		object
+FIELD	Project.complianceFrameworks		object
+FIELD	Project.complianceRequirementStatuses		object
+FIELD	Project.complianceStandardsAdherence		object
+FIELD	Project.componentUsages		object
+FIELD	Project.componentVersions	componentName:String	object
+FIELD	Project.components		object
+FIELD	Project.containerExpirationPolicy		object
+FIELD	Project.containerProtectionRepositoryRules		object
+FIELD	Project.containerProtectionTagRules		object
+FIELD	Project.containerRegistryEnabled		leaf
+FIELD	Project.containerRepositories		object
+FIELD	Project.containerRepositoriesCount		leaf
+FIELD	Project.containerScanningForRegistryEnabled		leaf
+FIELD	Project.containerTagsExpirationPolicy		object
+FIELD	Project.corpuses		object
+FIELD	Project.createdAt		leaf
+FIELD	Project.customAttributes		object
+FIELD	Project.customizableDashboardVisualizations		object
+FIELD	Project.customizableDashboards		object
+FIELD	Project.dapFactoryConfiguration		object
+FIELD	Project.dapFactoryConfigurationValidation	content:String	object
+FIELD	Project.dastProfile	id:DastProfileID	object
+FIELD	Project.dastProfiles		object
+FIELD	Project.dastScannerProfiles		object
+FIELD	Project.dastSiteProfile	id:DastSiteProfileID	object
+FIELD	Project.dastSiteProfiles		object
+FIELD	Project.dastSiteValidations		object
+FIELD	Project.dataTransfer		object
+FIELD	Project.defaultMergeRequestTarget		object
+FIELD	Project.dependencies		object
+FIELD	Project.dependencyFirewallActivitySummary		object
+FIELD	Project.dependencyFirewallRuleActivity		object
+FIELD	Project.dependencyPaths	occurrence:SbomOccurrenceID	object
+FIELD	Project.dependencyProxyPackagesSetting		object
+FIELD	Project.dependencyTrackedRefs	componentVersionId:SbomComponentVersionID	object
+FIELD	Project.deployment	iid:ID	object
+FIELD	Project.description		leaf
+FIELD	Project.descriptionHtml		leaf
+FIELD	Project.detailedImportStatus		object
+FIELD	Project.dora		object
+FIELD	Project.duoAgenticChatAvailable		leaf
+FIELD	Project.duoCodeReviewDefaultLevel		leaf
+FIELD	Project.duoCodeSuggestionsEnabled		leaf
+FIELD	Project.duoContextExclusionSettings		object
+FIELD	Project.duoDependencyBumpBreakingChangesAvailable		leaf
+FIELD	Project.duoFeaturesEnabled		leaf
+FIELD	Project.duoMcpServerNames		leaf
+FIELD	Project.duoMcpServersCount		leaf
+FIELD	Project.duoWorkflowEvents	workflowId:AiDuoWorkflowsWorkflowID	object
+FIELD	Project.duoWorkflowRunnerAvailable		leaf
+FIELD	Project.duoWorkflowSessionArtifacts		object
+FIELD	Project.duoWorkflowStatusCheck		object
+FIELD	Project.duoWorkflowUsableRunnerType		leaf
+FIELD	Project.duoWorkflowWorkflows		object
+FIELD	Project.editPath		leaf
+FIELD	Project.environment		object
+FIELD	Project.environments		object
+FIELD	Project.exploreCatalogPath		leaf
+FIELD	Project.flowMetrics		object
+FIELD	Project.forkDetails		object
+FIELD	Project.forkTargets		object
+FIELD	Project.forkedFrom		object
+FIELD	Project.forkingAccessLevel		object
+FIELD	Project.forksCount		leaf
+FIELD	Project.fullPath		leaf
+FIELD	Project.gitlabSubscriptionsPreviewBillableUserChange	role:GitlabSubscriptionsUserRole=GUEST	object
+FIELD	Project.googleCloudArtifactRegistryRepository		object
+FIELD	Project.governSettingsPreview		object
+FIELD	Project.grafanaIntegration		object
+FIELD	Project.group		object
+FIELD	Project.hasJiraVulnerabilityIssueCreationEnabled		leaf
+FIELD	Project.httpUrlToRepo		leaf
+FIELD	Project.id		leaf
+FIELD	Project.importStatus		leaf
+FIELD	Project.incidentManagementEscalationPolicies		object
+FIELD	Project.incidentManagementEscalationPolicy	id:IncidentManagementEscalationPolicyID	object
+FIELD	Project.incidentManagementOncallSchedules		object
+FIELD	Project.incidentManagementTimelineEvent	incidentId:IssueID,id:IncidentManagementTimelineEventID	object
+FIELD	Project.incidentManagementTimelineEventTags		object
+FIELD	Project.incidentManagementTimelineEvents	incidentId:IssueID	object
+FIELD	Project.inheritedCiVariables		object
+FIELD	Project.isCatalogResource		leaf
+FIELD	Project.isForked		leaf
+FIELD	Project.isPublished		leaf
+FIELD	Project.isSelfArchived		leaf
+FIELD	Project.isSelfDeletionInProgress		leaf
+FIELD	Project.isSelfDeletionScheduled		leaf
+FIELD	Project.issue		object
+FIELD	Project.issueStatusCounts		object
+FIELD	Project.issues		object
+FIELD	Project.issuesAccessLevel		object
+FIELD	Project.issuesEnabled		leaf
+FIELD	Project.iterationCadences		object
+FIELD	Project.iterations		object
+FIELD	Project.jiraImportStatus		leaf
+FIELD	Project.jiraImports		object
+FIELD	Project.job	id:JobID	object
+FIELD	Project.jobAnalytics		object
+FIELD	Project.jobs		object
+FIELD	Project.jobsEnabled		leaf
+FIELD	Project.label	title:String	object
+FIELD	Project.labels		object
+FIELD	Project.languages		object
+FIELD	Project.lastActivityAt		leaf
+FIELD	Project.lfsEnabled		leaf
+FIELD	Project.licensedFeatureAvailability	feature:LicensedFeature=AUDIT_EVENTS	object
+FIELD	Project.markedForDeletion		leaf
+FIELD	Project.markedForDeletionOn		leaf
+FIELD	Project.maxAccessLevel		object
+FIELD	Project.memberRoles		object
+FIELD	Project.mergeCommitTemplate		leaf
+FIELD	Project.mergeRequest	iid:String	object
+FIELD	Project.mergeRequestTitleRegex		leaf
+FIELD	Project.mergeRequestTitleRegexDescription		leaf
+FIELD	Project.mergeRequestViolations		object
+FIELD	Project.mergeRequests		object
+FIELD	Project.mergeRequestsAccessLevel		object
+FIELD	Project.mergeRequestsDefaultTargetSelf		leaf
+FIELD	Project.mergeRequestsDisableCommittersApproval		leaf
+FIELD	Project.mergeRequestsEnabled		leaf
+FIELD	Project.mergeRequestsFfOnlyEnabled		leaf
+FIELD	Project.mergeTrains		object
+FIELD	Project.milestones		object
+FIELD	Project.mlExperiments		object
+FIELD	Project.mlModels		object
+FIELD	Project.name		leaf
+FIELD	Project.nameWithNamespace		leaf
+FIELD	Project.namespace		object
+FIELD	Project.nestedEnvironments		object
+FIELD	Project.newMergeRequestPipelines	sourceBranch:String	object
+FIELD	Project.observabilityLogsLinks		object
+FIELD	Project.observabilityMetricsLinks		object
+FIELD	Project.observabilityTracesLinks		object
+FIELD	Project.onlyAllowMergeIfAllDiscussionsAreResolved		leaf
+FIELD	Project.onlyAllowMergeIfAllStatusChecksPassed		leaf
+FIELD	Project.onlyAllowMergeIfPipelineSucceeds		leaf
+FIELD	Project.openIssuesCount		leaf
+FIELD	Project.openMergeRequestsCount		leaf
+FIELD	Project.orbit		object
+FIELD	Project.packages		object
+FIELD	Project.packagesCleanupPolicy		object
+FIELD	Project.packagesProtectionRules		object
+FIELD	Project.pagesDeployments		object
+FIELD	Project.pagesForceHttps		leaf
+FIELD	Project.pagesUseUniqueDomain		leaf
+FIELD	Project.path		leaf
+FIELD	Project.pathLocks		object
+FIELD	Project.pendingMemberApprovals		object
+FIELD	Project.permanentDeletionDate		leaf
+FIELD	Project.pipeline		object
+FIELD	Project.pipelineAnalytics		object
+FIELD	Project.pipelineCounts		object
+FIELD	Project.pipelineExecutionPolicies		object
+FIELD	Project.pipelineExecutionSchedulePolicies		object
+FIELD	Project.pipelineScheduleStatusCounts		object
+FIELD	Project.pipelineSchedules		object
+FIELD	Project.pipelineTriggers		object
+FIELD	Project.pipelines		object
+FIELD	Project.policyStore		object
+FIELD	Project.preReceiveSecretDetectionEnabled		leaf
+FIELD	Project.preventMergeWithoutJiraIssueEnabled		leaf
+FIELD	Project.printingMergeRequestLinkEnabled		leaf
+FIELD	Project.projectMembers		object
+FIELD	Project.projectPlanLimits		object
+FIELD	Project.protectableBranches		leaf
+FIELD	Project.publicJobs		leaf
+FIELD	Project.pushRules		object
+FIELD	Project.recentIssueBoards		object
+FIELD	Project.release	tagName:String	object
+FIELD	Project.releases		object
+FIELD	Project.removeSourceBranchAfterMerge		leaf
+FIELD	Project.repository		object
+FIELD	Project.repositorySizeExcess		leaf
+FIELD	Project.requestAccessEnabled		leaf
+FIELD	Project.requirement		object
+FIELD	Project.requirementStatesCount		object
+FIELD	Project.requirements		object
+FIELD	Project.rootGroup		object
+FIELD	Project.runnerCloudProvisioning	provider:CiRunnerCloudProvider=GOOGLE_CLOUD,cloudProjectId:GoogleCloudProject	object
+FIELD	Project.runners		object
+FIELD	Project.sastCiConfiguration		object
+FIELD	Project.savedReplies		object
+FIELD	Project.savedReply	id:ProjectsSavedReplyID	object
+FIELD	Project.scanExecutionPolicies		object
+FIELD	Project.scanProfileStatuses		object
+FIELD	Project.scanResultPolicies		object
+FIELD	Project.secretPushProtectionEnabled		leaf
+FIELD	Project.securityAttributes		object
+FIELD	Project.securityCategories		object
+FIELD	Project.securityConfigurationPath		leaf
+FIELD	Project.securityDashboardPath		leaf
+FIELD	Project.securityExclusion	id:SecurityProjectSecurityExclusionID	object
+FIELD	Project.securityExclusions		object
+FIELD	Project.securityMetrics		object
+FIELD	Project.securityPolicies		object
+FIELD	Project.securityPolicyEligibleProjects		object
+FIELD	Project.securityPolicyPipelineMustSucceed		leaf
+FIELD	Project.securityPolicyProject		object
+FIELD	Project.securityPolicyProjectLinkedGroups		object
+FIELD	Project.securityPolicyProjectLinkedNamespaces		object
+FIELD	Project.securityPolicyProjectLinkedProjects		object
+FIELD	Project.securityPolicyProjectSuggestions	search:String	object
+FIELD	Project.securityScanProfiles		object
+FIELD	Project.securityScanners		object
+FIELD	Project.securityTrackedRefs		object
+FIELD	Project.securityTrainingProviders		object
+FIELD	Project.securityTrainingUrls	identifierExternalIds:[String]	object
+FIELD	Project.sentryDetailedError	id:GitlabErrorTrackingDetailedErrorID	object
+FIELD	Project.sentryErrors		object
+FIELD	Project.serviceDeskAddress		leaf
+FIELD	Project.serviceDeskEnabled		leaf
+FIELD	Project.services		object
+FIELD	Project.sharedRunnersEnabled		leaf
+FIELD	Project.snippets		object
+FIELD	Project.snippetsEnabled		leaf
+FIELD	Project.sourcedMergeRequests	sourceBranches:[String]	object
+FIELD	Project.squashCommitTemplate		leaf
+FIELD	Project.squashReadOnly		leaf
+FIELD	Project.sshUrlToRepo		leaf
+FIELD	Project.starCount		leaf
+FIELD	Project.statistics		object
+FIELD	Project.statisticsDetailsPaths		object
+FIELD	Project.suggestionCommitMessage		leaf
+FIELD	Project.tagList		leaf
+FIELD	Project.targetBranchRules		object
+FIELD	Project.terraformState	name:String	object
+FIELD	Project.terraformStateProtectionRules		object
+FIELD	Project.terraformStates		object
+FIELD	Project.timelogCategories		object
+FIELD	Project.timelogs		object
+FIELD	Project.topics		leaf
+FIELD	Project.trackingKey		leaf
+FIELD	Project.transferInProgress		leaf
+FIELD	Project.triageAndRemediationCoverage		object
+FIELD	Project.unprotectedBranches		object
+FIELD	Project.updatedAt		leaf
+FIELD	Project.userAccessAuthorizedAgents		object
+FIELD	Project.userPermissions		object
+FIELD	Project.valueStreamAnalytics		object
+FIELD	Project.valueStreamDashboardUsageOverview	timeframe:{Timeframe},identifier:ValueStreamDashboardProjectLevelMetric=ISSUES	object
+FIELD	Project.valueStreams		object
+FIELD	Project.visibility		leaf
+FIELD	Project.visibleForks		object
+FIELD	Project.vulnerabilities		object
+FIELD	Project.vulnerabilitiesCountByDay	startDate:ISO8601Date,endDate:ISO8601Date	object
+FIELD	Project.vulnerabilityArchives		object
+FIELD	Project.vulnerabilityIdentifierSearch	name:String	leaf
+FIELD	Project.vulnerabilityImages		object
+FIELD	Project.vulnerabilityManagementPolicies		object
+FIELD	Project.vulnerabilityScanners		object
+FIELD	Project.vulnerabilitySeveritiesCount		object
+FIELD	Project.vulnerabilityStatistic		object
+FIELD	Project.vulnerabilityWorkflowExecution	workflow:VulnerabilityDuoWorkflow=SAST_FP_DETECTION_V1	object
+FIELD	Project.webBasedCommitSigningEnabled		leaf
+FIELD	Project.webPath		leaf
+FIELD	Project.webUrl		leaf
+FIELD	Project.webhook	id:ProjectHookID	object
+FIELD	Project.wikiEnabled		leaf
+FIELD	Project.wikiPages		object
+FIELD	Project.workItemStateCounts		object
+FIELD	Project.workItemTypes		object
+FIELD	Project.workItems		object
+MUTATION	aiFlowTriggerCreate	projectPath:ID,description:String	object
+MUTATION	alertSetAssignees	projectPath:ID,iid:String,assigneeUsernames:[String]	object
+MUTATION	alertTodoCreate	projectPath:ID,iid:String	object
+MUTATION	ascpComponentCreate	projectPath:ID,title:String,subDirectory:String,scanId:SecurityAscpScanID	object
+MUTATION	ascpScanCreate	projectPath:ID,commitSha:String	object
+MUTATION	ascpSecurityContextCreate	projectPath:ID,componentId:SecurityAscpComponentID,scanId:SecurityAscpScanID,guidelines:[{AscpSecurityGuidelineInput}]	object
+MUTATION	auditEventsStreamingHttpNamespaceFiltersAdd	destinationId:AuditEventsExternalAuditEventDestinationID,projectPath:ID	object
+MUTATION	branchDelete	projectPath:ID,name:String	object
+MUTATION	branchRuleCreate	projectPath:ID,name:String	object
+MUTATION	bulkSetVulnerabilityFindingsCustomRiskScores	updates:[{FindingCustomRiskScoresSetInput}],projectPath:ID	object
+MUTATION	bulkUpdateAiToolRules	fullPath:ID,projectPath:ID,toolRules:[{BulkToolRuleInput}]	object
+MUTATION	catalogResourcesCreate	projectPath:ID	object
+MUTATION	catalogResourcesDestroy	projectPath:ID	object
+MUTATION	ciJobTokenScopeAddGroupOrProject	projectPath:ID,targetPath:ID	object
+MUTATION	ciJobTokenScopeAddProject	projectPath:ID,targetProjectPath:ID	object
+MUTATION	ciJobTokenScopeRemoveGroup	projectPath:ID,targetGroupPath:ID	object
+MUTATION	ciJobTokenScopeRemoveProject	projectPath:ID,targetProjectPath:ID	object
+MUTATION	ciJobTokenScopeUpdatePolicies	projectPath:ID,targetPath:ID,defaultPermissions:Boolean,jobTokenPolicies:[CiJobTokenScopePolicies=READ_BADGES]	object
+MUTATION	ciLint	projectPath:ID,content:String	object
+MUTATION	ciVariablesSecretsMigrationStart	projectPath:ID,variables:[{CiVariablesSecretsMigrationVariableInput}]	object
+MUTATION	commitCreate	projectPath:ID,branch:String,message:String	object
+MUTATION	configureContainerScanning	projectPath:ID	object
+MUTATION	configureDependencyScanning	projectPath:ID	object
+MUTATION	configureSast	projectPath:ID,configuration:{SastCiConfigurationInput}	object
+MUTATION	configureSastIac	projectPath:ID	object
+MUTATION	configureSecretDetection	projectPath:ID	object
+MUTATION	createAlertIssue	projectPath:ID,iid:String	object
+MUTATION	createBoard	projectPath:ID	object
+MUTATION	createBranch	projectPath:ID,name:String,ref:String	object
+MUTATION	createClusterAgent	projectPath:ID,name:String	object
+MUTATION	createContainerProtectionRepositoryRule	projectPath:ID,repositoryPathPattern:String	object
+MUTATION	createContainerProtectionTagRule	projectPath:ID,tagNamePattern:String	object
+MUTATION	createIssue	projectPath:ID,title:String	object
+MUTATION	createIteration	projectPath:ID	object
+MUTATION	createPackagesProtectionRule	projectPath:ID,packageNamePattern:String,packageType:PackagesProtectionRulePackageType=CONAN	object
+MUTATION	createRequirement	projectPath:ID	object
+MUTATION	createSnippet	title:String,visibilityLevel:VisibilityLevelsEnum=private,projectPath:ID	object
+MUTATION	createTerraformStateProtectionRule	projectPath:ID,stateName:String,minimumAccessLevelForWrite:TerraformStateProtectionRuleAccessLevel=DEVELOPER	object
+MUTATION	createTestCase	title:String,projectPath:ID	object
+MUTATION	deleteProjectCustomAttribute	projectPath:ID,key:String	object
+MUTATION	designManagementDelete	projectPath:ID,iid:ID,filenames:[String]	object
+MUTATION	designManagementUpload	projectPath:ID,iid:ID,files:[Upload]	object
+MUTATION	destroyPackageFiles	projectPath:ID,ids:[PackagesPackageFileID]	object
+MUTATION	dismissPolicyViolations	projectPath:ID,iid:String,securityPolicyIds:[ID],dismissalTypes:[DismissalType=POLICY_FALSE_POSITIVE],comment:String	object
+MUTATION	environmentCreate	projectPath:ID,name:String	object
+MUTATION	epicAddIssue	iid:ID,groupPath:ID,projectPath:ID,issueIid:String	object
+MUTATION	escalationPolicyCreate	projectPath:ID,name:String,rules:[{EscalationRuleInput}]	object
+MUTATION	exportRequirements	projectPath:ID	object
+MUTATION	httpIntegrationCreate	projectPath:ID,name:String,active:Boolean	object
+MUTATION	issueLinkAlerts	projectPath:ID,iid:String,alertReferences:[String]	object
+MUTATION	issueMove	projectPath:ID,iid:String,targetProjectPath:ID	object
+MUTATION	issueMoveList	boardId:BoardID,projectPath:ID,iid:String	object
+MUTATION	issueSetAssignees	projectPath:ID,iid:String,assigneeUsernames:[String]	object
+MUTATION	issueSetConfidential	projectPath:ID,iid:String,confidential:Boolean	object
+MUTATION	issueSetCrmContacts	projectPath:ID,iid:String,contactIds:[CustomerRelationsContactID]	object
+MUTATION	issueSetDueDate	projectPath:ID,iid:String	object
+MUTATION	issueSetEpic	projectPath:ID,iid:String	object
+MUTATION	issueSetEscalationPolicy	projectPath:ID,iid:String	object
+MUTATION	issueSetEscalationStatus	projectPath:ID,iid:String,status:IssueEscalationStatus=TRIGGERED	object
+MUTATION	issueSetIteration	projectPath:ID,iid:String	object
+MUTATION	issueSetLocked	projectPath:ID,iid:String,locked:Boolean	object
+MUTATION	issueSetSeverity	projectPath:ID,iid:String,severity:IssuableSeverity=UNKNOWN	object
+MUTATION	issueSetSubscription	subscribedState:Boolean,projectPath:ID,iid:String	object
+MUTATION	issueSetWeight	projectPath:ID,iid:String	object
+MUTATION	issueUnlinkAlert	projectPath:ID,iid:String,alertId:AlertManagementAlertID	object
+MUTATION	iterationCreate	projectPath:ID	object
+MUTATION	jiraImportStart	jiraProjectKey:String,projectPath:ID	object
+MUTATION	jiraImportUsers	projectPath:ID	object
+MUTATION	labelCreate	projectPath:ID,title:String	object
+MUTATION	linkProjectComplianceViolationIssue	violationId:ComplianceManagementProjectsComplianceViolationID,projectPath:ID,issueIid:String	object
+MUTATION	mergeRequestAccept	projectPath:ID,iid:String,sha:String	object
+MUTATION	mergeRequestBypassSecurityPolicy	projectPath:ID,iid:String,securityPolicyIds:[ID],reason:String	object
+MUTATION	mergeRequestCreate	projectPath:ID,title:String,sourceBranch:String,targetBranch:String	object
+MUTATION	mergeRequestCreateWorkItemRelations	projectPath:ID,iid:String,workItemIds:[WorkItemID]	object
+MUTATION	mergeRequestDestroyRequestedChanges	projectPath:ID,iid:String	object
+MUTATION	mergeRequestDestroyWorkItemRelations	projectPath:ID,iid:String,ids:[MergeRequestIssueID]	object
+MUTATION	mergeRequestPipelineCreate	projectPath:ID,iid:String	object
+MUTATION	mergeRequestRequestChanges	projectPath:ID,iid:String	object
+MUTATION	mergeRequestResolveConflicts	projectPath:ID,iid:String,files:[{MergeRequestConflictFileResolutionInput}]	object
+MUTATION	mergeRequestResyncSecurityPolicies	projectPath:ID,iid:String	object
+MUTATION	mergeRequestReviewerRereview	projectPath:ID,iid:String,userId:UserID	object
+MUTATION	mergeRequestSetAssignees	projectPath:ID,iid:String,assigneeUsernames:[String]	object
+MUTATION	mergeRequestSetBlockingMergeRequests	projectPath:ID,iid:String,blockingMergeRequestReferences:[String]	object
+MUTATION	mergeRequestSetDraft	projectPath:ID,iid:String,draft:Boolean	object
+MUTATION	mergeRequestSetLabels	projectPath:ID,iid:String,labelIds:[LabelID]	object
+MUTATION	mergeRequestSetLocked	projectPath:ID,iid:String,locked:Boolean	object
+MUTATION	mergeRequestSetMilestone	projectPath:ID,iid:String	object
+MUTATION	mergeRequestSetReviewers	projectPath:ID,iid:String,reviewerUsernames:[String]	object
+MUTATION	mergeRequestSetSubscription	subscribedState:Boolean,projectPath:ID,iid:String	object
+MUTATION	mergeRequestUpdate	projectPath:ID,iid:String	object
+MUTATION	mergeRequestUpdateApprovalRule	projectPath:ID,iid:String,approvalsRequired:Int,approvalRuleId:Int,name:String	object
+MUTATION	mergeRequestsCsvExport	projectPath:ID	object
+MUTATION	mlModelCreate	projectPath:ID,name:String	object
+MUTATION	mlModelDelete	projectPath:ID,id:MlModelID	object
+MUTATION	mlModelDestroy	projectPath:ID,id:MlModelID	object
+MUTATION	mlModelEdit	projectPath:ID,name:String	object
+MUTATION	mlModelVersionCreate	projectPath:ID,modelId:MlModelID	object
+MUTATION	mlModelVersionEdit	projectPath:ID,modelId:MlModelID,version:String,description:String	object
+MUTATION	oncallRotationCreate	projectPath:ID,scheduleIid:String,name:String,startsAt:{OncallRotationDateInputType},rotationLength:{OncallRotationLengthInputType},participants:[{OncallUserInputType}]	object
+MUTATION	oncallRotationDestroy	projectPath:ID,scheduleIid:String,id:IncidentManagementOncallRotationID	object
+MUTATION	oncallScheduleCreate	projectPath:ID,name:String,timezone:String	object
+MUTATION	oncallScheduleDestroy	projectPath:ID,iid:String	object
+MUTATION	oncallScheduleUpdate	projectPath:ID,iid:String	object
+MUTATION	pagesMarkOnboardingComplete	projectPath:ID	object
+MUTATION	pipelineCreate	projectPath:ID,ref:String	object
+MUTATION	pipelineExecutionSchedulePolicyTestRun	policyId:SecurityPolicyID,projectPath:ID	object
+MUTATION	pipelineScheduleCreate	projectPath:ID,description:String,cron:String,ref:String	object
+MUTATION	pipelineTriggerCreate	projectPath:ID,description:String	object
+MUTATION	projectBlobsRemove	projectPath:ID,blobOids:[String]	object
+MUTATION	projectCustomAttributeSet	projectPath:ID,key:String,value:String	object
+MUTATION	projectSecretCreate	projectPath:ID,name:String,secret:String,environment:String,branch:String	object
+MUTATION	projectSecretDelete	projectPath:ID,name:String	object
+MUTATION	projectSecretUpdate	projectPath:ID,name:String,metadataCas:Int	object
+MUTATION	projectSecretsManagerDeprovision	projectPath:ID	object
+MUTATION	projectSecretsManagerInitialize	projectPath:ID	object
+MUTATION	projectSecretsPermissionDelete	projectPath:ID,principal:{PrincipalInput}	object
+MUTATION	projectSecretsPermissionUpdate	projectPath:ID,principal:{PrincipalInput},actions:[SecretsManagementAction=READ]	object
+MUTATION	projectSecurityExclusionCreate	projectPath:ID,type:ExclusionTypeEnum=PATH,scanner:ExclusionScannerEnum=SECRET_PUSH_PROTECTION,value:String,active:Boolean	object
+MUTATION	projectSetContinuousVulnerabilityScanning	projectPath:ID,enable:Boolean	object
+MUTATION	projectSetLocked	projectPath:ID,filePath:String,lock:Boolean	object
+MUTATION	projectSubscriptionCreate	projectPath:String,upstreamPath:String	object
+MUTATION	projectSyncFork	projectPath:ID,targetBranch:String	object
+MUTATION	projectTextReplace	projectPath:ID,replacements:[String]	object
+MUTATION	prometheusIntegrationCreate	projectPath:ID,active:Boolean	object
+MUTATION	promoteToEpic	projectPath:ID,iid:String	object
+MUTATION	refreshSecurityFindingTokenStatus	securityFindingUuid:String,projectPath:ID	object
+MUTATION	releaseAssetLinkCreate	name:String,url:String,projectPath:ID,tagName:String	object
+MUTATION	releaseCreate	projectPath:ID,tagName:String	object
+MUTATION	releaseDelete	projectPath:ID,tagName:String	object
+MUTATION	releaseUpdate	projectPath:ID,tagName:String	object
+MUTATION	runnerAssignToProject	runnerId:CiRunnerID,projectPath:ID	object
+MUTATION	runnerUnassignFromProject	runnerId:CiRunnerID,projectPath:ID	object
+MUTATION	scanExecutionPolicyCommit	projectPath:ID,policyYaml:String,operationMode:MutationOperationMode=REPLACE,name:String	object
+MUTATION	securityFindingConfirm	projectPath:ID,uuid:String	object
+MUTATION	securityFindingCreateMergeRequest	uuid:String,projectPath:ID	object
+MUTATION	securityFindingCreateVulnerability	uuid:String,projectPath:ID	object
+MUTATION	securityFindingDismiss	uuid:String,projectPath:ID	object
+MUTATION	securityFindingResolve	projectPath:ID,uuid:String	object
+MUTATION	securityFindingRevertToDetected	uuid:String,projectPath:ID	object
+MUTATION	securityFindingSeverityOverride	uuid:String,severity:VulnerabilitySeverity=INFO,projectPath:ID	object
+MUTATION	securityPolicyProjectAssign	projectPath:ID,securityPolicyProjectId:ProjectID	object
+MUTATION	securityPolicyProjectCreate	projectPath:ID	object
+MUTATION	securityPolicyProjectUnassign	projectPath:ID	object
+MUTATION	securityRefsTrack	projectPath:ID,refs:[{SecurityRefInput}]	object
+MUTATION	securityScanProfileRun	projectPath:ID	object
+MUTATION	securityTrainingUpdate	projectPath:ID,providerId:SecurityTrainingProviderID,isEnabled:Boolean	object
+MUTATION	setCvsForContainerScanning	projectPath:ID,enable:Boolean	object
+MUTATION	setCvsForDependencyScanning	projectPath:ID,enable:Boolean	object
+MUTATION	setLicenseConfigurationSource	projectPath:ID,source:SecurityPreferredLicenseSourceConfiguration=SBOM	object
+MUTATION	setLicenseScanningForCyclonedx	projectPath:ID,enable:Boolean	object
+MUTATION	setPagesForceHttps	value:Boolean,projectPath:ID	object
+MUTATION	setPagesUseUniqueDomain	value:Boolean,projectPath:ID	object
+MUTATION	tagCreate	projectPath:ID,name:String,ref:String	object
+MUTATION	tagDelete	projectPath:ID,name:String	object
+MUTATION	timelineEventTagCreate	projectPath:ID,name:String	object
+MUTATION	unlinkProjectComplianceViolationIssue	violationId:ComplianceManagementProjectsComplianceViolationID,projectPath:ID,issueIid:String	object
+MUTATION	updateAiToolRule	fullPath:ID,projectPath:ID,toolId:String	object
+MUTATION	updateAlertStatus	projectPath:ID,iid:String,status:AlertManagementStatus=TRIGGERED	object
+MUTATION	updateContainerExpirationPolicy	projectPath:ID	object
+MUTATION	updateDependencyProxyPackagesSettings	projectPath:ID	object
+MUTATION	updateIssue	projectPath:ID,iid:String	object
+MUTATION	updatePackagesCleanupPolicy	projectPath:ID	object
+MUTATION	updateRequirement	projectPath:ID	object
+MUTATION	uploadCreate	projectPath:ID,file:Upload	object
+MUTATION	uploadDelete	projectPath:ID,secret:String,filename:String	object
+MUTATION	workItemCreate	projectPath:ID,title:String,workItemTypeId:WorkItemsTypeID	object
+MUTATION	workItemExport	projectPath:ID	object
+MUTATION	workItemsCsvExport	projectPath:ID	object
+MUTATION	workItemsCsvImport	projectPath:ID,file:Upload	object
