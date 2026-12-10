@@ -91,9 +91,11 @@ The frequency is judged from the work, not measured: no log of GitLab chats exis
    GitLab's list (`graphql.rs:202`), where GitHub's `updatePullRequest` takes a milestone id. `glab` comments by REST
    **[verify]**, so a chat meets this only through hand-written GraphQL.
 9. **Issue links and epics** (row 33): not carried, and a parent or epic key refuses the write as
-   `OtherRepo` (`rest.rs:1280`).
+   `OtherRepo` (`rest.rs:1280`). *Since G9b-G (2026-12-10):* a link between two issues of the
+   recorded project is carried; reading or removing one, and epics, stay refused.
 10. **Search** (row 12): no project search route on GitLab's read list, and no `search` root in
-    its GraphQL.
+    its GraphQL. *Since G9b-G (2026-12-10):* the project's REST search of issues, merge requests
+    and commits is carried.
 11. **Job artifacts on a self-managed instance's object storage** (row 38): only gitlab.com's own
     bucket is followed (`policy.rs:591`).
 
@@ -123,7 +125,7 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 | 9 | Labels, milestones, tags, releases | `rest.rs:1140` | `rest.rs:1169`, `:1173` | Same |
 | 10 | The rules over the repo, read | Rulesets, rules of a branch (`rest.rs:79`) | Protected branches, approval rules (`rest.rs:87`). Push rules and approval settings stay `Ruleset` | Differently |
 | 11 | Dependabot alerts | `rest.rs:1151` | No arm. GitLab's vulnerability routes fall to `NotOnList` | Not reached |
-| 12 | Search issues, pull requests, commits | REST `search/issues`, `search/commits` (`policy.rs:1397`), GraphQL `search` (`graphql.rs:837`) | Not on the read list (`rest.rs:1167`): `NotOnList`. Not a GraphQL root (`graphql.rs:851`): `GraphqlFieldNotCarried` | Refused |
+| 12 | Search issues, pull requests, commits | REST `search/issues`, `search/commits` (`policy.rs:1397`), GraphQL `search` (`graphql.rs:837`) | Not on the read list (`rest.rs:1167`): `NotOnList`. Not a GraphQL root (`graphql.rs:851`): `GraphqlFieldNotCarried`. *Since G9b-G:* `projects/:id/search` of `issues`, `merge_requests` or `commits` is carried (`project_search_ok`); a group's or the instance's search, and other scopes, stay refused | Same (REST) |
 
 ### Pull requests and merge requests
 
@@ -154,7 +156,7 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 | 30 | Comment, edit a comment, read comments | `rest.rs:830`–`831`, `:899` | Notes (`rest.rs:871`–`872`, `:933`) | Same |
 | 31 | What a comment's or a body's text may say | Merge commands refused: `MergeCommand` (`rest.rs:1269`) | The same, and any line read as a quick action: `QuickAction` (`rest.rs:1275`; `commands.rs:118`) | Differently |
 | 32 | Add and remove labels | Their own routes (`rest.rs:832`–`833`) | Inside the issue's or MR's `PUT` (`rest.rs:870`). Labels by id are `LabelById` on both | Differently |
-| 33 | Sub-issues, blocked-by | `rest.rs:1352`, `:1387` | Issue links not on the write list: `NotOnList`. Epic or parent keys: `OtherRepo` (`rest.rs:1280`) | Refused |
+| 33 | Sub-issues, blocked-by | `rest.rs:1352`, `:1387` | Issue links not on the write list: `NotOnList`. Epic or parent keys: `OtherRepo` (`rest.rs:1280`). *Since G9b-G:* a link to an issue of the recorded project is carried (`check_issue_link`); one to another project is `OtherRepo`; reading and removing links stay `NotOnList` (the link id can't be placed) | Same (adding) |
 | 34 | Create and update by GraphQL | `graphql.rs:181` | `createIssue`, `updateIssue` by project path (`graphql.rs:202`) | Same |
 | 35 | A milestone named by GraphQL id | Placed by the app's lookup (`objects.rs:76`) | The app answers no GitLab id (`objects.rs:481`): `MilestoneNotCarried`. REST's `milestone_id` is carried | Refused |
 | 36 | A comment or thread named by GraphQL id | `addComment` and the rest, placed by the app (`objects.rs:76`) | The core takes them (`graphql.rs:2080`), the app answers none (`objects.rs:481`): `GraphqlOtherRepo` | Refused |
