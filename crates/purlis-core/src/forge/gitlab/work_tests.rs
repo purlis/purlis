@@ -675,3 +675,307 @@ fn a_milestones_counts_are_asked_by_its_title_written_as_one_value() {
     );
     spent(&recorded);
 }
+
+/// Issue `iid` of `acme/api` in `state` (`opened` or `closed`), last changed at `at`, as the
+/// issues listing answers it.
+fn changed(iid: u64, state: &str, at: &str) -> Value {
+    let mut row = issue(iid, &format!("#{iid}"));
+    row["state"] = json!(state);
+    row["updated_at"] = json!(at);
+    row["references"] = json!({"full": format!("acme/api#{iid}")});
+    row["assignees"] = json!([]);
+    row
+}
+
+/// The listing page `GET projects/acme%2Fapi/issues` answers for `state` from `after`.
+fn listing(state: &str, after: Option<&str>, page: u32, rows: Vec<Value>) -> Value {
+    let after = after
+        .map(|at| format!("&updated_after={}", crate::forge::quote(at)))
+        .unwrap_or_default();
+    rest(
+        None,
+        &format!(
+            "projects/acme%2Fapi/issues?state={state}&order_by=updated_at&sort=asc&scope=all{after}&per_page=100&page={page}"
+        ),
+        json!([]),
+        Value::Array(rows),
+    )
+}
+
+/// `count` open items numbered from `first`, all changed at the one millisecond `at`.
+fn at_once(first: u64, count: u64, at: &str) -> Vec<Value> {
+    (first..first + count)
+        .map(|n| changed(n, "opened", at))
+        .collect()
+}
+
+/// A full page: a hundred items numbered from `first`, in `state`, changed a minute apart
+/// from `start`, each at its own millisecond.
+fn hundred(first: u64, state: &str, start: &str) -> Vec<Value> {
+    let start: jiff::Timestamp = start.parse().unwrap();
+    (0..100)
+        .map(|i| {
+            let at = start + jiff::SignedDuration::from_mins(i);
+            changed(first + i as u64, state, &at.to_string())
+        })
+        .collect()
+}
+
+fn numbers(page: &ItemPage) -> Vec<u64> {
+    page.items
+        .iter()
+        .map(|item| {
+            let (_, n) = item.key.as_str().rsplit_once('#').unwrap();
+            n.parse().unwrap()
+        })
+        .collect()
+}
+
+fn listed(gitlab: &GitLab, since: Since<'_>) -> ItemPage {
+    use crate::forge::WorkItems;
+    WorkItems::list(gitlab, &me(), "acme/api", since).unwrap()
+}
+
+fn first_fill() -> Since<'static> {
+    Since::First {
+        now: "2026-12-09T00:00:00Z".parse().unwrap(),
+    }
+}
+
+/// Ruling P5 on GitLab: a first fill reads the open issues changed before the cut-off, then
+/// everything changed since it, to the millisecond GitLab says, and stops after five pages,
+/// saying there is more, with a cursor to go on from.
+#[test]
+fn a_first_fill_reads_open_items_then_what_changed_since_its_cut_off_and_stops_at_its_bound() {
+    let cutoff = "2026-09-10T00:00:00Z";
+    let (gitlab, recorded) = over(json!([
+        listing(
+            "opened",
+            None,
+            1,
+            hundred(1, "opened", "2026-01-01T00:00:00.250Z")
+        ),
+        listing(
+            "opened",
+            Some("2026-01-01T01:39:00.25Z"),
+            1,
+            vec![
+                changed(100, "opened", "2026-01-01T01:39:00.250Z"),
+                changed(200, "opened", "2026-09-20T00:00:00.125Z"),
+            ]
+        ),
+        listing(
+            "all",
+            Some(cutoff),
+            1,
+            hundred(1000, "closed", "2026-09-10T00:00:00.5Z")
+        ),
+        listing(
+            "all",
+            Some("2026-09-10T01:39:00.5Z"),
+            1,
+            hundred(1099, "closed", "2026-09-10T01:39:00.5Z")
+        ),
+        listing(
+            "all",
+            Some("2026-09-10T03:18:00.5Z"),
+            1,
+            hundred(1198, "closed", "2026-09-10T03:18:00.5Z")
+        ),
+    ]));
+    let page = listed(&gitlab, first_fill());
+    spent(&recorded);
+    assert!(page.more, "five full pages leave more to read");
+    assert_eq!(page.cursor, "2026-09-10T04:57:00.5Z");
+    let read = numbers(&page);
+    // Each item once, though a page starts on the item the page before ended on; the open item
+    // changed after the cut-off is read with what changed since.
+    assert_eq!(read.len(), 100 + 298);
+    assert_eq!(read[99..101], [100, 1000]);
+    assert!(
+        !read.contains(&200),
+        "not yet: it changed after the cut-off"
+    );
+    assert_eq!(
+        page.items[0].updated_at.to_string(),
+        "2026-01-01T00:00:00.25Z"
+    );
+    // The fill goes on from that cursor, and reads only what changed since.
+    let (gitlab, recorded) = over(json!([listing(
+        "all",
+        Some("2026-09-10T04:57:00.5Z"),
+        1,
+        vec![
+            changed(1297, "closed", "2026-09-10T04:57:00.500Z"),
+            changed(200, "opened", "2026-09-20T00:00:00.125Z"),
+        ]
+    )]));
+    let rest = listed(&gitlab, Since::Cursor(&page.cursor));
+    spent(&recorded);
+    assert_eq!(
+        (numbers(&rest), rest.cursor.as_str(), rest.more),
+        (vec![1297, 200], "2026-09-20T00:00:00.125Z", false)
+    );
+}
+
+/// A later poll asks only for what changed since its cursor, open and closed alike, with each
+/// item's labels, milestone and assignees; a poll that finds nothing keeps its cursor.
+#[test]
+fn a_later_poll_reads_only_what_changed_since_its_cursor() {
+    let since = "2026-12-01T00:00:00Z";
+    let mut seven = changed(7, "closed", "2026-12-02T10:00:00.001Z");
+    seven["milestone"] = json!({"id": 51, "iid": 4, "title": "M4", "state": "active",
+                                "due_date": "2026-12-01"});
+    seven["assignees"] = json!([{"username": "octocat"}]);
+    let (gitlab, recorded) = over(json!([
+        listing(
+            "all",
+            Some(since),
+            1,
+            vec![seven, changed(3, "opened", "2026-12-03T11:30:00.999Z")]
+        ),
+        listing("all", Some("2026-12-03T11:30:00.999Z"), 1, vec![]),
+    ]));
+    let page = listed(&gitlab, Since::Cursor(since));
+    assert_eq!(numbers(&page), [7, 3]);
+    let seven = &page.items[0];
+    assert_eq!(seven.state, crate::work::State::Closed);
+    assert_eq!(seven.labels, ["bug"]);
+    assert_eq!(seven.assignees, ["octocat"]);
+    assert_eq!(
+        seven.milestone.as_ref().map(|m| (m.title.as_str(), m.due)),
+        Some(("M4", Some(jiff::civil::date(2026, 12, 1))))
+    );
+    assert_eq!(seven.url, "https://gitlab.com/acme/api/-/issues/7");
+    assert_eq!(
+        (page.cursor.as_str(), page.more),
+        ("2026-12-03T11:30:00.999Z", false)
+    );
+    let quiet = listed(&gitlab, Since::Cursor(&page.cursor));
+    assert_eq!(
+        (quiet.items.len(), quiet.cursor.as_str(), quiet.more),
+        (0, "2026-12-03T11:30:00.999Z", false)
+    );
+    spent(&recorded);
+    let refused =
+        crate::forge::WorkItems::list(&gitlab, &me(), "acme/api", Since::Cursor("not a cursor"))
+            .unwrap_err();
+    assert!(
+        refused.to_string().contains("no cursor purlis wrote"),
+        "{refused}"
+    );
+}
+
+/// A hundred items or more that GitLab changed at the one millisecond fill a page and spill
+/// into the next: a call whose pages run out between the two goes on at that time's second
+/// page, not at its first again.
+#[test]
+fn a_cut_inside_a_crowded_millisecond_goes_on_at_its_next_page() {
+    let at = "2026-12-01T12:00:00.042Z";
+    let mut pages = vec![];
+    let mut from = "2026-12-01T00:00:00Z".to_string();
+    for n in 0..4u64 {
+        let mut rows = hundred(1 + 100 * n, "opened", &from);
+        if n == 3 {
+            rows[99] = changed(400, "opened", at);
+        }
+        let next = rows[99]["updated_at"].as_str().unwrap().to_string();
+        let next: jiff::Timestamp = next.parse().unwrap();
+        pages.push(listing("all", Some(&from), 1, rows));
+        from = next.to_string();
+    }
+    let mut crowded = vec![changed(400, "opened", at)];
+    crowded.extend(at_once(1000, 99, at));
+    pages.push(listing("all", Some(at), 1, crowded));
+    let (gitlab, recorded) = over(Value::Array(pages));
+    let page = listed(&gitlab, Since::Cursor("2026-12-01T00:00:00Z"));
+    spent(&recorded);
+    assert!(page.more);
+    assert_eq!(page.cursor, format!("{at} p2"));
+    let (gitlab, recorded) = over(json!([listing("all", Some(at), 2, at_once(1099, 30, at))]));
+    let rest = listed(&gitlab, Since::Cursor(&page.cursor));
+    spent(&recorded);
+    assert_eq!(numbers(&rest), (1099..1129).collect::<Vec<_>>());
+    assert_eq!((rest.cursor.as_str(), rest.more), (at, false));
+}
+
+/// Five hundred items or more changed at one millisecond fill every page a call may ask: the
+/// next call reads on from the page after them, among the open items of a first fill too, so
+/// the listing moves and ends rather than reading the same five pages for ever.
+#[test]
+fn five_hundred_items_at_one_millisecond_are_read_across_calls() {
+    let at = "2026-12-01T12:00:00.042Z";
+    let pages: Vec<Value> = (0..5u32)
+        .map(|p| {
+            listing(
+                "all",
+                Some(at),
+                p + 1,
+                at_once(1 + 100 * u64::from(p), 100, at),
+            )
+        })
+        .collect();
+    let (gitlab, recorded) = over(Value::Array(pages));
+    let page = listed(&gitlab, Since::Cursor(at));
+    spent(&recorded);
+    assert_eq!(numbers(&page), (1..=500).collect::<Vec<_>>());
+    assert_eq!(
+        (page.cursor.as_str(), page.more),
+        (&*format!("{at} p6"), true)
+    );
+    let (gitlab, recorded) = over(json!([listing("all", Some(at), 6, at_once(501, 20, at))]));
+    let rest = listed(&gitlab, Since::Cursor(&page.cursor));
+    spent(&recorded);
+    assert_eq!(
+        (rest.items.len(), rest.cursor.as_str(), rest.more),
+        (20, at, false)
+    );
+    // Among a first fill's open items, cut at that time, the cursor keeps the page as well.
+    let at = "2026-03-01T12:00:00.042Z";
+    let pages: Vec<Value> = (0..5u32)
+        .map(|p| {
+            let after = (p > 0).then_some(at);
+            let page = if p == 0 { 1 } else { p };
+            let mut rows = at_once(1 + 100 * u64::from(p), 100, at);
+            if p == 1 {
+                rows[0] = changed(100, "opened", at);
+            }
+            listing("opened", after, page, rows)
+        })
+        .collect();
+    let (gitlab, recorded) = over(Value::Array(pages));
+    let page = listed(&gitlab, first_fill());
+    spent(&recorded);
+    assert_eq!(
+        (page.cursor.as_str(), page.more),
+        (&*format!("open {at} 2026-09-10T00:00:00Z p5"), true)
+    );
+}
+
+/// A row purlis cannot key is left out and counted, and the rest of the listing is read; a row
+/// with no time it changed fails the listing, which could not say where to go on from.
+#[test]
+fn a_row_with_no_reference_to_key_it_by_is_skipped_and_counted() {
+    let since = "2026-12-01T00:00:00Z";
+    let mut odd = changed(4, "opened", "2026-12-01T08:00:00.000Z");
+    odd["references"] = json!(null);
+    let (gitlab, recorded) = over(json!([listing(
+        "all",
+        Some(since),
+        1,
+        vec![odd, changed(5, "opened", "2026-12-01T09:00:00.000Z")]
+    )]));
+    let page = listed(&gitlab, Since::Cursor(since));
+    spent(&recorded);
+    assert_eq!((numbers(&page), page.skipped), (vec![5], 1));
+    assert_eq!(page.cursor, "2026-12-01T09:00:00Z");
+    let mut timeless = changed(6, "opened", "2026-12-01T08:00:00.000Z");
+    timeless["updated_at"] = json!(null);
+    let (gitlab, _) = over(json!([listing("all", Some(since), 1, vec![timeless])]));
+    let refused = crate::forge::WorkItems::list(&gitlab, &me(), "acme/api", Since::Cursor(since))
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("no time it changed"),
+        "{refused}"
+    );
+}

@@ -17,6 +17,7 @@
 use purlis_core::forge::backend::Visibility;
 use purlis_core::forge::pr::HeadAt;
 use purlis_core::forge::{ForgeRef, Kind, RepoRecord};
+use serde_json::Value;
 
 /// The head every recording's request is at.
 pub const SHA: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
@@ -213,6 +214,27 @@ impl Scene {
                 self.target()
             ),
         }
+    }
+
+    /// The REST path the harness reads request `number` of the target repo back by: GitHub's
+    /// pull request, GitLab's merge request, the project's path escaped as one segment.
+    pub fn request_api(&self, number: u64) -> String {
+        match self.kind {
+            Kind::GitHub => format!("repos/{}/pulls/{number}", self.target()),
+            Kind::GitLab => format!(
+                "projects/{}/merge_requests/{number}",
+                self.target().replace('/', "%2F")
+            ),
+        }
+    }
+
+    /// The branch a request the harness read back asks to merge into, in the forge's own field.
+    pub fn request_base(&self, read: &Value) -> Option<String> {
+        match self.kind {
+            Kind::GitHub => read["base"]["ref"].as_str(),
+            Kind::GitLab => read["target_branch"].as_str(),
+        }
+        .map(String::from)
     }
 
     /// The page of issue `number` of `api`, as the forge names it: GitHub's `/issues/N`, and
