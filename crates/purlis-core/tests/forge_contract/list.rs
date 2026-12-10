@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The contract case `list` (W2, #735): a repo's items as the item cache takes them, from a
-//! first fill bounded by ruling P5. GitHub lists them (W2a); GitLab refuses until W2b, and this
-//! case pins the refusal so W2b has to move it.
+//! first fill bounded by ruling P5, alike on GitHub (W2a) and GitLab (W2b).
 
 use purlis_core::forge::backend::{ItemPage, Since};
 use purlis_core::work::cache::{Cached, CachedMilestone};
@@ -22,24 +21,19 @@ pub fn list(kind: &str, how: How) {
         How::Live => jiff::Timestamp::now(),
         _ => NOW.parse().unwrap(),
     };
-    let read = over.backend.list(&over.caller, &path, Since::First { now });
-    if kind == "gitlab" {
-        let refused = read.expect_err("GitLab lists no items until W2b");
-        assert!(
-            refused.to_string().contains("does not list the items"),
-            "{refused}"
-        );
-        spent(&over);
-        return;
-    }
-    let read = read.expect("GitHub lists the repo's items");
+    let read = over
+        .backend
+        .list(&over.caller, &path, Since::First { now })
+        .expect("the forge lists the repo's items");
     if let How::Live = how {
         // Whatever the fixture holds: issues of the repo, never a pull request, each open or
         // changed since the cut-off.
         let cutoff = now - jiff::SignedDuration::from_hours(90 * 24);
-        let page = format!("https://{}/{path}/issues/", over.host);
+        let repo = format!("https://{}/{path}/", over.host);
         for item in &read.items {
-            assert!(item.url.starts_with(&page), "{item:?}");
+            assert!(item.url.starts_with(&repo), "{item:?}");
+            assert!(!item.url.contains("/pull/"), "{item:?}");
+            assert!(!item.url.contains("/merge_requests/"), "{item:?}");
             assert!(
                 item.state == work::State::Open || item.updated_at >= cutoff,
                 "{item:?}"
@@ -49,6 +43,15 @@ pub fn list(kind: &str, how: How) {
         return;
     }
     let scene = &over.scene;
+    // GitLab says when an item changed to the millisecond, GitHub to the second.
+    let gitlab = kind == "gitlab";
+    let at = |second: &str, milli: &str| {
+        if gitlab {
+            format!("{second}.{milli}Z")
+        } else {
+            format!("{second}Z")
+        }
+    };
     let item = |number: u64, title: &str, state, at: &str| Cached {
         key: work::TrackerKey::parse(&scene.issue_key(number)).unwrap(),
         title: title.into(),
@@ -60,13 +63,14 @@ pub fn list(kind: &str, how: How) {
         url: scene.issue_url(number),
     };
     // The open issue changed before the cut-off, with its labels, milestone and assignees;
-    // then what changed since the cut-off, open and closed alike. The pull requests both
-    // listings hold are no item, and the last one moves the cursor all the same.
+    // then what changed since the cut-off, open and closed alike. On GitHub, the pull requests
+    // both listings hold are no item, and the last one moves the cursor all the same; GitLab
+    // lists issues alone, and its cursor is the last issue's change.
     let mut old = item(
         3,
         "Port the picker",
         work::State::Open,
-        "2026-03-01T10:00:00Z",
+        &at("2026-03-01T10:00:00", "12"),
     );
     old.labels = vec!["bug".into()];
     old.milestone = Some(CachedMilestone {
@@ -83,11 +87,20 @@ pub fn list(kind: &str, how: How) {
                     9,
                     "The picker crashes on an empty list",
                     work::State::Closed,
-                    "2026-10-02T12:00:00Z"
+                    &at("2026-10-02T12:00:00", "6")
                 ),
-                item(12, "Picker keys", work::State::Open, "2026-11-20T09:00:00Z"),
+                item(
+                    12,
+                    "Picker keys",
+                    work::State::Open,
+                    &at("2026-11-20T09:00:00", "35")
+                ),
             ],
-            cursor: "2026-11-25T00:00:00Z".into(),
+            cursor: if gitlab {
+                at("2026-11-20T09:00:00", "35")
+            } else {
+                "2026-11-25T00:00:00Z".into()
+            },
             more: false,
             skipped: 0,
         }

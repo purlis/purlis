@@ -28,9 +28,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::GitLab;
-use crate::forge::backend::{Caller, ForgeRef};
+use crate::forge::backend::{Caller, ForgeRef, ItemPage, Since};
+use crate::forge::itemlist::{self, Listed, PER_PAGE, Row};
 use crate::forge::transport::{Call, Field, Method};
 use crate::forge::{ForgeError, LIST_TIMEOUT, quote};
+use crate::work::cache::Cached;
 
 /// An issue: the fields charter reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -312,6 +314,29 @@ fn labels_of(labels: &[String], doing: &str) -> Result<String, ForgeError> {
     Ok(labels.join(","))
 }
 
+/// A row of a repo's issues listing, as the item cache reads it ([`GitLab::list`]). A row
+/// purlis cannot key is left out, not the listing; one with no time it changed fails it, since
+/// the listing could not say where to go on from.
+fn row_of(row: &Value, doing: &str) -> Result<Row, ForgeError> {
+    let Some(at) = row["updated_at"]
+        .as_str()
+        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+    else {
+        return Err(ForgeError::new(format!(
+            "{doing}: GitLab answered #{} with no time it changed",
+            row["iid"]
+        )));
+    };
+    let listed = match super::item_of(row, None, doing) {
+        Ok(mut item) => {
+            item.assignees = super::assignees_of(row);
+            Listed::Item(Cached::of(item, at))
+        }
+        Err(_) => Listed::Unkeyable,
+    };
+    Ok(Row { at, listed })
+}
+
 impl GitLab {
     fn repo_of(repo: &str) -> String {
         format!("projects/{}", quote(repo))
@@ -390,6 +415,37 @@ impl GitLab {
             return Err(ForgeError::new(format!("{doing}: {said}")));
         }
         Ok(payload)
+    }
+
+    /// The items of `repo` the item cache takes, from `since`, at most
+    /// [`crate::forge::backend::LIST_PAGES`] pages ([`crate::forge::WorkItems::list`]), walked
+    /// as [`itemlist`] says.
+    ///
+    /// Each page is `GET projects/:id/issues`, oldest change first (`order_by=updated_at`,
+    /// `sort=asc`), from the change the page before ended on (`updated_after`, which GitLab
+    /// answers on or after that time), the open items as `state=opened` and every state as
+    /// `state=all`. The listing holds issues alone: a merge request is never among them, and a
+    /// task or an incident is an item as an issue is. GitLab says a change to the millisecond,
+    /// so a whole page changes at one time only when GitLab writes many items at once; the
+    /// cursor keeps the page then all the same.
+    pub(crate) fn list(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        since: Since<'_>,
+    ) -> Result<ItemPage, ForgeError> {
+        let doing = format!("listing the items of {repo}");
+        let issues = format!("{}/issues", Self::repo_of(repo));
+        itemlist::list(since, &doing, |ask| {
+            let state = if ask.open { "opened" } else { "all" };
+            let mut path = format!("{issues}?state={state}&order_by=updated_at&sort=asc&scope=all");
+            if let Some(at) = ask.from {
+                path.push_str(&format!("&updated_after={}", quote(&at.to_string())));
+            }
+            path.push_str(&format!("&per_page={PER_PAGE}&page={}", ask.page));
+            let rows: Vec<Value> = self.typed(caller, &Call::get(path, LIST_TIMEOUT), &doing)?;
+            rows.iter().map(|row| row_of(row, &doing)).collect()
+        })
     }
 
     /// Issue `iid` of `repo`.

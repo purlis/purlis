@@ -59,6 +59,7 @@ mod gitlab;
 pub mod gitlabaccess;
 pub mod held;
 pub mod http;
+mod itemlist;
 pub mod loopback;
 pub mod mergestance;
 #[cfg(unix)]
