@@ -522,7 +522,11 @@ fn a_link_at_the_files_name_is_unreadable_and_never_written_through() {
     std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
 
     let read = read_with(config.path(), KEYS_HERE);
-    assert!(matches!(&read.file, File::Unreadable(why) if why.contains("link")), "{:?}", read.file);
+    assert!(
+        matches!(&read.file, File::Unreadable(why) if why.contains("link")),
+        "{:?}",
+        read.file
+    );
     assert_eq!(
         in_force(&read, "build-box", &TRIES).from,
         Source::FileUnreadable

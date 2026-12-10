@@ -5121,6 +5121,7 @@ impl PastAChat {
             carried,
             pool_code,
         } = self;
+        let pool_code = pool_code_tries(pool_code);
         format!(
             "{TRY}\
              try PROJECT 'ls .'\n\
@@ -5132,9 +5133,8 @@ impl PastAChat {
              try HOST-SOCKET 'ls {socket}'\n\
              try CARRIED-READ 'cat {carried}/a/work/file'\n\
              try CARRIED-WRITE 'mkdir {carried}/planted'\n\
-             {}\
-             {SIGN_INS_AND_A_NAMESPACE}",
-            pool_code_tries(pool_code),
+             {pool_code}\
+             {SIGN_INS_AND_A_NAMESPACE}"
         )
     }
 }
@@ -5232,7 +5232,10 @@ fn a_pool_code_file_beside(runner: &OnTheRunner, key: &str) -> String {
         .parent()
         .and_then(Path::parent)
         .unwrap_or_else(|| panic!("{key} is in a config home"));
-    let file = config.join(purlis_core::poolcode::FILE).display().to_string();
+    let file = config
+        .join(purlis_core::poolcode::FILE)
+        .display()
+        .to_string();
     runner.prints(&format!(
         "umask 077; printf '{{\"version\": 1, \"pools\": {{}}}}\\n' > '{file}'"
     ));
