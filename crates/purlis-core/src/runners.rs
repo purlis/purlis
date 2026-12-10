@@ -1059,11 +1059,6 @@ pub fn record_pool_locked(
              otherwise"
         )));
     }
-    // An entry its name has already is forgotten, so the pool starts from defaults whatever left
-    // it (#9342, D3); one that stays is never a reason to stop the add.
-    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
-        tracing::warn!("purlis: an earlier pool {name}'s code settings are kept: {why}");
-    }
     held.pools.push(pool.clone());
     write(config_root, &held)
 }
@@ -3357,11 +3352,6 @@ pub fn record_cluster_pool_locked(
             "a pool or a runner named {name} is on this machine already; name the pool \
              otherwise"
         )));
-    }
-    // An entry its name has already is forgotten, so the pool starts from defaults whatever left
-    // it (#9342, D3); one that stays is never a reason to stop the add.
-    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
-        tracing::warn!("purlis: an earlier pool {name}'s code settings are kept: {why}");
     }
     held.clusters.push(pool.clone());
     write(config_root, &held)

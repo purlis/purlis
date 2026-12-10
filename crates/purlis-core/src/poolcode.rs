@@ -14,11 +14,8 @@
 //!   key, which acts on its safe value and is said not read. **A file that cannot be read**
 //!   makes every pool act on safe values, and says so ([`File::Unreadable`]). **A file from a
 //!   newer purlis** is read where its keys are known, and says so ([`File::Newer`]).
-//! - **A pool's entry goes with the pool**, as it is removed and again as a pool is added under
-//!   its name ([`forget_locked`]), so an old name added again starts from defaults whatever a
-//!   removal that could not read the file, an older purlis or a restore left. A rename carries
-//!   the entry ([`rename_locked`]); its caller arrives with pool rename.
-//! - **The file is read and written to at most [`AT_MOST`]**, never through a link.
+//! - **A pool's entry goes with the pool**, so an old name added again starts from defaults; a
+//!   rename carries the entry ([`rename_locked`]).
 //!
 //! It ships with no key ([`KEYS`]): each arrives with its behaviour.
 
@@ -35,6 +32,7 @@ const VERSION: u64 = 1;
 
 /// **The most the file is read to, and written to.** A pool's entry is some hundreds of bytes,
 /// so some thousands of pools; `read_private_file`'s 64 KiB is a credential's.
+#[cfg_attr(not(test), expect(dead_code, reason = "the tests come before the fix (#9342)"))]
 pub(crate) const AT_MOST: u64 = 1024 * 1024;
 
 /// **A key of a pool's entry**: its name in the file, its value where the person set none, the
@@ -238,7 +236,7 @@ enum Raw {
 
 fn raw(config_root: &Path) -> Raw {
     let path = crate::machine::dir(config_root).join(FILE);
-    let text = match purlis_same_user::read_private_file_at_most(&path, AT_MOST) {
+    let text = match purlis_same_user::read_private_file(&path) {
         Ok(text) => text,
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Raw::Absent,
         Err(why) => return Raw::Unreadable(format!("{} could not be read: {why}", path.display())),
@@ -267,8 +265,8 @@ fn raw(config_root: &Path) -> Raw {
     Raw::Read { version, whole }
 }
 
-/// **Forgets pool `name`'s entry**, as its pool is removed and as a pool is added under the
-/// name, so a pool added again under the name starts from defaults. Nothing where it has none; a file that cannot be read is left as it is,
+/// **Forgets pool `name`'s entry**, as its pool is removed, so a pool added again under the name
+/// starts from defaults. Nothing where it has none; a file that cannot be read is left as it is,
 /// and said, since what it holds is not known.
 pub(crate) fn forget_locked(
     config_root: &Path,
@@ -279,13 +277,8 @@ pub(crate) fn forget_locked(
 }
 
 /// **Carries pool `from`'s entry to `to`**, as the pool is renamed: whole, keys this build does
-/// not know included, over any entry `to` had. Refused where the file cannot be read. Its
-/// caller arrives with pool rename.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "its caller, pool rename, arrives after this file (#9342)")
-)]
-pub(crate) fn rename_locked(
+/// not know included, over any entry `to` had. Refused where the file cannot be read.
+pub fn rename_locked(
     config_root: &Path,
     from: &str,
     to: &str,
@@ -319,18 +312,8 @@ fn change(
     if !how(pools) {
         return Ok(());
     }
-    let text = format!("{whole:#}\n");
-    if text.len() as u64 > AT_MOST {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!(
-                "{FILE} would be longer than {AT_MOST} bytes, which purlis does not read, so it is \
-                 left as it was"
-            ),
-        ));
-    }
     purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))?
-        .replace_file(FILE, text.as_bytes())
+        .replace_file(FILE, format!("{whole:#}\n").as_bytes())
 }
 
 #[cfg(test)]
