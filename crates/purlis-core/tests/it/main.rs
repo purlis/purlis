@@ -356,6 +356,7 @@ mod gh_run_view_jobs_pr_list_search_and_dependabot_alerts_are_answered_on_the_ch
 mod harness_profiles;
 #[cfg(all(unix, feature = "forge-wiring"))]
 mod journey_j1_a_chat_uses_gh_on_its_repo;
+mod lock_acceptances_are_written_by_the_window_alone;
 mod measure;
 mod no_automatic_read_takes_the_index_lock;
 mod no_count_says_thing_s;

@@ -17,6 +17,7 @@ fn person(mode: BypassMode) -> Bypass {
 
 fn branches(bypass: Vec<Bypass>) -> Ruleset {
     Ruleset {
+        id: RulesetId::Id(1),
         name: "purlis: protected branches".to_owned(),
         level: Level::Repository,
         target: Target::Branch,
@@ -34,6 +35,7 @@ fn branches(bypass: Vec<Bypass>) -> Ruleset {
 
 fn tags(bypass: Vec<Bypass>) -> Ruleset {
     Ruleset {
+        id: RulesetId::Id(2),
         name: "purlis: tags".to_owned(),
         level: Level::Repository,
         target: Target::Tag,
@@ -45,9 +47,25 @@ fn tags(bypass: Vec<Bypass>) -> Ruleset {
     }
 }
 
+/// An app on a bypass list, by GitHub's id.
+fn some_app() -> Actor {
+    Actor::Integration(Named {
+        id: 15368,
+        name: "some-app".to_owned(),
+    })
+}
+
+fn team(id: u64, name: &str) -> Actor {
+    Actor::Team(Named {
+        id,
+        name: name.to_owned(),
+    })
+}
+
 /// Section 8's setup: the person alone may bypass, by pull request on branches, always on tags.
 fn the_person_alone() -> Protection {
     Protection {
+        repo_id: 1000,
         default_branch: "main".to_owned(),
         publishing_branches: vec!["nightly".to_owned(), "release/1.0".to_owned()],
         rulesets: vec![
@@ -109,8 +127,9 @@ fn where_the_person_can_bypass_the_route_and_the_press_are_named_the_boundary() 
     );
     assert_eq!(
         Gap::OtherBypassActor {
-            ruleset: "r".to_owned(),
-            actor: Actor::Team("t".to_owned()),
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers(),
+            actor: team(7, "t"),
             mode: BypassMode::Always,
         }
         .boundary(),
@@ -169,7 +188,7 @@ fn an_excluded_branch_reads_not_locked() {
     assert_eq!(
         open(protection),
         [Gap::ExcludedRef {
-            ruleset: "purlis: protected branches".to_owned(),
+            ruleset: branches(vec![]).named(),
             pattern: "refs/heads/nightly".to_owned(),
             uncovered: ProtectedRef::Branch("nightly".to_owned()),
         }]
@@ -185,7 +204,7 @@ fn an_excluded_tag_reads_not_locked() {
     assert_eq!(
         open(protection),
         [Gap::ExcludedRef {
-            ruleset: "purlis: tags".to_owned(),
+            ruleset: tags(vec![]).named(),
             pattern: "refs/tags/nightly-*".to_owned(),
             uncovered: ProtectedRef::Tags,
         }]
@@ -200,14 +219,15 @@ fn an_integration_on_the_bypass_list_reads_not_locked() {
         .as_mut()
         .unwrap()
         .push(Bypass {
-            actor: Actor::Integration("some-app".to_owned()),
+            actor: some_app(),
             mode: BypassMode::Always,
         });
     assert_eq!(
         open(protection),
         [Gap::OtherBypassActor {
-            ruleset: "purlis: protected branches".to_owned(),
-            actor: Actor::Integration("some-app".to_owned()),
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers(),
+            actor: some_app(),
             mode: BypassMode::Always,
         }]
     );
@@ -220,7 +240,8 @@ fn an_exempt_bypass_reads_not_locked_even_for_the_person() {
     assert_eq!(
         open(protection),
         [Gap::ExemptBypass {
-            ruleset: "purlis: tags".to_owned(),
+            ruleset: tags(vec![]).named(),
+            covers: tags(vec![]).covers(),
             actor: Actor::User(PERSON.to_owned()),
         }]
     );
@@ -233,7 +254,7 @@ fn a_disabled_ruleset_reads_not_locked() {
     assert_eq!(
         open(protection),
         ["main", "nightly", "release/1.0"].map(|branch| Gap::NotEnforced {
-            ruleset: "purlis: protected branches".to_owned(),
+            ruleset: branches(vec![]).named(),
             enforcement: Enforcement::Disabled,
             uncovered: ProtectedRef::Branch(branch.to_owned()),
         })
@@ -247,7 +268,7 @@ fn a_ruleset_in_evaluate_mode_reads_not_locked() {
     assert_eq!(
         open(protection),
         [Gap::NotEnforced {
-            ruleset: "purlis: tags".to_owned(),
+            ruleset: tags(vec![]).named(),
             enforcement: Enforcement::Evaluate,
             uncovered: ProtectedRef::Tags,
         }]
@@ -411,7 +432,8 @@ fn a_user_bypass_of_another_user_reads_not_locked() {
     assert_eq!(
         open(protection),
         [Gap::OtherBypassActor {
-            ruleset: "purlis: protected branches".to_owned(),
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers(),
             actor: Actor::User("someone-else".to_owned()),
             mode: BypassMode::PullRequest,
         }]
@@ -421,8 +443,8 @@ fn a_user_bypass_of_another_user_reads_not_locked() {
 #[test]
 fn a_team_a_deploy_key_an_org_admin_or_a_role_on_the_bypass_list_reads_not_locked() {
     for actor in [
-        Actor::Team("maintainers".to_owned()),
-        Actor::DeployKey,
+        team(11, "maintainers"),
+        Actor::DeployKey(None),
         Actor::OrganizationAdmin,
         Actor::RepositoryRole("maintain".to_owned()),
     ] {
@@ -434,7 +456,8 @@ fn a_team_a_deploy_key_an_org_admin_or_a_role_on_the_bypass_list_reads_not_locke
         assert_eq!(
             open(protection),
             [Gap::OtherBypassActor {
-                ruleset: "purlis: protected branches".to_owned(),
+                ruleset: branches(vec![]).named(),
+                covers: branches(vec![]).covers(),
                 actor,
                 mode: BypassMode::Always,
             }]
@@ -447,13 +470,13 @@ fn classic_protection_with_a_bypasser_reads_not_locked() {
     let mut protection = the_person_alone();
     protection.classic.push(ClassicProtection {
         branch: "main".to_owned(),
-        bypass: vec![Actor::Team("release".to_owned())],
+        bypass: vec![team(12, "release")],
     });
     assert_eq!(
         open(protection),
         [Gap::ClassicProtectionBypass {
             branch: "main".to_owned(),
-            actor: Actor::Team("release".to_owned()),
+            actor: team(12, "release"),
         }]
     );
 }
@@ -465,14 +488,16 @@ fn an_organization_ruleset_layered_on_a_branch_is_read_with_its_own_bypass_list(
         actor: Actor::OrganizationAdmin,
         mode: BypassMode::Always,
     }]);
+    org.id = RulesetId::Id(3);
     org.name = "org: everything".to_owned();
     org.level = Level::Organization;
     org.include = vec!["~ALL".to_owned()];
-    protection.rulesets.push(org);
+    protection.rulesets.push(org.clone());
     assert_eq!(
         open(protection),
         [Gap::OtherBypassActor {
-            ruleset: "org: everything".to_owned(),
+            ruleset: org.named(),
+            covers: org.covers(),
             actor: Actor::OrganizationAdmin,
             mode: BypassMode::Always,
         }]
@@ -483,14 +508,16 @@ fn an_organization_ruleset_layered_on_a_branch_is_read_with_its_own_bypass_list(
 fn an_organization_ruleset_whose_bypass_list_was_not_shown_reads_not_locked() {
     let mut protection = the_person_alone();
     let mut org = branches(vec![]);
+    org.id = RulesetId::Id(3);
     org.name = "org: everything".to_owned();
     org.level = Level::Organization;
     org.bypass = None;
-    protection.rulesets.push(org);
+    protection.rulesets.push(org.clone());
     assert_eq!(
         open(protection),
         [Gap::OrganizationRulesetUnread {
-            ruleset: "org: everything".to_owned(),
+            ruleset: org.named(),
+            covers: org.covers(),
         }]
     );
 }
@@ -575,8 +602,6 @@ fn a_gap_the_person_accepted_reads_locked_except_and_a_new_gap_does_not() {
 // GitHub reads a ref pattern with Ruby's `File.fnmatch(pattern, ref, File::FNM_PATHNAME)`. Each
 // row below is what Ruby answers for the pattern against the full ref.
 
-const RULESET: &str = "purlis: protected branches";
-
 /// The lock where the branch ruleset's include is the default branch and `pattern`, and
 /// `branch` publishes (the default branch is `trunk`, so `main` is an ordinary branch here).
 fn included(pattern: &str, branch: &str) -> LockState {
@@ -616,7 +641,7 @@ fn assert_excluded(pattern: &str, branch: &str) {
         panic!("{pattern} should exclude {branch}");
     };
     let gap = Gap::ExcludedRef {
-        ruleset: RULESET.to_owned(),
+        ruleset: branches(vec![]).named(),
         pattern: pattern.to_owned(),
         uncovered: ProtectedRef::Branch(branch.to_owned()),
     };
@@ -687,7 +712,7 @@ fn an_exclude_that_does_not_parse_excludes() {
     assert_eq!(
         open,
         ["nightly", "trunk"].map(|branch| Gap::ExcludedRef {
-            ruleset: RULESET.to_owned(),
+            ruleset: branches(vec![]).named(),
             pattern: "refs/heads/[".to_owned(),
             uncovered: ProtectedRef::Branch(branch.to_owned()),
         })
@@ -847,7 +872,7 @@ fn an_accepted_exclusion_does_not_hide_the_same_pattern_excluding_another_branch
         .exclude
         .push("refs/heads/release/*".to_owned());
     let release = |branch: &str| Gap::ExcludedRef {
-        ruleset: RULESET.to_owned(),
+        ruleset: branches(vec![]).named(),
         pattern: "refs/heads/release/*".to_owned(),
         uncovered: ProtectedRef::Branch(branch.to_owned()),
     };
@@ -876,7 +901,7 @@ fn an_accepted_unenforced_ruleset_does_not_hide_it_leaving_another_branch_uncove
     protection.publishing_branches = vec![];
     protection.rulesets[0].enforcement = Enforcement::Evaluate;
     let evaluate = |branch: &str| Gap::NotEnforced {
-        ruleset: RULESET.to_owned(),
+        ruleset: branches(vec![]).named(),
         enforcement: Enforcement::Evaluate,
         uncovered: ProtectedRef::Branch(branch.to_owned()),
     };
@@ -900,12 +925,13 @@ fn an_accepted_unenforced_ruleset_does_not_hide_it_leaving_another_branch_uncove
 #[test]
 fn an_accepted_bypass_by_pull_request_does_not_hide_the_same_actor_bypassing_always() {
     let app = |mode: BypassMode| Bypass {
-        actor: Actor::Integration("some-app".to_owned()),
+        actor: some_app(),
         mode,
     };
     let gap = |mode: BypassMode| Gap::OtherBypassActor {
-        ruleset: RULESET.to_owned(),
-        actor: Actor::Integration("some-app".to_owned()),
+        ruleset: branches(vec![]).named(),
+        covers: branches(vec![]).covers(),
+        actor: some_app(),
         mode,
     };
     let accepted = [gap(BypassMode::PullRequest)];
@@ -941,4 +967,116 @@ fn an_empty_default_branch_cannot_be_read() {
         ..no_one()
     };
     assert!(matches!(lock(protection).state, LockState::CannotRead(_)));
+}
+
+// #9434: an acceptance covers a gap only where the gap's identity is the same. Each row accepts
+// every open gap of a setup, then changes the setup in one way.
+
+/// [`the_person_alone`], with `actor` also past the branch ruleset, always.
+fn with_bypass(actor: Actor) -> Protection {
+    let mut protection = the_person_alone();
+    protection.rulesets[0]
+        .bypass
+        .as_mut()
+        .unwrap()
+        .push(Bypass {
+            actor,
+            mode: BypassMode::Always,
+        });
+    protection
+}
+
+/// The gaps of `protection` left open with `accepted` held, or none where it reads locked
+/// except them.
+fn still_open(protection: Protection, accepted: &[Gap]) -> Vec<Gap> {
+    match read(&facts(protection), accepted).state {
+        LockState::NotLocked { open, .. } => open,
+        LockState::LockedExcept { .. } => vec![],
+        other => panic!("expected gaps, read {other:?}"),
+    }
+}
+
+#[test]
+fn an_acceptance_does_not_cover_a_ruleset_made_again_under_its_name_with_a_new_id() {
+    let before = with_bypass(some_app());
+    let accepted = open(before.clone());
+    let mut remade = before;
+    remade.rulesets[0].id = RulesetId::Id(9);
+    assert_eq!(
+        still_open(remade.clone(), &accepted),
+        [Gap::OtherBypassActor {
+            ruleset: remade.rulesets[0].named(),
+            covers: remade.rulesets[0].covers(),
+            actor: some_app(),
+            mode: BypassMode::Always,
+        }]
+    );
+}
+
+/// The name is shown only: a ruleset renamed is the same ruleset, and the gap shows its new name.
+#[test]
+fn an_acceptance_covers_a_ruleset_renamed_and_the_gap_shows_the_new_name() {
+    let before = with_bypass(some_app());
+    let accepted = open(before.clone());
+    let mut renamed = before;
+    renamed.rulesets[0].name = "purlis: main and releases".to_owned();
+    let LockState::LockedExcept { accepted: held } = read(&facts(renamed), &accepted).state else {
+        panic!("a renamed ruleset keeps the person's acceptance");
+    };
+    assert!(held.iter().any(|gap| matches!(
+        gap,
+        Gap::OtherBypassActor { ruleset, .. } if ruleset.name == "purlis: main and releases"
+    )));
+}
+
+#[test]
+fn an_acceptance_does_not_cover_a_bypass_once_its_ruleset_covers_more_refs() {
+    let mut before = with_bypass(some_app());
+    before.rulesets[0].include = vec!["refs/heads/nightly".to_owned()];
+    let accepted = open(before.clone());
+    let mut widened = before;
+    widened.rulesets[0]
+        .include
+        .push("~DEFAULT_BRANCH".to_owned());
+    assert_eq!(
+        still_open(widened.clone(), &accepted),
+        [Gap::OtherBypassActor {
+            ruleset: widened.rulesets[0].named(),
+            covers: widened.rulesets[0].covers(),
+            actor: some_app(),
+            mode: BypassMode::Always,
+        }]
+    );
+}
+
+#[test]
+fn an_acceptance_of_a_repository_ruleset_does_not_cover_an_organization_ruleset_of_its_name() {
+    let before = with_bypass(some_app());
+    let accepted = open(before.clone());
+    let mut org = before;
+    org.rulesets[0].level = Level::Organization;
+    assert_eq!(
+        still_open(org.clone(), &accepted),
+        [Gap::OtherBypassActor {
+            ruleset: org.rulesets[0].named(),
+            covers: org.rulesets[0].covers(),
+            actor: some_app(),
+            mode: BypassMode::Always,
+        }]
+    );
+}
+
+#[test]
+fn an_acceptance_of_a_team_covers_it_renamed_and_not_a_new_team_of_its_name() {
+    let accepted = open(with_bypass(team(7, "core")));
+    assert_eq!(still_open(with_bypass(team(7, "core-team")), &accepted), []);
+    assert_eq!(
+        still_open(with_bypass(team(8, "core")), &accepted),
+        [Gap::OtherBypassActor {
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers(),
+            actor: team(8, "core"),
+            mode: BypassMode::Always,
+        }]
+    );
 }

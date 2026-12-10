@@ -52,9 +52,20 @@ pub struct Facts {
     pub read: Result<Protection, String>,
 }
 
+impl Facts {
+    /// The forge's own id of the repo, where it was read: what binds the person's acceptances to
+    /// this repo, and not to another later made at the same path ([`accepted`]).
+    pub fn repo_id(&self) -> Option<u64> {
+        self.read.as_ref().ok().map(|protection| protection.repo_id)
+    }
+}
+
 /// The rulesets and protection of a repo, and the refs the lock must cover.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Protection {
+    /// The forge's own id of the repo (GitHub's repository id, GitLab's project id), which stays
+    /// with it through a rename and is never given to another.
+    pub repo_id: u64,
     pub default_branch: String,
     /// The branches that publish (nightly, dev, gh-pages, a release branch), by name.
     pub publishing_branches: Vec<String>,
@@ -69,6 +80,9 @@ pub struct Protection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ruleset {
+    /// The forge's own id of the ruleset: what a gap names it by ([`RulesetRef`]).
+    pub id: RulesetId,
+    /// Its name, shown only.
     pub name: String,
     pub level: Level,
     pub target: Target,
@@ -85,6 +99,94 @@ pub struct Ruleset {
     /// Its bypass list, or `None` where the forge did not show it to this sign-in (GitHub shows
     /// it only to who can edit the ruleset).
     pub bypass: Option<Vec<Bypass>>,
+}
+
+impl Ruleset {
+    /// This ruleset as a gap names it.
+    pub fn named(&self) -> RulesetRef {
+        RulesetRef {
+            id: self.id.clone(),
+            level: self.level,
+            target: self.target,
+            name: self.name.clone(),
+        }
+    }
+
+    /// The refs it covers, as read.
+    pub fn covers(&self) -> Covers {
+        let sorted = |patterns: &[String]| {
+            let mut patterns = patterns.to_vec();
+            patterns.sort();
+            patterns.dedup();
+            patterns
+        };
+        Covers {
+            include: sorted(&self.include),
+            exclude: sorted(&self.exclude),
+        }
+    }
+}
+
+/// **Which ruleset, as the forge identifies it.**
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum RulesetId {
+    /// The forge's id: GitHub's ruleset id, GitLab's protected branch rule id, a GitLab
+    /// protected tag rule's where GitLab answers one.
+    Id(u64),
+    /// A GitLab protected tag rule that GitLab answered no id for, by its pattern: GitLab's API
+    /// names a protected tag rule by its pattern, and holds one rule per pattern.
+    Pattern(String),
+}
+
+/// **A ruleset as a gap names it**: by the forge's id, its level and its target, which are its
+/// identity, and by its name, which is shown only (#9434). Two are equal, and so an acceptance
+/// of one covers the other, only where id, level and target all are: a ruleset renamed keeps its
+/// acceptances; one deleted and made again under the old name, or an organization's ruleset of a
+/// repository ruleset's name, does not.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RulesetRef {
+    pub id: RulesetId,
+    pub level: Level,
+    pub target: Target,
+    /// Shown only: no part of what the ref is.
+    pub name: String,
+}
+
+impl RulesetRef {
+    fn identity(&self) -> (&RulesetId, Level, Target) {
+        (&self.id, self.level, self.target)
+    }
+}
+
+impl PartialEq for RulesetRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity() == other.identity()
+    }
+}
+
+impl Eq for RulesetRef {}
+
+impl PartialOrd for RulesetRef {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RulesetRef {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.identity().cmp(&other.identity())
+    }
+}
+
+/// **The refs a ruleset covers, as read**: its include and exclude patterns, each sorted, as a
+/// bypass gap carries them, so a ruleset accepted while it covered some refs reads open again
+/// once it covers others (#9434). GitLab's reader names the refs a rule matches
+/// (`~DEFAULT_BRANCH`, `refs/heads/<branch>`, `~ALL`), so there they are the covered refs the
+/// lock reads.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Covers {
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
 }
 
 /// **The rules of a ruleset that hold the refs it targets still**: restricting their creation,
@@ -131,7 +233,7 @@ pub enum Level {
     Organization,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Target {
     Branch,
     Tag,
@@ -154,15 +256,49 @@ pub struct Bypass {
 /// Who a bypass list names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Actor {
-    /// A user, by login.
+    /// A user: the person by login, anyone else by the forge's id (`user 42`), which no login
+    /// can equal.
     User(String),
-    Team(String),
-    /// A GitHub App, by its name or id.
-    Integration(String),
-    DeployKey,
+    /// A team (GitHub) or a group (GitLab), by the forge's id.
+    Team(Named),
+    /// A GitHub App, by the forge's id.
+    Integration(Named),
+    /// A deploy key: GitLab's by the forge's id; GitHub's bypass entry, which names every deploy
+    /// key of the repo, `None`.
+    DeployKey(Option<u64>),
     OrganizationAdmin,
     /// A repository role (built in or custom), by name.
     RepositoryRole(String),
+}
+
+/// **A team or an app as a bypass list names it**: by the forge's id, which is its identity, and
+/// by a name, shown only (#9434). A team renamed keeps the person's acceptance; another team
+/// made under an old team's name does not.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Named {
+    pub id: u64,
+    /// Shown only: the forge's slug or name where it gave one, else the kind and id (`team 7`).
+    pub name: String,
+}
+
+impl PartialEq for Named {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for Named {}
+
+impl PartialOrd for Named {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Named {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.id.cmp(&other.id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -184,6 +320,11 @@ pub struct ClassicProtection {
 
 /// **A named way past the lock.** Only [`Gap::PersonCanBypass`] is accepted by default; any other
 /// leaves the repo not locked until the person accepts it.
+///
+/// **A gap is its identity** (#9434): an acceptance covers a gap only where the two are equal.
+/// A ruleset is named by the forge's id, level and target ([`RulesetRef`]), a team or an app by
+/// the forge's id ([`Named`]), and a gap that names no ref carries the refs its ruleset covers
+/// ([`Covers`]). Names are carried for showing, and are no part of the identity.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Gap {
     /// The person's sign-in, which the route acts with, can bypass on a protected ref. The forge
@@ -193,28 +334,30 @@ pub enum Gap {
     /// A ruleset that would lock a protected ref is not active (disabled, or evaluate only), and
     /// the ref it leaves uncovered.
     NotEnforced {
-        ruleset: String,
+        ruleset: RulesetRef,
         enforcement: Enforcement,
         uncovered: ProtectedRef,
     },
     /// A ruleset that targets a protected ref excludes it, and the ref it leaves uncovered.
     ExcludedRef {
-        ruleset: String,
+        ruleset: RulesetRef,
         pattern: String,
         uncovered: ProtectedRef,
     },
-    /// A bypass list names someone other than the person, with the mode it bypasses by.
-    ///
-    /// Bypass gaps are keyed by the ruleset's name only, so a ruleset deleted and made again
-    /// under the same name keeps the person's acceptance; G7's store of accepted gaps should
-    /// key them by the ruleset's id.
+    /// A bypass list names someone other than the person, with the mode it bypasses by, and the
+    /// refs the ruleset covers.
     OtherBypassActor {
-        ruleset: String,
+        ruleset: RulesetRef,
+        covers: Covers,
         actor: Actor,
         mode: BypassMode,
     },
     /// A bypass actor with mode `exempt`: no rule applies to it and nothing is audited.
-    ExemptBypass { ruleset: String, actor: Actor },
+    ExemptBypass {
+        ruleset: RulesetRef,
+        covers: Covers,
+        actor: Actor,
+    },
     /// The default branch is targeted by no active ruleset that restricts it.
     DefaultBranchNotLocked { branch: String },
     /// A publishing branch is outside every active ruleset's pattern.
@@ -224,7 +367,7 @@ pub enum Gap {
     /// Classic branch protection lets someone other than the person bypass.
     ClassicProtectionBypass { branch: String, actor: Actor },
     /// An organization ruleset layers on a protected ref, and its bypass list was not shown.
-    OrganizationRulesetUnread { ruleset: String },
+    OrganizationRulesetUnread { ruleset: RulesetRef, covers: Covers },
 }
 
 /// A ref the lock must cover, as a gap names it: a branch by name, or every tag.
@@ -407,7 +550,8 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
             let Some(bypass) = &ruleset.bypass else {
                 if ruleset.level == Level::Organization {
                     gaps.insert(Gap::OrganizationRulesetUnread {
-                        ruleset: ruleset.name.clone(),
+                        ruleset: ruleset.named(),
+                        covers: ruleset.covers(),
                     });
                     continue;
                 }
@@ -417,7 +561,7 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
                 ));
             };
             for entry in bypass {
-                gaps.insert(bypass_gap(&ruleset.name, entry, who));
+                gaps.insert(bypass_gap(ruleset, entry, who));
             }
         }
     }
@@ -444,7 +588,7 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
 fn why_uncovered(targeting: &[&Ruleset], r: &Ref, default_branch: &str) -> Gap {
     if let Some(gap) = targeting.iter().find_map(|ruleset| {
         excluded_by(ruleset, r, default_branch).map(|pattern| Gap::ExcludedRef {
-            ruleset: ruleset.name.clone(),
+            ruleset: ruleset.named(),
             pattern: pattern.to_owned(),
             uncovered: r.protected(),
         })
@@ -453,7 +597,7 @@ fn why_uncovered(targeting: &[&Ruleset], r: &Ref, default_branch: &str) -> Gap {
     }
     if let Some(ruleset) = targeting.first() {
         return Gap::NotEnforced {
-            ruleset: ruleset.name.clone(),
+            ruleset: ruleset.named(),
             enforcement: ruleset.enforcement,
             uncovered: r.protected(),
         };
@@ -461,17 +605,19 @@ fn why_uncovered(targeting: &[&Ruleset], r: &Ref, default_branch: &str) -> Gap {
     r.uncovered()
 }
 
-fn bypass_gap(ruleset: &str, entry: &Bypass, who: &SignIn) -> Gap {
+fn bypass_gap(ruleset: &Ruleset, entry: &Bypass, who: &SignIn) -> Gap {
     if entry.mode == BypassMode::Exempt {
         Gap::ExemptBypass {
-            ruleset: ruleset.to_owned(),
+            ruleset: ruleset.named(),
+            covers: ruleset.covers(),
             actor: entry.actor.clone(),
         }
     } else if is_person(&entry.actor, who) {
         Gap::PersonCanBypass
     } else {
         Gap::OtherBypassActor {
-            ruleset: ruleset.to_owned(),
+            ruleset: ruleset.named(),
+            covers: ruleset.covers(),
             actor: entry.actor.clone(),
             mode: entry.mode,
         }

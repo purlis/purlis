@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::forge::lock::{Actor, BypassMode, LockState, ProtectedRef};
+use crate::forge::lock::{
+    Actor, BypassMode, Covers, Level, LockState, Named, ProtectedRef, RulesetId, RulesetRef, Target,
+};
 
 fn api() -> Place {
     Place::github("github.com", "acme/api").unwrap()
 }
+
+/// GitHub's id of the repo at [`api`].
+const API: u64 = 4242;
 
 fn at(text: &str) -> Timestamp {
     text.parse().unwrap()
@@ -14,8 +19,20 @@ fn at(text: &str) -> Timestamp {
 
 fn bot() -> Gap {
     Gap::OtherBypassActor {
-        ruleset: "protected branches".to_owned(),
-        actor: Actor::Integration("release-bot".to_owned()),
+        ruleset: RulesetRef {
+            id: RulesetId::Id(101),
+            level: Level::Repository,
+            target: Target::Branch,
+            name: "protected branches".to_owned(),
+        },
+        covers: Covers {
+            include: vec!["~DEFAULT_BRANCH".to_owned()],
+            exclude: vec![],
+        },
+        actor: Actor::Integration(Named {
+            id: 15368,
+            name: "release-bot".to_owned(),
+        }),
         mode: BypassMode::Always,
     }
 }
@@ -29,7 +46,7 @@ fn nightly() -> Gap {
 #[test]
 fn a_repo_with_no_accept_has_no_acceptance() {
     let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(Acceptances::at(tmp.path()).read(&api()).unwrap(), []);
+    assert_eq!(Acceptances::at(tmp.path()).read(&api(), API).unwrap(), []);
 }
 
 #[test]
@@ -37,16 +54,16 @@ fn an_accepted_gap_is_read_back_with_when_it_was_accepted() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Acceptances::at(tmp.path());
     store
-        .accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
         .unwrap();
     assert_eq!(
-        Acceptances::at(tmp.path()).read(&api()).unwrap(),
+        Acceptances::at(tmp.path()).read(&api(), API).unwrap(),
         [Accepted {
             gap: bot(),
             at: at("2026-12-10T12:00:00Z"),
         }]
     );
-    assert_eq!(store.gaps(&api()).unwrap(), [bot()]);
+    assert_eq!(store.gaps(&api(), API).unwrap(), [bot()]);
 }
 
 #[test]
@@ -54,13 +71,13 @@ fn a_gap_accepted_again_keeps_its_first_time_and_another_is_added() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Acceptances::at(tmp.path());
     store
-        .accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
         .unwrap();
     store
-        .accept(&api(), &[bot(), nightly()], at("2026-12-11T09:00:00Z"))
+        .accept(&api(), API, &[bot(), nightly()], at("2026-12-11T09:00:00Z"))
         .unwrap();
     assert_eq!(
-        store.read(&api()).unwrap(),
+        store.read(&api(), API).unwrap(),
         [
             Accepted {
                 gap: bot(),
@@ -80,16 +97,16 @@ fn a_repos_acceptances_are_its_own() {
     let store = Acceptances::at(tmp.path());
     let web = Place::github("github.com", "acme/web").unwrap();
     store
-        .accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
         .unwrap();
-    assert_eq!(store.read(&web).unwrap(), []);
+    assert_eq!(store.read(&web, API).unwrap(), []);
 
     // Another place's file under this place's name is no acceptance of this place.
     store
-        .accept(&web, &[nightly()], at("2026-12-10T12:00:00Z"))
+        .accept(&web, API, &[nightly()], at("2026-12-10T12:00:00Z"))
         .unwrap();
     std::fs::rename(store.file_of(&web), store.file_of(&api())).unwrap();
-    assert_eq!(store.read(&api()).unwrap(), []);
+    assert_eq!(store.read(&api(), API).unwrap(), []);
 }
 
 #[test]
@@ -98,19 +115,17 @@ fn a_withdrawn_acceptance_leaves_the_gap_open_again() {
     let store = Acceptances::at(tmp.path());
     store.withdraw(&api()).unwrap();
     store
-        .accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
         .unwrap();
     store.withdraw(&api()).unwrap();
-    assert_eq!(store.read(&api()).unwrap(), []);
+    assert_eq!(store.read(&api(), API).unwrap(), []);
 }
 
 /// What the store is for: the gaps it holds are the ones [`crate::forge::lock::read`] takes, so
 /// a repo whose every open gap the person accepted reads locked except them.
 #[test]
 fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
-    use crate::forge::lock::{
-        Enforcement, Facts, Level, Protection, RefRules, Ruleset, SignIn, Target,
-    };
+    use crate::forge::lock::{Enforcement, Facts, Protection, RefRules, Ruleset, SignIn};
     let tmp = tempfile::tempdir().unwrap();
     let store = Acceptances::at(tmp.path());
     let facts = Facts {
@@ -119,10 +134,12 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
             login: "the-person".to_owned(),
         },
         read: Ok(Protection {
+            repo_id: API,
             default_branch: "main".to_owned(),
             publishing_branches: vec![],
             rulesets: vec![
                 Ruleset {
+                    id: RulesetId::Id(1),
                     name: "branches".to_owned(),
                     level: Level::Repository,
                     target: Target::Branch,
@@ -133,6 +150,7 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
                     bypass: Some(vec![]),
                 },
                 Ruleset {
+                    id: RulesetId::Id(2),
                     name: "tags".to_owned(),
                     level: Level::Repository,
                     target: Target::Tag,
@@ -148,21 +166,24 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
         }),
     };
     let LockState::NotLocked { open, .. } =
-        crate::forge::lock::read(&facts, &store.gaps(&api()).unwrap()).state
+        crate::forge::lock::read(&facts, &store.gaps(&api(), API).unwrap()).state
     else {
         panic!("a disabled tag ruleset leaves the tags open");
     };
+    let Ok(protection) = &facts.read else {
+        unreachable!()
+    };
     assert!(open.contains(&Gap::NotEnforced {
-        ruleset: "tags".to_owned(),
+        ruleset: protection.rulesets[1].named(),
         enforcement: Enforcement::Disabled,
         uncovered: ProtectedRef::Tags,
     }));
 
     store
-        .accept(&api(), &open, at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &open, at("2026-12-10T12:00:00Z"))
         .unwrap();
     assert!(matches!(
-        crate::forge::lock::read(&facts, &store.gaps(&api()).unwrap()).state,
+        crate::forge::lock::read(&facts, &store.gaps(&api(), API).unwrap()).state,
         LockState::LockedExcept { .. }
     ));
 }
@@ -170,7 +191,7 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
 /// `place`'s file in `store`, holding [`bot`] as accepted, with `change` made to its JSON.
 fn written_then(store: &Acceptances, change: impl FnOnce(&mut serde_json::Value)) {
     store
-        .accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
         .unwrap();
     let file = store.file_of(&api());
     let mut json: serde_json::Value =
@@ -184,7 +205,7 @@ fn a_file_of_a_newer_version_reads_as_no_acceptance() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Acceptances::at(tmp.path());
     written_then(&store, |json| json["v"] = (V + 1).into());
-    assert_eq!(store.read(&api()).unwrap(), []);
+    assert_eq!(store.read(&api(), API).unwrap(), []);
 }
 
 #[test]
@@ -193,7 +214,7 @@ fn a_file_that_is_not_json_reads_as_no_acceptance() {
     let store = Acceptances::at(tmp.path());
     written_then(&store, |_| {});
     std::fs::write(store.file_of(&api()), "not json").unwrap();
-    assert_eq!(store.read(&api()).unwrap(), []);
+    assert_eq!(store.read(&api(), API).unwrap(), []);
 }
 
 #[test]
@@ -204,7 +225,7 @@ fn a_file_past_the_stores_size_reads_as_no_acceptance() {
     written_then(&store, |json| {
         json["pad"] = "x".repeat(stored::MOST_BYTES).into();
     });
-    assert_eq!(store.read(&api()).unwrap(), []);
+    assert_eq!(store.read(&api(), API).unwrap(), []);
 }
 
 #[cfg(unix)]
@@ -213,11 +234,11 @@ fn a_link_where_the_file_should_be_reads_as_no_acceptance() {
     let tmp = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     let real = Acceptances::at(elsewhere.path());
-    real.accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+    real.accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
         .unwrap();
     let store = Acceptances::at(tmp.path());
     std::os::unix::fs::symlink(real.file_of(&api()), store.file_of(&api())).unwrap();
-    assert_eq!(store.read(&api()).unwrap(), []);
+    assert_eq!(store.read(&api(), API).unwrap(), []);
 }
 
 /// A file the system will not let purlis read is an error, not an empty store: the caller reads
@@ -235,14 +256,14 @@ fn a_file_purlis_may_not_read_is_an_error_and_an_accept_leaves_it() {
         // Run as root, which no mode refuses: nothing here to see.
         return;
     }
-    assert!(store.read(&api()).is_err());
+    assert!(store.read(&api(), API).is_err());
     assert!(
         store
-            .accept(&api(), &[nightly()], at("2026-12-11T09:00:00Z"))
+            .accept(&api(), API, &[nightly()], at("2026-12-11T09:00:00Z"))
             .is_err()
     );
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(store.gaps(&api()).unwrap(), [bot()]);
+    assert_eq!(store.gaps(&api(), API).unwrap(), [bot()]);
 }
 
 #[cfg(unix)]
@@ -252,7 +273,7 @@ fn the_acceptances_file_is_readable_by_its_user_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Acceptances::at(tmp.path());
     store
-        .accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
         .unwrap();
     let mode = std::fs::metadata(store.file_of(&api()))
         .unwrap()
@@ -268,8 +289,52 @@ fn an_accept_over_a_newer_versions_file_is_refused_and_leaves_it_as_it_is() {
     written_then(&store, |json| json["v"] = (V + 1).into());
     let before = std::fs::read(store.file_of(&api())).unwrap();
     let refused = store
-        .accept(&api(), &[nightly()], at("2026-12-11T09:00:00Z"))
+        .accept(&api(), API, &[nightly()], at("2026-12-11T09:00:00Z"))
         .unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
     assert_eq!(std::fs::read(store.file_of(&api())).unwrap(), before);
+}
+
+/// #9434 e: a repo deleted and made again at the same path, or a path another repo takes after a
+/// transfer, is another repo, and starts with no acceptance; an accept for it replaces the old
+/// repo's.
+#[test]
+fn a_repo_made_again_at_the_same_place_has_none_of_the_old_repos_acceptances() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    store
+        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
+        .unwrap();
+    assert_eq!(store.gaps(&api(), API + 1).unwrap(), []);
+
+    store
+        .accept(&api(), API + 1, &[nightly()], at("2026-12-11T09:00:00Z"))
+        .unwrap();
+    assert_eq!(store.gaps(&api(), API + 1).unwrap(), [nightly()]);
+    assert_eq!(store.gaps(&api(), API).unwrap(), []);
+}
+
+/// G7's file, as it was written before #9434: a gap's ruleset by name, an app by name, and no
+/// repo id. It does not parse, which reads as no acceptance, the safe side.
+#[test]
+fn a_file_of_the_gap_shape_before_stable_identities_reads_as_no_acceptance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    let old_gap = serde_json::json!({"OtherBypassActor": {
+        "ruleset": "protected branches",
+        "actor": {"Integration": "release-bot"},
+        "mode": "Always",
+    }});
+    for repo_id in [None, Some(API)] {
+        let mut file = serde_json::json!({
+            "v": V,
+            "place": api(),
+            "accepted": [{"gap": old_gap, "at": "2026-12-10T12:00:00Z"}],
+        });
+        if let Some(id) = repo_id {
+            file["repo_id"] = id.into();
+        }
+        std::fs::write(store.file_of(&api()), serde_json::to_vec(&file).unwrap()).unwrap();
+        assert_eq!(store.read(&api(), API).unwrap(), [], "{file}");
+    }
 }

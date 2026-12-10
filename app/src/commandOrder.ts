@@ -121,8 +121,11 @@ export const LANES = {
       "dispatchGoneTold",
     ],
   },
-  /** The project's work log: the item a chat is linked to. */
-  workLink: { reads: ["chatWorkItem"], changes: ["chatWorkLink", "chatWorkUnlink"] },
+  /** The project's work log: the item a chat is linked to, and the Work model laid over it. */
+  workLink: {
+    reads: ["chatWorkItem", "workModel"],
+    changes: ["chatWorkLink", "chatWorkUnlink"],
+  },
   /** This machine's store: the person's pins in a project, by its path. */
   pins: {
     reads: ["planePins", "chatsRunOn", "projectChatsRunOn"],
