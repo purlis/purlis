@@ -32,7 +32,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use purlis_core::forge::lock::{self, Actor, BypassMode, Enforcement, Facts, Gap, LockState};
+use purlis_core::forge::lock::{
+    self, Actor, BypassMode, ClassicList, Enforcement, Facts, Gap, LockState,
+};
 use purlis_core::forge::lock::{ProtectedRef, Residual, RulesetRef};
 use purlis_core::forge::lock::{accepted::Acceptances, cache::LastRead, cache::LockCache};
 use purlis_core::forge::{Account, Caller, Kind};
@@ -449,18 +451,20 @@ fn named_words(noun: &str, shown_as: &str, name: &str) -> String {
 /// `user 42`, `team 7`, `group 7`, `app 15368` or `role 5`, so the noun is never said twice.
 pub(crate) fn actor_words(kind: Kind, actor: &Actor) -> String {
     match (kind, actor) {
-        (_, Actor::User(login)) => match only_id(login, "user") {
+        (_, Actor::User(user)) => match only_id(&user.name, "user") {
             Some(id) => format!("the user with id {id}"),
-            None => login.clone(),
+            None => user.name.clone(),
         },
         (Kind::GitHub, Actor::Team(team)) => named_words("team", "team", &team.name),
         (Kind::GitLab, Actor::Team(group)) => named_words("group", "group", &group.name),
         (_, Actor::Integration(app)) => named_words("app", "app", &app.name),
-        (Kind::GitHub, Actor::DeployKey(_)) => {
-            "every deploy key of this repo (including ones added later)".to_owned()
-        }
-        (Kind::GitLab, Actor::DeployKey(Some(id))) => format!("the deploy key with id {id}"),
-        (Kind::GitLab, Actor::DeployKey(None)) => "a deploy key".to_owned(),
+        (_, Actor::DeployKey(id)) => format!("the deploy key with id {id}"),
+        // The keys that could write when the lock was read: a key added since is not among
+        // them, so the gap opens again ([`after_actor`]).
+        (_, Actor::EveryDeployKey(ids)) => match ids.len() {
+            0 => "every write deploy key of this repo (none today)".to_owned(),
+            n => format!("every write deploy key of this repo ({n} today)"),
+        },
         (_, Actor::OrganizationAdmin) => "an organization admin".to_owned(),
         // GitHub names a repository role by its id, and no mapping of ids to names is in its
         // documented API: the id is said as it is. Classic protection names `admin`.
@@ -472,6 +476,23 @@ pub(crate) fn actor_words(kind: Kind, actor: &Actor) -> String {
         (Kind::GitLab, Actor::RepositoryRole(role)) => {
             format!("everyone with at least the {} role", capital(role))
         }
+    }
+}
+
+/// What follows a sentence naming `actor`: for every deploy key, that a new one reopens the gap.
+fn after_actor(actor: &Actor) -> &'static str {
+    match actor {
+        Actor::EveryDeployKey(_) => " A new deploy key reopens this.",
+        _ => "",
+    }
+}
+
+/// The list of classic branch protection a bypass is on.
+fn classic_list_words(list: ClassicList) -> &'static str {
+    match list {
+        ClassicList::PullRequestAllowance => "as one allowed to skip its required pull requests",
+        ClassicList::PushRestriction => "as one allowed to push to it",
+        ClassicList::AdminsNotEnforced => "as an admin, since it is not enforced for admins",
     }
 }
 
@@ -526,15 +547,17 @@ pub(crate) fn gap_words(kind: Kind, gap: &Gap) -> String {
             mode,
             ..
         } => format!(
-            "{} can bypass {} {}.",
+            "{} can bypass {} {}.{}",
             capital(&actor_words(kind, actor)),
             rule_words(kind, ruleset),
             mode_words(kind, *mode),
+            after_actor(actor),
         ),
         Gap::ExemptBypass { ruleset, actor, .. } => format!(
-            "{} is exempt from {}: no rule applies to it, and nothing is recorded.",
+            "{} is exempt from {}: no rule applies to it, and nothing is recorded.{}",
             capital(&actor_words(kind, actor)),
             rule_words(kind, ruleset),
+            after_actor(actor),
         ),
         Gap::DefaultBranchNotLocked { branch, .. } => {
             format!("No active {rule} protects the default branch, {branch}.")
@@ -543,9 +566,15 @@ pub(crate) fn gap_words(kind: Kind, gap: &Gap) -> String {
             format!("No active {rule} protects {branch}, which publishes.")
         }
         Gap::TagsNotLocked => format!("No active {rule} protects every tag."),
-        Gap::ClassicProtectionBypass { branch, actor, .. } => format!(
-            "{} can bypass the branch protection of {branch}.",
+        Gap::ClassicProtectionBypass {
+            branch,
+            list,
+            actor,
+        } => format!(
+            "{} can bypass the branch protection of {branch}, {}.{}",
             capital(&actor_words(kind, actor)),
+            classic_list_words(*list),
+            after_actor(actor),
         ),
         Gap::OrganizationRulesetUnread { ruleset, .. } => format!(
             "The organization's {rule} {} applies here, and purlis cannot see who may bypass it.",
