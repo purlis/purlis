@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796903905772,
+  "lastUpdate": 1796904297006,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74886,6 +74886,48 @@ window.BENCHMARK_DATA = {
             "value": 101.865934,
             "unit": "ms",
             "extra": "median of 5 runs: 100.186, 100.798, 101.866, 102.099, 102.478 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a76070938986c2eb4f7743c911b48b9122cc476a",
+          "message": "Forge route: GitLab issue links and project search on the chat's own project (G9b-G, part of #7795) (#9440)\n\nCarries POST projects/:id/issues/:iid/links as an IssueWrite when the linked\nissue is in the recorded project (by id or path), with a strict JSON body\n(target_project_id, target_issue_iid, an optional documented link_type);\na link to another project is OtherRepo. Reading and removing links stay\nNotOnList: the link id can't be placed. Carries GET projects/:id/search as\nan ApiRead for the issues, merge_requests and commits scopes only, with a\nclosed key list; group and instance search stay refused.\n\nCensus: projects/{id}/search NotOnList -> allow ApiRead (row 12);\nPOST issues/{issue_iid}/links NotOnList -> MalformedRequest for the\ncensus's {} body (row 33).\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FNC458EH4CNB8R67FSEFEC\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T11:18:01Z",
+          "tree_id": "df5418909a880b1bcc16d531ef8cdfac89acc869",
+          "url": "https://github.com/purlis/purlis/commit/a76070938986c2eb4f7743c911b48b9122cc476a"
+        },
+        "date": 1796904284172,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.732287,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.717, 0.731, 0.732, 0.733, 0.735 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.432917,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.342, 16.415, 16.433, 16.495, 16.576 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.390102,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.800, 101.235, 102.390, 102.575, 103.163 ms"
           }
         ]
       }
