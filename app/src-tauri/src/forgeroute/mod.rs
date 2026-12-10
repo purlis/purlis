@@ -83,6 +83,9 @@ pub mod pairings;
 pub mod probe;
 pub mod prod;
 
+// The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
+#[cfg(test)]
+pub(crate) mod stand_in;
 #[cfg(test)]
 mod tests;
 

@@ -24,10 +24,6 @@
 
 use super::*;
 
-use purlis_core::forge::proxy::listener::{
-    Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
-};
-
 /// The workspace Try it starts its chat in: one set to run its chats on this machine, so only
 /// the start's own choice of the pool puts it on the runner.
 const WORKSPACE: &str = "app";
@@ -43,12 +39,6 @@ const QUIET: &str = "quiet";
 
 /// What the harness leaves on the runner's container once it runs there, and nowhere else.
 const RAN_ON_THE_RUNNER: &str = "/tmp/try-it-ran-in-a-container";
-
-/// The person's sign-in, which only the stand-in forge may see.
-const SIGN_IN: &str = "TryItFORGEtoken-8288";
-
-/// The person's account on `github.com`.
-const ACCOUNT: &str = "01TRYITACCOUNT";
 
 /// What the stand-in forge refuses, or what the chat leaves the Probe.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -282,29 +272,18 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
         .expect("the routes' folder");
     #[cfg(feature = "forge-wiring")]
     let stand_in = forge.map(|refuses| {
+        use crate::forgeroute::stand_in::{self, Refusing};
         let forge = tempfile::tempdir().expect("the stand-in forge's folder");
         let fake = fake_forge::FakeForge::new(forge.path());
-        fake.expect_token(SIGN_IN);
-        let seams = crate::forgeroute::Seams {
-            listener: Arc::new(crate::forgeroute::prod::CoreListenerTo(Arc::new(
-                Refusing {
-                    fake: Arc::clone(&fake),
-                    refuses,
-                },
-            ))),
-            credentials: Arc::new(SignedIn),
-            recorded: Arc::new(OneRepo {
-                clone: clone.clone(),
-            }),
-            runner_link: Arc::new(crate::forgeroute::pairings::DesktopPairings::from_store(
-                &machine.config,
-            )),
-            ..crate::forgeroute::Seams::stubs()
+        let refusing = match refuses {
+            Refuses::Nothing | Refuses::NothingButTheCloneHasNoCommit => Refusing::Nothing,
+            Refuses::Gh => Refusing::Gh,
+            Refuses::Push => Refusing::Push,
         };
         crate::forgeroute::install_for_a_test(
             routes.path().to_path_buf(),
             PathBuf::from(purlis()),
-            seams,
+            stand_in::seams(&fake, refusing, &clone, &machine.config),
         );
         (forge, fake)
     });
@@ -445,13 +424,14 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
         let seen = fake.seen();
         assert!(
             !seen.is_empty(),
-            "the Probe's calls reached the stand-in forge"
+            "the Probe's calls reached the stand-in forge; its lines said {:?}",
+            tried.forge
         );
         for request in seen.iter() {
             assert!(
                 request.headers.iter().any(|(name, value)| {
                     name.eq_ignore_ascii_case("authorization")
-                        && fake_forge::authorization_carries(value, SIGN_IN)
+                        && crate::forgeroute::stand_in::carries_the_sign_in(value)
                 }),
                 "{} {} carried the person's sign-in",
                 request.method,
@@ -498,92 +478,4 @@ fn gh_and_push_reads(asked: &[String]) -> (usize, usize) {
                 && one.ends_with("service=git-receive-pack")
         }),
     )
-}
-
-/// **The stand-in forge, refusing what the case says**: `fake-forge` answers everything else.
-#[cfg(feature = "forge-wiring")]
-struct Refusing {
-    fake: Arc<fake_forge::FakeForge>,
-    refuses: Refuses,
-}
-
-#[cfg(feature = "forge-wiring")]
-impl Upstream for Refusing {
-    fn send(&self, request: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
-        let refused = match self.refuses {
-            Refuses::Nothing => None,
-            Refuses::Gh if request.url.ends_with("api.github.com/user") => Some(401),
-            Refuses::Push if request.url.contains("service=git-receive-pack") => Some(403),
-            Refuses::Gh | Refuses::Push | Refuses::NothingButTheCloneHasNoCommit => None,
-        };
-        let Some(status) = refused else {
-            return self.fake.send(request);
-        };
-        let body = br#"{"message":"Refused by the stand-in forge"}"#.to_vec();
-        Ok(UpstreamResponse {
-            status,
-            headers: vec![
-                ("Content-Type".into(), "application/json".into()),
-                ("Content-Length".into(), body.len().to_string()),
-            ],
-            body: Box::new(std::io::Cursor::new(body)),
-        })
-    }
-}
-
-/// The person's sign-in, in memory, where the app reads its keyring.
-#[cfg(feature = "forge-wiring")]
-struct SignedIn;
-
-#[cfg(feature = "forge-wiring")]
-impl crate::forgeroute::Credentials for SignedIn {
-    fn credential(
-        &self,
-        _: &str,
-        account: &str,
-    ) -> Result<purlis_core::forge::proxy::Credential, crate::forgeroute::SignInFailure> {
-        Ok(purlis_core::forge::proxy::Credential {
-            token_kind: purlis_core::forge::proxy::TokenKind::Oauth,
-            secret: purlis_core::secrets::keyring::Secret::new(SIGN_IN.to_owned()),
-            account: Some(account.to_owned()),
-        })
-    }
-    fn check(&self, _: &str, _: &str) -> Result<(), crate::forgeroute::SignInFailure> {
-        Ok(())
-    }
-}
-
-/// **The project's record of its repositories**: the stand-in's `acme/app`, served from the
-/// workspace's clone, where the app reads its confirmed clones.
-#[cfg(feature = "forge-wiring")]
-struct OneRepo {
-    clone: PathBuf,
-}
-
-#[cfg(feature = "forge-wiring")]
-impl crate::forgeroute::Recorded for OneRepo {
-    fn repos(&self, _: &Path) -> Vec<purlis_core::forge::proxy::AllowedRepo> {
-        vec![
-            purlis_core::forge::proxy::AllowedRepo::new(
-                purlis_core::forge::proxy::Kind::GitHub,
-                "github.com",
-                443,
-                "acme/app",
-                "main",
-            )
-            .expect("acme/app is a repo")
-            .with_node_id("R_acme_app")
-            .with_forge_id(purlis_core::forge::proxy::ForgeRepoId::for_a_test(41)),
-        ]
-    }
-    fn serving_clones(&self, _: &Path) -> Vec<(String, String, PathBuf)> {
-        vec![(
-            "github.com".to_owned(),
-            "acme/app".to_owned(),
-            self.clone.clone(),
-        )]
-    }
-    fn account(&self, _: &Path, host: &str) -> Option<String> {
-        (host == "github.com").then(|| ACCOUNT.to_owned())
-    }
 }

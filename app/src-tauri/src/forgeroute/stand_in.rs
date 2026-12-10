@@ -1,0 +1,137 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The desktop's routes in front of a stand-in forge** (#8288, #8734): the seams a test that
+//! drives the window's own path to a runner gives [`super::install_for_a_test`]. The forge is
+//! `crates/fake-forge` behind the app's own listener ([`super::prod::CoreListenerTo`], journey
+//! J4's), the person's sign-in is a token in memory, the project records the one repository
+//! `acme/app`, served from the clone the test names, and the runners' pairings are read from the
+//! machine store the test's pools were added in, as the app reads them. On unix, where the
+//! listener the tests put before a forge is built.
+
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use purlis_core::forge::proxy::listener::{
+    Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
+};
+use purlis_core::forge::proxy::{AllowedRepo, Credential, ForgeRepoId, Kind, TokenKind};
+
+use super::{Credentials, Recorded, Seams, SignInFailure};
+
+/// The person's sign-in, which only the stand-in forge may see.
+pub(crate) const SIGN_IN: &str = "StandInFORGEtoken-8288";
+
+/// The person's account on `github.com`.
+const ACCOUNT: &str = "01STANDINACCOUNT";
+
+/// What the stand-in forge refuses, where it refuses anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusing {
+    Nothing,
+    /// `gh api user`: as a forge refuses an ended sign-in.
+    Gh,
+    /// Git's push to the repository: as a forge refuses a sign-in that may not push there.
+    Push,
+}
+
+/// **The routes' seams over `fake`**, refusing what `refusing` says, the project's one repository
+/// served from `clone`, the runners' pairings read from the machine store at `config`.
+pub(crate) fn seams(
+    fake: &Arc<fake_forge::FakeForge>,
+    refusing: Refusing,
+    clone: &Path,
+    config: &Path,
+) -> Seams {
+    fake.expect_token(SIGN_IN);
+    Seams {
+        listener: Arc::new(super::prod::CoreListenerTo(Arc::new(Refuses {
+            fake: Arc::clone(fake),
+            refusing,
+        }))),
+        credentials: Arc::new(SignedIn),
+        recorded: Arc::new(OneRepo {
+            clone: clone.to_path_buf(),
+        }),
+        runner_link: Arc::new(super::pairings::DesktopPairings::from_store(config)),
+        ..Seams::stubs()
+    }
+}
+
+/// Whether `value`, an `Authorization` header's, carries the person's sign-in.
+pub(crate) fn carries_the_sign_in(value: &str) -> bool {
+    fake_forge::authorization_carries(value, SIGN_IN)
+}
+
+/// The stand-in forge, refusing what the case says: `fake-forge` answers everything else.
+struct Refuses {
+    fake: Arc<fake_forge::FakeForge>,
+    refusing: Refusing,
+}
+
+impl Upstream for Refuses {
+    fn send(&self, request: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
+        let refused = match self.refusing {
+            Refusing::Gh if request.url.ends_with("api.github.com/user") => Some(401),
+            Refusing::Push if request.url.contains("service=git-receive-pack") => Some(403),
+            Refusing::Nothing | Refusing::Gh | Refusing::Push => None,
+        };
+        let Some(status) = refused else {
+            return self.fake.send(request);
+        };
+        let body = br#"{"message":"Refused by the stand-in forge"}"#.to_vec();
+        Ok(UpstreamResponse {
+            status,
+            headers: vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("Content-Length".into(), body.len().to_string()),
+            ],
+            body: Box::new(std::io::Cursor::new(body)),
+        })
+    }
+}
+
+/// The person's sign-in, in memory, where the app reads its keyring.
+struct SignedIn;
+
+impl Credentials for SignedIn {
+    fn credential(&self, _: &str, account: &str) -> Result<Credential, SignInFailure> {
+        Ok(Credential {
+            token_kind: TokenKind::Oauth,
+            secret: purlis_core::secrets::keyring::Secret::new(SIGN_IN.to_owned()),
+            account: Some(account.to_owned()),
+        })
+    }
+    fn check(&self, _: &str, _: &str) -> Result<(), SignInFailure> {
+        Ok(())
+    }
+}
+
+/// **The project's record of its repositories**: the stand-in's `acme/app`, served from the
+/// workspace's clone, where the app reads its confirmed clones.
+struct OneRepo {
+    clone: PathBuf,
+}
+
+impl Recorded for OneRepo {
+    fn repos(&self, _: &Path) -> Vec<AllowedRepo> {
+        vec![
+            AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
+                .expect("acme/app is a repo")
+                .with_node_id("R_acme_app")
+                .with_forge_id(ForgeRepoId::for_a_test(41)),
+        ]
+    }
+    fn serving_clones(&self, _: &Path) -> Vec<(String, String, PathBuf)> {
+        vec![(
+            "github.com".to_owned(),
+            "acme/app".to_owned(),
+            self.clone.clone(),
+        )]
+    }
+    fn account(&self, _: &Path, host: &str) -> Option<String> {
+        (host == "github.com").then(|| ACCOUNT.to_owned())
+    }
+}
