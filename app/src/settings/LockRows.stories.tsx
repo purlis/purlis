@@ -1,0 +1,105 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **Settings › Project › Repo locks** (G12a, #7208): a fold per repo a chat works in, in each of
+ * the four states, on GitHub and on GitLab, and the group with no repo yet. Drawn, held to axe,
+ * walked by the keyboard and pictured in every pictured theme cell
+ * (`docs/component-stories.md`). The core is faked at its command boundary.
+ */
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, waitFor, within } from "storybook/test";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import type { LockRow } from "../bindings";
+import { expectFocusInSight, untilFocused } from "../stories.testkit";
+import { SettingGroup } from "./components";
+import { LiveRow } from "./SettingsTab";
+import { lockRowsSetting, STATE_SAYS } from "./lockRows";
+import {
+  cannotRead,
+  GITLAB_TAGS_REFUSED,
+  locked,
+  lockedExcept,
+  notLocked,
+} from "./lockRows.testkit";
+
+/** The Repo locks group as Settings › Project draws it, in the project `p1`. */
+function RepoLocks() {
+  return (
+    <SettingGroup
+      label="Repo locks"
+      help="Whether each repo's forge stops a chat that acts with your sign-in from changing its protected branches and tags."
+    >
+      <LiveRow setting={lockRowsSetting("p1")} />
+    </SettingGroup>
+  );
+}
+
+const meta = {
+  component: RepoLocks,
+  // What the core answers: a story's `parameters.rows`, none by default.
+  beforeEach: ({ parameters }) => {
+    const rows = (parameters.rows as LockRow[] | undefined) ?? [];
+    mockIPC((cmd) => (cmd === "lock_shown" ? rows : null));
+    return () => clearMocks();
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ inlineSize: 720 }}>
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Meta<typeof RepoLocks>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/**
+ * **Each state, on both forges**: a GitHub repo locked, a GitLab one locked but for the person's
+ * own bypass, a GitHub one not locked (open), and a GitLab one whose protected tags a Developer
+ * cannot read (open, with why). Tab reaches the first fold; Enter opens it and says why it is
+ * locked; Tab walks on to the next.
+ */
+export const EachState: Story = {
+  parameters: {
+    rows: [
+      locked("github", "acme/web"),
+      lockedExcept("gitlab", "acme/app"),
+      notLocked("github", "acme/api"),
+      cannotRead("gitlab", "acme/docs"),
+    ],
+  },
+  play: async ({ canvas, userEvent }) => {
+    const group = await canvas.findByRole("region", { name: "Repo locks" });
+    const web = await within(group).findByRole("button", { name: /acme\/web/ });
+    await expect(web).toHaveAttribute("aria-expanded", "false");
+    await expect(within(group).getByText(GITLAB_TAGS_REFUSED)).toBeVisible();
+    await expect(within(group).getByText(STATE_SAYS.not_locked)).toBeVisible();
+    await userEvent.tab();
+    await untilFocused(() => web, "Tab reaches acme/web's fold");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(web).toHaveAttribute("aria-expanded", "true"));
+    await expect(within(group).getByText(STATE_SAYS.locked)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(web).toHaveAttribute("aria-expanded", "false"));
+    await userEvent.tab();
+    await untilFocused(
+      () => within(group).getByRole("button", { name: /acme\/app/ }),
+      "Tab walks on to acme/app's fold",
+    );
+    expectFocusInSight();
+  },
+};
+
+/** **No repo yet**: no chat of the project works in a repo, so there is no row, and it says so. */
+export const NoRepoYet: Story = {
+  play: async ({ canvas }) => {
+    const group = await canvas.findByRole("region", { name: "Repo locks" });
+    await expect(
+      await within(group).findByText("No chat works in a repo of this project yet."),
+    ).toBeVisible();
+    await expect(within(group).queryByRole("button")).toBeNull();
+  },
+};

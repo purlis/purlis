@@ -1385,6 +1385,17 @@ impl Forge {
         }
     }
 
+    /// As [`Forge::lock_facts_for`], over the transports this process has, as
+    /// [`Forge::backend`]'s: the window's lock row (G12a, #7208) reads with these.
+    pub fn lock_facts(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        publishing: &[String],
+    ) -> super::lock::Facts {
+        self.lock_facts_for(self.process_transports(), caller, repo, publishing)
+    }
+
     /// As [`Forge::lock_facts_for`], every request sent through `transport`.
     pub fn lock_facts_over(
         &self,

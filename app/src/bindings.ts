@@ -2476,6 +2476,11 @@ export const commands = {
 	 *  personas set up for it.
 	 */
 	gitlabAccessList: (plane: PlaneId) => typedError<GitlabShown, string>(__TAURI_INVOKE("gitlab_access_list", { plane })),
+	/**
+	 *  **`lock_shown`** (G12a, #7208): a lock row for each repo a chat of project `plane` works in.
+	 *  Window-only.
+	 */
+	lockShown: (plane: PlaneId) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_shown", { plane })),
 	/**  **Takes GitLab access for a host away**: only what this flow wrote. */
 	gitlabAccessRemove: (plane: PlaneId, host: string) => typedError<null, string>(__TAURI_INVOKE("gitlab_access_remove", { plane, host })),
 	/**
@@ -12922,6 +12927,45 @@ export type LocalModelRow = {
 	/**  The harness that can use it with no account (`opencode`). */
 	harness: string,
 };
+
+/**  The forge a row is on. */
+export type LockForge = "github" | "gitlab";
+
+/**  One named way past the lock, in plain words. */
+export type LockGap = {
+	says: string,
+	/**  Accepted, by default or by the person; an open gap otherwise. */
+	accepted: boolean,
+};
+
+/**  **One repo's lock row.** */
+export type LockRow = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	/**  The login chats act as here: the person's sign-in, through the route. */
+	who_acts: string,
+	state: LockShownState,
+	/**  Open gaps first, then the accepted ones. */
+	gaps: LockGap[],
+	/**  What the lock does not close, as information. */
+	residuals: string[],
+	/**  Why it could not be read, for [`LockShownState::CannotRead`]. */
+	why: string | null,
+	/**  When the forge was read, RFC 3339. */
+	read_at: string,
+};
+
+/**  A repo's lock state, as the row names it. */
+export type LockShownState = 
+/**  No gap. */
+"locked" | 
+/**  Every gap accepted: by default (the person can bypass), or by the person. */
+"locked_except" | 
+/**  A gap the person has not accepted. */
+"not_locked" | 
+/**  The forge's protection could not be read. */
+"cannot_read";
 
 /**
  *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they

@@ -1,0 +1,153 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import type { LockForge, LockRow } from "../bindings";
+import {
+  FORGE_SAID,
+  LOCK_ROWS_SETTING,
+  LockRows,
+  STATE_SAID,
+  STATE_SAYS,
+  lockRowsSetting,
+  type LockRead,
+} from "./lockRows";
+import {
+  BYPASS_SAYS,
+  GITHUB_RULESET_REFUSED,
+  GITLAB_TAGS_REFUSED,
+  cannotRead,
+  locked,
+  lockedExcept,
+  notLocked,
+} from "./lockRows.testkit";
+
+/**
+ * **Settings › Project › Repo locks** (G12a, #7208): a row per repo a chat works in, each state in
+ * plain words on GitHub and on GitLab, why a lock cannot be read, and no row for a repo no chat
+ * works in.
+ */
+
+const PLANE = "/home/dev/plane";
+const IDS = { id: LOCK_ROWS_SETTING, labelledBy: undefined, label: "Repos" };
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+});
+
+function shown(rows: LockRow[]) {
+  const read: LockRead = { status: "ok", rows };
+  return render(<LockRows ids={IDS} read={read} />);
+}
+
+/** The fold of `repo`, by its trigger's words. */
+function fold(repo: string) {
+  return screen.getByTestId(`lock-${repo}`);
+}
+
+const FORGES: LockForge[] = ["github", "gitlab"];
+
+describe("the lock row", () => {
+  it("a_repo_with_no_chat_shows_no_lock_row: the core's rows are all that is drawn", async () => {
+    // The core answers only the repos a chat works in; the window draws those and no other.
+    mockIPC((cmd) => (cmd === "lock_shown" ? [locked("gitlab", "acme/app")] : null));
+    function Row() {
+      const setting = lockRowsSetting(PLANE);
+      return <>{setting.useControl().control(IDS)}</>;
+    }
+    render(<Row />);
+
+    await waitFor(() => expect(screen.getByTestId("lock-acme/app")).toBeTruthy());
+    expect(screen.queryByTestId("lock-acme/gone")).toBeNull();
+  });
+
+  it("says so when no chat works in a repo of the project", async () => {
+    mockIPC((cmd) => (cmd === "lock_shown" ? [] : null));
+    function Row() {
+      const setting = lockRowsSetting(PLANE);
+      return <>{setting.useControl().control(IDS)}</>;
+    }
+    render(<Row />);
+
+    expect(await screen.findByText("No chat works in a repo of this project yet.")).toBeTruthy();
+  });
+
+  it("says the core's refusal when the locks cannot be read", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "lock_shown") throw new Error("the project is not open");
+      return null;
+    });
+    function Row() {
+      const setting = lockRowsSetting(PLANE);
+      return <>{setting.useControl().control(IDS)}</>;
+    }
+    render(<Row />);
+
+    expect(await screen.findByText("purlis could not read the repos' locks.")).toBeTruthy();
+  });
+
+  for (const forge of FORGES) {
+    describe(`on ${FORGE_SAID[forge]}`, () => {
+      it("draws a locked repo folded, with its badge and its sentence", () => {
+        shown([locked(forge)]);
+
+        const row = fold("acme/app");
+        expect(within(row).getByText(STATE_SAID.locked)).toBeTruthy();
+        expect(within(row).getByRole("button").getAttribute("aria-expanded")).toBe("false");
+      });
+
+      it("draws a repo locked except the person's bypass, with the bypass named", async () => {
+        shown([lockedExcept(forge)]);
+
+        const row = fold("acme/app");
+        expect(within(row).getByText(STATE_SAID.locked_except)).toBeTruthy();
+        within(row).getByRole("button").click();
+        await waitFor(() => expect(within(row).getByText(STATE_SAYS.locked_except)).toBeTruthy());
+        const accepted = within(row).getByRole("list", { name: "Accepted gaps" });
+        expect(within(accepted).getByText(BYPASS_SAYS)).toBeTruthy();
+      });
+
+      it("draws a repo that is not locked open, its open gaps before the accepted", () => {
+        shown([notLocked(forge)]);
+
+        const row = fold("acme/app");
+        expect(within(row).getByText(STATE_SAID.not_locked)).toBeTruthy();
+        expect(within(row).getByText(STATE_SAYS.not_locked)).toBeTruthy();
+        const open = within(row).getByRole("list", { name: "Open gaps" });
+        const rule = forge === "github" ? "ruleset" : "protection rule";
+        expect(within(open).getByText(`No active ${rule} protects every tag.`)).toBeTruthy();
+        expect(within(row).getByText(new RegExp(`${FORGE_SAID[forge]} · `))).toBeTruthy();
+      });
+
+      it("draws a repo whose lock cannot be read open, with why", () => {
+        shown([cannotRead(forge)]);
+
+        const row = fold("acme/app");
+        expect(within(row).getByText(STATE_SAID.cannot_read)).toBeTruthy();
+        const why = forge === "gitlab" ? GITLAB_TAGS_REFUSED : GITHUB_RULESET_REFUSED;
+        expect(within(row).getByText(why)).toBeTruthy();
+        expect(within(row).queryByText("What the lock does not close")).toBeNull();
+      });
+
+      it("names who acts and what the lock does not close", () => {
+        shown([notLocked(forge)]);
+
+        const row = fold("acme/app");
+        expect(
+          within(row).getByText(/Chats act here as you, the-person, through purlis\./),
+        ).toBeTruthy();
+        expect(within(row).getByText("What the lock does not close")).toBeTruthy();
+      });
+    });
+  }
+
+  it("draws one fold per repo, on both forges at once", () => {
+    shown([locked("github", "acme/web"), cannotRead("gitlab", "acme/app")]);
+
+    expect(fold("acme/web")).toBeTruthy();
+    expect(fold("acme/app")).toBeTruthy();
+  });
+});
