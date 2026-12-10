@@ -1709,3 +1709,140 @@ fn a_send_made_again_whole_keeps_that_the_runner_may_have_taken_it() {
     assert!(not_sent.reached, "{not_sent:?}");
     assert!(!not_sent.refused, "{not_sent:?}");
 }
+
+/// A runner's host that notes the number of each code transfer it is asked to take, and is
+/// otherwise `inner`.
+#[derive(Clone)]
+struct NotingTransfers {
+    inner: Hosting,
+    transfers: Arc<std::sync::Mutex<Vec<u64>>>,
+}
+
+impl purlis_host::protocol::session::Host for NotingTransfers {
+    async fn call(
+        &self,
+        command: purlis_host::protocol::session::Command,
+        peer: &purlis_host::protocol::session::Peer,
+    ) -> Result<purlis_host::protocol::session::Answer, Refusal> {
+        if let purlis_host::protocol::session::Command::TakeCode { transfer, .. } = &command {
+            self.transfers.lock().unwrap().push(*transfer);
+        }
+        self.inner.call(command, peer).await
+    }
+
+    async fn elicits_a_secret(&self, chat: &str, ask: &str) -> bool {
+        self.inner.elicits_a_secret(chat, ask).await
+    }
+
+    async fn link_ended(&self, peer: &purlis_host::protocol::session::Peer) {
+        self.inner.link_ended(peer).await;
+    }
+
+    fn answered(&self, word: &'static str, waited: std::time::Duration, ran: std::time::Duration) {
+        self.inner.answered(word, waited, ran);
+    }
+
+    async fn subscribe(
+        &self,
+        since: purlis_host::protocol::session::Since,
+        peer: &purlis_host::protocol::session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<purlis_host::protocol::session::Pushed>, Refusal> {
+        self.inner.subscribe(since, peer).await
+    }
+}
+
+/// What a test's log holds, as the window's log would.
+#[derive(Clone, Default)]
+struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logged {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logged {
+    type Writer = Logged;
+    fn make_writer(&'a self) -> Logged {
+        self.clone()
+    }
+}
+
+/// **The window logs, for each transfer it starts, the pool's kind and the runner's** (#9338,
+/// D9.1, D9.2): only the desktop knows them, so its line is what says whether a send that died
+/// went to a fresh, kept or successor runner, and of which kind of pool, joined to the runner's
+/// own lines by the transfer number they all carry.
+#[test]
+fn a_send_logs_its_pool_and_runner_kind() {
+    let world = World::new();
+    let config = tempfile::tempdir().unwrap();
+    let path = purlis_core::machine::dir(config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "version": 1,
+            "pools": [{
+                "name": "builds",
+                "kind": "docker",
+                "image": "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            }],
+            "runners": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let runner = NotingTransfers {
+        inner: Hosting::running_with(
+            crate::sessionhost::Composes::as_the_tests_ship(),
+            StandIns::default(),
+        )
+        .keeping_projects_in(world.projects.clone())
+        .moving_code_with(purlis_core::codelink::Moves::in_home(
+            world.projects.parent().unwrap().to_path_buf(),
+        )),
+        transfers: Arc::default(),
+    };
+    let window = crate::hostedsessions::tests::in_memory_with_a_runner(
+        runner.inner.clone(),
+        runner.clone(),
+        &world._runtime,
+    );
+    window.runners_in(config.path().to_path_buf());
+    let sessions = HostedSessions::on_a_pools_runner(window.to_a_pool(FRESH), &world.root);
+    let logged = Logged::default();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(logged.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .finish(),
+    );
+
+    sessions
+        .link_of_a_start_in_a_test()
+        .expect("held, its code sent");
+
+    let asked = runner.transfers.lock().unwrap().clone();
+    assert!(!asked.is_empty(), "the runner was sent the code");
+    let said = String::from_utf8_lossy(&logged.0.lock().unwrap()).into_owned();
+    for transfer in asked {
+        let line = said
+            .lines()
+            .find(|line| {
+                line.contains("purlis::code_transfer")
+                    && line.contains(&format!("transfer={transfer} "))
+            })
+            .unwrap_or_else(|| panic!("no line of transfer {transfer} in:\n{said}"));
+        assert!(line.contains("pool_kind=\"docker\""), "{line}");
+        assert!(line.contains("runner_kind=\"fresh\""), "{line}");
+    }
+}

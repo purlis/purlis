@@ -33,6 +33,14 @@ use crate::hosting::Hosting;
 /// The longest one transfer of code may take, its bytes and its git calls together.
 pub const TRANSFER_WITHIN: Duration = Duration::from_secs(600);
 
+/// **The target each code transfer's lines are logged under** (#9338, D9.1 of the code-to-runners
+/// effort): on a runner's host, a transfer's start, the bytes it read and its take's start and
+/// end; on the desktop's, why the link ended under one ([`crate::Relay`]); in the window, where it
+/// went. Each names the transfer by the number the window gave it, so the lines of one send join
+/// up across the three logs. Plain events, not `purlis::step`'s, whose names are a contract
+/// (#7864). Never a host, a path, a ref or a refusal's words: a refusal is named by its code.
+pub const CODE_TRANSFER_LOG: &str = "purlis::code_transfer";
+
 /// **How a host moves code in a repository of a project it keeps** (#2046): the binary's.
 pub trait Code: Send + Sync + 'static {
     /// Take `refs` into the repository at `repo` in the project at `project`: from the bundle at
@@ -275,6 +283,17 @@ pub(crate) enum Way {
 }
 
 impl Way {
+    /// The command's word for this transfer, as its line names it.
+    fn word(&self) -> &'static str {
+        match self {
+            Way::In { moving: true, .. } => "take_work",
+            Way::In { .. } => "take_code",
+            Way::Out { .. } => "give_code",
+            Way::ConversationIn(_) => "take_conversation",
+            Way::ConversationOut(_) => "give_conversation",
+        }
+    }
+
     /// **What this transfer is held to**, given this host's own most bytes: what the client gave
     /// a send, up to what any send may be given, else the host's own.
     fn held_to(&self, most: u64) -> (u64, Duration) {
@@ -302,6 +321,33 @@ impl Hosting {
         peer: &Peer,
     ) -> Result<Answer, Refusal> {
         let at = self.kept_project_held(project, peer)?;
+        tracing::info!(
+            target: CODE_TRANSFER_LOG,
+            transfer,
+            way = way.word(),
+            "purlis: a code transfer started"
+        );
+        let moved = self.moving_code(at, repo, transfer, way, peer).await;
+        if let Err(refusal) = &moved {
+            tracing::warn!(
+                target: CODE_TRANSFER_LOG,
+                transfer,
+                outcome = refusal.code.as_str(),
+                "purlis: a code transfer ended refused"
+            );
+        }
+        moved
+    }
+
+    /// [`Hosting::move_code`], in the project the host keeps at `at`.
+    async fn moving_code(
+        &self,
+        at: PathBuf,
+        repo: String,
+        transfer: u64,
+        way: Way,
+        peer: &Peer,
+    ) -> Result<Answer, Refusal> {
         let code = self.code();
         let scratch = tempfile::Builder::new()
             .prefix(".code-")
@@ -328,6 +374,12 @@ impl Hosting {
                     held,
                 } => {
                     let read = take_in(&mut stream, &file, most).await?;
+                    tracing::info!(
+                        target: CODE_TRANSFER_LOG,
+                        transfer,
+                        bytes = read,
+                        "purlis: a code transfer's bundle was read"
+                    );
                     // A send given up on resets its stream, which reads as its end: what came
                     // short of the length its client named is never taken (1.103, #3070).
                     if let Some(named) = held.and_then(|held| held.bytes)
@@ -338,7 +390,13 @@ impl Hosting {
                              nothing was taken"
                         )));
                     }
-                    blocking(move || {
+                    tracing::info!(
+                        target: CODE_TRANSFER_LOG,
+                        transfer,
+                        "purlis: a code transfer's take started"
+                    );
+                    let began = std::time::Instant::now();
+                    let taken = blocking(move || {
                         let came = (read > 0).then_some(file.as_path());
                         let heads = match (moving, checkout) {
                             (true, Some(checkout)) => {
@@ -354,7 +412,18 @@ impl Hosting {
                         }?;
                         Ok(Answer::Code { heads })
                     })
-                    .await
+                    .await;
+                    tracing::info!(
+                        target: CODE_TRANSFER_LOG,
+                        transfer,
+                        ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                        outcome = match &taken {
+                            Ok(_) => "taken",
+                            Err(refusal) => refusal.code.as_str(),
+                        },
+                        "purlis: a code transfer's take ended"
+                    );
+                    taken
                 }
                 Way::Out {
                     have,

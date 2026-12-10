@@ -41,6 +41,9 @@ serde.workspace = true
 nix = { version = "0.32", default-features = false, features = ["fs", "signal"] }
 # Where a bundle of code is kept while it crosses the link (#2046), removed with it.
 tempfile.workspace = true
+# Each code transfer's lines in the host's log (`purlis::code_transfer`, #9338): plain events,
+# which the binary's subscriber writes; the version the session protocol's steps already link.
+tracing = "0.1"
 
 [features]
 # `standin`: a program that stands in for a terminal's, for tests of what drives the host.

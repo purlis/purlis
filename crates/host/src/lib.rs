@@ -98,7 +98,7 @@ pub use browsers::{
     NOT_DRIVING, NoBrowsers, NotActed, NotTaken, Screen, ScreenEnded, THUMBNAIL_EVERY,
 };
 #[cfg(unix)]
-pub use code::{Carried, Code, MovesNoCode, TRANSFER_WITHIN};
+pub use code::{CODE_TRANSFER_LOG, Carried, Code, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]
 pub use confining::{Askable, Confine, ConfinesNothing, Confining, Planned, Tell, ToConfine};
 #[cfg(unix)]

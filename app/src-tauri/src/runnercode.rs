@@ -108,6 +108,83 @@ fn whole_if_refused<T>(
     }
 }
 
+/// **What kind of pool and runner a transfer goes to**, as the window's line for it names them
+/// (#9338, D9.1, D9.2 of the code-to-runners effort): only this desktop knows them, from the
+/// runners it keeps, so its line is what tells a send that died on a fresh runner from one on a
+/// kept or a successor runner, and on which kind of pool. Never the pool's or the runner's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Bound {
+    /// `docker` (this machine's), `remote-docker`, `cluster`; `none` on a link to no pool, and
+    /// `unknown` where the pool is not found among those this machine keeps.
+    pub(crate) pool: &'static str,
+    /// `fresh` (a chat's own), `successor` (made after an update beside the runner it replaces,
+    /// #2749), or `kept`; `none` on a link to no pool.
+    pub(crate) runner: &'static str,
+}
+
+/// [`Bound`] for a link the window keeps under `named` (`<pool>`, or `<pool>/<runner>`), whose
+/// host said it is `reached` (its runner's name in the pool), read from the runners kept in
+/// `pools_in`.
+pub(crate) fn bound_of(
+    pools_in: Option<&Path>,
+    named: Option<&str>,
+    reached: Option<&str>,
+) -> Bound {
+    let Some(named) = named else {
+        return Bound {
+            pool: "none",
+            runner: "none",
+        };
+    };
+    let (pool, runner) = named.split_once('/').unwrap_or((named, named));
+    let runner = reached.unwrap_or(runner);
+    let kind = pools_in.map_or("unknown", |config| {
+        use purlis_core::runners;
+        if runners::cluster_pools(config).is_ok_and(|kept| kept.iter().any(|it| it.name() == pool))
+        {
+            return "cluster";
+        }
+        match runners::pools(config)
+            .ok()
+            .and_then(|kept| kept.into_iter().find(|it| it.name() == pool))
+        {
+            Some(it) if it.on_another_machine() => "remote-docker",
+            Some(_) => "docker",
+            None => "unknown",
+        }
+    });
+    let successor = || {
+        pools_in
+            .and_then(|config| purlis_core::runners::read(config).ok())
+            .is_some_and(|kept| {
+                kept.iter()
+                    .any(|it| it.name() == runner && it.of.is_some())
+            })
+    };
+    Bound {
+        pool: kind,
+        runner: if runner.starts_with("fresh-") {
+            "fresh"
+        } else if successor() {
+            "successor"
+        } else {
+            "kept"
+        },
+    }
+}
+
+/// **The window's line for transfer `transfer`, as it starts** (#9338): where it goes, by kind,
+/// under the number the runner's host and the relay name it by.
+pub(crate) fn said_starting(transfer: u64, bound: Bound) {
+    tracing::info!(
+        target: purlis_host::CODE_TRANSFER_LOG,
+        transfer,
+        pool_kind = bound.pool,
+        runner_kind = bound.runner,
+        "purlis: this window started a code transfer"
+    );
+}
+
 fn scratch() -> Result<tempfile::TempDir, String> {
     tempfile::Builder::new()
         .prefix("purlis-code-")

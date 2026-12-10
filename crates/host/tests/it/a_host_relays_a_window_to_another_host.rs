@@ -825,3 +825,101 @@ async fn a_view_of_a_program_that_ended_reaches_the_window_whole_with_its_end() 
         assert_eq!(drawn, b"finished\r\n", "attach {attach}: its last screen");
     }
 }
+
+/// What host B's binary does with code: takes every send as it came, naming its refs back.
+struct TakesAsSent;
+
+impl purlis_host::Code for TakesAsSent {
+    fn take(
+        &self,
+        _: &std::path::Path,
+        _: &str,
+        _: Option<&std::path::Path>,
+        refs: &[session::CodeRef],
+        _: Option<&str>,
+    ) -> Result<Vec<session::CodeRef>, session::Refusal> {
+        Ok(refs.to_vec())
+    }
+
+    fn give(
+        &self,
+        _: &std::path::Path,
+        _: &str,
+        _: &[String],
+        _: &std::path::Path,
+    ) -> Result<(Vec<session::CodeRef>, bool), session::Refusal> {
+        Ok((Vec::new(), false))
+    }
+}
+
+/// **A runner's host logs each code transfer it takes** (#9338, D9.1): its start, the bytes it
+/// read, and its take's start and end with how long it took, each naming the transfer the window
+/// numbered it, under `purlis::code_transfer`, so a send that dies on a runner can be told apart
+/// in its log from one that never came.
+#[tokio::test]
+async fn a_code_transfer_logs_its_start_bytes_and_take() {
+    use tokio::io::AsyncWriteExt;
+
+    let log = StepLog::default();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .finish(),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let projects = home.path().canonicalize().unwrap().join("projects");
+    std::fs::create_dir_all(&projects).unwrap();
+    let b = Hosting::running_with(Echo, StandIns::default())
+        .keeping_projects_in(projects.clone())
+        .moving_code_with(TakesAsSent);
+    let relay = Relay::new(over_the_link(b));
+    let (client, mut streams, _events) = Client::new(local_ui(relay).await);
+    client.hold_project(PROJECT, "").await.unwrap();
+    let fix = session::CodeRef {
+        name: "refs/heads/fix".into(),
+        oid: "4e90af629364f93a93f7ad38f3c4d02189bc5dcc".into(),
+    };
+
+    let asked = client.take_code(PROJECT, "workspaces/app/web", 7, vec![fix], None);
+    let writing = async {
+        let stream = timeout(PATIENCE, streams.accept())
+            .await
+            .expect("host B opened the code stream")
+            .unwrap();
+        let purlis_session_protocol::view::Opened::Code(_, mut stream) =
+            Viewer::default().accept_any(stream).await.unwrap()
+        else {
+            panic!("a code stream was meant");
+        };
+        stream.write_all(b"the desktop's bundle").await.unwrap();
+        stream.shutdown().await.unwrap();
+    };
+    let (taken, ()) = timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+    taken.expect("host B took it");
+
+    let said = log.said();
+    let of_it: Vec<&str> = said
+        .lines()
+        .filter(|line| line.contains("purlis::code_transfer") && line.contains("transfer=7"))
+        .collect();
+    let one = |what: &str| {
+        of_it
+            .iter()
+            .find(|line| line.contains(what))
+            .unwrap_or_else(|| panic!("no line of transfer 7 says {what:?} in:\n{said}"))
+    };
+    one("a code transfer started");
+    assert!(one("bundle was read").contains("bytes=20"), "{said}");
+    one("take started");
+    let ended = one("take ended");
+    assert!(ended.contains("ms="), "{ended}");
+    assert!(ended.contains("outcome=\"taken\""), "{ended}");
+    assert!(
+        !said.contains(projects.to_str().unwrap()),
+        "no path in the log: {said}"
+    );
+}
