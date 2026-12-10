@@ -728,6 +728,17 @@ fn every_harness_denies_a_chat_reading_or_writing_the_forge_item_cache() {
     every_harness_denies_reading_and_writing(crate::work::cache::root);
 }
 
+/// G7 (#7207): the person's acceptances of a repo's lock are the person's decision that a way
+/// past the lock may stand, and the lock cache is what the window draws as each repo's lock. A
+/// chat that wrote either could accept a gap for the person or show a repo locked that is not;
+/// one that read either would learn which ways past the lock the person left open. Both are held
+/// from every chat, reading and writing, in what every harness is compiled, on both systems.
+#[test]
+fn a_lock_acceptance_never_reaches_a_chat() {
+    every_harness_denies_reading_and_writing(crate::forge::lock::accepted::root);
+    every_harness_denies_reading_and_writing(crate::forge::lock::cache::root);
+}
+
 /// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
 /// list, in each harness's settings and the file tools' own denial, and in the seatbelt profile.
 fn every_harness_denies_reading_and_writing(

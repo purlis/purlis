@@ -220,6 +220,9 @@ pub const WORDS: &[&str] = &[
     "namespaces",
     // The Report intake's endpoint (#5689): Sentry's `api/<project>/envelope/`.
     "envelope",
+    // GitLab's lock reads (G11, #7214).
+    "protected_branches",
+    "protected_tags",
 ];
 
 /// The words a forge's API puts before names, and how many name segments follow each: an owner
@@ -277,6 +280,9 @@ const GITLAB_UNDER: &[&str] = &[
     "dependencies",
     "blocked_by",
     "blocking",
+    // GitLab's lock reads (G11, #7214).
+    "protected_branches",
+    "protected_tags",
 ];
 
 /// The words after which the rest of a path is a name or a file path: a branch, a ref, a file,
@@ -786,6 +792,18 @@ mod tests {
         assert_eq!(
             template("projects/acme/issues/api/merge_requests/3"),
             "projects/{}/issues/{}/merge_requests/{}"
+        );
+    }
+
+    #[test]
+    fn gitlabs_protected_branches_and_tags_are_listed_under_a_masked_project() {
+        assert_eq!(
+            template("projects/acme%2Fapp/protected_branches?per_page=100&page=1"),
+            "projects/{}/protected_branches"
+        );
+        assert_eq!(
+            template("projects/acme%2Fapp/protected_tags?per_page=100&page=1"),
+            "projects/{}/protected_tags"
         );
     }
 

@@ -874,6 +874,7 @@ macro_rules! app_commands {
                 worklinks::chat_work_link,
                 worklinks::chat_work_unlink,
                 worklinks::chat_work_item,
+                workmodel::work_model,
                 memories::memory_read,
                 memories::memory_edit,
                 memories::memory_archive,

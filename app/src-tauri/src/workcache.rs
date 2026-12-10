@@ -16,12 +16,16 @@
 //!   goes on from its cursor at the next round.
 //! - **The person's rights** (c9, c12): a repo's first round in each run also reads the repo
 //!   itself ([`purlis_core::forge::Repos::about`]), as the person, and keeps what they may do
-//!   there beside its items, for the Work view's controls (#738).
+//!   there beside its items, for the Work view's controls (#738), and who can read it.
 //! - **Rows left out are said**: a listing's rows that are no item purlis can key
 //!   ([`ItemPage::skipped`]) are counted in the cache, which `purlis doctor`'s `item cache` row
 //!   names, and logged.
 //! - **Quiet when a read fails**: a failure is logged once until it changes or that read
 //!   succeeds, each read of a repo (its rights, its items) on its own, and the cursor kept.
+//! - **Offline, the cache still answers** (W3b): a round whose forge cannot be reached writes
+//!   nothing, so every item stays as the last page left it, and the time that page was taken
+//!   ([`purlis_core::work::cache::Held::read_at`]) says how old they are. Reading the cache asks
+//!   no forge, so it never fails for want of one.
 //! - **Every read background, as the person** (`Caller::window()…background()`): the account's
 //!   meter holds it once the hour is spent, never a person's call.
 //!
@@ -34,7 +38,7 @@ use purlis_core::forge::backend::{About, ItemPage, LIST_PAGES, Since};
 use purlis_core::forge::budget::Time;
 use purlis_core::forge::poll::WatchKey;
 use purlis_core::forge::{Caller, ForgeError, Kind, RepoRecord};
-use purlis_core::work::cache::{ItemCache, Place, Rights};
+use purlis_core::work::cache::{ItemCache, Place};
 
 use crate::mergewatch::{Hears, Read};
 
@@ -159,7 +163,7 @@ impl Fill {
     /// Reads the person's rights on `key`'s repo and keeps them beside its items.
     fn read_rights(&self, key: &WatchKey, caller: &Caller, place: &Place) {
         match self.reads.about(key, caller) {
-            Ok(about) => match self.cache.set_rights(place, Rights::of(&about)) {
+            Ok(about) => match self.cache.set_about(place, &about) {
                 Ok(()) => {
                     let mut state = lock(&self.state);
                     state.rights_read.insert(key.clone());
@@ -189,10 +193,13 @@ impl Fill {
                 page.skipped
             );
         }
-        match self
-            .cache
-            .upsert_counting(place, &page.items, Some(&page.cursor), page.skipped)
-        {
+        match self.cache.upsert_counting(
+            place,
+            &page.items,
+            Some(&page.cursor),
+            page.skipped,
+            Some(self.wall_now()),
+        ) {
             Ok(()) => {
                 lock(&self.state).told.remove(&(key.clone(), Topic::Items));
             }

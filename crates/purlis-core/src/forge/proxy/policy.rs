@@ -435,10 +435,14 @@ pub struct Unanswered;
 /// Which allowed repo, if any, a GraphQL object id belongs to. The forge alone knows; the proxy
 /// asks. Until a resolver is wired in ([`NoObjects`]), a mutation on an object (not a new one,
 /// which names its repo) is refused.
+///
+/// **Every method names the forge by `host` and `port`**, as a recorded repo does
+/// (`AllowedRepo::serves`): two forges on one hostname at different ports are two forges, and an
+/// answer from one never stands for the other.
 pub trait ObjectRepo: Send + Sync {
-    /// The node `node_id` is, on `host`: the repo it is in and its type, from one read of the
+    /// The node `node_id` is, on `host:port`: the repo it is in and its type, from one read of the
     /// forge. `None` where the forge places it in no repo or could not be asked.
-    fn repo_of(&self, kind: Kind, host: &str, node_id: &str) -> Option<Node>;
+    fn repo_of(&self, kind: Kind, host: &str, port: u16, node_id: &str) -> Option<Node>;
 
     /// The normalised `owner/repo` path and the number of the pull request `node_id` is, on
     /// `host`: what a held merge names (#7543). `Ok(None)` where the id is not a pull request,
@@ -448,6 +452,7 @@ pub trait ObjectRepo: Send + Sync {
         &self,
         _kind: Kind,
         _host: &str,
+        _port: u16,
         _node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         Ok(None)
@@ -456,7 +461,13 @@ pub trait ObjectRepo: Send + Sync {
     /// The head of the pull request `pull` names, on `host`, or `None` when the forge cannot say.
     /// **`None` refuses**: update-branch writes to the head, so a head that is not known is not
     /// written to (#7494). A resolver that does not implement it refuses every update-branch.
-    fn pull_head(&self, _kind: Kind, _host: &str, _pull: PullRef<'_>) -> Option<PullHead> {
+    fn pull_head(
+        &self,
+        _kind: Kind,
+        _host: &str,
+        _port: u16,
+        _pull: PullRef<'_>,
+    ) -> Option<PullHead> {
         None
     }
 
@@ -464,7 +475,14 @@ pub trait ObjectRepo: Send + Sync {
     /// says it now, or `None` when it cannot say. **`None` refuses**: a workflow dispatch runs at
     /// the branch's tip, so a tip that is not known is not run (#8381). A resolver that does not
     /// implement it refuses every dispatch.
-    fn branch_tip(&self, _kind: Kind, _host: &str, _repo: &str, _branch: &str) -> Option<String> {
+    fn branch_tip(
+        &self,
+        _kind: Kind,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _branch: &str,
+    ) -> Option<String> {
         None
     }
 }
@@ -564,7 +582,7 @@ pub(super) type Dispatches<'a> = &'a dyn Fn(&AllowedRepo, &str) -> bool;
 pub struct NoObjects;
 
 impl ObjectRepo for NoObjects {
-    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<Node> {
         None
     }
 }
@@ -1162,6 +1180,7 @@ impl ChatPolicy {
         match objects.pull_head(
             kind,
             &repo.host,
+            repo.port,
             PullRef::Number {
                 repo: &path,
                 number,

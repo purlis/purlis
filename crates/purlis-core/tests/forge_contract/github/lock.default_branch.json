@@ -1,0 +1,90 @@
+{
+  "source": "`user` and `repos/purlis/purlis` recorded from github.com on 2026-12-10 (gh api, GitHub REST API version 2022-11-28) and trimmed to the fields the lock reads (login, id and type; id, full_name, default_branch, visibility and permissions), no e-mail address, and the login and id replaced by a stand-in (octo-person, 1000001), and the repository's id a stand-in (2000001). The rulesets (List repository rulesets with includes_parents, Get a repository ruleset) and the branch protection (Get branch protection) are hand-written from the documented shape, docs.github.com/en/rest/repos/rules and /rest/branches/branch-protection, not recorded from github.com: a chat's forge route refuses both reads (403), and the fixture repos are not a chat's to read.",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "user"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"login\":\"octo-person\",\"id\":1000001,\"type\":\"User\"}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":2000001,\"full_name\":\"purlis/purlis\",\"default_branch\":\"main\",\"visibility\":\"public\",\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis/rulesets?includes_parents=true&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\":102,\"name\":\"purlis: tags\",\"target\":\"tag\",\"source_type\":\"Repository\",\"source\":\"purlis/purlis\",\"enforcement\":\"active\"}]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis/rulesets/102?includes_parents=true"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":102,\"name\":\"purlis: tags\",\"target\":\"tag\",\"source_type\":\"Repository\",\"source\":\"purlis/purlis\",\"enforcement\":\"active\",\"conditions\":{\"ref_name\":{\"include\":[\"refs/tags/**/*\"],\"exclude\":[]}},\"rules\":[{\"type\":\"creation\"},{\"type\":\"update\"},{\"type\":\"deletion\"}],\"bypass_actors\":[],\"current_user_can_bypass\":\"never\"}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis/branches/main/protection"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\":\"Branch not protected\",\"documentation_url\":\"https://docs.github.com/rest/branches/branch-protection#get-branch-protection\",\"status\":\"404\"}",
+        "err": "gh: Branch not protected (HTTP 404)",
+        "status": 404
+      }
+    }
+  ]
+}

@@ -48,6 +48,7 @@ use serde_json::{Value, json};
 mod list;
 #[path = "../forge_contract/live.rs"]
 mod live;
+mod lock;
 #[path = "../forge_contract/native.rs"]
 mod native;
 #[path = "../forge_contract/scene.rs"]
@@ -2607,8 +2608,9 @@ const SCENES: &[(&str, &str, &str)] = &[
 ];
 
 /// Every recording names a case of [`CASES`], by its stem with or without `.self_managed`, or
-/// is one of [`SCENES`]. A self-managed override whose case was renamed would otherwise go
-/// unread, and the self-managed run would quietly fall back to the case's main recording.
+/// is one of [`SCENES`], or is one of the forge's lock scenes ([`lock::scenes`]). A self-managed override
+/// whose case was renamed would otherwise go unread, and the self-managed run would quietly fall
+/// back to the case's main recording.
 #[test]
 fn every_recording_on_both_forges_names_a_case() {
     purlis_core::unsteered!();
@@ -2623,6 +2625,12 @@ fn every_recording_on_both_forges_names_a_case() {
             if SCENES
                 .iter()
                 .any(|(k, case, scene)| *k == kind && stem == format!("{case}.{scene}"))
+            {
+                continue;
+            }
+            if stem
+                .strip_prefix("lock.")
+                .is_some_and(|scene| lock::scenes(kind).contains(&scene))
             {
                 continue;
             }
@@ -4244,12 +4252,19 @@ mod network_log {
     ];
 
     /// Each case's recording, then its self-managed override where there is one, then the
-    /// forge's own [`SCENES`], so a path only an override or a scene asks is checked too.
+    /// forge's own [`SCENES`] and its lock scenes ([`lock::scenes`]), so a path only
+    /// an override or a scene asks is checked too.
     fn paths(kind: &str) -> Vec<String> {
+        let lock_scenes = lock::scenes(kind);
         let scenes = SCENES
             .iter()
             .filter(|(k, _, _)| *k == kind)
-            .map(|(_, case, scene)| recording(kind, &format!("{case}.{scene}")));
+            .map(|(_, case, scene)| recording(kind, &format!("{case}.{scene}")))
+            .chain(
+                lock_scenes
+                    .iter()
+                    .map(|scene| recording(kind, &format!("lock.{scene}"))),
+            );
         CASES
             .iter()
             .flat_map(|case| {

@@ -1,0 +1,45 @@
+# purlis's own list, kept by hand: the GitLab project routes the forge proxy's tables name
+# (forge/proxy/rest.rs: the GitLab writes, GITLAB_READS, GITLAB_RULE_READS and the reads allowed
+# by their first word) that gitlab-rest-operations.tsv lacks. GitLab's openapi_v2.yaml has no
+# notes, discussions, labels, milestones, approval rules or merge trains routes, and GitLab says
+# it "no longer receives updates", so these rows would otherwise go unpinned. Each is spelt as
+# GitLab's API documentation spells it, a placeholder as {name}; the census reads it as it reads
+# the description's rows, and the test every_gitlab_route_the_proxys_tables_name_has_a_census_row
+# fails on a table pattern that neither file covers. The last rows are writes beside those routes
+# that the tables do not allow, so that their refusal is pinned too.
+# method	path	source
+POST	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/notes	write table
+PUT	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/notes/{note_id}	write table
+POST	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/discussions	write table
+POST	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/discussions/{discussion_id}/notes	write table
+PUT	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/discussions/{discussion_id}	write table
+POST	/api/v4/projects/{id}/issues/{issue_iid}/notes	write table
+PUT	/api/v4/projects/{id}/issues/{issue_iid}/notes/{note_id}	write table
+GET	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/notes	GITLAB_READS
+GET	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/notes/{note_id}	GITLAB_READS
+GET	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/discussions	GITLAB_READS
+GET	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/discussions/{discussion_id}	GITLAB_READS
+GET	/api/v4/projects/{id}/merge_trains	GITLAB_READS
+GET	/api/v4/projects/{id}/merge_trains/merge_requests/{merge_request_iid}	GITLAB_READS
+GET	/api/v4/projects/{id}/issues/{issue_iid}/notes	GITLAB_READS
+GET	/api/v4/projects/{id}/issues/{issue_iid}/notes/{note_id}	GITLAB_READS
+GET	/api/v4/projects/{id}/issues/{issue_iid}/discussions	GITLAB_READS
+GET	/api/v4/projects/{id}/issues/{issue_iid}/discussions/{discussion_id}	GITLAB_READS
+GET	/api/v4/projects/{id}/approval_rules	GITLAB_RULE_READS
+GET	/api/v4/projects/{id}/labels	first word
+GET	/api/v4/projects/{id}/labels/{label_id}	first word
+GET	/api/v4/projects/{id}/milestones	first word
+GET	/api/v4/projects/{id}/milestones/{milestone_id}	first word
+DELETE	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/notes/{note_id}	beside
+DELETE	/api/v4/projects/{id}/issues/{issue_iid}/notes/{note_id}	beside
+PUT	/api/v4/projects/{id}/merge_requests/{merge_request_iid}/discussions/{discussion_id}/notes/{note_id}	beside
+POST	/api/v4/projects/{id}/merge_trains/merge_requests/{merge_request_iid}	beside
+POST	/api/v4/projects/{id}/approval_rules	beside
+PUT	/api/v4/projects/{id}/approval_rules/{approval_rule_id}	beside
+DELETE	/api/v4/projects/{id}/approval_rules/{approval_rule_id}	beside
+POST	/api/v4/projects/{id}/labels	beside
+PUT	/api/v4/projects/{id}/labels/{label_id}	beside
+DELETE	/api/v4/projects/{id}/labels/{label_id}	beside
+POST	/api/v4/projects/{id}/milestones	beside
+PUT	/api/v4/projects/{id}/milestones/{milestone_id}	beside
+DELETE	/api/v4/projects/{id}/milestones/{milestone_id}	beside

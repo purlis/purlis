@@ -18,7 +18,11 @@
 //!   on every type is checked against that type's table** ([`super::schema`]): a field that is not
 //!   on it is refused, however deep, through fragments too (each spread is read where it is used,
 //!   as the type it is spread on). `node(id:)` and `nodes(ids:)` are allowed, and only for ids
-//!   the proxy can tie to one of the chat's repos, and then only as the types the tables name. A
+//!   the proxy can tie to one of the chat's repos, and then only as the types the tables name.
+//!   GitLab's reads of one object by its global id (`issue(id:)`, `mergeRequest(id:)`,
+//!   `note(id:)`, `milestone(id:)`; [`gitlab_object_root`]) are allowed the same way: the id,
+//!   their one argument, must be placed in one of the chat's projects as the type the root
+//!   returns (G9b-B, row 64 of the GitLab gap census). A
 //!   variable's value is read from the request's `variables`; a variable with no value is
 //!   refused.
 //!
@@ -577,7 +581,7 @@ pub(super) fn merge_target(
                 return Ok(None);
             };
             objects
-                .pull_of(kind, &first.host, id)?
+                .pull_of(kind, &first.host, first.port, id)?
                 .filter(|(path, number)| {
                     *number > 0 && repos.iter().any(|r| r.kind == kind && r.path == *path)
                 })
@@ -658,10 +662,10 @@ pub(super) fn merged_head<'r>(
         Kind::GitHub => find_str(&arguments, "pullRequestId").and_then(|id| {
             repos.iter().filter(|r| r.kind == kind).find_map(|r| {
                 objects
-                    .repo_of(r.kind, &r.host, id)
+                    .repo_of(r.kind, &r.host, r.port, id)
                     .filter(|node| node.repo == r.path && node.typename == PULL_REQUEST)?;
                 objects
-                    .pull_head(r.kind, &r.host, PullRef::Node(id))
+                    .pull_head(r.kind, &r.host, r.port, PullRef::Node(id))
                     .map(|head| (*r, head))
             })
         }),
@@ -678,6 +682,7 @@ pub(super) fn merged_head<'r>(
                 .pull_head(
                     kind,
                     &repo.host,
+                    repo.port,
                     PullRef::Number {
                         repo: &repo.path,
                         number,
@@ -848,10 +853,24 @@ fn root_allowed(kind: Kind, name: &str) -> bool {
                 | "__schema"
                 | "__typename"
         ),
-        Kind::GitLab => matches!(
-            name,
-            "project" | "currentUser" | "metadata" | "__type" | "__schema" | "__typename"
-        ),
+        Kind::GitLab => {
+            matches!(
+                name,
+                "project" | "currentUser" | "metadata" | "__type" | "__schema" | "__typename"
+            ) || gitlab_object_root(name).is_some()
+        }
+    }
+}
+
+/// **GitLab's roots that read one object by its global id** (G9b-B, row 64): the type each
+/// returns, which the object its `id` names must be. GitLab has no `node(id:)`.
+fn gitlab_object_root(name: &str) -> Option<&'static str> {
+    match name {
+        "issue" => Some("Issue"),
+        "mergeRequest" => Some("MergeRequest"),
+        "note" => Some("Note"),
+        "milestone" => Some("Milestone"),
+        _ => None,
     }
 }
 
@@ -1467,13 +1486,18 @@ impl<'d> Context<'_, 'd> {
                     self.check_node_ids(field, vars, "ids", true)?;
                     Ty::Obj("Node")
                 }
-                // `__typename` of the root: a leaf.
-                _ => {
-                    if field.selection_set.items.is_empty() {
-                        continue;
+                name => match (self.kind == Kind::GitLab)
+                    .then_some(name)
+                    .and_then(gitlab_object_root)
+                {
+                    Some(typename) => {
+                        self.check_global_id(field, vars, typename)?;
+                        Ty::Obj(typename)
                     }
-                    return Err(Refusal::GraphqlParse);
-                }
+                    // `__typename` of the root: a leaf.
+                    None if field.selection_set.items.is_empty() => continue,
+                    None => return Err(Refusal::GraphqlParse),
+                },
             };
             if field.selection_set.items.is_empty() {
                 return Err(Refusal::GraphqlParse);
@@ -1565,12 +1589,45 @@ impl<'d> Context<'_, 'd> {
         Ok(())
     }
 
+    /// A GitLab read by global id ([`gitlab_object_root`]): its one argument is `id`, and the
+    /// lookup places that id in one of the chat's projects as a `typename`. Anything else, an
+    /// id another project holds, one the forge does not know or could not be asked about, is
+    /// refused.
+    fn check_global_id(
+        &self,
+        field: &Field<'_, String>,
+        vars: &Vars<'_>,
+        typename: &str,
+    ) -> Result<(), Refusal> {
+        let refuse = Refusal::GraphqlOtherRepo;
+        let [(name, value)] = field.arguments.as_slice() else {
+            return Err(refuse);
+        };
+        let Ok(Val::Str(id)) = vars.resolve(value) else {
+            return Err(refuse);
+        };
+        if name != "id" {
+            return Err(refuse);
+        }
+        let at = self
+            .repos
+            .iter()
+            .position(|r| {
+                self.objects
+                    .repo_of(r.kind, &r.host, r.port, &id)
+                    .is_some_and(|node| node.repo == r.path && node.typename == typename)
+            })
+            .ok_or(refuse)?;
+        self.touch(at);
+        Ok(())
+    }
+
     fn id_in_repos(&self, id: &str) -> bool {
         let at = self.repos.iter().position(|r| {
             r.node_ids.iter().any(|own| own == id)
                 || self
                     .objects
-                    .repo_of(r.kind, &r.host, id)
+                    .repo_of(r.kind, &r.host, r.port, id)
                     .is_some_and(|node| node.repo == r.path)
         });
         at.inspect(|at| self.touch(*at)).is_some()
@@ -1778,12 +1835,12 @@ impl<'d> Context<'_, 'd> {
         for id in &pulls {
             let ours = self.repos.iter().find(|r| {
                 self.objects
-                    .repo_of(r.kind, &r.host, id)
+                    .repo_of(r.kind, &r.host, r.port, id)
                     .is_some_and(|node| node.typename == PULL_REQUEST && node.repo == r.path)
             });
             let head = ours.and_then(|r| {
                 self.objects
-                    .pull_head(r.kind, &r.host, PullRef::Node(id))
+                    .pull_head(r.kind, &r.host, r.port, PullRef::Node(id))
                     .map(|head| (r, head))
             });
             match head {
@@ -1940,7 +1997,7 @@ impl<'d> Context<'_, 'd> {
                         .iter()
                         .position(|r| {
                             self.objects
-                                .repo_of(r.kind, &r.host, value)
+                                .repo_of(r.kind, &r.host, r.port, value)
                                 .is_some_and(|node| {
                                     node.repo == r.path
                                         && takes(r.kind, mutation, key)
@@ -2039,7 +2096,7 @@ fn repo_of_id(
         }),
         _ => repos.iter().find_map(|r| {
             objects
-                .repo_of(r.kind, &r.host, value)
+                .repo_of(r.kind, &r.host, r.port, value)
                 .filter(|node| {
                     node.repo == r.path
                         && takes(r.kind, mutation, key).contains(&node.typename.as_str())
@@ -2244,7 +2301,7 @@ mod tests {
     struct Typed;
 
     impl ObjectRepo for Typed {
-        fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<crate::forge::proxy::Node> {
+        fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<crate::forge::proxy::Node> {
             let typename = if id.starts_with("I_") {
                 "Issue"
             } else {
@@ -2286,14 +2343,21 @@ mod tests {
     struct TypedWithHeads;
 
     impl ObjectRepo for TypedWithHeads {
-        fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<crate::forge::proxy::Node> {
-            Typed.repo_of(kind, host, id)
+        fn repo_of(
+            &self,
+            kind: Kind,
+            host: &str,
+            port: u16,
+            id: &str,
+        ) -> Option<crate::forge::proxy::Node> {
+            Typed.repo_of(kind, host, port, id)
         }
 
         fn pull_head(
             &self,
             _: Kind,
             _: &str,
+            _: u16,
             _: PullRef<'_>,
         ) -> Option<crate::forge::proxy::PullHead> {
             Some(crate::forge::proxy::PullHead {
@@ -2321,6 +2385,155 @@ mod tests {
         };
         assert!(matches!(head("PR_1"), MergedHead::Head { .. }), "PR_1");
         assert!(matches!(head("I_2"), MergedHead::Unread), "I_2");
+    }
+
+    #[test]
+    fn gitlabs_reads_by_global_id_are_its_four_object_roots_each_as_its_own_type() {
+        assert_eq!(gitlab_object_root("issue"), Some("Issue"));
+        assert_eq!(gitlab_object_root("mergeRequest"), Some("MergeRequest"));
+        assert_eq!(gitlab_object_root("note"), Some("Note"));
+        assert_eq!(gitlab_object_root("milestone"), Some("Milestone"));
+        for name in [
+            "node",
+            "nodes",
+            "discussion",
+            "workItem",
+            "Issue",
+            "issues",
+            "",
+        ] {
+            assert_eq!(gitlab_object_root(name), None, "{name}");
+        }
+        assert!(root_allowed(Kind::GitLab, "issue"));
+        assert!(!root_allowed(Kind::GitHub, "issue"));
+        assert!(!root_allowed(Kind::GitHub, "mergeRequest"));
+    }
+
+    /// A GitLab on `gitlab.example.com:443` that places every global id as the type its id names,
+    /// in `group/proj`, but number 9 in another project. Another host or port places nothing.
+    struct GitLabIds;
+
+    impl ObjectRepo for GitLabIds {
+        fn repo_of(
+            &self,
+            kind: Kind,
+            host: &str,
+            port: u16,
+            id: &str,
+        ) -> Option<crate::forge::proxy::Node> {
+            if kind != Kind::GitLab || host != "gitlab.example.com" || port != 443 {
+                return None;
+            }
+            let (typename, number) = id.strip_prefix("gid://gitlab/")?.split_once('/')?;
+            let repo = if number == "9" {
+                "someone/else"
+            } else {
+                "group/proj"
+            };
+            Some(crate::forge::proxy::Node::new(repo, typename))
+        }
+    }
+
+    /// What [`decide`] makes of a GitLab read of `query` with `variables`, for a chat whose one
+    /// project is `group/proj` on `gitlab.example.com:port`: how many repos it touched.
+    fn gitlab_read(port: u16, query: &str, variables: serde_json::Value) -> Result<usize, Refusal> {
+        let project = AllowedRepo::new(
+            Kind::GitLab,
+            "gitlab.example.com",
+            port,
+            "group/proj",
+            "main",
+        )
+        .unwrap();
+        let repos = [&project];
+        let body =
+            serde_json::to_vec(&serde_json::json!({ "query": query, "variables": variables }))
+                .expect("json");
+        decide(
+            Kind::GitLab,
+            &repos,
+            &body,
+            &GitLabIds,
+            &|_, _, _| false,
+            false,
+        )
+        .map(|decided| decided.touched.len())
+    }
+
+    #[test]
+    fn a_gitlab_read_by_global_id_is_carried_only_for_an_id_the_forge_places_in_the_project() {
+        let none = serde_json::Value::Null;
+        for query in [
+            "{ issue(id: \"gid://gitlab/Issue/1\") { title } }",
+            "{ mergeRequest(id: \"gid://gitlab/MergeRequest/1\") { title } }",
+            "{ note(id: \"gid://gitlab/Note/1\") { body } }",
+            "{ milestone(id: \"gid://gitlab/Milestone/1\") { title } }",
+            "{ mine: issue(id: \"gid://gitlab/Issue/1\") { title } }",
+        ] {
+            assert_eq!(gitlab_read(443, query, none.clone()), Ok(1), "{query}");
+        }
+        let by_variable = "query($id: IssueID!) { issue(id: $id) { title } }";
+        assert_eq!(
+            gitlab_read(
+                443,
+                by_variable,
+                serde_json::json!({ "id": "gid://gitlab/Issue/1" })
+            ),
+            Ok(1)
+        );
+        for (query, variables) in [
+            // Another project's object, an object of another type, a type no root reads.
+            (
+                "{ issue(id: \"gid://gitlab/Issue/9\") { title } }",
+                none.clone(),
+            ),
+            (
+                "{ issue(id: \"gid://gitlab/MergeRequest/1\") { title } }",
+                none.clone(),
+            ),
+            (
+                "{ milestone(id: \"gid://gitlab/Issue/1\") { title } }",
+                none.clone(),
+            ),
+            // A second argument, an argument that is not `id`, no argument, an id that is no
+            // string.
+            (
+                "{ issue(id: \"gid://gitlab/Issue/1\", iid: \"1\") { title } }",
+                none.clone(),
+            ),
+            (
+                "{ issue(iid: \"gid://gitlab/Issue/1\") { title } }",
+                none.clone(),
+            ),
+            ("{ issue { title } }", none.clone()),
+            ("{ issue(id: 1) { title } }", none.clone()),
+            // A variable another project's, or with no value.
+            (
+                by_variable,
+                serde_json::json!({ "id": "gid://gitlab/Issue/9" }),
+            ),
+            (by_variable, serde_json::json!({})),
+            // Two roots, one of them foreign.
+            (
+                "{ a: issue(id: \"gid://gitlab/Issue/1\") { title } b: issue(id: \"gid://gitlab/Issue/9\") { title } }",
+                none.clone(),
+            ),
+        ] {
+            assert_eq!(
+                gitlab_read(443, query, variables),
+                Err(Refusal::GraphqlOtherRepo),
+                "{query}"
+            );
+        }
+        // The same id, on a forge at another port of the same host, is placed in no project.
+        assert_eq!(
+            gitlab_read(
+                8443,
+                "{ issue(id: \"gid://gitlab/Issue/1\") { title } }",
+                none
+            ),
+            Err(Refusal::GraphqlOtherRepo)
+        );
     }
 
     #[test]
