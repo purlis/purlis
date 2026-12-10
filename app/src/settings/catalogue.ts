@@ -98,6 +98,11 @@ export const SETTINGS_GROUPS: Readonly<
     { id: "project.chats", label: "Chats", also: ["hibernate", "idle", "rest"] },
     { id: "project.runs", label: "Runs on" },
     { id: "project.forges", label: "Forges" },
+    {
+      id: "project.lock",
+      label: "Repo locks",
+      also: ["lock", "ruleset", "protected branch", "protected tag", "bypass"],
+    },
     { id: "project.extensions", label: "Extensions" },
     { id: "project.theme", label: "Theme" },
     { id: "project.appearance", label: "Appearance" },

@@ -1039,6 +1039,7 @@ export const commands = {
 	agentIdentities: __WINDOW_ONLY_RESULT,
 	agentIdentityRemove: __WINDOW_ONLY_RESULT,
 	gitlabAccessList: __WINDOW_ONLY_RESULT,
+	lockShown: __WINDOW_ONLY_RESULT,
 	gitlabAccessRemove: __WINDOW_ONLY_RESULT,
 	forgePkceSignIn: __WINDOW_ONLY_RESULT,
 	forgePkceSignInCancel: __WINDOW_ONLY,
@@ -9426,6 +9427,61 @@ export type LocalModelRow = {
 	/**  The harness that can use it with no account (`opencode`). */
 	harness: string,
 };
+
+/**  The forge a row is on. */
+export type LockForge = "github" | "gitlab";
+
+/**  One named way past the lock, in plain words. */
+export type LockGap = {
+	says: string,
+	/**  Accepted, by default or by the person; an open gap otherwise. */
+	accepted: boolean,
+};
+
+/**  **One repo's lock row.** */
+export type LockRow = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	/**
+	 *  The login chats act as here: the person's sign-in, through the route. None where no
+	 *  account serves the repo.
+	 */
+	who_acts: string | null,
+	state: LockShownState,
+	/**
+	 *  Whether the person's own sign-in can bypass the forge's protection here
+	 *  ([`Gap::PersonCanBypass`]): the forge then does not stop a chat acting with it.
+	 */
+	person_can_bypass: boolean,
+	/**  Open gaps first, then the accepted ones. */
+	gaps: LockGap[],
+	/**  What the lock does not close, as information. */
+	residuals: string[],
+	/**
+	 *  Why it could not be read ([`LockShownState::CannotRead`]), or why it is not read
+	 *  ([`LockShownState::NotRead`]).
+	 */
+	why: string | null,
+	/**  When the forge was read, RFC 3339; none where it is not read. */
+	read_at: string | null,
+};
+
+/**  A repo's lock state, as the row names it. */
+export type LockShownState = 
+/**  No gap. */
+"locked" | 
+/**  Every gap accepted: by default (the person can bypass), or by the person. */
+"locked_except" | 
+/**  A gap the person has not accepted. */
+"not_locked" | 
+/**  The forge's protection could not be read. */
+"cannot_read" | 
+/**
+ *  purlis does not read this repo's lock: no account serves it to a chat, or purlis cannot
+ *  name it. [`LockRow::why`] says which.
+ */
+"not_read";
 
 /**
  *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
