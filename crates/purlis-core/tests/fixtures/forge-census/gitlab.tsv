@@ -6,7 +6,7 @@
 GET	/api/v4/projects/{id}	allow	ApiRead
 PUT	/api/v4/projects/{id}	refuse	Admin
 DELETE	/api/v4/projects/{id}	refuse	Admin
-GET	/api/v4/projects/{id}/search	refuse	NotOnList
+GET	/api/v4/projects/{id}/search	allow	ApiRead
 GET	/api/v4/projects/{id}/-/search	refuse	NotOnList
 POST	/api/v4/projects/{id}/trigger/pipeline	refuse	WorkflowDispatch(GitLab)
 POST	/api/v4/projects/{id}/ref/{ref}/trigger/pipeline	refuse	WorkflowDispatch(GitLab)
@@ -209,7 +209,7 @@ DELETE	/api/v4/projects/{id}/issues/{issue_iid}/award_emoji/{award_id}	refuse	No
 POST	/api/v4/projects/{id}/issues/{issue_iid}/clone	refuse	NotOnList
 GET	/api/v4/projects/{id}/issues/{issue_iid}/closed_by	refuse	NotOnList
 GET	/api/v4/projects/{id}/issues/{issue_iid}/links	refuse	NotOnList
-POST	/api/v4/projects/{id}/issues/{issue_iid}/links	refuse	NotOnList
+POST	/api/v4/projects/{id}/issues/{issue_iid}/links	refuse	MalformedRequest
 GET	/api/v4/projects/{id}/issues/{issue_iid}/links/{issue_link_id}	refuse	NotOnList
 DELETE	/api/v4/projects/{id}/issues/{issue_iid}/links/{issue_link_id}	refuse	NotOnList
 GET	/api/v4/projects/{id}/issues/{issue_iid}/metric_images	refuse	NotOnList
