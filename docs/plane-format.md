@@ -2013,14 +2013,18 @@ and its tab says so (#3787).
   lower-case hex, of the repo's place (`github:github.com/acme/api`), so no name from a forge
   reaches a path. One JSON object: `v`
   (2), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
-  sign-in read of the repo's rulesets and protection: `repo`, `who_acts`, and `read`, either
+  sign-in read of the repo's rulesets and protection: `repo`, `who_acts` (the sign-in's `login`,
+  shown only, and the forge's `id` of its user, by which a bypass list names the person, #9449),
+  and `read`, either
   `{"Ok": …}` with the forge's own id of the repo (`repo_id`), the rulesets (each with the
   forge's own `id`), classic protection and the forge's own "can this sign-in bypass", or
   `{"Err": "<why it could not be read>"}`), as `purlis_core::forge::lock`'s types as serde
   writes them, so a renamed variant, or a file of an older shape (before #9434 a ruleset had no
   `id` and the facts no `repo_id`; `v` 1, before #9449, named a user by a bare text, classic
   protection's actors with no list, and GitHub's deploy key bypass with no keys), reads as no
-  entry. It keeps no lock state: the
+  entry. A GitHub deploy key bypass is read with the repo's write keys only on a ruleset whose
+  bypass list the lock reads (one that covers a ref the lock covers); elsewhere it carries `[]`
+  and no gap shows it. It keeps no lock state: the
   state is `forge::lock::read` of `facts` with the acceptances held now, so an accept or a
   withdrawal never leaves a stale one here.
 - **Access:** no chat reads or writes it: the sandbox holds `lock-cache` in every spelling of the

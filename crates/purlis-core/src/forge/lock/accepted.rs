@@ -24,9 +24,14 @@
 //! - the writes are private to this module, and its one way out is [`press`], which exists only
 //!   in a build with the `window-press` feature;
 //! - only the app (`app/src-tauri`) turns that feature on. The CLI, which is also the MCP server
-//!   (`purlis mcp`) and the link handler, never does, and the workspace's plain build, which
-//!   leaves the app out, has no [`press`] at all, so a call from the CLI does not compile there
-//!   (`tests/it/lock_acceptances_are_written_by_the_window_alone.rs` checks the manifests).
+//!   (`purlis mcp`) and the link handler, never does, so the CLI built alone has no [`press`];
+//! - a build of the app beside the CLI in one cargo run (the release desktop build, `cargo
+//!   clippy --workspace`) unifies the feature, so the CLI's purlis-core has [`press`] there: no
+//!   source outside the app names it, nor the path to the file (`Acceptances::file_of` is the
+//!   crate's own).
+//!
+//! `tests/it/lock_acceptances_are_written_by_the_window_alone.rs` checks the manifests and the
+//! sources.
 //!
 //! A second writing process would need a file lock first. Reading ([`Acceptances::gaps`]) is
 //! free.
@@ -104,9 +109,29 @@ impl Acceptances {
         Acceptances { dir: dir.into() }
     }
 
-    /// The file `place`'s acceptances are kept in.
-    pub fn file_of(&self, place: &Place) -> PathBuf {
+    /// The file `place`'s acceptances are kept in. Private to the crate (#9449): a path to it
+    /// from outside would be a way to write it that skips [`press`].
+    #[cfg(any(test, feature = "window-press"))]
+    pub(crate) fn file_of(&self, place: &Place) -> PathBuf {
         stored::file_of(&self.dir, place)
+    }
+
+    /// **Writes `accepted` as `place`'s acceptances for the repo `repo_id`**, as this build's
+    /// accept would have, for a test of another crate to start from (the app's lock row). Only a
+    /// test turns `test-support` on, so no build that ships has it
+    /// (`tools/release-features.mjs`).
+    #[cfg(feature = "test-support")]
+    pub fn seed(&self, place: &Place, repo_id: u64, accepted: Vec<Accepted>) -> io::Result<()> {
+        stored::write(
+            &self.dir,
+            place,
+            &File {
+                v: V,
+                place: place.clone(),
+                repo_id,
+                accepted,
+            },
+        )
     }
 
     /// **What the person accepted for `place`, the repo the forge identifies as `repo_id`**,

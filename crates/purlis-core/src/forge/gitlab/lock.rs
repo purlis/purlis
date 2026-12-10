@@ -98,6 +98,7 @@ pub(in crate::forge) fn facts(
         Err(e) => (
             SignIn {
                 login: String::new(),
+                id: 0,
             },
             Err(e.to_string()),
         ),
@@ -132,6 +133,7 @@ fn who(asker: &Asker, caller: &Caller) -> Result<Person, ForgeError> {
     Ok(Person {
         sign_in: SignIn {
             login: login.to_owned(),
+            id,
         },
         id,
         level: if user["is_admin"].as_bool() == Some(true) {
@@ -506,6 +508,7 @@ mod tests {
         Person {
             sign_in: SignIn {
                 login: "octo-person".to_owned(),
+                id: 1000001,
             },
             id: 1000001,
             level: MAINTAINER,

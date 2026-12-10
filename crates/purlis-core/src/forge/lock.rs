@@ -32,8 +32,12 @@ use serde::{Deserialize, Serialize};
 /// The person's sign-in, as the forge route acts with it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SignIn {
-    /// The forge's login for the person.
+    /// The forge's login for the person, shown only.
     pub login: String,
+    /// The forge's own id of the person's user: what a bypass list names the person by
+    /// (#9449). Another user can carry the person's login (renamed, or a login given up and
+    /// taken), never the id.
+    pub id: u64,
 }
 
 /// **What the forge recorded about one repo**, as the person's sign-in read it.
@@ -269,8 +273,8 @@ pub struct Bypass {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Actor {
     /// A user, by the forge's id, with the login for showing where the forge gave one (GitHub's
-    /// classic protection, the person), else `user 42`, which no login can equal. The person is
-    /// the user whose name is the sign-in's login.
+    /// classic protection, the person), else `user 42`. The person is the user whose id is the
+    /// sign-in's ([`SignIn::id`]), whatever its name.
     User(Named),
     /// A team (GitHub) or a group (GitLab), by the forge's id.
     Team(Named),
@@ -554,34 +558,68 @@ impl Ref<'_> {
     }
 }
 
-/// Every gap of `protection` for `who`, or why it cannot be read.
-fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> {
-    if protection.default_branch.is_empty() {
-        return Err("the forge named no default branch".to_owned());
-    }
-    let mut gaps = BTreeSet::new();
-    let refs = std::iter::once(Ref::DefaultBranch(&protection.default_branch))
+/// The refs the lock must cover: the default branch, each publishing branch, and the tags.
+fn refs(protection: &Protection) -> impl Iterator<Item = Ref<'_>> {
+    std::iter::once(Ref::DefaultBranch(&protection.default_branch))
         .chain(
             protection
                 .publishing_branches
                 .iter()
                 .map(|branch| Ref::Publishing(branch)),
         )
-        .chain(std::iter::once(Ref::Tags));
-    for r in refs {
-        let targeting: Vec<&Ruleset> = protection
-            .rulesets
-            .iter()
-            .filter(|ruleset| ruleset.rules.restrict(&r) && includes(ruleset, &r, protection))
-            .collect();
-        let covering: Vec<&Ruleset> = targeting
-            .iter()
-            .copied()
-            .filter(|ruleset| {
-                ruleset.enforcement == Enforcement::Active
-                    && excluded_by(ruleset, &r, &protection.default_branch).is_none()
-            })
-            .collect();
+        .chain(std::iter::once(Ref::Tags))
+}
+
+/// The rulesets that target `r` with the rules that restrict it, and of those the ones that
+/// cover it: active, and not excluding it.
+fn targeting_and_covering<'p>(
+    protection: &'p Protection,
+    r: &Ref,
+) -> (Vec<&'p Ruleset>, Vec<&'p Ruleset>) {
+    let targeting: Vec<&Ruleset> = protection
+        .rulesets
+        .iter()
+        .filter(|ruleset| ruleset.rules.restrict(r) && includes(ruleset, r, protection))
+        .collect();
+    let covering = targeting
+        .iter()
+        .copied()
+        .filter(|ruleset| {
+            ruleset.enforcement == Enforcement::Active
+                && excluded_by(ruleset, r, &protection.default_branch).is_none()
+        })
+        .collect();
+    (targeting, covering)
+}
+
+/// **Which of `protection`'s rulesets have their bypass list read**, by index: each that covers
+/// a ref the lock covers. Only an entry of one of those raises a gap, so only for those does
+/// GitHub's reader ask for the deploy keys a deploy key entry names (#9449), and a list of keys
+/// it cannot read on a disabled or unrelated ruleset never makes the lock cannot read.
+pub(in crate::forge) fn bypass_read(protection: &Protection) -> Vec<bool> {
+    let mut read = vec![false; protection.rulesets.len()];
+    for r in refs(protection) {
+        for ruleset in targeting_and_covering(protection, &r).1 {
+            if let Some(at) = protection
+                .rulesets
+                .iter()
+                .position(|one| std::ptr::eq(one, ruleset))
+            {
+                read[at] = true;
+            }
+        }
+    }
+    read
+}
+
+/// Every gap of `protection` for `who`, or why it cannot be read.
+fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> {
+    if protection.default_branch.is_empty() {
+        return Err("the forge named no default branch".to_owned());
+    }
+    let mut gaps = BTreeSet::new();
+    for r in refs(protection) {
+        let (targeting, covering) = targeting_and_covering(protection, &r);
         if covering.is_empty() {
             gaps.insert(why_uncovered(&targeting, &r, &protection.default_branch));
         }
@@ -664,8 +702,9 @@ fn bypass_gap(ruleset: &Ruleset, entry: &Bypass, who: &SignIn, default_branch: &
     }
 }
 
+/// Whether `actor` is the person: a user by the sign-in's id, never by a login (#9449).
 fn is_person(actor: &Actor, who: &SignIn) -> bool {
-    matches!(actor, Actor::User(user) if user.name.eq_ignore_ascii_case(&who.login))
+    matches!(actor, Actor::User(user) if user.id == who.id)
 }
 
 /// Whether `ruleset`'s include list targets `r`.

@@ -8,6 +8,9 @@ use super::*;
 
 const PERSON: &str = "the-person";
 
+/// The forge's id of the person's user.
+const PERSON_ID: u64 = 1;
+
 /// A user on a bypass list, by the forge's id, shown as `name`.
 fn user(id: u64, name: &str) -> Actor {
     Actor::User(Named {
@@ -18,7 +21,7 @@ fn user(id: u64, name: &str) -> Actor {
 
 fn person(mode: BypassMode) -> Bypass {
     Bypass {
-        actor: user(1, PERSON),
+        actor: user(PERSON_ID, PERSON),
         mode,
     }
 }
@@ -99,6 +102,7 @@ fn facts(protection: Protection) -> Facts {
         repo: "owner/repo".to_owned(),
         who_acts: SignIn {
             login: PERSON.to_owned(),
+            id: PERSON_ID,
         },
         read: Ok(protection),
     }
@@ -168,6 +172,7 @@ fn rulesets_no_one_bypasses_read_locked() {
 fn every_state_names_who_acts_the_persons_sign_in() {
     let who = SignIn {
         login: PERSON.to_owned(),
+        id: PERSON_ID,
     };
     let unread = Facts {
         read: Err("needs admin".to_owned()),
@@ -250,7 +255,7 @@ fn an_exempt_bypass_reads_not_locked_even_for_the_person() {
         [Gap::ExemptBypass {
             ruleset: tags(vec![]).named(),
             covers: tags(vec![]).covers("main"),
-            actor: user(1, PERSON),
+            actor: user(PERSON_ID, PERSON),
         }]
     );
 }
@@ -445,6 +450,52 @@ fn a_user_bypass_of_another_user_reads_not_locked() {
             actor: user(2, "someone-else"),
             mode: BypassMode::PullRequest,
         }]
+    );
+}
+
+/// #9449: the person is the user with the sign-in's id. Another user who carries the person's
+/// login (a login given up and taken, or GitHub classic protection naming users by login) is
+/// someone else, on a ruleset's bypass list and on classic protection's.
+#[test]
+fn another_user_with_the_persons_login_is_not_the_person() {
+    let impostor = || user(PERSON_ID + 1, PERSON);
+    let mut protection = the_person_alone();
+    protection.rulesets[0].bypass = Some(vec![Bypass {
+        actor: impostor(),
+        mode: BypassMode::PullRequest,
+    }]);
+    assert_eq!(
+        open(protection),
+        [Gap::OtherBypassActor {
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers("main"),
+            actor: impostor(),
+            mode: BypassMode::PullRequest,
+        }]
+    );
+    assert_eq!(
+        open(with_classic(ClassicList::PushRestriction, impostor())),
+        [Gap::ClassicProtectionBypass {
+            branch: "main".to_owned(),
+            list: ClassicList::PushRestriction,
+            actor: impostor(),
+        }]
+    );
+}
+
+/// The person renamed is still the person: the id is who they are.
+#[test]
+fn the_person_under_another_login_is_still_the_person() {
+    let mut protection = the_person_alone();
+    protection.rulesets[0].bypass = Some(vec![Bypass {
+        actor: user(PERSON_ID, "the-person-renamed"),
+        mode: BypassMode::PullRequest,
+    }]);
+    assert_eq!(
+        lock(protection).state,
+        LockState::LockedExcept {
+            accepted: vec![Gap::PersonCanBypass]
+        }
     );
 }
 
@@ -1111,6 +1162,26 @@ fn an_acceptance_of_every_deploy_key_does_not_cover_a_write_key_added_later() {
             ruleset: branches(vec![]).named(),
             covers: branches(vec![]).covers("main"),
             actor: Actor::EveryDeployKey(vec![3, 4, 5]),
+            mode: BypassMode::Always,
+        }]
+    );
+}
+
+/// A deploy key bypass accepted while the repo had no write key at all is not an acceptance of
+/// the first one added: it reads open again.
+#[test]
+fn an_acceptance_of_every_deploy_key_while_there_were_none_does_not_cover_the_first() {
+    let accepted = open(with_bypass(Actor::EveryDeployKey(vec![])));
+    assert_eq!(
+        still_open(with_bypass(Actor::EveryDeployKey(vec![])), &accepted),
+        []
+    );
+    assert_eq!(
+        still_open(with_bypass(Actor::EveryDeployKey(vec![7])), &accepted),
+        [Gap::OtherBypassActor {
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers("main"),
+            actor: Actor::EveryDeployKey(vec![7]),
             mode: BypassMode::Always,
         }]
     );

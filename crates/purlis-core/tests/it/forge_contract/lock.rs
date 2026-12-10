@@ -56,6 +56,7 @@ pub(crate) const SCENES: &[&str] = &[
     "deploy_key",
     "deploy_key_added",
     "deploy_keys_refused",
+    "deploy_key_disabled",
 ];
 
 /// Every lock scene recorded under `tests/forge_contract/gitlab/`, as `lock.<scene>.json`.
@@ -701,7 +702,8 @@ fn a_github_write_deploy_key_added_after_an_accept_reopens_the_gap() {
     }
 }
 
-/// #9449: where the deploy keys a bypass names cannot be read, neither can the lock.
+/// #9449: where the deploy keys a bypass names cannot be read, neither can the lock, and the
+/// reason names who can read them.
 #[test]
 fn a_github_deploy_key_bypass_whose_keys_are_refused_cannot_be_read() {
     purlis_core::unsteered!();
@@ -709,7 +711,30 @@ fn a_github_deploy_key_bypass_whose_keys_are_refused_cannot_be_read() {
         cannot_read(
             "deploy_keys_refused",
             how,
-            &["deploy keys of purlis/purlis", "Resource not accessible"],
+            &[
+                "deploy keys of purlis/purlis",
+                "Resource not accessible",
+                "an admin of the repo",
+                "read access to its administration",
+            ],
+        );
+    }
+}
+
+/// #9449: a deploy key entry raises a gap only on a ruleset that covers a protected ref, so the
+/// keys are read only there. A disabled ruleset's entry asks for none (the recording has no
+/// read of them), and the lock reads the ruleset as not enforced, not as cannot read.
+#[test]
+fn a_github_deploy_key_bypass_on_a_disabled_ruleset_does_not_read_the_keys() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("deploy_key_disabled", how, &[]).state,
+            open(vec![Gap::NotEnforced {
+                ruleset: branches(),
+                enforcement: Enforcement::Disabled,
+                uncovered: main_branch(),
+            }])
         );
     }
 }

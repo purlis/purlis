@@ -74,14 +74,14 @@
         "endpoint": {
           "rest": {
             "method": null,
-            "path": "repos/purlis/purlis/keys?per_page=100&page=1"
+            "path": "repos/purlis/purlis/rulesets/102?includes_parents=true"
           }
         },
         "fields": []
       },
       "reply": {
         "code": 0,
-        "out": "[{\"id\":3,\"title\":\"deploy key 3\",\"read_only\":false},{\"id\":4,\"title\":\"deploy key 4\",\"read_only\":true},{\"id\":5,\"title\":\"deploy key 5\",\"read_only\":false}]",
+        "out": "{\"id\":102,\"name\":\"purlis: tags\",\"target\":\"tag\",\"source_type\":\"Repository\",\"source\":\"purlis/purlis\",\"enforcement\":\"active\",\"conditions\":{\"ref_name\":{\"include\":[\"refs/tags/**/*\"],\"exclude\":[]}},\"rules\":[{\"type\":\"creation\"},{\"type\":\"update\"},{\"type\":\"deletion\"}],\"bypass_actors\":[],\"current_user_can_bypass\":\"never\"}",
         "err": "",
         "status": 200
       }
@@ -91,14 +91,14 @@
         "endpoint": {
           "rest": {
             "method": null,
-            "path": "repos/purlis/purlis/rulesets/102?includes_parents=true"
+            "path": "repos/purlis/purlis/keys?per_page=100&page=1"
           }
         },
         "fields": []
       },
       "reply": {
         "code": 0,
-        "out": "{\"id\":102,\"name\":\"purlis: tags\",\"target\":\"tag\",\"source_type\":\"Repository\",\"source\":\"purlis/purlis\",\"enforcement\":\"active\",\"conditions\":{\"ref_name\":{\"include\":[\"refs/tags/**/*\"],\"exclude\":[]}},\"rules\":[{\"type\":\"creation\"},{\"type\":\"update\"},{\"type\":\"deletion\"}],\"bypass_actors\":[],\"current_user_can_bypass\":\"never\"}",
+        "out": "[{\"id\":3,\"title\":\"deploy key 3\",\"read_only\":false},{\"id\":4,\"title\":\"deploy key 4\",\"read_only\":true},{\"id\":5,\"title\":\"deploy key 5\",\"read_only\":false}]",
         "err": "",
         "status": 200
       }

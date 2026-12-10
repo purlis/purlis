@@ -44,6 +44,20 @@ fn nightly() -> Gap {
     }
 }
 
+/// The test-only seed writes what an accept would, so another crate's test reads it back.
+#[test]
+fn a_seeded_file_reads_as_the_acceptances_it_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    let seeded = vec![Accepted {
+        gap: bot(),
+        at: at("2026-12-10T10:00:00Z"),
+    }];
+    store.seed(&api(), API, seeded.clone()).unwrap();
+    assert_eq!(store.read(&api(), API).unwrap(), seeded);
+    assert_eq!(store.read(&api(), API + 1).unwrap(), []);
+}
+
 #[test]
 fn a_repo_with_no_accept_has_no_acceptance() {
     let tmp = tempfile::tempdir().unwrap();
@@ -133,6 +147,7 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
         repo: "acme/api".to_owned(),
         who_acts: SignIn {
             login: "the-person".to_owned(),
+            id: 1,
         },
         read: Ok(Protection {
             repo_id: API,
@@ -428,6 +443,7 @@ fn acceptances_are_listed_with_the_names_the_lock_reads_now() {
         repo: "acme/api".to_owned(),
         who_acts: crate::forge::lock::SignIn {
             login: "the-person".to_owned(),
+            id: 1,
         },
         state: LockState::LockedExcept {
             accepted: vec![renamed.clone()],
