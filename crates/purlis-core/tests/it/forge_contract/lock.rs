@@ -67,6 +67,10 @@ pub(crate) const GITLAB_SCENES: &[&str] = &[
     "wildcard",
     "publishing",
     "tags",
+    "tags_nested",
+    "group_maintainer",
+    "instance_admin",
+    "owner",
     "branches_refused",
     "tags_refused",
     "unknown_level",
@@ -827,6 +831,56 @@ mod gitlab {
             assert_eq!(
                 lock_of("tags", how, &[]).state,
                 with_the_person(vec![maintainers(MAIN), Gap::TagsNotLocked])
+            );
+        }
+    }
+
+    /// GitLab's `**/*` names only tags holding a `/` (its `*` runs past one), so `v1.0` is not
+    /// protected; read with GitHub's meaning, the same text would name every tag.
+    #[test]
+    fn a_gitlab_tag_rule_spelled_like_githubs_every_tag_reads_tags_not_locked() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("tags_nested", how, &[]).state,
+                with_the_person(vec![maintainers(MAIN), Gap::TagsNotLocked])
+            );
+        }
+    }
+
+    /// The sign-in's role is the higher of its project's and its group's: a Developer of the
+    /// project who is a Maintainer of its group is past a rule for Maintainers.
+    #[test]
+    fn a_sign_in_maintaining_the_group_is_past_a_gitlab_rule_for_maintainers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("group_maintainer", how, &[]).state,
+                with_the_person(vec![maintainers(MAIN), maintainers(TAGS)])
+            );
+        }
+    }
+
+    /// An instance administrator holds every role, whatever its project role says.
+    #[test]
+    fn an_instance_administrator_is_past_a_gitlab_rule_for_maintainers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("instance_admin", how, &[]).state,
+                with_the_person(vec![maintainers(MAIN), maintainers(TAGS)])
+            );
+        }
+    }
+
+    /// An Owner (level 50, which no rule lists) holds the Maintainer role and more.
+    #[test]
+    fn a_project_owner_is_past_a_gitlab_rule_for_maintainers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("owner", how, &[]).state,
+                with_the_person(vec![maintainers(MAIN), maintainers(TAGS)])
             );
         }
     }

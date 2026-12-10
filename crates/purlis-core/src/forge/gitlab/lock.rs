@@ -22,9 +22,11 @@
 //!   who may lift the rule itself. Bypass `always`.
 //! - **`create_access_levels`** of a protected tag: who may create a matching tag. Bypass
 //!   `always`.
-//! - **The Maintainer role**, on every rule: GitLab lets a Maintainer delete a protected branch
-//!   or tag from the web or the API whatever the rule lists, so no rule holds the deletion of its
-//!   refs against a Maintainer. Bypass `always`.
+//! - **The Maintainer role**, on every rule: no rule holds its refs against a Maintainer. A
+//!   Maintainer may delete a protected tag, or a protected branch other than the default one,
+//!   from the web or the API whatever the rule lists; may make another branch the default and
+//!   then delete the old one; and on Free, where `unprotect_access_levels` is the Maintainer
+//!   role, may lift the rule itself. Bypass `always`.
 //!
 //! An entry names a role (`access_level` 30 Developer, 40 Maintainer, 60 Admin; 0 is no one), a
 //! user, a group or a deploy key. A role is named as a [`Actor::RepositoryRole`] of everyone who
@@ -32,10 +34,16 @@
 //! "can this sign-in bypass" of its own.
 //!
 //! **Which refs a rule names** is GitLab's to say: a rule's name is the branch or tag itself, or a
-//! wildcard where `*` stands for any run of characters, `/` included. This reader matches each
-//! rule against the default branch and the publishing branches, and names the ones it matches as
-//! the ruleset's include list (`~DEFAULT_BRANCH`, or the full ref), so G5 reads GitLab's matching
-//! and not GitHub's. A tag rule `*` names every tag (`~ALL`); any other tag rule names only some.
+//! wildcard where `*` stands for any run of characters, `/` included. G5 reads an include list
+//! with GitHub's glob meaning, where the same text can name other refs (GitLab's `**/*` names only
+//! refs holding a `/`; GitHub's, every ref), so no GitLab pattern is ever handed on as one:
+//!
+//! - **A branch rule** is matched here against the default branch and the publishing branches,
+//!   and names the ones it matches (`~DEFAULT_BRANCH`, or the full ref). A branch name holds no
+//!   `*`, `?`, `[` or `\` (`git check-ref-format`), so G5's glob reads it as itself.
+//! - **A tag rule** `*`, exactly, names every tag (`~ALL`). Any other names only some, so it
+//!   includes nothing the lock reads, and its pattern stays in the ruleset's name only: the lock
+//!   covers every tag, and such a rule never reads as covering them.
 //!
 //! **A read that fails is a fact, and it fails closed.** A refused or failed read (a sign-in
 //! below the role a list needs, a forge that did not answer) fills [`Facts::read`] with `Err`,
@@ -203,6 +211,12 @@ fn role_in(permissions: &Value) -> Result<u64, String> {
 
 /// Every entry of a protected rules list, a page at a time. A list that fills every page read is
 /// unreadable rather than cut short.
+///
+/// A page shorter than [`PER_PAGE`] is the last: no header is read, as GitLab's other paged reads
+/// here do (the transports keep `link` but not `x-next-page`, and a recording keeps neither).
+/// That assumes GitLab serves the `per_page=100` asked for: a host that caps a page lower would
+/// end the list at its first page. GitLab documents 100 as its largest page; whether a host can
+/// cap it lower is G10's probe to settle (#9436).
 fn listed(asker: &Asker, caller: &Caller, api: &str, what: &str) -> Result<Vec<Value>, ForgeError> {
     let doing = format!("reading {what}");
     let mut all = Vec::new();
@@ -266,15 +280,17 @@ fn branch_rule(
     Ok(Some(ruleset(name, Target::Branch, include, bypass)))
 }
 
-/// A protected tag rule as a [`Ruleset`]: `*` names every tag, any other pattern only some.
+/// A protected tag rule as a [`Ruleset`]: GitLab's `*` names every tag (`~ALL`). Any other
+/// pattern names only some and includes nothing: handed on, G5 would read it with GitHub's
+/// meaning, where GitLab's `**/*` (only tags holding a `/`) names every tag.
 fn tag_rule(rule: &Value, person: &Person) -> Result<Ruleset, String> {
     let pattern = text(rule, "name")?;
     let name = format!("protected tags {pattern}");
-    let include = vec![if pattern == "*" {
-        "~ALL".to_owned()
+    let include = if pattern == "*" {
+        vec!["~ALL".to_owned()]
     } else {
-        format!("refs/tags/{pattern}")
-    }];
+        Vec::new()
+    };
     let mut bypass = Bypassers::default();
     bypass.add(
         levels(rule, "create_access_levels", &name)?,
@@ -322,8 +338,7 @@ impl Bypassers {
     }
 
     /// Who may lift the rule, or delete what it protects: its `unprotect_access_levels` where
-    /// GitLab lists them, and the Maintainer role always, since a Maintainer may delete a
-    /// protected branch or tag whatever the rule lists.
+    /// GitLab lists them, and the Maintainer role always (the module's doc says why).
     fn unprotect(&mut self, rule: &Value, person: &Person, name: &str) -> Result<(), String> {
         match &rule["unprotect_access_levels"] {
             Value::Null => {}
