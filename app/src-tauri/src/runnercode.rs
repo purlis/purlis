@@ -156,10 +156,7 @@ pub(crate) fn bound_of(
     let successor = || {
         pools_in
             .and_then(|config| purlis_core::runners::read(config).ok())
-            .is_some_and(|kept| {
-                kept.iter()
-                    .any(|it| it.name() == runner && it.of.is_some())
-            })
+            .is_some_and(|kept| kept.iter().any(|it| it.name() == runner && it.of.is_some()))
     };
     Bound {
         pool: kind,

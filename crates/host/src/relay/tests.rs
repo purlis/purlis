@@ -900,11 +900,17 @@ async fn a_link_cut_under_a_code_transfer_logs_its_cause() {
     let dial: Dial = {
         let (held, asked, runner) = (Arc::clone(&held), Arc::clone(&asked), Arc::clone(&runner));
         Arc::new(move || {
-            let (held, asked, runner) = (Arc::clone(&held), Arc::clone(&asked), Arc::clone(&runner));
+            let (held, asked, runner) =
+                (Arc::clone(&held), Arc::clone(&asked), Arc::clone(&runner));
             Box::pin(async move {
                 let (a, b) = tokio::io::duplex(64 * 1024);
                 let (client, served) = tokio::join!(
-                    link::connect(a, session::speaks(), Scope::LocalUi, held.of(Scope::LocalUi)),
+                    link::connect(
+                        a,
+                        session::speaks(),
+                        Scope::LocalUi,
+                        held.of(Scope::LocalUi)
+                    ),
                     link::serve_any(b, session::speaks(), &held)
                 );
                 let serving = tokio::spawn(session::serve(
@@ -948,5 +954,8 @@ async fn a_link_cut_under_a_code_transfer_logs_its_cause() {
         .unwrap_or_else(|| panic!("no cause in {line}"))
         .trim_matches('"');
     assert!(!cause.is_empty(), "{line}");
-    assert!(told.to_string().contains(cause), "{cause:?} is not in {told}");
+    assert!(
+        told.to_string().contains(cause),
+        "{cause:?} is not in {told}"
+    );
 }
