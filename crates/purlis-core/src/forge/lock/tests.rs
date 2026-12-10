@@ -610,6 +610,113 @@ fn an_include_that_does_not_parse_targets_nothing() {
     );
 }
 
+/// Asserts that `pattern`, as an include, does not target `branch`.
+fn assert_not_included(pattern: &str, branch: &str) {
+    assert_eq!(
+        included(pattern, branch),
+        LockState::NotLocked {
+            open: vec![Gap::PublishingBranchOutside {
+                branch: branch.to_owned()
+            }],
+            accepted: vec![Gap::PersonCanBypass],
+        },
+        "{pattern} should not target {branch}"
+    );
+}
+
+/// Asserts that `pattern`, as an exclude, takes nothing out of the ruleset.
+fn assert_not_excluded(pattern: &str, branch: &str) {
+    assert_eq!(
+        excluded(pattern, branch),
+        LockState::LockedExcept {
+            accepted: vec![Gap::PersonCanBypass]
+        },
+        "{pattern} should not exclude {branch}"
+    );
+}
+
+#[test]
+fn a_pattern_ending_in_a_slash_targets_no_branch_on_include() {
+    assert_not_included("refs/heads/**/", "main");
+}
+
+#[test]
+fn a_pattern_ending_in_a_slash_excludes_no_branch_on_exclude() {
+    assert_not_excluded("refs/heads/**/", "main");
+}
+
+#[test]
+fn a_caret_negated_class_is_not_read_as_a_literal_on_include() {
+    assert_not_included("refs/heads/[^m]ain", "main");
+}
+
+#[test]
+fn a_class_opening_with_a_bracket_is_not_read_as_a_literal_on_include() {
+    assert_not_included("refs/heads/[]m]ain", "main");
+}
+
+#[test]
+fn a_caret_negated_class_is_not_read_as_a_literal_on_exclude() {
+    assert_excluded("refs/heads/[^x]ain", "main");
+}
+
+#[test]
+fn a_backslash_is_not_read_as_a_literal_on_include() {
+    assert_not_included("refs/heads/m\\ain", "main");
+}
+
+#[test]
+fn a_backslash_is_not_read_as_a_literal_on_exclude() {
+    assert_excluded("refs/heads/m\\ain", "main");
+}
+
+/// (pattern, ref, Ruby's `File.fnmatch(pattern, ref, File::FNM_PATHNAME)`), from Ruby 2.6. Each
+/// class where the `glob` crate and Ruby once disagreed, and the ones they agree on.
+const RUBY_FNMATCH: &[(&str, &str, bool)] = &[
+    ("refs/heads/**/", "refs/heads/main", false),
+    ("refs/heads/**/", "refs/heads/release/1.0", false),
+    ("refs/heads/release/**/", "refs/heads/release/1.0", false),
+    ("**/", "refs/heads/main", false),
+    ("*/**/", "refs/heads/main", false),
+    ("refs/heads/[^m]ain", "refs/heads/main", false),
+    ("refs/heads/[^m]ain", "refs/heads/xain", true),
+    ("refs/heads/[^x]ain", "refs/heads/main", true),
+    ("refs/heads/[]m]ain", "refs/heads/main", false),
+    ("refs/heads/m\\ain", "refs/heads/main", true),
+    ("refs/heads/\\main", "refs/heads/main", true),
+    ("refs/heads/**/*", "refs/heads/main", true),
+    ("refs/heads/**/*", "refs/heads/a/b/c", true),
+    ("refs/heads/release/**/*", "refs/heads/release/1.0", true),
+    ("refs/heads/live/**", "refs/heads/live/a", true),
+    ("refs/heads/live/**", "refs/heads/live/a/b", false),
+    ("refs/heads/qa**/**/*", "refs/heads/qa1/y", true),
+    ("refs/heads/qa**/**/*", "refs/heads/qa1", false),
+    ("refs/**/*", "refs/heads/main", true),
+    ("refs/*", "refs/heads/main", false),
+    ("refs/heads/*", "refs/heads/a/b", false),
+    ("refs/heads/[abc]ain", "refs/heads/main", false),
+    ("refs/heads/[abc]ain", "refs/heads/bain", true),
+    ("refs/heads/[!m]ain", "refs/heads/main", false),
+    ("refs/heads/[!m]ain", "refs/heads/xain", true),
+    ("refs/heads/ma?n", "refs/heads/main", true),
+    ("refs/heads/ma?n", "refs/heads/ma/n", false),
+    ("refs/heads/Main", "refs/heads/main", false),
+];
+
+#[test]
+fn a_branch_pattern_answers_what_ruby_answers_or_declines_to_read() {
+    let wrong: Vec<_> = RUBY_FNMATCH
+        .iter()
+        .filter_map(|&(pattern, git_ref, ruby)| {
+            let branch = git_ref.strip_prefix("refs/heads/").expect("a branch ref");
+            let ours = branch_matches(pattern, branch, "trunk");
+            ours.is_some_and(|m| m != ruby)
+                .then(|| format!("{pattern} {git_ref}: Ruby {ruby}, purlis {ours:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn a_tag_pattern_of_one_level_does_not_lock_every_tag() {
     let mut protection = the_person_alone();

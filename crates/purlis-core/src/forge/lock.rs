@@ -161,6 +161,10 @@ pub enum Gap {
         uncovered: ProtectedRef,
     },
     /// A bypass list names someone other than the person, with the mode it bypasses by.
+    ///
+    /// Bypass gaps are keyed by the ruleset's name only, so a ruleset deleted and made again
+    /// under the same name keeps the person's acceptance; G7's store of accepted gaps should
+    /// key them by the ruleset's id.
     OtherBypassActor {
         ruleset: String,
         actor: Actor,
@@ -470,11 +474,19 @@ fn covers_every_tag(pattern: &str) -> bool {
 
 /// Whether a ruleset's ref pattern matches the branch `branch`, read as GitHub reads it: Ruby's
 /// `File.fnmatch(pattern, "refs/heads/<branch>", File::FNM_PATHNAME)`, against the full ref.
-/// `None` where the pattern does not parse; each caller decides which way that fails.
+/// `None` where the pattern does not parse, or uses syntax the `glob` crate reads otherwise than
+/// Ruby (a backslash escape, a `[^…]` negation, a `]` opening a class); each caller decides
+/// which way that fails.
 fn branch_matches(pattern: &str, branch: &str, default_branch: &str) -> Option<bool> {
     match pattern {
         "~ALL" => Some(true),
         "~DEFAULT_BRANCH" => Some(branch == default_branch),
+        // No branch ref ends in `/`, so Ruby matches none, where `glob` reads a trailing `**/`
+        // as every ref under its prefix.
+        _ if pattern.ends_with('/') => Some(false),
+        // Ruby escapes with `\` and negates with `[^`, and reads `[]` as a class holding `]`;
+        // `glob` reads all three literally. Not read at all, rather than read wrong.
+        _ if pattern.contains('\\') || pattern.contains("[^") || pattern.contains("[]") => None,
         _ => {
             let options = glob::MatchOptions {
                 case_sensitive: true,
