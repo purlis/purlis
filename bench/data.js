@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796893530491,
+  "lastUpdate": 1796903065939,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74802,6 +74802,48 @@ window.BENCHMARK_DATA = {
             "value": 102.09403549999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.781, 101.545, 102.094, 102.256, 104.245 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3d8803c78e2de4d6b9137ce3f1ab0b81f3582ec2",
+          "message": "Work: the window drives the forge poller, the item cache reads offline, the forge budget row after polling (W3b, closes #735) (#9437)\n\n* Work: the window drives the forge poller, the item cache reads offline, the forge budget row after polling (W3b, closes #735)\n\nThe window now sends its focus to the merge watch (it never called merge_watch_focus,\nso the app's poller and W3a's item-cache fill read nothing). The item cache keeps\nread_at and answers offline as of its last read. The doctor shows the forge budget\nrow after polling on the native route; the CLI route is counted but never conditional.\nAlso fixes the workcache::tests log-interest flake.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FFJV8YG1KV2995KDRGA58M\nPurlis-Persona: steward\n\n* Work: the window's focus asks merge_watch_focus once; a test that the app tells the poller on open and on focus (W3b, #735)\n\nThe window tells the forge poller what it shows, once each time it gains\nthe focus (useMergeFocus), so the cost baseline's focus moment gains\nmerge_watch_focus: 1. Its listener is the DOM's window focus, not a Tauri\none, so the listeners held do not move: CI's retry-only listener diff is\nthe retry's own (the first attempt's window still holds window-said and\nwindows-changed), seen locally with W3b's hook call removed too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FN8FJVC9V2Y4M0H7SYKHKE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T10:51:08Z",
+          "tree_id": "87ab9dc7500224cb62a921a915bdbec17a7fbf9f",
+          "url": "https://github.com/purlis/purlis/commit/3d8803c78e2de4d6b9137ce3f1ab0b81f3582ec2"
+        },
+        "date": 1796903055569,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.576522,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.568, 0.577, 0.584, 0.597 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.373430999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.246, 16.350, 16.373, 16.391, 16.451 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0540255,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.931, 100.957, 101.054, 101.451, 102.366 ms"
           }
         ]
       }
