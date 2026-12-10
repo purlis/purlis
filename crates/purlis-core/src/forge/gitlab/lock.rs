@@ -420,11 +420,14 @@ fn levels<'a>(rule: &'a Value, list: &str, name: &str) -> Result<&'a [Value], St
 /// else a role, which is no one at level 0.
 fn actors_of(entry: &Value, person: &Person, rule: &str) -> Result<Vec<Actor>, String> {
     if let Some(id) = entry["user_id"].as_u64() {
-        return Ok(vec![if id == person.id {
-            Actor::User(person.sign_in.login.clone())
-        } else {
-            Actor::User(format!("user {id}"))
-        }]);
+        return Ok(vec![Actor::User(Named {
+            id,
+            name: if id == person.id {
+                person.sign_in.login.clone()
+            } else {
+                format!("user {id}")
+            },
+        })]);
     }
     if let Some(id) = entry["group_id"].as_u64() {
         let name = entry["access_level_description"]
@@ -434,7 +437,7 @@ fn actors_of(entry: &Value, person: &Person, rule: &str) -> Result<Vec<Actor>, S
         return Ok(vec![Actor::Team(Named { id, name })]);
     }
     if let Some(id) = entry["deploy_key_id"].as_u64() {
-        return Ok(vec![Actor::DeployKey(Some(id))]);
+        return Ok(vec![Actor::DeployKey(id)]);
     }
     let level = entry["access_level"]
         .as_u64()
@@ -457,7 +460,10 @@ fn role(level: u64, person: &Person, rule: &str) -> Result<Vec<Actor>, String> {
     };
     let mut actors = vec![Actor::RepositoryRole(name.to_owned())];
     if person.level >= level {
-        actors.push(Actor::User(person.sign_in.login.clone()));
+        actors.push(Actor::User(Named {
+            id: person.id,
+            name: person.sign_in.login.clone(),
+        }));
     }
     Ok(actors)
 }

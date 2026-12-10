@@ -16,8 +16,8 @@
 
 use super::*;
 use purlis_core::forge::lock::{
-    self, Actor, BypassMode, Covers, Enforcement, Facts, Gap, Level, Lock, LockState, Named,
-    ProtectedRef, RulesetId, RulesetRef, Target,
+    self, Actor, BypassMode, ClassicList, Covers, Enforcement, Facts, Gap, Level, Lock, LockState,
+    Named, ProtectedRef, RulesetId, RulesetRef, Target,
 };
 
 /// Every lock scene recorded under `tests/forge_contract/github/`, as `lock.<scene>.json`.
@@ -53,6 +53,9 @@ pub(crate) const SCENES: &[&str] = &[
     "allowance_list_missing",
     "organization_empty",
     "admin_empty_list",
+    "deploy_key",
+    "deploy_key_added",
+    "deploy_keys_refused",
 ];
 
 /// Every lock scene recorded under `tests/forge_contract/gitlab/`, as `lock.<scene>.json`.
@@ -178,10 +181,14 @@ fn org_branches() -> RulesetRef {
     )
 }
 
+/// The refs a ruleset of `include` covers, `~DEFAULT_BRANCH` resolved to the recordings' `main`.
 fn covers(include: &[&str]) -> Covers {
     Covers {
         include: include.iter().map(|p| (*p).to_owned()).collect(),
         exclude: vec![],
+        default_branch: include
+            .contains(&"~DEFAULT_BRANCH")
+            .then(|| "main".to_owned()),
     }
 }
 
@@ -356,7 +363,8 @@ fn githubs_classic_protection_that_lets_another_user_bypass_reads_a_classic_bypa
             lock_of("classic", how, &[]).state,
             open(vec![Gap::ClassicProtectionBypass {
                 branch: "main".to_owned(),
-                actor: Actor::User("user 1".to_owned()),
+                list: ClassicList::PullRequestAllowance,
+                actor: Actor::User(named(1, "octocat")),
             }])
         );
     }
@@ -577,6 +585,7 @@ fn githubs_classic_protection_not_enforced_for_admins_names_the_admin_person_and
             LockState::NotLocked {
                 open: vec![Gap::ClassicProtectionBypass {
                     branch: "main".to_owned(),
+                    list: ClassicList::AdminsNotEnforced,
                     actor: Actor::RepositoryRole("admin".to_owned()),
                 }],
                 accepted: vec![Gap::PersonCanBypass],
@@ -593,7 +602,8 @@ fn githubs_classic_push_restrictions_that_allow_another_user_read_a_classic_bypa
             lock_of("restrictions", how, &[]).state,
             open(vec![Gap::ClassicProtectionBypass {
                 branch: "main".to_owned(),
-                actor: Actor::User("user 1000002".to_owned()),
+                list: ClassicList::PushRestriction,
+                actor: Actor::User(named(1000002, "octo-other")),
             }])
         );
     }
@@ -640,6 +650,66 @@ fn a_non_admins_empty_repository_bypass_list_never_reads_locked() {
             "admin_empty_list",
             how,
             &["bypass list of ruleset purlis: branches", "not shown"],
+        );
+    }
+}
+
+/// #9449: GitHub's deploy key bypass names every deploy key of the repo, so it is read as the
+/// ids of those that can write (3 and 5; 4 is read only).
+#[test]
+fn a_github_deploy_key_bypass_reads_the_ids_of_the_repos_write_keys() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("deploy_key", how, &[]).state,
+            open(vec![Gap::OtherBypassActor {
+                ruleset: branches(),
+                covers: covers(&["~DEFAULT_BRANCH"]),
+                actor: Actor::EveryDeployKey(vec![3, 5]),
+                mode: BypassMode::Always,
+            }])
+        );
+    }
+}
+
+/// #9449: a write key added after the person accepted the deploy key bypass is a way past they
+/// have not seen, so the gap reads open again.
+#[test]
+fn a_github_write_deploy_key_added_after_an_accept_reopens_the_gap() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        let LockState::NotLocked { open: before, .. } = lock_of("deploy_key", how, &[]).state
+        else {
+            panic!("the deploy key bypass is a gap");
+        };
+        assert!(matches!(
+            lock::read(&facts("deploy_key", how, &[]), &before).state,
+            LockState::LockedExcept { .. }
+        ));
+        assert_eq!(
+            lock::read(&facts("deploy_key_added", how, &[]), &before).state,
+            LockState::NotLocked {
+                open: vec![Gap::OtherBypassActor {
+                    ruleset: branches(),
+                    covers: covers(&["~DEFAULT_BRANCH"]),
+                    actor: Actor::EveryDeployKey(vec![3, 5, 6]),
+                    mode: BypassMode::Always,
+                }],
+                accepted: vec![],
+            }
+        );
+    }
+}
+
+/// #9449: where the deploy keys a bypass names cannot be read, neither can the lock.
+#[test]
+fn a_github_deploy_key_bypass_whose_keys_are_refused_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "deploy_keys_refused",
+            how,
+            &["deploy keys of purlis/purlis", "Resource not accessible"],
         );
     }
 }
@@ -819,7 +889,7 @@ mod gitlab {
                 with_the_person(vec![
                     past(
                         main_rule(),
-                        Actor::User("user 42".to_owned()),
+                        Actor::User(named(42, "user 42")),
                         BypassMode::Always
                     ),
                     maintainers(main_rule()),
@@ -855,7 +925,7 @@ mod gitlab {
             assert_eq!(
                 lock_of("deploy_key", how, &[]).state,
                 with_the_person(vec![
-                    past(main_rule(), Actor::DeployKey(Some(9)), BypassMode::Always),
+                    past(main_rule(), Actor::DeployKey(9), BypassMode::Always),
                     maintainers(main_rule()),
                     maintainers(tags_rule()),
                 ])

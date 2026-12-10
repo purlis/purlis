@@ -19,6 +19,11 @@
 //! by no admin of the repo, and an organization's ruleset whose list is empty, are `None`, which
 //! the lock reads as its own gap (an organization's) or as cannot read (a repository's).
 //!
+//! **A deploy key bypass names every deploy key of the repo**, so it is read as the sorted ids
+//! of the repo's keys that can write ([`Actor::EveryDeployKey`], #9449): a key added after the
+//! person accepted the gap opens it again. The keys are read only where a shown bypass list
+//! names them, and a list of them that cannot be read makes the lock cannot read.
+//!
 //! **What restricts a ref** is G5's to say ([`RefRules`]): this reader records which of the
 //! creation, update and deletion rules a ruleset holds.
 
@@ -26,8 +31,8 @@ use serde_json::Value;
 
 use super::super::backend::{Asker, Caller};
 use super::super::lock::{
-    Actor, Bypass, BypassMode, ClassicProtection, Enforcement, Facts, Level, Named, Protection,
-    RefRules, Ruleset, RulesetId, SignIn, Target,
+    Actor, Bypass, BypassMode, ClassicBypass, ClassicList, ClassicProtection, Enforcement, Facts,
+    Level, Named, Protection, RefRules, Ruleset, RulesetId, SignIn, Target,
 };
 use super::super::transport::Call;
 use super::super::{ForgeError, LIST_TIMEOUT, quote};
@@ -38,6 +43,12 @@ const RULESETS_PER_PAGE: usize = 100;
 
 /// Pages of rulesets read before the list counts as unreadable: more than GitHub allows.
 const RULESET_PAGES: usize = 3;
+
+/// Deploy keys listed a page at a time.
+const KEYS_PER_PAGE: usize = 100;
+
+/// Pages of deploy keys read before the list counts as unreadable.
+const KEY_PAGES: usize = 10;
 
 /// **The lock facts of `repo`** (`owner/name`), as `caller`'s sign-in reads them. `publishing`
 /// names the branches that publish, which the lock must cover beside the default branch.
@@ -110,12 +121,22 @@ fn protection(
 
     let mut rulesets = Vec::new();
     let mut sign_in_can_bypass = None;
+    let mut keys_read: Option<Vec<u64>> = None;
+    let mut write_keys = || -> Result<Vec<u64>, String> {
+        if let Some(keys) = &keys_read {
+            return Ok(keys.clone());
+        }
+        let keys = write_deploy_keys(asker, caller, &repo, path).map_err(|e| e.to_string())?;
+        keys_read = Some(keys.clone());
+        Ok(keys)
+    };
     for id in ruleset_ids(asker, caller, &repo, path)? {
         let api = format!("{repo}/rulesets/{id}?includes_parents=true");
         let doing = format!("reading ruleset {id} of {path}");
         let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
-        let Some((ruleset, can_bypass)) = ruleset_of(&detail, who, who_id, is_admin)
-            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?
+        let Some((ruleset, can_bypass)) =
+            ruleset_of(&detail, who, who_id, is_admin, &mut write_keys)
+                .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?
         else {
             continue;
         };
@@ -185,15 +206,54 @@ fn ruleset_ids(
     )))
 }
 
+/// **The sorted ids of the repo's deploy keys that can write** (`read_only` false). A list that
+/// fills every page read is unreadable rather than cut short, and a key that does not say
+/// whether it is read only is read as one that can write.
+fn write_deploy_keys(
+    asker: &Asker,
+    caller: &Caller,
+    repo: &str,
+    path: &str,
+) -> Result<Vec<u64>, ForgeError> {
+    let doing = format!("reading the deploy keys of {path}");
+    let mut ids = Vec::new();
+    for page in 1..=KEY_PAGES {
+        let api = format!("{repo}/keys?per_page={KEYS_PER_PAGE}&page={page}");
+        let listed = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let listed = listed
+            .as_array()
+            .ok_or_else(|| ForgeError::new(format!("{doing}: GitHub answered no list")))?;
+        for key in listed {
+            let id = key["id"].as_u64().ok_or_else(|| {
+                ForgeError::new(format!("{doing}: GitHub listed a deploy key with no id"))
+            })?;
+            if key["read_only"].as_bool() != Some(true) {
+                ids.push(id);
+            }
+        }
+        if listed.len() < KEYS_PER_PAGE {
+            ids.sort_unstable();
+            ids.dedup();
+            return Ok(ids);
+        }
+    }
+    Err(ForgeError::new(format!(
+        "{doing}: more than {} deploy keys",
+        KEYS_PER_PAGE * KEY_PAGES
+    )))
+}
+
 /// One ruleset's detail as a [`Ruleset`], with GitHub's own answer to whether the sign-in can
 /// bypass it (`current_user_can_bypass` other than `never`), where it gave one. `None` for a
 /// ruleset that targets no ref (a push or repository ruleset), which locks no ref. `is_admin`
-/// says whether the sign-in is an admin of the repo, and so can edit its rulesets.
+/// says whether the sign-in is an admin of the repo, and so can edit its rulesets. `write_keys`
+/// reads the repo's deploy keys that can write, asked only where a shown list names them.
 fn ruleset_of(
     detail: &Value,
     who: &SignIn,
     who_id: u64,
     is_admin: bool,
+    write_keys: &mut dyn FnMut() -> Result<Vec<u64>, String>,
 ) -> Result<Option<(Ruleset, Option<bool>)>, String> {
     let name = text(detail, "name")?.to_owned();
     let id = detail["id"]
@@ -242,24 +302,30 @@ fn ruleset_of(
     let ref_name = &detail["conditions"]["ref_name"];
     let include = patterns(&ref_name["include"], &name)?;
     let exclude = patterns(&ref_name["exclude"], &name)?;
-    let listed = match &detail["bypass_actors"] {
-        Value::Null => None,
-        Value::Array(actors) => Some(
-            actors
-                .iter()
-                .map(|actor| bypass_of(actor, who, who_id, &name))
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        _ => return Err(format!("ruleset {name}'s bypass list is no list")),
-    };
     // GitHub shows a bypass list only to who can edit the ruleset, and to anyone else it may
     // answer an empty one. A list is taken as shown only where the sign-in can edit it: a
     // repository's ruleset when it is an admin of the repo; an organization's, whose editors the
-    // repo's answer does not name, only when the list names someone.
-    let bypass = listed.filter(|actors| match level {
-        Level::Repository => is_admin,
-        Level::Organization => !actors.is_empty(),
-    });
+    // repo's answer does not name, only when the list names someone. Every entry is read either
+    // way, so a word purlis does not know is never passed over; the deploy keys only for a
+    // shown one.
+    let bypass = match &detail["bypass_actors"] {
+        Value::Null => None,
+        Value::Array(actors) => {
+            let shown = match level {
+                Level::Repository => is_admin,
+                Level::Organization => !actors.is_empty(),
+            };
+            let mut no_keys = || Ok(Vec::new());
+            let keys: &mut dyn FnMut() -> Result<Vec<u64>, String> =
+                if shown { write_keys } else { &mut no_keys };
+            let read = actors
+                .iter()
+                .map(|actor| bypass_of(actor, who, who_id, &name, keys))
+                .collect::<Result<Vec<_>, _>>()?;
+            shown.then_some(read)
+        }
+        _ => return Err(format!("ruleset {name}'s bypass list is no list")),
+    };
     let can_bypass = match &detail["current_user_can_bypass"] {
         Value::Null => None,
         Value::String(word) => match word.as_str() {
@@ -310,11 +376,18 @@ fn patterns(list: &Value, ruleset: &str) -> Result<Vec<String>, String> {
     }
 }
 
-/// One entry of a ruleset's bypass list. GitHub names an actor by its id: a user is named by
+/// One entry of a ruleset's bypass list. GitHub names an actor by its id: a user is shown by
 /// login only where it is the sign-in, and anyone else by kind and id (`user 42`, `role 5`),
 /// which no login can equal; a team or an app by its id, shown as `team 7` or `app 15368`, since
-/// the list gives no name.
-fn bypass_of(entry: &Value, who: &SignIn, who_id: u64, ruleset: &str) -> Result<Bypass, String> {
+/// the list gives no name; a deploy key entry, which names every deploy key of the repo, by
+/// the ids of those that can write ([`Actor::EveryDeployKey`]).
+fn bypass_of(
+    entry: &Value,
+    who: &SignIn,
+    who_id: u64,
+    ruleset: &str,
+    write_keys: &mut dyn FnMut() -> Result<Vec<u64>, String>,
+) -> Result<Bypass, String> {
     let id = entry["actor_id"].as_u64();
     let id_of = |kind: &str| {
         id.ok_or_else(|| format!("ruleset {ruleset} names a {kind} bypass actor with no id"))
@@ -327,12 +400,15 @@ fn bypass_of(entry: &Value, who: &SignIn, who_id: u64, ruleset: &str) -> Result<
         })
     };
     let actor = match text(entry, "actor_type")? {
-        "User" if id == Some(who_id) => Actor::User(who.login.clone()),
-        "User" => Actor::User(with_id("user")?),
+        "User" if id == Some(who_id) => Actor::User(Named {
+            id: who_id,
+            name: who.login.clone(),
+        }),
+        "User" => Actor::User(named("user")?),
         "Team" => Actor::Team(named("team")?),
         "Integration" => Actor::Integration(named("app")?),
         "RepositoryRole" => Actor::RepositoryRole(with_id("role")?),
-        "DeployKey" => Actor::DeployKey(None),
+        "DeployKey" => Actor::EveryDeployKey(write_keys()?),
         "OrganizationAdmin" => Actor::OrganizationAdmin,
         other => {
             return Err(format!(
@@ -355,19 +431,22 @@ fn bypass_of(entry: &Value, who: &SignIn, who_id: u64, ruleset: &str) -> Result<
 
 /// Who a branch's classic protection lets past it: its pull request bypass allowances, the
 /// actors its push restrictions allow, and the repository's admins where it is not enforced for
-/// them (the sign-in among them where it is one). Each is named by GitHub's id, as a ruleset's
-/// bypass list names it: a user by login only where it is the sign-in; a team or an app with its
-/// slug for showing.
+/// them (the sign-in among them where it is one), each with the list that names it. Each is
+/// named by GitHub's id, as a ruleset's bypass list names it, with its login or slug for
+/// showing.
 fn classic_bypass(
     protection: &Value,
     who: &SignIn,
     who_id: u64,
     is_admin: bool,
-) -> Result<Vec<Actor>, String> {
+) -> Result<Vec<ClassicBypass>, String> {
     let mut bypass = Vec::new();
-    for allowed in [
-        &protection["required_pull_request_reviews"]["bypass_pull_request_allowances"],
-        &protection["restrictions"],
+    for (allowed, by) in [
+        (
+            &protection["required_pull_request_reviews"]["bypass_pull_request_allowances"],
+            ClassicList::PullRequestAllowance,
+        ),
+        (&protection["restrictions"], ClassicList::PushRestriction),
     ] {
         if allowed.is_null() {
             continue;
@@ -388,21 +467,32 @@ fn classic_bypass(
                     id,
                     name: name.to_owned(),
                 };
-                bypass.push(match list {
-                    "users" if id == who_id => Actor::User(who.login.clone()),
-                    "users" => Actor::User(format!("user {id}")),
+                let actor = match list {
+                    "users" if id == who_id => Actor::User(Named {
+                        id,
+                        name: who.login.clone(),
+                    }),
+                    "users" => Actor::User(named),
                     "teams" => Actor::Team(named),
                     _ => Actor::Integration(named),
-                });
+                };
+                bypass.push(ClassicBypass { list: by, actor });
             }
         }
     }
     match protection["enforce_admins"]["enabled"].as_bool() {
         Some(true) => {}
         Some(false) => {
-            bypass.push(Actor::RepositoryRole("admin".to_owned()));
+            let admins = |actor| ClassicBypass {
+                list: ClassicList::AdminsNotEnforced,
+                actor,
+            };
+            bypass.push(admins(Actor::RepositoryRole("admin".to_owned())));
             if is_admin {
-                bypass.push(Actor::User(who.login.clone()));
+                bypass.push(admins(Actor::User(Named {
+                    id: who_id,
+                    name: who.login.clone(),
+                })));
             }
         }
         None => return Err("it does not say whether it is enforced for admins".to_owned()),
@@ -443,10 +533,41 @@ mod tests {
     }
 
     fn bypass_read(level: &str, bypass_actors: Value, is_admin: bool) -> Option<Vec<Bypass>> {
-        let (ruleset, _) = ruleset_of(&detail(level, bypass_actors), &who(), 1000001, is_admin)
-            .unwrap()
-            .unwrap();
+        let (ruleset, _) = ruleset_of(
+            &detail(level, bypass_actors),
+            &who(),
+            1000001,
+            is_admin,
+            &mut || Ok(vec![11, 12]),
+        )
+        .unwrap()
+        .unwrap();
         ruleset.bypass
+    }
+
+    /// #9449: a deploy key entry is read as the repo's write keys, which are asked for only
+    /// where the list is shown.
+    #[test]
+    fn a_deploy_key_entry_reads_the_write_keys_and_only_for_a_shown_list() {
+        let actors =
+            json!([{"actor_id": null, "actor_type": "DeployKey", "bypass_mode": "always"}]);
+        assert_eq!(
+            bypass_read("Repository", actors.clone(), true),
+            Some(vec![Bypass {
+                actor: Actor::EveryDeployKey(vec![11, 12]),
+                mode: BypassMode::Always,
+            }])
+        );
+        let (ruleset, _) = ruleset_of(
+            &detail("Repository", actors),
+            &who(),
+            1000001,
+            false,
+            &mut || panic!("the keys are not asked for a list not shown"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ruleset.bypass, None);
     }
 
     /// GitHub shows a repository ruleset's bypass list only to who can edit it: to anyone else

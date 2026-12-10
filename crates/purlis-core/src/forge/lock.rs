@@ -112,17 +112,22 @@ impl Ruleset {
         }
     }
 
-    /// The refs it covers, as read.
-    pub fn covers(&self) -> Covers {
+    /// The refs it covers, as read, with `~DEFAULT_BRANCH` resolved to `default_branch` where
+    /// it names it.
+    pub fn covers(&self, default_branch: &str) -> Covers {
         let sorted = |patterns: &[String]| {
             let mut patterns = patterns.to_vec();
             patterns.sort();
             patterns.dedup();
             patterns
         };
+        let names_the_default =
+            |patterns: &[String]| patterns.iter().any(|p| p == "~DEFAULT_BRANCH");
         Covers {
             include: sorted(&self.include),
             exclude: sorted(&self.exclude),
+            default_branch: (names_the_default(&self.include) || names_the_default(&self.exclude))
+                .then(|| default_branch.to_owned()),
         }
     }
 }
@@ -183,10 +188,17 @@ impl Ord for RulesetRef {
 /// once it covers others (#9434). GitLab's reader names the refs a rule matches
 /// (`~DEFAULT_BRANCH`, `refs/heads/<branch>`, `~ALL`), so there they are the covered refs the
 /// lock reads.
+///
+/// **The default branch is resolved** (#9449, the steward's ruling of 2026-12-10): where a
+/// pattern is `~DEFAULT_BRANCH`, the branch it named when read is carried too, so a ruleset
+/// accepted while it covered `main` reads open again once the default branch is another.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Covers {
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    /// The default branch `~DEFAULT_BRANCH` named when read, where a pattern is that; `None`
+    /// where none is.
+    pub default_branch: Option<String>,
 }
 
 /// **The rules of a ruleset that hold the refs it targets still**: restricting their creation,
@@ -256,24 +268,28 @@ pub struct Bypass {
 /// Who a bypass list names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Actor {
-    /// A user: the person by login, anyone else by the forge's id (`user 42`), which no login
-    /// can equal.
-    User(String),
+    /// A user, by the forge's id, with the login for showing where the forge gave one (GitHub's
+    /// classic protection, the person), else `user 42`, which no login can equal. The person is
+    /// the user whose name is the sign-in's login.
+    User(Named),
     /// A team (GitHub) or a group (GitLab), by the forge's id.
     Team(Named),
     /// A GitHub App, by the forge's id.
     Integration(Named),
-    /// A deploy key: GitLab's by the forge's id; GitHub's bypass entry, which names every deploy
-    /// key of the repo, `None`.
-    DeployKey(Option<u64>),
+    /// A deploy key, by the forge's id (GitLab's access level entry names one).
+    DeployKey(u64),
+    /// **Every deploy key of the repo**, as GitHub's bypass entry names them, carried as the
+    /// sorted ids of the keys that can write when read (#9449): a key added later is a new gap,
+    /// not one the person already accepted. Where the keys cannot be read, the lock cannot be.
+    EveryDeployKey(Vec<u64>),
     OrganizationAdmin,
     /// A repository role (built in or custom), by name.
     RepositoryRole(String),
 }
 
-/// **A team or an app as a bypass list names it**: by the forge's id, which is its identity, and
-/// by a name, shown only (#9434). A team renamed keeps the person's acceptance; another team
-/// made under an old team's name does not.
+/// **A user, a team or an app as a bypass list names it**: by the forge's id, which is its
+/// identity, and by a name, shown only (#9434). A team renamed keeps the person's acceptance;
+/// another team made under an old team's name does not.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Named {
     pub id: u64,
@@ -314,8 +330,27 @@ pub enum BypassMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassicProtection {
     pub branch: String,
-    /// Who it lets bypass (its bypass allowances, or push restrictions' allowed actors).
-    pub bypass: Vec<Actor>,
+    /// Who it lets bypass, and by which of its lists.
+    pub bypass: Vec<ClassicBypass>,
+}
+
+/// One actor classic protection lets past, and the list that names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassicBypass {
+    pub list: ClassicList,
+    pub actor: Actor,
+}
+
+/// **Which list of classic protection names an actor** (#9449): each lets it past another way,
+/// so an acceptance of an actor on one list does not cover it added to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ClassicList {
+    /// The pull request review bypass allowances.
+    PullRequestAllowance,
+    /// The actors push restrictions allow.
+    PushRestriction,
+    /// The repository's admins, where protection is not enforced for them.
+    AdminsNotEnforced,
 }
 
 /// **A named way past the lock.** Only [`Gap::PersonCanBypass`] is accepted by default; any other
@@ -364,8 +399,13 @@ pub enum Gap {
     PublishingBranchOutside { branch: String },
     /// Tags are not all targeted by an active ruleset that restricts them.
     TagsNotLocked,
-    /// Classic branch protection lets someone other than the person bypass.
-    ClassicProtectionBypass { branch: String, actor: Actor },
+    /// Classic branch protection lets someone other than the person bypass, by the list that
+    /// names them.
+    ClassicProtectionBypass {
+        branch: String,
+        list: ClassicList,
+        actor: Actor,
+    },
     /// An organization ruleset layers on a protected ref, and its bypass list was not shown.
     OrganizationRulesetUnread { ruleset: RulesetRef, covers: Covers },
 }
@@ -550,7 +590,7 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
                 if ruleset.level == Level::Organization {
                     gaps.insert(Gap::OrganizationRulesetUnread {
                         ruleset: ruleset.named(),
-                        covers: ruleset.covers(),
+                        covers: ruleset.covers(&protection.default_branch),
                     });
                     continue;
                 }
@@ -560,17 +600,18 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
                 ));
             };
             for entry in bypass {
-                gaps.insert(bypass_gap(ruleset, entry, who));
+                gaps.insert(bypass_gap(ruleset, entry, who, &protection.default_branch));
             }
         }
     }
     for classic in &protection.classic {
-        for actor in &classic.bypass {
+        for ClassicBypass { list, actor } in &classic.bypass {
             gaps.insert(if is_person(actor, who) {
                 Gap::PersonCanBypass
             } else {
                 Gap::ClassicProtectionBypass {
                     branch: classic.branch.clone(),
+                    list: *list,
                     actor: actor.clone(),
                 }
             });
@@ -604,11 +645,11 @@ fn why_uncovered(targeting: &[&Ruleset], r: &Ref, default_branch: &str) -> Gap {
     r.uncovered()
 }
 
-fn bypass_gap(ruleset: &Ruleset, entry: &Bypass, who: &SignIn) -> Gap {
+fn bypass_gap(ruleset: &Ruleset, entry: &Bypass, who: &SignIn, default_branch: &str) -> Gap {
     if entry.mode == BypassMode::Exempt {
         Gap::ExemptBypass {
             ruleset: ruleset.named(),
-            covers: ruleset.covers(),
+            covers: ruleset.covers(default_branch),
             actor: entry.actor.clone(),
         }
     } else if is_person(&entry.actor, who) {
@@ -616,7 +657,7 @@ fn bypass_gap(ruleset: &Ruleset, entry: &Bypass, who: &SignIn) -> Gap {
     } else {
         Gap::OtherBypassActor {
             ruleset: ruleset.named(),
-            covers: ruleset.covers(),
+            covers: ruleset.covers(default_branch),
             actor: entry.actor.clone(),
             mode: entry.mode,
         }
@@ -624,7 +665,7 @@ fn bypass_gap(ruleset: &Ruleset, entry: &Bypass, who: &SignIn) -> Gap {
 }
 
 fn is_person(actor: &Actor, who: &SignIn) -> bool {
-    matches!(actor, Actor::User(login) if login.eq_ignore_ascii_case(&who.login))
+    matches!(actor, Actor::User(user) if user.name.eq_ignore_ascii_case(&who.login))
 }
 
 /// Whether `ruleset`'s include list targets `r`.
