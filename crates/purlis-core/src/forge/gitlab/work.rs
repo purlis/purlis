@@ -28,9 +28,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::GitLab;
-use crate::forge::backend::{Caller, ForgeRef};
+use crate::forge::backend::{Caller, ForgeRef, ItemPage, Since};
+use crate::forge::itemlist::{self, Listed, PER_PAGE, Row};
 use crate::forge::transport::{Call, Field, Method};
 use crate::forge::{ForgeError, LIST_TIMEOUT, quote};
+use crate::work::cache::Cached;
 
 /// An issue: the fields charter reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -260,7 +262,8 @@ pub struct IssueEdit {
     pub state_event: Option<String>,
     /// Every label it carries afterwards; an empty list clears them.
     pub labels: Option<Vec<String>>,
-    pub milestone_id: Option<u64>,
+    /// The milestone's instance-wide id; `Some(None)` takes the issue out of its milestone.
+    pub milestone_id: Option<Option<u64>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -310,6 +313,29 @@ fn labels_of(labels: &[String], doing: &str) -> Result<String, ForgeError> {
         )));
     }
     Ok(labels.join(","))
+}
+
+/// A row of a repo's issues listing, as the item cache reads it ([`GitLab::list`]). A row
+/// purlis cannot key is left out, not the listing; one with no time it changed fails it, since
+/// the listing could not say where to go on from.
+fn row_of(row: &Value, doing: &str) -> Result<Row, ForgeError> {
+    let Some(at) = row["updated_at"]
+        .as_str()
+        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+    else {
+        return Err(ForgeError::new(format!(
+            "{doing}: GitLab answered #{} with no time it changed",
+            row["iid"]
+        )));
+    };
+    let listed = match super::item_of(row, None, doing) {
+        Ok(mut item) => {
+            item.assignees = super::assignees_of(row);
+            Listed::Item(Cached::of(item, at))
+        }
+        Err(_) => Listed::Unkeyable,
+    };
+    Ok(Row { at, listed })
 }
 
 impl GitLab {
@@ -372,7 +398,7 @@ impl GitLab {
     ) -> Result<Value, ForgeError> {
         let answer = self.0.ask(
             caller,
-            &Call::graphql(query, variables, LIST_TIMEOUT),
+            &Call::mutation(query, variables, LIST_TIMEOUT),
             doing,
         )?;
         let payload = answer["data"][name].clone();
@@ -390,6 +416,37 @@ impl GitLab {
             return Err(ForgeError::new(format!("{doing}: {said}")));
         }
         Ok(payload)
+    }
+
+    /// The items of `repo` the item cache takes, from `since`, at most
+    /// [`crate::forge::backend::LIST_PAGES`] pages ([`crate::forge::WorkItems::list`]), walked
+    /// as [`itemlist`] says.
+    ///
+    /// Each page is `GET projects/:id/issues`, oldest change first (`order_by=updated_at`,
+    /// `sort=asc`), from the change the page before ended on (`updated_after`, which GitLab
+    /// answers on or after that time), the open items as `state=opened` and every state as
+    /// `state=all`. The listing holds issues alone: a merge request is never among them, and a
+    /// task or an incident is an item as an issue is. GitLab says a change to the millisecond,
+    /// so a whole page changes at one time only when GitLab writes many items at once; the
+    /// cursor keeps the page then all the same.
+    pub(crate) fn list(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        since: Since<'_>,
+    ) -> Result<ItemPage, ForgeError> {
+        let doing = format!("listing the items of {repo}");
+        let issues = format!("{}/issues", Self::repo_of(repo));
+        itemlist::list(since, &doing, |ask| {
+            let state = if ask.open { "opened" } else { "all" };
+            let mut path = format!("{issues}?state={state}&order_by=updated_at&sort=asc&scope=all");
+            if let Some(at) = ask.from {
+                path.push_str(&format!("&updated_after={}", quote(&at.to_string())));
+            }
+            path.push_str(&format!("&per_page={PER_PAGE}&page={}", ask.page));
+            let rows: Vec<Value> = self.typed(caller, &Call::get(path, LIST_TIMEOUT), &doing)?;
+            rows.iter().map(|row| row_of(row, &doing)).collect()
+        })
     }
 
     /// Issue `iid` of `repo`.
@@ -457,6 +514,22 @@ impl GitLab {
         edit: &IssueEdit,
     ) -> Result<Issue, ForgeError> {
         let doing = format!("changing issue #{iid} of {repo}");
+        let answer = self.update_issue_answer(caller, repo, iid, edit)?;
+        serde_json::from_value(answer).map_err(|e| {
+            ForgeError::new(format!("{doing}: the answer is not what purlis reads: {e}"))
+        })
+    }
+
+    /// [`GitLab::update_issue`], answered as GitLab wrote it: what the neutral model maps,
+    /// which reads more of it than [`Issue`] holds.
+    pub(crate) fn update_issue_answer(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        iid: u64,
+        edit: &IssueEdit,
+    ) -> Result<Value, ForgeError> {
+        let doing = format!("changing issue #{iid} of {repo}");
         let mut fields = Vec::new();
         for (name, value) in [
             ("title", &edit.title),
@@ -471,9 +544,11 @@ impl GitLab {
             fields.push(Field::text("labels", &labels_of(labels, &doing)?));
         }
         if let Some(milestone) = edit.milestone_id {
-            fields.push(Field::typed("milestone_id", &milestone.to_string()));
+            // GitLab takes `0` for no milestone.
+            let id = milestone.unwrap_or_default();
+            fields.push(Field::typed("milestone_id", &id.to_string()));
         }
-        self.typed(
+        self.0.ask(
             caller,
             &Call::write(
                 Method::Put,
@@ -482,6 +557,35 @@ impl GitLab {
             ),
             &doing,
         )
+    }
+
+    /// The instance-wide id of milestone `iid` of `repo`: what an issue is set to by. A
+    /// milestone only its group holds is not the repo's, and is no such milestone here.
+    pub(crate) fn milestone_id(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        iid: u64,
+        doing: &str,
+    ) -> Result<u64, ForgeError> {
+        let listed: Vec<Milestone> = self.typed(
+            caller,
+            &Call::get(
+                format!("{}/milestones?iids%5B%5D={iid}", Self::repo_of(repo)),
+                LIST_TIMEOUT,
+            ),
+            doing,
+        )?;
+        listed
+            .into_iter()
+            .find(|m| m.iid == iid)
+            .map(|m| m.id)
+            .ok_or_else(|| {
+                ForgeError::of(
+                    crate::forge::Failure::NotFound,
+                    format!("{doing}: {repo} has no milestone {iid}"),
+                )
+            })
     }
 
     /// The issues that block issue `iid`: its links whose type, from its side, is

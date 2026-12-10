@@ -47,6 +47,9 @@ pub struct WorkItem {
     /// The item's page, for a person to open. Empty for a todo.
     pub url: String,
     pub title: String,
+    /// The item's description, as the tracker holds it (GitHub's `body`, GitLab's
+    /// `description`): empty when it has none, or when the answer it was read from leaves it out.
+    pub body: String,
     pub kind: Kind,
     /// The tracker's own type for the item, by its name: a GitHub organisation's issue type
     /// (`Bug`, `Feature`), GitLab's work item type. It is carried beside [`Kind`], never mapped
@@ -83,7 +86,7 @@ pub struct WorkItem {
 }
 
 impl WorkItem {
-    /// An item of `kind` with only its key and title known: open, with no forge id, page,
+    /// An item of `kind` with only its key and title known: open, with no forge id, page, body,
     /// type, status, milestone, iteration, board, label, assignee or relation. A backend fills
     /// in the rest.
     pub fn new(key: TrackerKey, kind: Kind, title: impl Into<String>) -> WorkItem {
@@ -92,6 +95,7 @@ impl WorkItem {
             forge_ref: None,
             url: String::new(),
             title: title.into(),
+            body: String::new(),
             kind,
             issue_type: None,
             state: State::Open,

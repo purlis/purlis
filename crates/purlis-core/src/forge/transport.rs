@@ -114,6 +114,11 @@ pub struct Call {
     /// part of what a recording matches.
     #[serde(skip, default)]
     pub conditional: Conditional,
+    /// **A GraphQL mutation, as the backend that built it marked it** ([`Call::mutation`]; ADR
+    /// 0070: the backend says read or write, and nothing guesses it from the document). A REST
+    /// call writes by its method. Not part of what a recording matches.
+    #[serde(skip, default)]
+    pub mutation: bool,
 }
 
 /// **How a `GET` uses the native transport's ETag store** (ADR 0070 §3; design §4.5).
@@ -154,6 +159,7 @@ impl Call {
             fields: Vec::new(),
             timeout,
             conditional: Conditional::default(),
+            mutation: false,
         }
     }
 
@@ -167,10 +173,11 @@ impl Call {
             fields,
             timeout: super::LIST_TIMEOUT,
             conditional: Conditional::default(),
+            mutation: false,
         }
     }
 
-    /// A GraphQL document with its variables.
+    /// A GraphQL query (a read) with its variables. A mutation is [`Call::mutation`].
     pub fn graphql(query: &str, variables: Vec<Field>, timeout: Duration) -> Call {
         let mut fields = vec![Field::text("query", query)];
         fields.extend(variables);
@@ -179,6 +186,16 @@ impl Call {
             fields,
             timeout,
             conditional: Conditional::default(),
+            mutation: false,
+        }
+    }
+
+    /// A GraphQL mutation with its variables: a write, marked so where it is built, which the
+    /// forge-write log lists ([`super::writelog`]).
+    pub fn mutation(document: &str, variables: Vec<Field>, timeout: Duration) -> Call {
+        Call {
+            mutation: true,
+            ..Call::graphql(document, variables, timeout)
         }
     }
 

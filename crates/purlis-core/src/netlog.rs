@@ -511,7 +511,7 @@ fn host_of(uri: &http::Uri) -> Option<String> {
 /// The config-home ladder [`crate::machine::config_root`] climbs, without its fence: a fenced
 /// test build that resolves a store outside its fence lists nothing rather than dying, because
 /// a line here is a record of a call already made and never an input to anything.
-fn store_root() -> Option<PathBuf> {
+pub(crate) fn store_root() -> Option<PathBuf> {
     let root = crate::machine::rooted(
         crate::envvar::var_os(crate::machine::HOME_VAR),
         std::env::var_os("XDG_CONFIG_HOME"),

@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"id\": 1012, \"node_id\": \"I_kwDOAcme12\", \"number\": 12, \"title\": \"Port the picker\", \"state\": \"closed\", \"state_reason\": \"completed\", \"html_url\": \"https://github.com/acme/api/issues/12\", \"labels\": [{\"name\": \"ws:alpha\"}], \"assignees\": [{\"login\": \"octocat\"}], \"milestone\": {\"number\": 1, \"node_id\": \"MI_kwDOAcme1\", \"title\": \"v1\", \"state\": \"open\", \"due_on\": \"2026-10-31T07:00:00Z\"}, \"type\": {\"id\": 7, \"node_id\": \"IT_kwDOAcme7\", \"name\": \"Bug\"}, \"sub_issues_summary\": {\"total\": 1, \"completed\": 1, \"percent_completed\": 100}, \"issue_dependencies_summary\": {\"blocked_by\": 0, \"blocking\": 1, \"total_blocked_by\": 1, \"total_blocking\": 1}}",
+        "out": "{\"id\": 1012, \"node_id\": \"I_kwDOAcme12\", \"number\": 12, \"title\": \"Port the picker\", \"body\": \"What the todo said.\\n\\nSecond paragraph.\", \"state\": \"closed\", \"state_reason\": \"completed\", \"html_url\": \"https://github.com/acme/api/issues/12\", \"labels\": [{\"name\": \"ws:alpha\"}], \"assignees\": [{\"login\": \"octocat\"}], \"milestone\": {\"number\": 1, \"node_id\": \"MI_kwDOAcme1\", \"title\": \"v1\", \"state\": \"open\", \"due_on\": \"2026-10-31T07:00:00Z\"}, \"type\": {\"id\": 7, \"node_id\": \"IT_kwDOAcme7\", \"name\": \"Bug\"}, \"sub_issues_summary\": {\"total\": 1, \"completed\": 1, \"percent_completed\": 100}, \"issue_dependencies_summary\": {\"blocked_by\": 0, \"blocking\": 1, \"total_blocked_by\": 1, \"total_blocking\": 1}}",
         "err": ""
       }
     },

@@ -59,6 +59,9 @@ impl AuditLog {
             class: allowed.map(|a| a.class.clone()),
             verdict,
         };
+        // One that could write is listed in the forge-write log as well (#741), which keeps it:
+        // before the lock, so no chat's route waits on another's file write.
+        super::super::writelog::routed(chat.as_str(), &record);
         let mut map = self.by_chat.lock().unwrap_or_else(PoisonError::into_inner);
         let log = map.entry(chat.clone()).or_default();
         if log.len() == Self::CAP {

@@ -59,6 +59,8 @@ mod gitlab;
 pub mod gitlabaccess;
 pub mod held;
 pub mod http;
+mod itemlist;
+pub mod lock;
 pub mod loopback;
 pub mod mergestance;
 #[cfg(unix)]
@@ -80,6 +82,7 @@ pub mod route;
 pub mod signin;
 pub mod signingkeys;
 pub mod transport;
+pub mod writelog;
 
 pub use backend::{
     Account, Caller, Capabilities, Capability, ForgeBackend, ForgeRef, Fork, ForkPlace, MadeRepo,

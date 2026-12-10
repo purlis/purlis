@@ -1,0 +1,68 @@
+{
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), milestones.md: List all milestones (iids[]) and issues.md: Edit an issue",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/milestones?iids%5B%5D=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 501, \"iid\": 1, \"project_id\": 1, \"title\": \"v1\", \"description\": \"\", \"state\": \"active\", \"due_date\": \"2026-10-31\", \"start_date\": null, \"web_url\": \"https://gitlab.com/acme/api/-/milestones/1\"}]",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": "PUT",
+            "path": "projects/acme%2Fapi/issues/12"
+          }
+        },
+        "fields": [
+          {
+            "text": [
+              "title",
+              "Port the picker to React"
+            ]
+          },
+          {
+            "text": [
+              "description",
+              "Port the picker to React.\n\nKeys stay as they are."
+            ]
+          },
+          {
+            "text": [
+              "state_event",
+              "close"
+            ]
+          },
+          {
+            "text": [
+              "labels",
+              "bug"
+            ]
+          },
+          {
+            "typed": [
+              "milestone_id",
+              "501"
+            ]
+          }
+        ]
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\": 84012, \"iid\": 12, \"project_id\": 1, \"title\": \"Port the picker to React\", \"description\": \"Port the picker to React.\\n\\nKeys stay as they are.\", \"state\": \"closed\", \"labels\": [\"bug\"], \"assignees\": [{\"id\": 1, \"username\": \"octocat\", \"name\": \"Octo Cat\"}], \"milestone\": {\"id\": 501, \"iid\": 1, \"title\": \"v1\", \"state\": \"active\", \"due_date\": \"2026-10-31\"}, \"web_url\": \"https://gitlab.com/acme/api/-/work_items/12\", \"references\": {\"short\": \"#12\", \"relative\": \"#12\", \"full\": \"acme/api#12\"}}",
+        "err": ""
+      }
+    }
+  ]
+}

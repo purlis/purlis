@@ -17,7 +17,7 @@
 //!   closes each issue its merge request's description names after a closing word (`Closes #4`).
 //!   GitLab adds a system note when it closes one; the fake does not. An issue's and a note's
 //!   answers hold every key, of the same kind, that the contract suite's GitLab recordings
-//!   (`create`, `read`, `search`, `add_comment`) hold.
+//!   (`create`, `read`, `update`, `search`, `add_comment`) hold.
 //! - Labels (list, with `with_counts`, and create), and milestones (list, read, create, update
 //!   with `state_event` `close` or `activate`, and their `issues`), and `issues_statistics`,
 //!   whose counts with `milestone=<title>` are a milestone's progress.

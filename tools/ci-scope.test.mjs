@@ -5,7 +5,7 @@
 // repository as it is. Run with `node --test tools/`.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { test } from "node:test";
@@ -527,6 +527,8 @@ const WALK_ONLY_CODE = {
   "crates/purlis-core/tests/it/every_named_limit_on_a_runners_path_is_sorted.rs":
     "crates/ and app/src-tauri/ Rust",
   "crates/purlis-core/tests/it/seven_unsafe_blocks.rs": "crates/ and app/src-tauri/ Rust",
+  "crates/purlis-core/tests/guard_oracle/main.rs":
+    "crates/purlis-core/src's names, and tools/guard-oracle/, which runs everything",
   "crates/purlis-core/tests/it/only_the_resolver_builds_the_native_transport.rs": "shipped Rust",
   "crates/purlis-core/tests/it/only_the_updater_and_report_name_charters_own_address.rs":
     "shipped Rust",
@@ -1849,4 +1851,34 @@ test("askShips carries the platforms through, measured from the published commit
   );
   const unreadable = askShips({ repo: "purlis/purlis", kind: "dev", sha: PUSHED, partial: true, api: () => { throw new Error("down"); } });
   assert.deepEqual({ macos: unreadable.macos, linux: unreadable.linux }, { macos: true, linux: true });
+});
+
+// The guard oracle's target (O4 of the guard plan, plan 2.7): every file of the repository it reads
+// (the floors, the reader path list, the marker) and every reader path is in the `rust` scope, so
+// the job that runs it is never skipped for a change the verdict can see.
+const ORACLE_SOURCES = "crates/purlis-core/tests/guard_oracle";
+const ORACLE_READS = /"(?:\.\.\/\.\.\/)?((?:tools|docs|fixtures|tests|ci|app|site|changes|operator|\.config|\.github)\/[^"\s{}]+)"/g;
+
+/** The repository paths `text`, an oracle source, names as string literals. */
+const oracleReadsIn = (text) => new Set([...text.matchAll(ORACLE_READS)].map((m) => m[1]));
+
+test("every file the guard oracle reads, and every reader path, is in the rust scope", () => {
+  const named = new Set();
+  for (const file of readdirSync(join(ROOT, ORACLE_SOURCES))) {
+    for (const path of oracleReadsIn(readFileSync(join(ROOT, ORACLE_SOURCES, file), "utf8"))) named.add(path);
+  }
+  for (const path of ["tools/guard-oracle/floors.toml", "tools/guard-oracle/readers.toml", "tools/guard-oracle/whole-list.toml"]) {
+    assert.ok(named.has(path), `the search finds ${path}`);
+  }
+  const readers = readFileSync(join(ROOT, "tools/guard-oracle/readers.toml"), "utf8");
+  const paths = [...readers.matchAll(/^\s*"([^"]+)",?\s*$/gm)].map((m) => m[1]);
+  assert.ok(paths.includes("crates/purlis-core/src/toolgate.rs"), "the reader path list is read");
+  const ciTools = new Set(git("ls-files", "--", "tools").map((p) => p.slice("tools/".length)));
+  for (const path of [...named, ...paths]) {
+    assert.ok(scopesOfPath(path, ciTools).has("rust"), `${path} is read by the guard oracle: it must run the rust scope`);
+    assert.ok(of([path]).includes("rust"), `a pull request changing ${path} alone runs the rust scope`);
+  }
+  // The check can fail: a doc the oracle came to read would not run it.
+  assert.ok(!scopesOfPath("docs/guard-oracle.md", ciTools).has("rust"));
+  assert.deepEqual([...oracleReadsIn('join("../../docs/guard-oracle.md")')], ["docs/guard-oracle.md"]);
 });

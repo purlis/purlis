@@ -1527,8 +1527,12 @@ fn shape_gaps(recorded: &Value, fake: &Value, at: &str, gaps: &mut Vec<String>) 
 
 /// Replays each REST exchange of `recordings/gitlab/<name>.json` whose path is one of the
 /// project's issues', against the fake, and returns where an answer's shape is not the
-/// recorded one.
-fn recorded_shape_gaps(fx: &Fx, name: &str) -> Vec<String> {
+/// recorded one. `adjust` changes the fields first (an id the fake gave something else).
+fn recorded_shape_gaps(
+    fx: &Fx,
+    name: &str,
+    adjust: &dyn Fn(&mut serde_json::Map<String, Value>),
+) -> Vec<String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../purlis-core/tests/forge_contract/gitlab")
         .join(format!("{name}.json"));
@@ -1561,6 +1565,7 @@ fn recorded_shape_gaps(fx: &Fx, name: &str) -> Vec<String> {
             };
             body.insert(k.to_owned(), value);
         }
+        adjust(&mut body);
         let body = if body.is_empty() {
             Value::Null
         } else {
@@ -1597,7 +1602,7 @@ fn the_fakes_issue_answers_have_the_shapes_the_gitlab_recordings_hold() {
         for n in 1..=11 {
             fx.open_issue(&format!("Issue {n}"), &json!({}));
         }
-        let gaps = recorded_shape_gaps(&fx, name);
+        let gaps = recorded_shape_gaps(&fx, name, &|_| {});
         assert!(gaps.is_empty(), "{gaps:#?}");
         fx.no_unknown();
     }
@@ -1611,7 +1616,7 @@ fn the_fakes_issue_answers_have_the_shapes_the_gitlab_recordings_hold() {
         "The picker crashes on an empty list",
         &json!({"description": "It crashes."}),
     );
-    let gaps = recorded_shape_gaps(&fx, "search");
+    let gaps = recorded_shape_gaps(&fx, "search", &|_| {});
     assert!(gaps.is_empty(), "{gaps:#?}");
 
     // `read` asks for issue 12, assigned and in a milestone.
@@ -1625,11 +1630,43 @@ fn the_fakes_issue_answers_have_the_shapes_the_gitlab_recordings_hold() {
     for n in 1..=12 {
         fx.open_issue(
             &format!("Issue {n}"),
-            &json!({"labels": "charter::ws::alpha", "milestone_id": v1, "assignee_ids": [1]}),
+            &json!({"labels": "charter::ws::alpha", "milestone_id": v1, "assignee_ids": [1],
+                    "description": "What the todo said.\n\nSecond paragraph."}),
         );
     }
     fx.call("PUT", "issues/12", &json!({"state_event": "close"}));
-    let gaps = recorded_shape_gaps(&fx, "read");
+    let gaps = recorded_shape_gaps(&fx, "read", &|_| {});
     assert!(gaps.is_empty(), "{gaps:#?}");
+    fx.no_unknown();
+
+    // `update` (W11) changes issue 12, assigned, and puts it in milestone `v1`, which the
+    // recording names by GitLab's id (501) and the fake by its own.
+    let fx = Fx::new();
+    let v1 = fx.milestone("v1");
+    fx.call(
+        "PUT",
+        &format!("milestones/{v1}"),
+        &json!({"due_date": "2026-10-31"}),
+    );
+    for n in 1..=12 {
+        fx.open_issue(&format!("Issue {n}"), &json!({"assignee_ids": [1]}));
+    }
+    let gaps = recorded_shape_gaps(&fx, "update", &|sent| {
+        if sent.contains_key("milestone_id") {
+            sent.insert("milestone_id".to_owned(), json!(v1));
+        }
+    });
+    assert!(gaps.is_empty(), "{gaps:#?}");
+    let changed = fx.call("GET", "issues/12", &Value::Null).body;
+    assert_eq!(
+        (&changed["title"], &changed["state"], &changed["labels"]),
+        (
+            &json!("Port the picker to React"),
+            &json!("closed"),
+            &json!(["bug"])
+        ),
+        "{changed}"
+    );
+    assert_eq!(changed["milestone"]["title"], "v1", "{changed}");
     fx.no_unknown();
 }

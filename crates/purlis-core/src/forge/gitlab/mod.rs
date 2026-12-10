@@ -373,6 +373,15 @@ impl Repos for GitLab {
 }
 
 impl WorkItems for GitLab {
+    fn list(
+        &self,
+        caller: &Caller,
+        path: &str,
+        since: super::backend::Since<'_>,
+    ) -> Result<super::backend::ItemPage, ForgeError> {
+        GitLab::list(self, caller, path, since)
+    }
+
     fn milestone_progress(
         &self,
         caller: &Caller,
@@ -415,6 +424,60 @@ impl WorkItems for GitLab {
         number: u64,
     ) -> Result<crate::work::WorkItem, ForgeError> {
         self.read_item(caller, path, number)
+    }
+
+    /// `PUT projects/{path}/issues/{iid}` with the fields the change names. A milestone is
+    /// listed by its `iid` and set by its instance-wide `id`, so naming one first asks
+    /// `GET projects/{path}/milestones?iids[]=<iid>` (the brackets percent-encoded) for it. A
+    /// change that names nothing sends no `PUT`: the issue is read instead.
+    fn update(
+        &self,
+        caller: &Caller,
+        path: &str,
+        number: u64,
+        change: &super::backend::ItemChange,
+    ) -> Result<crate::work::WorkItem, ForgeError> {
+        let doing = format!("changing issue #{number} of {path}");
+        if *change == super::backend::ItemChange::default() {
+            // A change that names nothing is no write: GitLab would be sent an empty `PUT`.
+            let issue = self.0.ask(
+                caller,
+                &Call::get(
+                    format!("projects/{}/issues/{number}", crate::forge::quote(path)),
+                    LIST_TIMEOUT,
+                ),
+                &doing,
+            )?;
+            let mut item = item_of(&issue, None, &doing)?;
+            item.assignees = assignees_of(&issue);
+            return Ok(item);
+        }
+        let milestone_id = match change.milestone {
+            Some(Some(iid)) => Some(Some(self.milestone_id(caller, path, iid, &doing)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        let issue = self.update_issue_answer(
+            caller,
+            path,
+            number,
+            &work::IssueEdit {
+                title: change.title.clone(),
+                description: change.body.clone(),
+                state_event: change.state.map(|state| {
+                    match state {
+                        crate::work::State::Open => "reopen",
+                        crate::work::State::Closed => "close",
+                    }
+                    .to_string()
+                }),
+                labels: change.labels.clone(),
+                milestone_id,
+            },
+        )?;
+        let mut item = item_of(&issue, None, &doing)?;
+        item.assignees = assignees_of(&issue);
+        Ok(item)
     }
 
     /// `GET projects/{path}/issues?search=`, which matches the words in an issue's title and
@@ -498,6 +561,10 @@ fn item_of(
     let mut item = crate::work::WorkItem::new(key, crate::work::Kind::Issue, title);
     item.forge_ref = issue["id"].as_u64().map(|id| ForgeRef(id.to_string()));
     item.url = url;
+    item.body = issue["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     item.state = crate::work::State::of_forge(issue["state"].as_str().unwrap_or_default());
     item.labels = issue["labels"]
         .as_array()
@@ -514,6 +581,16 @@ fn item_of(
         )
     });
     Ok(item)
+}
+
+/// The usernames of the people GitLab's answer for an issue assigns it to.
+fn assignees_of(issue: &Value) -> Vec<String> {
+    issue["assignees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["username"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// The merge request `record` is, as a [`Request`]: its number, page, state and head commit.
@@ -1493,6 +1570,12 @@ impl Requests for GitLab {
         );
         let doing = format!("commenting on merge request !{} in {path}", pr.number);
         let call = Call::write(Method::Post, api, vec![Field::text("body", body)]);
+        self.0
+            .no_automatic_write_on_a_public_repo(caller, &call, || {
+                Ok(self
+                    .about(caller, &RepoRecord::addressed_by(path, Kind::GitLab))?
+                    .visibility)
+            })?;
         let record = self.0.ask(caller, &call, &doing)?;
         // A note's answer names no page of its own: it is the request's, at the note's anchor.
         match record["id"].as_u64() {

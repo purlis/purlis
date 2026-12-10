@@ -29,7 +29,7 @@ use super::{
 // `WorkItems::read` (FW-6a) calls the reads; the writes, and the board queries, have only their
 // tests until the seam takes them, so the compiler would call them dead.
 #[allow(dead_code)]
-mod graphql;
+pub(crate) mod graphql;
 mod making;
 #[cfg(test)]
 mod mergeability_tests;
@@ -73,7 +73,7 @@ const SETTINGS: &str = "query($owner:String!,$name:String!,$number:Int!){reposit
 
 /// Turn auto-merge on for one PR, at one head: `expectedHeadOid` makes GitHub refuse if the
 /// branch has moved past the commit this save pushed.
-const ENABLE: &str = "mutation($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){clientMutationId}}";
+pub(crate) const ENABLE: &str = "mutation($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){clientMutationId}}";
 
 enum Paged {
     NotAnOrg,
@@ -533,6 +533,37 @@ impl WorkItems for GitHub {
         number: u64,
     ) -> Result<crate::work::WorkItem, ForgeError> {
         self.read_item(caller, path, number)
+    }
+
+    /// `PATCH repos/{o}/{r}/issues/{n}` with the fields the change names, after a `DELETE
+    /// …/labels` when it takes every label off.
+    fn update(
+        &self,
+        caller: &Caller,
+        path: &str,
+        number: u64,
+        change: &super::backend::ItemChange,
+    ) -> Result<crate::work::WorkItem, ForgeError> {
+        let issue = self.update_issue(
+            caller,
+            path,
+            number,
+            &work::IssueEdit {
+                title: change.title.clone(),
+                body: change.body.clone(),
+                state: change.state.map(|state| {
+                    match state {
+                        crate::work::State::Open => "open",
+                        crate::work::State::Closed => "closed",
+                    }
+                    .to_string()
+                }),
+                labels: change.labels.clone(),
+                milestone: change.milestone,
+                issue_type: None,
+            },
+        )?;
+        read::item_of(issue, &format!("changing issue #{number} of {path}"))
     }
 
     /// `GET search/issues`, the repo and `is:issue` in the query beside the words: GitHub's
@@ -1091,7 +1122,7 @@ impl Requests for GitHub {
                 "{doing}: no pull request #{number}"
             )));
         };
-        let call = Call::graphql(
+        let call = Call::mutation(
             ENABLE,
             vec![
                 Field::text("id", id),
@@ -1412,7 +1443,7 @@ impl Requests for GitHub {
         );
         let answer = self.0.ask(
             caller,
-            &Call::graphql(
+            &Call::mutation(
                 graphql::enqueue::QUERY,
                 vec![Field::text("id", id), Field::text("head", head_sha)],
                 LIST_TIMEOUT,
@@ -1593,6 +1624,12 @@ impl Requests for GitHub {
         );
         let doing = format!("commenting on pull request #{} in {path}", pr.number);
         let call = Call::write(Method::Post, api, vec![Field::text("body", body)]);
+        self.0
+            .no_automatic_write_on_a_public_repo(caller, &call, || {
+                Ok(self
+                    .about(caller, &RepoRecord::addressed_by(path, Kind::GitHub))?
+                    .visibility)
+            })?;
         let record = self.0.ask(caller, &call, &doing)?;
         record["html_url"]
             .as_str()
