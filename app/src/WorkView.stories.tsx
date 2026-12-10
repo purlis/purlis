@@ -130,9 +130,18 @@ export const List: Story = {
   },
 };
 
-/** **Past the cap**: 200 of each state, and how many there were. */
+/** **Past the cap**: 200 of each state, and how many there were. In a tab's height, as the
+ *  window draws it, so the list scrolls inside the view: 200 rows at full length are a picture
+ *  taller than a baseline may be. */
 export const Capped: Story = {
   args: { said: { read: CAPPED_WORK } },
+  decorators: [
+    (Story) => (
+      <div style={{ display: "flex", flexDirection: "column", blockSize: 640 }}>
+        <Story />
+      </div>
+    ),
+  ],
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByTestId("work-capped")).toHaveTextContent(
       "Showing 200 of 431, the latest changed first",
