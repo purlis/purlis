@@ -22,19 +22,33 @@ const MINE: &str = "group/sub/proj";
 /// Its forge id, which a REST path names it by.
 const PROJECT_ID: u64 = 42;
 
+/// A second recorded project, on the same forge, and its forge id.
+const THEIRS: &str = "group/theirs";
+const THEIRS_ID: u64 = 43;
+
+/// The port of a second GitLab on the same hostname: a forge of its own, whose ids and branches
+/// are not the first one's.
+const OTHER_PORT: u16 = 8443;
+
 /// The tip the forge says a branch is at.
 const TIP: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// Another tip of the same branch.
+const MOVED: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
 /// What the forge answers for an object or a branch: the project it is in, `Ok(None)` for one
 /// it does not know (its 404), or an error for a forge that did not answer.
 type Answer = Result<Option<&'static str>, &'static str>;
 
-/// A GitLab that knows the objects and branches it is given, and counts what it is asked.
+/// A GitLab that knows the objects and branches it is given, and counts what it is asked. Asked
+/// on [`OTHER_PORT`], it is the other forge, which knows only `elsewhere` and `tips_elsewhere`.
 struct GitLab {
     objects: HashMap<&'static str, Answer>,
     /// A milestone is asked per project (REST names it by project): `(project, id)`.
     milestones: HashMap<(&'static str, &'static str), Answer>,
     tips: HashMap<&'static str, Result<Option<&'static str>, &'static str>>,
+    elsewhere: HashMap<&'static str, Answer>,
+    tips_elsewhere: HashMap<&'static str, Result<Option<&'static str>, &'static str>>,
     asked: AtomicUsize,
 }
 
@@ -57,20 +71,33 @@ impl GitLab {
             ((MINE, "gid://gitlab/Milestone/5"), Ok(Some(MINE))),
             ((MINE, "gid://gitlab/Milestone/95"), Ok(None)),
             ((MINE, "gid://gitlab/Milestone/500"), Err("timed out")),
+            // The other project's milestone, which MINE's REST read answers 404 for.
+            ((MINE, "gid://gitlab/Milestone/6"), Ok(None)),
+            ((THEIRS, "gid://gitlab/Milestone/6"), Ok(Some(THEIRS))),
+            // A group's milestone: no project places it (the lookup reads it as no answer).
+            ((MINE, "gid://gitlab/Milestone/7"), Ok(None)),
+            ((THEIRS, "gid://gitlab/Milestone/7"), Ok(None)),
+            // One project could not be asked, the other said yes; or said no.
+            ((MINE, "gid://gitlab/Milestone/8"), Err("timed out")),
+            ((THEIRS, "gid://gitlab/Milestone/8"), Ok(Some(THEIRS))),
+            ((MINE, "gid://gitlab/Milestone/9"), Err("timed out")),
+            ((THEIRS, "gid://gitlab/Milestone/9"), Ok(None)),
         ];
         let tips = [
             ("work", Ok(Some(TIP))),
-            (
-                "moved",
-                Ok(Some("ffffffffffffffffffffffffffffffffffffffff")),
-            ),
+            ("moved", Ok(Some(MOVED))),
             ("gone", Ok(None)),
             ("down", Err("timed out")),
         ];
+        // The other forge's merge request 1 is another project's, and its `work` is elsewhere.
+        let elsewhere = [("gid://gitlab/MergeRequest/1", Ok(Some("someone/else")))];
+        let tips_elsewhere = [("work", Ok(Some(MOVED)))];
         Self {
             objects: objects.into_iter().collect(),
             milestones: milestones.into_iter().collect(),
             tips: tips.into_iter().collect(),
+            elsewhere: elsewhere.into_iter().collect(),
+            tips_elsewhere: tips_elsewhere.into_iter().collect(),
             asked: AtomicUsize::new(0),
         }
     }
@@ -94,7 +121,9 @@ fn typename_of(id: &str) -> &'static str {
 impl NodeRepos for GitLab {
     fn repo_of_node(&self, request: &CredentialRequest, id: &str) -> Result<Option<Node>, String> {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        let answer = if typename_of(id) == "Milestone" {
+        let answer = if request.port == OTHER_PORT {
+            self.elsewhere.get(id).copied()
+        } else if typename_of(id) == "Milestone" {
             self.milestones
                 .iter()
                 .find(|((project, m), _)| *project == request.repo && *m == id)
@@ -122,7 +151,12 @@ impl NodeRepos for GitLab {
         self.asked.fetch_add(1, Ordering::SeqCst);
         assert_eq!(request.kind, Kind::GitLab);
         assert_eq!(repo, MINE);
-        match self.tips.get(branch) {
+        let tips = if request.port == OTHER_PORT {
+            &self.tips_elsewhere
+        } else {
+            &self.tips
+        };
+        match tips.get(branch) {
             Some(Ok(tip)) => Ok(tip.map(str::to_owned)),
             Some(Err(why)) => Err((*why).to_owned()),
             None => Ok(None),
@@ -131,9 +165,24 @@ impl NodeRepos for GitLab {
 }
 
 fn recorded() -> AllowedRepo {
-    AllowedRepo::new(Kind::GitLab, "gitlab.com", 443, MINE, "main")
+    recorded_as(MINE, 443, PROJECT_ID)
+}
+
+/// A recorded project of the chat's: `path` on `gitlab.com:port`, with forge id `id`.
+fn recorded_as(path: &str, port: u16, id: u64) -> AllowedRepo {
+    AllowedRepo::new(Kind::GitLab, "gitlab.com", port, path, "main")
         .unwrap()
-        .with_forge_id(ForgeRepoId::for_a_test(PROJECT_ID))
+        .with_forge_id(ForgeRepoId::for_a_test(id))
+}
+
+/// [`MINE`] and [`THEIRS`], both on gitlab.com.
+fn two_projects() -> Vec<AllowedRepo> {
+    vec![recorded(), recorded_as(THEIRS, 443, THEIRS_ID)]
+}
+
+/// [`MINE`] on gitlab.com, and a project of the same path on the GitLab at [`OTHER_PORT`].
+fn two_forges() -> Vec<AllowedRepo> {
+    vec![recorded(), recorded_as(MINE, OTHER_PORT, THEIRS_ID)]
 }
 
 fn run_on_gitlab(lookup: Arc<GitLab>) -> RunObjects {
@@ -156,20 +205,34 @@ impl CredentialSource for Person {
 /// branch `work` at [`TIP`] in a branch folder of its own (#8356). Also how often the forge was
 /// asked.
 fn sent(target: &str, body: &serde_json::Value) -> (Outcome, usize) {
+    sent_on(vec![recorded()], 443, target, body)
+}
+
+/// [`sent`], by a chat whose recorded projects are `repos`, to gitlab.com at `port`. The chat
+/// holds `work` at [`TIP`] in each of them.
+fn sent_on(
+    repos: Vec<AllowedRepo>,
+    port: u16,
+    target: &str,
+    body: &serde_json::Value,
+) -> (Outcome, usize) {
     let lookup = Arc::new(GitLab::new());
-    let objects = run_on_gitlab(lookup.clone());
+    let objects = RunObjects::new(ChatId::new("run-1"), repos.clone(), lookup.clone());
     let proxy = ForgeProxy::new(Box::new(Person), Box::new(objects))
         .with_merge_stance(Arc::new(PolicyMergeStance::reading(
             || Mode::Enforce,
             |_, _| {},
         )))
         .with_held_heads(Arc::new(|host, repo_id, branch, oid| {
-            host == "gitlab.com" && repo_id == PROJECT_ID && branch == "work" && oid == TIP
+            host == "gitlab.com"
+                && [PROJECT_ID, THEIRS_ID].contains(&repo_id)
+                && branch == "work"
+                && oid == TIP
         }));
     let chat = ChatId::new("run-1");
-    let sentinel = proxy.enrol(&chat, vec![recorded()]);
+    let sentinel = proxy.enrol(&chat, repos);
     let body = serde_json::to_vec(body).unwrap();
-    let head = RequestHead::new("POST", "gitlab.com", 443, target);
+    let head = RequestHead::new("POST", "gitlab.com", port, target);
     let headers = vec![
         (
             "Authorization".to_owned(),
@@ -191,6 +254,19 @@ fn sent(target: &str, body: &serde_json::Value) -> (Outcome, usize) {
 /// `document` sent to GitLab's GraphQL.
 fn graphql(document: &str) -> Outcome {
     sent("/api/graphql", &serde_json::json!({ "query": document })).0
+}
+
+/// `document` sent to GitLab's GraphQL with `variables`.
+fn graphql_with(document: &str, variables: serde_json::Value) -> Outcome {
+    sent(
+        "/api/graphql",
+        &serde_json::json!({ "query": document, "variables": variables }),
+    )
+    .0
+}
+
+fn refused(out: &Outcome, why: Refusal) -> bool {
+    matches!(out, Outcome::Refused(r) if *r == why)
 }
 
 fn forwarded(out: &Outcome) -> bool {
@@ -231,15 +307,15 @@ fn a_gitlab_tip_is_asked_only_on_a_host_the_run_has_a_project_on() {
     let lookup = Arc::new(GitLab::new());
     let objects = run_on_gitlab(lookup.clone());
     assert_eq!(
-        objects.branch_tip(Kind::GitLab, "gitlab.com", MINE, "work"),
+        objects.branch_tip(Kind::GitLab, "gitlab.com", 443, MINE, "work"),
         Some(TIP.to_owned())
     );
     assert_eq!(
-        objects.branch_tip(Kind::GitLab, "gitlab.example.com", MINE, "work"),
+        objects.branch_tip(Kind::GitLab, "gitlab.example.com", 443, MINE, "work"),
         None
     );
     assert_eq!(
-        objects.branch_tip(Kind::GitHub, "gitlab.com", MINE, "work"),
+        objects.branch_tip(Kind::GitHub, "gitlab.com", 443, MINE, "work"),
         None
     );
     assert_eq!(lookup.asked.load(Ordering::SeqCst), 1);
@@ -378,7 +454,10 @@ fn row_64_fails_closed_on_another_projects_object_an_unknown_one_a_wrong_type_an
         "{ mergeRequest(id: \"gid://gitlab/MergeRequest/1\", extra: 1) { title } }",
     ] {
         let out = graphql(document);
-        assert!(!forwarded(&out), "{document}: {out:?}");
+        assert!(
+            refused(&out, Refusal::GraphqlOtherRepo),
+            "{document}: {out:?}"
+        );
     }
 }
 
@@ -389,7 +468,7 @@ fn a_gitlab_id_is_placed_only_in_gitlabs_own_form_and_only_on_a_host_the_run_has
     let lookup = Arc::new(GitLab::new());
     let objects = run_on_gitlab(lookup.clone());
     assert_eq!(
-        objects.repo_of(Kind::GitLab, "gitlab.com", "gid://gitlab/Note/2"),
+        objects.repo_of(Kind::GitLab, "gitlab.com", 443, "gid://gitlab/Note/2"),
         Some(Node::new(MINE, "Note"))
     );
     assert_eq!(lookup.asked.load(Ordering::SeqCst), 1);
@@ -406,17 +485,22 @@ fn a_gitlab_id_is_placed_only_in_gitlabs_own_form_and_only_on_a_host_the_run_has
         "gid://other/Note/2",
     ] {
         assert_eq!(
-            objects.repo_of(Kind::GitLab, "gitlab.com", id),
+            objects.repo_of(Kind::GitLab, "gitlab.com", 443, id),
             None,
             "{id}"
         );
     }
     assert_eq!(
-        objects.repo_of(Kind::GitLab, "gitlab.example.com", "gid://gitlab/Note/2"),
+        objects.repo_of(
+            Kind::GitLab,
+            "gitlab.example.com",
+            443,
+            "gid://gitlab/Note/2"
+        ),
         None
     );
     assert_eq!(
-        objects.repo_of(Kind::GitHub, "gitlab.com", "gid://gitlab/Note/2"),
+        objects.repo_of(Kind::GitHub, "gitlab.com", 443, "gid://gitlab/Note/2"),
         None
     );
     assert_eq!(
@@ -476,19 +560,19 @@ fn gitlabs_answer_by_global_id_names_the_project_and_type_and_nothing_else_does(
 #[test]
 fn a_gitlab_milestone_is_the_projects_only_where_gitlab_answers_it_with_its_project() {
     assert_eq!(
-        gitlab_milestone_in(r#"{"id":5,"iid":1,"project_id":42}"#, 5),
+        gitlab_milestone_in(r#"{"id":5,"iid":1,"project_id":42}"#, 5, Some(PROJECT_ID)),
         Ok(true)
     );
     // A group's milestone, another milestone, not JSON.
     assert_eq!(
-        gitlab_milestone_in(r#"{"id":5,"iid":1,"group_id":7}"#, 5),
+        gitlab_milestone_in(r#"{"id":5,"iid":1,"group_id":7}"#, 5, Some(PROJECT_ID)),
         Ok(false)
     );
     assert_eq!(
-        gitlab_milestone_in(r#"{"id":6,"iid":1,"project_id":42}"#, 5),
+        gitlab_milestone_in(r#"{"id":6,"iid":1,"project_id":42}"#, 5, Some(PROJECT_ID)),
         Ok(false)
     );
-    assert!(gitlab_milestone_in("<html>", 5).is_err());
+    assert!(gitlab_milestone_in("<html>", 5, Some(PROJECT_ID)).is_err());
 }
 
 #[test]
@@ -538,4 +622,337 @@ fn the_forges_own_lookup_on_gitlab_says_when_it_could_not_ask() {
         lookup.repo_of_node(&request, "gid://gitlab/Discussion/1"),
         Ok(None)
     );
+}
+
+#[test]
+fn a_gitlab_milestone_is_placed_only_where_its_project_id_is_the_recorded_projects_own() {
+    let answer = r#"{"id":5,"iid":1,"project_id":42}"#;
+    assert_eq!(gitlab_milestone_in(answer, 5, Some(PROJECT_ID)), Ok(true));
+    // Another project's id, and a project whose id was not recorded.
+    assert_eq!(gitlab_milestone_in(answer, 5, Some(THEIRS_ID)), Ok(false));
+    assert_eq!(gitlab_milestone_in(answer, 5, None), Ok(false));
+    // A project id that is not a number is none.
+    let odd = r#"{"id":5,"iid":1,"project_id":"42"}"#;
+    assert_eq!(gitlab_milestone_in(odd, 5, Some(PROJECT_ID)), Ok(false));
+}
+
+// ---- the forge's port ----
+
+/// A note on merge request 1 sent to the GitLab at [`OTHER_PORT`], where the chat records a project
+/// of the same path as [`MINE`]: there, merge request 1 is another project's.
+#[test]
+fn an_id_placed_on_one_gitlab_is_not_taken_for_another_on_another_port_of_the_same_host() {
+    let note = |port| {
+        sent_on(
+            two_forges(),
+            port,
+            "/api/graphql",
+            &serde_json::json!({ "query":
+                "mutation{ createNote(input:{noteableId:\"gid://gitlab/MergeRequest/1\", body:\"x\"}){ errors } }" }),
+        )
+        .0
+    };
+    let here = note(443);
+    assert!(forwarded(&here), "{here:?}");
+    let there = note(OTHER_PORT);
+    assert!(refused(&there, Refusal::GraphqlOtherRepo), "{there:?}");
+}
+
+/// Row 16 on two forges of one hostname: the chat holds `work` at [`TIP`] in its project on the
+/// GitLab at [`OTHER_PORT`], whose `work` is at [`MOVED`]; gitlab.com's `work` is at [`TIP`].
+#[test]
+fn a_branch_tip_on_one_gitlab_does_not_stand_for_another_on_another_port_of_the_same_host() {
+    let open = |port, project| {
+        sent_on(
+            two_forges(),
+            port,
+            &format!("/api/v4/projects/{project}/merge_requests"),
+            &serde_json::json!({ "source_branch": "work", "target_branch": "main", "title": "t" }),
+        )
+        .0
+    };
+    let here = open(443, PROJECT_ID);
+    assert!(forwarded(&here), "{here:?}");
+    let there = open(OTHER_PORT, THEIRS_ID);
+    assert!(refused(&there, Refusal::UnownedPullHead), "{there:?}");
+}
+
+#[test]
+fn a_runs_answers_are_held_per_forge_host_and_port() {
+    let lookup = Arc::new(GitLab::new());
+    let objects = RunObjects::new(ChatId::new("run-1"), two_forges(), lookup.clone());
+    let id = "gid://gitlab/MergeRequest/1";
+    assert_eq!(
+        objects.repo_of(Kind::GitLab, "gitlab.com", 443, id),
+        Some(Node::new(MINE, "MergeRequest"))
+    );
+    assert_eq!(
+        objects.repo_of(Kind::GitLab, "gitlab.com", OTHER_PORT, id),
+        Some(Node::new("someone/else", "MergeRequest"))
+    );
+    assert_eq!(objects.cached(), 2);
+    assert_eq!(
+        objects.branch_tip(Kind::GitLab, "gitlab.com", OTHER_PORT, MINE, "work"),
+        Some(MOVED.to_owned())
+    );
+    assert_eq!(
+        objects.repo_of(Kind::GitLab, "gitlab.com", 9443, id),
+        None,
+        "a port the run records nothing on"
+    );
+    assert_eq!(lookup.asked.load(Ordering::SeqCst), 3);
+}
+
+// ---- row 36: a diff note, and a note's other keys ----
+
+fn diff_note_on(id: &str) -> Outcome {
+    graphql(&format!(
+        "mutation{{ createDiffNote(input:{{noteableId:\"{id}\", body:\"x\", position:{{baseSha:\"{TIP}\", startSha:\"{TIP}\", headSha:\"{TIP}\", paths:{{newPath:\"src/a.rs\"}}, newLine:3}}}}){{ errors note {{ id }} }} }}"
+    ))
+}
+
+#[test]
+fn row_36_a_diff_note_on_a_merge_request_of_the_project_is_carried() {
+    let out = diff_note_on("gid://gitlab/MergeRequest/1");
+    assert!(forwarded(&out), "{out:?}");
+}
+
+#[test]
+fn row_36_a_diff_note_fails_closed_on_another_projects_unknown_or_unanswered_or_wrong_type() {
+    for id in [
+        "gid://gitlab/MergeRequest/90",
+        "gid://gitlab/MergeRequest/404",
+        "gid://gitlab/MergeRequest/500",
+        "gid://gitlab/Note/2",
+        "gid://gitlab/WorkItem/3",
+    ] {
+        let out = diff_note_on(id);
+        assert!(refused(&out, Refusal::GraphqlOtherRepo), "{id}: {out:?}");
+    }
+}
+
+#[test]
+fn row_36_a_note_with_a_discussion_id_or_on_a_work_item_is_refused() {
+    for document in [
+        "mutation{ createNote(input:{noteableId:\"gid://gitlab/MergeRequest/1\", discussionId:\"gid://gitlab/Discussion/0123456789abcdef0123456789abcdef01234567\", body:\"x\"}){ errors } }",
+        "mutation{ createNote(input:{noteableId:\"gid://gitlab/WorkItem/3\", body:\"x\"}){ errors } }",
+    ] {
+        let out = graphql(document);
+        assert!(
+            refused(&out, Refusal::GraphqlOtherRepo),
+            "{document}: {out:?}"
+        );
+    }
+}
+
+// ---- the `milestone(id:)` root ----
+
+#[test]
+fn a_milestone_of_the_project_is_read_by_its_global_id() {
+    let out = graphql("{ milestone(id: \"gid://gitlab/Milestone/5\") { title dueDate } }");
+    assert!(forwarded(&out), "{out:?}");
+}
+
+#[test]
+fn a_milestone_read_fails_closed_on_a_group_milestone_a_404_no_answer_and_the_wrong_root() {
+    for document in [
+        "{ milestone(id: \"gid://gitlab/Milestone/7\") { title } }",
+        "{ milestone(id: \"gid://gitlab/Milestone/95\") { title } }",
+        "{ milestone(id: \"gid://gitlab/Milestone/500\") { title } }",
+        "{ issue(id: \"gid://gitlab/Milestone/5\") { title } }",
+    ] {
+        let out = graphql(document);
+        assert!(
+            refused(&out, Refusal::GraphqlOtherRepo),
+            "{document}: {out:?}"
+        );
+    }
+}
+
+// ---- row 35 in a run of two projects ----
+
+fn into_mine(mutation: &str, milestone: &str) -> Outcome {
+    let input = match mutation {
+        "createIssue" => {
+            format!("projectPath:\"{MINE}\", title:\"t\", milestoneId:\"{milestone}\"")
+        }
+        _ => format!("projectPath:\"{MINE}\", iid:\"1\", milestoneId:\"{milestone}\""),
+    };
+    sent_on(
+        two_projects(),
+        443,
+        "/api/graphql",
+        &serde_json::json!({ "query": format!("mutation{{ {mutation}(input:{{{input}}}){{ errors }} }}") }),
+    )
+    .0
+}
+
+#[test]
+fn row_35_a_milestone_of_the_project_written_is_carried_in_a_run_of_two() {
+    for mutation in ["createIssue", "updateIssue", "mergeRequestUpdate"] {
+        let out = into_mine(mutation, "gid://gitlab/Milestone/5");
+        assert!(forwarded(&out), "{mutation}: {out:?}");
+    }
+}
+
+#[test]
+fn row_35_another_recorded_projects_milestone_or_a_groups_is_not_carried() {
+    for mutation in ["createIssue", "updateIssue", "mergeRequestUpdate"] {
+        for milestone in ["gid://gitlab/Milestone/6", "gid://gitlab/Milestone/7"] {
+            let out = into_mine(mutation, milestone);
+            assert!(
+                refused(&out, Refusal::MilestoneNotCarried),
+                "{mutation} {milestone}: {out:?}"
+            );
+        }
+    }
+}
+
+// ---- how a milestone's answers add up ----
+
+#[test]
+fn a_milestone_is_the_first_project_that_says_yes_even_past_one_that_did_not_answer() {
+    let lookup = Arc::new(GitLab::new());
+    let objects = RunObjects::new(ChatId::new("run-1"), two_projects(), lookup.clone());
+    assert_eq!(
+        objects.repo_of(Kind::GitLab, "gitlab.com", 443, "gid://gitlab/Milestone/5"),
+        Some(Node::new(MINE, "Milestone"))
+    );
+    assert_eq!(
+        lookup.asked.load(Ordering::SeqCst),
+        1,
+        "the first yes ends the asking"
+    );
+    assert_eq!(
+        objects.repo_of(Kind::GitLab, "gitlab.com", 443, "gid://gitlab/Milestone/8"),
+        Some(Node::new(THEIRS, "Milestone"))
+    );
+    assert_eq!(lookup.asked.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn a_milestone_no_project_holds_is_cached_and_one_that_went_unanswered_is_not() {
+    let lookup = Arc::new(GitLab::new());
+    let objects = RunObjects::new(ChatId::new("run-1"), two_projects(), lookup.clone());
+    let asked = || lookup.asked.load(Ordering::SeqCst);
+    // An error and a no: unanswered, asked again next time.
+    assert_eq!(
+        objects.repo_answer(Kind::GitLab, "gitlab.com", 443, "gid://gitlab/Milestone/9"),
+        Err(Unanswered)
+    );
+    assert_eq!(asked(), 2);
+    assert_eq!(objects.cached(), 0);
+    assert_eq!(
+        objects.repo_of(Kind::GitLab, "gitlab.com", 443, "gid://gitlab/Milestone/9"),
+        None
+    );
+    assert_eq!(asked(), 4);
+    // Two noes: no milestone of the run's, held.
+    assert_eq!(
+        objects.repo_answer(Kind::GitLab, "gitlab.com", 443, "gid://gitlab/Milestone/7"),
+        Ok(None)
+    );
+    assert_eq!(asked(), 6);
+    assert_eq!(objects.cached(), 1);
+    assert_eq!(
+        objects.repo_of(Kind::GitLab, "gitlab.com", 443, "gid://gitlab/Milestone/7"),
+        None
+    );
+    assert_eq!(asked(), 6, "held");
+}
+
+// ---- row 16 by GraphQL ----
+
+fn merge_request_from(branch: &str, extra: &str) -> Outcome {
+    graphql(&format!(
+        "mutation{{ mergeRequestCreate(input:{{projectPath:\"{MINE}\", sourceBranch:\"{branch}\", targetBranch:\"main\", title:\"t\"{extra}}}){{ errors mergeRequest {{ iid }} }} }}"
+    ))
+}
+
+#[test]
+fn row_16_a_graphql_merge_request_opens_from_a_branch_the_chat_holds_at_gitlabs_tip() {
+    let out = merge_request_from("work", "");
+    assert!(forwarded(&out), "{out:?}");
+}
+
+#[test]
+fn row_16_a_graphql_merge_request_fails_closed_on_another_tip_no_branch_or_no_answer() {
+    for branch in ["moved", "gone", "down"] {
+        let out = merge_request_from(branch, "");
+        assert!(refused(&out, Refusal::UnownedPullHead), "{branch}: {out:?}");
+    }
+}
+
+/// A branch the chat holds but did not push is not one it may ask GitLab to delete once merged.
+#[test]
+fn row_16_a_held_branch_the_chat_did_not_push_is_not_opened_to_be_deleted() {
+    for key in [
+        "removeSourceBranch",
+        "shouldRemoveSourceBranch",
+        "forceRemoveSourceBranch",
+    ] {
+        let out = merge_request_from("work", &format!(", {key}:true"));
+        assert!(refused(&out, Refusal::UnownedPullHead), "{key}: {out:?}");
+    }
+    let (out, _) = sent(
+        &format!("/api/v4/projects/{PROJECT_ID}/merge_requests"),
+        &serde_json::json!({
+            "source_branch": "work", "target_branch": "main", "title": "t",
+            "remove_source_branch": true,
+        }),
+    );
+    assert!(refused(&out, Refusal::UnownedPullHead), "{out:?}");
+}
+
+// ---- row 64: what a read by global id may select, and how it names its id ----
+
+#[test]
+fn row_64_a_read_by_global_id_does_not_walk_to_a_project_or_a_related_object() {
+    for document in [
+        "{ mergeRequest(id: \"gid://gitlab/MergeRequest/1\") { project { fullPath } } }",
+        "{ mergeRequest(id: \"gid://gitlab/MergeRequest/1\") { sourceProject { fullPath } } }",
+        "{ mergeRequest(id: \"gid://gitlab/MergeRequest/1\") { targetProject { fullPath } } }",
+        "{ note(id: \"gid://gitlab/Note/2\") { discussion { id } } }",
+        "{ issue(id: \"gid://gitlab/Issue/3\") { project { fullPath } } }",
+        "{ issue(id: \"gid://gitlab/Issue/3\") { relatedMergeRequests { nodes { iid } } } }",
+        "{ issue(id: \"gid://gitlab/Issue/3\") { blockedByIssues { nodes { iid } } } }",
+        "{ issue(id: \"gid://gitlab/Issue/3\") { movedTo { iid } } }",
+    ] {
+        let out = graphql(document);
+        assert!(
+            refused(&out, Refusal::GraphqlFieldNotCarried),
+            "{document}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn row_64_an_id_given_as_a_variable_is_placed_as_a_written_one_is() {
+    let document = "query($id: MergeRequestID!) { mergeRequest(id: $id) { title } }";
+    let out = graphql_with(
+        document,
+        serde_json::json!({ "id": "gid://gitlab/MergeRequest/1" }),
+    );
+    assert!(forwarded(&out), "{out:?}");
+    let out = graphql_with(
+        document,
+        serde_json::json!({ "id": "gid://gitlab/MergeRequest/90" }),
+    );
+    assert!(refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
+    let out = graphql_with(document, serde_json::json!({}));
+    assert!(refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
+}
+
+#[test]
+fn row_64_an_aliased_root_is_placed_and_two_roots_are_each_placed() {
+    let out = graphql("{ mine: issue(id: \"gid://gitlab/Issue/3\") { title } }");
+    assert!(forwarded(&out), "{out:?}");
+    let out = graphql(
+        "{ a: issue(id: \"gid://gitlab/Issue/3\") { title } b: mergeRequest(id: \"gid://gitlab/MergeRequest/1\") { title } }",
+    );
+    assert!(forwarded(&out), "{out:?}");
+    let out = graphql(
+        "{ a: issue(id: \"gid://gitlab/Issue/3\") { title } b: issue(id: \"gid://gitlab/Issue/92\") { title } }",
+    );
+    assert!(refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
 }

@@ -25,6 +25,11 @@
 //! - **Fail closed.** An id that is not a pull request, an issue or a milestone (#8360), one the
 //!   forge does not know, a forge that could not be reached, a credential that was not had, and an
 //!   id of a shape no forge mints answer `None`, and the core refuses the mutation as another repo.
+//! - **Cached per run, bounded** ([`MOST_CACHED`], oldest out first): a document names an id
+//!   twice (the hold and the merge stance read it again), and a chat repeats itself. A forge that
+//!   could not be asked is **not** cached, so the next request asks again. An answer is held
+//!   under the forge's host **and port**, as every lookup is asked: two forges on one hostname
+//!   at different ports never answer for each other.
 //!
 //! **On GitLab** (G9b-B, part of #7795) an object is named by its global id,
 //! `gid://gitlab/<Type>/<n>`, and the lookup places four types, each by the read GitLab has for
@@ -32,14 +37,12 @@
 //! under the `mergeRequest(id:)` and `note(id:)` roots; an issue by its full reference
 //! (`group/project#12`) under `issue(id:)`; and a milestone, which GitLab's GraphQL places in no
 //! project, by REST's `projects/<path>/milestones/<id>`, asked of each recorded project of the run
-//! on the host in turn, so the answer is GitLab's own "in this project" or its 404. A discussion
+//! on the host and port in turn, so the answer is GitLab's own "in this project" or its 404, and
+//! the milestone's `project_id` must be that project's recorded forge id. A discussion
 //! has no root that reads it by id, so a `gid://gitlab/Discussion/…` is not placed and stays
 //! refused (REST's discussion routes name their project). Any other type, an id of another shape,
 //! a project path that is not one, an answer whose type is not the one asked for, an answer of
 //! errors and no object, and a forge that could not be asked all fail closed as on GitHub.
-//! - **Cached per run, bounded** ([`MOST_CACHED`], oldest out first): a document names an id
-//!   twice (the hold and the merge stance read it again), and a chat repeats itself. A forge that
-//!   could not be asked is **not** cached, so the next request asks again.
 //!
 //! **A pull request's head** ([`ObjectRepo::pull_head`]) is asked the same way, for update-branch
 //! and a GitLab rebase, which write to the head (#7494, #7526): `headRefName`, `headRefOid` and
@@ -313,7 +316,7 @@ impl ForgeLookup {
                 let project = gitlab_path_in(&request.repo)?;
                 let path = format!("projects/{}/milestones/{number}", quote(&project));
                 return Ok(match self.read(request, &path)? {
-                    Some(answer) if gitlab_milestone_in(&answer, number)? => {
+                    Some(answer) if gitlab_milestone_in(&answer, number, request.repo_id)? => {
                         Some(Node::new(project, "Milestone"))
                     }
                     _ => None,
@@ -458,11 +461,15 @@ fn gitlab_tip_in(answer: &str, branch: &str) -> Result<Option<String>, String> {
 }
 
 /// Whether GitLab's answer for `projects/<path>/milestones/<number>` is that milestone, of that
-/// project: its own `id`, and a `project_id` (a group's milestone has none).
-fn gitlab_milestone_in(answer: &str, number: u64) -> Result<bool, String> {
+/// project: its own `id`, and a `project_id` that is the recorded project's own forge id
+/// (`project`). A group's milestone has no `project_id`, and a project whose id was not recorded
+/// places none: both are refused.
+fn gitlab_milestone_in(answer: &str, number: u64, project: Option<u64>) -> Result<bool, String> {
     let json: serde_json::Value = serde_json::from_str(answer)
         .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
-    Ok(json["id"].as_u64() == Some(number) && json["project_id"].as_u64().is_some())
+    Ok(json["id"].as_u64() == Some(number)
+        && project.is_some()
+        && json["project_id"].as_u64() == project)
 }
 
 /// The node GitLab's answer to a read by global id names: the object's type, which must be the
@@ -637,12 +644,16 @@ fn is_node_id(id: &str) -> bool {
 /// Answers kept, newest last: a map and the order its keys went in.
 #[derive(Default)]
 struct Cache {
-    answers: HashMap<(String, String), Option<Node>>,
-    order: VecDeque<(String, String)>,
+    answers: HashMap<CacheKey, Option<Node>>,
+    order: VecDeque<CacheKey>,
 }
 
+/// What an answer is held under: the forge's host (lower case) and port, and the id. Two forges
+/// on one hostname at different ports never answer for each other.
+type CacheKey = (String, u16, String);
+
 impl Cache {
-    fn put(&mut self, key: (String, String), answer: Option<Node>) {
+    fn put(&mut self, key: CacheKey, answer: Option<Node>) {
         if self.answers.insert(key.clone(), answer).is_none() {
             self.order.push_back(key);
         }
@@ -684,13 +695,14 @@ impl RunObjects {
 }
 
 impl RunObjects {
-    /// The node `node_id` is, on `host`, as [`ObjectRepo::repo_of`] answers it, but with
+    /// The node `node_id` is, on `host:port`, as [`ObjectRepo::repo_of`] answers it, but with
     /// [`Unanswered`] where the forge did not answer, which is never cached: a held merge tells
     /// the chat to ask again (#8685).
     fn repo_answer(
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         node_id: &str,
     ) -> Result<Option<Node>, Unanswered> {
         let gitlab = gitlab_object(node_id);
@@ -701,7 +713,7 @@ impl RunObjects {
         if !placed {
             return Ok(None);
         }
-        let key = (host.to_ascii_lowercase(), node_id.to_owned());
+        let key = (host.to_ascii_lowercase(), port, node_id.to_owned());
         if let Some(answer) = self
             .cache
             .lock()
@@ -714,11 +726,11 @@ impl RunObjects {
         // Not held across the network: another request may ask meanwhile, and both answers are
         // the forge's.
         let answer = if matches!(gitlab, Some((GitLabObject::Milestone, _))) {
-            self.milestone_answer(kind, host, node_id)?
+            self.milestone_answer(kind, host, port, node_id)?
         } else {
-            // The credential is the one a recorded repo of this run on that host is given; a host
-            // the run has no repo on is nobody's to ask.
-            let Some(request) = self.request_on(kind, host) else {
+            // The credential is the one a recorded repo of this run on that host and port is
+            // given; a forge the run has no repo on is nobody's to ask.
+            let Some(request) = self.request_on(kind, host, port) else {
                 return Ok(None);
             };
             self.lookup
@@ -733,21 +745,18 @@ impl RunObjects {
     }
 
     /// **A GitLab milestone**, which GitLab places in a project only when asked of that project:
-    /// each recorded project of this run on `host` is asked in its own terms, and the first that
-    /// holds it names it. None that does is `None`; one that could not be asked, where none said
-    /// yes, is [`Unanswered`].
+    /// each recorded project of this run on `host:port` is asked in its own terms, and the first
+    /// that holds it names it. None that does is `None`; one that could not be asked, where none
+    /// said yes, is [`Unanswered`].
     fn milestone_answer(
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         node_id: &str,
     ) -> Result<Option<Node>, Unanswered> {
         let mut unanswered = false;
-        for repo in self
-            .repos
-            .iter()
-            .filter(|r| r.kind() == kind && r.host().eq_ignore_ascii_case(host))
-        {
+        for repo in self.repos.iter().filter(|r| on(r, kind, host, port)) {
             match self.lookup.repo_of_node(&self.request_for(repo), node_id) {
                 Ok(Some(node)) if node.repo == repo.path() => return Ok(Some(node)),
                 Ok(_) => {}
@@ -761,16 +770,14 @@ impl RunObjects {
         }
     }
 
-    /// The credential's terms for a recorded repo of this run on `host`, if it has one.
+    /// The credential's terms for a recorded repo of this run on `host:port`, if it has one.
     fn request_on(
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
     ) -> Option<CredentialRequest> {
-        let repo = self
-            .repos
-            .iter()
-            .find(|r| r.kind() == kind && r.host().eq_ignore_ascii_case(host))?;
+        let repo = self.repos.iter().find(|r| on(r, kind, host, port))?;
         Some(self.request_for(repo))
     }
 
@@ -787,21 +794,28 @@ impl RunObjects {
     }
 }
 
+/// Whether `repo` is a recorded repo of `kind` on `host:port`: the host case-folded, the port
+/// exact, as the core reads a request's forge.
+fn on(repo: &AllowedRepo, kind: purlis_core::forge::proxy::Kind, host: &str, port: u16) -> bool {
+    repo.kind() == kind && repo.host().eq_ignore_ascii_case(host) && repo.port() == port
+}
+
 impl ObjectRepo for RunObjects {
     fn pull_of(
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         // Only a pull request has a number: another node costs no second read.
         let Some(Node { repo, .. }) = self
-            .repo_answer(kind, host, node_id)?
+            .repo_answer(kind, host, port, node_id)?
             .filter(|node| node.typename == "PullRequest")
         else {
             return Ok(None);
         };
-        let Some(request) = self.request_on(kind, host) else {
+        let Some(request) = self.request_on(kind, host, port) else {
             return Ok(None);
         };
         let number = self
@@ -815,21 +829,23 @@ impl ObjectRepo for RunObjects {
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         node_id: &str,
     ) -> Option<Node> {
-        self.repo_answer(kind, host, node_id).ok().flatten()
+        self.repo_answer(kind, host, port, node_id).ok().flatten()
     }
 
     fn pull_head(
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         pull: PullRef<'_>,
     ) -> Option<PullHead> {
         if matches!(pull, PullRef::Node(id) if !is_node_id(id)) {
             return None;
         }
-        let request = self.request_on(kind, host)?;
+        let request = self.request_on(kind, host, port)?;
         self.lookup.pull_head(&request, pull).ok().flatten()
     }
 
@@ -837,10 +853,11 @@ impl ObjectRepo for RunObjects {
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         repo: &str,
         branch: &str,
     ) -> Option<String> {
-        let request = self.request_on(kind, host)?;
+        let request = self.request_on(kind, host, port)?;
         self.lookup
             .branch_tip(&request, repo, branch)
             .ok()
