@@ -2052,7 +2052,9 @@ fn transfer_of(command: &Command) -> Option<u64> {
 fn ended_under(transfer: u64, why: &CallError) {
     let cause = match why {
         CallError::Refused(_) => return,
-        CallError::Closed(cause) | CallError::Unexpected(cause) => cause.as_str(),
+        CallError::Closed(cause) => cause.as_str(),
+        // Its text is what the other end sent, which may name anything: a fixed word only.
+        CallError::Unexpected(_) => "an answer the protocol does not have",
     };
     tracing::warn!(
         target: crate::code::CODE_TRANSFER_LOG,

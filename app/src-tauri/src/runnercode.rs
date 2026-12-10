@@ -123,8 +123,8 @@ pub(crate) struct Bound {
 }
 
 /// [`Bound`] for a link the window keeps under `named` (`<pool>`, or `<pool>/<runner>`), whose
-/// host said it is `reached` (its runner's name in the pool), read from the runners kept in
-/// `pools_in`.
+/// host said it is `reached` (its runner's name in the pool), from one reading of the runners
+/// kept in `pools_in`: `unknown` for both where there is none or it cannot be read.
 pub(crate) fn bound_of(
     pools_in: Option<&Path>,
     named: Option<&str>,
@@ -138,31 +138,19 @@ pub(crate) fn bound_of(
     };
     let (pool, runner) = named.split_once('/').unwrap_or((named, named));
     let runner = reached.unwrap_or(runner);
-    let kind = pools_in.map_or("unknown", |config| {
-        use purlis_core::runners;
-        if runners::cluster_pools(config).is_ok_and(|kept| kept.iter().any(|it| it.name() == pool))
-        {
-            return "cluster";
-        }
-        match runners::pools(config)
-            .ok()
-            .and_then(|kept| kept.into_iter().find(|it| it.name() == pool))
-        {
-            Some(it) if it.on_another_machine() => "remote-docker",
-            Some(_) => "docker",
-            None => "unknown",
-        }
-    });
-    let successor = || {
-        pools_in
-            .and_then(|config| purlis_core::runners::read(config).ok())
-            .is_some_and(|kept| kept.iter().any(|it| it.name() == runner && it.of.is_some()))
+    let Some(bearing) =
+        pools_in.and_then(|config| purlis_core::runners::bearing(config, pool, runner).ok())
+    else {
+        return Bound {
+            pool: "unknown",
+            runner: "unknown",
+        };
     };
     Bound {
-        pool: kind,
+        pool: bearing.pool,
         runner: if runner.starts_with("fresh-") {
             "fresh"
-        } else if successor() {
+        } else if bearing.successor {
             "successor"
         } else {
             "kept"
@@ -170,14 +158,49 @@ pub(crate) fn bound_of(
     }
 }
 
+/// **This app run's id in its transfer lines** (#9338): drawn once, at random, because a
+/// transfer's number starts again at each run and on each desktop, so the number alone does not
+/// tell two runs' transfers apart.
+fn run_id() -> u64 {
+    static RUN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *RUN.get_or_init(|| {
+        let mut bytes = [0u8; 8];
+        // Without the system's randomness the run is still told by its time.
+        if getrandom::fill(&mut bytes).is_err() {
+            bytes = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| {
+                    since.as_secs().rotate_left(32) ^ u64::from(since.subsec_nanos())
+                })
+                .to_le_bytes();
+        }
+        u64::from_le_bytes(bytes)
+    })
+}
+
+/// **Whether this app run has started a code transfer to `runner` before** (#9338), and notes
+/// that it has now: what tells a successor or a runner made again, empty, from one kept and sent
+/// to all along, whose kind alone reads the same.
+fn sent_before(runner: &str) -> bool {
+    static SENT: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut sent = SENT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    !sent.insert(runner.to_owned())
+}
+
 /// **The window's line for transfer `transfer`, as it starts** (#9338): where it goes, by kind,
-/// under the number the runner's host and the relay name it by.
-pub(crate) fn said_starting(transfer: u64, bound: Bound) {
+/// under the number the runner's host and the relay name it by, with this run's id and whether
+/// this run sent to `runner` (its key, never logged) before.
+pub(crate) fn said_starting(transfer: u64, bound: Bound, runner: &str) {
     tracing::info!(
         target: purlis_host::CODE_TRANSFER_LOG,
         transfer,
+        run = format_args!("{:016x}", run_id()),
         pool_kind = bound.pool,
         runner_kind = bound.runner,
+        sent_before = sent_before(runner),
         "purlis: this window started a code transfer"
     );
 }

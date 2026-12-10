@@ -3142,6 +3142,39 @@ pub fn cluster_pools(config_root: &Path) -> Result<Vec<ClusterPool>, Refused> {
     Ok(load(config_root)?.clusters)
 }
 
+/// **What one reading of the file says of a pool and one of its runners** (#9338): the words a
+/// code transfer's line gives them, read once per transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bearing {
+    /// `cluster`, `remote-docker` or `docker`; `unknown` where no pool of the name is kept.
+    pub pool: &'static str,
+    /// Whether a runner of the name is kept as one made beside the pool's runner after an
+    /// update ([`Kept::of`] set).
+    pub successor: bool,
+}
+
+/// [`Bearing`] of `pool` and `runner` under `config_root`, from one reading of the file;
+/// refused where it cannot be read.
+pub fn bearing(config_root: &Path, pool: &str, runner: &str) -> Result<Bearing, Refused> {
+    let held = load(config_root)?;
+    let kind = if held.clusters.iter().any(|kept| kept.name() == pool) {
+        "cluster"
+    } else {
+        match held.pools.iter().find(|kept| kept.name() == pool) {
+            Some(kept) if kept.on_another_machine() => "remote-docker",
+            Some(_) => "docker",
+            None => "unknown",
+        }
+    };
+    Ok(Bearing {
+        pool: kind,
+        successor: held
+            .runners
+            .iter()
+            .any(|kept| kept.name() == runner && kept.of.is_some()),
+    })
+}
+
 /// The cluster pools' runners kept under `config_root` (#3292).
 pub fn cluster_runners(config_root: &Path) -> Result<Vec<ClusterKept>, Refused> {
     Ok(load(config_root)?.cluster_runners)

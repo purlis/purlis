@@ -2926,6 +2926,16 @@ impl HostLink {
         self
     }
 
+    /// What this link's transfers are told apart by in [`crate::runnercode::said_starting`]: the
+    /// runner and the key its host proved, so a runner made again under its name counts anew.
+    fn sent_to(&self) -> &str {
+        self.reached
+            .as_deref()
+            .or(self.named.as_deref())
+            .or(self.pool.as_deref())
+            .unwrap_or("")
+    }
+
     /// **Where this link's transfers go, by kind** (#9338): its pool's and its runner's.
     fn bound(&self) -> crate::runnercode::Bound {
         crate::runnercode::bound_of(
@@ -3738,7 +3748,7 @@ impl HostLink {
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
     ) -> Result<T, NotSent> {
         let transfer = self.next_transfer();
-        crate::runnercode::said_starting(transfer, self.bound());
+        crate::runnercode::said_starting(transfer, self.bound(), self.sent_to());
         let stream = self.stream_for(transfer);
         let SendHeld {
             most,
@@ -3809,7 +3819,7 @@ impl HostLink {
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
     ) -> Result<(T, u64), String> {
         let transfer = self.next_transfer();
-        crate::runnercode::said_starting(transfer, self.bound());
+        crate::runnercode::said_starting(transfer, self.bound(), self.sent_to());
         let stream = self.stream_for(transfer);
         let most = self.most_bundle_bytes;
         let asked = ask(Arc::clone(&self.client), transfer);

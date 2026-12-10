@@ -945,7 +945,10 @@ async fn a_link_cut_under_a_code_transfer_logs_its_cause() {
     let said = String::from_utf8_lossy(&lock(&logged.0)).into_owned();
     let line = said
         .lines()
-        .find(|line| line.contains("purlis::code_transfer") && line.contains("transfer=7"))
+        .find(|line| {
+            line.contains("purlis::code_transfer")
+                && line.split_whitespace().any(|word| word == "transfer=7")
+        })
         .unwrap_or_else(|| panic!("no line of transfer 7 in:\n{said}"));
     assert!(line.contains("WARN"), "{line}");
     let cause = line

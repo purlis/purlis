@@ -1839,10 +1839,157 @@ fn a_send_logs_its_pool_and_runner_kind() {
             .lines()
             .find(|line| {
                 line.contains("purlis::code_transfer")
-                    && line.contains(&format!("transfer={transfer} "))
+                    && line
+                        .split_whitespace()
+                        .any(|word| word == format!("transfer={transfer}"))
             })
             .unwrap_or_else(|| panic!("no line of transfer {transfer} in:\n{said}"));
         assert!(line.contains("pool_kind=\"docker\""), "{line}");
         assert!(line.contains("runner_kind=\"fresh\""), "{line}");
+        assert!(line.contains(" run="), "{line}");
+        assert!(line.contains(" sent_before="), "{line}");
     }
+}
+
+/// **A transfer's kinds, row by row** (#9338): each kind of pool and of runner the window's line
+/// names, read from one `runners.json`, and `unknown` for both where it cannot be read.
+#[cfg(unix)]
+#[test]
+fn a_transfer_names_each_kind_of_pool_and_runner() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let runner = |name: &str| {
+        serde_json::json!({
+            "name": name, "pool": "docker", "container": "a".repeat(64), "image": IMAGE,
+            "user": "10001:10001", "home": "/nonexistent-home/purlis",
+            "device": "01JB0RUNNER0000000000000000", "key": "12".repeat(32), "paired": 1,
+        })
+    };
+    let mut successor = runner("builds-01234567");
+    successor["of"] = "builds".into();
+    successor["device"] = "01JB0RUNNER0000000000000001".into();
+    successor["key"] = "34".repeat(32).into();
+    successor["container"] = "b".repeat(64).into();
+    let file = serde_json::json!({
+        "version": 1,
+        "pools": [
+            { "name": "builds", "kind": "docker", "image": IMAGE },
+            {
+                "name": "remote", "kind": "remote-docker", "image": IMAGE,
+                "route": "ssh://me@runners.example/var/run/docker.sock",
+                "pin": {
+                    "hostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINiGzfjDDJsgYLYCmdkf8Fel9sE6Ma14Y2+c33Y/qZ2n",
+                    "engine": "engine-b",
+                },
+            },
+            {
+                "name": "team", "kind": "cluster", "kubeconfig": "/nonexistent-home/.kube/config",
+                "context": "team", "pool": "default", "namespace": "ada",
+                "operatorKey": format!("ed25519:{}", "ab".repeat(32)),
+                "cluster": "3e9a4b2c-7d10-4f5e-8a6b-9c0d1e2f3a4b",
+                "holds": ["/opt/homebrew/bin/kubectl"],
+            },
+        ],
+        "runners": [runner("builds"), successor],
+    });
+    let keep = |config: &Path, text: &str| {
+        let path = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let kept = tempfile::tempdir().unwrap();
+    keep(kept.path(), &file.to_string());
+    let unreadable = tempfile::tempdir().unwrap();
+    keep(unreadable.path(), "not as purlis writes it");
+    let bound = |pool: &'static str, runner: &'static str| super::Bound { pool, runner };
+
+    let rows: [(
+        &str,
+        Option<&Path>,
+        Option<&str>,
+        Option<&str>,
+        super::Bound,
+    ); 8] = [
+        (
+            "kept",
+            Some(kept.path()),
+            Some("builds"),
+            Some("builds"),
+            bound("docker", "kept"),
+        ),
+        (
+            "successor",
+            Some(kept.path()),
+            Some("builds"),
+            Some("builds-01234567"),
+            bound("docker", "successor"),
+        ),
+        (
+            "fresh",
+            Some(kept.path()),
+            Some("team/fresh-01m7hnda"),
+            None,
+            bound("cluster", "fresh"),
+        ),
+        (
+            "cluster",
+            Some(kept.path()),
+            Some("team"),
+            None,
+            bound("cluster", "kept"),
+        ),
+        (
+            "remote-docker",
+            Some(kept.path()),
+            Some("remote"),
+            None,
+            bound("remote-docker", "kept"),
+        ),
+        (
+            "a pool not kept",
+            Some(kept.path()),
+            Some("gone"),
+            None,
+            bound("unknown", "kept"),
+        ),
+        (
+            "an unreadable runners.json",
+            Some(unreadable.path()),
+            Some("builds"),
+            Some("builds-01234567"),
+            bound("unknown", "unknown"),
+        ),
+        (
+            "a link to no pool",
+            Some(kept.path()),
+            None,
+            None,
+            bound("none", "none"),
+        ),
+    ];
+    assert_eq!(
+        purlis_core::runners::pools(kept.path())
+            .expect("the file is read as written")
+            .len(),
+        2
+    );
+    for (row, pools_in, named, reached, expected) in rows {
+        assert_eq!(super::bound_of(pools_in, named, reached), expected, "{row}");
+    }
+}
+
+/// **A runner sent to before in this run reads so, and one made again under its name does not**
+/// (#9338): the window tells them apart by the key its host proved.
+#[test]
+fn a_runner_reads_as_sent_before_only_once_this_run_sent_to_it() {
+    assert!(
+        !super::sent_before("builds/builds@9338aa"),
+        "the first send"
+    );
+    assert!(super::sent_before("builds/builds@9338aa"), "the second");
+    assert!(
+        !super::sent_before("builds/builds@9338bb"),
+        "the runner made again, its key new"
+    );
 }

@@ -904,7 +904,10 @@ async fn a_code_transfer_logs_its_start_bytes_and_take() {
     let said = log.said();
     let of_it: Vec<&str> = said
         .lines()
-        .filter(|line| line.contains("purlis::code_transfer") && line.contains("transfer=7"))
+        .filter(|line| {
+            line.contains("purlis::code_transfer")
+                && line.split_whitespace().any(|word| word == "transfer=7")
+        })
         .collect();
     let one = |what: &str| {
         of_it

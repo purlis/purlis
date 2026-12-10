@@ -56,8 +56,7 @@ purlis-session-protocol = { path = "../session-protocol", features = ["any-strea
 tempfile.workspace = true
 serde_json.workspace = true
 bytes = "1"
-# What the step guard wrote, read back (`steps`, #7182).
-tracing = "0.1"
+# What the step guard wrote, read back (`steps`, #7182); `tracing` itself is a dependency.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # `test-util`: a link renewed ahead of its limit, an hour on, in the runtime's virtual time.
 # `rt-multi-thread`: a view's stream and its end read on two workers at once (#8488).
