@@ -2608,7 +2608,7 @@ const SCENES: &[(&str, &str, &str)] = &[
 ];
 
 /// Every recording names a case of [`CASES`], by its stem with or without `.self_managed`, or
-/// is one of [`SCENES`], or is a GitHub lock scene of [`lock::SCENES`]. A self-managed override
+/// is one of [`SCENES`], or is one of the forge's lock scenes ([`lock::scenes`]). A self-managed override
 /// whose case was renamed would otherwise go unread, and the self-managed run would quietly fall
 /// back to the case's main recording.
 #[test]
@@ -2628,10 +2628,9 @@ fn every_recording_on_both_forges_names_a_case() {
             {
                 continue;
             }
-            if kind == "github"
-                && stem
-                    .strip_prefix("lock.")
-                    .is_some_and(|scene| lock::SCENES.contains(&scene))
+            if stem
+                .strip_prefix("lock.")
+                .is_some_and(|scene| lock::scenes(kind).contains(&scene))
             {
                 continue;
             }
@@ -4253,10 +4252,10 @@ mod network_log {
     ];
 
     /// Each case's recording, then its self-managed override where there is one, then the
-    /// forge's own [`SCENES`] and, on GitHub, its lock scenes ([`lock::SCENES`]), so a path only
+    /// forge's own [`SCENES`] and its lock scenes ([`lock::scenes`]), so a path only
     /// an override or a scene asks is checked too.
     fn paths(kind: &str) -> Vec<String> {
-        let lock_scenes: &[&str] = if kind == "github" { lock::SCENES } else { &[] };
+        let lock_scenes = lock::scenes(kind);
         let scenes = SCENES
             .iter()
             .filter(|(k, _, _)| *k == kind)

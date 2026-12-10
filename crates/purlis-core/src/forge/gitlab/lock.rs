@@ -1,0 +1,483 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **GitLab's reads into the lock facts** (G11, #7214, ADR 0128): who the sign-in is, the
+//! project's default branch and the sign-in's role in it, and the project's protected branches
+//! and protected tags (`docs/research/gitlab-ci-route.md`, row 13). [`facts`] turns GitLab's
+//! answers into the same [`Facts`] GitHub's reader fills, which [`crate::forge::lock::read`]
+//! reads; nothing here decides a state. Three calls and the pages of two lists per repo: `user`,
+//! the project, its protected branches, its protected tags.
+//!
+//! **A protected rule as a ruleset.** GitLab has no rulesets, enforcement modes or exclusions: a
+//! protected branch or tag rule is always in force, and it holds every ref it names still against
+//! anyone it does not list. So each rule is one active, repository-level [`Ruleset`] with every
+//! rule of [`RefRules`], and who it lists is its bypass list, read by meaning
+//! ([verify] against the fixture, as G10's probe settles):
+//!
+//! - **`push_access_levels`**: who may push to the branch, and create it by a push. Bypass
+//!   `always`.
+//! - **`merge_access_levels`**: who may merge into it, and create it from the web or the API.
+//!   Bypass by `pull_request`, unless the same actor may also push.
+//! - **`unprotect_access_levels`** (paid tiers; absent on Free, where it is the Maintainer role):
+//!   who may lift the rule itself. Bypass `always`.
+//! - **`create_access_levels`** of a protected tag: who may create a matching tag. Bypass
+//!   `always`.
+//! - **The Maintainer role**, on every rule: no rule holds its refs against a Maintainer. A
+//!   Maintainer may delete a protected tag, or a protected branch other than the default one,
+//!   from the web or the API whatever the rule lists; may make another branch the default and
+//!   then delete the old one; and on Free, where `unprotect_access_levels` is the Maintainer
+//!   role, may lift the rule itself. Bypass `always`.
+//!
+//! An entry names a role (`access_level` 30 Developer, 40 Maintainer, 60 Admin; 0 is no one), a
+//! user, a group or a deploy key. A role is named as a [`Actor::RepositoryRole`] of everyone who
+//! holds it, and as the person too where the sign-in holds it: GitLab answers no
+//! "can this sign-in bypass" of its own.
+//!
+//! **Which refs a rule names** is GitLab's to say: a rule's name is the branch or tag itself, or a
+//! wildcard where `*` stands for any run of characters, `/` included. G5 reads an include list
+//! with GitHub's glob meaning, where the same text can name other refs (GitLab's `**/*` names only
+//! refs holding a `/`; GitHub's, every ref), so no GitLab pattern is ever handed on as one:
+//!
+//! - **A branch rule** is matched here against the default branch and the publishing branches,
+//!   and names the ones it matches (`~DEFAULT_BRANCH`, or the full ref). A branch name holds no
+//!   `*`, `?`, `[` or `\` (`git check-ref-format`), so G5's glob reads it as itself.
+//! - **A tag rule** `*`, exactly, names every tag (`~ALL`). Any other names only some, so it
+//!   includes nothing the lock reads, and its pattern stays in the ruleset's name only: the lock
+//!   covers every tag, and such a rule never reads as covering them.
+//!
+//! **A read that fails is a fact, and it fails closed.** A refused or failed read (a sign-in
+//! below the role a list needs, a forge that did not answer) fills [`Facts::read`] with `Err`,
+//! which reads as cannot read, never as "nothing protected". So does an answer in words these
+//! types do not name (an access level GitLab may add, an entry naming nobody), a missing list,
+//! an empty one (GitLab answers "no one" as an entry of its own, so an empty list is one not
+//! shown), and a list that fills every page read.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use super::super::backend::{Asker, Caller};
+use super::super::lock::{
+    Actor, Bypass, BypassMode, Enforcement, Facts, Level, Protection, RefRules, Ruleset, SignIn,
+    Target,
+};
+use super::super::transport::Call;
+use super::super::{ForgeError, LIST_TIMEOUT, quote};
+
+/// Protected rules listed a page at a time: GitLab's largest page.
+const PER_PAGE: usize = 100;
+
+/// Pages of protected rules read before the list counts as unreadable rather than cut short.
+const PAGES: usize = 3;
+
+/// GitLab's access levels a protected rule can list.
+const DEVELOPER: u64 = 30;
+const MAINTAINER: u64 = 40;
+const ADMIN: u64 = 60;
+
+/// **The lock facts of `repo`** (`group/project`), as `caller`'s sign-in reads them.
+/// `publishing` names the branches that publish, which the lock must cover beside the default
+/// branch.
+pub(in crate::forge) fn facts(
+    asker: &Asker,
+    caller: &Caller,
+    repo: &str,
+    publishing: &[String],
+) -> Facts {
+    let (who_acts, read) = match who(asker, caller) {
+        Ok(person) => {
+            let read =
+                protection(asker, caller, repo, publishing, &person).map_err(|e| e.to_string());
+            (person.sign_in, read)
+        }
+        Err(e) => (
+            SignIn {
+                login: String::new(),
+            },
+            Err(e.to_string()),
+        ),
+    };
+    Facts {
+        repo: repo.to_owned(),
+        who_acts,
+        read,
+    }
+}
+
+/// The sign-in as a protected rule can name it: by its username, its numeric id, and the role
+/// it holds in the project.
+struct Person {
+    sign_in: SignIn,
+    id: u64,
+    /// The highest access level the sign-in holds in the project; an instance administrator's
+    /// is [`ADMIN`].
+    level: u64,
+}
+
+fn who(asker: &Asker, caller: &Caller) -> Result<Person, ForgeError> {
+    let doing = "reading who the sign-in is";
+    let user = asker.ask(caller, &Call::get("user", LIST_TIMEOUT), doing)?;
+    let login = user["username"]
+        .as_str()
+        .filter(|login| !login.is_empty())
+        .ok_or_else(|| ForgeError::new(format!("{doing}: GitLab named no username")))?;
+    let id = user["id"]
+        .as_u64()
+        .ok_or_else(|| ForgeError::new(format!("{doing}: GitLab named no id")))?;
+    Ok(Person {
+        sign_in: SignIn {
+            login: login.to_owned(),
+        },
+        id,
+        level: if user["is_admin"].as_bool() == Some(true) {
+            ADMIN
+        } else {
+            0
+        },
+    })
+}
+
+fn protection(
+    asker: &Asker,
+    caller: &Caller,
+    path: &str,
+    publishing: &[String],
+    person: &Person,
+) -> Result<Protection, ForgeError> {
+    let project = format!("projects/{}", quote(path));
+    let doing = format!("reading {path}");
+    let answer = asker.ask(caller, &Call::get(&project, LIST_TIMEOUT), &doing)?;
+    let default_branch = answer["default_branch"]
+        .as_str()
+        .filter(|branch| !branch.is_empty())
+        .ok_or_else(|| ForgeError::new(format!("{doing}: GitLab named no default branch")))?
+        .to_owned();
+    let person = Person {
+        sign_in: person.sign_in.clone(),
+        id: person.id,
+        level: person.level.max(
+            role_in(&answer["permissions"])
+                .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?,
+        ),
+    };
+
+    let mut rulesets = Vec::new();
+    let what = format!("the protected branches of {path}");
+    for rule in listed(
+        asker,
+        caller,
+        &format!("{project}/protected_branches"),
+        &what,
+    )? {
+        let ruleset = branch_rule(&rule, &default_branch, publishing, &person)
+            .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
+        rulesets.extend(ruleset);
+    }
+    let what = format!("the protected tags of {path}");
+    for rule in listed(asker, caller, &format!("{project}/protected_tags"), &what)? {
+        let ruleset = tag_rule(&rule, &person)
+            .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
+        rulesets.push(ruleset);
+    }
+
+    Ok(Protection {
+        default_branch,
+        publishing_branches: publishing.to_vec(),
+        rulesets,
+        classic: Vec::new(),
+        sign_in_can_bypass: None,
+    })
+}
+
+/// The sign-in's access level from a project's `permissions`: the higher of its own and its
+/// group's, either of which GitLab answers `null` where it holds none.
+fn role_in(permissions: &Value) -> Result<u64, String> {
+    if !permissions.is_object() {
+        return Err("GitLab did not say what the sign-in may do in it".to_owned());
+    }
+    let mut level = 0;
+    for access in ["project_access", "group_access"] {
+        match &permissions[access] {
+            Value::Null => {}
+            held => {
+                level = level.max(held["access_level"].as_u64().ok_or_else(|| {
+                    format!("GitLab named the sign-in's {access} with no access level")
+                })?);
+            }
+        }
+    }
+    Ok(level)
+}
+
+/// Every entry of a protected rules list, a page at a time. A list that fills every page read is
+/// unreadable rather than cut short.
+///
+/// A page shorter than [`PER_PAGE`] is the last: no header is read, as GitLab's other paged reads
+/// here do (the transports keep `link` but not `x-next-page`, and a recording keeps neither).
+/// That assumes GitLab serves the `per_page=100` asked for: a host that caps a page lower would
+/// end the list at its first page. GitLab documents 100 as its largest page; whether a host can
+/// cap it lower is G10's probe to settle (#9436).
+fn listed(asker: &Asker, caller: &Caller, api: &str, what: &str) -> Result<Vec<Value>, ForgeError> {
+    let doing = format!("reading {what}");
+    let mut all = Vec::new();
+    for page in 1..=PAGES {
+        let call = Call::get(
+            format!("{api}?per_page={PER_PAGE}&page={page}"),
+            LIST_TIMEOUT,
+        );
+        let answer = asker.ask(caller, &call, &doing)?;
+        let Value::Array(entries) = answer else {
+            return Err(ForgeError::new(format!("{doing}: GitLab answered no list")));
+        };
+        let full = entries.len() >= PER_PAGE;
+        all.extend(entries);
+        if !full {
+            return Ok(all);
+        }
+    }
+    Err(ForgeError::new(format!(
+        "{doing}: more than {} rules, more than purlis reads",
+        PER_PAGE * PAGES
+    )))
+}
+
+/// A protected branch rule as a [`Ruleset`] over the branches the lock covers that it names, or
+/// `None` where it names none of them.
+fn branch_rule(
+    rule: &Value,
+    default_branch: &str,
+    publishing: &[String],
+    person: &Person,
+) -> Result<Option<Ruleset>, String> {
+    let pattern = text(rule, "name")?;
+    let name = format!("protected branch {pattern}");
+    let mut include = Vec::new();
+    if gitlab_matches(pattern, default_branch) {
+        include.push("~DEFAULT_BRANCH".to_owned());
+    }
+    for branch in publishing {
+        if branch != default_branch && gitlab_matches(pattern, branch) {
+            include.push(format!("refs/heads/{branch}"));
+        }
+    }
+    let mut bypass = Bypassers::default();
+    bypass.add(
+        levels(rule, "push_access_levels", &name)?,
+        BypassMode::Always,
+        person,
+        &name,
+    )?;
+    bypass.add(
+        levels(rule, "merge_access_levels", &name)?,
+        BypassMode::PullRequest,
+        person,
+        &name,
+    )?;
+    bypass.unprotect(rule, person, &name)?;
+    if include.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(ruleset(name, Target::Branch, include, bypass)))
+}
+
+/// A protected tag rule as a [`Ruleset`]: GitLab's `*` names every tag (`~ALL`). Any other
+/// pattern names only some and includes nothing: handed on, G5 would read it with GitHub's
+/// meaning, where GitLab's `**/*` (only tags holding a `/`) names every tag.
+fn tag_rule(rule: &Value, person: &Person) -> Result<Ruleset, String> {
+    let pattern = text(rule, "name")?;
+    let name = format!("protected tags {pattern}");
+    let include = if pattern == "*" {
+        vec!["~ALL".to_owned()]
+    } else {
+        Vec::new()
+    };
+    let mut bypass = Bypassers::default();
+    bypass.add(
+        levels(rule, "create_access_levels", &name)?,
+        BypassMode::Always,
+        person,
+        &name,
+    )?;
+    bypass.unprotect(rule, person, &name)?;
+    Ok(ruleset(name, Target::Tag, include, bypass))
+}
+
+fn ruleset(name: String, target: Target, include: Vec<String>, bypass: Bypassers) -> Ruleset {
+    Ruleset {
+        name,
+        level: Level::Repository,
+        target,
+        enforcement: Enforcement::Active,
+        rules: RefRules::ALL,
+        include,
+        exclude: Vec::new(),
+        bypass: Some(bypass.into_list()),
+    }
+}
+
+/// Who gets past one rule, each by the strongest mode any of its lists gives them.
+#[derive(Default)]
+struct Bypassers(BTreeMap<Actor, BypassMode>);
+
+impl Bypassers {
+    /// Each actor `entries` names, by `mode`; where an entry names a role the sign-in holds, the
+    /// person too.
+    fn add(
+        &mut self,
+        entries: &[Value],
+        mode: BypassMode,
+        person: &Person,
+        rule: &str,
+    ) -> Result<(), String> {
+        for entry in entries {
+            for actor in actors_of(entry, person, rule)? {
+                self.put(actor, mode);
+            }
+        }
+        Ok(())
+    }
+
+    /// Who may lift the rule, or delete what it protects: its `unprotect_access_levels` where
+    /// GitLab lists them, and the Maintainer role always (the module's doc says why).
+    fn unprotect(&mut self, rule: &Value, person: &Person, name: &str) -> Result<(), String> {
+        match &rule["unprotect_access_levels"] {
+            Value::Null => {}
+            _ => {
+                let entries = levels(rule, "unprotect_access_levels", name)?;
+                self.add(entries, BypassMode::Always, person, name)?;
+            }
+        }
+        for actor in role(MAINTAINER, person, name)? {
+            self.put(actor, BypassMode::Always);
+        }
+        Ok(())
+    }
+
+    fn put(&mut self, actor: Actor, mode: BypassMode) {
+        let kept = self.0.entry(actor).or_insert(mode);
+        if mode == BypassMode::Always {
+            *kept = BypassMode::Always;
+        }
+    }
+
+    fn into_list(self) -> Vec<Bypass> {
+        self.0
+            .into_iter()
+            .map(|(actor, mode)| Bypass { actor, mode })
+            .collect()
+    }
+}
+
+/// One of a rule's access level lists. A list missing, or empty, is not shown: GitLab answers
+/// "no one" as an entry of its own (`access_level` 0), so it never shows a kept rule's list empty.
+fn levels<'a>(rule: &'a Value, list: &str, name: &str) -> Result<&'a [Value], String> {
+    match &rule[list] {
+        Value::Array(entries) if !entries.is_empty() => Ok(entries),
+        Value::Array(_) => Err(format!("{name} shows its {list} empty")),
+        _ => Err(format!("{name} names no {list}")),
+    }
+}
+
+/// Who one access level entry names: a user, a group or a deploy key by its id (the user by
+/// login where it is the sign-in), or else a role, which is no one at level 0.
+fn actors_of(entry: &Value, person: &Person, rule: &str) -> Result<Vec<Actor>, String> {
+    if let Some(id) = entry["user_id"].as_u64() {
+        return Ok(vec![if id == person.id {
+            Actor::User(person.sign_in.login.clone())
+        } else {
+            Actor::User(format!("user {id}"))
+        }]);
+    }
+    if let Some(id) = entry["group_id"].as_u64() {
+        return Ok(vec![Actor::Team(format!("group {id}"))]);
+    }
+    if entry["deploy_key_id"].as_u64().is_some() {
+        return Ok(vec![Actor::DeployKey]);
+    }
+    let level = entry["access_level"]
+        .as_u64()
+        .ok_or_else(|| format!("{rule} lists an entry that names no one purlis knows"))?;
+    role(level, person, rule)
+}
+
+/// Everyone who holds at least the role `level`, and the person where the sign-in does.
+fn role(level: u64, person: &Person, rule: &str) -> Result<Vec<Actor>, String> {
+    let name = match level {
+        0 => return Ok(Vec::new()),
+        DEVELOPER => "developer",
+        MAINTAINER => "maintainer",
+        ADMIN => "admin",
+        other => {
+            return Err(format!(
+                "{rule} lists an access level purlis does not know: {other}"
+            ));
+        }
+    };
+    let mut actors = vec![Actor::RepositoryRole(name.to_owned())];
+    if person.level >= level {
+        actors.push(Actor::User(person.sign_in.login.clone()));
+    }
+    Ok(actors)
+}
+
+/// Whether a protected rule's name names `branch`, as GitLab reads it: the name itself, or, with
+/// a `*`, a wildcard where each `*` stands for any run of characters, `/` included, matched
+/// against the whole name and case-sensitively.
+fn gitlab_matches(pattern: &str, branch: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = branch.strip_prefix(first) else {
+        return false;
+    };
+    let parts: Vec<&str> = parts.collect();
+    let Some((last, middle)) = parts.split_last() else {
+        return rest.is_empty();
+    };
+    for part in middle {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.len() >= last.len() && rest.ends_with(last)
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    value[key]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| format!("GitLab named no {key} of a protected rule"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gitlab_wildcard_stands_for_any_run_of_characters_slashes_included() {
+        for (pattern, branch, matches) in [
+            ("main", "main", true),
+            ("main", "main2", false),
+            ("main", "Main", false),
+            ("release/*", "release/1.0", true),
+            ("release/*", "release/v1/next", true),
+            ("release/*", "release", false),
+            ("*-stable", "16-stable", true),
+            ("*-stable", "16-stable-x", false),
+            ("*gitlab*", "my-gitlab-branch", true),
+            ("*", "anything/at/all", true),
+            ("a*a", "a", false),
+            ("a*a", "aa", true),
+            ("a*b*c", "a-c-b-c", true),
+            ("a*b*c", "acb", false),
+            ("rel?", "rel1", false),
+            ("rel?", "rel?", true),
+        ] {
+            assert_eq!(
+                gitlab_matches(pattern, branch),
+                matches,
+                "{pattern} against {branch}"
+            );
+        }
+    }
+}
