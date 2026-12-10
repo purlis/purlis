@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796931005239,
+  "lastUpdate": 1796932488310,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75180,6 +75180,48 @@ window.BENCHMARK_DATA = {
             "value": 101.38663549999998,
             "unit": "ms",
             "extra": "median of 5 runs: 100.962, 101.244, 101.387, 101.580, 102.471 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "39264884c782ed6c842738c6ff578a5a30d5fece",
+          "message": "Merge hold: no retarget while a merge ask waits, the base read again before the merge and after it (#9444) (#9450)\n\n* Merge hold: a press that finds the base moved asks again, even once it moves back (#7213)\n\nThe ask was already keyed on the request's base (Q239) and the press reads it fresh, refusing a\nmoved base and a failed read. But a press refused for a moved base kept the ask's asked mark, so\na chat that retargets the base and puts it back between presses could have the next press merge\nwithout the person being asked again. The refusal now takes the mark away.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FQPVX7EYZHJTX51FDCDCYF\nPurlis-Persona: steward\n\n* Merge hold: no retarget while a merge ask waits, the base read again before the merge and after it (#9444, part of #7133)\n\nThe forge route refuses a chat's base change on a request a merge ask\nwaits on (GitHub REST and updatePullRequest, GitLab REST and\nmergeRequestUpdate), asking the app's merge holds at each such edit and\nrefusing one it cannot name. The press reads the base again just before\nthe merge or enqueue call, and after a merge reads what it merged into,\ntelling the person when it is another base. The viewed mark is keyed on\nhead and base. Adds the guard oracle's whole-list marker, which the next\ncommit removes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FSWXD0JQV4KKZ67YF1KJY6\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (part of #9444's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FSWXD0JQV4KKZ67YF1KJY6\nPurlis-Persona: steward\n\n* Merge hold: the waiting-ask lookup takes the forge's port, after #9446 (#9444)\n\n#9446 gave the route's object lookups the forge's port. The retarget\ncheck passes it to the node lookup, and to the app's waiting-ask lookup\ntoo, since a forge off port 443 is named host:port. Adds the guard\noracle's whole-list marker again, which the next commit removes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FSWXD0JQV4KKZ67YF1KJY6\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (part of #9444's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FSWXD0JQV4KKZ67YF1KJY6\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (part of #9444's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FSWXD0JQV4KKZ67YF1KJY6\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (part of #9444's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FSWXD0JQV4KKZ67YF1KJY6\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (part of #9444's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FSWXD0JQV4KKZ67YF1KJY6\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (part of #9444's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FSWXD0JQV4KKZ67YF1KJY6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T19:10:23Z",
+          "tree_id": "e4fb4982a92bea47048a51678f2458b5b7e445bb",
+          "url": "https://github.com/purlis/purlis/commit/39264884c782ed6c842738c6ff578a5a30d5fece"
+        },
+        "date": 1796932477190,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6845140000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.664, 0.672, 0.685, 0.701, 0.706 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.566288,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.464, 16.472, 16.566, 16.567, 16.760 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2477315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.430, 101.734, 102.248, 102.466, 102.608 ms"
           }
         ]
       }
