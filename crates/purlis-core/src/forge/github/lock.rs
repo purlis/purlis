@@ -116,7 +116,7 @@ fn protection(
         else {
             continue;
         };
-        if ruleset.rules.update
+        if ruleset.rules.restricts_some_ref(ruleset.target)
             && ruleset.enforcement == Enforcement::Active
             && let Some(can) = can_bypass
         {

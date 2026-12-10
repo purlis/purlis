@@ -108,6 +108,17 @@ impl RefRules {
     fn restrict(self, r: &Ref) -> bool {
         self.update && self.deletion && (self.creation || matches!(r, Ref::DefaultBranch(_)))
     }
+
+    /// Whether these rules, in a ruleset targeting `target`, restrict any ref it could target,
+    /// by the same reading as [`RefRules::restrict`]: a branch ruleset restricts at least the
+    /// default branch, a tag ruleset the tags. One that restricts none locks nothing, so whether
+    /// the sign-in can bypass it says nothing about the lock.
+    pub fn restricts_some_ref(self, target: Target) -> bool {
+        self.restrict(&match target {
+            Target::Branch => Ref::DefaultBranch(""),
+            Target::Tag => Ref::Tags,
+        })
+    }
 }
 
 /// Where a ruleset was set.

@@ -9,8 +9,9 @@
 //!
 //! The recordings are `tests/forge_contract/github/lock.<scene>.json`, each listed in [`SCENES`].
 //! `user` and the repo are recorded from github.com (purlis/purlis, trimmed, the sign-in's login
-//! and id replaced by a stand-in); the rulesets and branch protection are hand-written from GitHub's documented shape, as each recording's
-//! `source` says, because a chat's forge route refuses those reads.
+//! and id replaced by a stand-in); the rulesets and branch protection are hand-written from
+//! GitHub's documented shape, as each recording's `source` says, because a chat's forge route
+//! refuses those reads.
 
 use super::*;
 use purlis_core::forge::lock::{
@@ -49,6 +50,7 @@ pub(crate) const SCENES: &[&str] = &[
     "restrictions",
     "allowance_list_missing",
     "organization_empty",
+    "admin_empty_list",
 ];
 
 const REPO: &str = "purlis/purlis";
@@ -540,6 +542,22 @@ fn a_github_organization_ruleset_with_an_empty_bypass_list_reads_unread() {
             open(vec![Gap::OrganizationRulesetUnread {
                 ruleset: "purlis org: branches".to_owned()
             }])
+        );
+    }
+}
+
+/// B2: GitHub may answer a sign-in that cannot edit a repository ruleset an empty bypass list,
+/// so a non-admin's empty list is not shown, never "nobody bypasses". With main's classic
+/// protection answered `Branch not protected`, nothing but that rule keeps it from reading
+/// locked.
+#[test]
+fn a_non_admins_empty_repository_bypass_list_never_reads_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "admin_empty_list",
+            how,
+            &["bypass list of ruleset purlis: branches", "not shown"],
         );
     }
 }

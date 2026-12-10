@@ -4239,12 +4239,19 @@ mod network_log {
     ];
 
     /// Each case's recording, then its self-managed override where there is one, then the
-    /// forge's own [`SCENES`], so a path only an override or a scene asks is checked too.
+    /// forge's own [`SCENES`] and, on GitHub, its lock scenes ([`lock::SCENES`]), so a path only
+    /// an override or a scene asks is checked too.
     fn paths(kind: &str) -> Vec<String> {
+        let lock_scenes: &[&str] = if kind == "github" { lock::SCENES } else { &[] };
         let scenes = SCENES
             .iter()
             .filter(|(k, _, _)| *k == kind)
-            .map(|(_, case, scene)| recording(kind, &format!("{case}.{scene}")));
+            .map(|(_, case, scene)| recording(kind, &format!("{case}.{scene}")))
+            .chain(
+                lock_scenes
+                    .iter()
+                    .map(|scene| recording(kind, &format!("lock.{scene}"))),
+            );
         CASES
             .iter()
             .flat_map(|case| {
