@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796870440962,
+  "lastUpdate": 1796870796643,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74550,6 +74550,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4861425,
             "unit": "ms",
             "extra": "median of 5 runs: 100.349, 101.075, 101.486, 102.305, 102.437 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b77c6201f9432b179cc0c4bca990ca4d1941fe67",
+          "message": "The forge lock state as a pure function, matching refs as GitHub does (G5, part of #7207) (#9413)\n\n* The forge lock state as a pure function over the recorded facts (G5, part of #7207)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EBDD9C27BRE431Z2KM0SZJ\nPurlis-Persona: steward\n\n* Lock: match refs as GitHub's fnmatch does, and fail closed on excludes (G5 fix round, part of #7207)\n\n- **/ opening a segment matches zero or more directories; any other ** is one *.\n- Patterns match the full ref (refs/heads/<branch>); an exclude that does not\n  parse excludes, an include that does not parse targets nothing.\n- Only ~ALL and refs/tags/**/* cover every tag.\n- NotEnforced and ExcludedRef name the ref left uncovered, OtherBypassActor\n  its mode, so an acceptance cannot hide a later gap.\n- AutoMergeEnable (A1) is a residual; an empty default branch cannot be read;\n  a reader never guesses an unknown enforcement, actor or mode.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EE1N84CH26CF8JG5Q6Z778\nPurlis-Persona: steward\n\n* Lock: a ref pattern ending in / matches no branch; \\, [^ and [] are not read (G5, part of #7207)\n\nglob 0.3 reads a trailing **/ as every ref under its prefix, [^...] and []...]\nas literal classes and \\ as a literal, where Ruby's File.fnmatch under\nFNM_PATHNAME matches no branch, negates and escapes. A pattern ending in /\nnow matches nothing; one with \\, [^ or [] is not read, so an include targets\nnothing and an exclude excludes. Adds a differential table of Ruby 2.6's\nanswers, and a doc line: bypass gaps are keyed by ruleset name only.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EK31ZVHC12BKQMSA8RCJRX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T01:58:53Z",
+          "tree_id": "77b61b94970cd3c81443211da755564420307bdc",
+          "url": "https://github.com/purlis/purlis/commit/b77c6201f9432b179cc0c4bca990ca4d1941fe67"
+        },
+        "date": 1796870784432,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7228995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.703, 0.714, 0.723, 0.723, 0.727 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4389515,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.183, 16.262, 16.439, 16.519, 16.552 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.70655500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.998, 101.304, 101.707, 102.187, 103.675 ms"
           }
         ]
       }
