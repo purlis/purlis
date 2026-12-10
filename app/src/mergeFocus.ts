@@ -3,6 +3,7 @@
 
 import { useEffect } from "react";
 import { commands, type MergeFocus } from "./bindings";
+import { workOf, type Content } from "./tabs";
 
 /**
  * **What the window tells the forge poller it shows** (W3b, #735; R-228): the merge watch, and
@@ -18,6 +19,14 @@ import { commands, type MergeFocus } from "./bindings";
  * - **Several windows**: the window the person is in says last, so each says again when it gains
  *   the focus.
  */
+/**
+ * **Whether a Work view is drawn** among the panes of the tab in front, `drawn` (W6): a Work tab
+ * in front, or a Work view in a pane beside a chat. A Work tab behind another is not drawn.
+ */
+export function showsAWorkView(drawn: readonly Content[]): boolean {
+  return drawn.some((content) => content.kind === "view" && workOf(content.view) !== undefined);
+}
+
 export function mergeFocusOf(shown: {
   workView: boolean;
   project: string | undefined;

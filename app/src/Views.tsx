@@ -39,6 +39,7 @@ import {
   LayoutGrid,
   ListChecks,
   ListOrdered,
+  ListTodo,
   LoaderCircle,
   MonitorSmartphone,
   ScrollText,
@@ -146,10 +147,13 @@ import {
   settingsLevelOf,
   settingsView,
   viewKey,
+  WORK_VIEW,
+  workOf,
   workspaceSettingsTitle,
   workspaceSettingsView,
   type ViewRef,
 } from "./tabs";
+import { WorkView } from "./WorkView";
 import { VaultTab } from "./VaultTab";
 import { chatLogId, listedMemoryOffers, memoryKeyRun, toKeep, type Offer } from "./actions";
 import { factsChanged } from "./extensionFacts";
@@ -389,6 +393,8 @@ export const OWN_MARKS: Record<string, React.ComponentType<{ className?: string 
   [WORKSPACE_SETTINGS]: Settings2,
   [REPO_INSTRUCTIONS]: FileText,
   [FIRST_TASK]: ListChecks,
+  /** A workspace's Work view (W6, `WorkView.tsx`). */
+  [WORK_VIEW]: ListTodo,
   [HARNESS_SETUP_VIEW]: Download,
   /** A harness's capability card (HP-19, `tabs.harnessCardView`). */
   harness: Cpu,
@@ -887,6 +893,25 @@ export function ViewPane({
             offerFor={offerFor}
             onPress={onPress}
             onOpenView={onOpenView}
+          />
+        ) : workOf(view) !== undefined ? (
+          /* A workspace's Work view (W6, #737): its repos' forge items, from the Work model,
+             asked again when the project changes on disk. A linked chat is shown through the
+             catalogue's verb, as a dispatch's row does. Keyed by the workspace. */
+          <WorkView
+            key={`${plane}\u0000${view.key}`}
+            plane={plane}
+            workspace={view.key}
+            changed={changed + onDisk}
+            onShowChat={(session) =>
+              onPress?.({
+                id: `work.chat:${session}`,
+                title: "Show its chat",
+                available: true,
+                reason: "",
+                does: { verb: "showChat", session },
+              })
+            }
           />
         ) : isDispatches(view) ? (
           /* The project's dispatches (#1452), read from the app's own records. A row opens its

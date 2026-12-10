@@ -1,0 +1,150 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **A workspace's Work view** (W6, #737): each state it draws, from the Work model's stand-ins
+ * (`workRows.fixtures.ts`). Loading, a refusal, a tracker the forge never answered for, an empty
+ * one, the list, the list past its cap and the closed list. Drawn in every cell of the theme
+ * matrix; no story draws an age, so none pins a clock.
+ */
+import { useState } from "react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { expectFocusInSight, tabInto, untilFocused } from "./stories.testkit";
+import { WorkList, type WorkSaid } from "./WorkView";
+import type { WorkShown } from "./workRows";
+import { CAPPED_WORK, NO_WORK, SOME_WORK, UNREAD_WORK } from "./workRows.fixtures";
+
+/** The view as its tab draws it, holding which list is shown so the keyboard can change it. */
+function Stage({
+  said,
+  first = "open",
+  onOpen,
+  onShowChat,
+  onAgain,
+}: {
+  said: WorkSaid;
+  first?: WorkShown;
+  onOpen: (url: string) => void;
+  onShowChat: (session: number) => void;
+  onAgain: () => void;
+}) {
+  const [shown, setShown] = useState<WorkShown>(first);
+  return (
+    <section className="view-pane view-alone" aria-label="Work · alpha">
+      <div className="view-body">
+        <WorkList
+          workspace="alpha"
+          said={said}
+          shown={shown}
+          onShown={setShown}
+          onOpen={onOpen}
+          onShowChat={onShowChat}
+          onAgain={onAgain}
+        />
+      </div>
+    </section>
+  );
+}
+
+const meta = {
+  component: Stage,
+  args: { said: { read: SOME_WORK }, onOpen: fn(), onShowChat: fn(), onAgain: fn() },
+} satisfies Meta<typeof Stage>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** Not asked yet: it says it is reading, never an empty list. */
+export const Loading: Story = {
+  args: { said: undefined },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText("Reading this workspace's work…")).toBeVisible();
+    await expect(within(canvasElement).queryByRole("grid")).toBeNull();
+  },
+};
+
+/** The core refused: its sentence, with Try again. */
+export const Refused: Story = {
+  args: { said: { trouble: "The workspace alpha is not in this project." } },
+  play: async ({ canvasElement, args }) => {
+    const again = within(canvasElement).getByRole("button", { name: "Try again" });
+    await tabInto(() => again);
+    await untilFocused(() => again, "Try again");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(args.onAgain).toHaveBeenCalledOnce());
+  },
+};
+
+/** No repo of the workspace has been read from its forge yet: said so, not "no issues". */
+export const NotReadYet: Story = {
+  args: { said: { read: UNREAD_WORK } },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText("Not read from the forge yet")).toBeVisible();
+    await expect(within(canvasElement).queryByText(/No issues/)).toBeNull();
+  },
+};
+
+/** The forge answered for every repo, and none has an item. */
+export const Empty: Story = {
+  args: { said: { read: NO_WORK } },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByText("No issues in this workspace's repos"),
+    ).toBeVisible();
+  },
+};
+
+/**
+ * **The open list**: each item's key, who can read its repo (unknown said as unknown), its
+ * labels, milestone, assignees and linked chats. Enter on a row opens its page; a linked chat
+ * open here is a button that brings it to the front.
+ */
+export const List: Story = {
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const grid = canvas.getByRole("grid", { name: "Work in alpha" });
+    await expect(within(grid).getAllByRole("row")).toHaveLength(4);
+    await expect(within(grid).getByText("visibility unknown")).toBeVisible();
+    await expect(within(grid).getByText("a chat not open here")).toBeVisible();
+
+    const chat = canvas.getByRole("button", {
+      name: "Show the chat Port the picker (port-the-picker)",
+    });
+    await tabInto(() => chat);
+    await untilFocused(() => chat, "the linked chat");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(args.onShowChat).toHaveBeenCalledWith(4));
+  },
+};
+
+/** **Past the cap**: 200 of each state, and how many there were. */
+export const Capped: Story = {
+  args: { said: { read: CAPPED_WORK } },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTestId("work-capped")).toHaveTextContent(
+      "Showing 200 of 431, the latest changed first",
+    );
+  },
+};
+
+/** **The closed list**, reached from the open one with the arrow keys. */
+export const Closed: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const open = canvas.getByRole("radio", { name: /Open/ });
+    await tabInto(() => open);
+    await untilFocused(() => open, "Open");
+    expectFocusInSight();
+    await userEvent.keyboard("{ArrowRight}");
+    const closed = canvas.getByRole("radio", { name: /Closed/ });
+    await untilFocused(() => closed, "Closed");
+    expectFocusInSight();
+    await waitFor(() => expect(closed).toBeChecked());
+    const grid = canvas.getByRole("grid", { name: "Work in alpha" });
+    await expect(within(grid).getByText("Drop the old setting")).toBeVisible();
+    await expect(within(grid).queryByText("Port the picker")).toBeNull();
+  },
+};

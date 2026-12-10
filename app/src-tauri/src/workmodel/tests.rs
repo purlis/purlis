@@ -198,11 +198,13 @@ fn places() -> BTreeSet<Place> {
 fn open_chats() -> Vec<OpenChat> {
     vec![
         OpenChat {
+            session: 4,
             id: PICKER_CHAT.to_owned(),
             name: "Port the picker".to_owned(),
             branch: Some("port-the-picker".to_owned()),
         },
         OpenChat {
+            session: 7,
             id: TODO_CHAT.to_owned(),
             name: "Tabs".to_owned(),
             branch: None,
@@ -304,6 +306,30 @@ fn a_repo_the_fill_has_not_read_says_nothing_of_who_can_read_it() {
 }
 
 #[test]
+fn a_repo_the_forge_never_answered_for_is_named_unread_and_a_filled_one_is_not() {
+    let f = fixture();
+    let never = Place::github("github.com", "acme/docs").unwrap();
+    let mut places = places();
+    places.insert(never.clone());
+    let (repos, links) = read(&f.root, &f.cache, &places);
+    let model = model("alpha", &repos, &links, &[]);
+    assert_eq!(model.unread, [never.as_str()]);
+}
+
+#[test]
+fn a_repo_the_forge_answered_with_no_items_is_read_and_empty_not_unread() {
+    let f = fixture();
+    let empty = Place::github("github.com", "acme/docs").unwrap();
+    f.cache
+        .upsert_counting(&empty, &[], None, 0, Some(at("2026-12-01T10:00:00Z")))
+        .unwrap();
+    let (repos, links) = read(&f.root, &f.cache, &BTreeSet::from([empty]));
+    let model = model("alpha", &repos, &links, &[]);
+    assert!(model.unread.is_empty(), "{:?}", model.unread);
+    assert!(model.rows.is_empty());
+}
+
+#[test]
 fn a_gitlab_projects_internal_visibility_is_its_own_word_not_public_or_private() {
     let f = fixture();
     f.cache
@@ -363,6 +389,7 @@ fn a_chat_linked_to_an_item_is_on_its_row_with_its_name_and_branch() {
             name: Some("Port the picker".to_owned()),
             branch: Some("port-the-picker".to_owned()),
             open: true,
+            session: Some(4),
         }]
     );
     assert!(
@@ -396,6 +423,7 @@ fn a_link_naming_a_chat_this_app_does_not_have_open_is_kept_on_its_row_as_not_op
             name: None,
             branch: None,
             open: false,
+            session: None,
         }]
     );
 }
