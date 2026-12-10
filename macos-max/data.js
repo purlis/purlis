@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796877030055,
+  "lastUpdate": 1796885493428,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -23936,6 +23936,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 134, 127, 124, 120, 120, 127, 129, 155, 127, 122 ms; worst 155 ms; commit 33c8c7c021c674ebf696069b884546596e23080c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "44f103ebf947a055eb720dda2d0d8ea468a9ec3c",
+          "message": "Work: the core of starting work on an item: branch, link and \"Closes #n\" in the request's block (W14, part of #739) (#9422)\n\n* Work: the core of starting work on an item: branch, link and \"Closes #n\" in the request's block (W14, part of #739)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ETPPW28BEX85JASBAPYX7G\nPurlis-Persona: steward\n\n* W14 fix round: a push keeps the closing line its block holds, a closing names its host, says reads prose only\n\n- A push not handed a Closing keeps the Closes #n line the block already holds, so a plain\n  purlis change push or the window's Push after a start never strips it; a handed closing for\n  that member replaces it. push_confirmed_closing_with gives the window's route closings (W15).\n- Closing carries the Repo (forge kind and host with the path), so a mirror on another host at\n  the same path and branch is not handed the line.\n- says skips code fences and HTML comments, which neither forge reads for closing words.\n- work::start::plan is pub(crate) and Start's fields private: begin, with its public-repo\n  check, is the only way to a Start from outside the crate. Start::closing takes the branch\n  the folder is really on, so a retitled item still closes on its original branch.\n- A GitLab push-with-closing test, and the it test's plain push keeps the line.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EYTPEYX86D21T3NM1P8AAF\nPurlis-Persona: steward\n\n* W14 fix round 2: one-line block markers no longer panic the held-closing read\n\nheld_closing sliced lines[begin + 1..end], which panics when one line holds both\nmarkers (begin == end), on every push not handed a closing. It now reads the\ninside with lines.get(..)? and holds nothing. splice, markers' other user, keeps\nbegin == end in range. Tests: a push on one-line markers writes the block with no\nheld line (red first: slice index starts at 3 but ends at 2), and held_closing's\nnegatives (a line under it, no blank above, trailing text).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F2WKF7HT3ZRVFRAZY0FBN1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T05:51:13Z",
+          "tree_id": "dced3cf8d60138ab2c7ed78712469e018f28e34f",
+          "url": "https://github.com/purlis/purlis/commit/44f103ebf947a055eb720dda2d0d8ea468a9ec3c"
+        },
+        "date": 1796885482638,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 40, 40, 37, 38, 41, 40, 41, 45 ms; worst 45 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 42, 42, 44, 43, 47, 41, 42, 49 ms; worst 53 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 67, 48, 50, 50, 51, 49, 49, 49, 52 ms; worst 67 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 60, 48, 55, 49, 46, 47, 47, 51, 50, 49 ms; worst 60 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 38, 44, 41, 42, 34, 52, 42, 39, 43 ms; worst 52 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 332, 312, 311, 311, 312, 330, 311, 306, 306, 337 ms; worst 337 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 40, 42, 48, 47, 49, 37, 45, 46 ms; worst 49 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 137, 120, 126, 123, 153, 129, 131, 129, 127, 129 ms; worst 153 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 38, 43, 38, 37, 40, 41, 39, 39 ms; worst 48 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 37, 39, 36, 41, 39, 41, 39, 38, 39 ms; worst 41 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 65, 40, 37, 43, 40, 43, 40, 44, 40, 43 ms; worst 65 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 36, 43, 42, 43, 40, 40, 42, 45, 41 ms; worst 45 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 48, 46, 42, 40, 44, 44, 44, 43 ms; worst 48 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 270, 262, 265, 268, 260, 257, 267, 263, 257, 260 ms; worst 270 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 42, 38, 48, 44, 42, 40, 46, 39, 47 ms; worst 52 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 122.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 145, 121, 144, 139, 114, 120, 122, 129, 123, 120 ms; worst 145 ms; commit 44f103ebf947a055eb720dda2d0d8ea468a9ec3c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
