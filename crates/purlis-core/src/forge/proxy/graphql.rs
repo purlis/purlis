@@ -208,6 +208,9 @@ pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
         "mergeRequestUpdate",
         "mergeRequestSetDraft",
         "mergeRequestSetAssignees",
+        // G9b-F (rows 19 and 35): read by [`check_merge_request_set`].
+        "mergeRequestSetReviewers",
+        "mergeRequestSetMilestone",
         "createNote",
         "updateNote",
         "createDiffNote",
@@ -478,6 +481,82 @@ fn check_pull_request_edit(
     } else {
         Err(Refusal::GraphqlEditNotCarried)
     }
+}
+
+/// **GitLab's `mergeRequestSetReviewers` and `mergeRequestSetMilestone`** (G9b-F, rows 19 and
+/// 35 of the GitLab gap census), carried with GitHub's bounds. Its one argument is `input`, an
+/// object naming one merge request by `projectPath` and `iid` (which [`Context::check_scoped`]
+/// ties to the chat's own project), with `clientMutationId` and:
+///
+/// - **for reviewers, `reviewerUsernames` and `operationMode: APPEND`.** A chat on GitHub adds
+///   reviewers by login (REST's `POST pulls/{n}/requested_reviewers`), and the `DELETE` that
+///   removes one is not carried; so here reviewers are only added: `REPLACE` (GitLab's default,
+///   which drops every reviewer not named) and `REMOVE` are refused. Each name must have the
+///   shape of a GitLab username ([`is_username`]), and at least one is named.
+/// - **for the milestone, `milestoneId`**: an id, which [`Context::check_milestones`] places in
+///   the same project (#9446), or `null`, which clears it as GitHub's `milestoneId: null` does.
+///
+/// Anything else, a key either mutation takes elsewhere included, is
+/// [`Refusal::GraphqlEditNotCarried`], as an `updatePullRequest` key REST's edit lacks is.
+fn check_merge_request_set(
+    name: &str,
+    arguments: &[(String, Value<'_, String>)],
+    vars: &Vars<'_>,
+) -> Result<(), Refusal> {
+    let refused = Err(Refusal::GraphqlEditNotCarried);
+    let [(argument, value)] = arguments else {
+        return refused;
+    };
+    let input = match vars.resolve(value) {
+        Ok(Val::Obj(fields)) if argument == "input" => fields,
+        _ => return refused,
+    };
+    let reviewers = name == "mergeRequestSetReviewers";
+    let (mut project, mut iid, mut named, mut appends) = (false, false, false, false);
+    for (key, val) in &input {
+        let carried = match key.as_str() {
+            "projectPath" => {
+                project = matches!(val, Val::Str(_));
+                project
+            }
+            "iid" => {
+                iid = matches!(val, Val::Str(_));
+                iid
+            }
+            "clientMutationId" => matches!(val, Val::Str(_) | Val::Null),
+            "reviewerUsernames" if reviewers => {
+                named = matches!(val, Val::List(names) if !names.is_empty()
+                    && names.iter().all(|n| matches!(n, Val::Str(n) if is_username(n))));
+                named
+            }
+            "operationMode" if reviewers => {
+                appends = matches!(val, Val::Str(mode) | Val::Enum(mode) if mode == "APPEND");
+                appends
+            }
+            MILESTONE_KEY if !reviewers => matches!(val, Val::Str(_) | Val::Null),
+            _ => false,
+        };
+        if !carried {
+            return refused;
+        }
+    }
+    if project && iid && (!reviewers || (named && appends)) {
+        Ok(())
+    } else {
+        refused
+    }
+}
+
+/// Whether `name` has the shape of a GitLab username: 1 to 255 ASCII letters, digits, `_`, `.`
+/// and `-`, not starting with `-` or `.` and not ending with `.`. Its shape only: whether
+/// someone has it is the forge's to say.
+fn is_username(name: &str) -> bool {
+    (1..=255).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        && !name.starts_with(['-', '.'])
+        && !name.ends_with('.')
 }
 
 /// Whether `val` holds any of `keys` as a field, at any depth.
@@ -1701,6 +1780,14 @@ impl<'d> Context<'_, 'd> {
             }
             if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
                 check_pull_request_edit(&field.arguments, vars)?;
+            }
+            if self.kind == Kind::GitLab
+                && matches!(
+                    field.name.as_str(),
+                    "mergeRequestSetReviewers" | "mergeRequestSetMilestone"
+                )
+            {
+                check_merge_request_set(&field.name, &field.arguments, vars)?;
             }
             let mut ids = Vec::new();
             for (name, value) in &field.arguments {
