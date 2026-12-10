@@ -135,15 +135,18 @@ pub struct NewIssue {
 }
 
 /// A change to an issue: only the fields set are sent. A label list replaces the issue's
-/// labels; an empty one is not sent, since `gh api` has no field spelling for an empty list.
+/// labels; an empty one is not sent, since `gh api` has no field spelling for an empty list:
+/// every label is taken off by a second call once the rest of the change is made.
 #[derive(Debug, Clone, Default)]
 pub struct IssueEdit {
     pub title: Option<String>,
     pub body: Option<String>,
     /// `open` or `closed`.
     pub state: Option<String>,
+    /// Every label it carries afterwards; an empty list takes every label off.
     pub labels: Option<Vec<String>>,
-    pub milestone: Option<u64>,
+    /// The milestone's number; `Some(None)` takes the issue out of its milestone.
+    pub milestone: Option<Option<u64>>,
     pub issue_type: Option<String>,
 }
 
@@ -517,17 +520,49 @@ impl GitHub {
                 fields.push(Field::text(name, value));
             }
         }
+        let doing = format!("changing issue #{number} of {repo}");
+        // A form field with no value names no empty list, so taking every label off is GitHub's
+        // own call for it. It goes after the change, so a change GitHub refuses takes nothing
+        // off.
+        let clear_labels = matches!(&edit.labels, Some(labels) if labels.is_empty());
         if let Some(labels) = &edit.labels {
             fields.extend(labels.iter().map(|l| Field::text("labels[]", l)));
         }
-        if let Some(milestone) = edit.milestone {
-            fields.push(Field::typed("milestone", &milestone.to_string()));
+        match edit.milestone {
+            Some(Some(milestone)) => {
+                fields.push(Field::typed("milestone", &milestone.to_string()));
+            }
+            Some(None) => fields.push(Field::typed("milestone", "null")),
+            None => {}
         }
-        self.typed(
+        let mut issue: Issue = self.typed(
             caller,
             &Call::write(Method::Patch, format!("{issues}/{number}"), fields),
-            &format!("changing issue #{number} of {repo}"),
-        )
+            &doing,
+        )?;
+        if clear_labels {
+            // GitHub answers 204 with no body, so nothing is read as JSON here.
+            let answer = self.0.sent(
+                caller,
+                &Call::write(
+                    Method::Delete,
+                    format!("{issues}/{number}/labels"),
+                    Vec::new(),
+                ),
+                &doing,
+            )?;
+            if !answer.ok() {
+                return Err(ForgeError::of(
+                    answer.failure(),
+                    format!(
+                        "{doing}: the change was made, but taking its labels off failed: {}",
+                        answer.said(self.0.kind())
+                    ),
+                ));
+            }
+            issue.labels.clear();
+        }
+        Ok(issue)
     }
 
     /// The sub-issues of issue `parent`.
@@ -1521,6 +1556,71 @@ mod tests {
             )
             .unwrap();
         spent(&recorded);
+    }
+
+    /// A transport that answers from `recorded` and keeps the method of each call it was asked,
+    /// in order, which the recorded transport alone does not pin.
+    struct InOrder {
+        recorded: Arc<Recorded>,
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl crate::forge::transport::Transport for InOrder {
+        fn send(
+            &self,
+            forge: &Forge,
+            call: &Call,
+        ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+            let said = serde_json::to_value(&call.endpoint).unwrap();
+            self.asked
+                .lock()
+                .unwrap()
+                .push(said["rest"]["method"].as_str().unwrap_or("GET").to_owned());
+            crate::forge::transport::Transport::send(&*self.recorded, forge, call)
+        }
+
+        fn check_auth(&self, forge: &Forge) -> Result<(), ForgeError> {
+            crate::forge::transport::Transport::check_auth(&*self.recorded, forge)
+        }
+    }
+
+    #[test]
+    fn an_edit_that_takes_every_label_off_deletes_them_and_no_milestone_is_sent_as_null() {
+        let (_, recorded) = over(json!([
+            rest(
+                Some("PATCH"),
+                "repos/o/r/issues/3",
+                json!([{"typed": ["milestone", "null"]}]),
+                issue(3, "t")
+            ),
+            // GitHub answers the label clear with 204 and no body.
+            {"call": {"endpoint": {"rest": {"method": "DELETE", "path": "repos/o/r/issues/3/labels"}},
+                      "fields": []},
+             "reply": {"code": 0, "out": "", "status": 204}},
+        ]));
+        let in_order = Arc::new(InOrder {
+            recorded: recorded.clone(),
+            asked: std::sync::Mutex::new(Vec::new()),
+        });
+        let github = GitHub(Asker {
+            forge: Forge::default_of(Kind::GitHub),
+            transports: Arc::new(Fixed(in_order.clone())),
+        });
+        let changed = github
+            .update_issue(
+                &me(),
+                "o/r",
+                3,
+                &IssueEdit {
+                    labels: Some(Vec::new()),
+                    milestone: Some(None),
+                    ..IssueEdit::default()
+                },
+            )
+            .unwrap();
+        spent(&recorded);
+        assert_eq!(*in_order.asked.lock().unwrap(), ["PATCH", "DELETE"]);
+        assert!(changed.labels.is_empty(), "{:?}", changed.labels);
     }
 
     #[test]

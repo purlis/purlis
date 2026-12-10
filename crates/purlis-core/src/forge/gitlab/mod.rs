@@ -426,6 +426,60 @@ impl WorkItems for GitLab {
         self.read_item(caller, path, number)
     }
 
+    /// `PUT projects/{path}/issues/{iid}` with the fields the change names. A milestone is
+    /// listed by its `iid` and set by its instance-wide `id`, so naming one first asks
+    /// `GET projects/{path}/milestones?iids[]=<iid>` (the brackets percent-encoded) for it. A
+    /// change that names nothing sends no `PUT`: the issue is read instead.
+    fn update(
+        &self,
+        caller: &Caller,
+        path: &str,
+        number: u64,
+        change: &super::backend::ItemChange,
+    ) -> Result<crate::work::WorkItem, ForgeError> {
+        let doing = format!("changing issue #{number} of {path}");
+        if *change == super::backend::ItemChange::default() {
+            // A change that names nothing is no write: GitLab would be sent an empty `PUT`.
+            let issue = self.0.ask(
+                caller,
+                &Call::get(
+                    format!("projects/{}/issues/{number}", crate::forge::quote(path)),
+                    LIST_TIMEOUT,
+                ),
+                &doing,
+            )?;
+            let mut item = item_of(&issue, None, &doing)?;
+            item.assignees = assignees_of(&issue);
+            return Ok(item);
+        }
+        let milestone_id = match change.milestone {
+            Some(Some(iid)) => Some(Some(self.milestone_id(caller, path, iid, &doing)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        let issue = self.update_issue_answer(
+            caller,
+            path,
+            number,
+            &work::IssueEdit {
+                title: change.title.clone(),
+                description: change.body.clone(),
+                state_event: change.state.map(|state| {
+                    match state {
+                        crate::work::State::Open => "reopen",
+                        crate::work::State::Closed => "close",
+                    }
+                    .to_string()
+                }),
+                labels: change.labels.clone(),
+                milestone_id,
+            },
+        )?;
+        let mut item = item_of(&issue, None, &doing)?;
+        item.assignees = assignees_of(&issue);
+        Ok(item)
+    }
+
     /// `GET projects/{path}/issues?search=`, which matches the words in an issue's title and
     /// description, open and closed alike. The words are one percent-encoded value.
     fn search(
@@ -507,6 +561,10 @@ fn item_of(
     let mut item = crate::work::WorkItem::new(key, crate::work::Kind::Issue, title);
     item.forge_ref = issue["id"].as_u64().map(|id| ForgeRef(id.to_string()));
     item.url = url;
+    item.body = issue["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     item.state = crate::work::State::of_forge(issue["state"].as_str().unwrap_or_default());
     item.labels = issue["labels"]
         .as_array()
@@ -525,8 +583,8 @@ fn item_of(
     Ok(item)
 }
 
-/// The usernames an issue's answer names as its assignees.
-fn assignees_of(issue: &serde_json::Value) -> Vec<String> {
+/// The usernames of the people GitLab's answer for an issue assigns it to.
+fn assignees_of(issue: &Value) -> Vec<String> {
     issue["assignees"]
         .as_array()
         .into_iter()

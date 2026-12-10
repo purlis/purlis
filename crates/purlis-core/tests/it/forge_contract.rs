@@ -52,6 +52,8 @@ mod live;
 mod native;
 #[path = "../forge_contract/scene.rs"]
 mod scene;
+#[path = "../forge_contract/update.rs"]
+mod update;
 
 use scene::{MERGE, SAVE, SHA, Scene};
 
@@ -88,6 +90,7 @@ pub(crate) const CASES: &[&str] = &[
     "support",
     "create",
     "read",
+    "update",
     "search",
     "add_comment",
     "milestone_progress",
@@ -107,8 +110,8 @@ pub(crate) const CASES: &[&str] = &[
 ];
 
 /// The cases the live run does not run on a forge, each with why and the ticket that will run
-/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is six,
-/// on GitLab ten.
+/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is seven,
+/// on GitLab eleven.
 /// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
 /// tested.
 const NOT_LIVE: &[(&str, Kind, &str)] = &[
@@ -200,6 +203,19 @@ const NOT_LIVE: &[(&str, Kind, &str)] = &[
         Kind::GitLab,
         "its recording is hand-written from GitLab's documented shape, not recorded from \
          gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
+    ),
+    (
+        "update",
+        Kind::GitHub,
+        "it changes a fixture issue's title, body, state, labels and milestone, which needs an \
+         issue and a milestone made per run and put back after it (#8841)",
+    ),
+    (
+        "update",
+        Kind::GitLab,
+        "its recording is hand-written from GitLab's documented shape, and it needs an issue \
+         and a milestone made per run on the GitLab fixture, which is not provisioned yet \
+         (#8842)",
     ),
     (
         "list",
@@ -1853,6 +1869,7 @@ mod cases {
         assert_eq!(item.key.as_str(), scene.issue_key(12));
         assert_eq!(item.url, scene.issue_url(12));
         assert_eq!(item.title, live::ISSUE_TITLE);
+        assert_eq!(item.body, "What the todo said.\n\nSecond paragraph.");
         assert_eq!(item.kind, work::Kind::Issue);
         assert_eq!(item.state, work::State::Closed);
         assert_eq!(
@@ -2103,6 +2120,12 @@ macro_rules! contract {
             fn search_finds_the_repos_issues_that_match_and_no_request() {
                 purlis_core::unsteered!();
                 super::cases::search(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn update_changes_the_issues_fields_and_answers_it_with_its_body() {
+                purlis_core::unsteered!();
+                super::update::update(stringify!($forge), super::How::$how);
             }
             #[test]
             $(#[$attr])?
@@ -2697,11 +2720,12 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
     }
 }
 
-/// On GitHub the live run leaves out six cases (spec §7): the eight that need only the fixture
-/// went live with the per-run scene (A7b, #8839), and each has a plan or, for `annotations`, the
-/// fixture's `charter/red`.
+/// On GitHub the live run leaves out seven cases (spec §7): the eight that need only the
+/// fixture went live with the per-run scene (A7b, #8839), and each has a plan or, for
+/// `annotations`, the fixture's `charter/red`. `update` (W11) waits for an issue and a
+/// milestone made per run (#8841).
 #[test]
-fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
+fn github_leaves_out_seven_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
     purlis_core::unsteered!();
     let mut left: Vec<_> = NOT_LIVE
         .iter()
@@ -2717,7 +2741,8 @@ fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
             "make_fork",
             "open_draft_from_fork",
             "read",
-            "search"
+            "search",
+            "update"
         ]
     );
     for case in [
@@ -2746,12 +2771,12 @@ fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
     }
 }
 
-/// On GitLab the live run leaves out ten cases: the six that would mutate the fixture's open
+/// On GitLab the live run leaves out eleven cases: the six that would mutate the fixture's open
 /// merge request run on a per-run scene of their own, as on GitHub (G2, #8842), and of the
 /// mutating cases only `enqueue_at` stays out, with no `queue` and no merge train on the free
 /// tier.
 #[test]
-fn gitlab_leaves_out_ten_cases_and_runs_the_six_its_per_run_scene_unblocks() {
+fn gitlab_leaves_out_eleven_cases_and_runs_the_six_its_per_run_scene_unblocks() {
     purlis_core::unsteered!();
     let mut left: Vec<_> = NOT_LIVE
         .iter()
@@ -2771,7 +2796,8 @@ fn gitlab_leaves_out_ten_cases_and_runs_the_six_its_per_run_scene_unblocks() {
             "milestone_progress",
             "open_draft_from_fork",
             "read",
-            "search"
+            "search",
+            "update"
         ]
     );
     for case in [

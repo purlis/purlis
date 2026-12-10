@@ -992,7 +992,8 @@ fn the_fakes_repo_merge_and_closed_issue_answers_have_the_shapes_the_github_reco
     let patched = fx.call(
         "PATCH",
         "issues/12",
-        &json!({"labels": ["ws:alpha"], "milestone": 1}),
+        &json!({"labels": ["ws:alpha"], "milestone": 1,
+                "body": "What the todo said.\n\nSecond paragraph."}),
     );
     assert_eq!(patched.status, 200, "{}", patched.body);
     fx.branch("fix", "fix.txt", "fixed");
@@ -1036,6 +1037,40 @@ fn the_fakes_repo_merge_and_closed_issue_answers_have_the_shapes_the_github_reco
         json!([{"number": 20, "state": "MERGED"}]),
         "{}",
         read.body
+    );
+
+    // `update` (W11) changes issue 12's title, body, state, labels and milestone. A form's
+    // `labels[]` is the list GitHub's JSON body names `labels`.
+    let as_json = |sent: &mut serde_json::Map<String, Value>| {
+        if let Some(label) = sent.remove("labels[]") {
+            sent.insert("labels".to_owned(), json!([label]));
+        }
+    };
+    let gaps = recorded_shape_gaps(
+        &fx,
+        "update",
+        &|p| p == "repos/acme/app/issues/12",
+        "",
+        &as_json,
+    );
+    // As for `read`, nothing in the fake assigns an issue.
+    assert_eq!(
+        gaps,
+        ["update: PATCH repos/acme/app/issues/12.assignees is an empty list"],
+    );
+    let changed = fx.get("issues/12").body;
+    assert_eq!(
+        (
+            &changed["title"],
+            &changed["state"],
+            &changed["labels"][0]["name"]
+        ),
+        (
+            &json!("Port the picker to React"),
+            &json!("closed"),
+            &json!("bug")
+        ),
+        "{changed}"
     );
     fx.no_unknown();
 }
