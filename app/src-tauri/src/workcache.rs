@@ -20,9 +20,8 @@
 //! - **Rows left out are said**: a listing's rows that are no item purlis can key
 //!   ([`ItemPage::skipped`]) are counted in the cache, which `purlis doctor`'s `item cache` row
 //!   names, and logged.
-//! - **Quiet where a forge does not list yet**: GitLab's listing is W2b's. Until it lands its
-//!   backend refuses, and a GitLab repo is left unfilled with one log line, not one per round.
-//!   The same holds for any failure: logged once until it changes, and the cursor kept.
+//! - **Quiet when a read fails**: a failure is logged once until it changes or that read
+//!   succeeds, each read of a repo (its rights, its items) on its own, and the cursor kept.
 //! - **Every read background, as the person** (`Caller::window()…background()`): the account's
 //!   meter holds it once the hour is spent, never a person's call.
 //!
@@ -65,8 +64,19 @@ pub(crate) struct Fill {
 struct State {
     /// The repos whose rights were read in this run.
     rights_read: BTreeSet<WatchKey>,
-    /// The failure last logged for each repo, so one that repeats is logged once.
-    told: BTreeMap<WatchKey, String>,
+    /// The failure last logged for each repo and each of its reads, so one that repeats is
+    /// logged once, and a read that succeeds clears only its own.
+    told: BTreeMap<(WatchKey, Topic), String>,
+}
+
+/// **Which of a repo's reads a failure told is of**: each is told and cleared on its own, so a
+/// listing that succeeds does not clear a repo read that keeps failing (#9398's review).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Topic {
+    /// The repo read: the person's rights.
+    Rights,
+    /// The cache read, the listing and its keeping: the items.
+    Items,
 }
 
 impl Fill {
@@ -114,6 +124,7 @@ impl Fill {
             Err(why) => {
                 self.tell(
                     key,
+                    Topic::Items,
                     format!("its items could not be read from the cache: {why}"),
                 );
                 return 0;
@@ -135,7 +146,7 @@ impl Fill {
             }
             Err(why) => {
                 // The cursor is kept, so the next round asks the same again.
-                self.tell(key, format!("its items were not read: {why}"));
+                self.tell(key, Topic::Items, format!("its items were not read: {why}"));
                 1
             }
         };
@@ -150,11 +161,21 @@ impl Fill {
         match self.reads.about(key, caller) {
             Ok(about) => match self.cache.set_rights(place, Rights::of(&about)) {
                 Ok(()) => {
-                    lock(&self.state).rights_read.insert(key.clone());
+                    let mut state = lock(&self.state);
+                    state.rights_read.insert(key.clone());
+                    state.told.remove(&(key.clone(), Topic::Rights));
                 }
-                Err(why) => self.tell(key, format!("its rights were not kept: {why}")),
+                Err(why) => self.tell(
+                    key,
+                    Topic::Rights,
+                    format!("its rights were not kept: {why}"),
+                ),
             },
-            Err(why) => self.tell(key, format!("its rights were not read: {why}")),
+            Err(why) => self.tell(
+                key,
+                Topic::Rights,
+                format!("its rights were not read: {why}"),
+            ),
         }
     }
 
@@ -173,20 +194,21 @@ impl Fill {
             .upsert_counting(place, &page.items, Some(&page.cursor), page.skipped)
         {
             Ok(()) => {
-                lock(&self.state).told.remove(key);
+                lock(&self.state).told.remove(&(key.clone(), Topic::Items));
             }
-            Err(why) => self.tell(key, format!("its items were not kept: {why}")),
+            Err(why) => self.tell(key, Topic::Items, format!("its items were not kept: {why}")),
         }
     }
 
-    /// Logs `why` for `key`'s repo, unless it is what was last logged for it.
-    fn tell(&self, key: &WatchKey, why: String) {
+    /// Logs `why` for `key`'s repo, unless it is what was last logged for that read of it.
+    fn tell(&self, key: &WatchKey, topic: Topic, why: String) {
         let mut state = lock(&self.state);
-        if state.told.get(key) == Some(&why) {
+        let told = (key.clone(), topic);
+        if state.told.get(&told) == Some(&why) {
             return;
         }
         tracing::info!("purlis: a repo's item cache is not filled, as {why}");
-        state.told.insert(key.clone(), why);
+        state.told.insert(told, why);
     }
 
     /// The wall clock, as a first fill's cut-off is counted from.

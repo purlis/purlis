@@ -270,8 +270,32 @@ fn the_repo_read_keeps_the_persons_rights_beside_its_items() {
     );
 }
 
+/// What the fill logs while `f` runs.
+fn logged(f: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Kept {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let kept = Kept::default();
+    let writer = kept.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, f);
+    String::from_utf8(kept.0.lock().unwrap().clone()).unwrap()
+}
+
 /// A repo read that fails keeps no rights, and is asked again at the next round, which counts
-/// it among its reads.
+/// it among its reads. Its failure is told once across the rounds, though each round's listing
+/// succeeds between them (#9398's review).
 #[test]
 fn rights_not_read_are_asked_again_at_the_next_round() {
     let fake = Fake::new(
@@ -279,18 +303,27 @@ fn rights_not_read_are_asked_again_at_the_next_round() {
         vec![
             Ok(page(Vec::new(), "c1", false, 0)),
             Ok(page(Vec::new(), "c2", false, 0)),
+            Ok(page(Vec::new(), "c3", false, 0)),
         ],
     );
     let (dir, fill) = fill_over(&fake);
-    assert_eq!(fill.round(&api()), 2, "a page and the repo read again");
-    assert_eq!(held(&dir, &place()).rights(), None);
-    fill.round(&api());
+    let said = logged(|| {
+        assert_eq!(fill.round(&api()), 2, "a page and the repo read again");
+        assert_eq!(held(&dir, &place()).rights(), None);
+        fill.round(&api());
+        fill.round(&api());
+    });
+    assert_eq!(
+        said.matches("its rights were not read").count(),
+        1,
+        "told once: {said}"
+    );
     let asked = fake.asked();
     let reads_of_the_repo = asked
         .iter()
         .filter(|one| matches!(one, Asked::About { .. }))
         .count();
-    assert_eq!(reads_of_the_repo, 2);
+    assert_eq!(reads_of_the_repo, 3);
 }
 
 /// #9327's review: the rows a listing left out are counted in the cache, which `purlis doctor`
@@ -335,8 +368,8 @@ fn a_fill_with_more_to_read_paces_its_next_round_as_a_rounds_pages() {
     assert_eq!(held(&dir, &place()).cursor(), Some("2026-10-17T08:00:00Z"));
 }
 
-/// W2b is GitLab's listing: until it lands, GitLab's backend refuses, and a GitLab repo is left
-/// unfilled, with its rights still kept and the refusal told once, not at each round.
+/// A forge whose listing refuses (as GitLab's did before W2b) leaves its repo unfilled, with
+/// its rights still kept and the refusal told once, not at each round.
 #[test]
 fn a_forge_that_does_not_list_yet_leaves_its_repo_unfilled() {
     let fake = Fake::new(Some(about(true, true)), Vec::new());

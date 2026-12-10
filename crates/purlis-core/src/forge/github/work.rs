@@ -1480,6 +1480,64 @@ mod tests {
         assert_eq!(page.cursor, "2026-12-01T09:00:00Z");
     }
 
+    /// #9398's review: GitHub's `since` answers the change a cursor holds again, so a quiet
+    /// repo whose latest row is unkeyable answers that row at every poll. It is counted once,
+    /// not once a poll.
+    #[test]
+    fn an_unkeyable_last_row_a_quiet_repo_answers_again_is_counted_once() {
+        let since = "2026-12-01T00:00:00Z";
+        let last = "2026-12-01T09:00:00Z";
+        let odd = || {
+            let mut odd = changed(4, "open", last);
+            odd["html_url"] = json!("https://github.com/o/r/discussions/4");
+            odd
+        };
+        let (github, recorded) = over(json!([
+            listing(
+                "all",
+                Some(since),
+                1,
+                vec![changed(5, "open", "2026-12-01T08:00:00Z"), odd()]
+            ),
+            // The next poll: nothing changed, and GitHub answers the row at `last` again.
+            listing("all", Some(last), 1, vec![odd()]),
+        ]));
+        let first = listed(&github, Since::Cursor(since));
+        let second = listed(&github, Since::Cursor(&first.cursor));
+        spent(&recorded);
+        assert_eq!(
+            (first.skipped, second.skipped, second.cursor.as_str()),
+            (1, 0, last)
+        );
+    }
+
+    /// #9398's review: a full page that ends on an unkeyable row asks the next page from that
+    /// row's change, which answers it again: it is counted once within the call.
+    #[test]
+    fn a_full_page_ending_on_an_unkeyable_row_counts_it_once() {
+        let since = "2026-12-01T00:00:00Z";
+        let mut rows = hundred(1, "open", since);
+        let last = "2026-12-01T01:39:00Z";
+        rows[99]["html_url"] = json!("https://github.com/o/r/discussions/100");
+        let again = rows[99].clone();
+        let (github, recorded) = over(json!([
+            listing("all", Some(since), 1, rows),
+            listing(
+                "all",
+                Some(last),
+                1,
+                vec![again, changed(101, "open", "2026-12-01T02:00:00Z")]
+            ),
+        ]));
+        let page = listed(&github, Since::Cursor(since));
+        spent(&recorded);
+        let read = numbers(&page);
+        assert_eq!(
+            (read.len(), read.last(), page.skipped),
+            (100, Some(&101), 1)
+        );
+    }
+
     #[test]
     fn issues_are_listed_without_pull_requests_and_written_with_their_type_as_literals() {
         let mut pr = issue(2, "a PR");
