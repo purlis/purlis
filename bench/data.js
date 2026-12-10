@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796932488310,
+  "lastUpdate": 1796937111718,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75222,6 +75222,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2477315,
             "unit": "ms",
             "extra": "median of 5 runs: 100.430, 101.734, 102.248, 102.466, 102.608 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b29c6e6850037a970114542c12ae5d97225b82a2",
+          "message": "Forge route: GitHub review requests go by REST, never by GraphQL (part of #7795) (#9464)\n\nrequestReviews is no longer carried: the route places no user or team\nid, so the only form it let through named no one, and with union absent\nor false that clears the requested set. It and requestReviewsByLogin are\nrefused as GraphqlEditNotCarried, whose advice now names REST's\nPOST pulls/{n}/requested_reviewers, which adds and never removes.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9G72KFYKS7ZHTNYAQ44V0Y3\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T20:16:56Z",
+          "tree_id": "95282db3a4bf674e523676f546ab812725a89e82",
+          "url": "https://github.com/purlis/purlis/commit/b29c6e6850037a970114542c12ae5d97225b82a2"
+        },
+        "date": 1796937098941,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.561647,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.543, 0.553, 0.562, 0.562, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.331899999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.180, 16.278, 16.332, 16.355, 16.439 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.28222450000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.490, 101.144, 101.282, 101.432, 102.924 ms"
           }
         ]
       }
