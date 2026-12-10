@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796914955038,
+  "lastUpdate": 1796916744859,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75054,6 +75054,48 @@ window.BENCHMARK_DATA = {
             "value": 102.74604500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.748, 101.250, 102.746, 102.988, 103.306 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bf9e4f7824b035b6dbe14c12ab07dfe18255fe29",
+          "message": "The Work model in Rust, layer 1 from the item cache (W5, part of #737) (#9447)\n\n* The Work model in Rust, layer 1 from the item cache (W5, part of #737)\n\nA pure function from a workspace's cached forge items, the work link log\nand the chats the app has open to the rows the Work view draws: each item's\nstate, kind, forge, repo, labels, milestone, assignees, whether its repo is\npublic, whether the workspace links it, and the chats linked to it (a chat\nthe app does not have open is kept, as not open). Open items first, then\nthe latest changed; at most 200 rows, with total saying how many there were.\nBuilding it reads only and writes no file.\n\nOne window command, work_model, answers it for a workspace. The item cache\nnow keeps whether a repo is public, from the same repo read as the rights\n(set_about in place of set_rights); docs/plane-format.md says so.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F284RRS9P8NC8TA6RZ3AFT\nPurlis-Persona: steward\n\n* Work model: window-only, Git-class, the visibility word, a cap per state (W5 fix round)\n\n- work_model is on WINDOW_ONLY (its rows carry private repos' titles); uiRpc.ts and bindings\n  regenerated.\n- Answer class Git, with a ceiling of 3 starts per clone (rev-parse, config listing, remote\n  get-url origin), measured in the counts gate.\n- The item cache keeps the forge's visibility word (public/internal/private) in place of a\n  bool; old v1 files read as null. set_about sits beside set_rights. Documented as a display\n  hint, never a gate.\n- Open and closed rows are capped at 200 each, with open_total and closed_total.\n- workModel joins commandOrder's workLink reads; ties order by number; the row carries its\n  TrackerKey; a detached HEAD reports no branch (glrefresh::branch_on).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FB9HXTPNSCBHRPR6P5BD72\nPurlis-Persona: steward\n\n* Work model: the numbered order's doc, three git starts per clone, and the fill's visibility asserted (W5 review points)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9FW7WQ11AYRKWVWATC5XXQ2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T14:41:13Z",
+          "tree_id": "dce4d179bc9d70ea3a7670480df35d66df82322b",
+          "url": "https://github.com/purlis/purlis/commit/bf9e4f7824b035b6dbe14c12ab07dfe18255fe29"
+        },
+        "date": 1796916732761,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7064575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.681, 0.706, 0.717, 0.744 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6018905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.179, 16.482, 16.602, 16.626, 16.678 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.990609,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.898, 101.806, 101.991, 102.080, 102.509 ms"
           }
         ]
       }
