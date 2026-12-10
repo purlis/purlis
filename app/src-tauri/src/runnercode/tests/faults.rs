@@ -349,11 +349,13 @@ async fn today_a_link_ended_under_take_code_says_not_answered() {
         .unwrap()
         .expect_err("the link ended under the take");
 
-    assert!(said.contains("did not reach the runner"), "{said}");
-    assert!(said.contains("did not answer"), "{said}");
-    assert!(
-        said.ends_with(&format!("({})", session::NOT_ANSWERED)),
-        "{said}"
+    assert_eq!(
+        said,
+        format!(
+            "the code of the project did not reach the runner: the host this one relays to did \
+             not answer: the link ended before the host answered: the host closed the link ({})",
+            session::NOT_ANSWERED
+        )
     );
     assert_eq!(world.taken.bundles(), 1, "the runner had it all");
 }
@@ -383,6 +385,32 @@ async fn a_link_cut_part_way_through_a_send_takes_nothing_and_says_not_answered(
         "{said}"
     );
     assert_eq!(world.taken.bundles(), 0, "the runner took nothing");
+}
+
+/// **A cut by bytes is spent once it ends a link** (#9344): after a send cut part way, the link
+/// brought up again carries the next send whole, as the line it is on is cut by nothing.
+#[tokio::test(start_paused = true)]
+async fn a_link_cut_part_way_links_again_and_the_next_send_lands_whole() {
+    let world = World::on_paused_time().await;
+    world.holds_bytes_that_do_not_compress(256 * 1024);
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    world.faults.cuts_after(16 * 1024);
+    world
+        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect_err("cut part way");
+
+    world.faults.links_again().await;
+    world
+        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect("sent whole over the new link");
+    assert_eq!(world.taken.bundles(), 1, "the runner took the code once");
 }
 
 /// **The relay held linking again, an hour of paused time, then `link_back`** (#9344): while
@@ -493,6 +521,31 @@ async fn a_take_held_while_time_is_advanced_lands_once_let_go() {
     world.taken.let_go();
     sending.await.unwrap().expect("taken once let go");
     assert_eq!(world.taken.bundles(), 1);
+}
+
+/// **A take is waited for from when it is asked after** (#9344): once one send's take has begun,
+/// [`super::Taken::taking`] for the next send waits until that send's own take begins.
+#[tokio::test(start_paused = true)]
+async fn taking_waits_for_the_next_take_once_one_has_begun() {
+    let world = World::on_paused_time().await;
+    world.taken.hold();
+    let mut first = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    world.taken.taking(&mut first).await;
+    world.taken.let_go();
+    first.await.unwrap().expect("the first send landed");
+
+    super::committed(&world.root, "second", "two\n");
+    let before = world.taken.begun.load(Ordering::SeqCst);
+    world.taken.hold();
+    let mut second = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    world.taken.taking(&mut second).await;
+
+    assert!(
+        world.taken.begun.load(Ordering::SeqCst) > before,
+        "the second send's take had begun"
+    );
+    world.taken.let_go();
+    second.await.unwrap().expect("the second send landed");
 }
 
 /// **Two windows through one relay** (#9344): each window's links are the relay's to keep, and
