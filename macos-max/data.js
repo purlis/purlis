@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796906145024,
+  "lastUpdate": 1796910137379,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -24536,6 +24536,126 @@ window.BENCHMARK_DATA = {
             "value": 126.5,
             "unit": "ms",
             "extra": "median of 10 switches: 127, 122, 125, 127, 128, 127, 125, 126, 127, 119 ms; worst 128 ms; commit a76070938986c2eb4f7743c911b48b9122cc476a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5b7097ed2b50e9c1cd566da4bceec6c4fc063e79",
+          "message": "Forge route: the app's lookup answers GitLab, keyed by the forge's port (G9b-B, part of #7795) (#9446)\n\n* Forge route: the app's lookup answers GitLab (G9b-B, part of #7795)\n\nThe app's object lookup places GitLab global ids (merge request, issue,\nnote, milestone) and reads a GitLab branch tip; the core reads GitLab's\nissue/mergeRequest/note/milestone roots by id, each tied to the chat's\nproject as the type the root returns. Rows 16, 35, 36 and 64 of the\nGitLab gap census; row 26's GraphQL half stays refused (GitLab has no\nread of a discussion by id). Fail closed on another project's id, a 404\nand a forge that does not answer.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FF8NM0RHTNHCYZQAR68Z13\nPurlis-Persona: steward\n\n* Forge route: the lookup keys by the forge's port, and a milestone by its project's id (G9b-B fix round, part of #7795)\n\nObjectRepo's reads now name the forge by host and port, as a recorded repo\ndoes: the app's cache and its choice of recorded project use both, so two\nGitLabs (or GHES servers) on one hostname at different ports never answer\nfor each other. A GitLab milestone is placed only where its project_id is\nthe recorded project's forge id. Tests for the port, createDiffNote, the\nmilestone root, row 35 with two projects, the milestone answers' adding up,\nrow 16 by GraphQL, row 64's selection bound and id forms, row 36's other\nkeys, and core unit tests for check_global_id and gitlab_object_root.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FR0F83MGSG3D98SPRPTCHE\nPurlis-Persona: steward\n\n* Forge route: the GitLab census's lookup takes the port, and the gap census marks G9b-B's rows\n\nRows 16, 35 and 36 are carried as on GitHub, row 64 by GitLab's own object\nroots; row 26's GraphQL half stays refused, since no GitLab root reads a\ndiscussion by id. Line citations re-read after merging main at 37ceb339d6.\nThe GitLab census test is unchanged by this branch: no row moved.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FR0F83MGSG3D98SPRPTCHE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T12:32:50Z",
+          "tree_id": "d95763108cb89317a57656c3bac5541fadc226a4",
+          "url": "https://github.com/purlis/purlis/commit/5b7097ed2b50e9c1cd566da4bceec6c4fc063e79"
+        },
+        "date": 1796910129163,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 42, 40, 40, 40, 39, 40, 39, 45 ms; worst 48 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 44, 56, 45, 44, 43, 43, 44, 45 ms; worst 56 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 53,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 53, 53, 51, 52, 54, 53, 52, 53, 55 ms; worst 55 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 53, 51, 46, 53, 49, 50, 45, 53, 67 ms; worst 67 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 41, 51, 46, 34, 45, 38, 41, 41 ms; worst 51 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 319.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 316, 306, 333, 329, 310, 314, 308, 326, 323, 323 ms; worst 333 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 41, 47, 44, 69, 45, 50, 49, 45, 41 ms; worst 69 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 134, 121, 143, 126, 140, 121, 128, 128, 145, 125 ms; worst 145 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 41, 39, 54, 41, 41, 41, 39, 36 ms; worst 54 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 39, 36, 40, 39, 40, 38, 39, 40 ms; worst 41 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 38, 39, 44, 40, 44, 41, 43, 41, 44 ms; worst 44 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 41, 41, 44, 42, 40, 44, 44, 41 ms; worst 44 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 42, 47, 40, 43, 46, 43, 39, 51 ms; worst 51 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 265.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 267, 264, 258, 277, 258, 258, 267, 262, 277, 284 ms; worst 284 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 50, 41, 41, 39, 41, 68, 50, 43, 44 ms; worst 68 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 125, 120, 121, 126, 126, 128, 128, 123, 134 ms; worst 134 ms; commit 5b7097ed2b50e9c1cd566da4bceec6c4fc063e79, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
