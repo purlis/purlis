@@ -341,6 +341,7 @@ describe("the Project level", () => {
         "Chats",
         "Runs on",
         "Forges",
+        "Repo locks",
         "Extensions",
         "Theme",
         "Appearance",
