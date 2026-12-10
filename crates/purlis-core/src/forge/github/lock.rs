@@ -26,8 +26,8 @@ use serde_json::Value;
 
 use super::super::backend::{Asker, Caller};
 use super::super::lock::{
-    Actor, Bypass, BypassMode, ClassicProtection, Enforcement, Facts, Level, Protection, RefRules,
-    Ruleset, SignIn, Target,
+    Actor, Bypass, BypassMode, ClassicProtection, Enforcement, Facts, Level, Named, Protection,
+    RefRules, Ruleset, RulesetId, SignIn, Target,
 };
 use super::super::transport::Call;
 use super::super::{ForgeError, LIST_TIMEOUT, quote};
@@ -103,6 +103,9 @@ fn protection(
         .filter(|branch| !branch.is_empty())
         .ok_or_else(|| ForgeError::new(format!("{doing}: GitHub named no default branch")))?
         .to_owned();
+    let repo_id = answer["id"]
+        .as_u64()
+        .ok_or_else(|| ForgeError::new(format!("{doing}: GitHub named no repository id")))?;
     let is_admin = answer["permissions"]["admin"].as_bool() == Some(true);
 
     let mut rulesets = Vec::new();
@@ -130,7 +133,7 @@ fn protection(
         let api = format!("{repo}/branches/{}/protection", quote(branch));
         let doing = format!("reading the branch protection of {branch} in {path}");
         if let Some(answer) = asker.found(caller, &api, &doing, branch_not_protected)? {
-            let bypass = classic_bypass(&answer, who, is_admin)
+            let bypass = classic_bypass(&answer, who, who_id, is_admin)
                 .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
             classic.push(ClassicProtection {
                 branch: branch.clone(),
@@ -140,6 +143,7 @@ fn protection(
     }
 
     Ok(Protection {
+        repo_id,
         default_branch,
         publishing_branches: publishing.to_vec(),
         rulesets,
@@ -192,6 +196,9 @@ fn ruleset_of(
     is_admin: bool,
 ) -> Result<Option<(Ruleset, Option<bool>)>, String> {
     let name = text(detail, "name")?.to_owned();
+    let id = detail["id"]
+        .as_u64()
+        .ok_or_else(|| format!("ruleset {name} has no id"))?;
     let target = match text(detail, "target")? {
         "branch" => Target::Branch,
         "tag" => Target::Tag,
@@ -273,6 +280,7 @@ fn ruleset_of(
     };
     Ok(Some((
         Ruleset {
+            id: RulesetId::Id(id),
             name,
             level,
             target,
@@ -303,21 +311,28 @@ fn patterns(list: &Value, ruleset: &str) -> Result<Vec<String>, String> {
 }
 
 /// One entry of a ruleset's bypass list. GitHub names an actor by its id: a user is named by
-/// login only where it is the sign-in, and anyone else by kind and id (`user 42`, `team 7`,
-/// `app 15368`, `role 5`), which no login can equal.
+/// login only where it is the sign-in, and anyone else by kind and id (`user 42`, `role 5`),
+/// which no login can equal; a team or an app by its id, shown as `team 7` or `app 15368`, since
+/// the list gives no name.
 fn bypass_of(entry: &Value, who: &SignIn, who_id: u64, ruleset: &str) -> Result<Bypass, String> {
     let id = entry["actor_id"].as_u64();
-    let with_id = |kind: &str| {
-        id.map(|id| format!("{kind} {id}"))
-            .ok_or_else(|| format!("ruleset {ruleset} names a {kind} bypass actor with no id"))
+    let id_of = |kind: &str| {
+        id.ok_or_else(|| format!("ruleset {ruleset} names a {kind} bypass actor with no id"))
+    };
+    let with_id = |kind: &str| id_of(kind).map(|id| format!("{kind} {id}"));
+    let named = |kind: &str| {
+        id_of(kind).map(|id| Named {
+            id,
+            name: format!("{kind} {id}"),
+        })
     };
     let actor = match text(entry, "actor_type")? {
         "User" if id == Some(who_id) => Actor::User(who.login.clone()),
         "User" => Actor::User(with_id("user")?),
-        "Team" => Actor::Team(with_id("team")?),
-        "Integration" => Actor::Integration(with_id("app")?),
+        "Team" => Actor::Team(named("team")?),
+        "Integration" => Actor::Integration(named("app")?),
         "RepositoryRole" => Actor::RepositoryRole(with_id("role")?),
-        "DeployKey" => Actor::DeployKey,
+        "DeployKey" => Actor::DeployKey(None),
         "OrganizationAdmin" => Actor::OrganizationAdmin,
         other => {
             return Err(format!(
@@ -340,8 +355,15 @@ fn bypass_of(entry: &Value, who: &SignIn, who_id: u64, ruleset: &str) -> Result<
 
 /// Who a branch's classic protection lets past it: its pull request bypass allowances, the
 /// actors its push restrictions allow, and the repository's admins where it is not enforced for
-/// them (the sign-in among them where it is one).
-fn classic_bypass(protection: &Value, who: &SignIn, is_admin: bool) -> Result<Vec<Actor>, String> {
+/// them (the sign-in among them where it is one). Each is named by GitHub's id, as a ruleset's
+/// bypass list names it: a user by login only where it is the sign-in; a team or an app with its
+/// slug for showing.
+fn classic_bypass(
+    protection: &Value,
+    who: &SignIn,
+    who_id: u64,
+    is_admin: bool,
+) -> Result<Vec<Actor>, String> {
     let mut bypass = Vec::new();
     for allowed in [
         &protection["required_pull_request_reviews"]["bypass_pull_request_allowances"],
@@ -350,11 +372,7 @@ fn classic_bypass(protection: &Value, who: &SignIn, is_admin: bool) -> Result<Ve
         if allowed.is_null() {
             continue;
         }
-        for (list, key, actor) in [
-            ("users", "login", Actor::User as fn(String) -> Actor),
-            ("teams", "slug", Actor::Team),
-            ("apps", "slug", Actor::Integration),
-        ] {
+        for (list, key) in [("users", "login"), ("teams", "slug"), ("apps", "slug")] {
             let entries = allowed[list]
                 .as_array()
                 .ok_or_else(|| format!("it names no list of {list}"))?;
@@ -363,7 +381,19 @@ fn classic_bypass(protection: &Value, who: &SignIn, is_admin: bool) -> Result<Ve
                     .as_str()
                     .filter(|name| !name.is_empty())
                     .ok_or_else(|| format!("an allowed entry of {list} names no {key}"))?;
-                bypass.push(actor(name.to_owned()));
+                let id = entry["id"]
+                    .as_u64()
+                    .ok_or_else(|| format!("an allowed entry of {list} names no id"))?;
+                let named = Named {
+                    id,
+                    name: name.to_owned(),
+                };
+                bypass.push(match list {
+                    "users" if id == who_id => Actor::User(who.login.clone()),
+                    "users" => Actor::User(format!("user {id}")),
+                    "teams" => Actor::Team(named),
+                    _ => Actor::Integration(named),
+                });
             }
         }
     }
@@ -449,7 +479,10 @@ mod tests {
         assert_eq!(
             bypass_read("Organization", actors, true),
             Some(vec![Bypass {
-                actor: Actor::Team("team 7".to_owned()),
+                actor: Actor::Team(Named {
+                    id: 7,
+                    name: "team 7".to_owned(),
+                }),
                 mode: BypassMode::Always,
             }])
         );

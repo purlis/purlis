@@ -1,5 +1,5 @@
 {
-  "source": "`user` and `repos/purlis/purlis` recorded from github.com on 2026-12-10 (gh api, GitHub REST API version 2022-11-28) and trimmed to the fields the lock reads (login, id and type; full_name, default_branch, visibility and permissions), no e-mail address, and the login and id replaced by a stand-in (octo-person, 1000001). The rulesets (List repository rulesets with includes_parents, Get a repository ruleset) and the branch protection (Get branch protection) are hand-written from the documented shape, docs.github.com/en/rest/repos/rules and /rest/branches/branch-protection, not recorded from github.com: a chat's forge route refuses both reads (403), and the fixture repos are not a chat's to read. The branch's classic protection restricts pushes to another user.",
+  "source": "`user` and `repos/purlis/purlis` recorded from github.com on 2026-12-10 (gh api, GitHub REST API version 2022-11-28) and trimmed to the fields the lock reads (login, id and type; id, full_name, default_branch, visibility and permissions), no e-mail address, and the login and id replaced by a stand-in (octo-person, 1000001), and the repository's id a stand-in (2000001). The rulesets (List repository rulesets with includes_parents, Get a repository ruleset) and the branch protection (Get branch protection) are hand-written from the documented shape, docs.github.com/en/rest/repos/rules and /rest/branches/branch-protection, not recorded from github.com: a chat's forge route refuses both reads (403), and the fixture repos are not a chat's to read. The branch's classic protection restricts pushes to another user.",
   "exchanges": [
     {
       "call": {
@@ -30,7 +30,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"full_name\":\"purlis/purlis\",\"default_branch\":\"main\",\"visibility\":\"public\",\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}",
+        "out": "{\"id\":2000001,\"full_name\":\"purlis/purlis\",\"default_branch\":\"main\",\"visibility\":\"public\",\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}",
         "err": "",
         "status": 200
       }
