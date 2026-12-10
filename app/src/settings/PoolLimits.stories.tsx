@@ -10,7 +10,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { PoolLimitRow, PoolLimitsPage } from "../bindings";
+import type { PoolCodeFile, PoolLimitRow, PoolLimitsPage } from "../bindings";
 import { askLimits } from "../pools";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { PoolLimits } from "./PoolLimits";
@@ -51,12 +51,14 @@ const LIMITS = (
         label: "Code",
         help: "What purlis sends to the runner.",
         applies: NEXT,
+        code_file: null,
         limits: [row("codeSize", "Largest code sent to a runner", "MiB", 1024)].map(held),
       },
       {
         label: "Sign-in",
         help: "Profiles going to the runner and signing in there.",
         applies: NEXT,
+        code_file: null,
         limits: [
           row("profileSize", "Most a profile may send: size", "MiB", 128),
           row("profileFiles", "Most a profile may send: files", "files", 8192),
@@ -66,6 +68,7 @@ const LIMITS = (
         label: "Runner",
         help: "What the runner is made with.",
         applies: "Applies when this runner is next replaced.",
+        code_file: null,
         limits: [row("memory", "Memory", "MiB", 4096)].map(held),
       },
       {
@@ -73,6 +76,7 @@ const LIMITS = (
         label: "Mixed",
         help: "A group whose limits apply at different times.",
         applies: null,
+        code_file: null,
         limits: [
           row("soon", "One that applies soon", "s", 60, { applies: NEXT }),
           row("later", "One that applies later", "MiB", 512, {
@@ -88,6 +92,37 @@ const LIMITS = (
   };
 };
 
+/**
+ * **The Code group as the core hands it** (#9343): both code limits, the file of code settings
+ * as read (`null` where it reads it), and a value of the pool's file one of them can't be.
+ */
+interface CodeGroup {
+  file: PoolCodeFile | null;
+  refused?: string;
+}
+
+/** `page` with its Code group as `code` says, where a story names one. */
+const withCode = (page: PoolLimitsPage, code: CodeGroup | undefined): PoolLimitsPage =>
+  code === undefined
+    ? page
+    : {
+        ...page,
+        groups: page.groups.map((group) =>
+          group.label !== "Code"
+            ? group
+            : {
+                ...group,
+                code_file: code.file,
+                limits: [
+                  ...group.limits,
+                  row("codeSendTime", "Longest code send", "minutes", 10, {
+                    refused: code.refused ?? null,
+                  }),
+                ],
+              },
+        ),
+      };
+
 /** The core, faked: it holds `set`, and refuses what the real check does. */
 function theCore(
   set: Record<string, number>,
@@ -97,13 +132,19 @@ function theCore(
   waiting?: readonly string[],
   refuseReplace?: string,
   teamHighest?: string,
+  code?: CodeGroup,
 ) {
   mockIPC((cmd, args) => {
+    if (cmd === "pool_code_reset" && code !== undefined) {
+      // Written anew, so read as purlis writes it.
+      code.file = null;
+      return null;
+    }
     const asked = (args ?? {}) as { key: string; typed: string; value: number | null };
     if (cmd === "pool_limits") {
       if (unread === "never") return new Promise(() => undefined);
       if (unread !== undefined) throw unread;
-      const page = LIMITS(set, waiting);
+      const page = withCode(LIMITS(set, waiting), code);
       return refusedInFile === undefined && teamHighest === undefined
         ? page
         : {
@@ -152,6 +193,7 @@ const meta = {
       parameters.waiting as readonly string[] | undefined,
       parameters.refuseReplace as string | undefined,
       parameters.teamHighest as string | undefined,
+      parameters.code === undefined ? undefined : { ...(parameters.code as CodeGroup) },
     );
     // The window's limits are held once for every story drawn in this page.
     if (parameters.unread !== "never") await askLimits("builds");
@@ -349,5 +391,117 @@ export const ReplaceRefused: Story = {
     const dialog = await within(document.body).findByRole("alertdialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Replace the runner" }));
     await canvas.findByText(/Docker did not answer/);
+  },
+};
+
+const openCode = async (canvas: Parameters<NonNullable<Story["play"]>>[0]["canvas"]) => {
+  await open(canvas);
+  return canvas.findByRole("region", { name: "Code" });
+};
+
+/** **The Code group on its defaults** (#9343): both code limits, each saying it is the default. */
+export const CodeDefaults: Story = {
+  parameters: { code: { file: null } },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    const size = within(code).getByRole("textbox", { name: "Largest code sent to a runner MiB" });
+    const time = within(code).getByRole("textbox", { name: "Longest code send minutes" });
+    await expect(size).toHaveAccessibleDescription(/Default 1024 MiB/);
+    await expect(time).toHaveAccessibleDescription(/Default 10 minutes/);
+    await expect(within(code).queryByText("You set this")).toBeNull();
+    await expect(within(code).queryByText(/code settings/)).toBeNull();
+    size.focus();
+    await untilFocused(() => size, "the largest code's box");
+    expectFocusInSight();
+    await userEvent.tab();
+    await userEvent.tab();
+    await untilFocused(() => time, "Tab goes on to the longest send's box");
+    expectFocusInSight();
+  },
+};
+
+/** **A code limit the person set** (#9343): marked as theirs, with Reset on. */
+export const CodeSet: Story = {
+  parameters: { code: { file: null }, set: { codeSize: 2048 } },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    const size = within(code).getByRole("textbox", { name: "Largest code sent to a runner MiB" });
+    await expect(size).toHaveValue("2048");
+    await expect(within(code).getAllByText("You set this")).toHaveLength(1);
+    size.focus();
+    await untilFocused(() => size, "the set limit's box");
+    await userEvent.tab();
+    const reset = within(code).getByRole("button", {
+      name: "Reset to 1024 MiB: Largest code sent to a runner on pool builds",
+    });
+    await untilFocused(() => reset, "Tab goes on to its Reset");
+    expectFocusInSight();
+  },
+};
+
+/** **A code limit the pool's file holds a value of that it can't be** (#9343): said on its row. */
+export const CodeRefusedValue: Story = {
+  parameters: {
+    code: {
+      file: null,
+      refused:
+        "The value in this pool's file can't be used, so this follows the default. Longest code send is a whole number. Set a value or reset it.",
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    const time = within(code).getByRole("textbox", { name: "Longest code send minutes" });
+    await expect(time).toHaveAccessibleDescription(/can't be used, so this follows the default/);
+    time.focus();
+    await untilFocused(() => time, "the refused limit's box");
+    await userEvent.tab();
+    const reset = within(code).getByRole("button", {
+      name: "Reset to 10 minutes: Longest code send on pool builds",
+    });
+    await untilFocused(() => reset, "Tab goes on to its Reset, on for a refused value");
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **The file of code settings cannot be read, with Reset** (#9343): said in the Code group, and
+ * Reset writes it anew, after which nothing is said.
+ */
+export const CodeFileUnreadable: Story = {
+  parameters: {
+    code: {
+      file: {
+        state: "unreadable",
+        why: "pool-code.json is not as purlis writes it",
+      },
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    await within(code).findByText(/code settings could not be read/);
+    const reset = within(code).getByRole("button", { name: "Reset code settings" });
+    reset.focus();
+    await untilFocused(() => reset, "the file's Reset");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(within(code).queryByText(/code settings could not be read/)).toBeNull(),
+    );
+  },
+};
+
+/** **The file of code settings is from a newer purlis, no Reset** (#9343): said, and Dismiss. */
+export const CodeFileNewer: Story = {
+  parameters: { code: { file: { state: "newer" } } },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    await within(code).findByText(/A newer purlis wrote this machine's code settings/);
+    await expect(within(code).queryByRole("button", { name: /Reset code settings/ })).toBeNull();
+    const dismiss = within(code).getByRole("button", { name: /Dismiss/ });
+    dismiss.focus();
+    await untilFocused(() => dismiss, "the Notice's Dismiss");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(within(code).queryByText(/A newer purlis wrote/)).toBeNull());
   },
 };

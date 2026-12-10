@@ -2203,6 +2203,7 @@ export const commands = {
 	poolLimits: __WINDOW_ONLY_RESULT,
 	poolLimitCheck: __WINDOW_ONLY_RESULT,
 	poolLimitSet: __WINDOW_ONLY_RESULT,
+	poolCodeReset: __WINDOW_ONLY_RESULT,
 	poolProfileRemove: __WINDOW_ONLY_RESULT,
 	poolSignInStart: __WINDOW_ONLY_LIMIT_REFUSED,
 	poolSignInNext: __WINDOW_ONLY_RESULT,
@@ -11958,6 +11959,16 @@ export type PoolAdding = {
 	trust?: string | null,
 };
 
+/**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
+export type PoolCodeFile = 
+/**
+ *  It could not be read, so every pool's code settings are on their safe values: Reset
+ *  writes it anew ([`pool_code_reset`]).
+ */
+{ state: "unreadable"; why: string } | 
+/**  A newer purlis wrote it: this one reads the settings it knows, and never resets it. */
+{ state: "newer" };
+
 /**
  *  **The disk one pool's runners hold** (#3493, spec #2041 story 55): their home volumes
  *  together, a draining runner's included.
@@ -11992,6 +12003,11 @@ export type PoolLimitGroup = {
 	/**  When a change applies, where that's the same for all of its limits. */
 	applies: string | null,
 	limits: PoolLimitRow[],
+	/**
+	 *  The Code group's alone: the file of every pool's code settings, where it is not as this
+	 *  purlis writes it (#9343). `null` where it reads it, and on every other group.
+	 */
+	code_file: PoolCodeFile | null,
 };
 
 /**  **A limit a start was refused on**, as Start a chat offers to raise it (spec #4275). */

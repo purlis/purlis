@@ -19,6 +19,10 @@
 //!   removal that could not read the file, an older purlis or a restore left. A rename carries
 //!   the entry ([`rename_locked`]); its caller arrives with pool rename.
 //! - **The file is read and written to at most [`AT_MOST`]**, never through a link.
+//! - **A pool's Code group in force** ([`view`], #9343) is each code setting and both code limits,
+//!   each with where its value comes from, as the Pool page and `purlis pool code` show it; a chat
+//!   is shown [`defaults`]. **Reset** ([`reset`]) writes a file that cannot be read anew, every
+//!   pool on its defaults, and never touches a newer purlis's.
 //!
 //! It ships with no key ([`KEYS`]): each arrives with its behaviour.
 
@@ -42,6 +46,8 @@ pub(crate) const AT_MOST: u64 = 1024 * 1024;
 #[derive(Debug, Clone, Copy)]
 pub struct Key {
     pub name: &'static str,
+    /// Its name in plain words, as the Pool page's Code group and `purlis pool code` say it.
+    pub plain: &'static str,
     pub default: fn() -> Value,
     /// Where the default would widen what goes to a runner, the narrower value; otherwise the
     /// default.
@@ -334,6 +340,158 @@ fn change(
     }
     purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))?
         .replace_file(FILE, text.as_bytes())
+}
+
+/// **One value of a pool's Code group in force, and where it comes from** (design §2, #9343),
+/// as the Pool page and `purlis pool code` say it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// Its key: in [`FILE`] for a code setting, in `runners.json` for a limit.
+    pub key: &'static str,
+    pub plain: &'static str,
+    /// The value in force, in words.
+    pub value: String,
+    /// Where it comes from, in words.
+    pub from: String,
+    /// A limit, set with `purlis pool limit` and not here.
+    pub limit: bool,
+}
+
+/// **Every value of a pool's Code group in force** (design §2): each code setting, then both code
+/// limits, and what became of [`FILE`] as it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InForceView {
+    pub file: File,
+    pub values: Vec<Shown>,
+}
+
+/// **Pool `pool`'s Code group in force**, as this machine holds it; refused for a pool it does
+/// not have.
+pub fn view(config_root: &Path, pool: &str) -> Result<InForceView, String> {
+    view_with(config_root, pool, KEYS)
+}
+
+/// [`view`], for the keys `keys`.
+pub(crate) fn view_with(
+    config_root: &Path,
+    pool: &str,
+    keys: &'static [Key],
+) -> Result<InForceView, String> {
+    let _unbuilt = (settings_of, limits_of);
+    let _ = (config_root, pool, keys);
+    Err(String::new())
+}
+
+#[expect(dead_code, reason = "red: the view is not built yet")]
+fn view_built(config_root: &Path, pool: &str, keys: &'static [Key]) -> Result<InForceView, String> {
+    let held = crate::runners::limits_held_of(config_root, pool).map_err(|why| why.to_string())?;
+    let codes = read_with(config_root, keys);
+    let mut values = settings_of(&codes, pool);
+    values.extend(limits_of(&held.chosen, &held.refused));
+    Ok(InForceView {
+        file: codes.file,
+        values,
+    })
+}
+
+/// Each code setting of pool `pool` in force, as `codes` holds it.
+fn settings_of(codes: &PoolCodes, pool: &str) -> Vec<Shown> {
+    codes
+        .keys
+        .iter()
+        .filter_map(|key| {
+            let in_force = codes.in_force(pool, key.name)?;
+            let from = match in_force.from {
+                Source::Default => "the default",
+                Source::Person => "set by you",
+                Source::CouldNotBeRead(_) => "could not be read, so its safe value",
+                Source::FileUnreadable => "the file could not be read, so its safe value",
+            };
+            Some(Shown {
+                key: key.name,
+                plain: key.plain,
+                value: match &in_force.value {
+                    Value::String(said) => said.clone(),
+                    other => other.to_string(),
+                },
+                from: from.to_owned(),
+                limit: false,
+            })
+        })
+        .collect()
+}
+
+/// Both code limits in force under `chosen`, `refused` the values of the pool's file its limits
+/// can't be.
+fn limits_of(
+    chosen: &crate::poollimits::Chosen,
+    refused: &[crate::poollimits::RefusedValue],
+) -> Vec<Shown> {
+    crate::poollimits::all()
+        .iter()
+        .filter(|limit| limit.group == crate::poollimits::Group::Code)
+        .map(|limit| Shown {
+            key: limit.key,
+            plain: limit.plain,
+            value: limit.unit.said(chosen.in_force(limit.id)),
+            from: chosen.from_said(limit.id, refused).to_owned(),
+            limit: true,
+        })
+        .collect()
+}
+
+/// **The Code group on purlis's defaults**, what a chat is shown: [`FILE`] is denied to it, and so
+/// is the pool's own file of limits.
+#[must_use]
+pub fn defaults() -> InForceView {
+    InForceView {
+        file: File::Absent,
+        values: Vec::new(),
+    }
+}
+
+/// **What Reset did** to [`FILE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reset {
+    /// It could not be read, and is written anew with every pool on its defaults.
+    Fresh,
+    /// It can be read, or is not there: nothing was done to it.
+    Readable,
+}
+
+/// **Resets [`FILE`] where it cannot be read** (D3, #9343): written anew, `0600`, with every pool
+/// on its defaults. A file from a newer purlis is never reset, and one that can be read is left
+/// as it is.
+pub fn reset(config_root: &Path) -> Result<Reset, String> {
+    let _unbuilt = reset_locked;
+    let _ = config_root;
+    Ok(Reset::Readable)
+}
+
+fn reset_locked(config_root: &Path, _locked: &crate::runners::Locked) -> Result<Reset, String> {
+    match raw(config_root) {
+        Raw::Absent => Ok(Reset::Readable),
+        Raw::Read { version, .. } if version > VERSION => Err(format!(
+            "{FILE} was written by a newer purlis, so it is not reset: update purlis to read it all"
+        )),
+        Raw::Read { .. } => Ok(Reset::Readable),
+        Raw::Unreadable(_) => {
+            let fresh = serde_json::json!({"version": VERSION, "pools": {}});
+            let folder = crate::machine::dir(config_root);
+            purlis_same_user::PrivateDirectory::open(&folder)
+                .and_then(|folder| folder.replace_file(FILE, format!("{fresh:#}\n").as_bytes()))
+                .map_err(|why| format!("{FILE} was not written anew: {why}"))?;
+            Ok(Reset::Fresh)
+        }
+    }
+}
+
+/// **`purlis pool code <pool> --reset`**: [`reset`] where the file cannot be read; else pool
+/// `pool`'s code settings return to their defaults, its entry forgotten. A file from a newer
+/// purlis is never reset, nor an entry in it forgotten.
+pub fn reset_pool(config_root: &Path, pool: &str) -> Result<Reset, String> {
+    let _ = (config_root, pool);
+    Ok(Reset::Readable)
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 /// A number from 1 to 10, default 3; fewer tries protects nothing, so its safe value is 3.
 const TRIES: Key = Key {
     name: "someTries",
+    plain: "Some tries",
     default: || serde_json::json!(3),
     safe: || serde_json::json!(3),
     accepts: |value| value.as_u64().is_some_and(|n| (1..=10).contains(&n)),
@@ -19,6 +20,7 @@ const TRIES: Key = Key {
 /// A choice, default `auto`, whose safe value is `link`.
 const SOURCE: Key = Key {
     name: "someSource",
+    plain: "Some source",
     default: || serde_json::json!("auto"),
     safe: || serde_json::json!("link"),
     accepts: |value| matches!(value.as_str(), Some("auto" | "link")),
@@ -601,4 +603,157 @@ fn a_change_that_would_leave_the_file_past_its_limit_is_refused() {
         std::fs::read_to_string(crate::machine::dir(config.path()).join(FILE)).unwrap(),
         text
     );
+}
+
+/// A config home keeping the Docker pool `build-box`, its largest code set to 2048 MiB.
+fn a_machine_with_build_box() -> tempfile::TempDir {
+    let config = tempfile::tempdir().unwrap();
+    crate::runners::record_pool(
+        config.path(),
+        &crate::runners::tests::pool("build-box", crate::runners::Set::default()),
+    )
+    .unwrap();
+    crate::runners::set_pool_limit(
+        config.path(),
+        "build-box",
+        crate::poollimits::LimitId::CodeSize,
+        Some(2048),
+    )
+    .unwrap();
+    config
+}
+
+fn a_limit(id: crate::poollimits::LimitId, value: u64, from: &str) -> Shown {
+    let limit = id.limit();
+    Shown {
+        key: limit.key,
+        plain: limit.plain,
+        value: limit.unit.said(value),
+        from: from.to_owned(),
+        limit: true,
+    }
+}
+
+fn a_setting(key: &Key, value: &str, from: &str) -> Shown {
+    Shown {
+        key: key.name,
+        plain: key.plain,
+        value: value.to_owned(),
+        from: from.to_owned(),
+        limit: false,
+    }
+}
+
+/// R-021, R-023 (#9343): the Code group in force is every code setting, then both code limits,
+/// each with its value and where it comes from: the default, the person, or a value that could
+/// not be read and so acts on its safe value.
+#[test]
+fn the_in_force_view_lists_every_code_setting_then_both_code_limits_with_their_origins() {
+    use crate::poollimits::LimitId;
+    let machine = a_machine_with_build_box();
+    put(
+        machine.path(),
+        r#"{"version": 1, "pools": {"build-box": {"someTries": 7, "someSource": "carrier pigeon"}}}"#,
+    );
+    let view = view_with(machine.path(), "build-box", KEYS_HERE).unwrap();
+    assert_eq!(view.file, File::Read);
+    assert_eq!(
+        view.values,
+        [
+            a_setting(&TRIES, "7", "set by you"),
+            a_setting(&SOURCE, "link", "could not be read, so its safe value"),
+            a_limit(LimitId::CodeSize, 2048, "set by you"),
+            a_limit(LimitId::CodeSendTime, 10, "the default"),
+        ]
+    );
+
+    put(machine.path(), "not json");
+    let view = view_with(machine.path(), "build-box", KEYS_HERE).unwrap();
+    assert!(matches!(view.file, File::Unreadable(_)), "{:?}", view.file);
+    assert_eq!(
+        view.values[..2],
+        [
+            a_setting(&TRIES, "3", "the file could not be read, so its safe value"),
+            a_setting(
+                &SOURCE,
+                "link",
+                "the file could not be read, so its safe value"
+            ),
+        ],
+        "the limits are not in the file, and are read as ever"
+    );
+    assert_eq!(
+        view.values[2],
+        a_limit(LimitId::CodeSize, 2048, "set by you")
+    );
+
+    assert!(
+        view_with(machine.path(), "elsewhere", KEYS_HERE)
+            .unwrap_err()
+            .contains("elsewhere")
+    );
+}
+
+/// R-025 (#9343): on defaults, as a chat is shown it, every value is purlis's default.
+#[test]
+fn the_in_force_view_on_defaults_is_every_default() {
+    use crate::poollimits::LimitId;
+    assert_eq!(
+        defaults().values,
+        [
+            a_limit(LimitId::CodeSize, 1024, "the default"),
+            a_limit(LimitId::CodeSendTime, 10, "the default"),
+        ]
+    );
+}
+
+/// R-022 (#9343): Reset writes a fresh file, `0600`, with every pool on its defaults, where the
+/// file cannot be read. So an entry a removal could not forget, as the file could not be read at
+/// add or at removal, is gone with it (#9462).
+#[test]
+fn reset_writes_a_fresh_file_where_it_cannot_be_read() {
+    let config = tempfile::tempdir().unwrap();
+    let path = put(
+        config.path(),
+        r#"{"version": 1, "pools": {"build-box": {"someTries": 7}}}"#,
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(matches!(
+        read_with(config.path(), KEYS_HERE).file,
+        File::Unreadable(_)
+    ));
+    assert_eq!(reset(config.path()), Ok(Reset::Fresh));
+    assert_eq!(
+        the_file(config.path()),
+        serde_json::json!({"version": 1, "pools": {}})
+    );
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let read = read_with(config.path(), KEYS_HERE);
+    assert_eq!(read.file, File::Read);
+    assert_eq!(in_force(&read, "build-box", &TRIES).from, Source::Default);
+
+    put(config.path(), "not json");
+    assert_eq!(reset(config.path()), Ok(Reset::Fresh));
+    assert_eq!(read_with(config.path(), KEYS_HERE).file, File::Read);
+}
+
+/// R-022 (#9343): a file from a newer purlis is never reset, and one that can be read, or is not
+/// there, is left as it is.
+#[test]
+fn reset_leaves_a_newer_or_a_readable_file_as_it_is() {
+    let config = tempfile::tempdir().unwrap();
+    assert_eq!(reset(config.path()), Ok(Reset::Readable));
+    assert!(!crate::machine::dir(config.path()).join(FILE).exists());
+
+    let readable = r#"{"version": 1, "pools": {"build-box": {"someTries": 7}}}"#;
+    let path = put(config.path(), readable);
+    assert_eq!(reset(config.path()), Ok(Reset::Readable));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), readable);
+
+    let newer = r#"{"version": 2, "pools": {"build-box": {"someColour": "red"}}}"#;
+    put(config.path(), newer);
+    let why = reset(config.path()).unwrap_err();
+    assert!(why.contains("newer purlis"), "{why}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
 }

@@ -781,6 +781,7 @@ macro_rules! app_commands {
                 poolprofiles::pool_limits,
                 poolprofiles::pool_limit_check,
                 poolprofiles::pool_limit_set,
+                poolprofiles::pool_code_reset,
                 poolprofiles::pool_profile_remove,
                 poolprofiles::pool_sign_in_start,
                 poolprofiles::pool_sign_in_next,

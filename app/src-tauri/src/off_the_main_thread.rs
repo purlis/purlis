@@ -912,6 +912,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "plane_remote_readers",
             "plane_saving",
             "planes_to_restore",
+            "pool_code_reset",
             "pool_limit_check",
             "pool_limit_set",
             "pool_limits",

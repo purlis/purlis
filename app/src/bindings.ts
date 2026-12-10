@@ -5009,6 +5009,12 @@ export const commands = {
 	 */
 	poolLimitSet: (pool: string, key: string, value: number | null) => typedError<null, string>(__TAURI_INVOKE("pool_limit_set", { pool, key, value })),
 	/**
+	 *  **Writes the file of every pool's code settings anew, where it cannot be read** (#9343, D3):
+	 *  the Code group's Reset, the person's own press in their window. A file a newer purlis wrote is
+	 *  never reset.
+	 */
+	poolCodeReset: () => typedError<null, string>(__TAURI_INVOKE("pool_code_reset")),
+	/**
 	 *  **Takes profile `name` off pool `pool`** (#4047): its runner forgets it first, its folder
 	 *  and its sign-in there with it, then the pool's record leaves it out, starting from the
 	 *  open project `plane`'s default where it named none. A runner that could not forget it leaves
@@ -15460,6 +15466,16 @@ export type PoolAdding = {
 	trust?: string | null,
 };
 
+/**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
+export type PoolCodeFile = 
+/**
+ *  It could not be read, so every pool's code settings are on their safe values: Reset
+ *  writes it anew ([`pool_code_reset`]).
+ */
+{ state: "unreadable"; why: string } | 
+/**  A newer purlis wrote it: this one reads the settings it knows, and never resets it. */
+{ state: "newer" };
+
 /**
  *  **The disk one pool's runners hold** (#3493, spec #2041 story 55): their home volumes
  *  together, a draining runner's included.
@@ -15494,6 +15510,11 @@ export type PoolLimitGroup = {
 	/**  When a change applies, where that's the same for all of its limits. */
 	applies: string | null,
 	limits: PoolLimitRow[],
+	/**
+	 *  The Code group's alone: the file of every pool's code settings, where it is not as this
+	 *  purlis writes it (#9343). `null` where it reads it, and on every other group.
+	 */
+	code_file: PoolCodeFile | null,
 };
 
 /**  **A limit a start was refused on**, as Start a chat offers to raise it (spec #4275). */

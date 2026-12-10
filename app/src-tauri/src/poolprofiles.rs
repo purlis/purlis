@@ -1317,6 +1317,26 @@ pub struct PoolLimitGroup {
     /// When a change applies, where that's the same for all of its limits.
     pub applies: Option<String>,
     pub limits: Vec<PoolLimitRow>,
+    /// The Code group's alone: the file of every pool's code settings, where it is not as this
+    /// purlis writes it (#9343). `null` where it reads it, and on every other group.
+    pub code_file: Option<PoolCodeFile>,
+}
+
+/// **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PoolCodeFile {
+    /// It could not be read, so every pool's code settings are on their safe values: Reset
+    /// writes it anew ([`pool_code_reset`]).
+    Unreadable { why: String },
+    /// A newer purlis wrote it: this one reads the settings it knows, and never resets it.
+    Newer,
+}
+
+/// The Code group of `page` says what became of the file of code settings, `file`.
+fn with_code_file(page: PoolLimitsPage, file: &purlis_core::poolcode::File) -> PoolLimitsPage {
+    let _ = file;
+    page
 }
 
 /// **A pool's limits, as its page draws them** (#4285): whatever the core's list holds, by group,
@@ -1379,6 +1399,7 @@ fn limits_shown(
                 help: group.help().to_owned(),
                 applies: same.then(|| first.takes_effect.said().to_owned()),
                 limits: held.iter().map(|limit| row(limit, !same)).collect(),
+                code_file: None,
             })
         })
         .collect();
@@ -1415,15 +1436,27 @@ pub async fn pool_limits(pool: String) -> Result<PoolLimitsPage, String> {
         let said = |why: purlis_core::runners::Refused| why.to_string();
         let held = purlis_core::runners::limits_held_of(&config, &pool).map_err(said)?;
         let waiting = purlis_core::runners::changes_waiting(&config, &pool).map_err(said)?;
-        Ok(limits_shown(
-            &held.chosen,
-            &held.refused,
-            held.docker,
-            &waiting,
+        let page = limits_shown(&held.chosen, &held.refused, held.docker, &waiting);
+        Ok(with_code_file(
+            page,
+            &purlis_core::poolcode::read(&config).file,
         ))
     })
     .await
     .map_err(|why| format!("the limits were not read: {why}"))?
+}
+
+/// **Writes the file of every pool's code settings anew, where it cannot be read** (#9343, D3):
+/// the Code group's Reset, the person's own press in their window. A file a newer purlis wrote is
+/// never reset.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_code_reset() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        purlis_core::poolcode::reset(&config_root()?).map(|_| ())
+    })
+    .await
+    .map_err(|why| format!("the code settings were not reset: {why}"))?
 }
 
 /// **The value in the words `typed` for limit `key`, or why they aren't one it can be** (#4285):

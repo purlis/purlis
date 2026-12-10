@@ -10,6 +10,7 @@
 //! app is refused, and nothing here falls back to writing the file.
 
 use clap::Subcommand;
+use purlis_core::poolcode;
 use purlis_core::poollimits::{self, Limit};
 use purlis_core::poolsetup::{
     self,
@@ -151,6 +152,24 @@ pub enum PoolCommand {
         /// Remove each one whose engine Docker answers as now.
         #[arg(long)]
         remove: bool,
+    },
+    /// List a pool's code settings and its two code limits: each one's value in force, and where
+    /// it comes from. With `--reset`, a file of code settings that cannot be read is written anew,
+    /// every pool on its defaults, or else this pool's code settings return to their defaults.
+    ///
+    /// In a chat it shows purlis's defaults, never the pool's values, and changes nothing: a chat
+    /// sets no code setting. The Pool page in the window sets them, or this command run outside
+    /// purlis.
+    Code {
+        /// The pool's name, then what to change, if anything: `--reset`.
+        #[arg(
+            value_name = "POOL",
+            required = true,
+            num_args = 1..,
+            trailing_var_arg = true,
+            allow_hyphen_values = true
+        )]
+        words: Vec<String>,
     },
     /// Set one of a pool's limits, or return it to the default with `--reset`.
     ///
@@ -317,6 +336,10 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             }
             Ok(0)
         }
+        PoolCommand::Code { words } => {
+            let _unbuilt = (code, code_lines);
+            Err(format!("not built yet: {}", words.join(" ")))
+        }
         // A chat can't read the pool's file, so it is told what can be asked for, and no value.
         PoolCommand::Limits { json, .. } if in_a_chat => {
             let held = runners::PoolLimitsHeld {
@@ -423,6 +446,8 @@ fn writes_a_pool(command: &PoolCommand) -> bool {
         | PoolCommand::RemoveProfile { .. }
         | PoolCommand::Limit { .. } => true,
         PoolCommand::LeftBehind { remove } => *remove,
+        // Whatever follows the pool's name changes its code settings.
+        PoolCommand::Code { words } => words.len() > 1,
         PoolCommand::Limits { .. }
         | PoolCommand::Setup { .. }
         | PoolCommand::Doctor { .. }
@@ -742,6 +767,82 @@ fn saved_said(
         limit.plain,
         limit.takes_effect.said()
     )
+}
+
+/// **`purlis pool code <pool>`, and `--reset`**, outside a chat (#9343).
+fn code(config: &std::path::Path, words: &[String]) -> Result<u8, String> {
+    let (pool, asked) = match words {
+        [pool] => (pool, None),
+        [pool, rest @ ..] => (pool, Some(rest)),
+        [] => return Err("name the pool: `purlis pool code <pool>`".to_owned()),
+    };
+    match asked {
+        None => {}
+        Some([reset]) if reset == "--reset" => return code_reset(config, pool),
+        Some(rest) => {
+            return Err(format!(
+                "`purlis pool code` takes a pool's name and `--reset` in this purlis, not {}. A \
+                 pool's code settings arrive with what they change.",
+                purlis_core::shown::short(&rest.join(" "))
+            ));
+        }
+    }
+    let view = poolcode::view(config, pool)?;
+    for line in code_lines(&view) {
+        println!("{line}");
+    }
+    match &view.file {
+        poolcode::File::Unreadable(why) => crate::voice::info(format!(
+            "{why}, so every pool's code settings are on their safe values. `purlis pool code \
+             {pool} --reset` writes it anew, every pool on its defaults, as Reset on the Pool page \
+             does."
+        )),
+        poolcode::File::Newer { version } => crate::voice::info(format!(
+            "A newer purlis wrote this machine's code settings (version {version}), so this one \
+             reads those it knows and leaves the rest as they are. It never resets them: update \
+             purlis to use them all."
+        )),
+        poolcode::File::Absent | poolcode::File::Read => {}
+    }
+    Ok(0)
+}
+
+/// `purlis pool code <pool> --reset`: the file written anew where it cannot be read, else pool
+/// `pool`'s code settings returned to their defaults. A newer purlis's file is never reset.
+fn code_reset(config: &std::path::Path, pool: &str) -> Result<u8, String> {
+    // The pool is named as `purlis pool code <pool>` names it, so a typo resets nothing.
+    poolcode::view(config, pool)?;
+    match poolcode::reset_pool(config, pool)? {
+        poolcode::Reset::Fresh => crate::voice::ok(
+            "This machine's code settings could not be read, and are written anew: every pool is \
+             on its defaults.",
+        ),
+        poolcode::Reset::Readable => {
+            crate::voice::ok(format!(
+                "Pool {pool}'s code settings are on their defaults."
+            ));
+        }
+    }
+    Ok(0)
+}
+
+/// The lines of `purlis pool code`: key, value in force, where it comes from, name, and for a
+/// limit the command that sets it.
+fn code_lines(view: &poolcode::InForceView) -> Vec<String> {
+    view.values
+        .iter()
+        .map(|shown| {
+            let set_with = if shown.limit {
+                "set with `purlis pool limit`"
+            } else {
+                "set with `purlis pool code`"
+            };
+            format!(
+                "{}\t{}\t{}\t{}\t{set_with}",
+                shown.key, shown.value, shown.from, shown.plain
+            )
+        })
+        .collect()
 }
 
 /// The limits this kind of pool has, under `held`.

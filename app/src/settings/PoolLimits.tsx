@@ -2,9 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useId, useRef, useState } from "react";
-import type { PoolLimitGroup, PoolLimitRow } from "../bindings";
+import type { PoolCodeFile, PoolLimitGroup, PoolLimitRow } from "../bindings";
 import { Notice } from "../Notice";
-import { askLimits, checkLimit, replaceRunner, rereadPools, saveLimits, usePools } from "../pools";
+import {
+  askLimits,
+  checkLimit,
+  replaceRunner,
+  rereadPools,
+  resetPoolCode,
+  saveLimits,
+  usePools,
+} from "../pools";
 import { Badge } from "../ui/badge/Badge";
 import { Button } from "../ui/button/Button";
 import { AlertDialog } from "../ui/dialog/Dialog";
@@ -200,6 +208,58 @@ export function PoolLimits({ pool, plane }: { pool: string; plane?: string }) {
   );
 }
 
+/**
+ * **The file of every pool's code settings, where it can't all be used** (#9343, D3): the Code
+ * group's alone. One that can't be read is said with Reset, which writes it anew with every pool
+ * on its defaults; one a newer purlis wrote is said, and never reset.
+ */
+function CodeFile({ pool, file }: { pool: string; file: PoolCodeFile }) {
+  const [resetting, setResetting] = useState(false);
+  const [why, setWhy] = useState<string>();
+  const [put, setPut] = useState(false);
+  const reset = async () => {
+    setResetting(true);
+    setWhy(undefined);
+    setWhy(await resetPoolCode(pool));
+    setResetting(false);
+  };
+  if (file.state === "newer") {
+    return put ? null : (
+      <Notice cause="pool-code-file-newer" tone="news" onDismiss={() => setPut(true)}>
+        A newer purlis wrote this machine's code settings, so this one uses the settings it knows
+        and leaves the rest as they are. It never resets them: update purlis to use them all.
+      </Notice>
+    );
+  }
+  return (
+    <>
+      <Notice
+        cause="pool-code-file-unreadable"
+        tone="trouble"
+        fixes={[
+          {
+            label: resetting ? "Resetting…" : "Reset code settings",
+            onPress: () => void reset(),
+            busy: resetting,
+          },
+        ]}
+      >
+        {`This machine's code settings could not be read, so every pool sends code on its safe settings: ${file.why}. Reset writes them anew, with every pool on its defaults.`}
+      </Notice>
+      {why !== undefined && (
+        <Notice
+          cause="pool-code-reset-failed"
+          tone="trouble"
+          fixes={[{ label: "Try again", onPress: () => void reset(), busy: resetting }]}
+          onDismiss={() => setWhy(undefined)}
+        >
+          {`The code settings were not reset, and nothing changed: ${why}`}
+        </Notice>
+      )}
+    </>
+  );
+}
+
 /** One group: what its limits affect, when a change applies if that is the same for them all. */
 function Group({ pool, group }: { pool: string; group: PoolLimitGroup }) {
   const heading = useId();
@@ -214,6 +274,9 @@ function Group({ pool, group }: { pool: string; group: PoolLimitGroup }) {
           {group.applies !== null && ` ${group.applies}`}
         </p>
       </header>
+      {group.code_file !== null && group.label === "not yet" && (
+        <CodeFile pool={pool} file={group.code_file} />
+      )}
       {group.limits.map((row) => (
         <LimitRow key={row.key} pool={pool} row={row} />
       ))}

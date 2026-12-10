@@ -1390,3 +1390,35 @@ fn a_start_refused_as_changed_keeps_again_and_marks_the_runner_refused() {
     );
     assert!(kept_until_restart::refused_before(pool, "work"));
 }
+
+/// #9343 (R-022): the Code group says a file of code settings it cannot read, for Reset, and one
+/// a newer purlis wrote, with no Reset; no other group says either, and a file read says nothing.
+#[test]
+fn the_code_group_says_what_became_of_the_file_of_code_settings() {
+    use purlis_core::poolcode::File;
+    use purlis_core::poollimits::Chosen;
+    let said = |file: &File| -> Vec<(String, Option<PoolCodeFile>)> {
+        with_code_file(limits_shown(&Chosen::default(), &[], true, &[]), file)
+            .groups
+            .into_iter()
+            .map(|group| (group.label, group.code_file))
+            .collect()
+    };
+    let unreadable = File::Unreadable("pool-code.json is not as purlis writes it".to_owned());
+    for (file, code) in [
+        (File::Absent, None),
+        (File::Read, None),
+        (
+            unreadable.clone(),
+            Some(PoolCodeFile::Unreadable {
+                why: "pool-code.json is not as purlis writes it".to_owned(),
+            }),
+        ),
+        (File::Newer { version: 2 }, Some(PoolCodeFile::Newer)),
+    ] {
+        for (label, shown) in said(&file) {
+            let want = if label == "Code" { code.clone() } else { None };
+            assert_eq!(shown, want, "{file:?}: {label}");
+        }
+    }
+}
