@@ -114,11 +114,11 @@ impl Upstream for Fake {
 pub struct KeptHeads;
 
 impl ObjectRepo for KeptHeads {
-    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<Node> {
         None
     }
 
-    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+    fn pull_head(&self, _: Kind, _: &str, _: u16, pull: PullRef<'_>) -> Option<PullHead> {
         let PullRef::Number { repo, number: 1 } = pull else {
             return None;
         };

@@ -204,6 +204,7 @@ mod a_merge_is_made_by_the_method_the_row_showed;
 mod a_merge_is_pressed_only_once_asked_of_the_newest_facts;
 mod a_merge_of_main_into_an_integration_branch_is_held_only_for_its_own_ci_changes;
 mod a_merge_press_is_bound_to_every_fact_it_was_shown;
+mod a_merge_press_is_refused_when_the_base_moved_since_the_ask;
 mod a_merge_tag_release_or_fork_request_is_held_by_what_it_asks_not_by_what_ran_it;
 mod a_merge_whose_words_the_shell_joins_or_splits_is_held;
 mod a_missing_git_identity_is_fixed_from_a_form;
@@ -354,6 +355,7 @@ mod gh_run_view_jobs_pr_list_search_and_dependabot_alerts_are_answered_on_the_ch
 mod harness_profiles;
 #[cfg(all(unix, feature = "forge-wiring"))]
 mod journey_j1_a_chat_uses_gh_on_its_repo;
+mod lock_acceptances_are_written_by_the_window_alone;
 mod measure;
 mod no_automatic_read_takes_the_index_lock;
 mod no_count_says_thing_s;

@@ -156,7 +156,7 @@ fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
 struct AsksTheForge(Arc<OnceLock<Arc<FakeForge>>>);
 
 impl ObjectRepo for AsksTheForge {
-    fn repo_of(&self, kind: Kind, _host: &str, node_id: &str) -> Option<Node> {
+    fn repo_of(&self, kind: Kind, _host: &str, _port: u16, node_id: &str) -> Option<Node> {
         const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
             ... on PullRequest { repository { nameWithOwner } } \
             ... on Issue { repository { nameWithOwner } } \
@@ -177,12 +177,13 @@ impl ObjectRepo for AsksTheForge {
         &self,
         kind: Kind,
         host: &str,
+        port: u16,
         node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         const NUMBER_QUERY: &str =
             "query($id: ID!) { node(id: $id) { ... on PullRequest { number } } }";
         let Some(Node { repo, .. }) = self
-            .repo_of(kind, host, node_id)
+            .repo_of(kind, host, port, node_id)
             .filter(|node| node.typename == "PullRequest")
         else {
             return Ok(None);
@@ -197,7 +198,13 @@ impl ObjectRepo for AsksTheForge {
     /// A pull request's head, and whether the forge deletes it once merged, asked as the app's
     /// lookup asks (`HEAD_BY_NODE`, `head_by_number`) and read as its `head_in` reads the answer
     /// (#7848). Without it no merged head is read, and every carried merge or enqueue is held.
-    fn pull_head(&self, kind: Kind, _host: &str, pull: PullRef<'_>) -> Option<PullHead> {
+    fn pull_head(
+        &self,
+        kind: Kind,
+        _host: &str,
+        _port: u16,
+        pull: PullRef<'_>,
+    ) -> Option<PullHead> {
         const HEAD: &str = "headRefName headRefOid headRepository { nameWithOwner } \
             repository { deleteBranchOnMerge }";
         if kind != Kind::GitHub {

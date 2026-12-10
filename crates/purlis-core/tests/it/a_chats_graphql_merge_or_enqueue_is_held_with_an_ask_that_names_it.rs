@@ -50,7 +50,7 @@ impl HeldSink for Sink {
 struct Pulls;
 
 impl ObjectRepo for Pulls {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<Node> {
         match id {
             "PR_kwDO_1" | "PR_nonumber" | "PR_unanswered" => {
                 Some(Node::new("acme/app", "PullRequest"))
@@ -64,12 +64,13 @@ impl ObjectRepo for Pulls {
         &self,
         kind: Kind,
         host: &str,
+        port: u16,
         id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         if id == "PR_unanswered" {
             return Err(Unanswered);
         }
-        let path = self.repo_of(kind, host, id).map(|node| node.repo);
+        let path = self.repo_of(kind, host, port, id).map(|node| node.repo);
         Ok(path.filter(|_| id == "PR_kwDO_1").map(|path| (path, 7)))
     }
 }
@@ -756,18 +757,19 @@ fn gh_pr_merge_on_a_merge_queue_is_refused_naming_the_pinned_enqueue_and_nobody_
 struct CountedPulls(Arc<std::sync::atomic::AtomicUsize>);
 
 impl ObjectRepo for CountedPulls {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
-        Pulls.repo_of(kind, host, id)
+    fn repo_of(&self, kind: Kind, host: &str, port: u16, id: &str) -> Option<Node> {
+        Pulls.repo_of(kind, host, port, id)
     }
 
     fn pull_of(
         &self,
         kind: Kind,
         host: &str,
+        port: u16,
         id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Pulls.pull_of(kind, host, id)
+        Pulls.pull_of(kind, host, port, id)
     }
 }
 

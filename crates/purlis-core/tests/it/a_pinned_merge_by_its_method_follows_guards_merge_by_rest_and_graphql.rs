@@ -33,7 +33,7 @@ const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
 struct Pulls;
 
 impl ObjectRepo for Pulls {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<Node> {
         match id {
             "PR_kwDO_7" => Some(Node::new("acme/app", "PullRequest")),
             "PR_other" => Some(Node::new("acme/other", "PullRequest")),
@@ -45,14 +45,17 @@ impl ObjectRepo for Pulls {
         &self,
         kind: Kind,
         host: &str,
+        port: u16,
         id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
-        Ok(self.repo_of(kind, host, id).map(|node| (node.repo, 7)))
+        Ok(self
+            .repo_of(kind, host, port, id)
+            .map(|node| (node.repo, 7)))
     }
 
     /// Pull request 7 of `acme/app` is from a branch no chat here pushed, which the forge keeps
     /// once merged, so a carried merge deletes nothing (#7848).
-    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+    fn pull_head(&self, _: Kind, _: &str, _: u16, pull: PullRef<'_>) -> Option<PullHead> {
         let ours = match pull {
             PullRef::Node(id) => id == "PR_kwDO_7",
             PullRef::Number { repo, number } => repo == "acme/app" && number == 7,
