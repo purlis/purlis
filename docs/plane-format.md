@@ -2007,9 +2007,11 @@ and its tab says so (#3787).
   reaches a path. One JSON object: `v`
   (1), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
   sign-in read of the repo's rulesets and protection: `repo`, `who_acts`, and `read`, either
-  `{"Ok": …}` with the rulesets, classic protection and the forge's own "can this sign-in
-  bypass", or `{"Err": "<why it could not be read>"}`), as `purlis_core::forge::lock`'s types
-  as serde writes them, so a renamed variant reads as no entry. It keeps no lock state: the
+  `{"Ok": …}` with the forge's own id of the repo (`repo_id`), the rulesets (each with the
+  forge's own `id`), classic protection and the forge's own "can this sign-in bypass", or
+  `{"Err": "<why it could not be read>"}`), as `purlis_core::forge::lock`'s types as serde
+  writes them, so a renamed variant, or a file of an older shape (before #9434 a ruleset had no
+  `id` and the facts no `repo_id`), reads as no entry. It keeps no lock state: the
   state is `forge::lock::read` of `facts` with the acceptances held now, so an accept or a
   withdrawal never leaves a stale one here.
 - **Access:** no chat reads or writes it: the sandbox holds `lock-cache` in every spelling of the
@@ -2031,20 +2033,37 @@ and its tab says so (#3787).
 
 - **Format:** `lock-accepted/<hash>.json` in purlis's data home on the machine (G7, #7207), one
   file per repo, named as `lock-cache/<hash>.json` names its files. One JSON object: `v` (1),
-  `place`, and `accepted`, in the order the person accepted them, each with `gap` (a
-  `purlis_core::forge::lock::Gap` as serde writes it, such as
-  `{"PublishingBranchOutside": {"branch": "nightly"}}`) and `at` (when, RFC 3339). A gap named
-  by a ruleset is keyed by the ruleset's name, as the lock names it.
+  `place`, `repo_id` (the forge's own id of the repo the person accepted for: GitHub's
+  repository id, GitLab's project id), and `accepted`, in the order the person accepted them,
+  each with `gap` (a `purlis_core::forge::lock::Gap` as serde writes it, such as
+  `{"PublishingBranchOutside": {"branch": "nightly"}}`) and `at` (when, RFC 3339).
+- **A gap's identity** (#9434): an acceptance covers a gap only where the two are equal. A gap
+  names a ruleset as `{"id": …, "level": …, "target": …, "name": …}`: `id` is the forge's own
+  (`{"Id": 101}`: GitHub's ruleset id, GitLab's protected branch rule id; `{"Pattern": "v*"}`:
+  a GitLab protected tag rule, which GitLab answers no id for and names by its pattern),
+  `level` is `Repository` or `Organization`; `name` is shown only and no part of the identity,
+  so a ruleset renamed keeps its acceptance and one made again under the old name does not. A
+  team or an app is `{"id": …, "name": …}`, again by the id alone; a user other than the
+  person is `user <id>`; a deploy key is GitLab's id, or none for GitHub's every-deploy-key
+  entry. The bypass gaps and the unread organization ruleset carry `covers`, the ruleset's
+  include and exclude patterns as read (sorted), so a ruleset widened to more refs reads open
+  again.
 - **Access:** no chat reads or writes it: the sandbox holds `lock-accepted` in every spelling of
   the data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could
   accept a way past the lock for the person; one that read it would learn which ways the
   person left open.
 - **Writes:** an accept adds each gap not already accepted, and a gap accepted again keeps its
-  first time; a withdrawal removes the file. Each write is whole or not at all
+  first time; an accept for another `repo_id` at the same place replaces the file, since its
+  acceptances were of a repo no longer there; a withdrawal removes the file. **One writer:**
+  the store locks the file only within one process, which holds while the window's accept press
+  is its one writer; no CLI, MCP tool or link calls `accept` or `withdraw`
+  (`crates/purlis-core/tests/it/lock_acceptances_are_written_by_the_window_alone.rs`). Each write is whole or not at all
   (`rewrite::replace`, 0600). An accept over a file of a newer `v` is refused, and the file is
   left as it is, so a newer build's acceptances are never written over.
-- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
-  parsing, or that is a link reads as no acceptance, and one the system will not let purlis
+- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place or
+  `repo_id`, not parsing (G7's files from before #9434, whose gaps named a ruleset by its name
+  and held no `repo_id`, among them: `v` stays 1, since no build wrote them for the person), or
+  that is a link reads as no acceptance, and one the system will not let purlis
   read is an error its reader takes the same way: the repo then reads not locked where it has
   an open gap, the safe side, until the person accepts again.
 - **Tier:** Machine, device-bound — the person's decision for this machine's reading of the
@@ -2052,8 +2071,9 @@ and its tab says so (#3787).
   person accepts again. Never synced and never in a plane.
 - **Written by:** `purlis_core::forge::lock::accepted::Acceptances::accept` and `withdraw`, from
   the window's accept press only (G12b).
-- **Read by:** `purlis_core::forge::lock::accepted::Acceptances::gaps`, whose answer
-  `forge::lock::read` takes as the accepted gaps.
+- **Read by:** `purlis_core::forge::lock::accepted::Acceptances::gaps`, for the place and the
+  repo id the last read named (`Facts::repo_id`), whose answer `forge::lock::read` takes as the
+  accepted gaps.
 
 ### `workspaces/<ws>/skills/` and `personas/<name>/skills/` — workspace and persona skills
 

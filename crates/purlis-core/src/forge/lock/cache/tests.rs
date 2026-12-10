@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::forge::lock::{
-    Actor, Bypass, BypassMode, Enforcement, Level, Protection, RefRules, Ruleset, SignIn, Target,
+    Actor, Bypass, BypassMode, Enforcement, Level, Named, Protection, RefRules, Ruleset, RulesetId,
+    SignIn, Target,
 };
 
 fn api() -> Place {
@@ -17,9 +18,11 @@ fn facts() -> Facts {
             login: "the-person".to_owned(),
         },
         read: Ok(Protection {
+            repo_id: 4242,
             default_branch: "main".to_owned(),
             publishing_branches: vec!["nightly".to_owned()],
             rulesets: vec![Ruleset {
+                id: RulesetId::Id(101),
                 name: "protected branches".to_owned(),
                 level: Level::Organization,
                 target: Target::Branch,
@@ -28,7 +31,10 @@ fn facts() -> Facts {
                 include: vec!["~DEFAULT_BRANCH".to_owned()],
                 exclude: vec!["refs/heads/nightly".to_owned()],
                 bypass: Some(vec![Bypass {
-                    actor: Actor::Integration("release-bot".to_owned()),
+                    actor: Actor::Integration(Named {
+                        id: 15368,
+                        name: "release-bot".to_owned(),
+                    }),
                     mode: BypassMode::Exempt,
                 }]),
             }],
