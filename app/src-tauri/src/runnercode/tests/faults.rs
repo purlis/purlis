@@ -35,9 +35,7 @@ use std::time::Duration;
 use purlis_host::{Hosting, Relay};
 use purlis_session_protocol::hostlink::{Down, Linked, Links};
 use purlis_session_protocol::link::{self, ProvenDevice};
-use purlis_session_protocol::session::{
-    self, Answer, Command, Host as _, Peer, Pushed, Refusal, Since,
-};
+use purlis_session_protocol::session::{self, Answer, Command, Peer, Pushed, Refusal, Since};
 use purlis_session_protocol::version::{Speaks, Version};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
@@ -315,7 +313,7 @@ async fn a_line(
             };
             // Taken from what is left in one step, so lines that carry bytes at once never
             // take more than it holds between them.
-            let before = left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            let before = left.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 (left != NO_CUT).then(|| left - left.min(read))
             });
             let may = before.map_or(read, |before| before.min(read));
@@ -346,11 +344,17 @@ async fn today_a_link_ended_under_take_code_says_not_answered() {
     let mut sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
     world.taken.taking(&mut sending).await;
     world.faults.cuts_the_link();
-    let said = sending.await.unwrap().expect_err("the link ended under the take");
+    let said = sending
+        .await
+        .unwrap()
+        .expect_err("the link ended under the take");
 
     assert!(said.contains("did not reach the runner"), "{said}");
     assert!(said.contains("did not answer"), "{said}");
-    assert!(said.ends_with(&format!("({})", session::NOT_ANSWERED)), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_ANSWERED)),
+        "{said}"
+    );
     assert_eq!(world.taken.bundles(), 1, "the runner had it all");
 }
 
@@ -361,7 +365,10 @@ async fn today_a_link_ended_under_take_code_says_not_answered() {
 async fn a_link_cut_part_way_through_a_send_takes_nothing_and_says_not_answered() {
     let world = World::on_paused_time().await;
     world.holds_bytes_that_do_not_compress(256 * 1024);
-    world.on_the_window(|world| world.sessions.hold().expect("held")).await.unwrap();
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
     world.faults.cuts_after(16 * 1024);
 
     let said = world
@@ -371,7 +378,10 @@ async fn a_link_cut_part_way_through_a_send_takes_nothing_and_says_not_answered(
         .expect_err("cut part way");
 
     assert!(said.contains("did not reach the runner"), "{said}");
-    assert!(said.ends_with(&format!("({})", session::NOT_ANSWERED)), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_ANSWERED)),
+        "{said}"
+    );
     assert_eq!(world.taken.bundles(), 0, "the runner took nothing");
 }
 
@@ -381,7 +391,10 @@ async fn a_link_cut_part_way_through_a_send_takes_nothing_and_says_not_answered(
 #[tokio::test(start_paused = true)]
 async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
     let world = World::on_paused_time().await;
-    world.on_the_window(|world| world.sessions.hold().expect("held")).await.unwrap();
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
     world.faults.cuts_the_link();
     world
         .faults
@@ -395,7 +408,10 @@ async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
         .unwrap()
         .expect_err("no link to the runner");
     assert!(said.contains("Runner not linked"), "{said}");
-    assert!(said.ends_with(&format!("({})", session::NOT_STARTED)), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_STARTED)),
+        "{said}"
+    );
     assert_eq!(world.taken.bundles(), 0);
 
     world.faults.links_again().await;
@@ -418,9 +434,15 @@ async fn today_a_runner_out_of_memory_under_a_take_says_only_not_answered() {
     let mut sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
     world.taken.taking(&mut sending).await;
     world.faults.runner_stops(Stands::OutOfMemory).await;
-    let said = sending.await.unwrap().expect_err("the runner stopped under the take");
+    let said = sending
+        .await
+        .unwrap()
+        .expect_err("the runner stopped under the take");
 
-    assert!(said.ends_with(&format!("({})", session::NOT_ANSWERED)), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_ANSWERED)),
+        "{said}"
+    );
     assert_eq!(world.faults.asked(), 1, "the send asked the connector");
     let stopped = (world.faults.connector())().expect("stopped");
     assert!(stopped.oom_killed, "{stopped:?}");
@@ -493,7 +515,10 @@ async fn one_relay_holds_two_windows_and_a_cut_ends_both() {
         .expect("the second window sent");
 
     world.faults.cuts_the_link();
-    world.faults.still_linking_because("the runner's machine did not answer").await;
+    world
+        .faults
+        .still_linking_because("the runner's machine did not answer")
+        .await;
     let first = world
         .on_the_window(|world| World::starts_in_app(&world.sessions))
         .await
@@ -553,9 +578,15 @@ async fn an_older_relay_says_a_link_ended_under_take_code_was_not_started() {
     let mut sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
     world.taken.taking(&mut sending).await;
     world.faults.cuts_the_link();
-    let said = sending.await.unwrap().expect_err("the link ended under the take");
+    let said = sending
+        .await
+        .unwrap()
+        .expect_err("the link ended under the take");
 
     assert!(said.contains("did not reach the runner"), "{said}");
-    assert!(said.ends_with(&format!("({})", session::NOT_STARTED)), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_STARTED)),
+        "{said}"
+    );
     assert_eq!(world.taken.bundles(), 1, "the runner had it all");
 }

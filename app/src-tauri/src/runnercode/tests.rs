@@ -556,6 +556,8 @@ impl World {
         let there = self.kept().join("workspaces/app/web");
         std::fs::create_dir_all(&there).unwrap();
         git(&there, &["init", "-q", "-b", "main"]);
+        // On a branch with a commit, or it is no clone a move gives work of.
+        committed(&there, "README", "web\n");
         git(&there, &["remote", "add", "origin", RUNNERS_ORIGIN]);
     }
 
