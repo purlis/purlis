@@ -377,13 +377,6 @@ pub(crate) fn view_with(
     pool: &str,
     keys: &'static [Key],
 ) -> Result<InForceView, String> {
-    let _unbuilt = (settings_of, limits_of);
-    let _ = (config_root, pool, keys);
-    Err(String::new())
-}
-
-#[expect(dead_code, reason = "red: the view is not built yet")]
-fn view_built(config_root: &Path, pool: &str, keys: &'static [Key]) -> Result<InForceView, String> {
     let held = crate::runners::limits_held_of(config_root, pool).map_err(|why| why.to_string())?;
     let codes = read_with(config_root, keys);
     let mut values = settings_of(&codes, pool);
@@ -444,9 +437,16 @@ fn limits_of(
 /// is the pool's own file of limits.
 #[must_use]
 pub fn defaults() -> InForceView {
+    let codes = PoolCodes {
+        file: File::Absent,
+        keys: KEYS,
+        pools: BTreeMap::new(),
+    };
+    let mut values = settings_of(&codes, "");
+    values.extend(limits_of(&crate::poollimits::Chosen::default(), &[]));
     InForceView {
         file: File::Absent,
-        values: Vec::new(),
+        values,
     }
 }
 
@@ -463,9 +463,7 @@ pub enum Reset {
 /// on its defaults. A file from a newer purlis is never reset, and one that can be read is left
 /// as it is.
 pub fn reset(config_root: &Path) -> Result<Reset, String> {
-    let _unbuilt = reset_locked;
-    let _ = config_root;
-    Ok(Reset::Readable)
+    reset_locked(config_root, &crate::runners::lock(config_root))
 }
 
 fn reset_locked(config_root: &Path, _locked: &crate::runners::Locked) -> Result<Reset, String> {
@@ -490,8 +488,12 @@ fn reset_locked(config_root: &Path, _locked: &crate::runners::Locked) -> Result<
 /// `pool`'s code settings return to their defaults, its entry forgotten. A file from a newer
 /// purlis is never reset, nor an entry in it forgotten.
 pub fn reset_pool(config_root: &Path, pool: &str) -> Result<Reset, String> {
-    let _ = (config_root, pool);
-    Ok(Reset::Readable)
+    let locked = crate::runners::lock(config_root);
+    let reset = reset_locked(config_root, &locked)?;
+    if reset == Reset::Readable {
+        forget_locked(config_root, pool, &locked).map_err(|why| why.to_string())?;
+    }
+    Ok(reset)
 }
 
 #[cfg(test)]

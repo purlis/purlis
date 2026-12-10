@@ -413,7 +413,7 @@ export const CodeDefaults: Story = {
     size.focus();
     await untilFocused(() => size, "the largest code's box");
     expectFocusInSight();
-    await userEvent.tab();
+    // Its Reset is off on the default, so Tab goes straight on.
     await userEvent.tab();
     await untilFocused(() => time, "Tab goes on to the longest send's box");
     expectFocusInSight();

@@ -1334,8 +1334,17 @@ pub enum PoolCodeFile {
 }
 
 /// The Code group of `page` says what became of the file of code settings, `file`.
-fn with_code_file(page: PoolLimitsPage, file: &purlis_core::poolcode::File) -> PoolLimitsPage {
-    let _ = file;
+fn with_code_file(mut page: PoolLimitsPage, file: &purlis_core::poolcode::File) -> PoolLimitsPage {
+    use purlis_core::poolcode::File;
+    let said = match file {
+        File::Absent | File::Read => return page,
+        File::Unreadable(why) => PoolCodeFile::Unreadable { why: why.clone() },
+        File::Newer { .. } => PoolCodeFile::Newer,
+    };
+    let code = purlis_core::poollimits::Group::Code.plain();
+    if let Some(group) = page.groups.iter_mut().find(|group| group.label == code) {
+        group.code_file = Some(said);
+    }
     page
 }
 

@@ -948,8 +948,17 @@ impl Chosen {
     /// runners, #9343): `refused` are the values of the pool's file its limits can't be.
     #[must_use]
     pub fn from_said(&self, id: LimitId, refused: &[RefusedValue]) -> &'static str {
-        let _ = (id, refused);
-        ""
+        if refused.iter().any(|one| one.limit == id) {
+            "could not be read, so the default"
+        } else if self.over_highest_said(id).is_some() {
+            "set by you, held to what this pool allows"
+        } else if self.get(id).is_some() {
+            "set by you"
+        } else if self.default_by_team(id) {
+            "the team's default"
+        } else {
+            "the default"
+        }
     }
 
     /// The value that holds: what the person set, or the default, and never above the highest the

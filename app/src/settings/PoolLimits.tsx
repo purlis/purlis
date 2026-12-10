@@ -274,9 +274,7 @@ function Group({ pool, group }: { pool: string; group: PoolLimitGroup }) {
           {group.applies !== null && ` ${group.applies}`}
         </p>
       </header>
-      {group.code_file !== null && group.label === "not yet" && (
-        <CodeFile pool={pool} file={group.code_file} />
-      )}
+      {group.code_file !== null && <CodeFile pool={pool} file={group.code_file} />}
       {group.limits.map((row) => (
         <LimitRow key={row.key} pool={pool} row={row} />
       ))}

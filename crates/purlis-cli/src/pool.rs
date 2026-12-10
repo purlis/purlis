@@ -336,10 +336,25 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             }
             Ok(0)
         }
-        PoolCommand::Code { words } => {
-            let _unbuilt = (code, code_lines);
-            Err(format!("not built yet: {}", words.join(" ")))
+        // Refused before a word of it is read: a chat sets no code setting, and proposes none
+        // (D3 of code to runners, #9343).
+        PoolCommand::Code { words } if in_a_chat && words.len() > 1 => Err(format!(
+            "A pool's code settings are the person's to change, and a chat changes none, so \
+             nothing was changed or proposed. They are set on the Pool page in the window. {}",
+            outside_purlis()
+        )),
+        // The file of code settings is denied to a chat, and so is the pool's file of limits.
+        PoolCommand::Code { .. } if in_a_chat => {
+            for line in code_lines(&poolcode::defaults()) {
+                println!("{line}");
+            }
+            crate::voice::info(
+                "In a chat these are purlis's defaults, not this pool's values: a chat cannot read \
+                 them. The Pool page in the window shows them.",
+            );
+            Ok(0)
         }
+        PoolCommand::Code { words } => code(&config()?, words),
         // A chat can't read the pool's file, so it is told what can be asked for, and no value.
         PoolCommand::Limits { json, .. } if in_a_chat => {
             let held = runners::PoolLimitsHeld {
