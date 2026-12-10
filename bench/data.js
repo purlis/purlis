@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796884776087,
+  "lastUpdate": 1796890836205,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74718,6 +74718,48 @@ window.BENCHMARK_DATA = {
             "value": 101.781991,
             "unit": "ms",
             "extra": "median of 5 runs: 101.219, 101.677, 101.782, 101.886, 102.522 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a05d1224beebfeb371afc4b974d734eb0c0d7c2e",
+          "message": "GitHub's reads into the lock facts, with the strict reading of a restricted ref (G6a, part of #7207) (#9426)\n\n* GitHub's reads into the lock facts (G6a, part of #7207)\n\nA new crates/purlis-core/src/forge/github/lock.rs reads who the sign-in is, the\nrepo's default branch and the sign-in's permission, every ruleset that applies\n(includes_parents) with its detail, and the classic protection of each branch\nthe lock covers, into lock::Facts. Forge::lock_facts_for and lock_facts_over\nare the entry points. A refused or failed read, or an answer in words purlis\ndoes not know, fills Facts::read with Err, so the lock reads cannot read and\nnever no rules. GitLab reads as cannot read until G11.\n\nThe contract rows are in tests/it/forge_contract/lock.rs, one per gap kind G5\nnames, plus locked, a role row and four cannot-read rows, over the recorded and\nnative transports. Each was seen failing first against a stub reader.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EXM7FV6SFG75KGRFX77MN1\nPurlis-Persona: steward\n\n* G6a fix round: a ruleset restricts a ref only with update, deletion and (for tags and other branches) creation; a bypass list is trusted only where the sign-in can edit it; a missing allowance list is unreadable; stand-in sign-in in the recordings; the missing rows\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F0CGV4BYTR04YY7JWANPT9\nPurlis-Persona: steward\n\n* G6a round 2: the network log reads the lock scenes; the sign-in's bypass counts only on a ruleset that restricts a ref; B2's admin rule as a contract row\n\n- network_log's paths() chains lock::SCENES, so every lock recording's REST call is listed\n  and checked for a scene name (CI red on rust tests part 3 of 4).\n- sign_in_can_bypass is gated on RefRules::restricts_some_ref, the same reading as G5's\n  restrict, not on the update rule alone.\n- lock.admin_empty_list: a non-admin, an empty repository-ruleset bypass list, main not\n  protected classically. It reads cannot read (not shown); with B2 reverted it read Locked.\n- The over-long doc line in tests/it/forge_contract/lock.rs is wrapped.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F78X13C10TNP4V626NAHW0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T07:33:21Z",
+          "tree_id": "70f8b3d648d0bbee666a57bbd3cb82d6550bdcb8",
+          "url": "https://github.com/purlis/purlis/commit/a05d1224beebfeb371afc4b974d734eb0c0d7c2e"
+        },
+        "date": 1796890823613,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35117699999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.339, 0.348, 0.351, 0.353, 0.367 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.602879,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.224, 16.251, 16.603, 16.617, 16.628 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.45994300000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.927, 100.995, 101.460, 101.772, 102.518 ms"
           }
         ]
       }
