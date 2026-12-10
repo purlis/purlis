@@ -4,7 +4,8 @@
 //! **The lock state of a repo** (#7207, restated under ADR 0128): a pure function from what the
 //! forge recorded about a repo's rulesets and protection to one [`Lock`], with no forge I/O.
 //! GitHub's reads fill [`Facts`] in `forge/github/lock.rs` ([`super::Forge::lock_facts_for`],
-//! G6a); the cache and the person's acceptances come later (G7).
+//! G6a). The last read of each repo is kept in [`cache`], and the gaps the person accepted in
+//! [`accepted`] (G7).
 //!
 //! **Who acts.** Under ADR 0128 a chat holds no token: the forge route acts with the person's own
 //! sign-in, for the chat's recorded repos only. So the lock answers what the forge itself still
@@ -26,8 +27,10 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 /// The person's sign-in, as the forge route acts with it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SignIn {
     /// The forge's login for the person.
     pub login: String,
@@ -38,7 +41,7 @@ pub struct SignIn {
 /// A reader that meets an enforcement, an actor type or a bypass mode these types do not name
 /// fills [`Facts::read`] with `Err`, never with the nearest variant: a lock read from a guess
 /// could read locked where the forge is not.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
     /// `owner/name`.
     pub repo: String,
@@ -50,7 +53,7 @@ pub struct Facts {
 }
 
 /// The rulesets and protection of a repo, and the refs the lock must cover.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Protection {
     pub default_branch: String,
     /// The branches that publish (nightly, dev, gh-pages, a release branch), by name.
@@ -64,7 +67,7 @@ pub struct Protection {
     pub sign_in_can_bypass: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ruleset {
     pub name: String,
     pub level: Level,
@@ -86,7 +89,7 @@ pub struct Ruleset {
 
 /// **The rules of a ruleset that hold the refs it targets still**: restricting their creation,
 /// their update (merges included) and their deletion.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefRules {
     pub creation: bool,
     pub update: bool,
@@ -122,19 +125,19 @@ impl RefRules {
 }
 
 /// Where a ruleset was set.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Level {
     Repository,
     Organization,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Branch,
     Tag,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Enforcement {
     Active,
     Evaluate,
@@ -142,14 +145,14 @@ pub enum Enforcement {
 }
 
 /// One entry of a bypass list.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Bypass {
     pub actor: Actor,
     pub mode: BypassMode,
 }
 
 /// Who a bypass list names.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Actor {
     /// A user, by login.
     User(String),
@@ -162,7 +165,7 @@ pub enum Actor {
     RepositoryRole(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum BypassMode {
     Always,
     /// Only by merging a pull request.
@@ -172,7 +175,7 @@ pub enum BypassMode {
 }
 
 /// Classic branch protection of one branch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassicProtection {
     pub branch: String,
     /// Who it lets bypass (its bypass allowances, or push restrictions' allowed actors).
@@ -181,7 +184,7 @@ pub struct ClassicProtection {
 
 /// **A named way past the lock.** Only [`Gap::PersonCanBypass`] is accepted by default; any other
 /// leaves the repo not locked until the person accepts it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Gap {
     /// The person's sign-in, which the route acts with, can bypass on a protected ref. The forge
     /// is then no boundary for a chat: the route's allowlist and the person's press are
@@ -225,7 +228,7 @@ pub enum Gap {
 }
 
 /// A ref the lock must cover, as a gap names it: a branch by name, or every tag.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ProtectedRef {
     Branch(String),
     Tags,
@@ -281,7 +284,7 @@ pub const RESIDUALS: [Residual; 6] = [
 ];
 
 /// **One repo's lock**: its state, and who acts for a chat there.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lock {
     pub repo: String,
     pub who_acts: SignIn,
@@ -295,7 +298,7 @@ impl Lock {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LockState {
     /// No gap.
     Locked,
@@ -565,6 +568,10 @@ fn as_glob(pattern: &str) -> String {
     }
     glob
 }
+
+pub mod accepted;
+pub mod cache;
+mod stored;
 
 #[cfg(test)]
 mod tests;

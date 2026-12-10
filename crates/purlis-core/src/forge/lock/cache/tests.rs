@@ -1,0 +1,136 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::forge::lock::{
+    Actor, Bypass, BypassMode, Enforcement, Level, Protection, RefRules, Ruleset, SignIn, Target,
+};
+
+fn api() -> Place {
+    Place::github("github.com", "acme/api").unwrap()
+}
+
+fn facts() -> Facts {
+    Facts {
+        repo: "acme/api".to_owned(),
+        who_acts: SignIn {
+            login: "the-person".to_owned(),
+        },
+        read: Ok(Protection {
+            default_branch: "main".to_owned(),
+            publishing_branches: vec!["nightly".to_owned()],
+            rulesets: vec![Ruleset {
+                name: "protected branches".to_owned(),
+                level: Level::Organization,
+                target: Target::Branch,
+                enforcement: Enforcement::Active,
+                rules: RefRules::ALL,
+                include: vec!["~DEFAULT_BRANCH".to_owned()],
+                exclude: vec!["refs/heads/nightly".to_owned()],
+                bypass: Some(vec![Bypass {
+                    actor: Actor::Integration("release-bot".to_owned()),
+                    mode: BypassMode::Exempt,
+                }]),
+            }],
+            classic: vec![],
+            sign_in_can_bypass: Some(false),
+        }),
+    }
+}
+
+fn last_read() -> LastRead {
+    LastRead {
+        read_at: "2026-12-10T12:00:00Z".parse().unwrap(),
+        facts: facts(),
+    }
+}
+
+#[test]
+fn a_lock_read_written_is_read_back_whole_with_when_it_was_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let written = last_read();
+    LockCache::at(tmp.path()).write(&api(), &written).unwrap();
+    assert_eq!(
+        LockCache::at(tmp.path()).read(&api()).unwrap(),
+        Some(written)
+    );
+}
+
+#[test]
+fn a_repo_never_read_and_a_repo_that_could_not_be_read_are_told_apart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    assert_eq!(cache.read(&api()).unwrap(), None);
+
+    let mut cannot = last_read();
+    cannot.facts.read = Err("no admin".to_owned());
+    cache.write(&api(), &cannot).unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), Some(cannot));
+}
+
+#[test]
+fn a_later_read_replaces_the_one_held() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    cache.write(&api(), &last_read()).unwrap();
+    let mut later = last_read();
+    later.read_at = "2026-12-11T08:00:00Z".parse().unwrap();
+    cache.write(&api(), &later).unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), Some(later));
+}
+
+#[test]
+fn a_file_that_is_not_this_caches_for_the_place_reads_as_no_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    let web = Place::github("github.com", "acme/web").unwrap();
+    // Another place's file under this place's name.
+    cache.write(&web, &last_read()).unwrap();
+    std::fs::rename(cache.file_of(&web), cache.file_of(&api())).unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), None);
+
+    // Another version.
+    let text = serde_json::json!({"v": 2, "place": api()}).to_string();
+    std::fs::write(cache.file_of(&api()), text).unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), None);
+
+    // Not JSON at all.
+    std::fs::write(cache.file_of(&api()), "not json").unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), None);
+}
+
+#[test]
+fn facts_of_another_repo_under_this_place_read_as_no_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    let mut web = last_read();
+    web.facts.repo = "acme/web".to_owned();
+    cache.write(&api(), &web).unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_where_the_file_should_be_reads_as_no_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let real = LockCache::at(elsewhere.path());
+    real.write(&api(), &last_read()).unwrap();
+    let cache = LockCache::at(tmp.path());
+    std::os::unix::fs::symlink(real.file_of(&api()), cache.file_of(&api())).unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_cache_file_is_readable_by_its_user_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    cache.write(&api(), &last_read()).unwrap();
+    let mode = std::fs::metadata(cache.file_of(&api()))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o077, 0, "{mode:o}");
+}
