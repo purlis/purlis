@@ -1904,13 +1904,7 @@ fn a_transfer_names_each_kind_of_pool_and_runner() {
     keep(unreadable.path(), "not as purlis writes it");
     let bound = |pool: &'static str, runner: &'static str| super::Bound { pool, runner };
 
-    let rows: [(
-        &str,
-        Option<&Path>,
-        Option<&str>,
-        Option<&str>,
-        super::Bound,
-    ); 8] = [
+    let rows = [
         (
             "kept",
             Some(kept.path()),
