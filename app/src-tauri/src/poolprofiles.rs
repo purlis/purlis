@@ -1461,11 +1461,12 @@ pub async fn pool_limits(pool: String) -> Result<PoolLimitsPage, String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_code_reset() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        purlis_core::poolcode::reset(&config_root()?).map(|_| ())
-    })
+    crate::answer(
+        "pool_code_reset",
+        "resetting the code settings",
+        move || purlis_core::poolcode::reset(&config_root()?).map(|_| ()),
+    )
     .await
-    .map_err(|why| format!("the code settings were not reset: {why}"))?
 }
 
 /// **The value in the words `typed` for limit `key`, or why they aren't one it can be** (#4285):
