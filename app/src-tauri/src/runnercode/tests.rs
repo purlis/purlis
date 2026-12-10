@@ -16,6 +16,8 @@ use crate::host::{Named, SessionHost};
 use crate::hostedsessions::HostedSessions;
 use crate::runnercode::Sent;
 
+mod faults;
+
 /// git for the test's own fixtures: no template, no signer, a test's own identity.
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = purlis_core::forklock::output(
