@@ -302,6 +302,11 @@ fn the_repo_read_keeps_the_persons_rights_beside_its_items() {
             triage: Some(true),
         })
     );
+    assert_eq!(
+        held(&dir, &place()).visibility(),
+        Some(Visibility::Private),
+        "the same read keeps who can read the repo (`set_about`, not `set_rights`)"
+    );
 }
 
 /// What the fill logs while `f` runs.

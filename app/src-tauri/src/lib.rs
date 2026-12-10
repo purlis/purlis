@@ -319,6 +319,7 @@ mod windowprefs;
 mod windows;
 mod workcache;
 mod worklinks;
+mod workmodel;
 mod workspaces;
 mod workspacewrites;
 mod worktrees;

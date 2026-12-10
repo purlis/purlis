@@ -1972,6 +1972,11 @@ and its tab says so (#3787).
   asks from: the forge's "changed since" timestamp or its own cursor; absent before the first
   fill), `rights` (the person's rights on the repo as the fill's read of it answered: `push` and
   `triage`, each `true`, `false` or null where the forge does not say; absent before that read),
+  `visibility` (who can read the repo, as the same read said: `public`, `internal` or
+  `private`; absent before it, and in files written before it was kept, which read as null; a
+  word purlis does not know reads as null too). **A display hint, read once per run, never a
+  gate**: null or `private` is never read as safe to write by anything (W12, W14 or any
+  other), and W9's refusal asks the forge live,
   `skipped` (how many rows the forge listed, in every fill so far, that are no item purlis can
   key; absent while none), `read_at` (when the forge last answered a page of the repo's items,
   RFC 3339: what the Work view says its items are as of, offline included; absent before the
@@ -1986,18 +1991,20 @@ and its tab says so (#3787).
   that one's `updated_at` is later, and every other item is kept. A page's cursor, when it has
   one, replaces the file's. Each write is whole or not at all (`rewrite::replace`, 0600). A file
   keeps at most 5,000 items: past that, the closed items changed longest ago go first, then the
-  open ones. `rights` is replaced whole by each read of the repo, `skipped` only grows, and
-  `read_at` moves only with a page the forge answered: a failed read leaves the file as it was.
+  open ones. `rights` and `visibility` are replaced whole by each read of the repo, `skipped`
+  only grows, and `read_at` moves only with a page the forge answered: a failed read leaves the
+  file as it was.
 - **Status:** **internal**. A file past 16 MiB, of another `v`, naming another place, or that is a
   link reads as empty, and the next fill writes it again.
 - **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. It is never
   in a plane, since a private repo's issues must not reach git.
-- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting` and `set_rights`, from
+- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting` and `set_about`, from
   the app's fill (`app/src-tauri/src/workcache.rs`, W3a), one round per repo the merge watch
   reads.
 - **Read by:** `purlis_core::work::cache::ItemCache::read`, whose answer is the forges'
   `work::Tracker`, and which never asks the forge, so it answers offline; `purlis doctor`'s
-  `item cache` row reads `skipped`.
+  `item cache` row reads `skipped`, and the Work model (`app/src-tauri/src/workmodel.rs`, W5)
+  reads the items and `visibility`.
 
 ### `lock-cache/<hash>.json` — each forge repo's last lock read
 
