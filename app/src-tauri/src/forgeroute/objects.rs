@@ -76,7 +76,7 @@ use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRefused, CredentialRequest,
     CredentialSource, Node, ObjectRepo, PullHead, PullRef, Unanswered,
 };
-use purlis_core::forge::transport::{Call, Field, Reply};
+use purlis_core::forge::transport::{Call, Field, Reply, Transport};
 use purlis_core::forge::{Failure, Forge, ForgeError, Kind as ForgeKind};
 use purlis_core::forgewire::SecretString;
 
@@ -222,14 +222,31 @@ pub trait NodeRepos: Send + Sync {
     }
 }
 
+/// How a lookup reaches a forge as the run's credential: over HTTPS ([`over_https`]), or, in a
+/// test, a stand-in transport that answers in its place.
+type Reach = Arc<
+    dyn Fn(&Forge, Arc<dyn TokenSource>) -> Result<Arc<dyn Transport>, ForgeError> + Send + Sync,
+>;
+
 /// The production [`NodeRepos`]: GitHub's GraphQL, over HTTPS, sending the run's credential.
 pub struct ForgeLookup {
     credentials: Arc<dyn CredentialSource>,
+    reach: Reach,
 }
 
 impl ForgeLookup {
     pub fn new(credentials: Arc<dyn CredentialSource>) -> Self {
-        Self { credentials }
+        Self {
+            credentials,
+            reach: Arc::new(over_https),
+        }
+    }
+
+    /// A lookup that sends what it asks through `reach` in place of HTTPS: the whole lookup, the
+    /// calls it builds and how it reads their answers, with a stand-in where the forge is.
+    #[cfg(test)]
+    fn over(credentials: Arc<dyn CredentialSource>, reach: Reach) -> Self {
+        Self { credentials, reach }
     }
 }
 
@@ -267,7 +284,7 @@ impl ForgeLookup {
             credentials: self.credentials.clone(),
             request: request.clone(),
         });
-        let transport = over_https(&forge, tokens).map_err(|e| e.to_string())?;
+        let transport = (self.reach)(&forge, tokens).map_err(|e| e.to_string())?;
         let reply = transport
             .send(&forge, call)
             .map_err(|why| why.said().to_owned())?;

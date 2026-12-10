@@ -912,7 +912,7 @@ QUERY	Project.jiraImportStatus	refuse	GraphqlFieldNotCarried
 QUERY	Project.jiraImports	refuse	GraphqlFieldNotCarried
 QUERY	Project.job	refuse	GraphqlFieldNotCarried
 QUERY	Project.jobAnalytics	refuse	GraphqlFieldNotCarried
-QUERY	Project.jobs	refuse	GraphqlFieldNotCarried
+QUERY	Project.jobs	allow	GraphqlQuery
 QUERY	Project.jobsEnabled	refuse	GraphqlFieldNotCarried
 QUERY	Project.label	allow	GraphqlQuery
 QUERY	Project.labels	allow	GraphqlQuery
@@ -935,7 +935,7 @@ QUERY	Project.mergeRequestsDefaultTargetSelf	refuse	GraphqlFieldNotCarried
 QUERY	Project.mergeRequestsDisableCommittersApproval	refuse	GraphqlFieldNotCarried
 QUERY	Project.mergeRequestsEnabled	allow	GraphqlQuery
 QUERY	Project.mergeRequestsFfOnlyEnabled	refuse	GraphqlFieldNotCarried
-QUERY	Project.mergeTrains	refuse	GraphqlFieldNotCarried
+QUERY	Project.mergeTrains	allow	GraphqlQuery
 QUERY	Project.milestones	allow	GraphqlQuery
 QUERY	Project.mlExperiments	refuse	GraphqlFieldNotCarried
 QUERY	Project.mlModels	refuse	GraphqlFieldNotCarried
@@ -1523,8 +1523,8 @@ MUTATION	mergeRequestSetBlockingMergeRequests	refuse	GraphqlUnknownMutation
 MUTATION	mergeRequestSetDraft	allow	GraphqlMutation("mergeRequestSetDraft")
 MUTATION	mergeRequestSetLabels	refuse	GraphqlUnknownMutation
 MUTATION	mergeRequestSetLocked	refuse	GraphqlUnknownMutation
-MUTATION	mergeRequestSetMilestone	refuse	GraphqlUnknownMutation
-MUTATION	mergeRequestSetReviewers	refuse	GraphqlUnknownMutation
+MUTATION	mergeRequestSetMilestone	allow	GraphqlMutation("mergeRequestSetMilestone")
+MUTATION	mergeRequestSetReviewers	refuse	GraphqlEditNotCarried
 MUTATION	mergeRequestSetSubscription	refuse	GraphqlUnknownMutation
 MUTATION	mergeRequestUpdate	allow	GraphqlMutation("mergeRequestUpdate")
 MUTATION	mergeRequestUpdateApprovalRule	refuse	Approval
