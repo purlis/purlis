@@ -207,7 +207,11 @@ export function WorkList({
         </p>
       )}
       {rows.length === 0 ? (
-        <p className="none">{shown === "open" ? "No open items." : "No closed items."}</p>
+        <EmptyState
+          variant="panel"
+          headline={shown === "open" ? "No open items" : "No closed items"}
+          testid="work-none-shown"
+        />
       ) : (
         <Table aria-label={`Work in ${workspace}`} className="work-list">
           <TableHeader>
