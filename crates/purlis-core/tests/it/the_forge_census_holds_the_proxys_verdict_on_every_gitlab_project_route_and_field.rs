@@ -29,23 +29,29 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use purlis_core::forge::proxy::{
-    AllowedRepo, ChatPolicy, Decision, ForgeRepoId, Kind, Node, ObjectRepo, RequestHead,
+    AllowedRepo, ChatPolicy, CiObject, CiRef, Decision, ForgeRepoId, Kind, Node, ObjectRepo,
+    RequestHead,
 };
 
 const PATH: &str = "acme/app";
 const ENCODED: &str = "acme%2Fapp";
 const HOST: &str = "gitlab.com";
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+/// The branch the census's jobs and pipelines ran on, which the chat pushed (G9b-D).
+const RETRIED: &str = "retried";
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/forge-census")
 }
 
 /// The one recorded project every row is decided for, with the id the forge would read for it.
+/// The chat pushed [`RETRIED`] at [`SHA`], the branch every job and pipeline ran on, so a retry
+/// (G9b-D) shows its verdict on the chat's own branch. No other row names that branch.
 fn policy() -> ChatPolicy {
     let repo = AllowedRepo::new(Kind::GitLab, HOST, 443, PATH, "main")
         .expect("the project reads")
-        .with_forge_id(ForgeRepoId::for_a_test(42));
+        .with_forge_id(ForgeRepoId::for_a_test(42))
+        .with_own_branches(&[(RETRIED, SHA)]);
     ChatPolicy::new(vec![repo])
 }
 
@@ -141,13 +147,26 @@ fn verdict(decision: &Decision) -> (&'static str, String) {
 /// The object lookup the census asks with: every global id `gid://gitlab/<Type>/<n>` is an object
 /// of `<Type>` in the recorded project. So a mutation that names an object by id shows the verdict
 /// on the mutation itself, for an object of the project's own; an object of another project, or
-/// one the forge does not answer for, is the proxy's own tests' to cover.
+/// one the forge does not answer for, is the proxy's own tests' to cover. Likewise every job and
+/// pipeline ran on [`RETRIED`], the chat's own branch, whose tip is [`SHA`] (G9b-D): a retry shows
+/// its verdict on the chat's own branch, and another branch's is the proxy's own tests' to cover.
 struct InTheProject;
 
 impl ObjectRepo for InTheProject {
     fn repo_of(&self, _: Kind, _: &str, _: u16, node_id: &str) -> Option<Node> {
         let typename = node_id.strip_prefix("gid://gitlab/")?.split('/').next()?;
         Some(Node::new(PATH, typename))
+    }
+
+    fn branch_tip(&self, _: Kind, _: &str, _: u16, _: &str, branch: &str) -> Option<String> {
+        (branch == RETRIED).then(|| SHA.to_owned())
+    }
+
+    fn ci_ref(&self, _: Kind, _: &str, _: u16, _: &str, _: CiObject) -> Option<CiRef> {
+        Some(CiRef {
+            name: RETRIED.to_owned(),
+            tag: false,
+        })
     }
 }
 

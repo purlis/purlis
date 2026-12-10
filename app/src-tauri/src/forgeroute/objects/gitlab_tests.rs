@@ -11,7 +11,7 @@ use super::*;
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{
-    ForgeProxy, ForgeRepoId, Inbound, Kind, Outcome, Refusal, RequestHead, TokenKind,
+    ForgeProxy, ForgeRepoId, Inbound, Kind, Outcome, Refusal, RequestHead, RetryRef, TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -160,6 +160,32 @@ impl NodeRepos for GitLab {
             Some(Ok(tip)) => Ok(tip.map(str::to_owned)),
             Some(Err(why)) => Err((*why).to_owned()),
             None => Ok(None),
+        }
+    }
+
+    /// G9b-D: job 5 and pipeline 9 ran on `work`, job 6 on `main`, job 7 on a tag, job 8 on a
+    /// merge request's ref; job 404 is not the project's (GitLab's 404), job 500 not answered.
+    fn ci_ref(
+        &self,
+        request: &CredentialRequest,
+        object: CiObject,
+    ) -> Result<Option<CiRef>, String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(request.repo, MINE);
+        assert_eq!(request.repo_id, Some(PROJECT_ID));
+        let ran_on = |name: &str, tag| {
+            Ok(Some(CiRef {
+                name: name.to_owned(),
+                tag,
+            }))
+        };
+        match object {
+            CiObject::Job(5) | CiObject::Pipeline(9) => ran_on("work", false),
+            CiObject::Job(6) => ran_on("main", false),
+            CiObject::Job(7) => ran_on("v1.0.0", true),
+            CiObject::Job(8) => ran_on("refs/merge-requests/3/head", false),
+            CiObject::Job(500) => Err("timed out".to_owned()),
+            _ => Ok(None),
         }
     }
 }
@@ -1015,4 +1041,142 @@ fn row_64_an_aliased_root_is_placed_and_two_roots_are_each_placed() {
         "{ a: issue(id: \"gid://gitlab/Issue/3\") { title } b: issue(id: \"gid://gitlab/Issue/92\") { title } }",
     );
     assert!(refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
+}
+
+// ---- rows 40 and 42: a retry on a branch the chat owns (G9b-D) ----
+
+/// A retry of `rest` (`jobs/5`, `pipelines/9`) of the chat's project.
+fn retried(rest: &str) -> (Outcome, usize) {
+    sent(
+        &format!("/api/v4/projects/{PROJECT_ID}/{rest}/retry"),
+        &serde_json::json!({}),
+    )
+}
+
+#[test]
+fn rows_40_and_42_a_retry_on_a_branch_the_chat_holds_at_gitlabs_tip_is_carried() {
+    for rest in ["jobs/5", "pipelines/9"] {
+        let (out, asked) = retried(rest);
+        assert!(forwarded(&out), "{rest}: {out:?}");
+        assert_eq!(
+            asked, 2,
+            "{rest}: the ref, then the branch's tip, each read once"
+        );
+    }
+}
+
+#[test]
+fn rows_40_and_42_a_retry_fails_closed_off_the_chats_own_branch_or_with_no_answer() {
+    for (rest, why) in [
+        ("jobs/6", RetryRef::DefaultBranch),
+        ("jobs/7", RetryRef::NotABranch),
+        ("jobs/8", RetryRef::NotABranch),
+        ("jobs/404", RetryRef::Unread),
+        ("jobs/500", RetryRef::Unread),
+        ("pipelines/404", RetryRef::Unread),
+    ] {
+        let (out, _) = retried(rest);
+        assert!(refused(&out, Refusal::CiRetry(why)), "{rest}: {out:?}");
+    }
+}
+
+#[test]
+fn a_gitlab_jobs_or_pipelines_ref_is_read_only_from_that_very_object_of_that_project() {
+    let job = r#"{"id":5,"ref":"work","tag":false,"pipeline":{"id":9,"project_id":42}}"#;
+    let work = Some(CiRef {
+        name: "work".to_owned(),
+        tag: false,
+    });
+    assert_eq!(
+        gitlab_ci_ref_in(job, CiObject::Job(5), Some(PROJECT_ID)),
+        Ok(work.clone())
+    );
+    // Another job's answer, another project's, and a project with no id on record.
+    assert_eq!(
+        gitlab_ci_ref_in(job, CiObject::Job(6), Some(PROJECT_ID)),
+        Ok(None)
+    );
+    assert_eq!(
+        gitlab_ci_ref_in(job, CiObject::Job(5), Some(THEIRS_ID)),
+        Ok(None)
+    );
+    assert_eq!(
+        gitlab_ci_ref_in(job, CiObject::Job(5), None),
+        Ok(work.clone())
+    );
+    let pipeline = r#"{"id":9,"project_id":42,"ref":"work","tag":false}"#;
+    assert_eq!(
+        gitlab_ci_ref_in(pipeline, CiObject::Pipeline(9), Some(PROJECT_ID)),
+        Ok(work)
+    );
+    assert_eq!(
+        gitlab_ci_ref_in(pipeline, CiObject::Pipeline(9), Some(THEIRS_ID)),
+        Ok(None)
+    );
+    // A tag, and a ref with no word on whether it is one, read as a tag.
+    let tag = r#"{"id":9,"project_id":42,"ref":"v1","tag":true}"#;
+    let unsaid = r#"{"id":9,"project_id":42,"ref":"v1"}"#;
+    for answer in [tag, unsaid] {
+        let read = gitlab_ci_ref_in(answer, CiObject::Pipeline(9), Some(PROJECT_ID));
+        assert!(read.is_ok_and(|r| r.is_some_and(|r| r.tag)), "{answer}");
+    }
+    let no_ref = r#"{"id":9,"project_id":42,"ref":"","tag":false}"#;
+    assert_eq!(
+        gitlab_ci_ref_in(no_ref, CiObject::Pipeline(9), Some(PROJECT_ID)),
+        Ok(None)
+    );
+    assert!(gitlab_ci_ref_in("<html>", CiObject::Job(5), None).is_err());
+}
+
+/// A GitLab transport that answers every REST read with `answer`, and records each path asked.
+struct Answering(&'static str, Mutex<Vec<String>>);
+
+impl Transport for Answering {
+    fn send(
+        &self,
+        _: &Forge,
+        call: &Call,
+    ) -> Result<Reply, purlis_core::forge::transport::NoAnswer> {
+        self.1.lock().unwrap().push(call.path().to_owned());
+        Ok(Reply::of(0, self.0.to_owned(), String::new()))
+    }
+
+    fn check_auth(&self, _: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_lookup_asks_gitlab_for_a_job_or_a_pipeline_in_the_requests_own_project() {
+    let transport = Arc::new(Answering(
+        r#"{"id":9,"project_id":42,"ref":"work","tag":false,"pipeline":{"id":9,"project_id":42}}"#,
+        Mutex::new(Vec::new()),
+    ));
+    let reach: Reach = {
+        let transport = transport.clone();
+        Arc::new(move |_, _| Ok(transport.clone() as Arc<dyn Transport>))
+    };
+    let lookup = ForgeLookup::over(Arc::new(Person), reach);
+    let request = CredentialRequest {
+        kind: Kind::GitLab,
+        host: "gitlab.com".to_owned(),
+        port: 443,
+        repo_id: Some(PROJECT_ID),
+        chat: ChatId::new("run-1"),
+        repo: MINE.to_owned(),
+    };
+    for object in [CiObject::Job(9), CiObject::Pipeline(9)] {
+        let read = lookup.ci_ref(&request, object);
+        assert!(
+            read.is_ok_and(|r| r.is_some_and(|r| r.name == "work")),
+            "{object:?}"
+        );
+    }
+    assert_eq!(
+        *transport.1.lock().unwrap(),
+        [
+            "projects/group%2Fsub%2Fproj/jobs/9",
+            "projects/group%2Fsub%2Fproj/pipelines/9"
+        ]
+    );
 }

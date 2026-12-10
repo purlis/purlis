@@ -13,7 +13,8 @@
 
 use super::commands::{self, Body};
 use super::policy::{
-    Class, DispatchRef, Dispatches, HeadWrite, ObjectRepo, OwnsHead, PullHead, PullRef, Refusal,
+    CiObject, Class, DispatchRef, Dispatches, HeadWrite, ObjectRepo, OwnsHead, PullHead, PullRef,
+    Refusal, RetryRef,
 };
 use super::repo::{AllowedRepo, Kind};
 use super::request::{Target, is_read};
@@ -105,13 +106,16 @@ const CI_WRITES: &[&[&str]] = &[
     &["actions", "runs", "#", "rerun-failed-jobs"],
 ];
 
-/// GitLab's one write: retry a pipeline, with an empty body, as GitHub's rerun. **Never `play`**:
-/// it starts a manual job, which can carry variables, and a manual job is gated code (a deploy, a
-/// job on a protected ref) that is the person's to start, as GitHub's `approve` is. Never a job's
-/// retry (it can enqueue a manual or delayed job at once) nor any cancel (GitHub has none, and it
-/// could stop a deploy mid-apply). Never the trigger routes, which start a pipeline with
-/// variables of the caller's choosing.
-const GITLAB_CI_WRITES: &[&[&str]] = &[&["pipelines", "#", "retry"]];
+/// GitLab's writes: retry a pipeline or a job, with an empty body, as GitHub's rerun, and **only
+/// where GitLab says it ran on a branch the chat owns** ([`check_retry`]; G9b-D, the person's
+/// ruling of 2026-12-10 on #7795), never the default or a protected branch, a tag or a merge
+/// request's ref. A job's retry can enqueue a manual or delayed job at once, which is why it is
+/// carried on the chat's own branch alone, where whatever it starts is the chat's code. **Never
+/// `play`**: it starts a manual job, which can carry variables, and a manual job is gated code (a
+/// deploy, a job on a protected ref) that is the person's to start, as GitHub's `approve` is.
+/// Never any cancel (GitHub has none, and it could stop a deploy mid-apply). Never the trigger
+/// routes nor a new pipeline, which start a pipeline with variables of the caller's choosing.
+const GITLAB_CI_WRITES: &[&[&str]] = &[&["pipelines", "#", "retry"], &["jobs", "#", "retry"]];
 
 fn is_ci_write(kind: Kind, method: &str, rel: &[String]) -> bool {
     let list = match kind {
@@ -1662,11 +1666,37 @@ fn check_dispatch(
         Ok(branch) => branch,
         Err(reason) => return why(reason),
     };
+    match owned_branch(kind, branch, repo, objects, owns) {
+        Ok(()) => Ok(()),
+        Err(Unowned::Default) => why(DispatchRef::DefaultBranch),
+        Err(Unowned::Protected) => why(DispatchRef::Protected),
+        Err(Unowned::NotOwned) => why(DispatchRef::NotOwned),
+    }
+}
+
+/// Why [`owned_branch`] did not find a branch the chat's own.
+enum Unowned {
+    Default,
+    Protected,
+    NotOwned,
+}
+
+/// **Whether `branch` of `repo` is the chat's to run CI on** (#8381, G9b-D): neither the default
+/// nor a protected branch, and owned as update-branch decides a head ([`OwnsHead`], merge form):
+/// the forge's tip now is the one the record holds for this chat, or one the chat holds in a
+/// branch folder of its own (#8452). A tip the forge cannot say refuses.
+fn owned_branch(
+    kind: Kind,
+    branch: &str,
+    repo: &AllowedRepo,
+    objects: &dyn ObjectRepo,
+    owns: OwnsHead<'_>,
+) -> Result<(), Unowned> {
     if branch.eq_ignore_ascii_case(&repo.default_branch) {
-        return why(DispatchRef::DefaultBranch);
+        return Err(Unowned::Default);
     }
     if repo.protects(branch) {
-        return why(DispatchRef::Protected);
+        return Err(Unowned::Protected);
     }
     let path = repo.path.to_ascii_lowercase();
     let owned = objects
@@ -1683,7 +1713,49 @@ fn check_dispatch(
     if owned {
         Ok(())
     } else {
-        why(DispatchRef::NotOwned)
+        Err(Unowned::NotOwned)
+    }
+}
+
+/// **Whether a GitLab retry may run** (G9b-D, the person's ruling of 2026-12-10 on #7795): the
+/// job or pipeline `rel` names is one GitLab places in the recorded project, on a ref GitLab
+/// names ([`ObjectRepo::ci_ref`], asked at this very retry), and that ref is a branch the chat
+/// owns ([`owned_branch`]): the rule a workflow dispatch's branch is held to. A tag, a merge
+/// request's ref (`refs/merge-requests/…`), a ref GitLab did not name and a job of another project
+/// (GitLab answers no such job in this one) are refused, each saying why.
+fn check_retry(
+    kind: Kind,
+    rel: &[String],
+    repo: &AllowedRepo,
+    objects: &dyn ObjectRepo,
+    owns: OwnsHead<'_>,
+) -> Result<(), Refusal> {
+    let why = |reason| Err(Refusal::CiRetry(reason));
+    let Some(id) = rel.get(1).and_then(|n| n.parse::<u64>().ok()) else {
+        return Err(Refusal::NotOnList);
+    };
+    let object = if rel[0].eq_ignore_ascii_case("jobs") {
+        CiObject::Job(id)
+    } else {
+        CiObject::Pipeline(id)
+    };
+    let path = repo.path.to_ascii_lowercase();
+    let Some(ran_on) = objects.ci_ref(kind, &repo.host, repo.port, &path, object) else {
+        return why(RetryRef::Unread);
+    };
+    // GitLab names a branch pipeline's ref bare; anything under `refs/` is a merge request's or
+    // another kind, and a ref that reads as a SHA, or a fork's, is no branch of this project.
+    if ran_on.tag || ran_on.name.starts_with("refs/") {
+        return why(RetryRef::NotABranch);
+    }
+    let Ok(branch) = dispatch_branch(&ran_on.name) else {
+        return why(RetryRef::NotABranch);
+    };
+    match owned_branch(kind, branch, repo, objects, owns) {
+        Ok(()) => Ok(()),
+        Err(Unowned::Default) => why(RetryRef::DefaultBranch),
+        Err(Unowned::Protected) => why(RetryRef::Protected),
+        Err(Unowned::NotOwned) => why(RetryRef::NotOwned),
     }
 }
 
@@ -1802,8 +1874,11 @@ pub(crate) fn decide(
     }
     if class == Class::CiWrite && body.is_some_and(|b| !is_empty_object(b)) {
         // A rerun's body is `enable_debug_logging` and nothing else the chat may choose; GitLab's
-        // retry and cancel take none.
+        // retry takes none.
         return Err(Refusal::MalformedRequest);
+    }
+    if class == Class::CiWrite && kind == Kind::GitLab {
+        check_retry(kind, rel, repo, objects, owns)?;
     }
     Ok(class)
 }

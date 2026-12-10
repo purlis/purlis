@@ -1001,6 +1001,7 @@ impl ForgeRoutes {
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
             let listed_project = project.clone();
+            let storage_project = project.clone();
             let (gone_chat, gone_project) = (chat.clone(), project.clone());
             // A branch is this chat's to move only from the tip it last put there, read from the
             // app's record at each update: a push of another chat through the route moves it, so
@@ -1031,6 +1032,14 @@ impl ForgeRoutes {
                         .into_iter()
                         .map(str::to_owned)
                         .collect()
+                }))
+                // The CI storage host the project names for a GitLab instance
+                // (`[gitlab_ci_storage]`, G9b-I), read as `[policy]` is at each redirect, so one
+                // the project drops is not followed again in a running chat.
+                .with_gitlab_ci_storage(Arc::new(move |host, port| {
+                    let named =
+                        purlis_core::enforcement::gitlab_ci_storage_in_force(&storage_project);
+                    purlis_core::enforcement::ci_storage_for(&named, host, port)
                 }))
                 .with_created(Box::new(move |created| {
                     recorded.record_created(&project, &chat, created);
@@ -2190,6 +2199,12 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         }
         Refusal::WorkflowDispatch(_) => {
             "a workflow runs from a chat only on a branch the chat owns, never the default, a protected one, a fork's, a tag or a commit"
+        }
+        Refusal::CiRetry(purlis_core::forge::proxy::RetryRef::Unread) => {
+            "GitLab did not say which branch of the chat's project the job or pipeline ran on"
+        }
+        Refusal::CiRetry(_) => {
+            "a job or pipeline is retried from a chat only on a branch the chat owns, never the default, a protected one, a tag or a merge request's ref"
         }
     }
 }

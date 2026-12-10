@@ -12,9 +12,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use purlis_core::forge::proxy::{
-    AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-    ForgeProxy, Inbound, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, RequestHead, Sentinel,
-    TokenKind,
+    AllowedRepo, ChatId, CiObject, CiRef, Credential, CredentialError, CredentialRequest,
+    CredentialSource, ForgeProxy, Inbound, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef,
+    RequestHead, Sentinel, TokenKind,
 };
 use purlis_core::secrets::keyring::Secret;
 
@@ -90,6 +90,10 @@ pub struct ObjectsWithHeads {
     /// Whether the forge deletes a pull request's head once merged, keyed as `heads` (#7848). A
     /// pull request not listed is one the forge did not say of.
     pub deletes: HashMap<String, bool>,
+    /// The ref a GitLab job or pipeline ran on, keyed `group/proj:jobs/5` or
+    /// `group/proj:pipelines/9`: a retry's lookup (G9b-D). One not listed is one GitLab does not
+    /// place in that project.
+    pub ci: HashMap<String, CiRef>,
 }
 
 impl ObjectsWithHeads {
@@ -124,6 +128,17 @@ impl ObjectsWithHeads {
         self
     }
 
+    /// GitLab's job or pipeline `object` (`jobs/5`, `pipelines/9`) of `repo` ran on `name`, a tag
+    /// where `tag`.
+    pub fn ran_on(mut self, repo: &str, object: &str, name: &str, tag: bool) -> Self {
+        let ran_on = CiRef {
+            name: name.into(),
+            tag,
+        };
+        self.ci.insert(format!("{repo}:{object}"), ran_on);
+        self
+    }
+
     /// `branch` of `repo`, whose tip the forge says is `oid`.
     pub fn branch_at(mut self, repo: &str, branch: &str, oid: &str) -> Self {
         self.branches.insert(format!("{repo}:{branch}"), oid.into());
@@ -151,6 +166,14 @@ impl ObjectRepo for ObjectsWithHeads {
 
     fn branch_tip(&self, _: Kind, _: &str, _: u16, repo: &str, branch: &str) -> Option<String> {
         self.branches.get(&format!("{repo}:{branch}")).cloned()
+    }
+
+    fn ci_ref(&self, _: Kind, _: &str, _: u16, repo: &str, object: CiObject) -> Option<CiRef> {
+        let object = match object {
+            CiObject::Job(id) => format!("jobs/{id}"),
+            CiObject::Pipeline(id) => format!("pipelines/{id}"),
+        };
+        self.ci.get(&format!("{repo}:{object}")).cloned()
     }
 }
 

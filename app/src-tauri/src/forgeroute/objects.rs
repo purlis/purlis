@@ -63,6 +63,13 @@
 //! name that very branch (G9b-B, row 16). Not cached, and fail closed as a head is: no such
 //! branch, or a forge that could not be asked, answers `None`, and the core refuses.
 //!
+//! **The ref a GitLab job or pipeline ran on** (G9b-D, part of #7795), for a retry, which the
+//! core carries only on a branch the chat owns: REST's `projects/<path>/jobs/<id>` or
+//! `projects/<path>/pipelines/<id>`, asked in the terms of that very recorded project, so a job
+//! of another project is GitLab's own 404. The answer must name the id asked, and, where the
+//! project's forge id is on record, that project ([`gitlab_ci_ref_in`]). Not cached (a retry is
+//! rare, and a pipeline's ref never moves, but a branch's owner does); fail closed as a tip is.
+//!
 //! **Tier** (ADR 0069): nothing is stored. The cache is this run's memory.
 
 use std::collections::{HashMap, VecDeque};
@@ -73,8 +80,8 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use purlis_core::forge::accounts::over_https;
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::{
-    AllowedRepo, ChatId, Credential, CredentialError, CredentialRefused, CredentialRequest,
-    CredentialSource, Node, ObjectRepo, PullHead, PullRef, Unanswered,
+    AllowedRepo, ChatId, CiObject, CiRef, Credential, CredentialError, CredentialRefused,
+    CredentialRequest, CredentialSource, Node, ObjectRepo, PullHead, PullRef, Unanswered,
 };
 use purlis_core::forge::transport::{Call, Field, Reply, Transport};
 use purlis_core::forge::{Failure, Forge, ForgeError, Kind as ForgeKind};
@@ -219,6 +226,17 @@ pub trait NodeRepos: Send + Sync {
         _branch: &str,
     ) -> Result<Option<String>, String> {
         Err("this lookup does not read a branch's tip".to_owned())
+    }
+
+    /// `Ok(Some(ref))` for a GitLab job or pipeline of `request`'s project that GitLab names the
+    /// ref of, `Ok(None)` for one it does not place there, `Err` when it could not be asked. The
+    /// default cannot ask.
+    fn ci_ref(
+        &self,
+        _request: &CredentialRequest,
+        _object: CiObject,
+    ) -> Result<Option<CiRef>, String> {
+        Err("this lookup does not read a job's or a pipeline's ref".to_owned())
     }
 }
 
@@ -446,6 +464,56 @@ impl NodeRepos for ForgeLookup {
         )?;
         tip_in(&answer)
     }
+
+    fn ci_ref(
+        &self,
+        request: &CredentialRequest,
+        object: CiObject,
+    ) -> Result<Option<CiRef>, String> {
+        if request.kind != purlis_core::forge::proxy::Kind::GitLab {
+            return Ok(None);
+        }
+        let project = gitlab_path_in(&request.repo)?;
+        let path = match object {
+            CiObject::Job(id) => format!("projects/{}/jobs/{id}", quote(&project)),
+            CiObject::Pipeline(id) => format!("projects/{}/pipelines/{id}", quote(&project)),
+        };
+        match self.read(request, &path)? {
+            Some(answer) => gitlab_ci_ref_in(&answer, object, request.repo_id),
+            None => Ok(None),
+        }
+    }
+}
+
+/// The ref GitLab's answer for one job or pipeline names (G9b-D): its `ref` and whether it is a
+/// tag, where the answer is that very object's (its `id`) and, where `project` (the recorded forge
+/// id) is known, of that project (a pipeline's `project_id`, a job's `pipeline.project_id`).
+/// `Ok(None)` for an answer about another object or project, or with no ref.
+fn gitlab_ci_ref_in(
+    answer: &str,
+    object: CiObject,
+    project: Option<u64>,
+) -> Result<Option<CiRef>, String> {
+    let json: serde_json::Value = serde_json::from_str(answer)
+        .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
+    let (id, of_project) = match object {
+        CiObject::Job(id) => (id, &json["pipeline"]["project_id"]),
+        CiObject::Pipeline(id) => (id, &json["project_id"]),
+    };
+    if json["id"].as_u64() != Some(id) {
+        return Ok(None);
+    }
+    if project.is_some() && of_project.as_u64() != project {
+        return Ok(None);
+    }
+    let Some(name) = json["ref"].as_str().filter(|r| !r.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(CiRef {
+        name: name.to_owned(),
+        // Only GitLab's own `false` says it is no tag; anything else is read as one.
+        tag: json["tag"].as_bool() != Some(false),
+    }))
 }
 
 /// The tip a branch lookup's answer names: `Ok(None)` where the forge knows no such branch.
@@ -877,6 +945,26 @@ impl ObjectRepo for RunObjects {
         let request = self.request_on(kind, host, port)?;
         self.lookup
             .branch_tip(&request, repo, branch)
+            .ok()
+            .flatten()
+    }
+
+    fn ci_ref(
+        &self,
+        kind: purlis_core::forge::proxy::Kind,
+        host: &str,
+        port: u16,
+        repo: &str,
+        object: CiObject,
+    ) -> Option<CiRef> {
+        // Asked in the terms of that very recorded project, so the answer's project is checked
+        // against its own forge id.
+        let recorded = self
+            .repos
+            .iter()
+            .find(|r| on(r, kind, host, port) && r.path().eq_ignore_ascii_case(repo))?;
+        self.lookup
+            .ci_ref(&self.request_for(recorded), object)
             .ok()
             .flatten()
     }
