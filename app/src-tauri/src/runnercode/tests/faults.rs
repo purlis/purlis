@@ -49,6 +49,9 @@ const WORKSPACE: &str = "app";
 const CLONE: &str = "web";
 const ORIGIN: &str = "https://forge.example.invalid/acme/web.git";
 
+/// The longest a take is held, in the machine's own time ([`Takes::wait_while_held`]).
+const HOLDS_AT_MOST: Duration = Duration::from_secs(10);
+
 /// How long a test waits for what the world does at once: on paused time, a bound that is
 /// reached only where nothing is left to happen.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -99,11 +102,17 @@ impl Takes {
         self.held.1.notify_all();
     }
 
+    /// Waits while the take is held, for at most [`HOLDS_AT_MOST`] of the machine's own time: a
+    /// held take is on a blocking thread, which keeps paused time from running on, so a fault
+    /// that never comes would otherwise leave its test waiting for ever. Past that the take goes
+    /// on, and the test fails on its answer.
     fn wait_while_held(&self) {
-        let mut held = self.held.0.lock().unwrap();
-        while *held {
-            held = self.held.1.wait(held).unwrap();
-        }
+        let held = self.held.0.lock().unwrap();
+        let _ = self
+            .held
+            .1
+            .wait_timeout_while(held, HOLDS_AT_MOST, |held| *held)
+            .unwrap();
     }
 }
 
@@ -281,7 +290,12 @@ impl World {
         let (runners_far, runners) = tokio::io::duplex(1 << 20);
         let left = Arc::new(AtomicU64::new(u64::MAX));
         let cut = Arc::new(Notify::new());
-        tokio::spawn(a_line(relays_far, runners_far, Arc::clone(&left), Arc::clone(&cut)));
+        tokio::spawn(a_line(
+            relays_far,
+            runners_far,
+            Arc::clone(&left),
+            Arc::clone(&cut),
+        ));
         let runner = runner.clone();
         let (link, served) = tokio::join!(
             link::connect_as_a_device(relays, Speaks::new([peer])),
@@ -292,16 +306,22 @@ impl World {
             runner,
             None,
         ));
-        told.send(Linked::Up(Box::new(link.expect("the relay links to the runner"))))
-            .await
-            .expect("the relay hears of its link");
+        told.send(Linked::Up(Box::new(
+            link.expect("the relay links to the runner"),
+        )))
+        .await
+        .expect("the relay hears of its link");
         Line { left, cut }
     }
 
     /// **The runner's link ends once `bytes` more have gone toward the runner**: what the link
     /// carries, its framing and every command with the bundles.
     pub(super) fn cuts_after(&self, bytes: u64) {
-        self.line.lock().unwrap().left.store(bytes, Ordering::SeqCst);
+        self.line
+            .lock()
+            .unwrap()
+            .left
+            .store(bytes, Ordering::SeqCst);
     }
 
     /// **The runner's link ends now**, and the relay is left linking again until
@@ -347,14 +367,9 @@ impl World {
         serde_json::json!([{ "State": state }])
     }
 
-    /// **The runner holds the next take it begins** until [`World::lets_the_take_go`].
+    /// **The runner holds the next take it begins** until the world ends.
     pub(super) fn holds_the_take(&self) {
         self.takes.hold();
-    }
-
-    /// The take the runner holds goes on.
-    pub(super) fn lets_the_take_go(&self) {
-        self.takes.let_go();
     }
 
     /// Once the runner has begun a take, its bundle wholly read: what a link that ends "under
@@ -523,7 +538,7 @@ fn refusal(answered: Result<impl std::fmt::Debug, CallError>) -> Refusal {
 /// pull request turns this over.
 #[tokio::test(start_paused = true)]
 async fn today_a_link_ended_under_take_code_says_not_answered() {
-    let mut world = World::new().await;
+    let world = World::new().await;
     world.holds_the_take();
 
     let sent = {
@@ -554,7 +569,11 @@ async fn a_link_cut_part_way_through_a_send_takes_nothing_and_says_not_answered(
     let refused = refusal(world.sends(256 * 1024).await);
 
     assert_eq!(refused.code, session::NOT_ANSWERED, "{refused:?}");
-    assert!(world.bundles_taken().is_empty(), "{:?}", world.bundles_taken());
+    assert!(
+        world.bundles_taken().is_empty(),
+        "{:?}",
+        world.bundles_taken()
+    );
     assert!(
         matches!(world.hears().await, Pushed::LinkDown { .. }),
         "the window is told the link is down"
@@ -569,7 +588,9 @@ async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
     let mut world = World::new().await;
     world.cuts_the_link();
     assert!(matches!(world.hears().await, Pushed::LinkDown { .. }));
-    world.still_linking_because("the runner's machine did not answer").await;
+    world
+        .still_linking_because("the runner's machine did not answer")
+        .await;
     let Pushed::LinkDown { why, .. } = world.hears().await else {
         panic!("the window is told why it is still down");
     };
@@ -590,7 +611,7 @@ async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
 /// it, and the send says only that the relay was not answered.
 #[tokio::test(start_paused = true)]
 async fn today_a_runner_out_of_memory_under_a_take_says_only_not_answered() {
-    let mut world = World::new().await;
+    let world = World::new().await;
     world.holds_the_take();
 
     let sent = {
