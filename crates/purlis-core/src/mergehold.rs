@@ -1368,10 +1368,12 @@ pub enum NotMerged {
     #[error("the forge did not merge it: {0}")]
     Forge(String),
     /// The request now merges into another branch than the one it was asked about. The ask
-    /// still waits; the chat's next try asks again at the new base.
+    /// still waits, no longer asked once more (#7213): a press merges nothing until the person
+    /// is asked again, even once the base is put back. The chat's next try asks again at the new
+    /// base.
     #[error(
         "the request now merges into {now}, not {was} as it did when you were asked, so nothing \
-         was merged"
+         was merged. Press Merge again"
     )]
     BaseMoved { was: String, now: String },
     /// The repo's merge method is not the one the person was shown (ADR 0128 D8.1): the ask
@@ -1835,6 +1837,9 @@ impl Holds {
                 if at.base == key.base {
                     Ok(at)
                 } else {
+                    // A base purlis saw move is a change the person was not shown (#7213): the
+                    // ask is asked of again, even once the base is put back.
+                    taken.asked = false;
                     Err(NotMerged::BaseMoved {
                         was: key.base.as_str().to_owned(),
                         now: at.base.as_str().to_owned(),
