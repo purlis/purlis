@@ -15,6 +15,12 @@ now, and row 26's GraphQL half stays refused, for the reason the row gives. The 
 those rows, and in the two gaps of the ranking that name them, are read from the G9b-B branch
 merged with `origin/main` at `37ceb339d6`. The counts move from 8 refused cells to 4.
 
+**Amended 2026-12-10 by G9b-F and G9b-J.** Rows 19 and 63 move from "differently" to "same":
+GitLab's GraphQL adds reviewers on the recorded project's merge requests with GitHub's bound (only
+adding), and its table reaches the merge train, the jobs and a diff note's place. Row 35's
+mutation half is carried: a merge request's own milestone mutation places its milestone as row
+35 does.
+
 **What was read.** The core's route, `crates/purlis-core/src/forge/proxy/` (`rest.rs`,
 `graphql.rs`, `policy.rs`, `git.rs`, `schema.rs`), the held acts it hands over
 (`crates/purlis-core/src/heldact/`), and the app's half, `app/src-tauri/src/forgeroute/`, where
@@ -43,8 +49,8 @@ refusal codes, never a shape a guard lets through.
 
 | Status | Cells |
 |---|---|
-| Same | 37 |
-| Differently | 21 |
+| Same | 39 |
+| Differently | 19 |
 | Refused | 4 |
 | Not reached | 2 |
 | Unproven | 5 |
@@ -89,11 +95,15 @@ The frequency is judged from the work, not measured: no log of GitLab chats exis
    (`policy.rs:283`).
 7. **Reviewers are set by REST only** (row 19): GitLab's GraphQL reviewer mutation is not on the
    list (`GraphqlUnknownMutation`). `glab` sets them by REST **[verify]**, so this is rare.
+   *Since G9b-F (2026-12-10):* `mergeRequestSetReviewers` adds reviewers by username on the
+   recorded project's MRs; replacing or removing them stays refused, as on GitHub.
 8. **Comments, threads and milestones named by a GraphQL id** (rows 35, 36): the core carries
    them (`graphql.rs:2080`), but the app answers no GitLab id (`objects.rs:481`), so they fail
    closed as `GraphqlOtherRepo` and `MilestoneNotCarried`. A merge request's milestone set by
    its own GraphQL mutation is refused before that, as `GraphqlUnknownMutation`: it is not on
-   GitLab's list (`graphql.rs:202`), where GitHub's `updatePullRequest` takes a milestone id. `glab` comments by REST
+   GitLab's list (`graphql.rs:202`), where GitHub's `updatePullRequest` takes a milestone id.
+   *Since G9b-F (2026-12-10):* `mergeRequestSetMilestone` is on the list, its milestone placed
+   as row 35's is. `glab` comments by REST
    **[verify]**, so a chat meets this only through hand-written GraphQL. *Carried since G9b-B*,
    but a thread resolved by GraphQL id (row 26) still is not.
 9. **Issue links and epics** (row 33): not carried, and a parent or epic key refuses the write as
@@ -143,7 +153,7 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 | 16 | Open one from a branch the person pushed for the chat (#8356) | The forge's tip is read and matched to the chat's branch folder (`rest.rs:368`; `objects.rs:401`) | Carried by G9b-B: the app reads the branch by REST and takes its commit only where the answer names that very branch (`objects.rs:401`, `:451`). REST's `POST merge_requests` and GraphQL's `mergeRequestCreate` (`graphql.rs:1861`) both take it. A source-branch delete still needs the chat's own push | Same |
 | 17 | Edit, close, reopen | `PATCH pulls/{n}` (`rest.rs:810`) | `PUT merge_requests/{iid}` (`rest.rs:838`). An edit that asks the forge to delete the source branch once merged needs the chat's own push (`rest.rs:438`) | Differently |
 | 18 | Draft and ready | GraphQL (`graphql.rs:186`) | `mergeRequestSetDraft` by project path (`graphql.rs:205`) | Same |
-| 19 | Request reviewers | REST `requested_reviewers` (`rest.rs:818`), GraphQL `requestReviews` (`graphql.rs:189`) | REST only, in the MR's `PUT` (`rest.rs:838`). The GraphQL mutation is `GraphqlUnknownMutation` | Differently |
+| 19 | Request reviewers | REST `requested_reviewers` (`rest.rs:818`), GraphQL `requestReviews` (`graphql.rs:189`) | REST, in the MR's `PUT` (`rest.rs:838`). *Since G9b-F:* GraphQL `mergeRequestSetReviewers` on an MR of the recorded project, by username, with `operationMode: APPEND` only, as GitHub's carried request only adds (`check_merge_request_set`); `REPLACE` (the default) and `REMOVE` are `GraphqlEditNotCarried`, another project's MR `GraphqlOtherRepo` | Same (adding) |
 | 20 | Assignees | REST carried. GraphQL assignee mutations `GraphqlEditNotCarried` (`graphql.rs:785`) | REST and `mergeRequestSetAssignees` both carried (`graphql.rs:206`) | Differently |
 | 21 | Bring the head up to date | `update-branch` (`rest.rs:813`). The merge form also takes the #8356 hold (`policy.rs:1843`) | `rebase` only (`rest.rs:841`), read as a rewrite always (`rest.rs:1694`): the chat's own push only (`policy.rs:1830`) | Differently |
 | 22 | Create and update by GraphQL | `graphql.rs:182`–`185` | `mergeRequestCreate`, `mergeRequestUpdate` (`graphql.rs:203`) | Same |
@@ -164,7 +174,7 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 | 32 | Add and remove labels | Their own routes (`rest.rs:832`–`833`) | Inside the issue's or MR's `PUT` (`rest.rs:870`). Labels by id are `LabelById` on both | Differently |
 | 33 | Sub-issues, blocked-by | `rest.rs:1352`, `:1387` | Issue links not on the write list: `NotOnList`. Epic or parent keys: `OtherRepo` (`rest.rs:1280`). *Since G9b-G:* a link to an issue of the recorded project is carried (`check_issue_link`); one to another project is `OtherRepo`; reading and removing links stay `NotOnList` (the link id can't be placed) | Same (adding) |
 | 34 | Create and update by GraphQL | `graphql.rs:181` | `createIssue`, `updateIssue` by project path (`graphql.rs:202`) | Same |
-| 35 | A milestone named by GraphQL id | Placed by the app's lookup (`objects.rs:342`) | Carried by G9b-B: each recorded project on the forge's host and port is asked by REST in turn, and the milestone is placed where its `project_id` is that project's recorded id (`objects.rs:751`, `:467`). One of another project, or a group's, is `MilestoneNotCarried` (`graphql.rs:1949`) | Same |
+| 35 | A milestone named by GraphQL id | Placed by the app's lookup (`objects.rs:342`) | Carried by G9b-B: each recorded project on the forge's host and port is asked by REST in turn, and the milestone is placed where its `project_id` is that project's recorded id (`objects.rs:751`, `:467`). One of another project, or a group's, is `MilestoneNotCarried` (`graphql.rs:1949`). *Since G9b-F:* `mergeRequestSetMilestone` sets or clears (`null`) an MR's milestone the same way (`check_merge_request_set`) | Same |
 | 36 | A comment or thread named by GraphQL id | `addComment` and the rest, placed by the app (`objects.rs:342`) | Carried by G9b-B: a merge request, an issue and a note are placed by GitLab's read of their global id (`objects.rs:307`), as the type their key takes (`graphql.rs:2117`). A discussion id is not placed (row 26) | Same |
 
 ### CI
@@ -222,7 +232,7 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 
 | # | Operation (GitHub) | GitHub | GitLab | Status |
 |---|---|---|---|---|
-| 63 | Read the repo's objects through the field tables | `repository(owner:, name:)`, the GitHub table (`schema.rs:265`) | `project(fullPath:)`, a smaller table (`schema.rs:607`): no merge queue, check runs or review threads | Differently |
+| 63 | Read the repo's objects through the field tables | `repository(owner:, name:)`, the GitHub table (`schema.rs:265`) | `project(fullPath:)`, a smaller table (`schema.rs:607`). *Since G9b-J:* the merge queue as `mergeTrains` and their cars, check runs as `jobs` (and a job's `detailedStatus` and `stage`), and a review thread's place as a note's `position` and the MR's `diffRefs`. A car's `targetProject` and a bridge job's `downstreamPipeline` stay off: no field of the table leads to another project, a group or a namespace (`schema/gitlab_tests.rs`) | Same |
 | 64 | Read by node id | `node`, `nodes` (`graphql.rs:1481`) | Carried by G9b-B as GitLab's own roots: `issue(id:)`, `mergeRequest(id:)`, `note(id:)` and `milestone(id:)` (`graphql.rs:867`), each with its one `id` placed in a project of the chat's as the type the root returns (`graphql.rs:1596`), and read through the field tables. GitLab has no `node(id:)` | Differently |
 
 ### The lock: no path from a chat to the person's forge login

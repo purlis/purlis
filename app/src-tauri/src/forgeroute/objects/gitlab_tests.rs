@@ -636,6 +636,66 @@ fn a_gitlab_milestone_is_placed_only_where_its_project_id_is_the_recorded_projec
     assert_eq!(gitlab_milestone_in(odd, 5, Some(PROJECT_ID)), Ok(false));
 }
 
+/// A GitLab transport that answers every REST read with milestone 5 of the project whose forge
+/// id is [`PROJECT_ID`], and records each path it was asked.
+struct MilestoneOfMine(Mutex<Vec<String>>);
+
+impl Transport for MilestoneOfMine {
+    fn send(
+        &self,
+        _: &Forge,
+        call: &Call,
+    ) -> Result<Reply, purlis_core::forge::transport::NoAnswer> {
+        self.0.lock().unwrap().push(call.path().to_owned());
+        Ok(Reply::of(
+            0,
+            format!(r#"{{"id":5,"iid":1,"project_id":{PROJECT_ID}}}"#),
+            String::new(),
+        ))
+    }
+
+    fn check_auth(&self, _: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+/// #9446's re-review: the lookup itself, through a stand-in transport, asks for a milestone in
+/// the request's own project, and the request's recorded forge id (`repo_id`) is what the answer's
+/// `project_id` is held to. The same answer places the milestone for the project whose id it is,
+/// and for no other: a request on another project id, or on a project with no recorded id, is
+/// refused.
+#[test]
+fn the_lookup_holds_a_milestones_project_to_the_requests_own_recorded_id() {
+    let transport = Arc::new(MilestoneOfMine(Mutex::new(Vec::new())));
+    let reach: Reach = {
+        let transport = transport.clone();
+        Arc::new(move |_, _| Ok(transport.clone() as Arc<dyn Transport>))
+    };
+    let lookup = ForgeLookup::over(Arc::new(Person), reach);
+    let request = |repo_id| CredentialRequest {
+        kind: Kind::GitLab,
+        host: "gitlab.com".to_owned(),
+        port: 443,
+        repo_id,
+        chat: ChatId::new("run-1"),
+        repo: MINE.to_owned(),
+    };
+    let milestone = "gid://gitlab/Milestone/5";
+    assert_eq!(
+        lookup.repo_of_node(&request(Some(PROJECT_ID)), milestone),
+        Ok(Some(Node::new(MINE, "Milestone")))
+    );
+    assert_eq!(
+        lookup.repo_of_node(&request(Some(THEIRS_ID)), milestone),
+        Ok(None)
+    );
+    assert_eq!(lookup.repo_of_node(&request(None), milestone), Ok(None));
+    assert_eq!(
+        *transport.0.lock().unwrap(),
+        ["projects/group%2Fsub%2Fproj/milestones/5"; 3]
+    );
+}
+
 // ---- the forge's port ----
 
 /// A note on merge request 1 sent to the GitLab at [`OTHER_PORT`], where the chat records a project

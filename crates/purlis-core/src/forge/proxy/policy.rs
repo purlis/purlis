@@ -68,7 +68,9 @@ pub enum Refusal {
     /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
     /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
     /// `CLOSED`, or no one pull request; or a mutation that sets assignees, which no route of a
-    /// chat's carries.
+    /// chat's carries. On GitLab, a `mergeRequestSetReviewers` that replaces or removes reviewers
+    /// or names one that is no username, and a key either merge request mutation of G9b-F does
+    /// not take.
     GraphqlEditNotCarried,
     /// Approving or reviewing in a way that counts toward a merge.
     Approval,
@@ -229,7 +231,7 @@ impl Refusal {
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
             ),
             Self::GraphqlEditNotCarried => Some(
-                "a pull request edit is carried with what the REST edit takes: title, body, base, state (OPEN or CLOSED), maintainerCanModify, and a milestone of the same repo, through `gh pr edit --title/--body/--body-file/--base` or `gh api -X PATCH repos/OWNER/REPO/pulls/N -f title=... -f body=... -f base=...`; add labels by name with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'`; assignees and projects are not set from a chat, so ask the person",
+                "a pull request edit is carried with what the REST edit takes: title, body, base, state (OPEN or CLOSED), maintainerCanModify, and a milestone of the same repo, through `gh pr edit --title/--body/--body-file/--base` or `gh api -X PATCH repos/OWNER/REPO/pulls/N -f title=... -f body=... -f base=...`; add labels by name with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'`; assignees and projects are not set from a chat, so ask the person; on GitLab, reviewers are only added, with `mergeRequestSetReviewers` and `operationMode: APPEND`, by username",
             ),
             // A chat put back after a restart keeps the credential of a route that went with the
             // old app (ADR 0128 D3a); the app's own git has one for it (#7694, #7878).
@@ -455,7 +457,7 @@ pub trait ObjectRepo: Send + Sync {
     fn repo_of(&self, kind: Kind, host: &str, port: u16, node_id: &str) -> Option<Node>;
 
     /// The normalised `owner/repo` path and the number of the pull request `node_id` is, on
-    /// `host`: what a held merge names (#7543). `Ok(None)` where the id is not a pull request,
+    /// `host:port`: what a held merge names (#7543). `Ok(None)` where the id is not a pull request,
     /// and [`Unanswered`] where the forge did not answer (#8685); either way the merge is not
     /// asked about, and the chat is told which.
     fn pull_of(
@@ -468,7 +470,8 @@ pub trait ObjectRepo: Send + Sync {
         Ok(None)
     }
 
-    /// The head of the pull request `pull` names, on `host`, or `None` when the forge cannot say.
+    /// The head of the pull request `pull` names, on `host:port`, or `None` when the forge cannot
+    /// say.
     /// **`None` refuses**: update-branch writes to the head, so a head that is not known is not
     /// written to (#7494). A resolver that does not implement it refuses every update-branch.
     fn pull_head(
@@ -481,9 +484,9 @@ pub trait ObjectRepo: Send + Sync {
         None
     }
 
-    /// The tip of `branch` in the repo `repo` (lower-case `owner/repo`) on `host`, as the forge
-    /// says it now, or `None` when it cannot say. **`None` refuses**: a workflow dispatch runs at
-    /// the branch's tip, so a tip that is not known is not run (#8381). A resolver that does not
+    /// The tip of `branch` in the repo `repo` (lower-case `owner/repo`) on `host:port`, as the
+    /// forge says it now, or `None` when it cannot say. **`None` refuses**: a workflow dispatch
+    /// runs at the branch's tip, so a tip that is not known is not run (#8381). A resolver that does not
     /// implement it refuses every dispatch.
     fn branch_tip(
         &self,
