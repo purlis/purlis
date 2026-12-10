@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796912747741,
+  "lastUpdate": 1796914955038,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75012,6 +75012,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9400425,
             "unit": "ms",
             "extra": "median of 5 runs: 101.379, 101.858, 101.940, 101.971, 102.937 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2d9c9ba5a4f906a7308445b74e6ae4f5020fdd41",
+          "message": "Lock gaps keyed by the forge's ids, and acceptances bound to the repo id (#9434) (#9448)\n\nA gap names a ruleset by the forge's id, level and target (its name is\nshown only), a team or an app by the forge's id, a GitLab deploy key by\nits id, and the bypass and unread-organization gaps carry the refs the\nruleset covers. The acceptance file holds the forge's repo or project id\nand is read only for it. Old files fail to parse and read as no\nacceptance. A tripwire test keeps accept and withdraw out of every CLI,\nMCP and link path (for G12b).\n\nCloses #9434. Part of #7207.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FXA71CWQNYQBED9E1KSEWY\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T14:09:25Z",
+          "tree_id": "38b9865425f8c802aed2a608a5e94638ce65bbf6",
+          "url": "https://github.com/purlis/purlis/commit/2d9c9ba5a4f906a7308445b74e6ae4f5020fdd41"
+        },
+        "date": 1796914945862,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7119185,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.704, 0.707, 0.712, 0.726, 0.730 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.670432,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.507, 16.527, 16.670, 16.732, 16.758 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.74604500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.748, 101.250, 102.746, 102.988, 103.306 ms"
           }
         ]
       }
