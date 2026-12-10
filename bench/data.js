@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796937860093,
+  "lastUpdate": 1796941080906,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75306,6 +75306,48 @@ window.BENCHMARK_DATA = {
             "value": 102.34758199999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.593, 101.863, 102.348, 102.362, 102.549 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9542a36e5af98aaf39b60c09ff5e140ab52a9cc8",
+          "message": "Forge route: GitLab quick actions that change only the item are carried, every line read (G9b-C, part of #7795) (#9473)\n\n* Forge route: GitLab quick actions that change only the item are carried (G9b-C, part of #7795)\n\nThe person's ruling of 2026-12-10: /label and /unlabel with labels by name,\n/assign_reviewer (or /reviewer) with @usernames, and /estimate with a duration\nare carried; every other quick action still refuses the whole text. /milestone\nstays refused: a %name may be a group's milestone, which the text cannot tell.\nLines are read as GitLab's extractor reads them, a closed backtick block skipped,\nwith an HTML block or >>> quote found only so a fence they swallow is not taken\nfor one. The same reader serves REST and GraphQL.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GMJRNNHCXSEH52E8A0FXMF\nPurlis-Persona: steward\n\n* Forge route: every line of a GitLab text is read for quick actions, a code block's included (G9b-C, part of #7795)\n\nDrops the emulation of GitLab's legacy extractor, which skipped a line in a\nclosed backtick fence, an HTML block or a >>> quote. GitLab's newer reader\nfinds quick actions by Markdown paragraph, and the two differ on fence shapes,\nso a skipped line could be one GitLab runs. A line is now also read past list\nand quote markers, and a quoted label name opening with a digit is refused.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GR7ZDCM6B6H20S7FTZ8YCM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T21:26:24Z",
+          "tree_id": "1447b3b56f61cb13c74f2c6c1887b0c39a93b774",
+          "url": "https://github.com/purlis/purlis/commit/9542a36e5af98aaf39b60c09ff5e140ab52a9cc8"
+        },
+        "date": 1796941068775,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6806775,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.677, 0.680, 0.681, 0.684, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6244505,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.436, 16.570, 16.624, 16.653, 16.656 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9495045,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.369, 101.654, 101.950, 102.076, 102.283 ms"
           }
         ]
       }
