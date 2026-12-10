@@ -2021,9 +2021,10 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
             }
             // `name ( )` after the one word of a command is a function's definition: its `)` is
             // the definition's, not the close of a substitution or a subshell around it, as
-            // it already is where nothing is open (O5).
+            // it already is where nothing is open (O5). A word holding `=` is an assignment,
+            // which names no function.
             let names_a_function = |s: &Seg| match s.outward.as_slice() {
-                [name] => name.bare && !name.text.ends_with('$'),
+                [name] => name.bare && !name.text.ends_with('$') && !name.text.contains('='),
                 _ => false,
             };
             definition_parens = open_segs.last().is_some_and(names_a_function)

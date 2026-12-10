@@ -249,10 +249,17 @@ fn locking(
     let exported = shellwrap::exported_env_shared(&argvs);
     for (i, segment) in segments.iter().enumerate() {
         let before = exported.before(i);
-        let call = shellwrap::split_env_chdir(&segment.argv);
+        // A function's definition is read as its body's first command (O5).
+        let words = shellwrap::past_a_definition(&segment.argv);
+        let defines = words.len() != segment.argv.len();
+        let call = shellwrap::split_env_chdir(words);
         let program = base_lower(&call.prog);
-        // Where the rest of the line runs is no longer `cwd`: fail open.
+        // Where the rest of the line runs is no longer `cwd`: fail open. A move in a body
+        // runs only where the function is called, and the line goes on where it was.
         if matches!(program.as_str(), "cd" | "pushd" | "popd") {
+            if defines {
+                continue;
+            }
             return None;
         }
         if !call.chdir.is_empty() {

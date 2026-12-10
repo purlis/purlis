@@ -1800,7 +1800,8 @@ fn walk_line_as_written(
             ever.merge(here.clone());
         }
         // A function's body runs wherever, and with whatever arguments, the shell calls it:
-        // read as a line of its own from a directory the guard cannot name.
+        // read as a line of its own from a directory the guard cannot name, and from where
+        // the line is, where a call right after the definition runs it (O5).
         if let Some(body) = function_body(&seg.argv) {
             let keyword = seg.argv.first().is_some_and(|word| word == "function");
             // A `git` that only forwards to git is git (#9247).
@@ -1810,9 +1811,11 @@ fn walk_line_as_written(
                 walk.functions.insert(name.clone());
             }
             let line: Vec<String> = body.iter().map(|w| crate::handoff::quote(w)).collect();
+            let mut called_at = here.clone();
+            called_at.merge(Whereabouts::unnamed());
             walk_line(
                 &line.join(" "),
-                Whereabouts::unnamed(),
+                called_at,
                 &Outer::default(),
                 depth + 1,
                 shared,
@@ -1895,6 +1898,19 @@ fn walk_line_as_written(
             parts.extend(inherited_parts());
             LineEnv::of(parts)
         };
+        // A move that opens a function's body is where the body's next commands, segments of
+        // their own, run when it is called: the shell may be there or where it was (O5).
+        if let Some(body) = function_body(&seg.argv) {
+            let call = shellwrap::split_env_chdir(body);
+            if let Some(cd) = cd_call(body, &call.prog, &call.argv) {
+                let moved = if cd.args.iter().any(|arg| made.reaches(arg, &here)) {
+                    Whereabouts::unnamed()
+                } else {
+                    cd_destinations(&cd.builtin, &cd.args, &here, &context)
+                };
+                here.merge(moved);
+            }
+        }
         if let Some(cd) = cd_call(&seg.argv, &prog, &args) {
             let moved = if cd.args.iter().any(|arg| made.reaches(arg, &here)) {
                 Whereabouts::unnamed()
@@ -2803,20 +2819,42 @@ fn assignment_splice(argv: &[String], own: &[String]) -> Option<AssignmentSplice
 /// its subcommand right after it, which only reads ([`crate::branchgit::reads_only`]): no option
 /// of git's own, an alias or a function of that name. A word whose end the reading cannot tell
 /// reads as a write, so the answer errs toward reading the line as before.
+///
+/// The program is read past a function's definition, from its body's first command, and past
+/// the wrappers in front of it: one the shell fills in (`$`, a backtick) or a glob may be git,
+/// and so may one that hands a shell a string. After a `git`, a word the shell fills in may be
+/// any words (O5).
 fn only_git_reads(segments: &[shellseg::JoinedSegment]) -> bool {
+    // A word that may name any program once the shell has filled it in or matched it; `[` and
+    // `[[` are the test command, no glob.
+    let unspelled = |word: &str| {
+        word.contains(['$', '`']) || (!matches!(word, "[" | "[[") && word.contains(['*', '?', '[']))
+    };
     segments.iter().filter(|seg| !seg.assigns_only).all(|seg| {
         let argv = &seg.argv;
-        let program = argv.iter().find(|word| {
+        let runs = shellwrap::past_a_definition(argv);
+        let program = runs.iter().position(|word| {
             !shellwrap::SHELL_KEYWORDS.contains(&word.as_str())
                 && !shellwrap::is_env_assignment(word)
         });
-        if program.is_some_and(|word| word.contains(['$', '`'])) {
-            return false;
+        if let Some(at) = program {
+            let call = shellwrap::split_env_chdir(&runs[at..]);
+            if unspelled(&runs[at])
+                || unspelled(&call.prog)
+                || !shellwrap::scripts_handed_on(&call.prog, &call.argv).is_empty()
+            {
+                return false;
+            }
         }
+        let mut after_a_git = false;
         argv.iter().enumerate().all(|(j, word)| {
+            if after_a_git && word.contains(['$', '`']) {
+                return false;
+            }
             if !word.to_lowercase().contains("git") {
                 return true;
             }
+            after_a_git = true;
             word == "git"
                 && argv.get(j + 1).is_some_and(|sub| {
                     !sub.starts_with('-')

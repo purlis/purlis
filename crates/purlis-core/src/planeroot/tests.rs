@@ -3063,3 +3063,30 @@ fn a_branch_move_in_a_compound_inside_a_substitution_is_refused() {
     .collect();
     assert!(let_through.is_empty(), "{let_through:#?}");
 }
+
+/// The bound that lets a read in a compound inside a substitution through holds only where
+/// every git is one the line spells, past a function's definition and the wrappers in front of
+/// it, and none of its operands is one the shell fills in (O5).
+#[test]
+fn a_line_reads_alone_only_where_every_git_is_spelled_and_reads() {
+    let reads = |cmd: &str| only_git_reads(&shellseg::joined_argv(cmd).expect("lexes"));
+    for cmd in [
+        "x=$(g() { git log -1; }; g); echo \"$x\"",
+        "x=$(for i in 1; do git status; done)",
+        "x=$(git rev-parse HEAD); echo \"$x\"",
+    ] {
+        assert!(reads(cmd), "{cmd:?}");
+    }
+    for cmd in [
+        "A=gi; B=t; x=$(g() { $A$B add -A; }; g)",
+        "A=gi; B=t; x=$(g() { env $A$B add -A; }; g)",
+        "A=gi; B=t; x=$(g() { command $A$B log; }; g)",
+        "x=$(g() { /usr/bin/gi? checkout main; }; g)",
+        "x=$(g() { eval \"$C\"; }; g)",
+        "x=$(for i in 1; do :; done) git fetch . $R",
+        "x=$(for i in 1; do git symbolic-ref $X; done)",
+        "x=$(for i in 1; do git branch --sort=refname nb; done)",
+    ] {
+        assert!(!reads(cmd), "{cmd:?}");
+    }
+}

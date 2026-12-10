@@ -144,7 +144,8 @@ fn further_in<T>(cmd: &str, name: &str, look: impl Fn(&str) -> Option<T>) -> Opt
 /// purlis's own words in a segment, after the program, under any name it goes by or the
 /// variable that names its binary; `None` for any other program.
 fn purlis_words(toks: &[String]) -> Option<Vec<String>> {
-    let (prog, _env, argv) = shellwrap::split_env(toks);
+    // A function's definition is read as its body's first command (O5).
+    let (prog, _env, argv) = shellwrap::split_env(shellwrap::past_a_definition(toks));
     charter_words(&prog, &argv)
         .or_else(|| names_our_binary(&prog).then(|| argv.get(1..).unwrap_or_default().to_vec()))
 }
@@ -528,7 +529,8 @@ fn pins_the_clock(cmd: &str) -> bool {
 /// Which of the commands handed an allow a segment's words run, if any: `dispatch`, `handoff`,
 /// `worktree commit` or `worktree update`.
 fn ours(toks: &[String]) -> Option<&'static str> {
-    let (prog, _env, argv) = shellwrap::split_env(toks);
+    // A function's definition is read as its body's first command (O5).
+    let (prog, _env, argv) = shellwrap::split_env(shellwrap::past_a_definition(toks));
     let words: Vec<String> = match charter_words(&prog, &argv) {
         Some(words) => words.into_iter().take(2).collect(),
         None if names_our_binary(&prog) => argv.iter().skip(1).take(2).cloned().collect(),
@@ -669,7 +671,9 @@ fn our_segments(cmd: &str) -> Option<Vec<OurSegment>> {
             .filter_map(|(seg, before)| {
                 let texts: Vec<String> = seg.iter().map(|t| t.text.clone()).collect();
                 let own = ours(&texts)?;
-                let (prog, _env, argv) = shellwrap::split_env(&texts);
+                // A function's definition is read as its body's first command, as `ours` reads
+                // it (O5).
+                let (prog, _env, argv) = shellwrap::split_env(shellwrap::past_a_definition(&texts));
                 let words = charter_words(&prog, &argv).or_else(|| {
                     names_our_binary(&prog).then(|| argv.get(1..).unwrap_or_default().to_vec())
                 })?;

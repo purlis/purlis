@@ -1558,3 +1558,33 @@ fn a_line_that_does_not_lex_is_read_body_line_by_body_line() {
         assert!(l.ask(cmd, &l.folder).is_some(), "{cmd:?}");
     }
 }
+
+/// `git branch` with a name makes that branch, however it is sorted or printed, and a word the
+/// shell fills in may be any words, so neither only reads; a listing stays a read (O5).
+#[test]
+fn a_branch_named_beside_a_sort_or_a_format_or_a_filled_operand_is_a_write() {
+    let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_string).collect() };
+    for (sub, post) in [
+        ("branch", "--sort=refname nb"),
+        ("branch", "--format=x nb"),
+        ("branch", "--sort refname nb"),
+        ("branch", "--format %(refname) nb"),
+        ("fetch", ". $R"),
+        ("branch", "$X"),
+        ("symbolic-ref", "$X"),
+        ("config", "`k`"),
+    ] {
+        assert!(!reads_only(sub, &words(post)), "git {sub} {post}");
+    }
+    for (sub, post) in [
+        ("branch", "--sort=refname"),
+        ("branch", "--sort refname"),
+        ("branch", "--format %(refname)"),
+        ("branch", "--list --sort=-committerdate"),
+        ("branch", "--contains main --format=x"),
+        ("log", "-1 $REF"),
+        ("fetch", "origin"),
+    ] {
+        assert!(reads_only(sub, &words(post)), "git {sub} {post}");
+    }
+}

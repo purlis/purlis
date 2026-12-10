@@ -144,6 +144,14 @@ pub(crate) fn past_function_headers(toks: &[String]) -> Option<usize> {
     found.then_some(at)
 }
 
+/// A segment's words as the command it runs: past the header of a function it defines, its
+/// body's first command ([`past_function_headers`]), and the words as given otherwise. The
+/// reader hands `f ( ) { <cmd>` over as one segment, so an arm that reads a segment's program
+/// from its first word reads `f` and never `<cmd>` (O5).
+pub(crate) fn past_a_definition(toks: &[String]) -> &[String] {
+    &toks[past_function_headers(toks).unwrap_or(0).min(toks.len())..]
+}
+
 /// Long wrapper flags that take NO value, per wrapper (#7423, round 7). A long flag no table lists
 /// is unplaced, so a read behind one that takes nothing is held until it is listed here.
 const WRAPPER_NOVALUE_LONG: [(&str, &[&str]); 5] = [

@@ -394,10 +394,14 @@ const ONLY_READ: &[&str] = &[
 /// Whether `git <sub> <post…>` only reads: one of [`ONLY_READ`], or the reading forms of a
 /// command that may also write (`branch` listing, `config --get`, `stash list`, a `fetch` that
 /// names no local ref to update). Anything else may write, a subcommand this does not know
-/// included. Each word is looked at a bounded number of times.
+/// included. Of a command that may also write, a word the shell fills in (`$X`, a backtick) may
+/// be any words, so it may write (O5). Each word is looked at a bounded number of times.
 pub(crate) fn reads_only(sub: &str, post: &[String]) -> bool {
     if ONLY_READ.contains(&sub) {
         return true;
+    }
+    if post.iter().any(|arg| arg.contains(['$', '`'])) {
+        return false;
     }
     let has = |flags: &[&str]| {
         post.iter().any(|arg| {
@@ -435,7 +439,7 @@ pub(crate) fn reads_only(sub: &str, post: &[String]) -> bool {
                 "--create-reflog",
                 "--track",
                 "--no-track",
-            ]) && (first().is_none()
+            ]) && (branch_operands(post) == 0
                 || has(&[
                     "-l",
                     "--list",
@@ -444,8 +448,6 @@ pub(crate) fn reads_only(sub: &str, post: &[String]) -> bool {
                     "--merged",
                     "--no-merged",
                     "--points-at",
-                    "--format",
-                    "--sort",
                 ]))
         }
         "tag" => {
@@ -497,6 +499,21 @@ pub(crate) fn reads_only(sub: &str, post: &[String]) -> bool {
         }
         _ => false,
     }
+}
+
+/// How many operands `git branch <post…>` has, the separate value of `--sort` or `--format`
+/// left out. Neither option lists on its own: with a name, `git branch` makes that branch (O5).
+fn branch_operands(post: &[String]) -> usize {
+    let mut operands = 0usize;
+    let mut words = post.iter();
+    while let Some(word) = words.next() {
+        if matches!(word.as_str(), "--sort" | "--format") {
+            words.next();
+        } else if !word.starts_with('-') {
+            operands += 1;
+        }
+    }
+    operands
 }
 
 /// Whether `git config <post…>` only reads: a `--get…` or `--list`, the `get` and `list`
@@ -836,7 +853,10 @@ fn found_in<T: Clone>(
                 out_of_sight!();
             }
         }
-        let call = shellwrap::split_env_chdir(&as_run(&segment.argv));
+        // A function's definition is read as its body's first command (O5).
+        let words = shellwrap::past_a_definition(&segment.argv);
+        let defines = words.len() != segment.argv.len();
+        let call = shellwrap::split_env_chdir(&as_run(words));
         let program = base_lower(&call.prog);
         match program.as_str() {
             // A move to a literal folder, on a line run in one shell, is followed; anything
@@ -861,6 +881,18 @@ fn found_in<T: Clone>(
                     let mut moved = Vec::new();
                     for from in &here {
                         add(&mut moved, from.join(to));
+                    }
+                    // A move that opens a function's body is where the body's next commands
+                    // run when it is called: the shell may be there or where it was (O5).
+                    if defines {
+                        for from in std::mem::take(&mut here) {
+                            add(&mut moved, from);
+                        }
+                        here = moved;
+                        if here.len() > MOST_PLACES {
+                            out_of_sight!();
+                        }
+                        continue;
                     }
                     for left in std::mem::replace(&mut here, moved) {
                         if !too_many_if_a_move_failed {
