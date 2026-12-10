@@ -66,7 +66,7 @@ mod report;
 mod seeds;
 mod snapshot;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -2196,60 +2196,160 @@ const SHELL_READERS: [&str; 9] = [
     "leakguard",
 ];
 
-/// The modules `text`, a source with its tests at the end, names outside its tests and its
-/// comments: `crate::name` and the names of a `use crate::{…}` group.
-fn modules_named(text: &str) -> BTreeMap<String, ()> {
-    let code: String = text
-        .lines()
-        .take_while(|line| line.trim() != "#[cfg(test)]")
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut named = BTreeMap::new();
-    let word = |s: &str| -> String {
-        s.chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect()
-    };
-    for (at, _) in code.match_indices("crate::") {
-        let rest = &code[at + "crate::".len()..];
-        if let Some(group) = rest.strip_prefix('{') {
-            // The group's items at its own depth: `d::{self, E}` names `d` alone.
-            let mut depth = 1;
-            let mut item = String::new();
-            let mut items = Vec::new();
-            for c in group.chars() {
-                match c {
-                    '{' => depth += 1,
-                    '}' if depth == 1 => break,
-                    '}' => depth -= 1,
-                    ',' if depth == 1 => items.push(std::mem::take(&mut item)),
-                    _ if depth == 1 => item.push(c),
-                    _ => {}
-                }
-            }
-            items.push(item);
-            for item in items {
-                let name = word(item.trim());
-                if !name.is_empty() {
-                    named.insert(name, ());
-                }
-            }
-        } else {
-            let name = word(rest);
-            if !name.is_empty() {
-                named.insert(name, ());
-            }
+/// `text` without its test module and its comments: it is cut at a `#[cfg(test)]` only when the
+/// next line (attributes aside) opens a module's block, so a test-only `use` or helper elsewhere
+/// is still read, as is any code after a `#[cfg(test)] mod tests;` that names a file.
+fn outside_tests(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut kept = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        if line.trim() == "#[cfg(test)]" && opens_a_module(&lines[at + 1..]) {
+            break;
         }
+        if !line.trim_start().starts_with("//") {
+            kept.push(*line);
+        }
+    }
+    kept.join("\n")
+}
+
+/// Whether the first of `lines` that is not blank or an attribute opens a module's block.
+fn opens_a_module(lines: &[&str]) -> bool {
+    let Some(next) = lines
+        .iter()
+        .map(|line| line.trim())
+        .find(|line| !line.is_empty() && !line.starts_with("#["))
+    else {
+        return false;
+    };
+    let next = next
+        .strip_prefix("pub(crate) ")
+        .or_else(|| next.strip_prefix("pub "))
+        .unwrap_or(next);
+    next.strip_prefix("mod ")
+        .is_some_and(|rest| rest.trim_end().ends_with('{'))
+}
+
+/// The leading identifier of `s`.
+fn word(s: &str) -> String {
+    s.chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
+}
+
+/// The names of a `{…}` group's items at its own depth, `group` being what follows its `{`:
+/// `d::{self, E}` names `d` alone.
+fn group_items(group: &str) -> Vec<String> {
+    let mut depth = 1;
+    let mut item = String::new();
+    let mut items = Vec::new();
+    for c in group.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 1 => break,
+            '}' => depth -= 1,
+            ',' if depth == 1 => items.push(std::mem::take(&mut item)),
+            _ if depth == 1 => item.push(c),
+            _ => {}
+        }
+    }
+    items.push(item);
+    items.iter().map(|item| word(item.trim())).collect()
+}
+
+/// The modules at the crate's top that `text`, the source at `rel` (a path under `src/`), names
+/// outside its tests and its comments: `crate::m`, `super::m` whose `super`s reach the crate's
+/// top from `rel`'s own module, and the names of a `use crate::{…}` or `use super::{…}` group.
+fn modules_named(rel: &str, text: &str) -> BTreeSet<String> {
+    let mut module: Vec<&str> = rel.trim_end_matches(".rs").split('/').collect();
+    if module.last() == Some(&"mod") {
+        module.pop();
+    }
+    let code = outside_tests(text);
+    let mut named = BTreeSet::new();
+    for (at, _) in code.char_indices() {
+        let before = code[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':') {
+            continue;
+        }
+        let mut rest = &code[at..];
+        let ups = if let Some(after) = rest.strip_prefix("crate::") {
+            rest = after;
+            module.len()
+        } else {
+            let mut ups = 0;
+            while let Some(after) = rest.strip_prefix("super::") {
+                rest = after;
+                ups += 1;
+            }
+            ups
+        };
+        if ups == 0 || ups != module.len() {
+            continue;
+        }
+        let names = match rest.strip_prefix('{') {
+            Some(group) => group_items(group),
+            None => vec![word(rest)],
+        };
+        named.extend(
+            names
+                .into_iter()
+                .filter(|name| !name.is_empty() && name != "self"),
+        );
     }
     named
 }
 
-/// **The reader path list holds every module the verdict names** (O4, plan 2.5): every module
-/// `toolgate.rs` names outside its tests, and every shell reader, is listed (its file, its folder
-/// if it has one, and its `<module>_*` siblings but tests) or exempted with a reason in
-/// `[outside]`; every exemption names a module the verdict names; and every listed path exists.
-/// A module the verdict comes to call joins the marker rule with it, or says why not.
+/// Whether `rel`, a path under `src/`, is a test's source, which the drift check does not read.
+fn is_a_test_source(rel: &str) -> bool {
+    rel.contains("tests")
+}
+
+/// Every source the reader path list holds that is not a test's, as its path under `src` and its
+/// text: each listed `.rs` file, and each `.rs` file anywhere under a listed folder.
+fn reader_sources(src: &Path, paths: &[String]) -> Vec<(String, String)> {
+    fn under(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                under(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for path in paths {
+        let Some(rel) = path.strip_prefix("crates/purlis-core/src/") else {
+            continue;
+        };
+        let full = src.join(rel);
+        if rel.ends_with('/') {
+            under(&full, &mut found);
+        } else {
+            found.push(full);
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|path| {
+            let rel = path.strip_prefix(src).ok()?.to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).ok()?;
+            (!is_a_test_source(&rel)).then_some((rel, text))
+        })
+        .collect()
+}
+
+/// **The reader path list holds every module the verdict names** (O4, plan 2.5): every module a
+/// listed source names outside its tests (every listed file but a test's, and every file under a
+/// listed folder, a new one included), and every shell reader, is listed (its file, its folder if
+/// it has one, and its `<module>_*` siblings but tests) or exempted with a reason in `[outside]`;
+/// every exemption names a module a listed source names; and every listed path exists. A module
+/// the verdict comes to call joins the marker rule with it, or says why not.
 #[test]
 fn the_reader_path_list_holds_every_module_the_verdict_names() {
     purlis_core::unsteered!();
@@ -2285,10 +2385,19 @@ fn the_reader_path_list_holds_every_module_the_verdict_names() {
         r.bump(Key::Cases);
         r.add(Key::Missing, u64::from(!root.join(path).exists()));
     }
-    let toolgate = std::fs::read_to_string(src.join("toolgate.rs")).unwrap_or_default();
-    let named = modules_named(&toolgate);
+    let sources = reader_sources(&src, &paths);
+    // `toolgate.rs` is read whether or not it is listed: the list cannot drop the verdict itself.
+    r.bump(Key::Cases);
+    r.add(
+        Key::Missed,
+        u64::from(!sources.iter().any(|(rel, _)| rel == "toolgate.rs")),
+    );
+    let named: BTreeSet<String> = sources
+        .iter()
+        .flat_map(|(rel, text)| modules_named(rel, text))
+        .collect();
     let mut modules: Vec<String> = named
-        .keys()
+        .iter()
         .filter(|m| src.join(format!("{m}.rs")).exists() || src.join(m.as_str()).is_dir())
         .cloned()
         .collect();
@@ -2308,7 +2417,10 @@ fn the_reader_path_list_holds_every_module_the_verdict_names() {
             continue;
         }
         let base = format!("crates/purlis-core/src/{module}");
-        let mut wanted = vec![format!("{base}.rs")];
+        let mut wanted = Vec::new();
+        if src.join(format!("{module}.rs")).exists() {
+            wanted.push(format!("{base}.rs"));
+        }
         if src.join(module.as_str()).is_dir() {
             wanted.push(format!("{base}/"));
         }
@@ -2329,13 +2441,47 @@ fn the_reader_path_list_holds_every_module_the_verdict_names() {
     }
     for module in &outside {
         r.bump(Key::Cases);
-        r.add(Key::Missing, u64::from(!named.contains_key(module)));
+        r.add(Key::Missing, u64::from(!named.contains(module)));
     }
-    // The reading of `use crate::{…}` groups, on a text of its own.
-    let sample = "use crate::a::B;\nuse crate::{\n    c, d::{self, E},\n};\n// crate::f\n#[cfg(test)]\nuse crate::g;";
-    let seen: Vec<String> = modules_named(sample).into_keys().collect();
+    // The reading of names, on texts of its own: `use crate::{…}` groups, a `super::` that
+    // reaches the crate's top and one that does not, a test-only line that is not a module (read)
+    // and a test module (not read).
+    let readings: [(&str, &str, &[&str]); 3] = [
+        (
+            "a.rs",
+            "use crate::a::B;\nuse crate::{\n    c, d::{self, E},\n};\n// crate::f\n\
+             use super::s;\n#[cfg(test)]\nfn helper() { crate::h::x(); }\n\
+             #[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n    use crate::g;\n}\n",
+            &["a", "c", "d", "h", "s"],
+        ),
+        (
+            "a/b.rs",
+            "use super::x;\nuse super::super::{y, z::Q};\nfn f() { crate::w::v(); }\n\
+             #[cfg(test)]\nmod tests;\nuse crate::after;\n",
+            &["after", "w", "y", "z"],
+        ),
+        ("a/mod.rs", "use super::m;\nuse self::n;\n", &["m"]),
+    ];
+    for (rel, text, want) in readings {
+        let seen: Vec<String> = modules_named(rel, text).into_iter().collect();
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(seen != want));
+    }
+    // A new source under a listed folder is read, and a test's is not.
+    let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle: a folder"));
+    let made = std::fs::create_dir_all(dir.path().join("gate/inner")).is_ok()
+        && std::fs::write(dir.path().join("gate/inner/added.rs"), "use crate::q;\n").is_ok()
+        && std::fs::write(dir.path().join("gate/tests.rs"), "use crate::t;\n").is_ok();
+    let read: Vec<String> =
+        reader_sources(dir.path(), &["crates/purlis-core/src/gate/".to_owned()])
+            .into_iter()
+            .map(|(rel, _)| rel)
+            .collect();
     r.bump(Key::Cases);
-    r.add(Key::Missed, u64::from(seen != ["a", "c", "d"]));
+    r.add(
+        Key::Missed,
+        u64::from(!made || read != ["gate/inner/added.rs"]),
+    );
     r.require(r.get(Key::Unlisted) == 0 && r.get(Key::Missing) == 0 && r.get(Key::Missed) == 0);
     r.finish(&[]);
 }

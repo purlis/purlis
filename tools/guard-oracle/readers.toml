@@ -15,10 +15,12 @@
 # - the freeze test (0.5), when it lands.
 #
 # A path is a file, or a folder ending in `/`. The `guard_oracle` target's
-# `the_reader_path_list_holds_every_module_the_verdict_names` fails when `toolgate.rs` names a
-# module (outside its tests) that is neither listed here nor in `[outside]`, when a listed module
-# has a folder or a sibling (`<module>_*`, its tests aside) that is not listed, or when a path here
-# does not exist.
+# `the_reader_path_list_holds_every_module_the_verdict_names` reads every listed source that is
+# not a test, and every source under a listed folder, and fails when one of them names a module
+# (`crate::m` or `super::m` reaching the crate's top, outside a `#[cfg(test)]` module) that is
+# neither listed here nor in `[outside]`, when a listed module has a folder or a sibling
+# (`<module>_*`, its tests aside) that is not listed, when an `[outside]` module is named by no
+# listed source, or when a path here does not exist.
 
 paths = [
   # The verdict.
@@ -74,10 +76,61 @@ paths = [
   "crates/purlis-core/src/sandboxblock_record.rs",
   "crates/purlis-core/src/sandboxblock_stop.rs",
   "crates/purlis-core/src/personagate.rs",
+  # What the readers call to read a line's text or its words.
+  "crates/purlis-core/src/livesub.rs",
+  "crates/purlis-core/src/pypath.rs",
+  "crates/purlis-core/src/casefold.rs",
+  "crates/purlis-core/src/gitconfig.rs",
+  "crates/purlis-core/src/cliname.rs",
+  "crates/purlis-core/src/extension/cli.rs",
+  "crates/purlis-core/src/handoff.rs",
+  "crates/purlis-core/src/names.rs",
+  "crates/purlis-core/src/names/",
 ]
 
-# Modules `toolgate.rs` names that read no command line, each with why.
+# Modules a listed source names that read no command line, each with why.
 [outside]
+active = "which workspace and persona a command acts on when none is named: plane state"
+askrisk = "what a yes risks, read from the project's settings file"
+chattools = "the names of the chat's MCP tools, which the dispatch guard compares as constants"
+contain = "opens files without following links, and checks a chat id is one name"
+datahome = "where the machine's data home is"
+diffscan = "the commit scan; the verdict takes only a rule's family from it"
+dispatchdecision = "decides on a dispatch request the dispatch guard has already read"
+dispatchgrant = "the person's dispatch grants, read from their store"
+dispatchlimits = "the dispatch limits, read from settings and the running chats"
+dispatchnever = "the pairs the person said never to, read from their file"
+doctor = "a timeout constant and a fix's name"
+envvar = "reads the hook's environment, not the line"
+eventlog = "records the hook's events; writes, reads no line"
+extension = "the extension registry; the part that reads a line's words, `extension/cli.rs`, is listed on its own"
+fence = "the test build's fence; acts only under test"
 forge = "the forge list's type, handed to the gated arms as data"
+forklock = "starts the programs the arms run; runs them, reads no line"
 harness = "which harness asked, handed in as data"
+hookstate = "the hooks' machine-local state, and an id made a filename"
+hookwire = "carries an ask to the app over its socket"
+inventory = "the plane's list of repos, read from its file"
+machine = "what purlis keeps outside a plane: config and stores"
+memstore = "the memory store; the readers take only `is_python_space` and `py_strip`, which it re-exports from `purlis-skills`"
+panel = "what a panel may draw, for a handoff's text"
+personagrant = "whether a file is executable, and a persona's own scripts: files, not the line"
+personas = "persona definitions, read from their files"
+piececlaim = "which chat holds a branch folder: claim state"
+plane = "finds the plane's root from a folder"
+plugin = "the bundled plugin's names, as constants"
+profiles = "a harness profile's home folder"
+programs = "looks up on PATH a program word the reader has already taken"
 pyjson = "writes the verdict's JSON; reads no line"
+reopen = "labels of what was open at the last quit, for a handoff's text"
+rewrite = "writes plane files whole; writes, reads no line"
+sandbox = "the sandbox policy, handed to the arms as data"
+scaffold = "the settings file's scaffold, for its names"
+scanallow = "the commit scan allowlist's file name"
+secrets = "vault access and whether this process is the app; reads no line"
+secretshape = "credential patterns; the verdict takes only their rule ids"
+settings = "which settings file, as a type"
+shown = "shortens a value for a refusal's text"
+start = "a chat's start on a profile, as a type"
+tui = "the terminal layout's markup, for a handoff's text"
+worktree = "runs git for a branch folder's state; reads no line"
