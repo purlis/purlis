@@ -1362,6 +1362,115 @@ mod tests {
         );
     }
 
+    /// **#735's fourth box, in the window** (W3b): the account's `Poller`, a Work view open,
+    /// sends its due reads as background calls through a resolver built with `budgets_in`, on
+    /// the native route of a purlis sign-in, and after polling the app's doctor shows the
+    /// account's `forge budget` row: the reads, the `304`, and the forge's own limit.
+    #[test]
+    fn after_polling_the_apps_doctor_shows_the_forge_budget_row() {
+        use purlis_core::forge::backend::Transports as _;
+        use purlis_core::forge::poll::{self, Focus, Poller, WatchKey};
+        use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
+        use purlis_core::forge::{Account, Caller, Forge, ForgeError, Kind};
+        use std::sync::{Arc, Mutex};
+
+        /// GitHub's answer: the first read a page, every later one `304`, each with its limit.
+        struct GitHub(Mutex<u32>);
+        impl Transport for GitHub {
+            fn send(&self, _forge: &Forge, _call: &Call) -> Result<Reply, NoAnswer> {
+                let mut sent = self.0.lock().unwrap();
+                *sent += 1;
+                Ok(Reply {
+                    code: 0,
+                    out: String::new(),
+                    err: String::new(),
+                    status: Some(if *sent == 1 { 200 } else { 304 }),
+                    headers: vec![
+                        ("x-ratelimit-limit".into(), "5000".into()),
+                        ("x-ratelimit-remaining".into(), "4000".into()),
+                        ("x-ratelimit-resource".into(), "core".into()),
+                    ],
+                })
+            }
+            fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+                Ok(())
+            }
+        }
+        struct Token;
+        impl purlis_core::forge::http::TokenSource for Token {
+            fn token(&self) -> Result<purlis_core::forgewire::SecretString, ForgeError> {
+                Ok(purlis_core::forgewire::SecretString::from(
+                    "a-test-token".to_owned(),
+                ))
+            }
+        }
+
+        let (_dir, root) = plane();
+        let config = tempfile::tempdir().expect("a directory");
+        let account = Account {
+            kind: Kind::GitHub,
+            host: "github.com".into(),
+            login: "octo-person".into(),
+        };
+        let github = Arc::new(GitHub(Mutex::new(0)));
+        let through = Arc::clone(&github);
+        let resolver = purlis_core::forge::route::Resolver::new(Kind::GitHub, "github.com")
+            .budgets_in(config.path())
+            .signed_in(
+                &purlis_core::forge::route::HostScope::for_a_test(),
+                account.clone(),
+                purlis_core::forge::route::SignIn {
+                    tokens: Arc::new(Token),
+                    imported_from_cli: false,
+                },
+            )
+            .native_through(Arc::new(move |_| {
+                Arc::clone(&through) as Arc<dyn Transport>
+            }));
+        let budget_rows = |report: &DoctorReport| {
+            report
+                .rows
+                .iter()
+                .filter(|r| r.name == "forge budget")
+                .map(|r| r.detail.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(budget_rows(&report_in(&root, false, Some(config.path()), None)).is_empty());
+
+        let key = WatchKey {
+            account: account.clone(),
+            path: "acme/api".into(),
+        };
+        let mut poller = Poller::new(std::time::Duration::ZERO);
+        poller.watch(
+            key,
+            purlis_core::forge::closed::call(Kind::GitHub, "acme/api", None).unwrap(),
+        );
+        let caller = Caller::window().as_account(account.clone()).background();
+        let meter = resolver.meter(&account);
+        let mut now = 0;
+        while now < 120 {
+            let every = poll::interval(Focus::WorkView, poller.len(), &meter.usage(), now);
+            for (_, call) in poller.due(now, every) {
+                let transport = resolver.for_caller(&caller).unwrap();
+                transport
+                    .send(&Forge::default_of(Kind::GitHub), &call)
+                    .unwrap();
+            }
+            now = poller.next_due(now, every).unwrap().max(now + 1);
+        }
+
+        assert_eq!(*github.0.lock().unwrap(), 2, "two reads, a minute apart");
+        assert_eq!(
+            budget_rows(&report_in(&root, false, Some(config.path()), None)),
+            [format!(
+                "github {}@{}: 1 of 1000 counted requests this hour (2 sent, 1 answered 304 Not \
+                 Modified); the forge says core 4000 of 5000 left",
+                account.login, account.host
+            )]
+        );
+    }
+
     #[test]
     fn the_apps_own_row_says_where_hook_calls_are_recorded_or_why_they_are_not() {
         let kept = event_log(Some(&Ok(std::path::PathBuf::from("/data/events/DEVICE"))));

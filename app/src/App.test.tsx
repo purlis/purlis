@@ -340,6 +340,24 @@ describe("App", () => {
     await vi.waitFor(() => expect(asked.map((one) => one.cmd)).toContain("first_frame"));
   });
 
+  it("tells the forge poller what it shows as it opens, and again as it gains the focus", async () => {
+    // W3b (#735): until a window says, nothing is polled; the window the person is in says last.
+    const { asked } = core();
+    const told = () =>
+      asked
+        .filter((one) => one.cmd === "merge_watch_focus")
+        .map((one) => (one.args as { focus: unknown }).focus);
+
+    render(<App />);
+
+    expect(await projectAt("/home/dev/plane")).toBeInTheDocument();
+    await waitFor(() => expect(told().at(-1)).toBe("workspace"));
+    const before = told().length;
+    act(() => void fireEvent.focus(window));
+    await vi.waitFor(() => expect(told()).toHaveLength(before + 1));
+    expect(told().at(-1)).toBe("workspace");
+  });
+
   it("says why a launch took longer than the limit, because nothing else could have", async () => {
     // charter-app#24: on a Linux session whose desktop portal cannot start, the app is not
     // on screen for half a minute with no window and no icon to say why. The core writes a

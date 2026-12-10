@@ -1,0 +1,147 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The person's acceptances of a repo's lock** (G7, #7207): the gaps the person accepted for
+//! each repo, with when, kept in purlis's data home and passed to [`super::read`], so a repo
+//! whose every gap the person accepted reads *locked except*. See `docs/plane-format.md`,
+//! `lock-accepted/<hash>.json`.
+//!
+//! **Not rebuildable**: an acceptance is the person's decision, and no forge holds it. Its one
+//! writer is the window's accept press (G12b); no chat reads or writes it, since the sandbox
+//! holds its folder from every chat (`sandbox::kept_by_purlis`), so no chat can accept a way
+//! past the lock for the person, nor learn which ones the person left open.
+//!
+//! A file of another version, of another place, past its size, not JSON or that is a link reads
+//! as no acceptance, and one the system will not let purlis read is an error its caller reads the
+//! same way: the repo then reads *not locked* where it has an open gap, the safe side, until the
+//! person accepts again. An accept never writes over a file a newer purlis wrote: it is refused,
+//! and the file is left as it is.
+
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use super::{Gap, stored};
+use crate::work::cache::Place;
+
+/// The folder of [`root`], in a data home.
+pub const DIR: &str = "lock-accepted";
+
+/// The version of the file this store writes and reads.
+const V: u32 = 1;
+
+/// **Where the acceptances are kept on `machine`**: `lock-accepted` in purlis's data home,
+/// beside the lock cache ([`super::cache::root`]).
+pub fn root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
+    crate::sandbox::Homes::charter_data(machine).map(|data| data.join(DIR))
+}
+
+/// **One gap the person accepted**, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Accepted {
+    pub gap: Gap,
+    pub at: Timestamp,
+}
+
+/// The file, as written.
+#[derive(Serialize, Deserialize)]
+struct File {
+    v: u32,
+    place: Place,
+    accepted: Vec<Accepted>,
+}
+
+/// Only the version of a file, whatever else it holds.
+#[derive(Deserialize)]
+struct Versioned {
+    v: u32,
+}
+
+/// One change of a file at a time in this process: each accept reads, changes and writes.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// **The acceptances in `dir`**: nothing is made on disk until the first accept.
+#[derive(Debug, Clone)]
+pub struct Acceptances {
+    dir: PathBuf,
+}
+
+impl Acceptances {
+    /// The store in `dir` ([`root`] for the app's own).
+    pub fn at(dir: impl Into<PathBuf>) -> Acceptances {
+        Acceptances { dir: dir.into() }
+    }
+
+    /// The file `place`'s acceptances are kept in.
+    pub fn file_of(&self, place: &Place) -> PathBuf {
+        stored::file_of(&self.dir, place)
+    }
+
+    /// **What the person accepted for `place`**, oldest first: none before an accept, and none
+    /// for a file that is not one this store wrote for `place`. An error only where the file is
+    /// there and cannot be read, which the caller reads as no acceptance.
+    pub fn read(&self, place: &Place) -> io::Result<Vec<Accepted>> {
+        Ok(stored::read::<File>(&self.dir, place)?
+            .filter(|file| file.v == V && &file.place == place)
+            .map(|file| file.accepted)
+            .unwrap_or_default())
+    }
+
+    /// **The gaps the person accepted for `place`**, as [`super::read`] takes them.
+    pub fn gaps(&self, place: &Place) -> io::Result<Vec<Gap>> {
+        Ok(self.read(place)?.into_iter().map(|one| one.gap).collect())
+    }
+
+    /// **Keeps the person's acceptance of `gaps` for `place`, at `at`**: each gap not already
+    /// accepted is added, and one accepted before keeps its first time. Only the window's accept
+    /// press calls it. A file a newer purlis wrote is refused and left as it is: its
+    /// acceptances are not this build's to drop.
+    pub fn accept(&self, place: &Place, gaps: &[Gap], at: Timestamp) -> io::Result<()> {
+        let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(Versioned { v }) = stored::read::<Versioned>(&self.dir, place)?
+            && v > V
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{}'s acceptances were written by a newer purlis (version {v}), so this one \
+                     leaves them as they are",
+                    place.as_str()
+                ),
+            ));
+        }
+        let mut accepted = self.read(place)?;
+        for gap in gaps {
+            if !accepted.iter().any(|one| &one.gap == gap) {
+                accepted.push(Accepted {
+                    gap: gap.clone(),
+                    at,
+                });
+            }
+        }
+        stored::write(
+            &self.dir,
+            place,
+            &File {
+                v: V,
+                place: place.clone(),
+                accepted,
+            },
+        )
+    }
+
+    /// **Withdraws every acceptance for `place`**: its gaps read open again.
+    pub fn withdraw(&self, place: &Place) -> io::Result<()> {
+        let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        match std::fs::remove_file(self.file_of(place)) {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

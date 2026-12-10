@@ -1973,7 +1973,9 @@ and its tab says so (#3787).
   fill), `rights` (the person's rights on the repo as the fill's read of it answered: `push` and
   `triage`, each `true`, `false` or null where the forge does not say; absent before that read),
   `skipped` (how many rows the forge listed, in every fill so far, that are no item purlis can
-  key; absent while none) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
+  key; absent while none), `read_at` (when the forge last answered a page of the repo's items,
+  RFC 3339: what the Work view says its items are as of, offline included; absent before the
+  first fill) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
   `title`, `state` (`open` or `closed`), `labels`, `milestone` (`title` and `due`, a day, or
   null), `assignees`, `updated_at` (when the forge last changed it, RFC 3339) and `url`. Nothing
   else: no body, no comment, no `ForgeRef`.
@@ -1984,7 +1986,8 @@ and its tab says so (#3787).
   that one's `updated_at` is later, and every other item is kept. A page's cursor, when it has
   one, replaces the file's. Each write is whole or not at all (`rewrite::replace`, 0600). A file
   keeps at most 5,000 items: past that, the closed items changed longest ago go first, then the
-  open ones. `rights` is replaced whole by each read of the repo, and `skipped` only grows.
+  open ones. `rights` is replaced whole by each read of the repo, `skipped` only grows, and
+  `read_at` moves only with a page the forge answered: a failed read leaves the file as it was.
 - **Status:** **internal**. A file past 16 MiB, of another `v`, naming another place, or that is a
   link reads as empty, and the next fill writes it again.
 - **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. It is never
@@ -1993,7 +1996,64 @@ and its tab says so (#3787).
   the app's fill (`app/src-tauri/src/workcache.rs`, W3a), one round per repo the merge watch
   reads.
 - **Read by:** `purlis_core::work::cache::ItemCache::read`, whose answer is the forges'
-  `work::Tracker`; `purlis doctor`'s `item cache` row reads `skipped`.
+  `work::Tracker`, and which never asks the forge, so it answers offline; `purlis doctor`'s
+  `item cache` row reads `skipped`.
+
+### `lock-cache/<hash>.json` — each forge repo's last lock read
+
+- **Format:** `lock-cache/<hash>.json` in purlis's data home on the machine (G7, #7207), one
+  file per repo, named as `item-cache/<hash>.json` names its files: `<hash>` is the SHA-256, in
+  lower-case hex, of the repo's place (`github:github.com/acme/api`), so no name from a forge
+  reaches a path. One JSON object: `v`
+  (1), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
+  sign-in read of the repo's rulesets and protection: `repo`, `who_acts`, and `read`, either
+  `{"Ok": …}` with the rulesets, classic protection and the forge's own "can this sign-in
+  bypass", or `{"Err": "<why it could not be read>"}`), as `purlis_core::forge::lock`'s types
+  as serde writes them, so a renamed variant reads as no entry. It keeps no lock state: the
+  state is `forge::lock::read` of `facts` with the acceptances held now, so an accept or a
+  withdrawal never leaves a stale one here.
+- **Access:** no chat reads or writes it: the sandbox holds `lock-cache` in every spelling of the
+  data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could show a
+  repo locked that is not; one that read it would learn which ways past the lock stand.
+- **Writes:** each read of a repo replaces its file whole (`rewrite::replace`, 0600).
+- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, whose
+  `facts.repo` is not the place's repo, not parsing, or that is a link reads as no entry, and
+  the next read writes it again.
+- **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. Never in a
+  plane, since a private repo's protection must not reach git.
+- **Written by:** `purlis_core::forge::lock::cache::LockCache::write`, from the app's lock read
+  (G12a).
+- **Read by:** `purlis_core::forge::lock::cache::LockCache::read`, for the window's lock row per
+  repo (G12a), which reads the state from `facts` with the acceptances held now
+  (`forge::lock::read`).
+
+### `lock-accepted/<hash>.json` — the gaps in a repo's lock the person accepted
+
+- **Format:** `lock-accepted/<hash>.json` in purlis's data home on the machine (G7, #7207), one
+  file per repo, named as `lock-cache/<hash>.json` names its files. One JSON object: `v` (1),
+  `place`, and `accepted`, in the order the person accepted them, each with `gap` (a
+  `purlis_core::forge::lock::Gap` as serde writes it, such as
+  `{"PublishingBranchOutside": {"branch": "nightly"}}`) and `at` (when, RFC 3339). A gap named
+  by a ruleset is keyed by the ruleset's name, as the lock names it.
+- **Access:** no chat reads or writes it: the sandbox holds `lock-accepted` in every spelling of
+  the data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could
+  accept a way past the lock for the person; one that read it would learn which ways the
+  person left open.
+- **Writes:** an accept adds each gap not already accepted, and a gap accepted again keeps its
+  first time; a withdrawal removes the file. Each write is whole or not at all
+  (`rewrite::replace`, 0600). An accept over a file of a newer `v` is refused, and the file is
+  left as it is, so a newer build's acceptances are never written over.
+- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
+  parsing, or that is a link reads as no acceptance, and one the system will not let purlis
+  read is an error its reader takes the same way: the repo then reads not locked where it has
+  an open gap, the safe side, until the person accepts again.
+- **Tier:** Machine, device-bound — the person's decision for this machine's reading of the
+  lock, which no forge holds, so not rebuildable: deleting it loses the acceptances, and the
+  person accepts again. Never synced and never in a plane.
+- **Written by:** `purlis_core::forge::lock::accepted::Acceptances::accept` and `withdraw`, from
+  the window's accept press only (G12b).
+- **Read by:** `purlis_core::forge::lock::accepted::Acceptances::gaps`, whose answer
+  `forge::lock::read` takes as the accepted gaps.
 
 ### `workspaces/<ws>/skills/` and `personas/<name>/skills/` — workspace and persona skills
 

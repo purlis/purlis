@@ -181,6 +181,7 @@ import { FOCUS_BACK, FOCUS_MODE, useFocusMode } from "./keys/focusMode";
 import { unsavedOf } from "./SavingView";
 import { useRailMode } from "./railMode";
 import { Measured } from "./slowLog";
+import { mergeFocusOf, useMergeFocus } from "./mergeFocus";
 
 /**
  * Puts the app's own `charter` on a terminal's `PATH`, and answers what the core said — the
@@ -1669,6 +1670,9 @@ function App() {
     showing.at === "plane" && planes.includes(showing.plane) && showing.plane !== steps.holding
       ? showing.plane
       : undefined;
+  // **What the forge poller paces itself to** (W3b, #735): a project in front, or something
+  // else. No Work view yet (W6), and every window hidden is the core's own reading.
+  useMergeFocus(mergeFocusOf({ workView: false, project: inFront }));
   /** Whether the opener — and the window's own palette with it — is what this window draws.
    *  Only once the core has said what the launch resolved and the restore has finished
    *  opening what it remembered: both are about to decide whether there is a project here. */

@@ -287,6 +287,7 @@ impl purlis_core::forge::proxy::ObjectRepo for AllPullRequests {
         &self,
         _: purlis_core::forge::proxy::Kind,
         _: &str,
+        _: u16,
         _: &str,
     ) -> Option<purlis_core::forge::proxy::Node> {
         Some(purlis_core::forge::proxy::Node::new(
