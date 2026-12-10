@@ -18,7 +18,11 @@
 //!   on every type is checked against that type's table** ([`super::schema`]): a field that is not
 //!   on it is refused, however deep, through fragments too (each spread is read where it is used,
 //!   as the type it is spread on). `node(id:)` and `nodes(ids:)` are allowed, and only for ids
-//!   the proxy can tie to one of the chat's repos, and then only as the types the tables name. A
+//!   the proxy can tie to one of the chat's repos, and then only as the types the tables name.
+//!   GitLab's reads of one object by its global id (`issue(id:)`, `mergeRequest(id:)`,
+//!   `note(id:)`, `milestone(id:)`; [`gitlab_object_root`]) are allowed the same way: the id,
+//!   their one argument, must be placed in one of the chat's projects as the type the root
+//!   returns (G9b-B, row 64 of the GitLab gap census). A
 //!   variable's value is read from the request's `variables`; a variable with no value is
 //!   refused.
 //!
@@ -848,10 +852,24 @@ fn root_allowed(kind: Kind, name: &str) -> bool {
                 | "__schema"
                 | "__typename"
         ),
-        Kind::GitLab => matches!(
-            name,
-            "project" | "currentUser" | "metadata" | "__type" | "__schema" | "__typename"
-        ),
+        Kind::GitLab => {
+            matches!(
+                name,
+                "project" | "currentUser" | "metadata" | "__type" | "__schema" | "__typename"
+            ) || gitlab_object_root(name).is_some()
+        }
+    }
+}
+
+/// **GitLab's roots that read one object by its global id** (G9b-B, row 64): the type each
+/// returns, which the object its `id` names must be. GitLab has no `node(id:)`.
+fn gitlab_object_root(name: &str) -> Option<&'static str> {
+    match name {
+        "issue" => Some("Issue"),
+        "mergeRequest" => Some("MergeRequest"),
+        "note" => Some("Note"),
+        "milestone" => Some("Milestone"),
+        _ => None,
     }
 }
 
@@ -1467,6 +1485,11 @@ impl<'d> Context<'_, 'd> {
                     self.check_node_ids(field, vars, "ids", true)?;
                     Ty::Obj("Node")
                 }
+                name if self.kind == Kind::GitLab && gitlab_object_root(name).is_some() => {
+                    let typename = gitlab_object_root(name).unwrap_or_default();
+                    self.check_global_id(field, vars, typename)?;
+                    Ty::Obj(typename)
+                }
                 // `__typename` of the root: a leaf.
                 _ => {
                     if field.selection_set.items.is_empty() {
@@ -1562,6 +1585,39 @@ impl<'d> Context<'_, 'd> {
         if ids.is_empty() || ids.len() > 100 || !ids.iter().all(|id| self.id_in_repos(id)) {
             return Err(Refusal::GraphqlOtherRepo);
         }
+        Ok(())
+    }
+
+    /// A GitLab read by global id ([`gitlab_object_root`]): its one argument is `id`, and the
+    /// lookup places that id in one of the chat's projects as a `typename`. Anything else, an
+    /// id another project holds, one the forge does not know or could not be asked about, is
+    /// refused.
+    fn check_global_id(
+        &self,
+        field: &Field<'_, String>,
+        vars: &Vars<'_>,
+        typename: &str,
+    ) -> Result<(), Refusal> {
+        let refuse = Refusal::GraphqlOtherRepo;
+        let [(name, value)] = field.arguments.as_slice() else {
+            return Err(refuse);
+        };
+        let Ok(Val::Str(id)) = vars.resolve(value) else {
+            return Err(refuse);
+        };
+        if name != "id" {
+            return Err(refuse);
+        }
+        let at = self
+            .repos
+            .iter()
+            .position(|r| {
+                self.objects
+                    .repo_of(r.kind, &r.host, &id)
+                    .is_some_and(|node| node.repo == r.path && node.typename == typename)
+            })
+            .ok_or(refuse)?;
+        self.touch(at);
         Ok(())
     }
 
