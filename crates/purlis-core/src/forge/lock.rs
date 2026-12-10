@@ -14,11 +14,12 @@
 //! are the boundary there.
 //!
 //! **The refs.** The default branch, every branch that publishes (a merge in effect), and every
-//! tag. A ref is locked when an *active* ruleset that restricts updates targets it and does not
-//! exclude it. Rulesets of the repository and of its organization layer: every one that touches
-//! a ref is read, and a bypass actor on any of them is named. Classic branch protection is read
-//! for its bypassers only; it locks nothing here, since the lock is the rulesets
-//! (`docs/research/forge-credential-lock.md`, section 8).
+//! tag. A ref is locked when an *active* ruleset that restricts it targets it and does not
+//! exclude it: one that restricts its updates and deletions, and, for a tag or a branch other
+//! than the default, its creations too ([`RefRules`]). Rulesets of the repository and of its
+//! organization layer: every one that touches a ref is read, and a bypass actor on any of them
+//! is named. Classic branch protection is read for its bypassers only; it locks nothing here,
+//! since the lock is the rulesets (`docs/research/forge-credential-lock.md`, section 8).
 //!
 //! **Residuals** the lock does not close ([`RESIDUALS`]) are information, accepted by default,
 //! and never move the state.
@@ -69,9 +70,10 @@ pub struct Ruleset {
     pub level: Level,
     pub target: Target,
     pub enforcement: Enforcement,
-    /// Whether it restricts updates (and so merges) of the refs it targets: the rule the lock
-    /// needs. One that does not locks nothing.
-    pub restricts_updates: bool,
+    /// Which of the rules that hold a ref still it has. It restricts a ref, and so can lock it,
+    /// only with all the rules [`RefRules`] asks for that ref; one without them locks
+    /// nothing.
+    pub rules: RefRules,
     /// `conditions.ref_name.include`: `~DEFAULT_BRANCH`, `~ALL`, or a full ref pattern
     /// (`refs/heads/release/*`).
     pub include: Vec<String>,
@@ -80,6 +82,32 @@ pub struct Ruleset {
     /// Its bypass list, or `None` where the forge did not show it to this sign-in (GitHub shows
     /// it only to who can edit the ruleset).
     pub bypass: Option<Vec<Bypass>>,
+}
+
+/// **The rules of a ruleset that hold the refs it targets still**: restricting their creation,
+/// their update (merges included) and their deletion.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RefRules {
+    pub creation: bool,
+    pub update: bool,
+    pub deletion: bool,
+}
+
+impl RefRules {
+    /// Every one of the three.
+    pub const ALL: RefRules = RefRules {
+        creation: true,
+        update: true,
+        deletion: true,
+    };
+
+    /// Whether these rules restrict a ref, read strictly (`docs/research/forge-credential-lock.md`,
+    /// "What the lock closes" and section 8): its updates and its deletions, and, for a tag or a
+    /// branch other than the default, its creations too, since such a ref can be made where none
+    /// was. The default branch always exists, so creating it is not a way past.
+    fn restrict(self, r: &Ref) -> bool {
+        self.update && self.deletion && (self.creation || matches!(r, Ref::DefaultBranch(_)))
+    }
 }
 
 /// Where a ruleset was set.
@@ -173,11 +201,11 @@ pub enum Gap {
     },
     /// A bypass actor with mode `exempt`: no rule applies to it and nothing is audited.
     ExemptBypass { ruleset: String, actor: Actor },
-    /// The default branch is targeted by no active ruleset that restricts updates.
+    /// The default branch is targeted by no active ruleset that restricts it.
     DefaultBranchNotLocked { branch: String },
     /// A publishing branch is outside every active ruleset's pattern.
     PublishingBranchOutside { branch: String },
-    /// Tags are not all targeted by an active ruleset that restricts updates.
+    /// Tags are not all targeted by an active ruleset that restricts them.
     TagsNotLocked,
     /// Classic branch protection lets someone other than the person bypass.
     ClassicProtectionBypass { branch: String, actor: Actor },
@@ -347,7 +375,7 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
         let targeting: Vec<&Ruleset> = protection
             .rulesets
             .iter()
-            .filter(|ruleset| ruleset.restricts_updates && includes(ruleset, &r, protection))
+            .filter(|ruleset| ruleset.rules.restrict(&r) && includes(ruleset, &r, protection))
             .collect();
         let covering: Vec<&Ruleset> = targeting
             .iter()

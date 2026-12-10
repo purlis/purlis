@@ -8,8 +8,8 @@
 //! reads as cannot read, never as locked.
 //!
 //! The recordings are `tests/forge_contract/github/lock.<scene>.json`, each listed in [`SCENES`].
-//! `user` and the repo are recorded from github.com (purlis/purlis, trimmed); the rulesets and
-//! branch protection are hand-written from GitHub's documented shape, as each recording's
+//! `user` and the repo are recorded from github.com (purlis/purlis, trimmed, the sign-in's login
+//! and id replaced by a stand-in); the rulesets and branch protection are hand-written from GitHub's documented shape, as each recording's
 //! `source` says, because a chat's forge route refuses those reads.
 
 use super::*;
@@ -35,12 +35,26 @@ pub(crate) const SCENES: &[&str] = &[
     "unknown_actor",
     "classic_not_found",
     "rulesets_refused",
+    "update_only",
+    "no_update",
+    "tags_without_creation",
+    "disabled",
+    "unknown_enforcement",
+    "unknown_target",
+    "unknown_level",
+    "unknown_mode",
+    "detail_refused",
+    "page_cap",
+    "admin_not_enforced",
+    "restrictions",
+    "allowance_list_missing",
+    "organization_empty",
 ];
 
 const REPO: &str = "purlis/purlis";
 
 /// The login the recordings' `user` answers.
-const PERSON: &str = "diazoxide";
+const PERSON: &str = "octo-person";
 
 const HOWS: [How; 2] = [How::Recorded, How::Native];
 
@@ -279,15 +293,16 @@ fn cannot_read(scene: &str, how: How, says: &[&str]) {
     }
 }
 
-/// GitHub shows a repository ruleset's bypass list only to who can edit it.
+/// GitHub shows a repository ruleset's bypass list only to who can edit it, and a branch's
+/// classic protection only to an admin of the repo: a sign-in that is neither reads neither.
 #[test]
-fn a_github_repository_ruleset_shown_without_its_bypass_list_cannot_be_read() {
+fn a_github_sign_in_that_cannot_edit_the_rulesets_cannot_read_the_lock() {
     purlis_core::unsteered!();
     for how in HOWS {
         cannot_read(
             "bypass_hidden",
             how,
-            &["purlis: branches", "was not shown to diazoxide"],
+            &["branch protection of main", "Not Found"],
         );
     }
 }
@@ -338,4 +353,193 @@ fn gitlabs_lock_facts_are_not_read_yet_and_read_as_cannot_read() {
         lock::read(&facts, &[]).state,
         LockState::CannotRead(_)
     ));
+}
+
+/// The strict reading of "restricts" (`docs/research/forge-credential-lock.md`, section 8): a
+/// ruleset that restricts updates but not deletions locks nothing.
+#[test]
+fn a_github_branch_ruleset_that_restricts_only_updates_leaves_the_default_branch_not_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("update_only", how, &[]).state,
+            open(vec![Gap::DefaultBranchNotLocked {
+                branch: "main".to_owned()
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_github_branch_ruleset_that_does_not_restrict_updates_leaves_the_default_branch_not_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("no_update", how, &[]).state,
+            open(vec![Gap::DefaultBranchNotLocked {
+                branch: "main".to_owned()
+            }])
+        );
+    }
+}
+
+/// A tag can be made where none was, so a tag ruleset must restrict creations too.
+#[test]
+fn a_github_tag_ruleset_that_does_not_restrict_creations_reads_tags_not_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("tags_without_creation", how, &[]).state,
+            open(vec![Gap::TagsNotLocked])
+        );
+    }
+}
+
+#[test]
+fn a_disabled_github_ruleset_reads_not_enforced() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("disabled", how, &[]).state,
+            open(vec![Gap::NotEnforced {
+                ruleset: "purlis: branches".to_owned(),
+                enforcement: Enforcement::Disabled,
+                uncovered: main_branch(),
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_github_enforcement_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "unknown_enforcement",
+            how,
+            &["ruleset 101", "an enforcement purlis does not know: paused"],
+        );
+    }
+}
+
+#[test]
+fn a_github_ruleset_target_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "unknown_target",
+            how,
+            &["ruleset 101", "a target purlis does not know: environment"],
+        );
+    }
+}
+
+#[test]
+fn a_github_ruleset_level_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "unknown_level",
+            how,
+            &["ruleset 101", "a level purlis does not know: Galaxy"],
+        );
+    }
+}
+
+#[test]
+fn a_github_bypass_mode_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "unknown_mode",
+            how,
+            &["ruleset 102", "a bypass mode purlis does not know: audit"],
+        );
+    }
+}
+
+/// A ruleset listed whose detail cannot be read is not a ruleset missing: the read fails.
+#[test]
+fn a_github_ruleset_whose_detail_read_fails_after_the_list_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "detail_refused",
+            how,
+            &["ruleset 101 of purlis/purlis", "Resource not accessible"],
+        );
+    }
+}
+
+/// A list that fills every page read may go on past it: unreadable, never cut short.
+#[test]
+fn a_github_ruleset_list_that_fills_every_page_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "page_cap",
+            how,
+            &["rulesets of purlis/purlis", "more than 300 rulesets"],
+        );
+    }
+}
+
+/// Classic protection not enforced for admins lets every admin past it, the person among them.
+#[test]
+fn githubs_classic_protection_not_enforced_for_admins_names_the_admin_person_and_the_admin_role() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("admin_not_enforced", how, &[]).state,
+            LockState::NotLocked {
+                open: vec![Gap::ClassicProtectionBypass {
+                    branch: "main".to_owned(),
+                    actor: Actor::RepositoryRole("admin".to_owned()),
+                }],
+                accepted: vec![Gap::PersonCanBypass],
+            }
+        );
+    }
+}
+
+#[test]
+fn githubs_classic_push_restrictions_that_allow_another_user_read_a_classic_bypass() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("restrictions", how, &[]).state,
+            open(vec![Gap::ClassicProtectionBypass {
+                branch: "main".to_owned(),
+                actor: Actor::User("octo-other".to_owned()),
+            }])
+        );
+    }
+}
+
+/// Bypass allowances that name no list of some kind are not an empty list: they cannot be read.
+#[test]
+fn githubs_classic_bypass_allowances_missing_a_list_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "allowance_list_missing",
+            how,
+            &["branch protection of main", "no list of apps"],
+        );
+    }
+}
+
+/// An organization ruleset's bypass list shows only to who can edit it, which the repo's answer
+/// cannot tell: an empty one reads as not shown.
+#[test]
+fn a_github_organization_ruleset_with_an_empty_bypass_list_reads_unread() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("organization_empty", how, &[]).state,
+            open(vec![Gap::OrganizationRulesetUnread {
+                ruleset: "purlis org: branches".to_owned()
+            }])
+        );
+    }
 }

@@ -11,16 +11,23 @@
 //! plain 404 to a sign-in without admin, a forge that did not answer) fills [`Facts::read`] with
 //! `Err`, which reads as cannot read, never as "no rules". So does an answer in words these
 //! types do not name (an enforcement, a target, an actor type or a bypass mode GitHub may add):
-//! a lock read from a guess could read locked where the forge is not. A bypass list GitHub did
-//! not show (it shows it only to who can edit the ruleset) is `None`, which the lock reads as
-//! its own gap or as cannot read.
+//! a lock read from a guess could read locked where the forge is not. So does a list of
+//! allowed actors in classic protection that GitHub did not answer as a list.
+//!
+//! **A bypass list is trusted only where the sign-in can edit the ruleset.** GitHub shows the
+//! list only to who can, and may answer an empty one to anyone else. A repository's ruleset read
+//! by no admin of the repo, and an organization's ruleset whose list is empty, are `None`, which
+//! the lock reads as its own gap (an organization's) or as cannot read (a repository's).
+//!
+//! **What restricts a ref** is G5's to say ([`RefRules`]): this reader records which of the
+//! creation, update and deletion rules a ruleset holds.
 
 use serde_json::Value;
 
 use super::super::backend::{Asker, Caller};
 use super::super::lock::{
-    Actor, Bypass, BypassMode, ClassicProtection, Enforcement, Facts, Level, Protection, Ruleset,
-    SignIn, Target,
+    Actor, Bypass, BypassMode, ClassicProtection, Enforcement, Facts, Level, Protection, RefRules,
+    Ruleset, SignIn, Target,
 };
 use super::super::transport::Call;
 use super::super::{ForgeError, LIST_TIMEOUT, quote};
@@ -31,10 +38,6 @@ const RULESETS_PER_PAGE: usize = 100;
 
 /// Pages of rulesets read before the list counts as unreadable: more than GitHub allows.
 const RULESET_PAGES: usize = 3;
-
-/// The rule type that restricts updates of the refs a ruleset targets, merges included: the one
-/// rule the lock needs (slice 0, A1-merge).
-const RESTRICT_UPDATES: &str = "update";
 
 /// **The lock facts of `repo`** (`owner/name`), as `caller`'s sign-in reads them. `publishing`
 /// names the branches that publish, which the lock must cover beside the default branch.
@@ -108,12 +111,12 @@ fn protection(
         let api = format!("{repo}/rulesets/{id}?includes_parents=true");
         let doing = format!("reading ruleset {id} of {path}");
         let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
-        let Some((ruleset, can_bypass)) = ruleset_of(&detail, who, who_id)
+        let Some((ruleset, can_bypass)) = ruleset_of(&detail, who, who_id, is_admin)
             .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?
         else {
             continue;
         };
-        if ruleset.restricts_updates
+        if ruleset.rules.update
             && ruleset.enforcement == Enforcement::Active
             && let Some(can) = can_bypass
         {
@@ -180,11 +183,13 @@ fn ruleset_ids(
 
 /// One ruleset's detail as a [`Ruleset`], with GitHub's own answer to whether the sign-in can
 /// bypass it (`current_user_can_bypass` other than `never`), where it gave one. `None` for a
-/// ruleset that targets no ref (a push or repository ruleset), which locks no ref.
+/// ruleset that targets no ref (a push or repository ruleset), which locks no ref. `is_admin`
+/// says whether the sign-in is an admin of the repo, and so can edit its rulesets.
 fn ruleset_of(
     detail: &Value,
     who: &SignIn,
     who_id: u64,
+    is_admin: bool,
 ) -> Result<Option<(Ruleset, Option<bool>)>, String> {
     let name = text(detail, "name")?.to_owned();
     let target = match text(detail, "target")? {
@@ -200,6 +205,8 @@ fn ruleset_of(
     let level = match text(detail, "source_type")? {
         "Repository" => Level::Repository,
         "Organization" => Level::Organization,
+        // `Enterprise` among them: G5's facts have no level for it, and a list it hides would
+        // need a gap of its own (`OrganizationRulesetUnread` names an organization's ruleset).
         other => {
             return Err(format!(
                 "ruleset {name} is set at a level purlis does not know: {other}"
@@ -219,13 +226,16 @@ fn ruleset_of(
     let rules = detail["rules"]
         .as_array()
         .ok_or_else(|| format!("ruleset {name} named no rules"))?;
-    let restricts_updates = rules
-        .iter()
-        .any(|rule| rule["type"].as_str() == Some(RESTRICT_UPDATES));
+    let has = |kind: &str| rules.iter().any(|rule| rule["type"].as_str() == Some(kind));
+    let rules = RefRules {
+        creation: has("creation"),
+        update: has("update"),
+        deletion: has("deletion"),
+    };
     let ref_name = &detail["conditions"]["ref_name"];
     let include = patterns(&ref_name["include"], &name)?;
     let exclude = patterns(&ref_name["exclude"], &name)?;
-    let bypass = match &detail["bypass_actors"] {
+    let listed = match &detail["bypass_actors"] {
         Value::Null => None,
         Value::Array(actors) => Some(
             actors
@@ -235,6 +245,14 @@ fn ruleset_of(
         ),
         _ => return Err(format!("ruleset {name}'s bypass list is no list")),
     };
+    // GitHub shows a bypass list only to who can edit the ruleset, and to anyone else it may
+    // answer an empty one. A list is taken as shown only where the sign-in can edit it: a
+    // repository's ruleset when it is an admin of the repo; an organization's, whose editors the
+    // repo's answer does not name, only when the list names someone.
+    let bypass = listed.filter(|actors| match level {
+        Level::Repository => is_admin,
+        Level::Organization => !actors.is_empty(),
+    });
     let can_bypass = match &detail["current_user_can_bypass"] {
         Value::Null => None,
         Value::String(word) => match word.as_str() {
@@ -259,7 +277,7 @@ fn ruleset_of(
             level,
             target,
             enforcement,
-            restricts_updates,
+            rules,
             include,
             exclude,
             bypass,
@@ -337,11 +355,10 @@ fn classic_bypass(protection: &Value, who: &SignIn, is_admin: bool) -> Result<Ve
             ("teams", "slug", Actor::Team),
             ("apps", "slug", Actor::Integration),
         ] {
-            for entry in allowed[list]
+            let entries = allowed[list]
                 .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_default()
-            {
+                .ok_or_else(|| format!("it names no list of {list}"))?;
+            for entry in entries {
                 let name = entry[key]
                     .as_str()
                     .filter(|name| !name.is_empty())
@@ -367,4 +384,74 @@ fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value[key]
         .as_str()
         .ok_or_else(|| format!("GitHub named no {key}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn who() -> SignIn {
+        SignIn {
+            login: "octo-person".to_owned(),
+        }
+    }
+
+    /// A branch ruleset set at `level`, with `bypass_actors` as GitHub showed it.
+    fn detail(level: &str, bypass_actors: Value) -> Value {
+        json!({
+            "id": 101,
+            "name": "ruleset 101",
+            "target": "branch",
+            "source_type": level,
+            "enforcement": "active",
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [{"type": "update"}, {"type": "deletion"}],
+            "bypass_actors": bypass_actors,
+            "current_user_can_bypass": "never",
+        })
+    }
+
+    fn bypass_read(level: &str, bypass_actors: Value, is_admin: bool) -> Option<Vec<Bypass>> {
+        let (ruleset, _) = ruleset_of(&detail(level, bypass_actors), &who(), 1000001, is_admin)
+            .unwrap()
+            .unwrap();
+        ruleset.bypass
+    }
+
+    /// GitHub shows a repository ruleset's bypass list only to who can edit it: to anyone else
+    /// an empty list may be one hidden.
+    #[test]
+    fn an_empty_bypass_list_of_a_repository_ruleset_read_by_no_admin_reads_as_not_shown() {
+        assert_eq!(bypass_read("Repository", json!([]), false), None);
+    }
+
+    #[test]
+    fn a_bypass_list_of_a_repository_ruleset_read_by_no_admin_reads_as_not_shown() {
+        let actors = json!([{"actor_id": 7, "actor_type": "Team", "bypass_mode": "always"}]);
+        assert_eq!(bypass_read("Repository", actors, false), None);
+    }
+
+    #[test]
+    fn an_empty_bypass_list_of_a_repository_ruleset_read_by_an_admin_reads_as_no_one() {
+        assert_eq!(bypass_read("Repository", json!([]), true), Some(Vec::new()));
+    }
+
+    /// Who may edit an organization's ruleset, the repo's answer does not tell.
+    #[test]
+    fn an_empty_bypass_list_of_an_organization_ruleset_reads_as_not_shown_even_to_an_admin() {
+        assert_eq!(bypass_read("Organization", json!([]), true), None);
+    }
+
+    #[test]
+    fn a_bypass_list_of_an_organization_ruleset_that_names_someone_is_read() {
+        let actors = json!([{"actor_id": 7, "actor_type": "Team", "bypass_mode": "always"}]);
+        assert_eq!(
+            bypass_read("Organization", actors, true),
+            Some(vec![Bypass {
+                actor: Actor::Team("team 7".to_owned()),
+                mode: BypassMode::Always,
+            }])
+        );
+    }
 }

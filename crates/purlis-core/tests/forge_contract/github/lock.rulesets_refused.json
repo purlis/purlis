@@ -1,5 +1,5 @@
 {
-  "source": "`user` and `repos/purlis/purlis` recorded from github.com on 2026-12-10 (gh api, GitHub REST API version 2022-11-28) and trimmed to the fields the lock reads (login, id and type; full_name, default_branch, visibility and permissions), no e-mail address. The refused list is hand-written from GitHub's documented 403 for a token without the permission, docs.github.com/en/rest/repos/rules.",
+  "source": "`user` and `repos/purlis/purlis` recorded from github.com on 2026-12-10 (gh api, GitHub REST API version 2022-11-28) and trimmed to the fields the lock reads (login, id and type; full_name, default_branch, visibility and permissions), no e-mail address, and the login and id replaced by a stand-in (octo-person, 1000001). The refused list is hand-written from GitHub's documented 403 for a token without the permission, docs.github.com/en/rest/repos/rules.",
   "exchanges": [
     {
       "call": {
@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"login\":\"diazoxide\",\"id\":25997814,\"type\":\"User\"}",
+        "out": "{\"login\":\"octo-person\",\"id\":1000001,\"type\":\"User\"}",
         "err": "",
         "status": 200
       }
