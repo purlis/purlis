@@ -147,9 +147,14 @@ pub(crate) fn past_function_headers(toks: &[String]) -> Option<usize> {
 /// A segment's words as the command it runs: past the header of a function it defines, its
 /// body's first command ([`past_function_headers`]), and the words as given otherwise. The
 /// reader hands `f ( ) { <cmd>` over as one segment, so an arm that reads a segment's program
-/// from its first word reads `f` and never `<cmd>` (O5).
+/// from its first word reads `f` and never `<cmd>` (O5). A header is one only where it opens a
+/// body (`{` or `(`), as bash's grammar has it: prose a heredoc's body holds, read as a command
+/// only as a hedge (`name()` and a word after it), names no function.
 pub(crate) fn past_a_definition(toks: &[String]) -> &[String] {
-    &toks[past_function_headers(toks).unwrap_or(0).min(toks.len())..]
+    match past_function_headers(toks).map(|at| at.min(toks.len())) {
+        Some(at) if toks[..at].last().is_some_and(|w| w == "{" || w == "(") => &toks[at..],
+        _ => toks,
+    }
 }
 
 /// Long wrapper flags that take NO value, per wrapper (#7423, round 7). A long flag no table lists
@@ -2902,5 +2907,28 @@ mod tests {
         assert_eq!(option_word("env", "-iSx", true), Counts);
         assert_eq!(option_word("env", "-", true), Counts);
         assert_eq!(option_word("env", "cat", true), Counts);
+    }
+
+    /// A definition is read from its body's first command only where its header opens a body;
+    /// `name()` with a word after it, or `function` with words, is prose read as a hedge (O5).
+    #[test]
+    fn a_definition_is_read_past_only_where_its_header_opens_a_body() {
+        let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_string).collect() };
+        for (seg, runs) in [
+            ("g ( ) { git add -A", "git add -A"),
+            ("g ( ) ( git add -A", "git add -A"),
+            ("function g { git add -A", "git add -A"),
+            ("function g ( ) { git add -A", "git add -A"),
+            ("then g ( ) { git add -A", "git add -A"),
+        ] {
+            assert_eq!(past_a_definition(&words(seg)), &words(runs)[..], "{seg:?}");
+        }
+        for seg in [
+            "render ( ) [x] is called",
+            "function returns the value",
+            "git status",
+        ] {
+            assert_eq!(past_a_definition(&words(seg)), &words(seg)[..], "{seg:?}");
+        }
     }
 }
