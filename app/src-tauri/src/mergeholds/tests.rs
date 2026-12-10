@@ -463,15 +463,12 @@ fn a_github_merge_at_head() -> Vec<serde_json::Value> {
                "isMergeQueueEnabled": false}}}})
         .to_string()
     );
-    let mut exchanges = vec![rest(
-        None,
-        "repos/o/r/pulls/12",
-        json!([]),
-        json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
-               "head": {"sha": HEAD},
-               "base": {"ref": "main", "repo": {"allow_merge_commit": true}}}),
-    )];
+    // The press reads the request, asks how it lands, reads its base again just before the
+    // merge, merges, and reads what it merged into (#9444).
+    let pull = github_pull_into("main");
+    let mut exchanges = vec![pull.clone()];
     exchanges.extend(probe);
+    exchanges.push(pull.clone());
     exchanges.push(rest(
         Some("PUT"),
         "repos/o/r/pulls/12/merge",
@@ -479,7 +476,18 @@ fn a_github_merge_at_head() -> Vec<serde_json::Value> {
                {"text": ["sha", HEAD]}]),
         json!({"merged": true, "message": "Pull Request successfully merged"}),
     ));
+    exchanges.push(pull);
     exchanges
+}
+
+/// GitHub's answer for pull request 12 of `o/r` at [`HEAD`], into `base`.
+fn github_pull_into(base: &str) -> serde_json::Value {
+    let out = serde_json::json!({"number": 12, "title": "Add the parser",
+        "user": {"login": "octo"}, "head": {"sha": HEAD},
+        "base": {"ref": base, "repo": {"allow_merge_commit": true}}});
+    serde_json::json!({"call": {"endpoint": {"rest": {"method": null, "path": "repos/o/r/pulls/12"}},
+                                "fields": []},
+                       "reply": {"code": 0, "out": out.to_string(), "err": ""}})
 }
 
 /// A transport that answers only `exchanges`, in order, and says what was left unasked.
@@ -547,7 +555,7 @@ fn a_press_merges_through_the_forge_only_at_the_head_its_ask_is_at() {
             &backend_of,
             &|| {}
         ),
-        Ok(())
+        Ok(None)
     );
     assert!(project.holds.every().is_empty());
     assert_eq!(transport.unspent().len(), 0, "every recorded call was made");
@@ -689,8 +697,9 @@ fn a_press_on_a_repo_with_a_merge_queue_queues_it_at_the_asks_head_through_the_f
         answer(&project, &project.ask(12)),
         Answer::MergeHeld { .. }
     ));
-    let mut exchanges = vec![a_github_merge_at_head().remove(0)];
+    let mut exchanges = vec![github_pull_into("main")];
     exchanges.extend(github_contract("lands_through_queue"));
+    exchanges.push(github_pull_into("main"));
     exchanges.extend(github_contract("enqueue_at"));
     let transport = recorded(exchanges);
     asked_once_more(&project);
@@ -707,7 +716,7 @@ fn a_press_on_a_repo_with_a_merge_queue_queues_it_at_the_asks_head_through_the_f
             &backend_of,
             &|| {}
         ),
-        Ok(())
+        Ok(None)
     );
     assert!(project.holds.every().is_empty());
     assert_eq!(
@@ -1223,7 +1232,8 @@ fn a_press_on_a_pinned_ask_a_push_moved_retires_it_and_its_chat_log_says_so() {
         Seen::Protects,
         &facts().digest(purlis_core::mergehold::LandAs::Merge),
         &backend_of,
-    );
+    )
+    .map(|_| ());
     retired_once(&project, said);
 }
 
@@ -1272,8 +1282,11 @@ fn a_press_the_forge_refuses_shows_the_forges_words_and_the_ask_still_waits() {
     ));
     asked_once_more(&project);
     let mut exchanges = a_github_merge_at_head();
-    let last = exchanges.last_mut().expect("the merge call");
-    last["reply"] = serde_json::json!({"code": 1, "status": 405,
+    let merge = exchanges
+        .iter_mut()
+        .find(|e| e["call"]["endpoint"]["rest"]["path"] == "repos/o/r/pulls/12/merge")
+        .expect("the merge call");
+    merge["reply"] = serde_json::json!({"code": 1, "status": 405,
         "out": "{\"message\": \"Pull Request is not mergeable\"}",
         "err": "gh: Pull Request is not mergeable (HTTP 405)"});
     let transport = recorded(exchanges);
@@ -1427,11 +1440,82 @@ fn the_window_is_told_a_press_is_running_before_the_forge_answers() {
             &facts().digest(purlis_core::mergehold::LandAs::Merge),
             &backend_of
         ),
-        Ok(())
+        Ok(None)
     );
     let first = told_by_then.lock().unwrap()[0];
     assert!(
         first > *told_before.lock().unwrap(),
         "the window was told after the mark and before the forge's first answer"
     );
+}
+
+/// #9444: a retarget that lands after the press's last read merges into a base the person was
+/// not asked of. The press reads what the merged request merged into, and says it to the window
+/// as a surprise to act on: it merged, so the ask is answered all the same.
+#[test]
+fn a_press_that_merged_into_another_base_says_so() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let mut exchanges = a_github_merge_at_head();
+    *exchanges.last_mut().expect("the read after the merge") = github_pull_into("nightly");
+    let transport = recorded(exchanges);
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+
+    let said = super::press(
+        &project.holds,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &backend_of,
+        &|| {},
+    )
+    .expect("it merged")
+    .expect("it says where");
+
+    assert!(said.contains("into nightly, not main"), "{said}");
+    assert!(project.holds.every().is_empty(), "the ask is answered");
+    assert_eq!(transport.unspent().len(), 0, "every recorded call was made");
+}
+
+/// #9444: the forge route asks whether a merge ask waits on a request before it carries a
+/// chat's retarget of it: by any chat, by the repo and number in any case, on the forge the
+/// ask was raised on.
+#[test]
+fn a_waiting_merge_ask_is_found_by_its_repo_number_and_forge() {
+    use purlis_core::forge::{Forge, Kind};
+    let holds = MergeHolds::default();
+    let key = mergehold::MergeKey {
+        repo: "o/r".try_into().expect("a repo"),
+        number: 12,
+        head: HEAD.try_into().expect("a head"),
+        base: "main".try_into().expect("a base"),
+    };
+    assert!(!holds.waits_on("github.com", "o/r", 12), "no ask yet");
+    holds.holds.raise(4, key.clone(), facts(), 1_000);
+    holds.on_forge(
+        4,
+        &key,
+        OnForge {
+            forge: Forge {
+                kind: Kind::GitHub,
+                host: "github.com".to_owned(),
+            },
+            path: "o/r".to_owned(),
+        },
+    );
+    assert!(holds.waits_on("GitHub.com", "O/R", 12));
+    assert!(!holds.waits_on("github.com", "o/r", 13), "another request");
+    assert!(
+        !holds.waits_on("ghe.example.com", "o/r", 12),
+        "another forge"
+    );
+    holds.forget(4);
+    assert!(!holds.waits_on("github.com", "o/r", 12), "its chat closed");
 }

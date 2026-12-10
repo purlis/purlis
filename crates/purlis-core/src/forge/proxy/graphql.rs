@@ -476,6 +476,17 @@ fn check_pull_request_edit(
     }
 }
 
+/// Whether `val` holds `key` as a field, at any depth, set to anything but `null`.
+fn sets_non_null(val: &Val, key: &str) -> bool {
+    match val {
+        Val::Obj(fields) => fields
+            .iter()
+            .any(|(k, v)| (k == key && !matches!(v, Val::Null)) || sets_non_null(v, key)),
+        Val::List(items) => items.iter().any(|v| sets_non_null(v, key)),
+        _ => false,
+    }
+}
+
 /// Whether `val` holds any of `keys` as a field, at any depth.
 fn has_key(val: &Val, keys: &[&str]) -> bool {
     match val {
@@ -862,6 +873,21 @@ pub(crate) struct Decided<'a> {
     /// object id tied to one), each once. Empty for a document that touches none (`viewer`). The
     /// credential is requested for each of these, never for a repo the document does not name.
     pub touched: Vec<&'a AllowedRepo>,
+    /// **Each request the document moves to another base** (#9444): an `updatePullRequest` with
+    /// a `baseRefName`, or a `mergeRequestUpdate` with a `targetBranch`, that is not `null`.
+    /// The policy refuses it where a merge ask waits on the request, or where it cannot be named.
+    pub retargets: Vec<Retarget>,
+}
+
+/// **A request a GraphQL document moves to another base** (#9444), as the document names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Retarget {
+    /// A GitHub pull request, by its node id, which the forge places.
+    Node(String),
+    /// A GitLab merge request: the recorded repo's path and its `iid`.
+    Number { path: String, number: u64 },
+    /// One the document does not name in a way purlis reads: refused.
+    Unnamed,
 }
 
 /// Decide a GraphQL request body. `repos` are the chat's repos that this host serves.
@@ -898,6 +924,7 @@ pub(crate) fn decide<'a>(
         merging,
         fragments,
         touched: std::cell::RefCell::new(Vec::new()),
+        retargets: std::cell::RefCell::new(Vec::new()),
     };
     let mut class = Class::GraphqlQuery;
     for definition in &document.definitions {
@@ -948,7 +975,11 @@ pub(crate) fn decide<'a>(
         .into_iter()
         .map(|at| repos[at])
         .collect();
-    Ok(Decided { class, touched })
+    Ok(Decided {
+        class,
+        touched,
+        retargets: ctx.retargets.into_inner(),
+    })
 }
 
 /// The index in `repos` of the one repo a search query names, or `None` when it is not a search
@@ -1349,6 +1380,8 @@ struct Context<'a, 'd> {
     fragments: HashMap<&'d str, &'d FragmentDefinition<'d, String>>,
     /// Indexes into `repos` of each repo the document named, once each, in the order met.
     touched: std::cell::RefCell<Vec<usize>>,
+    /// Each request a mutation moves to another base ([`Decided::retargets`]).
+    retargets: std::cell::RefCell<Vec<Retarget>>,
 }
 
 impl<'d> Context<'_, 'd> {
@@ -1645,6 +1678,9 @@ impl<'d> Context<'_, 'd> {
             if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
                 check_pull_request_edit(&field.arguments, vars)?;
             }
+            if let Some(retarget) = self.retarget(&field.name, &field.arguments, vars) {
+                self.retargets.borrow_mut().push(retarget);
+            }
             let mut ids = Vec::new();
             for (name, value) in &field.arguments {
                 let val = vars
@@ -1740,6 +1776,63 @@ impl<'d> Context<'_, 'd> {
             class = Some(Class::GraphqlMutation(field.name.clone()));
         }
         class.ok_or(Refusal::GraphqlUnknownMutation)
+    }
+
+    /// **The request a mutation moves to another base, if it moves one** (#9444): GitHub's
+    /// `updatePullRequest` that sets `baseRefName`, and GitLab's `mergeRequestUpdate` that sets
+    /// `targetBranch`, to anything but `null`. An argument that does not resolve names nothing.
+    fn retarget(
+        &self,
+        name: &str,
+        arguments: &[(String, Value<'d, String>)],
+        vars: &Vars<'_>,
+    ) -> Option<Retarget> {
+        let base_key = match (self.kind, name) {
+            (Kind::GitHub, "updatePullRequest") => "baseRefName",
+            (Kind::GitLab, "mergeRequestUpdate") => "targetBranch",
+            _ => return None,
+        };
+        let mut resolved = Vec::new();
+        for (key, value) in arguments {
+            match vars.resolve(value) {
+                Ok(val) => resolved.push((key.clone(), val)),
+                Err(()) => return Some(Retarget::Unnamed),
+            }
+        }
+        let val = Val::Obj(resolved);
+        if !sets_non_null(&val, base_key) {
+            return None;
+        }
+        let named = |key: &str| {
+            let mut out = Vec::new();
+            collect_named(key, &val, &mut out);
+            out
+        };
+        Some(match self.kind {
+            Kind::GitHub => match named("pullRequestId").as_slice() {
+                [id] => Retarget::Node(id.clone()),
+                _ => Retarget::Unnamed,
+            },
+            Kind::GitLab => {
+                let (paths, iids) = (named("projectPath"), named("iid"));
+                let number = match iids.as_slice() {
+                    [iid] if !iid.is_empty() && iid.bytes().all(|b| b.is_ascii_digit()) => {
+                        iid.parse::<u64>().ok()
+                    }
+                    _ => None,
+                };
+                let path = match paths.as_slice() {
+                    [path] => normalise_repo_path(self.kind, path)
+                        .ok()
+                        .filter(|path| self.repos.iter().any(|r| r.path == *path)),
+                    _ => None,
+                };
+                match (path, number) {
+                    (Some(path), Some(number)) => Retarget::Number { path, number },
+                    _ => Retarget::Unnamed,
+                }
+            }
+        })
     }
 
     /// `updatePullRequestBranch` merges (or, with `updateMethod: REBASE`, rebases) the base into

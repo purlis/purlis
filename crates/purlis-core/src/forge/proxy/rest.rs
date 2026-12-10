@@ -311,6 +311,39 @@ pub(super) fn merges_now(kind: Kind, method: &str, rel: &[String]) -> bool {
         }
 }
 
+/// **The request an edit moves to another base, by its number** (#9444): GitHub's `PATCH
+/// pulls/{n}` that sets `base`, and GitLab's `PUT merge_requests/{iid}` that sets
+/// `target_branch`, in its body or its query (GitLab reads either), to anything but a JSON
+/// `null`. A key in another case is the forge's to read, so it counts. `None` for any other
+/// request.
+pub(super) fn retargets(
+    kind: Kind,
+    method: &str,
+    rel: &[String],
+    target: &Target,
+    body: Option<&Body>,
+) -> Option<u64> {
+    let (edit, route, key) = match kind {
+        Kind::GitHub => ("PATCH", ["pulls", "#"], "base"),
+        Kind::GitLab => ("PUT", ["merge_requests", "#"], "target_branch"),
+    };
+    if method != edit || !matches(rel, &route) {
+        return None;
+    }
+    let in_body = body.is_some_and(|body| {
+        body.json
+            .as_ref()
+            .and_then(|j| j.as_object())
+            .is_some_and(|o| {
+                o.iter()
+                    .any(|(k, v)| k.eq_ignore_ascii_case(key) && !v.is_null())
+            })
+            || body.form.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
+    });
+    // A number too long to read names no request the forge has: `u64::MAX` asks of none.
+    (in_body || target.has_query_key(key)).then(|| rel[1].parse().unwrap_or(u64::MAX))
+}
+
 /// The keys by which a GitLab body asks the forge to delete a merge request's source branch once
 /// merged (#7848): on a merge request opened or edited, and on its merge.
 const DELETE_KEYS: &[&str] = &[

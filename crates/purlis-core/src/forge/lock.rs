@@ -266,7 +266,8 @@ pub enum Residual {
     /// `repository_dispatch` can start a workflow (D1).
     RepositoryDispatch,
     /// A pull request's base can be retargeted onto a protected branch; it still cannot be
-    /// merged by the chat (P8).
+    /// merged by the chat (P8). A chat's forge route refuses it while a merge ask waits on the
+    /// request (#9444), so the person's press never merges into a base they were not asked of.
     RetargetBase,
 }
 
