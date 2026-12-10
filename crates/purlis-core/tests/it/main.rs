@@ -408,6 +408,7 @@ mod set_key_never_writes_a_charter_toml_that_does_not_read;
 mod seven_unsafe_blocks;
 mod shown_is_the_pythons_readable;
 mod starting_a_chat_on_a_profile;
+mod starting_work_on_an_issue_pushes_its_branch_and_its_request_closes_it;
 mod sweep;
 mod sweep_holds_the_effort_s_types_in_one_core_module;
 mod the_app_merges_on_the_persons_press_and_the_chat_never_merges;

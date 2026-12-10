@@ -43,6 +43,11 @@
 //! host by reference (`acme/widget#7`, `acme/plat/widget!7`), and one on any other host by its
 //! URL, so each member's description gets a block written for its own host.
 //!
+//! **The words that close an item ride in the block** (W14, #739). A member whose branch a start
+//! of work cut ([`crate::work::start`]) is handed its [`Closing`], and the line (`Closes #12`) is
+//! written inside the block, under its table: a re-push rewrites the block, so the line is there
+//! once and never twice. A description that already says it outside the block gets no second.
+//!
 //! **The block is charter's; the rest of the description is not.** Charter writes only
 //! between [`BLOCK_BEGIN`] and [`BLOCK_END`]. A request whose description lacks exactly one
 //! pair of them, outside any code fence, is left exactly as it is and named.
@@ -127,12 +132,47 @@ impl Reached {
     }
 }
 
+/// The words that close a work item, for the request from one branch (W14, #739): a start of
+/// work names the repo and branch it cut, and the line its request carries ([`push_closing_with`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closing {
+    /// The repository's path on its forge: `owner/name`, or a GitLab namespace.
+    pub path: String,
+    pub branch: String,
+    /// `Closes #12`.
+    pub line: String,
+}
+
+impl Closing {
+    /// Whether this is the closing of `branch` of the repo at `path`. A forge's paths are read
+    /// without regard to case.
+    fn of(&self, path: &str, branch: &str) -> bool {
+        self.path.eq_ignore_ascii_case(path) && self.branch == branch
+    }
+}
+
+/// Whether `text` holds `line` as a line of its own.
+fn says(text: &str, line: &str) -> bool {
+    text.lines().any(|l| l.trim().eq_ignore_ascii_case(line))
+}
+
 /// The block charter writes into a request on `host`: the change, why, and one row per member
 /// with its request, or `—` for a member `reached` has no request for.
 pub fn block<'r>(
     record: &Record,
     reached: &dyn Fn(&str) -> Option<&'r Reached>,
     host: &str,
+) -> String {
+    block_closing(record, reached, host, None)
+}
+
+/// [`block`], and under its table, when there is one, the line that closes the request's work
+/// item: inside the markers, so the next splice replaces it rather than adding a second.
+pub fn block_closing<'r>(
+    record: &Record,
+    reached: &dyn Fn(&str) -> Option<&'r Reached>,
+    host: &str,
+    closes: Option<&str>,
 ) -> String {
     let mut lines = vec![
         BLOCK_BEGIN.to_string(),
@@ -157,6 +197,11 @@ pub fn block<'r>(
                 .join(", ")
         };
         lines.push(format!("| {} | {at} | {needs} |", cell(&m.repo)));
+    }
+    if let Some(line) = closes {
+        // A blank line first: a line right under a table is read as one more row of it.
+        lines.push(String::new());
+        lines.push(cell(line));
     }
     lines.push(BLOCK_END.to_string());
     lines.join("\n")
@@ -214,12 +259,13 @@ pub fn splice(body: &str, block: &str) -> Option<String> {
 }
 
 /// The description charter writes when it opens a request on `host`: the change's `why`, and
-/// its block with no request in it yet, so the splice that follows has its markers to find.
-fn new_body(record: &Record, host: &str) -> String {
+/// its block with no request in it yet, so the splice that follows has its markers to find, and
+/// the line that `closes` the request's work item, if any.
+fn new_body(record: &Record, host: &str, closes: Option<&str>) -> String {
     format!(
         "{}\n\n{}",
         cell(&record.why),
-        block(record, &|_| None, host)
+        block_closing(record, &|_| None, host, closes)
     )
 }
 
@@ -576,7 +622,16 @@ pub fn push_confirmed_with(
     route: &dyn Fn(&str) -> String,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
-    pushing(plane, ws, slug, backend_of, route, Some(confirmed), say)
+    pushing(
+        plane,
+        ws,
+        slug,
+        backend_of,
+        route,
+        Some(confirmed),
+        &[],
+        say,
+    )
 }
 
 /// The first twelve characters of a commit, contained, as `land` shows one.
@@ -673,10 +728,26 @@ pub fn push_with(
     route: &dyn Fn(&str) -> String,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
-    pushing(plane, ws, slug, backend_of, route, None, say)
+    pushing(plane, ws, slug, backend_of, route, None, &[], say)
 }
 
-/// The push, of what the operator `confirmed` when there is a confirmation.
+/// [`push_with`], where each member whose repo and branch a [`Closing`] names gets its line in
+/// its request's block (W14, #739): once, however many times it is pushed.
+pub fn push_closing_with(
+    plane: &Path,
+    ws: &str,
+    slug: &str,
+    closing: &[Closing],
+    backend_of: &dyn Fn(&Repo) -> Box<dyn ForgeBackend>,
+    route: &dyn Fn(&str) -> String,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
+    pushing(plane, ws, slug, backend_of, route, None, closing, say)
+}
+
+/// The push, of what the operator `confirmed` when there is a confirmation, each member's request
+/// carrying the line of its [`Closing`], if any.
+#[allow(clippy::too_many_arguments)]
 fn pushing(
     plane: &Path,
     ws: &str,
@@ -684,6 +755,7 @@ fn pushing(
     backend_of: &dyn Fn(&Repo) -> Box<dyn ForgeBackend>,
     route: &dyn Fn(&str) -> String,
     confirmed: Option<&[Destination]>,
+    closing: &[Closing],
     say: &mut dyn FnMut(Say),
 ) -> u8 {
     let (record, plans, mut failed) = match planned(plane, ws, slug, route, say) {
@@ -736,6 +808,14 @@ fn pushing(
     }
 
     let caller = Caller::command();
+    // The line that closes each member's work item, by repo, when a start cut its branch.
+    let closes: BTreeMap<&str, &str> = plans
+        .iter()
+        .filter_map(|p| {
+            let found = closing.iter().find(|c| c.of(&p.on.path, &p.branch))?;
+            Some((p.repo.as_str(), found.line.as_str()))
+        })
+        .collect();
     // Every member charter reached: where its request is, the request, and its forge.
     let mut reached: BTreeMap<String, (Reached, Pr, Box<dyn ForgeBackend>)> = BTreeMap::new();
     for (p, name) in plans.iter().zip(&names) {
@@ -793,7 +873,11 @@ fn pushing(
                     &p.branch,
                     base,
                     &title,
-                    &new_body(&record, &p.on.forge.host),
+                    &new_body(
+                        &record,
+                        &p.on.forge.host,
+                        closes.get(p.repo.as_str()).copied(),
+                    ),
                 ) {
                     Ok(opened) => (opened.pr, "opened", None),
                     Err(why) => {
@@ -835,8 +919,6 @@ fn pushing(
     let (mut written, mut current) = (0usize, 0usize);
     for (repo, (at, pr, backend)) in &reached {
         let (path, sigil) = (&at.path, at.sigil);
-        // Per request: a member on another host is named by its URL there (`Reached::named_on`).
-        let block = block(&record, &reached_at, &at.host);
         let body = match backend.body(&caller, path, pr) {
             Ok(body) => body,
             Err(why) => {
@@ -853,6 +935,14 @@ fn pushing(
                 continue;
             }
         };
+        // Its closing line, unless the description already says it outside the block: once.
+        let outside = splice(&body, "").unwrap_or_default();
+        let closing = closes
+            .get(repo.as_str())
+            .copied()
+            .filter(|line| !says(&outside, line));
+        // Per request: a member on another host is named by its URL there (`Reached::named_on`).
+        let block = block_closing(&record, &reached_at, &at.host, closing);
         let Some(spliced) = splice(&body, &block) else {
             say(Say::Fail(
                 format!(
