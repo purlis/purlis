@@ -305,6 +305,9 @@ export const WHOLE_TREE_GUARDS = [
   { crate: "purlis-core", test: "no_tracked_file_is_one_a_sandboxed_chat_may_not_write" },
   { crate: "purlis-core", test: "a_no_seed_mark_is_made_only_in_the_window" },
   { crate: "purlis-core", test: "only_attendance_compares_permission_mode_with_bypass" },
+  // Every `.rs` and `Cargo.toml` under `crates/`, `app/`, `operator/` and `tools/` (#9449): a
+  // change under `operator/` or `tools/` alone runs no Rust suite.
+  { crate: "purlis-core", test: "lock_acceptances_are_written_by_the_window_alone" },
 ];
 
 // The files at the root a change to which runs the docs alone: what an agent reads to steer
