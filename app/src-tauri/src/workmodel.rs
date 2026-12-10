@@ -13,9 +13,9 @@
 //!   open, so a link is never silently lost.
 //! - **Pure and stateless** ([`model`]): the same inputs give the same model, and building it
 //!   writes nothing (#737: "the board rebuilds from scratch to the same state and writes no
-//!   file"). The reads are [`answer`]'s: one `git remote get-url origin` per clone of the
-//!   workspace, to name the repo it is of; the cache files and the link logs ([`read`]); and
-//!   each open chat's branch from its folder's `HEAD`.
+//!   file"). The reads are [`answer`]'s: three git starts per clone of the workspace, to name
+//!   the repo its `origin` is of; the cache files and the link logs ([`read`]); and each open
+//!   chat's branch from its folder's `HEAD`.
 //! - **At most [`MOST_ROWS`] open rows and [`MOST_ROWS`] closed ones** (W6's cap), each the
 //!   latest changed first, so many open items never starve the closed list. Past the cap the
 //!   rest are left out, and [`WorkModel::open_total`] and [`WorkModel::closed_total`] say how
@@ -208,7 +208,7 @@ fn drawn_before(a: &Cached, b: &Cached) -> Ordering {
 }
 
 /// `key` as its repo and its number, for an order by number; a key with no number sorts by
-/// its text after those with one.
+/// its text before those of its repo with one (`None` orders before `Some`).
 fn numbered(key: &TrackerKey) -> (&str, Option<u64>, &str) {
     let text = key.as_str();
     match text.rsplit_once(['#', '&']) {
@@ -299,8 +299,8 @@ pub(crate) fn read(
     (repos, purlis_core::work::log::fold(root))
 }
 
-/// **The repos workspace `ws` has a clone of**, as each clone's `origin` names it: one git ask
-/// per clone, `remote get-url origin`. A clone with no forge the plane knows is left out.
+/// **The repos workspace `ws` has a clone of**, as each clone's `origin` names it: three git
+/// starts per clone. A clone with no forge the plane knows is left out.
 fn places_of(root: &Path, ws: &str) -> Result<BTreeSet<Place>, String> {
     let clones = purlis_core::repos::clones(root, ws).map_err(|why| why.to_string())?;
     Ok(clones
@@ -335,7 +335,7 @@ fn open_chats(chats: &crate::chats::Chats) -> Vec<OpenChat> {
 
 /// **The Work model of `workspace`** in the project at `root`, from the item cache `cache`
 /// (none where this machine has no data folder) with the `chats` this app has open: what
-/// [`work_model`] answers, off the window's thread. It asks git once per clone of the
+/// [`work_model`] answers, off the window's thread. It starts git three times per clone of the
 /// workspace, for the repo its `origin` names; nothing is written.
 pub(crate) fn answer(
     root: &Path,
