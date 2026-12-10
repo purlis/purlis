@@ -18,7 +18,8 @@
 //!   timestamp, or its own cursor), written with the page that reached it, so it survives a
 //!   reopen. A page with no cursor keeps the one held.
 //! - **The person's rights on the repo** ([`Rights`]), as the fill's repo read answered them,
-//!   so the Work view hides what the person may not do there (#738), and **how many rows the
+//!   so the Work view hides what the person may not do there (#738), **whether the repo is
+//!   public**, as the same read said ([`Held::public`]), and **how many rows the
 //!   forge listed that are no item purlis can key** ([`Held::skipped`]), which `purlis doctor`
 //!   names.
 //! - **Whole or not at all**: each write is a temp file renamed over the old one
@@ -199,6 +200,8 @@ struct File {
     cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rights: Option<Rights>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public: Option<bool>,
     #[serde(default, skip_serializing_if = "is_zero")]
     skipped: u64,
     #[serde(default)]
@@ -210,12 +213,13 @@ fn is_zero(n: &u64) -> bool {
 }
 
 /// **What the cache holds for one repo**, read once: its items by key, its cursor, the person's
-/// rights on it and how many rows it left out.
+/// rights on it, whether it is public and how many rows it left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Held {
     items: Vec<Cached>,
     cursor: Option<String>,
     rights: Option<Rights>,
+    public: Option<bool>,
     skipped: u64,
 }
 
@@ -233,6 +237,11 @@ impl Held {
     /// The person's rights on the repo, as its last read answered; `None` before one.
     pub fn rights(&self) -> Option<Rights> {
         self.rights
+    }
+
+    /// Whether everyone can read the repo, as its last read answered; `None` before one.
+    pub fn public(&self) -> Option<bool> {
+        self.public
     }
 
     /// How many rows the forge listed, in every fill so far, that are no item purlis can key,
@@ -317,6 +326,7 @@ impl ItemCache {
                 .collect(),
             cursor: file.cursor,
             rights: file.rights,
+            public: file.public,
             skipped: file.skipped,
         }
     }
@@ -397,10 +407,16 @@ impl ItemCache {
         })
     }
 
-    /// **Keeps the person's `rights` on `place`**, as the fill's read of the repo answered,
-    /// in place of those held. Its items and cursor stay.
-    pub fn set_rights(&self, place: &Place, rights: Rights) -> io::Result<()> {
-        self.change(place, |held| held.rights = Some(rights))
+    /// **Keeps what the fill's read of `place`'s repo answered** (`Repos::about`): the person's
+    /// rights on it and whether it is public, in place of those held. Its items and cursor
+    /// stay.
+    pub fn set_about(&self, place: &Place, about: &crate::forge::backend::About) -> io::Result<()> {
+        let rights = Rights::of(about);
+        let public = about.visibility == crate::forge::backend::Visibility::Public;
+        self.change(place, |held| {
+            held.rights = Some(rights);
+            held.public = Some(public);
+        })
     }
 
     /// Reads what `place` holds, makes `change`, bounds it and writes it whole, one change at a
@@ -415,6 +431,7 @@ impl ItemCache {
             place: place.clone(),
             cursor: held.cursor,
             rights: held.rights,
+            public: held.public,
             skipped: held.skipped,
             items: held.items,
         };

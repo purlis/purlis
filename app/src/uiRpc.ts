@@ -2493,6 +2493,12 @@ export const commands = {
 	/**  The work item the chat in `session` works on, read through its aliases, or `null`. */
 	chatWorkItem: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("chat_work_item", { plane, session })),
 	/**
+	 *  **The Work model of `workspace`** (W5): its repos' cached items with the chats linked to
+	 *  each, at most 200 rows, open ones first. Past 200, `total` says how many there were.
+	 *  Nothing is written.
+	 */
+	workModel: (plane: PlaneId, workspace: string) => typedError<WorkModel, string>(__TAURI_INVOKE("work_model", { plane, workspace })),
+	/**
 	 *  One memory, for its tab. `null` is a memory that is not there any more — a tab put back at a
 	 *  launch can name one archived since — which the tab draws as a view whose source has gone.
 	 */
@@ -20126,6 +20132,70 @@ export type WithoutSandbox = {
 	/**  What the person typed as the reason, or null. */
 	reason: string | null,
 };
+
+/**  **A chat linked to an item.** */
+export type WorkChat = {
+	/**  Its ULID, as the link names it. */
+	id: string,
+	/**  Its name, where this app has it open. */
+	name: string | null,
+	/**  The branch its folder is on, where it has one. */
+	branch: string | null,
+	/**  Whether this app has it open: a link outlives its chat until it is unlinked. */
+	open: boolean,
+};
+
+/**  What an item is. Requests are not in the item cache yet. */
+export type WorkKind = 
+/**  A GitHub issue or a GitLab issue. */
+"issue" | 
+/**  A GitLab group's epic. */
+"epic";
+
+/**  An item's milestone: its title and due day (`YYYY-MM-DD`). */
+export type WorkMilestone = {
+	title: string,
+	due: string | null,
+};
+
+/**  **The Work model of a workspace**: its rows, in the order the view draws them. */
+export type WorkModel = {
+	/**  At most [`MOST_ROWS`]: open before closed, then the latest changed first. */
+	rows: WorkRow[],
+	/**
+	 *  How many rows there were before the cap: more than `rows` holds when some were left
+	 *  out.
+	 */
+	total: number,
+};
+
+/**  **One forge item**, with the chats that work on it. */
+export type WorkRow = {
+	/**  Its tracker key, `github:github.com/acme/api#12`. */
+	key: string,
+	title: string,
+	state: WorkState,
+	kind: WorkKind,
+	forge: ForgeKind,
+	/**  The repo it is in, as its keys begin: `github:github.com/acme/api`. */
+	repo: string,
+	/**  Whether everyone can read the repo; `null` until the fill has read the repo. */
+	public: boolean | null,
+	labels: string[],
+	milestone: WorkMilestone | null,
+	assignees: string[],
+	/**  When the forge last changed it, RFC 3339. */
+	updated_at: string,
+	/**  Its page on the forge. */
+	url: string,
+	/**  Whether the workspace's link log holds it: a link of its own, or a chat's written there. */
+	linked: boolean,
+	/**  The chats whose work link names it, through its aliases. */
+	chats: WorkChat[],
+};
+
+/**  Whether an item is still open. */
+export type WorkState = "open" | "closed";
 
 /**  The personas one workspace's chats ran as, as the reopen record keeps them (#3593). */
 export type WorkedIn = {

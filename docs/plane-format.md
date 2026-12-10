@@ -1972,6 +1972,7 @@ and its tab says so (#3787).
   asks from: the forge's "changed since" timestamp or its own cursor; absent before the first
   fill), `rights` (the person's rights on the repo as the fill's read of it answered: `push` and
   `triage`, each `true`, `false` or null where the forge does not say; absent before that read),
+  `public` (whether everyone can read the repo, as the same read said; absent before it),
   `skipped` (how many rows the forge listed, in every fill so far, that are no item purlis can
   key; absent while none) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
   `title`, `state` (`open` or `closed`), `labels`, `milestone` (`title` and `due`, a day, or
@@ -1984,16 +1985,18 @@ and its tab says so (#3787).
   that one's `updated_at` is later, and every other item is kept. A page's cursor, when it has
   one, replaces the file's. Each write is whole or not at all (`rewrite::replace`, 0600). A file
   keeps at most 5,000 items: past that, the closed items changed longest ago go first, then the
-  open ones. `rights` is replaced whole by each read of the repo, and `skipped` only grows.
+  open ones. `rights` and `public` are replaced by each read of the repo, and `skipped` only
+  grows.
 - **Status:** **internal**. A file past 16 MiB, of another `v`, naming another place, or that is a
   link reads as empty, and the next fill writes it again.
 - **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. It is never
   in a plane, since a private repo's issues must not reach git.
-- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting` and `set_rights`, from
+- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting` and `set_about`, from
   the app's fill (`app/src-tauri/src/workcache.rs`, W3a), one round per repo the merge watch
   reads.
 - **Read by:** `purlis_core::work::cache::ItemCache::read`, whose answer is the forges'
-  `work::Tracker`; `purlis doctor`'s `item cache` row reads `skipped`.
+  `work::Tracker`; `purlis doctor`'s `item cache` row reads `skipped`, and the Work model
+  (`app/src-tauri/src/workmodel.rs`, W5) reads the items and `public`.
 
 ### `workspaces/<ws>/skills/` and `personas/<name>/skills/` — workspace and persona skills
 

@@ -316,16 +316,21 @@ fn a_cached_issue_and_a_gitlab_epic_name_their_own_places() {
 }
 
 #[test]
-fn a_repos_rights_and_skipped_rows_survive_its_pages_and_a_reopen() {
+fn a_repos_rights_visibility_and_skipped_rows_survive_its_pages_and_a_reopen() {
+    use crate::forge::backend::{About, Issues, PushProtection, Visibility};
     let tmp = tempfile::tempdir().unwrap();
     {
         let cache = ItemCache::at(tmp.path());
         cache
-            .set_rights(
+            .set_about(
                 &api(),
-                Rights {
-                    push: Some(false),
-                    triage: Some(true),
+                &About {
+                    visibility: Visibility::Public,
+                    issues: Issues::Open,
+                    push_protection: PushProtection::Unknown,
+                    can_push: Some(false),
+                    can_triage: Some(true),
+                    uploads_need_sign_in: None,
                 },
             )
             .unwrap();
@@ -348,6 +353,11 @@ fn a_repos_rights_and_skipped_rows_survive_its_pages_and_a_reopen() {
             triage: Some(true),
         }),
         "a page keeps the rights its repo's read answered"
+    );
+    assert_eq!(
+        held.public(),
+        Some(true),
+        "and whether the repo is public, as the same read said"
     );
     assert_eq!(held.skipped(), 3, "each fill's skipped rows are counted");
     assert_eq!(held.cursor(), Some("2026-12-01T10:00:00Z"));
