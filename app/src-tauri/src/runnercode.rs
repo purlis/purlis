@@ -828,9 +828,19 @@ fn proved_recently(
     look: impl FnOnce() -> Vec<String>,
     again: impl FnOnce() -> Vec<String>,
 ) -> Vec<String> {
-    let began = std::time::Instant::now();
+    proved_recently_by(std::time::Instant::now, long, look, again)
+}
+
+/// [`proved_recently`], by the clock `now`: a test's, which a look moves on as it likes.
+fn proved_recently_by(
+    now: impl Fn() -> std::time::Instant,
+    long: std::time::Duration,
+    look: impl FnOnce() -> Vec<String>,
+    again: impl FnOnce() -> Vec<String>,
+) -> Vec<String> {
+    let began = now();
     let missing = look();
-    if missing.is_empty() && began.elapsed() > long {
+    if missing.is_empty() && now().duration_since(began) > long {
         again()
     } else {
         missing

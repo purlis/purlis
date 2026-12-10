@@ -16,6 +16,8 @@ use crate::host::{Named, SessionHost};
 use crate::hostedsessions::HostedSessions;
 use crate::runnercode::Sent;
 
+mod faults;
+
 /// git for the test's own fixtures: no template, no signer, a test's own identity.
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = purlis_core::forklock::output(
@@ -63,9 +65,43 @@ struct Taken {
     heads_asked: Arc<std::sync::atomic::AtomicUsize>,
     /// How long each take of a bundle took the runner's git (#3070).
     took: Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
+    /// Told each time a take begins, its bundle wholly read (#9344).
+    began: Arc<tokio::sync::Notify>,
+    /// How many takes have begun.
+    begun: Arc<std::sync::atomic::AtomicUsize>,
+    /// Shut, a take that begins waits at it until it is let go ([`Taken::hold`]).
+    gate: Gate,
 }
 
 impl Taken {
+    /// **The runner holds each take it begins** until [`Taken::let_go`], or the world ends.
+    ///
+    /// A held take is on a blocking thread, which keeps paused time from moving on by itself:
+    /// while one is held, a test moves time on with [`tokio::time::advance`] alone.
+    fn hold(&self) {
+        self.gate.shut();
+    }
+
+    /// **A held take goes on**, and so does every take after it.
+    fn let_go(&self) {
+        self.gate.open();
+    }
+
+    /// Once the runner has begun a take, its bundle wholly read: what a link that ends "under
+    /// `take_code`" ends under. `sending` is the send it is for: where it ends first, the take
+    /// never came, and the test fails on what it said.
+    async fn taking<T: std::fmt::Debug>(&self, sending: &mut tokio::task::JoinHandle<T>) {
+        // A take begun before this wait is in `begun`, and its word is kept for the wait.
+        let began = self.began.notified();
+        if self.begun.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            return;
+        }
+        tokio::select! {
+            () = began => {}
+            sent = sending => panic!("the send ended before the runner took it: {sent:?}"),
+        }
+    }
+
     fn bytes(&self) -> u64 {
         self.bundles.lock().unwrap().iter().sum()
     }
@@ -105,6 +141,11 @@ impl purlis_host::Code for Counting {
         checkout: Option<&str>,
     ) -> Result<CodeRefs, Refusal> {
         self.count(bundle);
+        self.taken
+            .begun
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.taken.began.notify_one();
+        self.taken.gate.wait();
         let began = std::time::Instant::now();
         let took = self.moves.take(project, repo, bundle, refs, checkout);
         self.taken.took.lock().unwrap().push(began.elapsed());
@@ -217,27 +258,110 @@ impl purlis_host::Code for Counting {
     }
 }
 
+/// **A gate a runner's work waits at while it is shut** (#9344): for at most [`HELD_AT_MOST`] of
+/// the machine's own time, as a held take is on a blocking thread, which keeps paused time from
+/// running on, so a gate never opened would otherwise leave its test waiting for ever. Past that
+/// the work goes on, and the test fails on its answer.
+#[derive(Clone, Default)]
+struct Gate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+
+/// The longest work waits at a shut [`Gate`], in the machine's own time.
+const HELD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl Gate {
+    fn shut(&self) {
+        *self.0.0.lock().unwrap() = true;
+    }
+
+    fn open(&self) {
+        *self.0.0.lock().unwrap() = false;
+        self.0.1.notify_all();
+    }
+
+    fn wait(&self) {
+        let shut = self.0.0.lock().unwrap();
+        let _ = self
+            .0
+            .1
+            .wait_timeout_while(shut, HELD_AT_MOST, |shut| *shut)
+            .unwrap();
+    }
+}
+
+/// **A gate opened as the test ends**, however it ends, so nothing waits at it past the test.
+struct OpensAtTheEnd(Gate);
+
+impl Drop for OpensAtTheEnd {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// **The runtime a world runs on**: its own, for a test on threads of its own, or the test's,
+/// whose clock is paused (#9344).
+enum Runs {
+    Own(tokio::runtime::Runtime),
+    Paused(tokio::runtime::Handle),
+}
+
+/// **The window, its host's relay and the pool's runner**, real git at both ends (#2046), with
+/// the runner's links in the test's hands ([`faults::Faults`], #9344): the window sends as it
+/// does, through `HostedSessions`, and every fault is met by that send.
 struct World {
     _dir: tempfile::TempDir,
     root: PathBuf,
     projects: PathBuf,
     sessions: HostedSessions,
-    /// Each bundle the pool's runner took, by its bytes.
+    /// Each bundle the pool's runner took, by its bytes, and the take a test holds.
     taken: Taken,
     /// The fresh runner's host, where the world has one, for a window that comes to it anew.
     fresh: Option<Hosting>,
-    /// The pool's runner's host, for a window that comes to it anew.
-    pools_runner: Hosting,
-    _runtime: tokio::runtime::Runtime,
+    /// The runner's links, and what goes wrong with them.
+    faults: Arc<faults::Faults>,
+    /// The relay every window of the world links through, which keeps a set of links to the
+    /// runner for each.
+    relay: faults::Answering,
+    versions: faults::Versions,
+    /// A take held as the test ends is let go, so the runtime's end does not wait on it.
+    _lets_go: OpensAtTheEnd,
+    runs: Runs,
 }
 
 /// A chat's fresh runner of pool `builds`, by the name a link reaches it by.
 const FRESH: &str = "builds/fresh-0123456789abcdef";
 
+/// The origin of the clone a runner holds of its own ([`World::runner_holds_web`]).
+const RUNNERS_ORIGIN: &str = "https://forge.example.invalid/acme/web.git";
+
 impl World {
     /// A project that is a git repository, with workspace `app` and its clone `web` (which the
-    /// project's own repository ignores), held through this machine's host on a pool's runner.
+    /// project's own repository ignores), held through this machine's host on a pool's runner,
+    /// on a runtime of the world's own.
     fn new() -> World {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        World::on(Runs::Own(runtime), faults::Versions::default())
+    }
+
+    /// [`World::new`], on the test's own runtime, whose clock is paused (#9344): a test of
+    /// `#[tokio::test(start_paused = true)]`. What the window does goes on a blocking thread
+    /// ([`World::on_the_window`]), as the window's own threads do it.
+    async fn on_paused_time() -> Arc<World> {
+        World::speaking(faults::Versions::default()).await
+    }
+
+    /// [`World::on_paused_time`], its links speaking `versions`.
+    async fn speaking(versions: faults::Versions) -> Arc<World> {
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || Arc::new(World::on(Runs::Paused(handle), versions)))
+            .await
+            .expect("the world is made")
+    }
+
+    fn on(runs: Runs, versions: faults::Versions) -> World {
         let dir = tempfile::tempdir().unwrap();
         let top = std::fs::canonicalize(dir.path()).unwrap();
         let root = top.join("project");
@@ -261,11 +385,6 @@ impl World {
         let projects = top.join("runner/projects");
         std::fs::create_dir_all(&projects).unwrap();
         let taken = Taken::default();
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
         let runner = Hosting::running_with(
             crate::sessionhost::Composes::as_the_tests_ship(),
             StandIns::default(),
@@ -275,34 +394,82 @@ impl World {
             moves: purlis_core::codelink::Moves::in_home(top.join("runner")),
             taken: taken.clone(),
         });
-        let sessions = Self::window_on(&runner, &root, &runtime);
+        let faults = faults::Faults::new(runner, versions.peer);
+        let relay = faults.relay(versions.relay);
+        let handle = match &runs {
+            Runs::Own(runtime) => runtime.handle().clone(),
+            Runs::Paused(handle) => handle.clone(),
+        };
+        let sessions = World::window_through(&relay, &faults, versions, &root, &handle);
         World {
             _dir: dir,
             root,
             projects,
             sessions,
+            _lets_go: OpensAtTheEnd(taken.gate.clone()),
             taken,
             fresh: None,
-            pools_runner: runner,
-            _runtime: runtime,
+            faults,
+            relay,
+            versions,
+            runs,
         }
     }
 
-    /// A window on the pool's runner `runner`, through a relay of its own, holding nothing yet.
-    fn window_on(
-        runner: &Hosting,
+    /// A window linked through `relay`, holding nothing yet, whose sends ask the runner's
+    /// connector how it stands where they do not land.
+    fn window_through(
+        relay: &faults::Answering,
+        faults: &Arc<faults::Faults>,
+        versions: faults::Versions,
         root: &Path,
-        runtime: &tokio::runtime::Runtime,
+        runtime: &tokio::runtime::Handle,
     ) -> HostedSessions {
-        let runner = runner.clone();
-        let relay = runtime.block_on(async move {
-            purlis_host::Relay::new(Arc::new(move || {
-                let runner = runner.clone();
-                Box::pin(async move { Ok(crate::behaviour::linked_to(runner).await) })
-            }))
-        });
-        let (connection, _link) = crate::hostedsessions::tests::in_memory(relay, runtime);
+        let connector = faults.connector();
+        let connection = crate::hostedsessions::tests::in_memory_through(
+            relay.clone(),
+            purlis_session_protocol::version::Speaks::new([versions.relay]),
+            move |link| link.asking_the_connector(Arc::clone(&connector)),
+            runtime,
+        );
         HostedSessions::on_a_pools_runner(connection, root)
+    }
+
+    /// **Another window, through the same relay** (#9344): as after the app starts again, a
+    /// connection of its own, holding nothing yet.
+    fn another_window(&self) -> HostedSessions {
+        World::window_through(
+            &self.relay,
+            &self.faults,
+            self.versions,
+            &self.root,
+            &self.handle(),
+        )
+    }
+
+    fn handle(&self) -> tokio::runtime::Handle {
+        match &self.runs {
+            Runs::Own(runtime) => runtime.handle().clone(),
+            Runs::Paused(handle) => handle.clone(),
+        }
+    }
+
+    /// The world's own runtime, for a test on threads of its own.
+    fn runtime(&self) -> &tokio::runtime::Runtime {
+        match &self.runs {
+            Runs::Own(runtime) => runtime,
+            Runs::Paused(_) => panic!("a world on paused time runs on the test's runtime"),
+        }
+    }
+
+    /// **What the window does, on a blocking thread**, as the window's own threads do it (#9344):
+    /// its sends wait for their answers, which the test's one thread must go on serving.
+    fn on_the_window<T: Send + 'static>(
+        self: &Arc<Self>,
+        does: impl FnOnce(&World) -> T + Send + 'static,
+    ) -> tokio::task::JoinHandle<T> {
+        let world = Arc::clone(self);
+        tokio::task::spawn_blocking(move || does(&world))
     }
 
     /// What a chat's start in workspace `app` sends, through `sessions`, as the window makes it:
@@ -330,7 +497,7 @@ impl World {
         let connection = crate::hostedsessions::tests::in_memory_with_a_runner(
             runner.clone(),
             runner.clone(),
-            &world._runtime,
+            world.runtime(),
         )
         .to_a_pool(FRESH);
         World {
@@ -346,7 +513,7 @@ impl World {
         let connection = crate::hostedsessions::tests::in_memory_with_a_runner(
             runner.clone(),
             runner,
-            &self._runtime,
+            self.runtime(),
         )
         .to_a_pool(FRESH);
         HostedSessions::on_a_pools_runner(connection, &self.root)
@@ -366,6 +533,40 @@ impl World {
     fn kept(&self) -> PathBuf {
         let id = purlis_core::scaffold::planefile::id_to_hold_by(&self.root).unwrap();
         self.projects.join(id)
+    }
+
+    /// **The project's own repository holds `bytes` that do not compress**, committed: its send
+    /// carries at least that many.
+    fn holds_bytes_that_do_not_compress(&self, bytes: usize) {
+        let mut seed: u64 = 9344;
+        let noise: Vec<u8> = (0..bytes)
+            .map(|_| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                (seed >> 56) as u8
+            })
+            .collect();
+        std::fs::write(self.root.join("noise.bin"), noise).unwrap();
+        git(&self.root, &["add", "noise.bin"]);
+        git(&self.root, &["commit", "-q", "-m", "noise"]);
+    }
+
+    /// **The runner holds a clone `web` of `app` of its own**, from [`RUNNERS_ORIGIN`], as one
+    /// its chat made there.
+    fn runner_holds_web(&self) {
+        let there = self.kept().join("workspaces/app/web");
+        std::fs::create_dir_all(&there).unwrap();
+        git(&there, &["init", "-q", "-b", "main"]);
+        // On a branch with a commit, or it is no clone a move gives work of.
+        committed(&there, "README", "web\n");
+        git(&there, &["remote", "add", "origin", RUNNERS_ORIGIN]);
+    }
+
+    /// The clones the runner holds in `app`, and where each came from, as the window asks them.
+    fn clones(&self) -> (Vec<String>, std::collections::BTreeMap<String, String>) {
+        let (link, project) = self.sessions.link_in_a_test().expect("held");
+        link.clones_of(&project, "app")
+            .expect("answered")
+            .expect("named")
     }
 }
 
@@ -624,7 +825,7 @@ fn a_start_from_a_window_that_holds_the_project_anew_sends_nothing_the_runner_ke
         .heads_asked
         .load(std::sync::atomic::Ordering::SeqCst);
 
-    let again = World::window_on(&world.pools_runner, &world.root, &world._runtime);
+    let again = world.another_window();
     World::starts_in_app(&again).expect("the start from the window that holds it anew");
 
     assert!(
@@ -1023,23 +1224,29 @@ fn a_fresh_runners_work_is_proved_home_and_a_commit_on_no_branch_keeps_it() {
 #[test]
 fn a_passing_look_that_took_long_is_taken_again_and_a_quick_one_is_not() {
     use std::cell::Cell;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+    // The test's clock: a look moves it on as long as it says it took.
+    let at = Instant::now();
+    let moved = Cell::new(Duration::ZERO);
+    let now = || at + moved.get();
+    let takes = |long: Duration| moved.set(moved.get() + long);
     let again = Cell::new(0);
     let looks_again = |said: Vec<String>| {
         again.set(again.get() + 1);
         said
     };
 
-    let said = crate::runnercode::proved_recently(Duration::from_secs(60), Vec::new, || {
+    let said = super::proved_recently_by(now, Duration::from_secs(60), Vec::new, || {
         looks_again(vec!["never asked".to_owned()])
     });
     assert!(said.is_empty(), "{said:?}");
     assert_eq!(again.get(), 0, "a quick look is recent enough");
 
-    let said = crate::runnercode::proved_recently(
-        Duration::ZERO,
+    let said = super::proved_recently_by(
+        now,
+        Duration::from_secs(60),
         || {
-            std::thread::sleep(Duration::from_millis(5));
+            takes(Duration::from_secs(61));
             vec!["it holds more".to_owned()]
         },
         || looks_again(Vec::new()),
@@ -1048,10 +1255,10 @@ fn a_passing_look_that_took_long_is_taken_again_and_a_quick_one_is_not() {
     assert_eq!(again.get(), 0);
 
     let slow = || {
-        std::thread::sleep(Duration::from_millis(5));
+        takes(Duration::from_secs(61));
         Vec::new()
     };
-    let said = crate::runnercode::proved_recently(Duration::ZERO, slow, || {
+    let said = super::proved_recently_by(now, Duration::from_secs(60), slow, || {
         looks_again(vec!["a commit since".to_owned()])
     });
     assert_eq!(said, ["a commit since"], "the second look is what counts");
@@ -1063,16 +1270,17 @@ fn a_passing_look_that_took_long_is_taken_again_and_a_quick_one_is_not() {
 #[test]
 fn a_start_on_a_runner_too_slow_to_say_what_it_holds_says_what_helps() {
     let world = World::new();
+    let (slow, _lists_at_the_end) = SlowToList::new();
     let runner = Hosting::running_with(
         crate::sessionhost::Composes::as_the_tests_ship(),
         StandIns::default(),
     )
     .keeping_projects_in(world.projects.clone())
-    .moving_code_with(SlowToList);
+    .moving_code_with(slow);
     let connection = crate::hostedsessions::tests::in_memory_with_a_runner(
         runner.clone(),
         runner,
-        &world._runtime,
+        world.runtime(),
     )
     .to_a_pool(FRESH);
     let link = connection
@@ -1091,8 +1299,18 @@ fn a_start_on_a_runner_too_slow_to_say_what_it_holds_says_what_helps() {
 }
 
 /// A runner that takes its time over a list of what it holds, as the look through a very large
-/// image can.
-struct SlowToList;
+/// image can: it lists nothing until its gate opens, as the test ends ([`SlowToList::new`]).
+#[derive(Clone)]
+struct SlowToList(Gate);
+
+impl SlowToList {
+    /// A runner slow to list, and what lets it list as the test ends.
+    fn new() -> (SlowToList, OpensAtTheEnd) {
+        let gate = Gate::default();
+        gate.shut();
+        (SlowToList(gate.clone()), OpensAtTheEnd(gate))
+    }
+}
 
 impl purlis_host::Code for SlowToList {
     fn take(
@@ -1129,7 +1347,7 @@ impl purlis_host::Code for SlowToList {
         (Vec<purlis_session_protocol::session::RepoHeld>, Vec<String>),
         purlis_session_protocol::session::Refusal,
     > {
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        self.0.wait();
         Ok((Vec::new(), Vec::new()))
     }
 }
@@ -1139,16 +1357,17 @@ impl purlis_host::Code for SlowToList {
 #[test]
 fn a_check_the_runner_does_not_finish_in_time_says_why_and_what_helps() {
     let world = World::new();
+    let (slow, _lists_at_the_end) = SlowToList::new();
     let runner = Hosting::running_with(
         crate::sessionhost::Composes::as_the_tests_ship(),
         StandIns::default(),
     )
     .keeping_projects_in(world.projects.clone())
-    .moving_code_with(SlowToList);
+    .moving_code_with(slow);
     let connection = crate::hostedsessions::tests::in_memory_with_a_runner(
         runner.clone(),
         runner,
-        &world._runtime,
+        world.runtime(),
     )
     .to_a_pool(FRESH);
     let link = connection

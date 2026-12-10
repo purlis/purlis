@@ -1,0 +1,592 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The runner's link, and what goes wrong with it, on paused time** (#9344, D0 of #9337): what
+//! [`super::World`] holds between its relay and the pool's runner, so every test of a send that
+//! meets a fault goes through the window's own send, real git at both ends. Each fault is one
+//! call:
+//!
+//! - [`Faults::cuts_after`] ends the runner's link once that many more bytes have gone toward
+//!   the runner, and [`Faults::cuts_the_link`] ends it now;
+//! - [`Faults::cuts_the_link`] alone leaves the relay linking again,
+//!   [`Faults::still_linking_because`] tells it why, and [`Faults::links_again`] brings up a new
+//!   link, which the relay carries over to and tells the window `link_back`;
+//! - [`Faults::runner_stops`] ends the link as a runner that stopped would, and the window's
+//!   send asks the connector ([`Faults::connector`]) how it stands, as Docker's `inspect` says
+//!   it ([`purlis_core::dockerpool::stopped`]);
+//! - [`Versions`] stands in an older relay (the version the window's link to its host speaks,
+//!   and how that relay said a dropped link) or an older peer (the version the relay's link to
+//!   the runner speaks);
+//! - and a test on paused time builds its world with [`super::World::on_paused_time`], so a wait
+//!   is moved past with [`tokio::time::advance`], never slept.
+//!
+//! The relay keeps a set of links to the runner for every window linked through it, so a world
+//! holds more than one window ([`super::World::another_window`]); each fault is every link's.
+//!
+//! A cut at a byte of the bundle itself, apart from the link's framing, is E3c's (#9337): it
+//! resumes from one.
+//!
+//! Each test here pins what happens today; the phases after it (P2, P3) turn them over.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use purlis_host::{Hosting, Relay};
+use purlis_session_protocol::hostlink::{Down, Linked, Links};
+use purlis_session_protocol::link::{self, ProvenDevice};
+use purlis_session_protocol::session::{self, Answer, Command, Peer, Pushed, Refusal, Since};
+use purlis_session_protocol::version::{Speaks, Version};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{Notify, mpsc};
+
+use super::World;
+use crate::hostedsessions::RunnerStands;
+
+/// **How the runner's container stands, as its connector reads it** (`docker inspect`'s
+/// `State`): what P2 asks at a link's end, before any wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stands {
+    /// Running.
+    Running,
+    /// Stopped by the kernel for going past its memory limit: exit 137, `OOMKilled`.
+    OutOfMemory,
+    /// Its program ended on its own, with this exit code.
+    Exited(i64),
+}
+
+/// **The versions each link of the world speaks**: the window's link to its own host, the
+/// relay (an older relay is one whose link to the window answers an older version), and the
+/// relay's link to the runner (an older peer, as the runner sees it).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Versions {
+    pub(super) relay: Version,
+    pub(super) peer: Version,
+}
+
+impl Default for Versions {
+    fn default() -> Self {
+        Versions {
+            relay: session::VERSION,
+            peer: session::VERSION,
+        }
+    }
+}
+
+/// The version from which a relay says a command it handed on and had no answer to is
+/// `not_answered`, where it said `not_started` before (1.101, #3833).
+const SAYS_NOT_ANSWERED: Version = Version {
+    major: 1,
+    minor: 101,
+};
+
+/// No cut: what [`Faults::cuts_after`] holds until a test sets one.
+const NO_CUT: u64 = u64::MAX;
+
+/// One window's links to the runner, as the relay keeps them: where it is told of each, and what
+/// cuts the one that is up.
+struct Kept {
+    told: mpsc::Sender<Linked>,
+    cut: Arc<Notify>,
+}
+
+/// **The runner's links, in the test's hands**: every link the world's relay keeps to the pool's
+/// runner, and how the runner stands.
+pub(super) struct Faults {
+    runner: Hosting,
+    peer: Version,
+    /// How many more bytes may go toward the runner, over any of its links, before the link
+    /// carrying them is cut: [`NO_CUT`] where none is set.
+    left: Arc<AtomicU64>,
+    kept: Mutex<Vec<Kept>>,
+    stands: Mutex<Stands>,
+    /// How many times the window asked the connector how the runner stands.
+    asked: AtomicUsize,
+}
+
+impl Faults {
+    pub(super) fn new(runner: Hosting, peer: Version) -> Arc<Faults> {
+        Arc::new(Faults {
+            runner,
+            peer,
+            left: Arc::new(AtomicU64::new(NO_CUT)),
+            kept: Mutex::new(Vec::new()),
+            stands: Mutex::new(Stands::Running),
+            asked: AtomicUsize::new(0),
+        })
+    }
+
+    /// **The relay to the runner, as the window's host is one**: it keeps links of its own to
+    /// the runner for each client link, a window's own and each of its projects', as many as
+    /// come, told up by this test.
+    pub(super) fn relay(self: &Arc<Self>, relay: Version) -> Answering {
+        let faults = Arc::clone(self);
+        Answering {
+            relay: Relay::kept(Arc::new(move || {
+                let (told, links) = mpsc::channel(4);
+                let at = {
+                    let mut kept = faults.kept.lock().unwrap();
+                    kept.push(Kept {
+                        told,
+                        cut: Arc::new(Notify::new()),
+                    });
+                    kept.len() - 1
+                };
+                let faults = Arc::clone(&faults);
+                tokio::spawn(async move { faults.link_up(at).await });
+                Links::told_by(links)
+            })),
+            says_not_answered: relay >= SAYS_NOT_ANSWERED,
+        }
+    }
+
+    /// A new link from the relay to the runner for the window's link `at`, through a line this
+    /// test holds, told to the relay as up.
+    async fn link_up(&self, at: usize) {
+        let (told, cut) = {
+            let kept = self.kept.lock().unwrap();
+            (kept[at].told.clone(), Arc::clone(&kept[at].cut))
+        };
+        let (relays, relays_far) = tokio::io::duplex(1 << 20);
+        let (runners_far, runners) = tokio::io::duplex(1 << 20);
+        tokio::spawn(a_line(relays_far, runners_far, Arc::clone(&self.left), cut));
+        let (link, served) = tokio::join!(
+            link::connect_as_a_device(relays, Speaks::new([self.peer])),
+            link::serve_as_a_device(runners, session::speaks(), ProvenDevice::stand_in())
+        );
+        let (Ok(link), Ok(served)) = (link, served) else {
+            return;
+        };
+        tokio::spawn(session::serve(served, self.runner.clone(), None));
+        // A window's link that ended has no relay to tell.
+        let _ = told.send(Linked::Up(Box::new(link))).await;
+    }
+
+    /// **The runner's links end once `bytes` more have gone toward the runner**, over any of
+    /// them: what each carries, its framing and every command with the bundles.
+    pub(super) fn cuts_after(&self, bytes: u64) {
+        self.left.store(bytes, Ordering::SeqCst);
+    }
+
+    /// **The runner's links end now**, and the relay is left linking again until
+    /// [`Faults::links_again`].
+    pub(super) fn cuts_the_link(&self) {
+        for kept in self.kept.lock().unwrap().iter() {
+            kept.cut.notify_one();
+        }
+    }
+
+    /// **The relay is told why it is linking again**, as a kept link tells it of a try that
+    /// failed: the window hears it in `link_down`.
+    pub(super) async fn still_linking_because(&self, why: &str) {
+        let told: Vec<_> = self
+            .kept
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|kept| kept.told.clone())
+            .collect();
+        for told in told {
+            let _ = told.send(Linked::Down(Down::because(why))).await;
+        }
+    }
+
+    /// **A new link to the runner comes up for each window's link**: the relay carries it over
+    /// to it, and tells the window `link_back`.
+    pub(super) async fn links_again(&self) {
+        let links = {
+            let mut kept = self.kept.lock().unwrap();
+            for kept in kept.iter_mut() {
+                kept.cut = Arc::new(Notify::new());
+            }
+            kept.len()
+        };
+        for at in 0..links {
+            self.link_up(at).await;
+        }
+    }
+
+    /// **The runner's container stops as `stands` says, which ends its links**, and the relay's
+    /// tries to link again fail, as a kept link tells it: its connector says how it stands when
+    /// asked ([`Faults::connector`]).
+    pub(super) async fn runner_stops(&self, stands: Stands) {
+        *self.stands.lock().unwrap() = stands;
+        self.cuts_the_link();
+        self.still_linking_because("the runner's container is not running")
+            .await;
+    }
+
+    /// **What `docker inspect` says of the runner's container**: the shape the Docker
+    /// connector reads ([`purlis_core::dockerpool::stopped`]).
+    fn inspected(&self) -> serde_json::Value {
+        let state = match *self.stands.lock().unwrap() {
+            Stands::Running => serde_json::json!({"Running": true, "OOMKilled": false,
+                "ExitCode": 0, "Error": ""}),
+            Stands::OutOfMemory => serde_json::json!({"Running": false, "OOMKilled": true,
+                "ExitCode": 137, "Error": ""}),
+            Stands::Exited(code) => serde_json::json!({"Running": false, "OOMKilled": false,
+                "ExitCode": code, "Error": ""}),
+        };
+        serde_json::json!([{ "State": state }])
+    }
+
+    /// **The runner's connector, as the window's send asks it**: how its container stands, read
+    /// from what `docker inspect` says of it, each ask counted.
+    pub(super) fn connector(self: &Arc<Self>) -> RunnerStands {
+        let faults = Arc::clone(self);
+        Arc::new(move || {
+            faults.asked.fetch_add(1, Ordering::SeqCst);
+            purlis_core::dockerpool::stopped(&faults.inspected())
+        })
+    }
+
+    /// How many times the window asked the connector.
+    pub(super) fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+/// **The world's relay, answering as its version did**: a relay before 1.101 said a command it
+/// handed on and had no answer to was `not_started`; this relay says `not_answered`.
+#[derive(Clone)]
+pub(super) struct Answering {
+    relay: Relay,
+    says_not_answered: bool,
+}
+
+impl session::Host for Answering {
+    async fn call(&self, command: Command, peer: &Peer) -> Result<Answer, Refusal> {
+        let answer = self.relay.call(command, peer).await;
+        match answer {
+            Err(refusal) if !self.says_not_answered && refusal.code == session::NOT_ANSWERED => {
+                Err(Refusal {
+                    code: session::NOT_STARTED.into(),
+                    ..refusal
+                })
+            }
+            answer => answer,
+        }
+    }
+
+    fn elicits_a_secret(
+        &self,
+        chat: &str,
+        ask: &str,
+    ) -> impl std::future::Future<Output = bool> + Send {
+        self.relay.elicits_a_secret(chat, ask)
+    }
+
+    fn link_ended(&self, peer: &Peer) -> impl std::future::Future<Output = ()> + Send {
+        self.relay.link_ended(peer)
+    }
+
+    fn answered(&self, word: &'static str, waited: Duration, ran: Duration) {
+        self.relay.answered(word, waited, ran);
+    }
+
+    fn subscribe(
+        &self,
+        since: Since,
+        peer: &Peer,
+    ) -> impl std::future::Future<Output = Result<mpsc::Receiver<Pushed>, Refusal>> + Send {
+        self.relay.subscribe(since, peer)
+    }
+}
+
+/// **The line between the relay and the runner**: every byte both ways, until `left` runs out
+/// of bytes toward the runner or `cut` is told. Then both ends are let go of, which each reads as
+/// its link's end.
+async fn a_line(
+    relays: tokio::io::DuplexStream,
+    runners: tokio::io::DuplexStream,
+    left: Arc<AtomicU64>,
+    cut: Arc<Notify>,
+) {
+    let (mut from_relay, mut to_relay) = tokio::io::split(relays);
+    let (mut from_runner, mut to_runner) = tokio::io::split(runners);
+    let toward_runner = async {
+        let mut chunk = vec![0u8; 8 * 1024];
+        loop {
+            let read = match from_relay.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(read) => read as u64,
+            };
+            // Taken from what is left in one step, so lines that carry bytes at once never
+            // take more than it holds between them.
+            let before = left.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                (left != NO_CUT).then(|| left - left.min(read))
+            });
+            let may = before.map_or(read, |before| before.min(read));
+            if to_runner.write_all(&chunk[..may as usize]).await.is_err() {
+                return;
+            }
+            if before.is_ok_and(|before| before == may) {
+                return;
+            }
+        }
+    };
+    let toward_relay = tokio::io::copy(&mut from_runner, &mut to_relay);
+    tokio::select! {
+        () = toward_runner => {}
+        _ = toward_relay => {}
+        () = cut.notified() => {}
+    }
+}
+
+/// **2026-12-09's failure, as it is today** (D9.4 of #9337): the relay's link to the runner
+/// ends while the runner takes the code it had whole, and the window's send says the code did
+/// not reach the runner, as the relay was not answered. P2's pull request turns this over.
+#[tokio::test(start_paused = true)]
+async fn today_a_link_ended_under_take_code_says_not_answered() {
+    let world = World::on_paused_time().await;
+    world.taken.hold();
+
+    let mut sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    world.taken.taking(&mut sending).await;
+    world.faults.cuts_the_link();
+    let said = sending
+        .await
+        .unwrap()
+        .expect_err("the link ended under the take");
+
+    assert!(said.contains("did not reach the runner"), "{said}");
+    assert!(said.contains("did not answer"), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_ANSWERED)),
+        "{said}"
+    );
+    assert_eq!(world.taken.bundles(), 1, "the runner had it all");
+}
+
+/// **A link cut part way through a send** (#9344): the relay's link to the runner ends once
+/// 16 KiB more have gone toward it, under a start's send of a bundle larger than that. Today
+/// the window says the code did not reach the runner, and the runner takes nothing.
+#[tokio::test(start_paused = true)]
+async fn a_link_cut_part_way_through_a_send_takes_nothing_and_says_not_answered() {
+    let world = World::on_paused_time().await;
+    world.holds_bytes_that_do_not_compress(256 * 1024);
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    world.faults.cuts_after(16 * 1024);
+
+    let said = world
+        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect_err("cut part way");
+
+    assert!(said.contains("did not reach the runner"), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_ANSWERED)),
+        "{said}"
+    );
+    assert_eq!(world.taken.bundles(), 0, "the runner took nothing");
+}
+
+/// **The relay held linking again, an hour of paused time, then `link_back`** (#9344): while
+/// no link is up the window's send is refused as one nothing was started for, in the relay's
+/// words; once a new link is up the window's send lands.
+#[tokio::test(start_paused = true)]
+async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    world.faults.cuts_the_link();
+    world
+        .faults
+        .still_linking_because("the runner's machine did not answer")
+        .await;
+
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    let said = world
+        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect_err("no link to the runner");
+    assert!(said.contains("Runner not linked"), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_STARTED)),
+        "{said}"
+    );
+    assert_eq!(world.taken.bundles(), 0);
+
+    world.faults.links_again().await;
+    world
+        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect("sent once the link is back");
+    assert_eq!(world.taken.bundles(), 1);
+}
+
+/// **A runner that stopped, as its connector reads it** (#9344): the runner ran out of memory
+/// while it took the code, which ended its link. The window's send asks the connector, which
+/// says so; today the send says only that the relay was not answered.
+#[tokio::test(start_paused = true)]
+async fn today_a_runner_out_of_memory_under_a_take_says_only_not_answered() {
+    let world = World::on_paused_time().await;
+    world.taken.hold();
+
+    let mut sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    world.taken.taking(&mut sending).await;
+    world.faults.runner_stops(Stands::OutOfMemory).await;
+    let said = sending
+        .await
+        .unwrap()
+        .expect_err("the runner stopped under the take");
+
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_ANSWERED)),
+        "{said}"
+    );
+    assert_eq!(world.faults.asked(), 1, "the send asked the connector");
+    let stopped = (world.faults.connector())().expect("stopped");
+    assert!(stopped.oom_killed, "{stopped:?}");
+    assert!(!said.contains("memory"), "{said}");
+}
+
+/// **A runner still running is never asked after, and one that exited is said so by its
+/// connector** (#9344): a send that lands asks nothing; once the runner's program ends, the next
+/// send's link ends, and the connector says how it ended.
+#[tokio::test(start_paused = true)]
+async fn a_runner_that_exited_ends_the_next_send_and_its_connector_says_how() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect("sent");
+    assert_eq!(world.faults.asked(), 0, "a send that landed asks nothing");
+
+    world.faults.runner_stops(Stands::Exited(143)).await;
+    let said = world
+        .on_the_window(|world| World::starts_in_app(&world.sessions))
+        .await
+        .unwrap()
+        .expect_err("the runner's link ended");
+
+    assert!(said.contains("did not reach the runner"), "{said}");
+    assert_eq!(world.faults.asked(), 1, "{said}");
+    let stopped = (world.faults.connector())().expect("stopped");
+    assert_eq!((stopped.oom_killed, stopped.exit_code), (false, Some(143)));
+}
+
+/// **A take held while paused time moves on, then let go** (#9344): a held take is on a
+/// blocking thread, which keeps paused time from moving on by itself, so a test moves it with
+/// [`tokio::time::advance`]; the send waits through it and lands once the take is let go.
+#[tokio::test(start_paused = true)]
+async fn a_take_held_while_time_is_advanced_lands_once_let_go() {
+    let world = World::on_paused_time().await;
+    world.taken.hold();
+    let mut sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    world.taken.taking(&mut sending).await;
+
+    let before = tokio::time::Instant::now();
+    tokio::time::advance(Duration::from_secs(5)).await;
+    assert_eq!(before.elapsed(), Duration::from_secs(5));
+    assert!(!sending.is_finished(), "the take is still held");
+
+    world.taken.let_go();
+    sending.await.unwrap().expect("taken once let go");
+    assert_eq!(world.taken.bundles(), 1);
+}
+
+/// **Two windows through one relay** (#9344): each window's links are the relay's to keep, and
+/// a cut ends the links of both.
+#[tokio::test(start_paused = true)]
+async fn one_relay_holds_two_windows_and_a_cut_ends_both() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect("the first window sent");
+    let other = world.on_the_window(World::another_window).await.unwrap();
+    let other = Arc::new(other);
+    let again = Arc::clone(&other);
+    world
+        .on_the_window(move |_| again.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect("the second window sent");
+
+    world.faults.cuts_the_link();
+    world
+        .faults
+        .still_linking_because("the runner's machine did not answer")
+        .await;
+    let first = world
+        .on_the_window(|world| World::starts_in_app(&world.sessions))
+        .await
+        .unwrap();
+    let again = Arc::clone(&other);
+    let second = world
+        .on_the_window(move |_| World::starts_in_app(&again))
+        .await
+        .unwrap();
+
+    assert!(first.is_err_and(|said| said.contains("Runner not linked")));
+    assert!(second.is_err_and(|said| said.contains("Runner not linked")));
+}
+
+/// **An older peer** (#9344): the runner answers the relay's link as the version it speaks,
+/// here one before 1.54, so it names no clone's origin to the window.
+#[tokio::test(start_paused = true)]
+async fn a_runner_answers_an_older_peer_as_that_version() {
+    let older = World::speaking(Versions {
+        peer: Version {
+            major: 1,
+            minor: 53,
+        },
+        ..Versions::default()
+    })
+    .await;
+    let current = World::on_paused_time().await;
+    older.runner_holds_web();
+    current.runner_holds_web();
+
+    let (repos, origins) = older.on_the_window(World::clones).await.unwrap();
+    assert_eq!(repos, ["web"]);
+    assert!(origins.is_empty(), "{origins:?}");
+    let (_, origins) = current.on_the_window(World::clones).await.unwrap();
+    assert_eq!(
+        origins.get("web").map(String::as_str),
+        Some(super::RUNNERS_ORIGIN)
+    );
+}
+
+/// **An older relay reads a dropped link its own way** (#9344): through a relay before 1.101,
+/// whose link to the window speaks 1.100, the same link ended under `take_code` is said as a
+/// command that was not started, which the window takes at its word; through this build's relay
+/// it is `not_answered` ([`today_a_link_ended_under_take_code_says_not_answered`]).
+#[tokio::test(start_paused = true)]
+async fn an_older_relay_says_a_link_ended_under_take_code_was_not_started() {
+    let world = World::speaking(Versions {
+        relay: Version {
+            major: 1,
+            minor: 100,
+        },
+        ..Versions::default()
+    })
+    .await;
+    world.taken.hold();
+
+    let mut sending = world.on_the_window(|world| world.sessions.hold_with_the_code());
+    world.taken.taking(&mut sending).await;
+    world.faults.cuts_the_link();
+    let said = sending
+        .await
+        .unwrap()
+        .expect_err("the link ended under the take");
+
+    assert!(said.contains("did not reach the runner"), "{said}");
+    assert!(
+        said.ends_with(&format!("({})", session::NOT_STARTED)),
+        "{said}"
+    );
+    assert_eq!(world.taken.bundles(), 1, "the runner had it all");
+}
