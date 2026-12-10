@@ -11,11 +11,11 @@
 //! - **Refused:** every other action, `/milestone` included (a `%name` may be a group's
 //!   milestone, which the text cannot tell), and an allowed action whose arguments name a label by
 //!   id or another project's, a group, a bot's merge label, or anything the reader cannot classify.
-//! - **Read as GitLab reads it:** each line of the whole text, with every `\r` removed; a line in a
-//!   ```` ``` ```` block is no action. Anything else that looks like one is read as one: an indented
-//!   line, a line in a `~~~` fence, a fence that is never closed.
-//! - **The same on every path:** REST notes, issue and merge request bodies and edits, as JSON and as
-//!   a form, and GraphQL's note and description mutations.
+//! - **Every line is read:** a line in a code fence of any shape, an HTML block or a `>>>` quote is
+//!   read as any other, since GitLab's readers of blocks differ by version; so is a line past its
+//!   indent and any list or quote markers.
+//! - **The same on every path:** REST notes, note edits, issue and merge request bodies and edits,
+//!   as JSON and as a form, and GraphQL's note and description mutations.
 
 use purlis_core::forge::proxy::{Outcome, Refusal, TokenKind};
 use serde_json::json;
@@ -71,6 +71,24 @@ fn every_path(s: &Scene, text: &str) -> Vec<(&'static str, Outcome)> {
             ),
         ),
         (
+            "rest note edit",
+            s.send(
+                "PUT",
+                "gitlab.com",
+                "/api/v4/projects/42/issues/5/notes/7",
+                &json_body("body"),
+            ),
+        ),
+        (
+            "rest merge request note edit",
+            s.send(
+                "PUT",
+                "gitlab.com",
+                "/api/v4/projects/42/merge_requests/3/notes/7",
+                &json_body("body"),
+            ),
+        ),
+        (
             "rest issue",
             s.send(
                 "POST",
@@ -107,6 +125,12 @@ fn every_path(s: &Scene, text: &str) -> Vec<(&'static str, Outcome)> {
             "graphql issue description",
             gql(
                 "mutation($t:String!){ updateIssue(input:{projectPath:\"group/proj\", iid:\"5\", description:$t}){ errors } }",
+            ),
+        ),
+        (
+            "graphql merge request description",
+            gql(
+                "mutation($t:String!){ mergeRequestUpdate(input:{projectPath:\"group/proj\", iid:\"3\", description:$t}){ errors } }",
             ),
         ),
     ]
@@ -232,6 +256,8 @@ fn an_allowed_action_whose_arguments_name_another_project_or_an_id_is_refused() 
         "/label ~bug.",
         "/label ~\"bug",
         "/label ~\"\"",
+        "/label ~\"17\"",
+        "/label ~\"17 days\"",
         "/label ~\"ok\"~docs",
         "/label ~bug\u{200b}",
         "/label\u{200b}~bug",
@@ -247,6 +273,8 @@ fn an_allowed_action_whose_arguments_name_another_project_or_an_id_is_refused() 
         "/assign_reviewer @group/sub",
         "/assign_reviewer @alice,@bob",
         "/assign_reviewer @all",
+        "/assign_reviewer @ALL",
+        "/reviewer @All",
         "/assign_reviewer me",
         "/assign_reviewer @alice.",
         "/assign_reviewer @alice@example.com",
@@ -270,44 +298,73 @@ fn an_allowed_action_whose_arguments_name_another_project_or_an_id_is_refused() 
 }
 
 #[test]
-fn a_line_in_a_closed_backtick_fence_is_no_action_and_any_other_is_read_as_one() {
+fn a_refused_action_in_any_fence_html_or_quote_block_refuses_the_whole_text() {
     purlis_core::unsteered!();
     let s = scene();
-    // GitLab skips a block from a line opening with three backticks to the next line that is
-    // exactly three backticks, so nothing in it is an action.
     for text in [
         "Run this:\n```\n/move group/other\n```",
         "```sh\n/close\n/relate #4\n```\nDone.",
         "```\n/move group/other\n```\n/label ~bug",
+        "~~~\n/move group/other\n~~~",
+        "````\n/move group/other\n````",
+        "```\n/move group/other\n`````",
+        "```\n/move group/other\n   ```",
+        "  ```\n/move group/other\n  ```",
+        "``` a`b\n/move group/other\n```",
+        "```\r/move group/other\r```",
         "```\r\n/move group/other\r\n```",
+        "```\n/move group/other",
+        "<details>\n/move group/other\n</details>",
+        ">>>\n/move group/other\n>>>",
+        "    /move group/other",
+        "\t/close",
+        // A label a bot merges on, inside a fence.
+        "```\n/label ~automerge\n```",
+        "~~~\n/label ~\"ready to merge\"\n~~~",
+    ] {
+        refused_everywhere(&s, text);
+    }
+}
+
+#[test]
+fn an_allowed_action_in_a_fence_is_carried() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for text in [
+        "```\n/label ~bug\n```",
+        "~~~\n/estimate 1h\n~~~",
+        "<details>\n/assign_reviewer @alice\n</details>",
     ] {
         carried_everywhere(&s, text);
     }
-    // Every other place a line may sit is read as GitLab reads it, or more strictly.
+}
+
+#[test]
+fn an_action_a_list_item_or_a_quote_opens_with_is_read_as_one() {
+    purlis_core::unsteered!();
+    let s = scene();
     for text in [
-        // A fence never closed hides nothing.
-        "```\n/move group/other",
-        // Nor does one closed on a line with more after it.
-        "```\n/move group/other\n``` \n",
-        // Nor a tilde fence, nor an indented one: GitLab reads only three backticks at a line's start.
-        "~~~\n/move group/other\n~~~",
-        "  ```\n/move group/other\n  ```",
-        // An action after the fence is read.
-        "```\nx\n```\n/move group/other",
-        // An empty fence opens no block, so its closing line opens one that is never closed.
-        "```\n```\n/move group/other",
-        // An indented action GitLab skips is still read as one.
-        "  /move group/other",
-        "\t/close",
-        // An HTML block or a `>>>` quote, which GitLab skips, is read all the same.
-        "<details>\n/move group/other\n</details>",
-        ">>>\n/move group/other\n>>>",
-        // An HTML block that swallows a fence's opening line leaves the rest outside any block.
-        "<a>\n```\n</a>\n/move group/other\n```",
-        // A quote block that swallows a fence's opening line does the same.
-        ">>>\n```\n>>>\n/move group/other\n```",
+        "- /close",
+        "* /close",
+        "+ /move group/other",
+        "1. /close",
+        "2) /close",
+        "- [ ] /close",
+        "> /close",
+        ">/close",
+        "> > /move group/other",
+        "> - /close",
+        "Notes:\n\n- /close",
     ] {
         refused_everywhere(&s, text);
+    }
+    for text in [
+        "- /label ~bug",
+        "> /estimate 1h",
+        "- see /docs/path",
+        "> a/b",
+    ] {
+        carried_everywhere(&s, text);
     }
 }
 

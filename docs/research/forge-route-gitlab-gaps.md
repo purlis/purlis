@@ -24,7 +24,8 @@ mutation half is carried: a merge request's own milestone mutation places its mi
 **Amended 2026-12-10 by G9b-C** (the person's ruling on #7795). Row 31 stays "differently", but
 narrower: a GitLab quick action that only changes the item it is written on (`/label`,
 `/unlabel`, `/assign_reviewer` or `/reviewer`, `/estimate`, each with arguments of one strict
-shape) is carried, and a line in a closed backtick block is not read as one. `/milestone` stays
+shape) is carried. Every line is still read, one in a code block, an HTML block, a `>>>` quote,
+a list item or a quote included: GitLab's readers of blocks differ by version. `/milestone` stays
 refused: the text cannot say whether a `%name` is the project's milestone or a group's. The
 counts do not move. Citations in row 31 are read from the G9b-C branch at `2a8cf5faec`.
 
@@ -76,7 +77,7 @@ The frequency is judged from the work, not measured: no log of GitLab chats exis
 1. **A comment or description with a line that opens like a command is refused** (row 31,
    `QuickAction`). *Narrowed by G9b-C, 2026-12-10:* `/label` and `/unlabel` with labels by name,
    `/assign_reviewer` (or `/reviewer`) with `@username`s and `/estimate` with a duration are
-   carried, and a line in a closed backtick block is not read; every other action, `/milestone`
+   carried, and every line is still read, in a code block or not; every other action, `/milestone`
    included, still refuses the whole text. What follows is the first pass's reading. Every note, MR description and issue body on GitLab is read for GitLab's quick
    actions, and any one refuses the write, including in a code block and including lines that
    only look like one. GitHub refuses only merge commands. Every comment a chat writes is exposed
@@ -180,7 +181,7 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 | 28 | Open | `rest.rs:828` | `rest.rs:869`. A parent or epic key is `OtherRepo` (`rest.rs:1280`) | Same |
 | 29 | Edit, close, reopen | `rest.rs:829` | `rest.rs:870` | Same |
 | 30 | Comment, edit a comment, read comments | `rest.rs:830`–`831`, `:899` | Notes (`rest.rs:871`–`872`, `:933`) | Same |
-| 31 | What a comment's or a body's text may say | Merge commands refused: `MergeCommand` (`rest.rs:1312`) | The same, and any quick action but `/label`, `/unlabel`, `/assign_reviewer` (`/reviewer`) and `/estimate` with arguments of their strict shape, outside a closed backtick block: `QuickAction` (`rest.rs:1320`, `graphql.rs:1834`; `commands.rs:132`, `:253`) | Differently |
+| 31 | What a comment's or a body's text may say | Merge commands refused: `MergeCommand` (`rest.rs:1312`) | The same, and any quick action but `/label`, `/unlabel`, `/assign_reviewer` (`/reviewer`) and `/estimate` with arguments of their strict shape, on any line, a code block's included: `QuickAction` (`rest.rs:1320`, `graphql.rs:1834`; `commands.rs:133`, `:178`) | Differently |
 | 32 | Add and remove labels | Their own routes (`rest.rs:832`–`833`) | Inside the issue's or MR's `PUT` (`rest.rs:870`). Labels by id are `LabelById` on both | Differently |
 | 33 | Sub-issues, blocked-by | `rest.rs:1352`, `:1387` | Issue links not on the write list: `NotOnList`. Epic or parent keys: `OtherRepo` (`rest.rs:1280`). *Since G9b-G:* a link to an issue of the recorded project is carried (`check_issue_link`); one to another project is `OtherRepo`; reading and removing links stay `NotOnList` (the link id can't be placed) | Same (adding) |
 | 34 | Create and update by GraphQL | `graphql.rs:181` | `createIssue`, `updateIssue` by project path (`graphql.rs:202`) | Same |

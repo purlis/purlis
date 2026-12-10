@@ -124,104 +124,52 @@ const LABEL_ACTIONS: &[&str] = &["label", "unlabel", "relabel"];
 /// project's milestones and its groups', and the text cannot say which one it names. So is an
 /// allowed action whose arguments the strict reading does not take.
 ///
-/// The text is read as `Gitlab::QuickActions::Extractor` reads it, with every `\r` deleted, a
-/// line of a closed backtick block skipped ([`lines_outside_code`]) and every other line read.
-/// It is read a second time with each `\r` taken as a line break, and each line is also read in
-/// pieces at every break in [`LINE_BREAKS`], so no line another reader splits is skipped. Those
-/// readings only add refusals. A line is read with its indent left off, which GitLab does not.
+/// Every line is read, a line in a code block, an HTML block or a `>>>` quote included: GitLab's
+/// readers of a text's blocks differ from one version to the next and from any reading here, so a
+/// line one of them skips may be one another runs. Lines end at every break in [`LINE_BREAKS`],
+/// and the text is read again with every `\r` deleted, as GitLab deletes them
+/// (`content.delete!("\r")`). A line is read past its indent and any list or quote markers
+/// ([`past_markers`]).
 pub(crate) fn has_quick_action(text: &str) -> bool {
-    has_refused_line(&text.replace('\r', ""))
-        || (text.contains('\r') && has_refused_line(&text.replace('\r', "\n")))
+    has_refused_line(text) || (text.contains('\r') && has_refused_line(&text.replace('\r', "")))
 }
 
 fn has_refused_line(text: &str) -> bool {
-    lines_outside_code(text).into_iter().any(|line| {
-        std::iter::once(line)
-            .chain(line.split(LINE_BREAKS))
-            .any(is_refused_action)
-    })
+    text.split(LINE_BREAKS)
+        .any(|line| is_refused_action(past_markers(line)))
 }
 
-/// The lines of `text` GitLab reads for quick actions: each `\n`-ended line but those of a code
-/// block. Its extractor's regex tries, at each line's start, a code block (a line opening with
-/// three backticks, to the first later line that is exactly three backticks, with something
-/// between), an HTML block and a `>>>` quote, in that order, and skips what it matches. The last
-/// two are found here only so that a line they swallow is not taken to open a code block; their
-/// lines are read all the same.
-fn lines_outside_code(text: &str) -> Vec<&str> {
-    let bytes = text.as_bytes();
-    let mut lines = Vec::new();
-    let mut at = 0;
-    while at <= text.len() {
-        let rest = &bytes[at..];
-        let block = if rest.starts_with(b"```") {
-            block_end(bytes, at, b"\n```").map(|end| (end, true))
-        } else if rest.starts_with(b">>>") {
-            block_end(bytes, at, b"\n>>>").map(|end| (end, false))
-        } else if rest.starts_with(b"<") {
-            html_block_end(bytes, at).map(|end| (end, false))
-        } else {
-            None
-        };
-        let end = match block {
-            Some((end, true)) => end,
-            Some((end, false)) => {
-                lines.extend(text[at..end].split('\n'));
-                end
-            }
-            None => {
-                let end = find_at(bytes, at, b"\n").unwrap_or(text.len());
-                lines.push(&text[at..end]);
-                end
-            }
-        };
-        at = end + 1;
-    }
-    lines
-}
-
-/// Where the first index at or after `from` holding `needle` is. Each needle is ASCII and starts
-/// with `\n` or is `\n`, so the index is a character's start.
-fn find_at(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    bytes
-        .get(from..)?
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|n| from + n)
-}
-
-/// The end of a block opened by three marks at `start` and closed by `close` (`\n` and the same
-/// three) alone on its line, with at least one character between: `^```.+?\n```$` and
-/// `^>>>.+?\n>>>$`, read lazily as Ruby does. `None` when it is never closed.
-fn block_end(bytes: &[u8], start: usize, close: &[u8]) -> Option<usize> {
-    let mut from = start + 4;
-    while let Some(q) = find_at(bytes, from, close) {
-        let end = q + close.len();
-        if bytes.get(end).is_none_or(|b| *b == b'\n') {
-            return Some(end);
-        }
-        from = q + 1;
-    }
-    None
-}
-
-/// The end of an HTML block at `start`: `^<[^>]+?>\n.+?\n<\/[^>]+?>$`, read lazily as Ruby does.
-fn html_block_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let open = find_at(bytes, start + 1, b">")?;
-    if open < start + 2 || bytes.get(open + 1) != Some(&b'\n') {
-        return None;
-    }
-    let mut from = open + 3;
-    while let Some(q) = find_at(bytes, from, b"\n</") {
-        if let Some(close) = find_at(bytes, q + 3, b">")
-            && close > q + 3
-            && bytes.get(close + 1).is_none_or(|b| *b == b'\n')
+/// `line` past its indent and any Markdown list or quote markers before its text (`- `, `* `,
+/// `+ `, `1. `, `1) `, `>`, and a task's `[ ]` or `[x]`), so a quick action a list item or a quote
+/// opens with is read as one.
+fn past_markers(line: &str) -> &str {
+    let mut rest = line.trim_start();
+    loop {
+        let after = if let Some(after) = rest.strip_prefix('>') {
+            after
+        } else if let Some(after) = rest
+            .strip_prefix(['-', '*', '+'])
+            .filter(|after| after.starts_with(char::is_whitespace))
         {
-            return Some(close + 1);
-        }
-        from = q + 1;
+            after
+        } else if let Some(after) = rest
+            .strip_prefix(|c: char| c.is_ascii_digit())
+            .map(|after| after.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .and_then(|after| after.strip_prefix(['.', ')']))
+            .filter(|after| after.starts_with(char::is_whitespace))
+        {
+            after
+        } else if let Some(after) = ["[ ]", "[x]", "[X]", "[~]"]
+            .iter()
+            .find_map(|box_| rest.strip_prefix(box_))
+            .filter(|after| after.starts_with(char::is_whitespace))
+        {
+            after
+        } else {
+            return rest;
+        };
+        rest = after.trim_start();
     }
-    None
 }
 
 /// Whether `line` is a quick action that is not carried. A line is one when, past its indent, it
@@ -264,8 +212,8 @@ fn is_carried(word: &str, args: &str) -> bool {
 }
 
 /// Whether `args` is one or more labels by name, each `~name` (ASCII letters, digits, `_` and
-/// `-`, not opening with a digit, which GitLab may read as an id) or `~"name"` (those and spaces
-/// and `:`, for a scoped label), apart by spaces, and none a label a bot merges on. A project's
+/// `-`) or `~"name"` (those and spaces and `:`, for a scoped label), neither opening with a digit,
+/// which GitLab may read as an id, apart by spaces, and none a label a bot merges on. A project's
 /// prefix (`grp/proj~x`), a label by id (`~17`), a comma, punctuation GitLab may leave off
 /// (`~x.`) and anything else are refused.
 fn label_args(args: &str) -> bool {
@@ -283,6 +231,7 @@ fn label_args(args: &str) -> bool {
             };
             let name = &quoted[..close];
             if name.trim().is_empty()
+                || name.starts_with(|c: char| c.is_ascii_digit())
                 || !name
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | ':'))
