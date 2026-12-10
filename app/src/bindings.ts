@@ -12943,17 +12943,28 @@ export type LockRow = {
 	forge: LockForge,
 	host: string,
 	repo: string,
-	/**  The login chats act as here: the person's sign-in, through the route. */
-	who_acts: string,
+	/**
+	 *  The login chats act as here: the person's sign-in, through the route. None where no
+	 *  account serves the repo.
+	 */
+	who_acts: string | null,
 	state: LockShownState,
+	/**
+	 *  Whether the person's own sign-in can bypass the forge's protection here
+	 *  ([`Gap::PersonCanBypass`]): the forge then does not stop a chat acting with it.
+	 */
+	person_can_bypass: boolean,
 	/**  Open gaps first, then the accepted ones. */
 	gaps: LockGap[],
 	/**  What the lock does not close, as information. */
 	residuals: string[],
-	/**  Why it could not be read, for [`LockShownState::CannotRead`]. */
+	/**
+	 *  Why it could not be read ([`LockShownState::CannotRead`]), or why it is not read
+	 *  ([`LockShownState::NotRead`]).
+	 */
 	why: string | null,
-	/**  When the forge was read, RFC 3339. */
-	read_at: string,
+	/**  When the forge was read, RFC 3339; none where it is not read. */
+	read_at: string | null,
 };
 
 /**  A repo's lock state, as the row names it. */
@@ -12965,7 +12976,12 @@ export type LockShownState =
 /**  A gap the person has not accepted. */
 "not_locked" | 
 /**  The forge's protection could not be read. */
-"cannot_read";
+"cannot_read" | 
+/**
+ *  purlis does not read this repo's lock: no account serves it to a chat, or purlis cannot
+ *  name it. [`LockRow::why`] says which.
+ */
+"not_read";
 
 /**
  *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they

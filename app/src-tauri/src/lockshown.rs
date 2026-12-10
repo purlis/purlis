@@ -161,10 +161,7 @@ pub async fn lock_shown(
 }
 
 /// The repos confirmed for a clone of `project`, each with the account that serves it.
-fn confirmed_for_the_project(
-    project: &std::path::Path,
-    config: std::path::PathBuf,
-) -> Vec<Served> {
+fn confirmed_for_the_project(project: &std::path::Path, config: std::path::PathBuf) -> Vec<Served> {
     crate::forgeroute::prod::ConfirmedRecorded::new(config)
         .confirmed_with_serving(project)
         .into_iter()
@@ -258,13 +255,10 @@ fn row(
     // Acceptances are bound to the repo the forge identifies, never to its path alone: facts
     // with no id (a read that failed) have none.
     let accepted = match last.facts.repo_id() {
-        Some(repo_id) => stores
-            .accepted
-            .gaps(place, repo_id)
-            .unwrap_or_else(|why| {
-                tracing::info!("purlis: a repo's accepted lock gaps could not be read: {why}");
-                Vec::new()
-            }),
+        Some(repo_id) => stores.accepted.gaps(place, repo_id).unwrap_or_else(|why| {
+            tracing::info!("purlis: a repo's accepted lock gaps could not be read: {why}");
+            Vec::new()
+        }),
         None => Vec::new(),
     };
     shown(served, account, &last, &lock::read(&last.facts, &accepted))

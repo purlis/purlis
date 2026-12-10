@@ -106,9 +106,7 @@ export const EachState: Story = {
 export const NoRepoYet: Story = {
   play: async ({ canvas }) => {
     const group = await canvas.findByRole("region", { name: "Repo locks" });
-    await expect(
-      await within(group).findByText(NO_REPO_YET),
-    ).toBeVisible();
+    await expect(await within(group).findByText(NO_REPO_YET)).toBeVisible();
     await expect(within(group).queryByRole("button")).toBeNull();
   },
 };

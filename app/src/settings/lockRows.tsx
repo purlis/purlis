@@ -52,7 +52,8 @@ const STATE_VARIANT: Record<LockShownState, BadgeVariant> = {
 export const STATE_SAYS = {
   locked: "The forge stops a chat from changing the default branch or a tag here.",
   locked_except: "The forge stops a chat here, except through the gaps below, each accepted.",
-  locked_except_bypass: "The forge does not stop your sign-in here; purlis's route and your press do.",
+  locked_except_bypass:
+    "The forge does not stop your sign-in here; purlis's route and your press do.",
   not_locked: "Not fully locked. Each open gap below is a way past the forge's protection.",
   not_locked_bypass:
     "The forge does not stop a chat here: your sign-in can bypass it. Each open gap below is another way past it.",

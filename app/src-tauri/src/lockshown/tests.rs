@@ -496,7 +496,10 @@ fn a_repo_no_account_serves_has_a_row_that_says_why_and_is_never_read() {
         for (not, says) in [
             (NotServing::Unchosen, "account is chosen for this repo"),
             (NotServing::SignedOut, "is signed out"),
-            (NotServing::ApplicationChanged, "through another application"),
+            (
+                NotServing::ApplicationChanged,
+                "through another application",
+            ),
             (NotServing::NotAdmitted, "its clone is not one you trusted"),
             (
                 NotServing::CannotTell("the trust list is unreadable".to_owned()),
@@ -522,7 +525,10 @@ fn a_repo_no_account_serves_has_a_row_that_says_why_and_is_never_read() {
             assert_eq!(row.who_acts, None);
             assert_eq!(row.read_at, None);
             assert!(row.residuals.is_empty());
-            assert!(answers.asked().is_empty(), "a repo no account serves is never read");
+            assert!(
+                answers.asked().is_empty(),
+                "a repo no account serves is never read"
+            );
         }
     }
 }
@@ -551,7 +557,10 @@ fn a_repo_served_on_one_clone_and_not_another_has_the_served_row_alone() {
 #[test]
 fn a_repo_purlis_cannot_name_has_a_row_that_says_so() {
     let odd = served(Kind::GitHub, "no-owner");
-    assert!(place_of(&odd).is_err(), "the stand-in is a path no place takes");
+    assert!(
+        place_of(&odd).is_err(),
+        "the stand-in is a path no place takes"
+    );
     let dir = tempfile::tempdir().expect("a folder");
     let answers = Answers::with(locked);
 

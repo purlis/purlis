@@ -271,7 +271,11 @@ impl ConfirmedRecorded {
     pub fn confirmed_with_serving(
         &self,
         project: &Path,
-    ) -> Vec<(ConfirmedRepo, PathBuf, Result<accounts::ForgeAccount, NotServing>)> {
+    ) -> Vec<(
+        ConfirmedRepo,
+        PathBuf,
+        Result<accounts::ForgeAccount, NotServing>,
+    )> {
         let listed = accounts::listed(&self.config_root).unwrap_or_default();
         self.confirmed_for(project)
             .into_iter()
