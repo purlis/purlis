@@ -46,7 +46,11 @@
 //! **The words that close an item ride in the block** (W14, #739). A member whose branch a start
 //! of work cut ([`crate::work::start`]) is handed its [`Closing`], and the line (`Closes #12`) is
 //! written inside the block, under its table: a re-push rewrites the block, so the line is there
-//! once and never twice. A description that already says it outside the block gets no second.
+//! once and never twice. A push not handed a closing keeps the line the block already holds, so
+//! a plain `purlis change push` (or the window's Push) after a start never strips it; one handed
+//! a closing for that member writes the closing it was handed. A description that already says
+//! it outside the block, in its prose (not in a code fence or an HTML comment, which neither
+//! forge reads), gets no second.
 //!
 //! **The block is charter's; the rest of the description is not.** Charter writes only
 //! between [`BLOCK_BEGIN`] and [`BLOCK_END`]. A request whose description lacks exactly one
@@ -136,24 +140,84 @@ impl Reached {
 /// work names the repo and branch it cut, and the line its request carries ([`push_closing_with`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Closing {
-    /// The repository's path on its forge: `owner/name`, or a GitLab namespace.
-    pub path: String,
+    /// The repository, its forge and host with it: a mirror at the same path on another host is
+    /// another repo, whose issue `#12` is not this one's.
+    pub repo: Repo,
     pub branch: String,
     /// `Closes #12`.
     pub line: String,
 }
 
 impl Closing {
-    /// Whether this is the closing of `branch` of the repo at `path`. A forge's paths are read
-    /// without regard to case.
-    fn of(&self, path: &str, branch: &str) -> bool {
-        self.path.eq_ignore_ascii_case(path) && self.branch == branch
+    /// Whether this is the closing of `branch` of `repo`: the same kind of forge, the same host
+    /// and the same path, host and path read without regard to case, as a forge reads them.
+    pub(crate) fn of(&self, repo: &Repo, branch: &str) -> bool {
+        self.repo.forge.kind == repo.forge.kind
+            && self.repo.forge.host.eq_ignore_ascii_case(&repo.forge.host)
+            && self.repo.path.eq_ignore_ascii_case(&repo.path)
+            && self.branch == branch
     }
 }
 
-/// Whether `text` holds `line` as a line of its own.
+/// Whether `text` holds `line` as a line of its own, in its prose: a line inside a code fence or
+/// an HTML comment is not read, since neither forge reads one for its closing words.
 fn says(text: &str, line: &str) -> bool {
-    text.lines().any(|l| l.trim().eq_ignore_ascii_case(line))
+    let (mut fence, mut comment): (Option<&str>, bool) = (None, false);
+    for l in text.lines() {
+        // A fence is closed only by a fence of its own kind, as [`splice`] reads one.
+        if let Some(kind) = FENCES.iter().find(|f| l.trim().starts_with(**f)) {
+            match fence {
+                None => fence = Some(kind),
+                Some(open) if open == *kind => fence = None,
+                Some(_) => {}
+            }
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
+        // The line with what HTML comments cover taken out; a comment can span lines.
+        let (mut prose, mut rest) = (String::new(), l);
+        loop {
+            let mark = if comment { "-->" } else { "<!--" };
+            let Some(at) = rest.find(mark) else {
+                if !comment {
+                    prose.push_str(rest);
+                }
+                break;
+            };
+            if !comment {
+                prose.push_str(&rest[..at]);
+            }
+            rest = &rest[at + mark.len()..];
+            comment = !comment;
+        }
+        if prose.trim().eq_ignore_ascii_case(line) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `line` is a closing line as [`crate::work::start`] words one: `Closes #12`.
+fn a_closing_line(line: &str) -> bool {
+    line.strip_prefix("Closes #")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The closing line the block in `body` already holds, if any: the block's last line, under a
+/// blank line that parts it from the table, as [`block_closing`] writes it.
+fn held_closing(body: &str) -> Option<String> {
+    let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    let (begin, end) = markers(&lines)?;
+    let inside: Vec<&str> = lines[begin + 1..end]
+        .iter()
+        .map(|l| l.trim_end_matches(['\n', '\r']))
+        .collect();
+    match inside.as_slice() {
+        [.., "", last] if a_closing_line(last) => Some((*last).to_string()),
+        _ => None,
+    }
 }
 
 /// The block charter writes into a request on `host`: the change, why, and one row per member
@@ -217,6 +281,24 @@ pub fn block_closing<'r>(
 /// marker was on, so a description written with `\r\n` stays `\r\n` throughout.
 pub fn splice(body: &str, block: &str) -> Option<String> {
     let lines: Vec<&str> = body.split_inclusive('\n').collect();
+    let (begin, end) = markers(&lines)?;
+    let ending = if lines[begin].ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let last = lines[end];
+    let kept_ending = &last[last.trim_end_matches(['\n', '\r']).len()..];
+    let mut out = lines[..begin].concat();
+    out.push_str(&block.lines().collect::<Vec<_>>().join(ending));
+    out.push_str(kept_ending);
+    out.push_str(&lines[end + 1..].concat());
+    Some(out)
+}
+
+/// The lines of charter's two markers in `lines`, as [`splice`] reads them: `None` when either
+/// is absent or doubled, when they are out of order, or when either sits inside a code fence.
+fn markers(lines: &[&str]) -> Option<(usize, usize)> {
     let (mut begins, mut ends) = (Vec::new(), Vec::new());
     let (mut fence, mut fenced): (Option<&str>, bool) = (None, false);
     for (i, line) in lines.iter().enumerate() {
@@ -244,18 +326,7 @@ pub fn splice(body: &str, block: &str) -> Option<String> {
     if fenced || begin > end {
         return None;
     }
-    let ending = if lines[*begin].ends_with("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let last = lines[*end];
-    let kept_ending = &last[last.trim_end_matches(['\n', '\r']).len()..];
-    let mut out = lines[..*begin].concat();
-    out.push_str(&block.lines().collect::<Vec<_>>().join(ending));
-    out.push_str(kept_ending);
-    out.push_str(&lines[end + 1..].concat());
-    Some(out)
+    Some((*begin, *end))
 }
 
 /// The description charter writes when it opens a request on `host`: the change's `why`, and
@@ -622,6 +693,22 @@ pub fn push_confirmed_with(
     route: &dyn Fn(&str) -> String,
     say: &mut dyn FnMut(Say),
 ) -> u8 {
+    push_confirmed_closing_with(plane, ws, slug, confirmed, &[], backend_of, route, say)
+}
+
+/// [`push_confirmed_with`], where each member a [`Closing`] names gets its line in its request's
+/// block, as [`push_closing_with`] writes it: the window's Push after a start (W15).
+#[allow(clippy::too_many_arguments)]
+pub fn push_confirmed_closing_with(
+    plane: &Path,
+    ws: &str,
+    slug: &str,
+    confirmed: &[Destination],
+    closing: &[Closing],
+    backend_of: &dyn Fn(&Repo) -> Box<dyn ForgeBackend>,
+    route: &dyn Fn(&str) -> String,
+    say: &mut dyn FnMut(Say),
+) -> u8 {
     pushing(
         plane,
         ws,
@@ -629,7 +716,7 @@ pub fn push_confirmed_with(
         backend_of,
         route,
         Some(confirmed),
-        &[],
+        closing,
         say,
     )
 }
@@ -732,7 +819,8 @@ pub fn push_with(
 }
 
 /// [`push_with`], where each member whose repo and branch a [`Closing`] names gets its line in
-/// its request's block (W14, #739): once, however many times it is pushed.
+/// its request's block (W14, #739): once, however many times it is pushed. A member no closing
+/// names keeps the line its block already holds, as on every push.
 pub fn push_closing_with(
     plane: &Path,
     ws: &str,
@@ -812,7 +900,7 @@ fn pushing(
     let closes: BTreeMap<&str, &str> = plans
         .iter()
         .filter_map(|p| {
-            let found = closing.iter().find(|c| c.of(&p.on.path, &p.branch))?;
+            let found = closing.iter().find(|c| c.of(&p.on, &p.branch))?;
             Some((p.repo.as_str(), found.line.as_str()))
         })
         .collect();
@@ -935,14 +1023,17 @@ fn pushing(
                 continue;
             }
         };
-        // Its closing line, unless the description already says it outside the block: once.
+        // Its closing line: the one this push was handed, else the one its block already holds,
+        // so a push not handed one never strips it; unless the description already says it in
+        // its prose outside the block: once.
         let outside = splice(&body, "").unwrap_or_default();
         let closing = closes
             .get(repo.as_str())
-            .copied()
+            .map(|line| (*line).to_string())
+            .or_else(|| held_closing(&body))
             .filter(|line| !says(&outside, line));
         // Per request: a member on another host is named by its URL there (`Reached::named_on`).
-        let block = block_closing(&record, &reached_at, &at.host, closing);
+        let block = block_closing(&record, &reached_at, &at.host, closing.as_deref());
         let Some(spliced) = splice(&body, &block) else {
             say(Say::Fail(
                 format!(

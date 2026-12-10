@@ -13,7 +13,12 @@
 //!   own branch folder, cut under [`Start::branch`]. No new store: both already exist;
 //! - **the closing words** its request's block carries ([`Start::closing`]): `Closes #12`, which
 //!   both forges read in a request's description. The change push writes it inside its block
-//!   ([`crate::change::push::push_closing_with`]), so a re-push never writes it twice.
+//!   ([`crate::change::push::push_closing_with`]), so a re-push never writes it twice, and a
+//!   later push not handed it keeps it. The closing names the branch the chat's folder is
+//!   really on, never one worked out again from the item: an item retitled since its start
+//!   would name another branch, and its request would not close it.
+//!
+//! [`begin`] is the only way to a [`Start`] from outside this crate, so no caller skips its check.
 //!
 //! **A start a trigger asked for, on a public repo, is refused** before anything of it is made
 //! ([`begin`]): through the forge seam's one check of an automatic write to a public repo, which
@@ -32,18 +37,36 @@ use crate::forge::pr::Repo;
 use crate::forge::transport::{Call, Method};
 use crate::forge::{Forge, ForgeError, Kind, quote};
 
-/// What starting work on an item makes: its branch, its link and its closing words.
+/// What starting work on an item makes: its branch, its link and its closing words. Only
+/// [`begin`] makes one outside this crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Start {
-    pub item: TrackerKey,
+    item: TrackerKey,
     /// The repo the item is in: where the branch is cut and its request opened.
-    pub repo: Repo,
+    repo: Repo,
     /// The issue's number (a GitLab issue's `iid`).
-    pub number: u64,
-    pub branch: String,
+    number: u64,
+    branch: String,
 }
 
 impl Start {
+    /// The item the work is on.
+    pub fn item(&self) -> &TrackerKey {
+        &self.item
+    }
+
+    /// The repo the item is in: where the branch is cut and its request opened.
+    pub fn repo(&self) -> &Repo {
+        &self.repo
+    }
+
+    /// The branch to cut for the work, named after the item as it is titled now
+    /// ([`branch_name`]). Once cut, the branch is the folder's: hand that one to
+    /// [`Start::closing`].
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
     /// The line the request's block carries, in its forge's words: GitHub closes an issue for
     /// `Closes #12` in a pull request's description, and GitLab's default closing pattern reads
     /// the same words in a merge request's.
@@ -53,11 +76,13 @@ impl Start {
         }
     }
 
-    /// The closing the change push is handed for this start's branch.
-    pub fn closing(&self) -> Closing {
+    /// The closing the change push is handed for `branch`: the branch the work's folder is on,
+    /// as git names it, not [`Start::branch`] worked out again from the item, whose title may
+    /// have changed since the branch was cut.
+    pub fn closing(&self, branch: &str) -> Closing {
         Closing {
-            path: self.repo.path.clone(),
-            branch: self.branch.clone(),
+            repo: self.repo.clone(),
+            branch: branch.to_string(),
             line: self.closing_line(),
         }
     }
@@ -102,8 +127,9 @@ pub fn branch_name(number: u64, title: &str) -> String {
     }
 }
 
-/// The plan for starting work on `item`, read from the item alone.
-pub fn plan(item: &WorkItem) -> Result<Start, Refused> {
+/// The plan for starting work on `item`, read from the item alone. Outside this crate a start
+/// is had only through [`begin`], which checks it.
+pub(crate) fn plan(item: &WorkItem) -> Result<Start, Refused> {
     let not_an_issue = || Refused::NotAnIssue(item.key.to_string());
     let kind = match item.key.tracker() {
         "github" => Kind::GitHub,

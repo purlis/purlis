@@ -583,3 +583,52 @@ fn a_member_on_another_host_is_linked_by_its_requests_url_not_by_a_reference() {
     assert_eq!(code, 0, "{said}");
     assert_eq!(recorded.unspent(), Vec::new(), "{said}");
 }
+
+#[test]
+fn a_starts_closing_line_is_in_the_merge_request_it_opens_and_a_plain_re_push_keeps_it_once() {
+    let world = World::new("schema = 1\n");
+    world.gitlab_clone("widget");
+    world.change(&[("widget", &[])]);
+    let closing = Closing {
+        repo: Repo {
+            forge: crate::forge::Forge {
+                kind: crate::forge::Kind::GitLab,
+                host: "gitlab.com".into(),
+            },
+            path: format!("{GROUP}/widget"),
+        },
+        branch: BRANCH.into(),
+        line: "Closes #3".into(),
+    };
+    let with_closing = |body: &str| {
+        body.replace(
+            "\n<!-- END purlis change -->",
+            "\n\nCloses #3\n<!-- END purlis change -->",
+        )
+    };
+    let new = with_closing(LONE_NEW);
+    let lone = with_closing(&lone_mr());
+    let [w1, w2] = mr_opened("widget", 7, &new);
+    let (code, said, recorded) = world.push_closing(
+        &[closing],
+        json!([
+            no_mr_from_the_branch("widget"),
+            w1,
+            w2,
+            mr_body_is("widget", 7, &new),
+            mr_body_set("widget", 7, &lone),
+        ]),
+    );
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(recorded.unspent(), Vec::new(), "{said}");
+    assert_eq!(lone.matches("Closes #3").count(), 1, "{lone}");
+    // A plain push, handed no closing, keeps the line and writes nothing.
+    let (code, said, recorded) = lone_mr_push(
+        &world,
+        &[Mr::own("widget", 7)],
+        vec![mr_body_is("widget", 7, &lone)],
+    );
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(recorded.unspent(), Vec::new(), "{said}");
+    assert!(said.contains("already current in 1"), "{said}");
+}

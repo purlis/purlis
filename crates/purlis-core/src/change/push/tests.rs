@@ -235,11 +235,12 @@ impl World {
                 &route,
                 &mut say,
             ),
-            Some(confirmed) => push_confirmed_with(
+            Some(confirmed) => push_confirmed_closing_with(
                 &self.plane,
                 "alpha",
                 SLUG,
                 confirmed,
+                closing,
                 &backend_of,
                 &route,
                 &mut say,
@@ -700,13 +701,28 @@ fn lone_member(world: &World) -> (u8, String, Arc<Recorded>) {
     ]))
 }
 
-/// A start's closing for `widget`'s branch (W14).
-fn closes_widget() -> Vec<Closing> {
-    vec![Closing {
-        path: "acme/widget".into(),
+/// `acme/<path>`'s repo on `host`, a GitHub.
+fn github_repo(host: &str, path: &str) -> Repo {
+    Repo {
+        forge: crate::forge::Forge {
+            kind: crate::forge::Kind::GitHub,
+            host: host.into(),
+        },
+        path: path.into(),
+    }
+}
+
+/// A start's closing `line` for `widget`'s branch (W14).
+fn closing_widget(line: &str) -> Closing {
+    Closing {
+        repo: github_repo("github.com", "acme/widget"),
         branch: BRANCH.into(),
-        line: "Closes #12".into(),
-    }]
+        line: line.into(),
+    }
+}
+
+fn closes_widget() -> Vec<Closing> {
+    vec![closing_widget("Closes #12")]
 }
 
 /// The lone member's description with its closing line under the table, inside the block.
@@ -788,14 +804,18 @@ fn a_closing_for_another_branch_or_repo_is_not_written() {
     let lone = LONE_NEW.replace("| widget | — |", "| widget | acme/widget#7 |");
     let elsewhere = [
         Closing {
-            path: "acme/widget".into(),
             branch: "12-another-branch".into(),
-            line: "Closes #12".into(),
+            ..closing_widget("Closes #12")
         },
         Closing {
-            path: "acme/gadget".into(),
-            branch: BRANCH.into(),
-            line: "Closes #13".into(),
+            repo: github_repo("github.com", "acme/gadget"),
+            ..closing_widget("Closes #13")
+        },
+        // A mirror on another host, at the same path and on the same branch: its #14 is not
+        // this repo's.
+        Closing {
+            repo: github_repo("github.acme.test", "acme/widget"),
+            ..closing_widget("Closes #14")
         },
     ];
     let (code, said, recorded) = world.push_closing(
@@ -807,6 +827,121 @@ fn a_closing_for_another_branch_or_repo_is_not_written() {
     );
     assert_eq!(code, 0, "{said}");
     assert_eq!(recorded.unspent(), Vec::new(), "{said}");
+}
+
+/// `widget`'s request #7 once open, its block holding `Closes #12`.
+fn lone_closing() -> String {
+    with_closing(LONE_NEW).replace("| widget | — |", "| widget | acme/widget#7 |")
+}
+
+#[test]
+fn a_plain_push_after_a_start_keeps_the_closing_line_its_block_holds() {
+    let world = World::new("schema = 1\n");
+    world.clone("widget");
+    world.change(&[("widget", &[])]);
+    let lone = lone_closing();
+    // `purlis change push`, handed no closing: the block is current, so nothing is written.
+    let (code, said, recorded) = world.push(json!([
+        open_from_the_branch("widget", 7),
+        body_is("widget", 7, &lone),
+    ]));
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(recorded.unspent(), Vec::new(), "{said}");
+    assert!(said.contains("already current in 1"), "{said}");
+}
+
+#[test]
+fn a_confirmed_push_after_a_start_keeps_the_closing_line_its_block_holds() {
+    let world = World::new("schema = 1\n");
+    world.clone("widget");
+    world.change(&[("widget", &[])]);
+    let lone = lone_closing();
+    let confirmed = [destination(&world, "widget")];
+    // The window's Push, handed no closing.
+    let (code, said, recorded) = world.push_as(
+        Some(&confirmed),
+        json!([
+            open_from_the_branch("widget", 7),
+            body_is("widget", 7, &lone),
+        ]),
+    );
+    assert_eq!((code, recorded.unspent()), (0, Vec::new()), "{said}");
+    assert!(said.contains("already current in 1"), "{said}");
+}
+
+#[test]
+fn a_confirmed_push_handed_a_closing_writes_its_line() {
+    let world = World::new("schema = 1\n");
+    world.clone("widget");
+    world.change(&[("widget", &[])]);
+    let lone = LONE_NEW.replace("| widget | — |", "| widget | acme/widget#7 |");
+    let confirmed = [destination(&world, "widget")];
+    let (code, said, recorded) = world.push_closing_as(
+        Some(&confirmed),
+        &closes_widget(),
+        json!([
+            open_from_the_branch("widget", 7),
+            body_is("widget", 7, &lone),
+            body_set("widget", 7, &lone_closing()),
+        ]),
+    );
+    assert_eq!((code, recorded.unspent()), (0, Vec::new()), "{said}");
+}
+
+#[test]
+fn a_push_handed_another_closing_for_the_member_writes_the_one_it_was_handed() {
+    let world = World::new("schema = 1\n");
+    world.clone("widget");
+    world.change(&[("widget", &[])]);
+    let lone = lone_closing();
+    let (code, said, recorded) = world.push_closing(
+        &[closing_widget("Closes #13")],
+        json!([
+            open_from_the_branch("widget", 7),
+            body_is("widget", 7, &lone),
+            body_set("widget", 7, &lone.replace("Closes #12", "Closes #13")),
+        ]),
+    );
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(recorded.unspent(), Vec::new(), "{said}");
+}
+
+#[test]
+fn the_closing_line_in_a_fence_or_an_html_comment_outside_the_block_is_not_read_as_said() {
+    let world = World::new("schema = 1\n");
+    world.clone("widget");
+    world.change(&[("widget", &[])]);
+    let lone = LONE_NEW.replace("| widget | — |", "| widget | acme/widget#7 |");
+    // Neither forge reads a fence or a comment for its closing words, so neither stands in for
+    // the block's line.
+    let theirs = "```\nCloses #12\n```\n\n~~~md\nCloses #12\n~~~\n\n<!-- Closes #12 -->\n\n<!--\nCloses #12\n-->\n\n";
+    let (code, said, recorded) = world.push_closing(
+        &closes_widget(),
+        json!([
+            open_from_the_branch("widget", 7),
+            body_is("widget", 7, &format!("{theirs}{lone}")),
+            body_set("widget", 7, &format!("{theirs}{}", lone_closing())),
+        ]),
+    );
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(recorded.unspent(), Vec::new(), "{said}");
+}
+
+#[test]
+fn says_reads_prose_and_not_fences_or_html_comments() {
+    assert!(says("Some words.\n\n  closes #12  \n", "Closes #12"));
+    assert!(says("<!-- a note --> Closes #12", "Closes #12"));
+    assert!(says("```\nx\n```\nCloses #12", "Closes #12"));
+    for text in [
+        "```\nCloses #12\n```",
+        "~~~\nCloses #12\n~~~",
+        "```\n~~~\nCloses #12\n```",
+        "<!-- Closes #12 -->",
+        "<!--\nCloses #12\n-->",
+        "Closes #12 for now",
+    ] {
+        assert!(!says(text, "Closes #12"), "{text:?}");
+    }
 }
 
 #[test]

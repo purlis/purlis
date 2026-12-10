@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fake_forge::FakeForge;
-use purlis_core::change::push::push_closing_with;
+use purlis_core::change::push::{push_closing_with, push_with};
 use purlis_core::change::{Member, Record, store};
 use purlis_core::forge::backend::{AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO, Caller};
 use purlis_core::forge::http::{self, ApiRoot};
@@ -148,11 +148,11 @@ fn starting_work_on_an_issue_pushes_its_branch_and_its_request_says_closes_once(
     )
     .expect("a person's start goes ahead");
     assert_eq!(
-        start.branch,
+        start.branch(),
         format!("{number}-fix-the-login-page-creme-brulee")
     );
 
-    let plane = plane_on_branch(&top, fake.bare(), &start.branch);
+    let plane = plane_on_branch(&top, fake.bare(), start.branch());
     let bare = format!("file://{}", fake.bare().display());
     let backend_of = |repo: &Repo| repo.forge.backend_over(over.clone());
     let push = || {
@@ -161,7 +161,7 @@ fn starting_work_on_an_issue_pushes_its_branch_and_its_request_says_closes_once(
             &plane,
             "alpha",
             "w14",
-            &[start.closing()],
+            &[start.closing(start.branch())],
             &backend_of,
             &|_: &str| bare.clone(),
             &mut |line: Say| {
@@ -176,16 +176,16 @@ fn starting_work_on_an_issue_pushes_its_branch_and_its_request_says_closes_once(
     assert_eq!(code, 0, "{said}");
     let head = text(
         &plane.join("workspaces/alpha/app"),
-        &["rev-parse", &start.branch],
+        &["rev-parse", start.branch()],
     );
-    assert_eq!(fake.tip(&start.branch), Some(head), "the branch is pushed");
+    assert_eq!(fake.tip(start.branch()), Some(head), "the branch is pushed");
 
     let request = || {
         let (status, out) = over.ask(
             "GET",
             &format!(
                 "https://api.github.com/repos/acme/app/pulls?state=all&head=acme:{}",
-                start.branch
+                start.branch()
             ),
             None,
         );
@@ -207,6 +207,27 @@ fn starting_work_on_an_issue_pushes_its_branch_and_its_request_says_closes_once(
         body.matches(&closes).count(),
         1,
         "a re-push writes no second: {body}"
+    );
+
+    // A plain `purlis change push`, handed no closing, keeps the line.
+    let mut said = String::new();
+    let code = push_with(
+        &plane,
+        "alpha",
+        "w14",
+        &backend_of,
+        &|_: &str| bare.clone(),
+        &mut |line: Say| {
+            said.push_str(&line.to_string());
+            said.push('\n');
+        },
+    );
+    assert_eq!(code, 0, "{said}");
+    let body = request();
+    assert_eq!(
+        body.matches(&closes).count(),
+        1,
+        "a plain push keeps it: {body}"
     );
     assert!(fake.unknown().is_empty(), "{:?}", fake.unknown());
 }

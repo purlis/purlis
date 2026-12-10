@@ -93,13 +93,27 @@ fn the_plan_names_the_repo_the_branch_and_the_closing_line_on_github() {
     assert_eq!(start.branch, "12-fix-the-login-page");
     assert_eq!(start.closing_line(), "Closes #12");
     assert_eq!(
-        start.closing(),
+        start.closing(start.branch()),
         Closing {
-            path: "acme/widget".into(),
+            repo: start.repo.clone(),
             branch: "12-fix-the-login-page".into(),
             line: "Closes #12".into(),
         }
     );
+}
+
+#[test]
+fn a_retitled_item_still_closes_on_the_branch_its_start_cut() {
+    let cut = plan(&github_issue(12, "Fix the login page")).unwrap();
+    let branch = cut.branch().to_string();
+    // The issue is retitled after its branch was cut: worked out again, the branch would differ.
+    let now = plan(&github_issue(12, "Login page: redirect loop")).unwrap();
+    assert_ne!(now.branch(), branch);
+    let closing = now.closing(&branch);
+    assert_eq!(closing.branch, branch);
+    assert_eq!(closing.line, "Closes #12");
+    assert!(closing.of(cut.repo(), &branch), "{closing:?}");
+    assert!(!closing.of(cut.repo(), now.branch()), "{closing:?}");
 }
 
 #[test]
