@@ -397,7 +397,7 @@ impl GitLab {
     ) -> Result<Value, ForgeError> {
         let answer = self.0.ask(
             caller,
-            &Call::graphql(query, variables, LIST_TIMEOUT),
+            &Call::mutation(query, variables, LIST_TIMEOUT),
             doing,
         )?;
         let payload = answer["data"][name].clone();

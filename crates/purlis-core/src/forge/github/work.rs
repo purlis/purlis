@@ -309,7 +309,7 @@ impl GitHub {
         Ok((out, true))
     }
 
-    /// One GraphQL document from `queries/` and its variables, its `data` read as `T`.
+    /// One GraphQL query from `queries/` and its variables, its `data` read as `T`.
     pub(super) fn graphql<T: serde::de::DeserializeOwned>(
         &self,
         caller: &Caller,
@@ -317,11 +317,36 @@ impl GitHub {
         variables: Vec<Field>,
         doing: &str,
     ) -> Result<T, ForgeError> {
-        let answer = self.0.ask(
+        self.data_of(
             caller,
             &Call::graphql(query, variables, LIST_TIMEOUT),
             doing,
-        )?;
+        )
+    }
+
+    /// One GraphQL mutation from `queries/` and its variables, its `data` read as `T`.
+    fn mutate<T: serde::de::DeserializeOwned>(
+        &self,
+        caller: &Caller,
+        document: &str,
+        variables: Vec<Field>,
+        doing: &str,
+    ) -> Result<T, ForgeError> {
+        self.data_of(
+            caller,
+            &Call::mutation(document, variables, LIST_TIMEOUT),
+            doing,
+        )
+    }
+
+    /// `call`'s answer, its `data` read as `T`.
+    fn data_of<T: serde::de::DeserializeOwned>(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        doing: &str,
+    ) -> Result<T, ForgeError> {
+        let answer = self.0.ask(caller, call, doing)?;
         serde_json::from_value(answer["data"].clone()).map_err(|e| {
             ForgeError::new(format!("{doing}: the answer is not what purlis reads: {e}"))
         })
@@ -809,7 +834,7 @@ impl GitHub {
         content: &ForgeRef,
     ) -> Result<ForgeRef, ForgeError> {
         let doing = "putting an item on a board";
-        let data: add_project_item::ResponseData = self.graphql(
+        let data: add_project_item::ResponseData = self.mutate(
             caller,
             graphql::add_project_item::QUERY,
             vec![
@@ -840,7 +865,7 @@ impl GitHub {
             FieldValue::Option(o) => Field::text("value[singleSelectOptionId]", o),
             FieldValue::Iteration(i) => Field::text("value[iterationId]", i),
         };
-        let _: set_project_field::ResponseData = self.graphql(
+        let _: set_project_field::ResponseData = self.mutate(
             caller,
             graphql::set_project_field::QUERY,
             vec![

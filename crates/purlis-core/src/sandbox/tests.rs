@@ -1938,6 +1938,23 @@ fn a_chat_never_writes_the_approvals_a_person_gave() {
     );
 }
 
+/// The forge-write log (#741, ruling P3) lists what the window and every chat wrote to a forge:
+/// a chat reads none of it, and writes no line into it, under each name the config home has.
+#[test]
+fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        for config in ["purlis", "charter"] {
+            let log = std::path::PathBuf::from(format!(
+                "/nonexistent-home/op/.config/{config}/{}",
+                crate::forge::writelog::FILE
+            ));
+            assert!(held.contains(&log), "{os:?}: {} is not held", log.display());
+        }
+    }
+}
+
 #[test]
 fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
     // The native forge transport's ETag store holds raw answers the human's sign-in token
@@ -1964,6 +1981,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // purlis's own copies of the TLS files read from Docker contexts (#6268).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/docker-context-tls"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-etags"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-writes.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/purlisd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/charterd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
@@ -1974,6 +1992,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/docker-context-tls"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-etags"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-writes.jsonl"),
             // This machine's profiles' folders (#2034).
             Homes::charter_data(&machine(Os::Linux))
                 .expect("a data home")

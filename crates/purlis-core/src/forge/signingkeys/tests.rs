@@ -257,3 +257,31 @@ fn a_gitlab_older_than_the_first_that_verifies_ssh_signatures_cannot_verify() {
     let nothing = Recorded::parse(r#"{"source": "nothing", "exchanges": []}"#).unwrap();
     assert!(verifies_over(&nothing, &github()).unwrap());
 }
+
+#[test]
+fn a_signing_key_added_and_one_removed_are_listed_in_the_forge_write_log_as_the_windows() {
+    let store = tempfile::tempdir().unwrap();
+    let signer = Signer::generate().unwrap();
+    let added = recording("added_then_listed", &signer);
+    let removed = recording("removed", &signer);
+    super::super::writelog::listed_under(store.path(), || {
+        add_over(&added, &github(), &signer, "purlis · studio").unwrap();
+        listed_over(&added, &github()).unwrap();
+        remove_over(&removed, &github(), 17).unwrap();
+    });
+    let listed: Vec<(String, String, String)> = super::super::writelog::entries(store.path())
+        .into_iter()
+        .map(|w| (w.by, w.method, w.operation))
+        .collect();
+    let line = |method: &str, operation: &str| {
+        ("window".to_owned(), method.to_owned(), operation.to_owned())
+    };
+    assert_eq!(
+        listed,
+        [
+            // The network log's template, which names no word outside a forge's API.
+            line("POST", "user/{}"),
+            line("DELETE", "user/{}/{}"),
+        ]
+    );
+}

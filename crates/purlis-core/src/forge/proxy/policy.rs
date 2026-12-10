@@ -319,6 +319,30 @@ pub enum Class {
     GraphqlMutation(String),
 }
 
+impl Class {
+    /// Whether a request of this class writes: what the forge-write log lists (#741).
+    pub fn writes(&self) -> bool {
+        match self {
+            Class::GitRefs
+            | Class::GitFetch
+            | Class::ApiRead
+            | Class::PublicRead
+            | Class::GraphqlQuery
+            | Class::LfsBatch => false,
+            Class::GitPush
+            | Class::PullRequestWrite
+            | Class::MergeWrite
+            | Class::CommentWrite
+            | Class::IssueWrite
+            | Class::LabelWrite
+            | Class::CiWrite
+            | Class::WorkflowDispatch
+            | Class::UploadWrite
+            | Class::GraphqlMutation(_) => true,
+        }
+    }
+}
+
 /// Which of a repo's doors a request came through: it decides the form of the credential, and
 /// whether there is one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -81,6 +81,7 @@ pub mod route;
 pub mod signin;
 pub mod signingkeys;
 pub mod transport;
+pub mod writelog;
 
 pub use backend::{
     Account, Caller, Capabilities, Capability, ForgeBackend, ForgeRef, Fork, ForkPlace, MadeRepo,

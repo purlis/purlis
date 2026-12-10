@@ -165,6 +165,7 @@ fn build_reading(
             seen: seen.clone(),
             used: used.clone(),
         }),
+        Some("7".to_owned()),
     );
     (held, seen, used)
 }
@@ -1790,4 +1791,43 @@ fn a_gitlab_push_whose_branch_read_fails_with_a_server_error_may_be_pressed_agai
         )
         .unwrap_err();
     assert!(matches!(said, PushError::Again(_)), "{said:?}");
+}
+
+#[test]
+fn a_held_tag_and_release_are_listed_in_the_forge_write_log_as_the_windows_with_the_asking_chat() {
+    let store = tempfile::tempdir().unwrap();
+    let (forge, _, _) = build(Kind::GitHub, |_, _, _| Some((201, json!({}))), vec![]);
+    crate::forge::writelog::listed_under(store.path(), || {
+        forge
+            .create_tag(&repo("acme/app"), &tag("v1"), &sha('2'))
+            .unwrap();
+        forge
+            .create_release(&repo("acme/app"), &tag("v1"), "One", "Notes", false, false)
+            .unwrap();
+    });
+    let listed = crate::forge::writelog::entries(store.path());
+    let lines: Vec<(&str, Option<&str>, &str, &str)> = listed
+        .iter()
+        .map(|w| {
+            (
+                w.by.as_str(),
+                w.repo.as_deref(),
+                w.method.as_str(),
+                w.operation.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("window", Some("acme/app"), "POST", "repos/{}/{}/git/refs"),
+            ("window", Some("acme/app"), "POST", "repos/{}/{}/releases"),
+        ]
+    );
+    assert!(
+        listed
+            .iter()
+            .all(|w| w.outcome == crate::forge::writelog::Outcome::Done
+                && w.chat.as_deref() == Some("7"))
+    );
 }
