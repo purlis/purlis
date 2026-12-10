@@ -26,7 +26,7 @@
       "why": "The Docker pool journey's own fixture: it sets where a test workspace's chats run, as a person would in its settings; no window command calls it."
     },
     {
-      "at": "behaviour/pool_setup_try.rs in_a_docker_pool",
+      "at": "behaviour/pool_setup_try.rs tried_on_a_pool",
       "writes": "this machine's store: the pins",
       "by": [],
       "why": "Try it's parity fixture: it sets a test workspace to run its chats on this machine, as a person would in its settings; no window command calls it."

@@ -201,9 +201,8 @@ export function AgentIdentityTab({ plane }: { plane: PlaneId }) {
         fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
       >
         A chat on this machine works as you, through the sign-in you make once for each forge host
-        in Settings › You › Accounts. A chat on a pool uses its runner's token connection until
-        pools can use your sign-in. purlis sets up no new identity here. You can still remove one
-        set up before.
+        in Settings › You › Accounts. A chat on a pool uses that sign-in too, through its runner.
+        purlis sets up no new identity here. You can still remove one set up before.
       </Notice>
       {gone && <Removed gone={gone} onDismiss={() => setGone(null)} onOpenFailed={setTrouble} />}
       {trouble && (

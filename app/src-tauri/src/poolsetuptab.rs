@@ -3340,6 +3340,7 @@ mod tests {
         })
         .expect("not read as cancelled");
 
+        assert_eq!(lines.len(), 2, "both forge lines are said: {lines:?}");
         for line in &lines {
             assert!(
                 line.more

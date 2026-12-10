@@ -1120,6 +1120,24 @@ fn a_forge_sign_in_is_a_check_that_passed_and_none_is_not() {
     assert_ne!(unset[2].0, Verdict::Ok);
 }
 
+/// #8288: a chat on a pool forwards gh and git push to the person's sign-in (#8734), so the
+/// signed-in line says so, and that Try it checks both there; never a token connection.
+#[test]
+fn a_forge_sign_in_says_a_chat_on_a_pool_uses_it_and_try_it_checks_it() {
+    let mut set = on_a_pool(Runner::Running, signed_in());
+    set.identity = signed_in_to_github();
+    let setup = of(Kind::Docker, &set, &tried_on("dev-box"));
+    let more = setup.step(StepId::Try).expect("Try it").checks[2]
+        .more
+        .clone()
+        .expect("what the line says beside it");
+    assert_eq!(
+        more,
+        "In a chat on a pool, gh and git push use your sign-in. Try it checks both on the pool's \
+         runner."
+    );
+}
+
 #[test]
 fn with_no_repo_gh_and_git_push_are_skipped_and_the_end_reads_works_except_for_this() {
     // C on #4469: nothing to check them against, so a check not made, never one passed.

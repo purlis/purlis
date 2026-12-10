@@ -83,6 +83,9 @@ pub mod pairings;
 pub mod probe;
 pub mod prod;
 
+// The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
+#[cfg(test)]
+pub(crate) mod stand_in;
 #[cfg(test)]
 mod tests;
 
@@ -2521,6 +2524,25 @@ pub fn free_ended_names_later(project: &Path, held: HeldChats) {
             .remove(&project);
         tracing::warn!("purlis: ended chats' branch names were not freed ({why})");
     }
+}
+
+/// **The app's routes, made by a test with the seams it gives** (#8288): what [`install`] makes
+/// at the app's setup, in `root`, for a test that drives the window's own path to them, as Try it
+/// on a Docker pool does. Once a process: each test runs in a process of its own (nextest), and
+/// a second install panics rather than serve one test's chats through another's seams.
+#[cfg(test)]
+pub(crate) fn install_for_a_test(
+    root: PathBuf,
+    helper_exe: PathBuf,
+    seams: Seams,
+) -> &'static ForgeRoutes {
+    if ROUTES
+        .set(ForgeRoutes::new(root, helper_exe, seams))
+        .is_err()
+    {
+        panic!("this process has its forge routes already");
+    }
+    ROUTES.get().expect("installed")
 }
 
 /// The app's routes, once [`install`] has run.

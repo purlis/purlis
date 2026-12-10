@@ -671,15 +671,20 @@ pub(crate) fn a_windows_host_for(
     let cuts: Arc<Mutex<Vec<tokio::task::AbortHandle>>> = Arc::default();
     let link_to = {
         let cuts = Arc::clone(&cuts);
+        // A link to a pool's runner keeps the desktop's config home, as the app's does
+        // (`sessionhost::open_link_relayed`): where its runner's pairing is read (#8288).
+        let config = machine.config.clone();
         move |naming, pool: Option<String>| {
             let (host, inner, cuts) = (host.clone(), handle.clone(), Arc::clone(&cuts));
+            let config = config.clone();
             crate::hostedsessions::open_within(&handle, PATIENCE, async move {
-                crate::hostedsessions::HostLink::over_relayed(
+                crate::hostedsessions::HostLink::over_relayed_keeping(
                     a_local_ui_link_to(host, &cuts).await,
                     inner,
                     || {},
                     naming,
                     pool.as_deref(),
+                    pool.as_ref().map(|_| config.as_path()),
                 )
                 .await
             })
