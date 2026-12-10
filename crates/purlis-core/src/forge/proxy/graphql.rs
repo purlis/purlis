@@ -182,6 +182,9 @@ fn read_request(body: &[u8]) -> Option<(String, serde_json::Map<String, Json>)> 
 pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
     // The mutations that take only label ids (`addLabelsToLabelable`, `mergeRequestSetLabels`,
     // `issueSetLabels`…) are not on the list: the proxy cannot read a label's name from its id.
+    // Nor is `requestReviews` (part of #7795): the route places no user or team id, so the form
+    // it could check named no one, and with `union` absent or false that clears the requested
+    // set. REST's `POST pulls/{n}/requested_reviewers` adds, and is the way.
     const GITHUB: &[&str] = &[
         "createPullRequest",
         "updatePullRequest",
@@ -190,7 +193,6 @@ pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
         "markPullRequestReadyForReview",
         "convertPullRequestToDraft",
         "updatePullRequestBranch",
-        "requestReviews",
         "addComment",
         "updateIssueComment",
         "addPullRequestReviewComment",
@@ -877,9 +879,12 @@ fn named_mutation_refusal(name: &str) -> Refusal {
     if n == "addlabelstolabelable" || n == "removelabelsfromlabelable" {
         return Refusal::LabelById;
     }
+    // Review requests go by REST, which adds and never removes (part of #7795).
     if n == "addassigneestoassignable"
         || n == "removeassigneesfromassignable"
         || n == "replaceactorsforassignable"
+        || n == "requestreviews"
+        || n == "requestreviewsbylogin"
     {
         return Refusal::GraphqlEditNotCarried;
     }
