@@ -1615,6 +1615,11 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
             tracing::warn!("purlis: pool {name} is still named as not warmed: {why}");
         }
     }
+    // Its code settings go with it, so a pool added again under the name starts from defaults
+    // (#9342, D3). Kept, they are on a name no pool has: never a reason to stop a removal.
+    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
+        tracing::warn!("purlis: pool {name}'s code settings are kept: {why}");
+    }
     // A pin change found of it goes with it (#6270).
     crate::poolsetup::pinchange::holds(name);
     // A choice left behind must never stop a removal, which has already changed the record.
