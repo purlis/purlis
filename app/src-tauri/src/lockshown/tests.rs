@@ -685,12 +685,12 @@ fn each_actor_on_github_is_said_once_with_its_noun() {
         (
             Actor::EveryDeployKey(vec![3, 5]),
             "Every write deploy key of this repo (2 today) can bypass the ruleset guard at any \
-             time. A new deploy key reopens this.",
+             time. A new write deploy key reopens this.",
         ),
         (
             Actor::EveryDeployKey(vec![]),
             "Every write deploy key of this repo (none today) can bypass the ruleset guard at \
-             any time. A new deploy key reopens this.",
+             any time. A new write deploy key reopens this.",
         ),
         (
             Actor::OrganizationAdmin,

@@ -482,7 +482,7 @@ pub(crate) fn actor_words(kind: Kind, actor: &Actor) -> String {
 /// What follows a sentence naming `actor`: for every deploy key, that a new one reopens the gap.
 fn after_actor(actor: &Actor) -> &'static str {
     match actor {
-        Actor::EveryDeployKey(_) => " A new deploy key reopens this.",
+        Actor::EveryDeployKey(_) => " A new write deploy key reopens this.",
         _ => "",
     }
 }

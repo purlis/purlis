@@ -16,10 +16,17 @@
 //!    release desktop build, which builds the app and the CLI together, and `cargo clippy
 //!    --workspace`, which takes in the app, compile the CLI against a purlis-core that has
 //!    `press`. So no source but the app's may name it: a reference to `accepted::press`, a call
-//!    of `press::accept` or `press::withdraw`, or a `use` that brings `press` in, however it is
-//!    grouped, renamed, split over lines or put behind a `#[cfg(...)]`. This check reads tokens,
-//!    with comments and strings taken out, so a spelling no token shows (a macro building the
-//!    path) slips past it: it is a lint beside the first check, not a wall.
+//!    of `press::accept` or `press::withdraw`, a glob import of `accepted`, or, in a file that
+//!    names `accepted`, a `press` path or a `use` of `press`, however it is grouped, renamed
+//!    (an alias of `accepted` is followed), split over lines or put behind a `#[cfg(...)]`.
+//!
+//! **This scan is a tripwire for an honest mistake, not a wall.** It reads each `.rs` file's
+//! tokens, with comments and strings taken out, so it does not see a macro that builds the
+//! path, an `include!` or `#[path]` of a file that is not `.rs`, or source a build script
+//! generates. Those are left to review. The walls are elsewhere: the acceptance folder is denied
+//! to every chat's sandbox, and any new writer is source code that arrives through a reviewed
+//! pull request. Two more pins keep that review short: no workspace member depends on the app,
+//! and the store's public items are listed here, so a new public way to write is a diff to read.
 //!
 //! Inside the app, the window's accept command is the one caller: a file of the app that names
 //! `press` is listed in [`APP_WRITERS`] (the store locks its file only within one process, so a
@@ -105,12 +112,9 @@ fn asks_for_the_feature(spec: &toml::Value) -> bool {
         .is_some_and(|features| features.iter().any(|f| f.as_str() == Some(FEATURE)))
 }
 
-/// **Whether `manifest` turns purlis-core's [`FEATURE`] on**: from a dependency on it, under its
-/// own name or a renamed key, in any dependency table (plain, dev, build, or a target's) or the
-/// workspace's own (`[workspace.dependencies]`, which every `workspace = true` line inherits),
-/// or from a feature of its own that names it through any of those names (`core/window-press`
-/// or `core?/window-press`).
-fn turns_the_press_on(manifest: &toml::Table) -> bool {
+/// Every dependency table of `manifest`: plain, dev and build, each a target's too, and the
+/// workspace's own (`[workspace.dependencies]`).
+fn dependency_tables(manifest: &toml::Table) -> Vec<Option<&toml::Value>> {
     const TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
     let mut tables: Vec<Option<&toml::Value>> =
         TABLES.iter().map(|key| manifest.get(*key)).collect();
@@ -124,7 +128,31 @@ fn turns_the_press_on(manifest: &toml::Table) -> bool {
             .get("workspace")
             .and_then(|w| w.get("dependencies")),
     );
-    let names: Vec<(String, &toml::Value)> = tables.into_iter().flat_map(names_of_core).collect();
+    tables
+}
+
+/// Whether any dependency table of `manifest` names `package`, under its own name or a renamed
+/// key.
+fn depends_on(manifest: &toml::Table, package: &str) -> bool {
+    dependency_tables(manifest)
+        .into_iter()
+        .filter_map(|deps| deps.and_then(toml::Value::as_table))
+        .flatten()
+        .any(|(key, spec)| {
+            key == package || spec.get("package").and_then(toml::Value::as_str) == Some(package)
+        })
+}
+
+/// **Whether `manifest` turns purlis-core's [`FEATURE`] on**: from a dependency on it, under its
+/// own name or a renamed key, in any dependency table (plain, dev, build, or a target's) or the
+/// workspace's own (`[workspace.dependencies]`, which every `workspace = true` line inherits),
+/// or from a feature of its own that names it through any of those names (`core/window-press`
+/// or `core?/window-press`).
+fn turns_the_press_on(manifest: &toml::Table) -> bool {
+    let names: Vec<(String, &toml::Value)> = dependency_tables(manifest)
+        .into_iter()
+        .flat_map(names_of_core)
+        .collect();
     if names.iter().any(|(_, spec)| asks_for_the_feature(spec)) {
         return true;
     }
@@ -269,6 +297,122 @@ fn only_the_app_turns_on_the_one_way_to_write_the_persons_lock_acceptances() {
     assert!(!defaults.contains(&"app/src-tauri"), "{defaults:?}");
 }
 
+#[test]
+fn no_crate_depends_on_the_app_so_none_reaches_its_accept_command() {
+    purlis_core::unsteered!();
+    let reads = |text: &str| depends_on(&text.parse().unwrap(), "purlis-app");
+    assert!(reads("[dependencies]\npurlis-app = { path = \"x\" }"));
+    assert!(reads(
+        "[target.'cfg(unix)'.dev-dependencies]\napp = { package = \"purlis-app\", path = \"x\" }"
+    ));
+    assert!(reads(
+        "[workspace.dependencies]\npurlis-app = { path = \"x\" }"
+    ));
+    assert!(!reads("[dependencies]\npurlis-core = { path = \"x\" }"));
+
+    let root = root();
+    let mut files = vec![root.join("Cargo.toml")];
+    for dir in ["crates", "app", "operator", "tools"] {
+        manifests(&root.join(dir), &mut files);
+    }
+    let app = parsed(&root.join(THE_APP));
+    assert_eq!(
+        app["package"]["name"].as_str(),
+        Some("purlis-app"),
+        "the app's package name is the one pinned here"
+    );
+    let mut depending: Vec<String> = files
+        .iter()
+        .filter(|file| depends_on(&parsed(file), "purlis-app"))
+        .map(|file| from_root(file, &root))
+        .collect();
+    depending.sort();
+    assert_eq!(
+        depending,
+        Vec::<String>::new(),
+        "a crate that depends on the app could call its accept command"
+    );
+}
+
+/// **The public items of `text`, a Rust source**, each as `<kind> <name>` (`fn accept`,
+/// `struct Acceptances`, `mod press`), in order. A `pub(...)` item is not public; a public
+/// field is not an item.
+fn public_items(text: &str) -> Vec<String> {
+    const KINDS: [&str; 10] = [
+        "fn", "struct", "enum", "union", "mod", "type", "const", "static", "trait", "use",
+    ];
+    let tokens = tokens(text);
+    let at = |i: usize| tokens.get(i).map(String::as_str);
+    let mut items = Vec::new();
+    for i in (0..tokens.len()).filter(|&i| at(i) == Some("pub") && at(i + 1) != Some("(")) {
+        // Past `async`, `unsafe`, `extern` and a `const` that is a `const fn`.
+        let mut j = i + 1;
+        while matches!(at(j), Some("async" | "unsafe" | "extern"))
+            || (at(j) == Some("const") && at(j + 1) == Some("fn"))
+        {
+            j += 1;
+        }
+        let Some(kind) = at(j).filter(|kind| KINDS.contains(kind)) else {
+            continue;
+        };
+        let name = if kind == "use" {
+            tokens[j + 1..]
+                .iter()
+                .take_while(|t| *t != ";")
+                .map(String::as_str)
+                .collect::<String>()
+        } else {
+            at(j + 1).unwrap_or_default().to_owned()
+        };
+        items.push(format!("{kind} {name}"));
+    }
+    items
+}
+
+#[test]
+fn the_stores_public_items_are_these_so_a_new_way_to_write_is_a_reviewed_diff() {
+    purlis_core::unsteered!();
+    assert_eq!(
+        public_items(
+            "pub struct A { pub f: u8 }\npub(crate) fn g() {}\npub const fn h() {}\n\
+             pub const C: u8 = 1;\npub use x::{y, z};\n// pub fn hidden() {}\nimpl A { pub async fn i() {} }"
+        ),
+        ["struct A", "fn h", "const C", "use x::{y,z}", "fn i"]
+    );
+
+    let root = root();
+    let text = std::fs::read_to_string(root.join(THE_STORE)).expect("the store's source");
+    assert_eq!(
+        public_items(&text),
+        [
+            "const DIR",
+            "fn root",
+            "struct Accepted",
+            "struct Acceptances",
+            "fn at",
+            "fn seed",
+            "fn read",
+            "fn gaps",
+            "fn named_as_now",
+            "mod press",
+            "fn accept",
+            "fn withdraw",
+        ],
+        "a new public item of the store is a way out of it: read it for a write, then list it"
+    );
+    // `seed` writes, for tests of other crates alone.
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let seed = lines
+        .iter()
+        .position(|line| line.starts_with("pub fn seed("))
+        .expect("the store has its seed");
+    assert_eq!(
+        lines[seed - 1],
+        "#[cfg(feature = \"test-support\")]",
+        "the store's seed is built only with purlis-core's test-support feature"
+    );
+}
+
 /// **`text` with its comments and its string and character literals taken out**, as tokens: each
 /// identifier (a raw one without its `r#`), each `::`, and each other punctuation character.
 fn tokens(text: &str) -> Vec<String> {
@@ -376,43 +520,98 @@ fn raw_string_end(chars: &[char], i: usize) -> Option<usize> {
     Some(chars.len())
 }
 
-/// **Whether `text`, a Rust source, names the press**: a path `accepted::press` (or through an
-/// alias of `accepted`), a call of `press::accept` or `press::withdraw`, or a `use` that names
-/// both `accepted` (or its alias) and `press` (in a group, under an alias, over several lines,
-/// or behind a `#[cfg(...)]`). Another module's `press` (a held act's) is not this one.
+/// The indices of the tokens at the top of the `{ … }` group that opens at `open`.
+fn top_of_group(tokens: &[String], open: usize) -> Vec<usize> {
+    let mut depth = 0;
+    let mut top = Vec::new();
+    for (j, token) in tokens.iter().enumerate().skip(open) {
+        match token.as_str() {
+            "{" => depth += 1,
+            "}" => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ if depth == 1 => top.push(j),
+            _ => {}
+        }
+    }
+    top
+}
+
+/// **Whether `text`, a Rust source, names the press**: a path `accepted::press`, a call of
+/// `press::accept` or `press::withdraw`, a glob import of `accepted` (which brings `press` in),
+/// or, in a file that names `accepted` in a path or a `use`, `press` followed by `::` or brought
+/// in by a `use` (in a group, under an alias, over several lines, or behind a `#[cfg(...)]`).
+/// An alias of `accepted` is followed like `accepted`: `accepted as <name>`, and `self as <name>`
+/// in a group under it. Another module's `press` (a held act's), in a file that does not name
+/// `accepted`, is not this one.
 fn names_the_press(text: &str) -> bool {
     let tokens = tokens(text);
     let at = |i: usize| tokens.get(i).map(String::as_str);
-    // `accepted` and each name a `use … accepted as <name>` gives it.
-    let mut store = vec!["accepted".to_owned()];
-    for i in 0..tokens.len() {
-        if at(i) == Some("accepted")
-            && at(i + 1) == Some("as")
-            && let Some(alias) = at(i + 2)
-        {
-            store.push(alias.to_owned());
+    let group_under = |i: usize| -> Vec<usize> {
+        if at(i + 1) == Some("::") && at(i + 2) == Some("{") {
+            top_of_group(&tokens, i + 2)
+        } else {
+            Vec::new()
         }
+    };
+    // `accepted` and each name an alias gives it, until no new one appears.
+    let mut store = vec!["accepted".to_owned()];
+    loop {
+        let is_store = |token: Option<&str>| token.is_some_and(|t| store.iter().any(|s| s == t));
+        let mut found: Vec<&str> = Vec::new();
+        for i in (0..tokens.len()).filter(|&i| is_store(at(i))) {
+            if at(i + 1) == Some("as")
+                && let Some(alias) = at(i + 2)
+            {
+                found.push(alias);
+            }
+            for j in group_under(i) {
+                if at(j) == Some("self")
+                    && at(j + 1) == Some("as")
+                    && let Some(alias) = at(j + 2)
+                {
+                    found.push(alias);
+                }
+            }
+        }
+        found.retain(|alias| !store.iter().any(|s| s == alias));
+        if found.is_empty() {
+            break;
+        }
+        store.extend(found.into_iter().map(str::to_owned));
     }
     let is_store = |token: Option<&str>| token.is_some_and(|t| store.iter().any(|s| s == t));
+
+    let mut uses: Vec<Vec<&str>> = Vec::new();
+    let mut item: Option<Vec<&str>> = None;
+    for token in &tokens {
+        match (token.as_str(), &mut item) {
+            ("use", None) => item = Some(Vec::new()),
+            (";", Some(_)) => uses.extend(item.take()),
+            (word, Some(words)) => words.push(word),
+            _ => {}
+        }
+    }
+
     let paths = (0..tokens.len()).any(|i| {
         at(i + 1) == Some("::")
             && ((is_store(at(i)) && at(i + 2) == Some("press"))
                 || (at(i) == Some("press") && matches!(at(i + 2), Some("accept" | "withdraw"))))
     });
-    let mut item: Option<Vec<&str>> = None;
-    let mut uses = false;
-    for token in &tokens {
-        match (token.as_str(), &mut item) {
-            ("use", None) => item = Some(Vec::new()),
-            (";", Some(words)) => {
-                uses |= words.contains(&"press") && words.iter().any(|w| is_store(Some(w)));
-                item = None;
-            }
-            (word, Some(words)) => words.push(word),
-            _ => {}
-        }
-    }
-    paths || uses
+    let glob = (0..tokens.len()).filter(|&i| is_store(at(i))).any(|i| {
+        (at(i + 1) == Some("::") && at(i + 2) == Some("*"))
+            || group_under(i).into_iter().any(|j| at(j) == Some("*"))
+    });
+    let names_the_store = (0..tokens.len()).any(|i| {
+        is_store(at(i)) && (at(i + 1) == Some("::") || i.checked_sub(1).and_then(at) == Some("::"))
+    }) || uses.iter().flatten().any(|word| is_store(Some(word)));
+    let press_beside_the_store = names_the_store
+        && ((0..tokens.len()).any(|i| at(i) == Some("press") && at(i + 1) == Some("::"))
+            || uses.iter().flatten().any(|word| *word == "press"));
+    paths || glob || press_beside_the_store
 }
 
 #[test]
@@ -432,6 +631,15 @@ fn the_scan_sees_the_press_named_any_way_a_token_shows_and_not_in_a_comment_or_a
         "use purlis_core::forge::lock::{accepted as store};\nfn f() { store::press::withdraw(); }",
         "fn f() { purlis_core::forge::lock::accepted\n    ::press\n    ::accept(); }",
         "use purlis_core::forge::lock::r#accepted::r#press;",
+        // A glob import of the store, an alias by `self`, and `press` in a file naming the store.
+        "use purlis_core::forge::lock::accepted::*;\nuse press::*;\nfn f() { accept(&s, &p, 1, &[], now); }",
+        "use purlis_core::forge::lock::accepted::*;\nuse press as p;\nfn f() { p::accept(&s); }",
+        "use purlis_core::forge::lock::accepted::{self as a};\nuse a::press::{accept as go};\nfn f() { go(&s, &p, 1, &[], now); }",
+        "use purlis_core::forge::lock::accepted::*;",
+        "use purlis_core::forge::lock::{accepted::{Acceptances, *}, read};",
+        "use purlis_core::forge::lock::{accepted::{self as a, Acceptances}};\nuse a as b;\nuse b::press as q;",
+        "type S = purlis_core::forge::lock::accepted::Acceptances;\nuse super::press::*;",
+        "fn f(s: &purlis_core::forge::lock::accepted::Acceptances) {}\nuse x::{press};",
     ] {
         assert!(names_the_press(named), "{named:?}");
     }
@@ -448,6 +656,9 @@ fn the_scan_sees_the_press_named_any_way_a_token_shows_and_not_in_a_comment_or_a
         "use purlis_core::forge::lock::accepted::{Acceptances, named_as_now};",
         "fn press() {} fn f() { press(); accepted(); }",
         "fn f<'a>(x: &'a str) -> &'a str { x } // press::accept",
+        // `accepted` that is no path: a held act's `press` is not the store's.
+        "let accepted = 1;\nfn f() { press::other(); }",
+        "use crate::support::held_acts::{Fake, press};\nfn f(accepted: bool) { press(&held); }",
     ] {
         assert!(!names_the_press(not_named), "{not_named:?}");
     }
