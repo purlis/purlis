@@ -1363,6 +1363,45 @@ impl Forge {
         }
     }
 
+    /// **The lock facts of `repo`** (`owner/name`; G6a, #7207): what this forge recorded about
+    /// its rulesets and protection, as the sign-in `caller` resolves to reads them, for
+    /// [`super::lock::read`]. `publishing` names the branches that publish. A read that fails is
+    /// in [`super::lock::Facts::read`], so it reads as cannot read, never as locked. GitLab's
+    /// facts are not read yet (G11, #7214), which reads the same way.
+    pub fn lock_facts_for(
+        &self,
+        transports: Arc<dyn Transports>,
+        caller: &Caller,
+        repo: &str,
+        publishing: &[String],
+    ) -> super::lock::Facts {
+        let asker = Asker {
+            forge: self.clone(),
+            transports: Arc::new(Kept::over(transports, PROBE_KEPT_FOR)),
+        };
+        match self.kind {
+            Kind::GitHub => super::github::lock::facts(&asker, caller, repo, publishing),
+            Kind::GitLab => super::lock::Facts {
+                repo: repo.to_owned(),
+                who_acts: super::lock::SignIn {
+                    login: String::new(),
+                },
+                read: Err("purlis does not read GitLab's lock facts yet (#7214)".to_owned()),
+            },
+        }
+    }
+
+    /// As [`Forge::lock_facts_for`], every request sent through `transport`.
+    pub fn lock_facts_over(
+        &self,
+        transport: Arc<dyn Transport>,
+        caller: &Caller,
+        repo: &str,
+        publishing: &[String],
+    ) -> super::lock::Facts {
+        self.lock_facts_for(Arc::new(Fixed(transport)), caller, repo, publishing)
+    }
+
     /// Refuse unless this forge can be asked as someone: its CLI installed and logged in.
     pub fn check_auth(&self) -> Result<(), ForgeError> {
         Cli::default().check_auth(self)
@@ -1602,6 +1641,31 @@ pub(super) fn malformed(
 /// seam's words, which the caller is told and the forge-write log keeps.
 pub const AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO: &str = "purlis does not write to a public repo on its own: nobody at the keyboard asked for this, and everyone can read what it would post";
 
+/// **The one check of an automatic write to a public repo** (#741, X39): `call`, asked of
+/// `forge` by a [`Surface::Trigger`] (nobody at the keyboard), is refused when the repo is
+/// [`Visibility::Public`], and listed in the forge-write log as refused. `visibility` is asked
+/// only of a trigger's write, so no other caller pays for the read. A backend's comment asks it,
+/// and so does a start of work a trigger asked for ([`crate::work::start`]), before anything of
+/// the start is made.
+pub(crate) fn no_automatic_write_on_a_public_repo(
+    caller: &Caller,
+    forge: &Forge,
+    call: &Call,
+    visibility: impl FnOnce() -> Result<Visibility, ForgeError>,
+) -> Result<(), ForgeError> {
+    if caller.surface() != Surface::Trigger {
+        return Ok(());
+    }
+    if visibility()? == Visibility::Public {
+        super::writelog::refused(caller, forge, call, AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO);
+        return Err(ForgeError::of(
+            super::Failure::Forbidden,
+            AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO.to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// A forge and the transports its requests take: what both backends are built on.
 pub(super) struct Asker {
     pub(super) forge: Forge,
@@ -1627,32 +1691,15 @@ impl Asker {
         answer
     }
 
-    /// **The one check of an automatic write to a public repo** (#741, X39): `call`, asked by a
-    /// [`Surface::Trigger`] (nobody at the keyboard), is refused when the repo is
-    /// [`Visibility::Public`], and listed in the forge-write log as refused. `visibility` is
-    /// asked only of a trigger's write, so no other caller pays for the read.
+    /// **The one check of an automatic write to a public repo** (#741, X39), on this forge:
+    /// [`no_automatic_write_on_a_public_repo`].
     pub(super) fn no_automatic_write_on_a_public_repo(
         &self,
         caller: &Caller,
         call: &Call,
         visibility: impl FnOnce() -> Result<Visibility, ForgeError>,
     ) -> Result<(), ForgeError> {
-        if caller.surface() != Surface::Trigger {
-            return Ok(());
-        }
-        if visibility()? == Visibility::Public {
-            super::writelog::refused(
-                caller,
-                &self.forge,
-                call,
-                AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO,
-            );
-            return Err(ForgeError::of(
-                super::Failure::Forbidden,
-                AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO.to_string(),
-            ));
-        }
-        Ok(())
+        no_automatic_write_on_a_public_repo(caller, &self.forge, call, visibility)
     }
 
     /// Send `call` and hand back the forge's reply as it came, its status and headers with it,

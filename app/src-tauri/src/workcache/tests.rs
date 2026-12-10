@@ -98,6 +98,39 @@ struct Fake {
     pages: Mutex<VecDeque<Result<ItemPage, ForgeError>>>,
     rights: Option<About>,
     asked: Mutex<Vec<Asked>>,
+    _turn: Turn,
+}
+
+/// **One fake at a time in this module**: each test's fill logs through the same line, and a
+/// test that reads what was logged (`logged`) can miss it while another test's thread meets
+/// that line with no subscriber (tokio-rs/tracing#2874). A fake holds the turn while it lives.
+struct Turn;
+
+static TAKEN: Mutex<bool> = Mutex::new(false);
+static FREED: std::sync::Condvar = std::sync::Condvar::new();
+
+impl Turn {
+    fn take() -> Turn {
+        let mut taken = TAKEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *taken {
+            taken = FREED
+                .wait(taken)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *taken = true;
+        Turn
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *TAKEN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        FREED.notify_one();
+    }
 }
 
 impl Fake {
@@ -106,6 +139,7 @@ impl Fake {
             pages: Mutex::new(pages.into()),
             rights,
             asked: Mutex::default(),
+            _turn: Turn::take(),
         })
     }
 
@@ -289,7 +323,12 @@ fn logged(f: impl FnOnce()) -> String {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    tracing::subscriber::with_default(subscriber, f);
+    tracing::subscriber::with_default(subscriber, || {
+        // Another test's thread may have met the fill's log lines first, with no subscriber,
+        // and cached them as never wanted (tokio-rs/tracing#2874): ask again, now this one is in.
+        tracing::callsite::rebuild_interest_cache();
+        f();
+    });
     String::from_utf8(kept.0.lock().unwrap().clone()).unwrap()
 }
 
@@ -431,6 +470,186 @@ fn a_failed_page_keeps_the_cursor_and_the_next_round_asks_it_again() {
         })
         .collect();
     assert_eq!(sinces[1..], ["c1".to_owned(), "c1".to_owned()]);
+}
+
+/// **Offline, the item cache still answers** (W3b, #735's second box): once a round has filled
+/// the repo, a forge that cannot be reached, by its rights read or its listing, leaves every item
+/// and the cursor as they were, and the time of the last page the forge answered, which the Work
+/// view says its items are as of. Reading the cache asks no forge, so no reader sees an error.
+#[test]
+fn offline_the_item_cache_still_answers_as_of_its_last_read() {
+    let unreachable = || {
+        Err(ForgeError::transport(
+            "could not reach github.com: no network",
+        ))
+    };
+    let fake = Fake::new(
+        None,
+        vec![
+            Ok(page(
+                vec![
+                    issue(1, State::Open, "2026-12-01T00:00:00Z"),
+                    issue(2, State::Closed, "2026-12-02T00:00:00Z"),
+                ],
+                "2026-12-02T00:00:00Z",
+                false,
+                0,
+            )),
+            unreachable(),
+            unreachable(),
+        ],
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(VirtualClock::new(START, 0));
+    let fill = Fill::new(
+        ItemCache::at(dir.path()),
+        Arc::clone(&fake) as Arc<dyn Reads>,
+        Arc::clone(&clock) as Arc<dyn purlis_core::forge::budget::Time>,
+    );
+    let filled_at: jiff::Timestamp = "2027-01-15T08:00:00Z".parse().unwrap();
+
+    fill.round(&api());
+    let online = held(&dir, &place());
+    assert_eq!(online.read_at(), Some(filled_at));
+
+    // The network goes: two more rounds, each refused, an hour apart.
+    for hour in 1..=2 {
+        clock.set_wall(START + hour * 3_600_000);
+        fill.round(&api());
+    }
+    let offline = ItemCache::at(dir.path())
+        .read(&place())
+        .expect("the cache answers with no forge to ask");
+    assert_eq!(
+        offline, online,
+        "every item, the cursor and when the forge last answered, as the last page left them"
+    );
+    assert_eq!(
+        numbers(&offline),
+        [
+            "github:github.com/acme/api#1",
+            "github:github.com/acme/api#2"
+        ]
+    );
+    assert_eq!(
+        offline.read_at(),
+        Some(filled_at),
+        "two hours old, and saying so"
+    );
+    use purlis_core::work::Tracker as _;
+    assert_eq!(
+        offline
+            .item(&TrackerKey::github("github.com", "acme/api", 2).unwrap())
+            .map(|item| item.title),
+        Some("#2".to_owned()),
+        "the Work view's reader answers from it"
+    );
+}
+
+/// The pages a forge answers a repo's first fill with, in two rounds.
+fn two_pages() -> Vec<Result<ItemPage, ForgeError>> {
+    vec![
+        Ok(page(
+            vec![
+                issue(1, State::Open, "2026-11-01T00:00:00Z"),
+                issue(2, State::Closed, "2026-11-02T00:00:00Z"),
+            ],
+            "2026-11-02T00:00:00Z",
+            true,
+            1,
+        )),
+        Ok(page(
+            vec![issue(3, State::Open, "2026-11-03T00:00:00Z")],
+            "2026-11-03T00:00:00Z",
+            false,
+            0,
+        )),
+    ]
+}
+
+/// **#735's first box**: the cache is derived and rebuildable. Filled, deleted whole, and filled
+/// again by a new run from the same forge, it holds the same state: the items, the cursor, the
+/// person's rights, the rows left out and when the forge answered.
+#[test]
+fn deleting_the_item_cache_rebuilds_the_same_state() {
+    let fill_from_the_forge = |dir: &std::path::Path| {
+        let fake = Fake::new(Some(about(true, false)), two_pages());
+        let fill = Fill::new(
+            ItemCache::at(dir),
+            Arc::clone(&fake) as Arc<dyn Reads>,
+            Arc::new(VirtualClock::new(START, 0)),
+        );
+        fill.round(&api());
+        fill.round(&api());
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("item-cache");
+    fill_from_the_forge(&cache);
+    let before = ItemCache::at(&cache).read(&place()).unwrap();
+    assert_eq!(before.items().len(), 3, "{before:?}");
+
+    std::fs::remove_dir_all(&cache).unwrap();
+    assert_eq!(
+        ItemCache::at(&cache).read(&place()).unwrap(),
+        purlis_core::work::cache::Held::default(),
+        "deleted, it holds nothing"
+    );
+    fill_from_the_forge(&cache);
+
+    assert_eq!(ItemCache::at(&cache).read(&place()).unwrap(), before);
+}
+
+/// **#735's third box**: what the fill reads of a forge is kept in purlis's data home on the
+/// machine, never under a plane, since a private repo's issues must not reach git. A plane on
+/// the same machine is left byte for byte as it was.
+#[test]
+fn nothing_the_fill_reads_of_a_forge_is_written_under_a_plane() {
+    fn every_file(under: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut all = Vec::new();
+        for entry in std::fs::read_dir(under).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                all.extend(every_file(&path));
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                all.push((path, bytes));
+            }
+        }
+        all.sort();
+        all
+    }
+    let machine_home = tempfile::tempdir().unwrap();
+    let plane = machine_home.path().join("Projects/acme");
+    std::fs::create_dir_all(plane.join(".purlis")).unwrap();
+    std::fs::write(plane.join("purlis.toml"), "schema = 1\n").unwrap();
+    let machine = purlis_core::sandbox::Machine {
+        env: purlis_core::secrets::Env::of(&[]),
+        home: Some(machine_home.path().to_path_buf()),
+        os: purlis_core::sandbox::Os::MacOs,
+    };
+    let root = purlis_core::work::cache::root(&machine).expect("a data home");
+    let before = every_file(&plane);
+
+    let fake = Fake::new(Some(about(true, true)), two_pages());
+    let fill = Fill::new(
+        ItemCache::at(&root),
+        Arc::clone(&fake) as Arc<dyn Reads>,
+        Arc::new(VirtualClock::new(START, 0)),
+    );
+    fill.round(&api());
+    fill.round(&api());
+
+    assert_eq!(
+        ItemCache::at(&root).read(&place()).unwrap().items().len(),
+        3
+    );
+    assert!(
+        root.starts_with(machine_home.path().join("Library/Application Support")),
+        "kept in the data home: {}",
+        root.display()
+    );
+    assert!(!root.starts_with(&plane));
+    assert_eq!(every_file(&plane), before, "the plane is as it was");
 }
 
 /// **Hooked where the merge watch polls**: the fill hears each read after the watch's own

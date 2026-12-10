@@ -22,6 +22,10 @@
 //!   names, and logged.
 //! - **Quiet when a read fails**: a failure is logged once until it changes or that read
 //!   succeeds, each read of a repo (its rights, its items) on its own, and the cursor kept.
+//! - **Offline, the cache still answers** (W3b): a round whose forge cannot be reached writes
+//!   nothing, so every item stays as the last page left it, and the time that page was taken
+//!   ([`purlis_core::work::cache::Held::read_at`]) says how old they are. Reading the cache asks
+//!   no forge, so it never fails for want of one.
 //! - **Every read background, as the person** (`Caller::window()…background()`): the account's
 //!   meter holds it once the hour is spent, never a person's call.
 //!
@@ -189,10 +193,13 @@ impl Fill {
                 page.skipped
             );
         }
-        match self
-            .cache
-            .upsert_counting(place, &page.items, Some(&page.cursor), page.skipped)
-        {
+        match self.cache.upsert_counting(
+            place,
+            &page.items,
+            Some(&page.cursor),
+            page.skipped,
+            Some(self.wall_now()),
+        ) {
             Ok(()) => {
                 lock(&self.state).told.remove(&(key.clone(), Topic::Items));
             }

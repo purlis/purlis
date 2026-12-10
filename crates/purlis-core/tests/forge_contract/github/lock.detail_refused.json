@@ -1,0 +1,73 @@
+{
+  "source": "`user` and `repos/purlis/purlis` recorded from github.com on 2026-12-10 (gh api, GitHub REST API version 2022-11-28) and trimmed to the fields the lock reads (login, id and type; full_name, default_branch, visibility and permissions), no e-mail address, and the login and id replaced by a stand-in (octo-person, 1000001). The rulesets (List repository rulesets with includes_parents, Get a repository ruleset) and the branch protection (Get branch protection) are hand-written from the documented shape, docs.github.com/en/rest/repos/rules and /rest/branches/branch-protection, not recorded from github.com: a chat's forge route refuses both reads (403), and the fixture repos are not a chat's to read. The list is read, and the read of the branch ruleset's detail is refused; the read stops there, so nothing after it is recorded.",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "user"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"login\":\"octo-person\",\"id\":1000001,\"type\":\"User\"}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"full_name\":\"purlis/purlis\",\"default_branch\":\"main\",\"visibility\":\"public\",\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis/rulesets?includes_parents=true&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\":101,\"name\":\"purlis: branches\",\"target\":\"branch\",\"source_type\":\"Repository\",\"source\":\"purlis/purlis\",\"enforcement\":\"active\"},{\"id\":102,\"name\":\"purlis: tags\",\"target\":\"tag\",\"source_type\":\"Repository\",\"source\":\"purlis/purlis\",\"enforcement\":\"active\"}]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis/rulesets/101?includes_parents=true"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\":\"Resource not accessible by personal access token\",\"documentation_url\":\"https://docs.github.com/rest/repos/rules#get-a-repository-ruleset\",\"status\":\"403\"}",
+        "err": "gh: Resource not accessible by personal access token (HTTP 403)",
+        "status": 403
+      }
+    }
+  ]
+}

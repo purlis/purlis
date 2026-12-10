@@ -35,9 +35,10 @@
 //!   `forge::agentidentity`), a device or OAuth sign-in, a token's refresh or revoke. They make
 //!   or end purlis's own credentials and change nothing in a repo or an account's content; the
 //!   network log lists them.
-//! - **The public-repo refusal covers comments only**: a comment a trigger makes
-//!   ([`super::backend`]'s one check). A crash report and a plane-save request are not comments
-//!   it covers, and are exempt.
+//! - **The public-repo refusal covers comments and starts only**: a comment a trigger makes, and
+//!   a start of work on an item a trigger asks for ([`crate::work::start::begin`]), both through
+//!   [`super::backend`]'s one check. A crash report and a plane-save request are neither, and are
+//!   exempt.
 //!
 //! # What a line holds, and what it never holds
 //!
