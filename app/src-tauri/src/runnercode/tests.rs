@@ -5,6 +5,7 @@
 //! which relays it over the link between hosts to a runner that keeps its projects in a folder of
 //! its own and moves code with the core, as `purlis serve` does.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -87,18 +88,28 @@ impl Taken {
         self.gate.open();
     }
 
-    /// Once the runner has begun a take, its bundle wholly read: what a link that ends "under
-    /// `take_code`" ends under. `sending` is the send it is for: where it ends first, the take
-    /// never came, and the test fails on what it said.
+    /// Once the runner has begun a take after this is called, its bundle wholly read: what a
+    /// link that ends "under `take_code`" ends under. `sending` is the send it is for: where it
+    /// ends first, the take never came, and the test fails on what it said.
+    ///
+    /// A take of `sending` cannot begin before this is called: the runner serves on the test's
+    /// own thread, which goes on only once the test waits here.
     async fn taking<T: std::fmt::Debug>(&self, sending: &mut tokio::task::JoinHandle<T>) {
-        // A take begun before this wait is in `begun`, and its word is kept for the wait.
-        let began = self.began.notified();
-        if self.begun.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-            return;
-        }
-        tokio::select! {
-            () = began => {}
-            sent = sending => panic!("the send ended before the runner took it: {sent:?}"),
+        let from = self.begun.load(std::sync::atomic::Ordering::SeqCst);
+        loop {
+            // Asked for before `begun` is read, so a take that begins between the two is kept.
+            let began = self.began.notified();
+            tokio::pin!(began);
+            began.as_mut().enable();
+            if self.begun.load(std::sync::atomic::Ordering::SeqCst) > from {
+                return;
+            }
+            tokio::select! {
+                () = &mut began => {}
+                sent = &mut *sending => {
+                    panic!("the send ended before the runner took it: {sent:?}")
+                }
+            }
         }
     }
 
@@ -267,6 +278,11 @@ struct Gate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
 
 /// The longest work waits at a shut [`Gate`], in the machine's own time.
 const HELD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// **How long, in real time, what the window does in a test may take** ([`World::on_the_window`])
+/// before the test's process is ended (#9344): far past any send these tests make, and far short
+/// of the time their runner allows a test.
+const ON_THE_WINDOW_AT_MOST: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Gate {
     fn shut(&self) {
@@ -464,12 +480,36 @@ impl World {
 
     /// **What the window does, on a blocking thread**, as the window's own threads do it (#9344):
     /// its sends wait for their answers, which the test's one thread must go on serving.
+    ///
+    /// It ends the test's process if it has not returned within [`ON_THE_WINDOW_AT_MOST`] of real
+    /// time: while it runs paused time does not move on by itself, so a relay that never answers
+    /// would otherwise hold the test until its runner gives up on it, and a blocking thread that
+    /// never returns holds the runtime's end too, so a panic alone would not end it.
     fn on_the_window<T: Send + 'static>(
         self: &Arc<Self>,
         does: impl FnOnce(&World) -> T + Send + 'static,
     ) -> tokio::task::JoinHandle<T> {
         let world = Arc::clone(self);
-        tokio::task::spawn_blocking(move || does(&world))
+        let (done, watched) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                watched.recv_timeout(ON_THE_WINDOW_AT_MOST)
+            {
+                // Straight to the process's standard error: the test's own output is captured,
+                // and would go with the process.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "what the window does did not end within {ON_THE_WINDOW_AT_MOST:?} of real \
+                     time: a relay or runner that never answers"
+                );
+                std::process::exit(101);
+            }
+        });
+        tokio::task::spawn_blocking(move || {
+            // Dropped as it returns or panics, which tells the watch it ended.
+            let _done = done;
+            does(&world)
+        })
     }
 
     /// What a chat's start in workspace `app` sends, through `sessions`, as the window makes it:

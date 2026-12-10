@@ -163,7 +163,8 @@ impl Faults {
     }
 
     /// **The runner's links end once `bytes` more have gone toward the runner**, over any of
-    /// them: what each carries, its framing and every command with the bundles.
+    /// them: what each carries, its framing and every command with the bundles. The cut is
+    /// spent once it ends a link: a link that comes up after it is cut by nothing.
     pub(super) fn cuts_after(&self, bytes: u64) {
         self.left.store(bytes, Ordering::SeqCst);
     }
@@ -312,9 +313,10 @@ async fn a_line(
                 Ok(read) => read as u64,
             };
             // Taken from what is left in one step, so lines that carry bytes at once never
-            // take more than it holds between them.
+            // take more than it holds between them. The cut it makes spends it: what is left goes
+            // back to no cut in that step, so a link brought up again is cut by nothing.
             let before = left.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-                (left != NO_CUT).then(|| left - left.min(read))
+                (left != NO_CUT).then(|| if left <= read { NO_CUT } else { left - read })
             });
             let may = before.map_or(read, |before| before.min(read));
             if to_runner.write_all(&chunk[..may as usize]).await.is_err() {
