@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796866461577,
+  "lastUpdate": 1796870440962,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74508,6 +74508,48 @@ window.BENCHMARK_DATA = {
             "value": 101.55654200000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.242, 101.485, 101.557, 102.301, 102.737 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b891b4cf0ed106eb79619705c2584729223db765",
+          "message": "WorkItems::update on both forges; read carries the body (W11) (#9407)\n\n* WorkItems::update over each adapter's update_issue; read carries the body (W11, part of #738)\n\nA trait method that changes an issue's title, body, state, labels and\nmilestone through the forge route, as the caller, on GitHub (PATCH) and\nGitLab (PUT, the milestone's id found by its iid first). WorkItem gains\nbody, which read, create, search and update fill.\n\nNew contract case update, with recordings on both forges, NOT_LIVE on\nboth until a per-run issue and milestone exist (#8841, #8842). read's\nrecordings carry a body. Recorded REST calls: GitHub 116 -> 117, GitLab\n129 -> 131. The fakes replay update's recordings for their shapes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E5PQNQGAXXCCS2GKEDCDZA\nPurlis-Persona: steward\n\n* W11: GitHub clears every label after the change, without reading a body\n\nGitHub answers DELETE issues/{n}/labels with 204 and no body, which update\nread as malformed JSON after the labels were gone, so the PATCH was never\nsent. The PATCH now goes first and the label clear after it, sent without\nparsing an answer; a refusal says the change was made and the clear failed.\nThe returned issue has no labels. A GitLab change that names nothing reads\nthe issue instead of sending an empty PUT.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E9NPRKVHB5E4XW3GCM9HQK\nPurlis-Persona: steward\n\n* Forge contract: the self-managed GitLab read override answers the issue's description too\n\nW11 added the description to gitlab/read.json's REST issue answer, but the\nself-managed family reads read.self_managed.json (GitLab 18.0), which kept its\nown copy of that answer without it, so item.body came back empty. GitLab's\nsingle-issue REST answer has always held the description, on 18.0 as on\ngitlab.com, so the override's first exchange now equals read.json's.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EHP126H4GCZVBFXBKBVJAA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T01:52:49Z",
+          "tree_id": "a7cdd9dce6e5cfbcb7883f16ab62e9ef8888ea82",
+          "url": "https://github.com/purlis/purlis/commit/b891b4cf0ed106eb79619705c2584729223db765"
+        },
+        "date": 1796870429267,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5804425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.565, 0.578, 0.580, 0.581, 0.590 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2897525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.269, 16.270, 16.290, 16.332, 16.364 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4861425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.349, 101.075, 101.486, 102.305, 102.437 ms"
           }
         ]
       }
