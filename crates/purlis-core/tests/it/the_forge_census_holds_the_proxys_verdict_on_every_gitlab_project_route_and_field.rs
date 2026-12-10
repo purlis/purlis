@@ -145,7 +145,7 @@ fn verdict(decision: &Decision) -> (&'static str, String) {
 struct InTheProject;
 
 impl ObjectRepo for InTheProject {
-    fn repo_of(&self, _: Kind, _: &str, node_id: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, node_id: &str) -> Option<Node> {
         let typename = node_id.strip_prefix("gid://gitlab/")?.split('/').next()?;
         Some(Node::new(PATH, typename))
     }

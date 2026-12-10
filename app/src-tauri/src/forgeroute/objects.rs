@@ -23,12 +23,26 @@
 //!   (`__typename`, read in the same answer): the core refuses an id of the chat's own repo given
 //!   where another type is taken, such as an issue as a `pullRequestId` (#9100).
 //! - **Fail closed.** An id that is not a pull request, an issue or a milestone (#8360), one the
-//!   forge does not know, a forge that could not be reached, a credential that was not had, an id
-//!   of a shape no forge mints, and any forge but GitHub (GitLab names its project by path) answer
-//!   `None`, and the core refuses the mutation as another repo.
+//!   forge does not know, a forge that could not be reached, a credential that was not had, and an
+//!   id of a shape no forge mints answer `None`, and the core refuses the mutation as another repo.
 //! - **Cached per run, bounded** ([`MOST_CACHED`], oldest out first): a document names an id
 //!   twice (the hold and the merge stance read it again), and a chat repeats itself. A forge that
-//!   could not be asked is **not** cached, so the next request asks again.
+//!   could not be asked is **not** cached, so the next request asks again. An answer is held
+//!   under the forge's host **and port**, as every lookup is asked: two forges on one hostname
+//!   at different ports never answer for each other.
+//!
+//! **On GitLab** (G9b-B, part of #7795) an object is named by its global id,
+//! `gid://gitlab/<Type>/<n>`, and the lookup places four types, each by the read GitLab has for
+//! it: a merge request and a note (a diff note and a discussion note too) by `project { fullPath }`
+//! under the `mergeRequest(id:)` and `note(id:)` roots; an issue by its full reference
+//! (`group/project#12`) under `issue(id:)`; and a milestone, which GitLab's GraphQL places in no
+//! project, by REST's `projects/<path>/milestones/<id>`, asked of each recorded project of the run
+//! on the host and port in turn, so the answer is GitLab's own "in this project" or its 404, and
+//! the milestone's `project_id` must be that project's recorded forge id. A discussion
+//! has no root that reads it by id, so a `gid://gitlab/Discussion/…` is not placed and stays
+//! refused (REST's discussion routes name their project). Any other type, an id of another shape,
+//! a project path that is not one, an answer whose type is not the one asked for, an answer of
+//! errors and no object, and a forge that could not be asked all fail closed as on GitHub.
 //!
 //! **A pull request's head** ([`ObjectRepo::pull_head`]) is asked the same way, for update-branch
 //! and a GitLab rebase, which write to the head (#7494, #7526): `headRefName`, `headRefOid` and
@@ -42,10 +56,12 @@
 //! be reached all answer `None`, and the core refuses the update.
 //!
 //! **A branch's tip** ([`ObjectRepo::branch_tip`]) is asked for a workflow dispatch (#8381),
-//! which runs at the tip of the branch its `ref` names: `ref(qualifiedName: "refs/heads/…")
-//! { target { oid } }` by repo owner and name, the branch as a variable. GitHub only; not
-//! cached, and fail closed as a head is: no such branch, or a forge that could not be asked,
-//! answers `None`, and the core refuses the dispatch.
+//! which runs at the tip of the branch its `ref` names, and for a pull request or merge request
+//! opened from a branch the chat holds in a branch folder of its own (#8356): on GitHub
+//! `ref(qualifiedName: "refs/heads/…") { target { oid } }` by repo owner and name, the branch as a
+//! variable; on GitLab REST's `projects/<path>/repository/branches/<branch>`, whose answer must
+//! name that very branch (G9b-B, row 16). Not cached, and fail closed as a head is: no such
+//! branch, or a forge that could not be asked, answers `None`, and the core refuses.
 //!
 //! **Tier** (ADR 0069): nothing is stored. The cache is this run's memory.
 
@@ -53,13 +69,14 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use purlis_core::forge::accounts::over_https;
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, Credential, CredentialError, CredentialRefused, CredentialRequest,
     CredentialSource, Node, ObjectRepo, PullHead, PullRef, Unanswered,
 };
-use purlis_core::forge::transport::{Call, Field};
+use purlis_core::forge::transport::{Call, Field, Reply};
 use purlis_core::forge::{Failure, Forge, ForgeError, Kind as ForgeKind};
 use purlis_core::forgewire::SecretString;
 
@@ -90,6 +107,67 @@ const HEAD_OF_MERGE_REQUEST: &str = "query($path: ID!, $iid: String!) { project(
 
 const BRANCH_TIP: &str = "query($owner: String!, $name: String!, $ref: String!) { \
     repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) { target { oid } } } }";
+
+/// GitLab's reads of one object by its global id (G9b-B): the object's type and the project it
+/// is in. An issue says its project in its full reference; the others as a project.
+const GITLAB_ISSUE: &str =
+    "query($id: IssueID!) { issue(id: $id) { __typename reference(full: true) } }";
+
+const GITLAB_MERGE_REQUEST: &str = "query($id: MergeRequestID!) { mergeRequest(id: $id) { \
+    __typename project { fullPath } } }";
+
+const GITLAB_NOTE: &str =
+    "query($id: NoteID!) { note(id: $id) { __typename project { fullPath } } }";
+
+/// **A GitLab object a global id names**, of a type the route takes an id of and the lookup
+/// places (G9b-B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GitLabObject {
+    Issue,
+    MergeRequest,
+    Note,
+    Milestone,
+}
+
+impl GitLabObject {
+    /// The type GitLab's GraphQL gives it, which the core checks against the key that named it.
+    fn typename(self) -> &'static str {
+        match self {
+            Self::Issue => "Issue",
+            Self::MergeRequest => "MergeRequest",
+            Self::Note => "Note",
+            Self::Milestone => "Milestone",
+        }
+    }
+}
+
+/// `gid://gitlab/<Type>/<n>` as GitLab mints it, for a type the lookup places: `n` a positive
+/// number with no sign and no leading zero. `None` for anything else, a discussion included
+/// (no root reads one by id), and it is not asked about.
+fn gitlab_object(id: &str) -> Option<(GitLabObject, u64)> {
+    let (kind, number) = id.strip_prefix("gid://gitlab/")?.split_once('/')?;
+    let object = match kind {
+        "Issue" => GitLabObject::Issue,
+        "MergeRequest" => GitLabObject::MergeRequest,
+        "Note" | "DiffNote" | "DiscussionNote" => GitLabObject::Note,
+        "Milestone" => GitLabObject::Milestone,
+        _ => return None,
+    };
+    if number.is_empty()
+        || number.len() > 19
+        || number.starts_with('0')
+        || !number.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((object, number.parse().ok()?))
+}
+
+/// A path segment as REST takes it, every byte but a letter or a digit percent-encoded: a
+/// project's path (`group%2Fproject`) or a branch.
+fn quote(segment: &str) -> String {
+    utf8_percent_encode(segment, NON_ALPHANUMERIC).to_string()
+}
 
 /// By number: `number` is a parsed integer, so it is written into the query, and the repo's owner
 /// and name go as variables.
@@ -176,13 +254,8 @@ impl TokenSource for RouteToken {
 }
 
 impl ForgeLookup {
-    /// One GraphQL call as the run's credential, and the answer's text.
-    fn ask(
-        &self,
-        request: &CredentialRequest,
-        query: &str,
-        variables: Vec<Field>,
-    ) -> Result<String, String> {
+    /// One call as the run's credential, and the forge's reply.
+    fn send(&self, request: &CredentialRequest, call: &Call) -> Result<(Reply, ForgeKind), String> {
         let forge = Forge {
             kind: match request.kind {
                 purlis_core::forge::proxy::Kind::GitHub => ForgeKind::GitHub,
@@ -195,14 +268,65 @@ impl ForgeLookup {
             request: request.clone(),
         });
         let transport = over_https(&forge, tokens).map_err(|e| e.to_string())?;
-        let call = Call::graphql(query, variables, LOOKUP_TIMEOUT);
         let reply = transport
-            .send(&forge, &call)
+            .send(&forge, call)
             .map_err(|why| why.said().to_owned())?;
+        Ok((reply, forge.kind))
+    }
+
+    /// One GraphQL call as the run's credential, and the answer's text.
+    fn ask(
+        &self,
+        request: &CredentialRequest,
+        query: &str,
+        variables: Vec<Field>,
+    ) -> Result<String, String> {
+        let (reply, kind) = self.send(request, &Call::graphql(query, variables, LOOKUP_TIMEOUT))?;
         if !reply.ok() {
-            return Err(reply.said(forge.kind));
+            return Err(reply.said(kind));
         }
         Ok(reply.out)
+    }
+
+    /// One REST `GET` of `path` as the run's credential: the answer's text, or `None` for the
+    /// forge's 404 (no such object there). Any other refusal is an error.
+    fn read(&self, request: &CredentialRequest, path: &str) -> Result<Option<String>, String> {
+        let call = Call::get(path, LOOKUP_TIMEOUT).unconditional();
+        let (reply, kind) = self.send(request, &call)?;
+        if reply.ok() {
+            Ok(Some(reply.out))
+        } else if reply.failure() == Failure::NotFound {
+            Ok(None)
+        } else {
+            Err(reply.said(kind))
+        }
+    }
+
+    /// The GitLab object `id` names: where it is, from GitLab's own read of it. A milestone is
+    /// asked of `request`'s project alone ([`gitlab_milestone_in`]).
+    fn gitlab_node(&self, request: &CredentialRequest, id: &str) -> Result<Option<Node>, String> {
+        let Some((object, number)) = gitlab_object(id) else {
+            return Ok(None);
+        };
+        let query = match object {
+            GitLabObject::Issue => GITLAB_ISSUE,
+            GitLabObject::MergeRequest => GITLAB_MERGE_REQUEST,
+            GitLabObject::Note => GITLAB_NOTE,
+            GitLabObject::Milestone => {
+                let project = gitlab_path_in(&request.repo)?;
+                let path = format!("projects/{}/milestones/{number}", quote(&project));
+                return Ok(match self.read(request, &path)? {
+                    Some(answer) if gitlab_milestone_in(&answer, number, request.repo_id)? => {
+                        Some(Node::new(project, "Milestone"))
+                    }
+                    _ => None,
+                });
+            }
+        };
+        gitlab_node_in(
+            &self.ask(request, query, vec![Field::text("id", id)])?,
+            object,
+        )
     }
 }
 
@@ -216,6 +340,9 @@ fn number_in(answer: &str) -> Result<Option<u64>, String> {
 
 impl NodeRepos for ForgeLookup {
     fn repo_of_node(&self, request: &CredentialRequest, id: &str) -> Result<Option<Node>, String> {
+        if request.kind == purlis_core::forge::proxy::Kind::GitLab {
+            return self.gitlab_node(request, id);
+        }
         node_in(&self.ask(request, QUERY, vec![Field::text("id", id)])?)
     }
 
@@ -277,8 +404,16 @@ impl NodeRepos for ForgeLookup {
         repo: &str,
         branch: &str,
     ) -> Result<Option<String>, String> {
-        if request.kind != purlis_core::forge::proxy::Kind::GitHub {
-            return Ok(None);
+        if request.kind == purlis_core::forge::proxy::Kind::GitLab {
+            let path = format!(
+                "projects/{}/repository/branches/{}",
+                quote(repo),
+                quote(branch)
+            );
+            return match self.read(request, &path)? {
+                Some(answer) => gitlab_tip_in(&answer, branch),
+                None => Ok(None),
+            };
         }
         let (owner, name) = repo
             .split_once('/')
@@ -302,8 +437,100 @@ fn tip_in(answer: &str) -> Result<Option<String>, String> {
         .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
     Ok(json["data"]["repository"]["ref"]["target"]["oid"]
         .as_str()
-        .filter(|oid| oid.len() == 40 && oid.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|oid| is_oid(oid))
         .map(str::to_owned))
+}
+
+/// A whole commit id, as both forges spell one.
+fn is_oid(oid: &str) -> bool {
+    oid.len() == 40 && oid.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The tip GitLab's answer for one branch names (G9b-B, row 16): its commit, where the answer is
+/// that very branch's. `Ok(None)` for an answer about another name or with no whole commit id.
+fn gitlab_tip_in(answer: &str, branch: &str) -> Result<Option<String>, String> {
+    let json: serde_json::Value = serde_json::from_str(answer)
+        .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
+    if json["name"].as_str() != Some(branch) {
+        return Ok(None);
+    }
+    Ok(json["commit"]["id"]
+        .as_str()
+        .filter(|oid| is_oid(oid))
+        .map(str::to_owned))
+}
+
+/// Whether GitLab's answer for `projects/<path>/milestones/<number>` is that milestone, of that
+/// project: its own `id`, and a `project_id` that is the recorded project's own forge id
+/// (`project`). A group's milestone has no `project_id`, and a project whose id was not recorded
+/// places none: both are refused.
+fn gitlab_milestone_in(answer: &str, number: u64, project: Option<u64>) -> Result<bool, String> {
+    let json: serde_json::Value = serde_json::from_str(answer)
+        .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
+    Ok(json["id"].as_u64() == Some(number)
+        && project.is_some()
+        && json["project_id"].as_u64() == project)
+}
+
+/// The node GitLab's answer to a read by global id names: the object's type, which must be the
+/// one asked for, and the lower-case path of the project it is in. `Ok(None)` where GitLab
+/// answered no such object, one of another type, or one in no project; `Err` for an answer that
+/// is not JSON, says no type, names a project that is no path, or holds errors and no object.
+fn gitlab_node_in(answer: &str, object: GitLabObject) -> Result<Option<Node>, String> {
+    let json: serde_json::Value = serde_json::from_str(answer)
+        .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
+    let root = match object {
+        GitLabObject::Issue => "issue",
+        GitLabObject::MergeRequest => "mergeRequest",
+        GitLabObject::Note => "note",
+        GitLabObject::Milestone => return Err("a milestone is placed by REST".to_owned()),
+    };
+    let node = &json["data"][root];
+    if node.is_null() {
+        if json["errors"].as_array().is_some_and(|e| !e.is_empty()) {
+            return Err("the forge answered with errors".to_owned());
+        }
+        return Ok(None);
+    }
+    let Some(typename) = node["__typename"].as_str() else {
+        return Err("the forge did not say what the node is".to_owned());
+    };
+    if typename != object.typename() {
+        return Ok(None);
+    }
+    let path = match object {
+        GitLabObject::Issue => node["reference"]
+            .as_str()
+            .and_then(|r| r.rsplit_once('#'))
+            .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .map(|(path, _)| path),
+        _ => node["project"]["fullPath"].as_str(),
+    };
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    Ok(Some(Node::new(gitlab_path_in(path)?, typename)))
+}
+
+/// A GitLab project's path, two segments or more, as a plain, lower-case path; `Err` for
+/// anything else.
+fn gitlab_path_in(path: &str) -> Result<String, String> {
+    let path = path.to_ascii_lowercase();
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.len() >= 2 && segments.iter().all(|s| plain_segment(s)) {
+        Ok(path)
+    } else {
+        Err("the forge named a project that is not a path".to_owned())
+    }
+}
+
+/// One segment of a repo's path: letters, digits, `.`, `_` and `-`, never empty, `.` or `..`.
+fn plain_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// The head a pull request's answer names: its branch and the lower-case repo it is in. `Ok(None)`
@@ -397,15 +624,10 @@ fn node_in(answer: &str) -> Result<Option<Node>, String> {
 fn repo_in_name(name: &str) -> Result<Option<String>, String> {
     let name = name.to_ascii_lowercase();
     let mut parts = name.split('/');
-    let plain = |s: &str| {
-        !s.is_empty()
-            && s != "."
-            && s != ".."
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    };
     match (parts.next(), parts.next(), parts.next()) {
-        (Some(owner), Some(repo), None) if plain(owner) && plain(repo) => Ok(Some(name)),
+        (Some(owner), Some(repo), None) if plain_segment(owner) && plain_segment(repo) => {
+            Ok(Some(name))
+        }
         _ => Err("the forge named a repo that is not owner/name".to_owned()),
     }
 }
@@ -422,12 +644,16 @@ fn is_node_id(id: &str) -> bool {
 /// Answers kept, newest last: a map and the order its keys went in.
 #[derive(Default)]
 struct Cache {
-    answers: HashMap<(String, String), Option<Node>>,
-    order: VecDeque<(String, String)>,
+    answers: HashMap<CacheKey, Option<Node>>,
+    order: VecDeque<CacheKey>,
 }
 
+/// What an answer is held under: the forge's host (lower case) and port, and the id. Two forges
+/// on one hostname at different ports never answer for each other.
+type CacheKey = (String, u16, String);
+
 impl Cache {
-    fn put(&mut self, key: (String, String), answer: Option<Node>) {
+    fn put(&mut self, key: CacheKey, answer: Option<Node>) {
         if self.answers.insert(key.clone(), answer).is_none() {
             self.order.push_back(key);
         }
@@ -469,19 +695,25 @@ impl RunObjects {
 }
 
 impl RunObjects {
-    /// The node `node_id` is, on `host`, as [`ObjectRepo::repo_of`] answers it, but with
+    /// The node `node_id` is, on `host:port`, as [`ObjectRepo::repo_of`] answers it, but with
     /// [`Unanswered`] where the forge did not answer, which is never cached: a held merge tells
     /// the chat to ask again (#8685).
     fn repo_answer(
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         node_id: &str,
     ) -> Result<Option<Node>, Unanswered> {
-        if kind != purlis_core::forge::proxy::Kind::GitHub || !is_node_id(node_id) {
+        let gitlab = gitlab_object(node_id);
+        let placed = match kind {
+            purlis_core::forge::proxy::Kind::GitHub => is_node_id(node_id),
+            purlis_core::forge::proxy::Kind::GitLab => gitlab.is_some(),
+        };
+        if !placed {
             return Ok(None);
         }
-        let key = (host.to_ascii_lowercase(), node_id.to_owned());
+        let key = (host.to_ascii_lowercase(), port, node_id.to_owned());
         if let Some(answer) = self
             .cache
             .lock()
@@ -491,17 +723,20 @@ impl RunObjects {
         {
             return Ok(answer.clone());
         }
-        // The credential is the one a recorded repo of this run on that host is given; a host the
-        // run has no repo on is nobody's to ask.
-        let Some(request) = self.request_on(kind, host) else {
-            return Ok(None);
-        };
         // Not held across the network: another request may ask meanwhile, and both answers are
         // the forge's.
-        let answer = self
-            .lookup
-            .repo_of_node(&request, node_id)
-            .map_err(|_| Unanswered)?;
+        let answer = if matches!(gitlab, Some((GitLabObject::Milestone, _))) {
+            self.milestone_answer(kind, host, port, node_id)?
+        } else {
+            // The credential is the one a recorded repo of this run on that host and port is
+            // given; a forge the run has no repo on is nobody's to ask.
+            let Some(request) = self.request_on(kind, host, port) else {
+                return Ok(None);
+            };
+            self.lookup
+                .repo_of_node(&request, node_id)
+                .map_err(|_| Unanswered)?
+        };
         self.cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -509,25 +744,60 @@ impl RunObjects {
         Ok(answer)
     }
 
-    /// The credential's terms for a recorded repo of this run on `host`, if it has one.
+    /// **A GitLab milestone**, which GitLab places in a project only when asked of that project:
+    /// each recorded project of this run on `host:port` is asked in its own terms, and the first
+    /// that holds it names it. None that does is `None`; one that could not be asked, where none
+    /// said yes, is [`Unanswered`].
+    fn milestone_answer(
+        &self,
+        kind: purlis_core::forge::proxy::Kind,
+        host: &str,
+        port: u16,
+        node_id: &str,
+    ) -> Result<Option<Node>, Unanswered> {
+        let mut unanswered = false;
+        for repo in self.repos.iter().filter(|r| on(r, kind, host, port)) {
+            match self.lookup.repo_of_node(&self.request_for(repo), node_id) {
+                Ok(Some(node)) if node.repo == repo.path() => return Ok(Some(node)),
+                Ok(_) => {}
+                Err(_) => unanswered = true,
+            }
+        }
+        if unanswered {
+            Err(Unanswered)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// The credential's terms for a recorded repo of this run on `host:port`, if it has one.
     fn request_on(
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
     ) -> Option<CredentialRequest> {
-        let repo = self
-            .repos
-            .iter()
-            .find(|r| r.kind() == kind && r.host().eq_ignore_ascii_case(host))?;
-        Some(CredentialRequest {
-            kind,
+        let repo = self.repos.iter().find(|r| on(r, kind, host, port))?;
+        Some(self.request_for(repo))
+    }
+
+    /// The credential's terms for `repo`, a recorded repo of this run.
+    fn request_for(&self, repo: &AllowedRepo) -> CredentialRequest {
+        CredentialRequest {
+            kind: repo.kind(),
             host: repo.host().to_owned(),
             port: repo.port(),
             repo_id: repo.forge_id(),
             chat: self.chat.clone(),
             repo: repo.path().to_owned(),
-        })
+        }
     }
+}
+
+/// Whether `repo` is a recorded repo of `kind` on `host:port`: the host case-folded, the port
+/// exact, as the core reads a request's forge.
+fn on(repo: &AllowedRepo, kind: purlis_core::forge::proxy::Kind, host: &str, port: u16) -> bool {
+    repo.kind() == kind && repo.host().eq_ignore_ascii_case(host) && repo.port() == port
 }
 
 impl ObjectRepo for RunObjects {
@@ -535,16 +805,17 @@ impl ObjectRepo for RunObjects {
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         // Only a pull request has a number: another node costs no second read.
         let Some(Node { repo, .. }) = self
-            .repo_answer(kind, host, node_id)?
+            .repo_answer(kind, host, port, node_id)?
             .filter(|node| node.typename == "PullRequest")
         else {
             return Ok(None);
         };
-        let Some(request) = self.request_on(kind, host) else {
+        let Some(request) = self.request_on(kind, host, port) else {
             return Ok(None);
         };
         let number = self
@@ -558,21 +829,23 @@ impl ObjectRepo for RunObjects {
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         node_id: &str,
     ) -> Option<Node> {
-        self.repo_answer(kind, host, node_id).ok().flatten()
+        self.repo_answer(kind, host, port, node_id).ok().flatten()
     }
 
     fn pull_head(
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         pull: PullRef<'_>,
     ) -> Option<PullHead> {
         if matches!(pull, PullRef::Node(id) if !is_node_id(id)) {
             return None;
         }
-        let request = self.request_on(kind, host)?;
+        let request = self.request_on(kind, host, port)?;
         self.lookup.pull_head(&request, pull).ok().flatten()
     }
 
@@ -580,13 +853,11 @@ impl ObjectRepo for RunObjects {
         &self,
         kind: purlis_core::forge::proxy::Kind,
         host: &str,
+        port: u16,
         repo: &str,
         branch: &str,
     ) -> Option<String> {
-        if kind != purlis_core::forge::proxy::Kind::GitHub {
-            return None;
-        }
-        let request = self.request_on(kind, host)?;
+        let request = self.request_on(kind, host, port)?;
         self.lookup
             .branch_tip(&request, repo, branch)
             .ok()
@@ -611,3 +882,6 @@ impl<T: CredentialSource> CredentialSource for Shared<T> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod gitlab_tests;

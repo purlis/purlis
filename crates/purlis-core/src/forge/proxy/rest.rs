@@ -384,7 +384,7 @@ pub(super) fn opens_from(
     owns(repo, &head(String::new()), write)
         || (write == HeadWrite::Open
             && objects
-                .branch_tip(kind, &repo.host, &path, branch)
+                .branch_tip(kind, &repo.host, repo.port, &path, branch)
                 .is_some_and(|oid| owns(repo, &head(oid), write)))
 }
 
@@ -444,6 +444,7 @@ fn check_opened_head(
                 .pull_head(
                     kind,
                     &repo.host,
+                    repo.port,
                     PullRef::Number {
                         repo: &path,
                         number,
@@ -1124,6 +1125,7 @@ fn head_is_owned(
         .pull_head(
             kind,
             &repo.host,
+            repo.port,
             PullRef::Number {
                 repo: &path,
                 number,
@@ -1508,7 +1510,7 @@ fn check_relation(
     }
     let own = |id: &u64| {
         objects
-            .repo_of(Kind::GitHub, &repo.host, &issue_node_id(*id))
+            .repo_of(Kind::GitHub, &repo.host, repo.port, &issue_node_id(*id))
             .is_some_and(|node| {
                 node.typename == "Issue" && node.repo.eq_ignore_ascii_case(&repo.path)
             })
@@ -1668,7 +1670,7 @@ fn check_dispatch(
     }
     let path = repo.path.to_ascii_lowercase();
     let owned = objects
-        .branch_tip(kind, &repo.host, &path, branch)
+        .branch_tip(kind, &repo.host, repo.port, &path, branch)
         .is_some_and(|oid| {
             let head = PullHead {
                 repo: path.clone(),
