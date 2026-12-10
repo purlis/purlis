@@ -710,31 +710,43 @@ fn the_lock_stores_have_the_tiers_the_lock_issue_gives_them() {
     purlis_core::unsteered!();
     let doc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/plane-format.md");
     let text = std::fs::read_to_string(&doc).expect("docs/plane-format.md is readable");
-    let tier_of = |dir: &str| -> String {
+    // The tier and its marks, before " — ", from the whole bullet however it is wrapped.
+    let tier_of = |dir: &str| -> Vec<String> {
         let start = format!("### `{dir}/<hash>.json`");
         let heading = text
             .lines()
             .find(|line| line.starts_with(&start))
             .unwrap_or_else(|| panic!("no `{start}` heading"));
-        let tier = section(&text, heading.trim_start_matches("### "))
-            .lines()
+        let mut lines = section(&text, heading.trim_start_matches("### ")).lines();
+        let first = lines
+            .by_ref()
             .find_map(tier_on)
-            .unwrap_or_else(|| panic!("`{dir}` has no **Tier:** line"))
-            .to_owned();
-        assert_eq!(check(&tier), None, "{tier}");
-        tier
+            .unwrap_or_else(|| panic!("`{dir}` has no **Tier:** line"));
+        let bullet = std::iter::once(first)
+            .chain(
+                lines
+                    .take_while(|line| line.starts_with("  ") && !line.trim().is_empty())
+                    .map(str::trim),
+            )
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(check(&bullet), None, "{bullet}");
+        bullet
+            .split(" — ")
+            .next()
+            .unwrap_or_default()
+            .split(", ")
+            .map(|mark| mark.trim().to_owned())
+            .collect()
     };
 
-    let cache = tier_of(purlis_core::forge::lock::cache::DIR);
-    assert!(
-        cache.starts_with("Machine, device-bound, rebuildable"),
-        "{cache}"
+    assert_eq!(
+        tier_of(purlis_core::forge::lock::cache::DIR),
+        ["Machine", "device-bound", "rebuildable"]
     );
-
-    let accepted = tier_of(purlis_core::forge::lock::accepted::DIR);
-    assert!(accepted.starts_with("Machine, device-bound"), "{accepted}");
-    assert!(
-        !accepted.contains("rebuildable"),
-        "an acceptance is the person's decision, not derived: {accepted}"
+    assert_eq!(
+        tier_of(purlis_core::forge::lock::accepted::DIR),
+        ["Machine", "device-bound"],
+        "an acceptance is the person's decision, not derived, so not rebuildable"
     );
 }

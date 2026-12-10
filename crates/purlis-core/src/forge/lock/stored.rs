@@ -28,19 +28,20 @@ pub(super) fn file_of(dir: &Path, place: &Place) -> PathBuf {
 }
 
 /// **`place`'s file in `dir`, as `T`**: `None` where there is none, where it is a link, past
-/// [`MOST_BYTES`], or not a `T`. An error only where the file is there and cannot be read.
+/// [`MOST_BYTES`], or not a `T`. An error where the file is there and cannot be read (the
+/// system refuses it, or it is not a plain file), which a caller reads as no entry.
 pub(super) fn read<T: DeserializeOwned>(dir: &Path, place: &Place) -> io::Result<Option<T>> {
-    let bytes = match crate::contain::read_no_link(dir, &file_of(dir, place)) {
+    let file = file_of(dir, place);
+    match std::fs::symlink_metadata(&file) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        // A link where the file should be is not ours. One planted after this look is still
+        // refused by the read's own no-link open, as an error.
+        Ok(found) if found.file_type().is_symlink() => return Ok(None),
+        _ => {}
+    }
+    let bytes = match crate::contain::read_no_link(dir, &file) {
         Ok(bytes) => bytes,
-        Err(why)
-            if matches!(
-                why.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-            ) =>
-        {
-            // Not there, or a link where the file should be: not ours.
-            return Ok(None);
-        }
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(why) => return Err(why),
     };
     if bytes.len() > MOST_BYTES {

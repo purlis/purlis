@@ -166,3 +166,110 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
         LockState::LockedExcept { .. }
     ));
 }
+
+/// `place`'s file in `store`, holding [`bot`] as accepted, with `change` made to its JSON.
+fn written_then(store: &Acceptances, change: impl FnOnce(&mut serde_json::Value)) {
+    store
+        .accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .unwrap();
+    let file = store.file_of(&api());
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    change(&mut json);
+    std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+}
+
+#[test]
+fn a_file_of_a_newer_version_reads_as_no_acceptance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    written_then(&store, |json| json["v"] = (V + 1).into());
+    assert_eq!(store.read(&api()).unwrap(), []);
+}
+
+#[test]
+fn a_file_that_is_not_json_reads_as_no_acceptance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    written_then(&store, |_| {});
+    std::fs::write(store.file_of(&api()), "not json").unwrap();
+    assert_eq!(store.read(&api()).unwrap(), []);
+}
+
+#[test]
+fn a_file_past_the_stores_size_reads_as_no_acceptance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    // A file this store wrote in every other way, padded past the size.
+    written_then(&store, |json| {
+        json["pad"] = "x".repeat(stored::MOST_BYTES).into();
+    });
+    assert_eq!(store.read(&api()).unwrap(), []);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_where_the_file_should_be_reads_as_no_acceptance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let real = Acceptances::at(elsewhere.path());
+    real.accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .unwrap();
+    let store = Acceptances::at(tmp.path());
+    std::os::unix::fs::symlink(real.file_of(&api()), store.file_of(&api())).unwrap();
+    assert_eq!(store.read(&api()).unwrap(), []);
+}
+
+/// A file the system will not let purlis read is an error, not an empty store: the caller reads
+/// it as no acceptance, and an accept does not write over what it could not read.
+#[cfg(unix)]
+#[test]
+fn a_file_purlis_may_not_read_is_an_error_and_an_accept_leaves_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    written_then(&store, |_| {});
+    let file = store.file_of(&api());
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&file).is_ok() {
+        // Run as root, which no mode refuses: nothing here to see.
+        return;
+    }
+    assert!(store.read(&api()).is_err());
+    assert!(
+        store
+            .accept(&api(), &[nightly()], at("2026-12-11T09:00:00Z"))
+            .is_err()
+    );
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(store.gaps(&api()).unwrap(), [bot()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_acceptances_file_is_readable_by_its_user_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    store
+        .accept(&api(), &[bot()], at("2026-12-10T12:00:00Z"))
+        .unwrap();
+    let mode = std::fs::metadata(store.file_of(&api()))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+}
+
+#[test]
+fn an_accept_over_a_newer_versions_file_is_refused_and_leaves_it_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    written_then(&store, |json| json["v"] = (V + 1).into());
+    let before = std::fs::read(store.file_of(&api())).unwrap();
+    let refused = store
+        .accept(&api(), &[nightly()], at("2026-12-11T09:00:00Z"))
+        .unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
+    assert_eq!(std::fs::read(store.file_of(&api())).unwrap(), before);
+}

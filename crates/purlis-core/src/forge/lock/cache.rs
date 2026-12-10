@@ -1,16 +1,16 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The lock cache** (G7, #7207): what each repo's lock read last answered, the [`Facts`] and
-//! the [`Lock`] they gave, with when it was read, kept in purlis's data home so the window draws a
-//! repo's lock row without asking the forge again. See `docs/plane-format.md`,
+//! **The lock cache** (G7, #7207): what each repo's lock read last answered, its [`Facts`], with
+//! when it was read, kept in purlis's data home so the window draws a repo's lock row without
+//! asking the forge again. See `docs/plane-format.md`,
 //! `lock-cache/<hash>.json`.
 //!
 //! **Rebuildable**: nothing in it is not on the forge, so a file of another version, of another
-//! place, past its size or that is a link reads as no entry, and the next read writes it again.
-//! One writer, the app's lock read; the lock it holds is the one read with the acceptances of
-//! that moment, so a reader that needs the state now reads it again from the facts
-//! ([`super::read`]) with the acceptances held now ([`super::accepted`]).
+//! place, with facts of another repo, past its size or that is a link reads as no entry, and the
+//! next read writes it again. One writer, the app's lock read. It keeps no lock state: the state
+//! is [`super::read`] of these facts with the acceptances held now ([`super::accepted`]), so an
+//! accept or a withdrawal never leaves a stale one here.
 
 use std::io;
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{Facts, Lock, stored};
+use super::{Facts, stored};
 use crate::work::cache::Place;
 
 /// The folder of [`root`], in a data home.
@@ -40,8 +40,6 @@ pub struct LastRead {
     pub read_at: Timestamp,
     /// What it answered.
     pub facts: Facts,
-    /// The lock those facts gave, with the acceptances held when they were read.
-    pub lock: Lock,
 }
 
 /// The file, as written.
@@ -71,10 +69,13 @@ impl LockCache {
     }
 
     /// **`place`'s last lock read**: `None` before one, and for a file that is not one this cache
-    /// wrote for `place`. An error only where the file is there and cannot be read.
+    /// wrote for `place`, or whose facts are another repo's. An error only where the file is
+    /// there and cannot be read.
     pub fn read(&self, place: &Place) -> io::Result<Option<LastRead>> {
         Ok(stored::read::<File>(&self.dir, place)?
-            .filter(|file| file.v == V && &file.place == place)
+            .filter(|file| {
+                file.v == V && &file.place == place && names(place, &file.last.facts.repo)
+            })
             .map(|file| file.last))
     }
 
@@ -91,6 +92,15 @@ impl LockCache {
             },
         )
     }
+}
+
+/// Whether `place` (`github:github.com/acme/api`) is the repo `repo` (`acme/api`) names.
+fn names(place: &Place, repo: &str) -> bool {
+    place
+        .as_str()
+        .split_once(':')
+        .and_then(|(_, at)| at.split_once('/'))
+        .is_some_and(|(_host, path)| path == repo)
 }
 
 #[cfg(test)]

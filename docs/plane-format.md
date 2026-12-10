@@ -2004,23 +2004,24 @@ and its tab says so (#3787).
   (1), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
   sign-in read of the repo's rulesets and protection: `repo`, `who_acts`, and `read`, either
   `{"Ok": …}` with the rulesets, classic protection and the forge's own "can this sign-in
-  bypass", or `{"Err": "<why it could not be read>"}`) and `lock` (the state those facts gave,
-  with the acceptances held at that moment: `repo`, `who_acts`, `state`). Both are
-  `purlis_core::forge::lock`'s types as serde writes them, so a renamed variant reads as no
-  entry.
+  bypass", or `{"Err": "<why it could not be read>"}`), as `purlis_core::forge::lock`'s types
+  as serde writes them, so a renamed variant reads as no entry. It keeps no lock state: the
+  state is `forge::lock::read` of `facts` with the acceptances held now, so an accept or a
+  withdrawal never leaves a stale one here.
 - **Access:** no chat reads or writes it: the sandbox holds `lock-cache` in every spelling of the
   data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could show a
   repo locked that is not; one that read it would learn which ways past the lock stand.
 - **Writes:** each read of a repo replaces its file whole (`rewrite::replace`, 0600).
-- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
-  parsing, or that is a link reads as no entry, and the next read writes it again.
+- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, whose
+  `facts.repo` is not the place's repo, not parsing, or that is a link reads as no entry, and
+  the next read writes it again.
 - **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. Never in a
   plane, since a private repo's protection must not reach git.
 - **Written by:** `purlis_core::forge::lock::cache::LockCache::write`, from the app's lock read
   (G12a).
 - **Read by:** `purlis_core::forge::lock::cache::LockCache::read`, for the window's lock row per
-  repo (G12a). A reader that needs the state now reads it again from `facts` with the
-  acceptances held now (`forge::lock::read`).
+  repo (G12a), which reads the state from `facts` with the acceptances held now
+  (`forge::lock::read`).
 
 ### `lock-accepted/<hash>.json` — the gaps in a repo's lock the person accepted
 
@@ -2036,10 +2037,12 @@ and its tab says so (#3787).
   person left open.
 - **Writes:** an accept adds each gap not already accepted, and a gap accepted again keeps its
   first time; a withdrawal removes the file. Each write is whole or not at all
-  (`rewrite::replace`, 0600).
+  (`rewrite::replace`, 0600). An accept over a file of a newer `v` is refused, and the file is
+  left as it is, so a newer build's acceptances are never written over.
 - **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
-  parsing, or that is a link reads as no acceptance: the repo then reads not locked where it
-  has an open gap, the safe side, until the person accepts again.
+  parsing, or that is a link reads as no acceptance, and one the system will not let purlis
+  read is an error its reader takes the same way: the repo then reads not locked where it has
+  an open gap, the safe side, until the person accepts again.
 - **Tier:** Machine, device-bound — the person's decision for this machine's reading of the
   lock, which no forge holds, so not rebuildable: deleting it loses the acceptances, and the
   person accepts again. Never synced and never in a plane.

@@ -39,11 +39,9 @@ fn facts() -> Facts {
 }
 
 fn last_read() -> LastRead {
-    let facts = facts();
     LastRead {
         read_at: "2026-12-10T12:00:00Z".parse().unwrap(),
-        lock: crate::forge::lock::read(&facts, &[]),
-        facts,
+        facts: facts(),
     }
 }
 
@@ -51,13 +49,6 @@ fn last_read() -> LastRead {
 fn a_lock_read_written_is_read_back_whole_with_when_it_was_read() {
     let tmp = tempfile::tempdir().unwrap();
     let written = last_read();
-    assert!(
-        matches!(
-            written.lock.state,
-            crate::forge::lock::LockState::NotLocked { .. }
-        ),
-        "the row holds open gaps, so the round trip carries them"
-    );
     LockCache::at(tmp.path()).write(&api(), &written).unwrap();
     assert_eq!(
         LockCache::at(tmp.path()).read(&api()).unwrap(),
@@ -73,7 +64,6 @@ fn a_repo_never_read_and_a_repo_that_could_not_be_read_are_told_apart() {
 
     let mut cannot = last_read();
     cannot.facts.read = Err("no admin".to_owned());
-    cannot.lock = crate::forge::lock::read(&cannot.facts, &[]);
     cache.write(&api(), &cannot).unwrap();
     assert_eq!(cache.read(&api()).unwrap(), Some(cannot));
 }
@@ -106,6 +96,16 @@ fn a_file_that_is_not_this_caches_for_the_place_reads_as_no_entry() {
 
     // Not JSON at all.
     std::fs::write(cache.file_of(&api()), "not json").unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), None);
+}
+
+#[test]
+fn facts_of_another_repo_under_this_place_read_as_no_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    let mut web = last_read();
+    web.facts.repo = "acme/web".to_owned();
+    cache.write(&api(), &web).unwrap();
     assert_eq!(cache.read(&api()).unwrap(), None);
 }
 
