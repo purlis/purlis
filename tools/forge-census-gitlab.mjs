@@ -8,9 +8,12 @@
 //
 // - `rest`: every method and path under `/api/v4/projects/{id}` in GitLab's REST description
 //   (`doc/api/openapi/openapi_v2.yaml` of gitlab-org/gitlab), with its operation id.
-// - `graphql`: every field of GraphQL `Project`, and every mutation whose input takes a
-//   `projectPath`, from an introspection of gitlab.com's schema, each with the arguments a
-//   request must give and whether the field is a leaf.
+// - `graphql`: every field of GraphQL `Project`, and every mutation, from an introspection of
+//   gitlab.com's schema, each with the arguments a request must give and whether the field is a
+//   leaf. Every mutation, not only those that take a `projectPath`: the proxy refuses a mutation
+//   by its name, so the whole list is the whole picture.
+//
+// The date each input was fetched, in the header, is the input file's modification time.
 //
 // Only those columns are vendored, not the 2.4 MB and 9 MB descriptions. The input's sha256 must
 // be the one the TSV's header pins, or nothing is written. Moving to a newer description is a
@@ -26,7 +29,7 @@
 // diff.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const FIXTURES = "../crates/purlis-core/tests/fixtures/forge-census/";
@@ -114,8 +117,16 @@ export function pathOperations(yaml) {
   return ops;
 }
 
-/** The TSV of `yaml`'s project-scoped operations, or an error when it does not hash to `pin`. */
-export function restOperations(yaml, pin) {
+/** An input file's modification time as `YYYY-MM-DD`: the day it was fetched. */
+export function fetchedOn(file) {
+  return statSync(file).mtime.toISOString().slice(0, 10);
+}
+
+/**
+ * The TSV of `yaml`'s project-scoped operations, fetched on `fetched` (`YYYY-MM-DD`), or an error
+ * when it does not hash to `pin`.
+ */
+export function restOperations(yaml, pin, fetched) {
   const sha256 = checked(yaml, pin);
   const rows = pathOperations(yaml.toString("utf8")).filter(
     ([, path]) => path === PROJECT || PROJECT_PREFIXES.some((p) => path.startsWith(p)),
@@ -125,7 +136,7 @@ export function restOperations(yaml, pin) {
   const out = [
     `# GitLab's REST description, every operation of one project (${PROJECT}): method, path, operationId.`,
     `# From gitlab-org/gitlab master doc/api/openapi/openapi_v2.yaml (sha256 ${sha256}),`,
-    `# fetched 2026-12-10. GitLab marks this OpenAPI 2.0 file deprecated, and it covers only part`,
+    `# fetched ${fetched}. GitLab marks this OpenAPI 2.0 file deprecated, and it covers only part`,
     `# of API v4. Its licence is in this folder's README.`,
     `# Written by tools/forge-census-gitlab.mjs rest; never edit by hand.`,
     ...rows.map((r) => r.join("\t")),
@@ -159,8 +170,11 @@ function argument(arg, types) {
 
 const required = (arg) => arg.type.kind === "NON_NULL" && arg.defaultValue == null;
 
-/** The TSV of an introspection's `Project` fields and project mutations, checked against `pin`. */
-export function graphqlFields(json, pin) {
+/**
+ * The TSV of an introspection's `Project` fields and its mutations, fetched on `fetched`
+ * (`YYYY-MM-DD`), checked against `pin`.
+ */
+export function graphqlFields(json, pin, fetched) {
   const sha256 = checked(json, pin);
   const parsed = JSON.parse(json.toString("utf8"));
   const schema = (parsed.data ?? parsed).__schema;
@@ -182,18 +196,18 @@ export function graphqlFields(json, pin) {
   for (const m of mutation.fields) {
     const input = m.args.find((a) => a.name === "input");
     const inputType = input && types.get(unwrap(input.type).name);
-    if (!inputType?.inputFields?.some((f) => f.name === "projectPath")) continue;
+    if (!inputType?.inputFields) throw new Error(`${m.name} takes no input object`);
     if (m.args.some((a) => a.name !== "input")) throw new Error(`${m.name} takes more than its input`);
     const given = inputType.inputFields.filter((f) => required(f) || f.name === "projectPath");
     mutations.push(["MUTATION", m.name, given.map((a) => argument(a, types)).join(","), leaf(m.type)]);
   }
   const byName = (a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
   const out = [
-    "# GitLab's GraphQL schema: every field of Project, and every mutation whose input takes a",
-    "# projectPath. Columns: FIELD or MUTATION, name, the arguments a request must give (a",
-    "# mutation's: its input's keys) as name:Type, Type=FIRST_VALUE for an enum, {Type} for an input",
-    "# object, [..] for a list; and leaf or object, what it returns.",
-    `# From an introspection of gitlab.com's /api/graphql (sha256 ${sha256}), fetched 2026-12-10.`,
+    "# GitLab's GraphQL schema: every field of Project, and every mutation. Columns: FIELD or",
+    "# MUTATION, name, the arguments a request must give (a mutation's: its input's required keys,",
+    "# and projectPath where it takes one) as name:Type, Type=FIRST_VALUE for an enum, {Type} for an",
+    "# input object, [..] for a list; and leaf or object, what it returns.",
+    `# From an introspection of gitlab.com's /api/graphql (sha256 ${sha256}), fetched ${fetched}.`,
     "# Its licence is in this folder's README.",
     "# Written by tools/forge-census-gitlab.mjs graphql; never edit by hand.",
     ...fields.sort(byName).map((r) => r.join("\t")),
@@ -215,7 +229,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(2);
   }
   try {
-    process.stdout.write(write(readFileSync(input), pin ?? pinned(readFileSync(TSV[which], "utf8"))));
+    const bytes = readFileSync(input);
+    process.stdout.write(write(bytes, pin ?? pinned(readFileSync(TSV[which], "utf8")), fetchedOn(input)));
   } catch (e) {
     console.error(`forge-census-gitlab: ${e.message}`);
     process.exit(1);

@@ -47,7 +47,8 @@ const YAML = Buffer.from(
 );
 
 test("a description that hashes to the pin is written as one project's operations, its hash in the header", () => {
-  const tsv = restOperations(YAML, sha(YAML));
+  const tsv = restOperations(YAML, sha(YAML), "2026-12-10");
+  assert.match(tsv, /fetched 2026-12-10\./);
   assert.match(tsv, new RegExp(`\\(sha256 ${sha(YAML)}\\)`));
   assert.deepEqual(data(tsv), [
     "GET\t/api/v4/projects/{id}\tgetApiV4ProjectsId",
@@ -60,7 +61,7 @@ test("a description that hashes to the pin is written as one project's operation
 });
 
 test("a description that does not hash to the pin is refused", () => {
-  assert.throws(() => restOperations(YAML, "0".repeat(64)), /not the pinned 0{64}/);
+  assert.throws(() => restOperations(YAML, "0".repeat(64), "2026-12-10"), /not the pinned 0{64}/);
 });
 
 test("a paths: block in a layout the reader does not know is refused, not guessed at", () => {
@@ -140,16 +141,18 @@ const INTROSPECTION = Buffer.from(
   }),
 );
 
-test("an introspection is written as Project's fields and the mutations that take a projectPath", () => {
-  const tsv = graphqlFields(INTROSPECTION, sha(INTROSPECTION));
+test("an introspection is written as Project's fields and every mutation, a projectPath given where taken", () => {
+  const tsv = graphqlFields(INTROSPECTION, sha(INTROSPECTION), "2026-11-30");
+  assert.match(tsv, /fetched 2026-11-30\./);
   assert.deepEqual(data(tsv), [
     "FIELD\tProject.issues\tstate:State=OPENED,range:{Range},labels:[String]\tobject",
     "FIELD\tProject.mergeRequest\tiid:String\tobject",
     "FIELD\tProject.name\t\tleaf",
+    "MUTATION\tcreateNote\tbody:String\tobject",
     "MUTATION\tmergeRequestAccept\tprojectPath:ID,iid:String\tobject",
   ]);
   assert.equal(pinned(tsv), sha(INTROSPECTION));
-  assert.throws(() => graphqlFields(INTROSPECTION, "0".repeat(64)), /not the pinned/);
+  assert.throws(() => graphqlFields(INTROSPECTION, "0".repeat(64), "2026-11-30"), /not the pinned/);
 });
 
 test("the vendored TSVs pin the descriptions fetched on 2026-12-10", () => {
