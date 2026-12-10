@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796870796643,
+  "lastUpdate": 1796872053800,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74592,6 +74592,48 @@ window.BENCHMARK_DATA = {
             "value": 101.70655500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.998, 101.304, 101.707, 102.187, 103.675 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "068dcce32949c68aa7b27e765cb5f481014adc84",
+          "message": "Guard oracle: the gate on, per PR and nightly, with the marker rule (O4, part of #7056) (#9414)\n\n* Guard oracle gate (O4), red first: the checks, with every fix reverted and a seeded bad verdict\n\nThe marker rule, the seed refused on the runner, a zero clean floor, unparsed generated\nlines, the reader path list and the oracle's quarantine refusal, each as a check that fails\nhere. toolgate::verdict lets the plain index write through, so the per-PR oracle turns red.\nThe next commit removes the seed and puts the fixes in. Part of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E38AS68KBGES3JTYGVBQ8E\nPurlis-Persona: steward\n\n* Guard oracle gate (O4): the fixes, and the seeded verdict gone; the marker runs the whole list\n\nseeds_for refuses the marker in a merge group or on a push, and a seed of the run's own on the\nCI runner; the marker draws the whole public list on a pull request. A clean floor of 0 does\nnot read. A generated line bash cannot read fails the clean check, and the generator writes no\nassignment before a compound. The quarantine refuses the oracle. The reader path list holds\nconsentspelling. This commit carries the marker, so its run is the whole list's; the next\nremoves only the marker. Part of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E38AS68KBGES3JTYGVBQ8E\nPurlis-Persona: steward\n\n* Guard oracle gate (O4): remove the marker\n\nThe whole list ran green on the previous commit (seeds=4 on all four clean parts). Part of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E38AS68KBGES3JTYGVBQ8E\nPurlis-Persona: steward\n\n* Quarantine: refuse a nextest id of any other shape, and any id holding the oracle's name\n\nAn id's test-name part reached the nextest filterset as it was written, and\nonly the id's first word was compared with the oracle's target, so an id of\nanother shape could carry filter syntax past the check. Both the check and\nthe filterset now take a nextest id only in the shape\n`<crate>[::<target>] <test path>`, and refuse any id that holds\n`guard_oracle` wherever it falls.\n\nPart of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EJZ9F3ZJ52NW15SHKWWSR8\nPurlis-Persona: steward\n\n* Guard oracle: the reader list's drift check reads every listed source\n\nThe check read only toolgate.rs, so a module that a listed arm or shell\nreader calls could change how a line is read without the marker rule\nseeing it. It now reads every listed source that is not a test, and every\nsource under a listed folder (a new one included), reads `super::` names\nthat reach the crate's top as well as `crate::` ones, and cuts at\n`#[cfg(test)]` only where a test module's block opens.\n\nThe list gains the readers the deeper walk found (livesub, pypath,\ncasefold, gitconfig, cliname, extension/cli.rs, handoff.rs, names), and\n`[outside]` names each other module a listed source calls, with why it\nreads no command line.\n\nPart of #7056.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EJZ9F3ZJ52NW15SHKWWSR8\nPurlis-Persona: steward\n\n* Guard oracle: the reader list's drift check reads the workspace's other crates\n\nThe drift check read only `crate::` and `super::` names, so a reader in another\nworkspace crate was invisible: `purlis_skills::fence` (is_python_space, py_strip,\nlines, split_lines) and `purlis_unicode::default_ignorable` were unlisted.\n\nIt now also reads what a listed source names of a `purlis_*` crate\n(`purlis_x::m`, `use purlis_x::{…}`): the item's module file, or the crate's\nlib.rs for an item that is no module, must be listed or under a listed folder,\nor the crate or item exempted in `[outside]`. A listed source of such a crate is\nread the same way. Every child module a read source declares out of line\n(`mod x;`, tests aside) must be read too, so a nested file cannot hide.\n\nreaders.toml lists crates/skills/src/fence.rs and crates/unicode/src/, exempts\n`purlis_linux_sandbox::refusal` (the refusal type and its teller: data), and\nrewords memstore's reason. Red first on #9412's list: unlisted=3.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EN5RBPKCQKX4TFQ8M2K2DX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T02:23:10Z",
+          "tree_id": "9c836ddcd7b0bb04c4e552adba3a8eafdfc28a7c",
+          "url": "https://github.com/purlis/purlis/commit/068dcce32949c68aa7b27e765cb5f481014adc84"
+        },
+        "date": 1796872043123,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7008595,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.650, 0.663, 0.701, 0.709, 0.759 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.383664500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.198, 16.381, 16.384, 16.664, 16.774 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.689325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.464, 101.474, 101.689, 101.731, 101.917 ms"
           }
         ]
       }
