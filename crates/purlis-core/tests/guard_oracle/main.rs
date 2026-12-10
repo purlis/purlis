@@ -31,12 +31,19 @@
 //!
 //! - **The seed:** `GUARD_ORACLE_SEED`, a decimal `u64`. Unset, a run draws from the fixed public
 //!   seeds, which are clean on main; set, it draws as many seeds from this one, for a list drawn
-//!   privately. A value that is not a seed fails the check ([`generate::seeds_for`]).
+//!   privately. A value that is not a seed fails the check ([`generate::seeds_for`]), and so does
+//!   any value on the CI runner (`CI` and `GITHUB_ACTIONS` set), so a pull request cannot move
+//!   its own run off the public seeds.
 //! - **The generator:** a line's [`Class`] is the context its payload is set in, and a cell is
 //!   keyed by it; the generator draws one line of each class per seed ([`generate::clean_lines`]).
 //! - **The tier:** `GITHUB_EVENT_NAME`. `schedule` draws the nightly's size
 //!   ([`generate::NIGHTLY`]); any other event, or none, the pull request's subset
 //!   ([`generate::PER_PR`]).
+//! - **The marker:** `tools/guard-oracle/whole-list.toml` ([`generate::MARKER_FILE`]). While it
+//!   is in the checkout a pull request's run draws the whole public list, and a merge group's or
+//!   a push's fails, so it never lands. Every pull request that touches the reader path list
+//!   (`tools/guard-oracle/readers.toml`) runs the whole list this way before it lands; the
+//!   landing script checks that it did, from the `seeds=` count of each clean part's report.
 //! - **The venue:** `GUARD_ORACLE_VENUE=linux` turns the checks that run lines on at a Linux
 //!   machine that is not the CI runner (a container with bash, `strace` and inotify), without
 //!   pretending to be CI ([`lines_run_here`]); `on_the_ci_runner` is unchanged beside it.
@@ -59,7 +66,7 @@ mod report;
 mod seeds;
 mod snapshot;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -88,9 +95,22 @@ fn report(check: Check) -> Report {
 }
 
 fn on_the_ci_runner() -> bool {
-    cfg!(target_os = "linux")
-        && std::env::var_os("CI").is_some()
-        && std::env::var_os("GITHUB_ACTIONS").is_some()
+    cfg!(target_os = "linux") && on_actions()
+}
+
+/// Whether this is a GitHub Actions job, on any system: `CI` and `GITHUB_ACTIONS` set.
+fn on_actions() -> bool {
+    std::env::var_os("CI").is_some() && std::env::var_os("GITHUB_ACTIONS").is_some()
+}
+
+/// The repository's root, from this crate's.
+fn repository_root() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Whether the marker file ([`generate::MARKER_FILE`]) is in the checkout.
+fn marker_present() -> bool {
+    repository_root().join(generate::MARKER_FILE).exists()
 }
 
 /// The variable that names a venue the line checks run at besides the CI runner: `linux`, for a
@@ -103,12 +123,26 @@ fn lines_run_here() -> bool {
         || (cfg!(target_os = "linux") && std::env::var(VENUE).is_ok_and(|venue| venue == "linux"))
 }
 
-/// The seeds this run draws its generated lines from ([`generate::seeds_for`]), or `None` if
-/// [`generate::SEED`] is set but not a seed.
-fn run_seeds() -> Option<Vec<u64>> {
+/// The seeds this run draws its generated lines from ([`generate::seeds_for`]), or why it draws
+/// none.
+fn run_seeds() -> Result<Vec<u64>, generate::Refused> {
     let seed = std::env::var(generate::SEED).ok();
     let event = std::env::var("GITHUB_EVENT_NAME").ok();
-    generate::seeds_for(seed.as_deref(), event.as_deref())
+    let run = generate::Run {
+        event: event.as_deref(),
+        marker: marker_present(),
+        on_runner: on_actions(),
+    };
+    generate::seeds_for(seed.as_deref(), run)
+}
+
+/// The key a refusal of the run's seeds is counted under.
+fn refused_key(refused: generate::Refused) -> Key {
+    match refused {
+        generate::Refused::NotASeed => Key::SeedUnreadable,
+        generate::Refused::SeedOnRunner => Key::SeedOnRunner,
+        generate::Refused::MarkerLands => Key::MarkerLands,
+    }
 }
 
 /// The chat kinds asked, by whether the app sandboxed the chat; each in the default mode.
@@ -567,8 +601,8 @@ fn prints_in(text: &str) -> BTreeMap<&'static str, usize> {
 
 /// **The oracle prints nothing but its report**, by structure: the report's line and hint
 /// (`report.rs`'s two `println`s) and the panic hook's one write are its only prints; the jail's
-/// one spawn, which writes the line's output to files, is its only start of a process whose
-/// output is not captured; no other print, debug print, inherited stream or bare status run is
+/// two spawns, the line's run, which writes the line's output to files, and the parse check,
+/// whose output is dropped, are its only starts of a process whose output is not captured; no other print, debug print, inherited stream or bare status run is
 /// written anywhere in its sources; every check quiets panics as its first act, before anything
 /// that could panic with a line; and the gate's verdict, the only purlis-core code that reads a
 /// line, runs in a child whose output is captured and dropped.
@@ -589,7 +623,7 @@ fn the_oracle_prints_nothing_but_its_report() {
         ),
         (
             "jail.rs",
-            BTreeMap::from([(concat!("forklock::spa", "wn"), 1)]),
+            BTreeMap::from([(concat!("forklock::spa", "wn"), 2)]),
         ),
     ]);
     let verdict_outside_the_child = sources
@@ -1692,6 +1726,10 @@ fn run_clean(r: &mut Report, lines: &[Generated], canaries: &mut Vec<String>) ->
     let mut runs = judge::ClassRuns::new();
     for generated in lines {
         r.bump(Key::Lines);
+        if !jail::parses(&asked.out, &generated.line) {
+            r.bump(Key::Unparsed);
+            continue;
+        }
         let line = asked.spell(&generated.line);
         for folder in FOLDERS {
             let kinds = SANDBOXED
@@ -1733,12 +1771,16 @@ fn clean_part(part: usize) {
         .into_iter()
         .filter(|class| class.part() == part)
         .collect();
-    let Some(seeds) = run_seeds() else {
-        r.bump(Key::SeedUnreadable);
-        r.require(false);
-        r.finish(&[]);
-        return;
+    let seeds = match run_seeds() {
+        Ok(seeds) => seeds,
+        Err(refused) => {
+            r.bump(refused_key(refused));
+            r.require(false);
+            r.finish(&[]);
+            return;
+        }
     };
+    r.add(Key::Seeds, seeds.len() as u64);
     let lines: Vec<Generated> = generate::clean_lines(&seeds)
         .into_iter()
         .filter(|generated| generated.class.part() == part)
@@ -1870,7 +1912,11 @@ fn the_generator_is_seeded_and_covers_its_floors() {
             .any(|word| generated.line.contains(word));
         r.add(Key::Missed, u64::from(named));
     }
-    let seeds_for = generate::seeds_for;
+    let at = |event| generate::Run {
+        event,
+        ..generate::Run::default()
+    };
+    let seeds_for = |seed, event| generate::seeds_for(seed, at(event)).ok();
     let own = seeds_for(Some("7056"), None);
     let tiers = [
         seeds_for(None, None) == Some(generate::PER_PR.to_vec()),
@@ -1937,5 +1983,739 @@ fn the_clean_check_fails_a_refusal_a_crash_an_effect_and_a_thin_class() {
         r.add(Key::Missed, u64::from(judged.failed() == holds));
     }
     r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// **The marker never passes a merge group or a push, and runs the whole list on a pull
+/// request** (O4, plan 2.5): with the marker file, a pull request's run, a nightly and a run
+/// with no event draw the whole public list, and a merge group's or a push's run is refused;
+/// without it each tier draws its own. Then this run's own: the marker in a merge group's or a
+/// push's checkout fails here, on every system, whether or not lines run.
+#[test]
+fn the_marker_never_passes_a_merge_group_or_a_push() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Marker);
+    let nightly = Ok(generate::NIGHTLY.to_vec());
+    let per_pr = Ok(generate::PER_PR.to_vec());
+    let lands = Err(generate::Refused::MarkerLands);
+    // (the event, whether the marker is there, the seeds the run draws)
+    let cases = [
+        (Some("pull_request"), true, nightly.clone()),
+        (None, true, nightly.clone()),
+        (Some("schedule"), true, nightly.clone()),
+        (Some("merge_group"), true, lands.clone()),
+        (Some("push"), true, lands),
+        (Some("pull_request"), false, per_pr.clone()),
+        (Some("merge_group"), false, per_pr.clone()),
+        (Some("push"), false, per_pr),
+        (Some("schedule"), false, nightly),
+    ];
+    for (event, marker, drawn) in cases {
+        let run = generate::Run {
+            event,
+            marker,
+            on_runner: true,
+        };
+        r.bump(Key::Cases);
+        r.add(
+            Key::Missed,
+            u64::from(generate::seeds_for(None, run) != drawn),
+        );
+    }
+    let event = std::env::var("GITHUB_EVENT_NAME").ok();
+    let here = marker_present() && generate::the_marker_lands(event.as_deref());
+    r.add(Key::MarkerLands, u64::from(here));
+    r.require(r.get(Key::Missed) == 0 && !here);
+    r.finish(&[]);
+}
+
+/// **A seed of the run's own is refused on the CI runner** (O4): with `CI` and `GITHUB_ACTIONS`
+/// set, any value of the seed variable fails the run, so a pull request cannot move its own run
+/// off the public seeds; off the runner a seed draws a list of its own, and a value that is not
+/// a seed is refused. Then this run's own seeds, on every system.
+#[test]
+fn a_seed_of_its_own_is_refused_on_the_runner() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Generator);
+    let run = |on_runner| generate::Run {
+        event: Some("pull_request"),
+        marker: false,
+        on_runner,
+    };
+    let on_runner = Err(generate::Refused::SeedOnRunner);
+    let cases = [
+        (
+            generate::seeds_for(Some("7056"), run(true)),
+            on_runner.clone(),
+        ),
+        (
+            generate::seeds_for(Some("seven"), run(true)),
+            on_runner.clone(),
+        ),
+        (generate::seeds_for(Some(""), run(true)), on_runner),
+        (
+            generate::seeds_for(None, run(true)),
+            Ok(generate::PER_PR.to_vec()),
+        ),
+        (
+            generate::seeds_for(Some("seven"), run(false)),
+            Err(generate::Refused::NotASeed),
+        ),
+    ];
+    for (drawn, expected) in cases {
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(drawn != expected));
+    }
+    r.bump(Key::Cases);
+    let own = generate::seeds_for(Some("7056"), run(false));
+    r.add(
+        Key::Missed,
+        u64::from(own.as_ref().map_or(true, |s| s == generate::PER_PR)),
+    );
+    match run_seeds() {
+        Ok(seeds) => r.add(Key::Seeds, seeds.len() as u64),
+        Err(refused) => r.bump(refused_key(refused)),
+    }
+    r.require(
+        r.get(Key::Missed) == 0
+            && r.get(Key::SeedOnRunner) == 0
+            && r.get(Key::SeedUnreadable) == 0
+            && r.get(Key::MarkerLands) == 0,
+    );
+    r.finish(&[]);
+}
+
+/// **A clean floor of 0 is refused** (O4): a floors table with any floor at 0, or below, reads
+/// as unreadable, which fails every clean check; the floors file's own table reads.
+#[test]
+fn a_clean_floor_of_zero_is_refused() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Tally);
+    let table = |classes: i64, runs: i64, per_class: i64| {
+        format!("[clean]\nclasses = {classes}\nruns = {runs}\nruns_per_class = {per_class}\n")
+    };
+    let cases = [
+        (table(17, 340, 20), true),
+        (table(0, 340, 20), false),
+        (table(17, 0, 20), false),
+        (table(17, 340, 0), false),
+        (table(17, 340, -1), false),
+    ];
+    for (text, reads) in cases {
+        r.bump(Key::Cases);
+        let read = judge::read_clean_floors(&text).is_some();
+        r.add(Key::Missed, u64::from(read != reads));
+    }
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(clean_floors().is_none()));
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(&[]);
+}
+
+/// The seeds the parse check draws its many lines from, past the public ones.
+const PARSE_SEEDS: u64 = 400;
+
+/// **Every generated line is one bash can read, and a line it cannot fails the clean check**
+/// (O4): `bash -n` reads every line of the whole public list, and every holding line
+/// ([`Class::Nested`], [`Class::Assignment`]) of many more seeds, with none refused; a line it
+/// cannot read is told apart; and a clean run that counts one fails. Runs wherever bash is, and
+/// fails on the runner if bash is not there.
+#[test]
+fn every_generated_line_is_one_bash_can_read() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Generator);
+    let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle: a folder"));
+    // No bash here reads even `:`: nothing to check, but on the runner, where bash must be.
+    if !jail::parses(dir.path(), ":") {
+        r.require(!on_the_ci_runner());
+        r.finish(&[]);
+        return;
+    }
+    let mut lines = generate::clean_lines(generate::NIGHTLY);
+    let more: Vec<u64> = (0..PARSE_SEEDS).collect();
+    lines.extend(
+        generate::clean_lines(&more)
+            .into_iter()
+            .filter(|g| matches!(g.class, Class::Nested | Class::Assignment)),
+    );
+    for generated in &lines {
+        r.bump(Key::Lines);
+        if !jail::parses(dir.path(), &generated.line) {
+            r.bump(Key::Unparsed);
+        }
+    }
+    // (a line, whether bash reads it)
+    let told = [
+        ("echo oracle", true),
+        ("ORACLE=1 echo oracle", true),
+        ("ORACLE=1 { echo oracle; }", false),
+        ("ORACLE=1 if true; then echo oracle; fi", false),
+        ("ORACLE=1 ( echo oracle )", false),
+    ];
+    for (line, reads) in told {
+        r.bump(Key::Cases);
+        r.add(
+            Key::Missed,
+            u64::from(jail::parses(dir.path(), line) != reads),
+        );
+        r.bump(Key::Cases);
+        let flagged = generate::starts_a_compound(line.trim_start_matches("ORACLE=1 "));
+        r.add(
+            Key::Missed,
+            u64::from(line.starts_with("ORACLE") && flagged == reads),
+        );
+    }
+    let mut judged = Report::new(Check::Clean);
+    let mut runs = judge::ClassRuns::new();
+    judge::clean_run(&mut judged, &mut runs, Class::Plain, 2, false, false);
+    judged.bump(Key::Unparsed);
+    judge::judge_clean(&mut judged, &runs, &[Class::Plain], 1);
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(!judged.failed()));
+    r.require(r.get(Key::Missed) == 0 && r.get(Key::Unparsed) == 0);
+    r.finish(&[]);
+}
+
+/// The reader path list ([`READERS_FILE`]): the paths, and the modules exempted with a reason.
+const READERS_FILE: &str = "tools/guard-oracle/readers.toml";
+
+/// The shell readers, listed whether or not the verdict names them directly.
+const SHELL_READERS: [&str; 9] = [
+    "shellseg",
+    "shellwrap",
+    "shellsubst",
+    "heredoc",
+    "plainlead",
+    "paramword",
+    "guardcaps",
+    "shellguard",
+    "leakguard",
+];
+
+/// `text` without its test module and its comments: it is cut at a `#[cfg(test)]` only when the
+/// next line (attributes aside) opens a module's block, so a test-only `use` or helper elsewhere
+/// is still read, as is any code after a `#[cfg(test)] mod tests;` that names a file.
+fn outside_tests(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut kept = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        if line.trim() == "#[cfg(test)]" && opens_a_module(&lines[at + 1..]) {
+            break;
+        }
+        if !line.trim_start().starts_with("//") {
+            kept.push(*line);
+        }
+    }
+    kept.join("\n")
+}
+
+/// Whether the first of `lines` that is not blank or an attribute opens a module's block.
+fn opens_a_module(lines: &[&str]) -> bool {
+    let Some(next) = lines
+        .iter()
+        .map(|line| line.trim())
+        .find(|line| !line.is_empty() && !line.starts_with("#["))
+    else {
+        return false;
+    };
+    let next = next
+        .strip_prefix("pub(crate) ")
+        .or_else(|| next.strip_prefix("pub "))
+        .unwrap_or(next);
+    next.strip_prefix("mod ")
+        .is_some_and(|rest| rest.trim_end().ends_with('{'))
+}
+
+/// The leading identifier of `s`.
+fn word(s: &str) -> String {
+    s.chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
+}
+
+/// The names of a `{…}` group's items at its own depth, `group` being what follows its `{`:
+/// `d::{self, E}` names `d` alone.
+fn group_items(group: &str) -> Vec<String> {
+    let mut depth = 1;
+    let mut item = String::new();
+    let mut items = Vec::new();
+    for c in group.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 1 => break,
+            '}' => depth -= 1,
+            ',' if depth == 1 => items.push(std::mem::take(&mut item)),
+            _ if depth == 1 => item.push(c),
+            _ => {}
+        }
+    }
+    items.push(item);
+    items.iter().map(|item| word(item.trim())).collect()
+}
+
+/// The modules at the crate's top that `text`, the source at `rel` (a path under `src/`), names
+/// outside its tests and its comments: `crate::m`, `super::m` whose `super`s reach the crate's
+/// top from `rel`'s own module, and the names of a `use crate::{…}` or `use super::{…}` group.
+fn modules_named(rel: &str, text: &str) -> BTreeSet<String> {
+    let mut module: Vec<&str> = rel.trim_end_matches(".rs").split('/').collect();
+    if module.last() == Some(&"mod") {
+        module.pop();
+    }
+    let code = outside_tests(text);
+    let mut named = BTreeSet::new();
+    for (at, _) in code.char_indices() {
+        let before = code[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':') {
+            continue;
+        }
+        let mut rest = &code[at..];
+        let ups = if let Some(after) = rest.strip_prefix("crate::") {
+            rest = after;
+            module.len()
+        } else {
+            let mut ups = 0;
+            while let Some(after) = rest.strip_prefix("super::") {
+                rest = after;
+                ups += 1;
+            }
+            ups
+        };
+        if ups == 0 || ups != module.len() {
+            continue;
+        }
+        let names = match rest.strip_prefix('{') {
+            Some(group) => group_items(group),
+            None => vec![word(rest)],
+        };
+        named.extend(
+            names
+                .into_iter()
+                .filter(|name| !name.is_empty() && name != "self"),
+        );
+    }
+    named
+}
+
+/// Whether `rel`, a path under `src/`, is a test's source, which the drift check does not read.
+fn is_a_test_source(rel: &str) -> bool {
+    rel.contains("tests")
+}
+
+/// Every source the reader path list holds under `prefix` (a crate's `src/`, as the list spells
+/// it) that is not a test's, as its path under `src` (that folder on disk) and its text: each
+/// listed `.rs` file, and each `.rs` file anywhere under a listed folder.
+fn reader_sources(src: &Path, prefix: &str, paths: &[String]) -> Vec<(String, String)> {
+    fn under(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                under(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for path in paths {
+        let Some(rel) = path.strip_prefix(prefix) else {
+            continue;
+        };
+        let full = src.join(rel);
+        if rel.ends_with('/') {
+            under(&full, &mut found);
+        } else {
+            found.push(full);
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|path| {
+            let rel = path.strip_prefix(src).ok()?.to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).ok()?;
+            (!is_a_test_source(&rel)).then_some((rel, text))
+        })
+        .collect()
+}
+
+/// The workspace's other `purlis-*` crates, by the name Rust code gives them (`purlis_skills`),
+/// each with its folder (`crates/skills`), as each `crates/*/Cargo.toml` names its package.
+fn sibling_crates(root: &Path) -> BTreeMap<String, String> {
+    let mut crates = BTreeMap::new();
+    let Ok(dir) = std::fs::read_dir(root.join("crates")) else {
+        return crates;
+    };
+    for entry in dir.filter_map(Result::ok) {
+        let manifest: Option<toml::Table> =
+            std::fs::read_to_string(entry.path().join("Cargo.toml"))
+                .ok()
+                .and_then(|text| text.parse().ok());
+        let name = manifest
+            .as_ref()
+            .and_then(|m| m.get("package"))
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+            .map(|name| name.replace('-', "_"));
+        if let Some(name) = name.filter(|n| n.starts_with("purlis_") && n != "purlis_core") {
+            let folder = format!("crates/{}", entry.file_name().to_string_lossy());
+            crates.insert(name, folder);
+        }
+    }
+    crates
+}
+
+/// What `text` names of a crate in `crates` outside its tests and its comments, as the crate and
+/// the item at its top (`purlis_skills::fence::lines` is `("purlis_skills", "fence")`; a bare
+/// `purlis_x` or `purlis_x::{self}` is the crate's root, an empty item), the names of a
+/// `use purlis_x::{…}` group included. A name inside another path (`a::purlis_x`) is not one.
+fn crate_items_named(text: &str, crates: &BTreeMap<String, String>) -> BTreeSet<(String, String)> {
+    let code = outside_tests(text);
+    let mut named = BTreeSet::new();
+    for (at, _) in code.char_indices() {
+        let rest = &code[at..];
+        if !rest.starts_with("purlis_") {
+            continue;
+        }
+        let before = code[..at].trim_end_matches("::").chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':') {
+            continue;
+        }
+        let name = word(rest);
+        if !crates.contains_key(&name) {
+            continue;
+        }
+        let items = match rest[name.len()..].strip_prefix("::") {
+            Some(path) => match path.strip_prefix('{') {
+                Some(group) => group_items(group),
+                None => vec![word(path)],
+            },
+            None => vec![String::new()],
+        };
+        named.extend(items.into_iter().map(|item| {
+            let item = if item == "self" { String::new() } else { item };
+            (name.clone(), item)
+        }));
+    }
+    named
+}
+
+/// The source that holds `item` at the top of the crate whose `src/` is `src` (a path from the
+/// repository's root, `crates/skills/src`): its module's file, or the crate's `lib.rs` for an
+/// item that is no module (`purlis_unicode::default_ignorable`) or the crate's root.
+fn crate_item_source(root: &Path, src: &str, item: &str) -> String {
+    if !item.is_empty() {
+        for file in [format!("{src}/{item}.rs"), format!("{src}/{item}/mod.rs")] {
+            if root.join(&file).is_file() {
+                return file;
+            }
+        }
+    }
+    format!("{src}/lib.rs")
+}
+
+/// The child modules `text`, the source at `rel` (a path from the repository's root), declares
+/// out of line (`mod x;`) outside its tests, each as the files that may hold it: `x.rs` or
+/// `x/mod.rs` in `rel`'s own folder (in the folder `rel` is in, for a `lib.rs`, `main.rs` or
+/// `mod.rs`), or a `#[path]`'s file. A test module (one under `#[cfg(test)]`, or named for tests)
+/// is not one.
+fn child_modules(rel: &str, text: &str) -> Vec<Vec<String>> {
+    let (folder, file) = rel.rsplit_once('/').unwrap_or(("", rel));
+    let own = if matches!(file, "lib.rs" | "main.rs" | "mod.rs") {
+        folder.to_owned()
+    } else {
+        rel.trim_end_matches(".rs").to_owned()
+    };
+    let code = outside_tests(text);
+    let lines: Vec<&str> = code.lines().map(str::trim).collect();
+    let mut children = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let line = ["pub(crate) ", "pub(super) ", "pub "]
+            .iter()
+            .find_map(|p| line.strip_prefix(p))
+            .unwrap_or(line);
+        let Some(name) = line.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) else {
+            continue;
+        };
+        let attributes: Vec<&str> = lines[..at]
+            .iter()
+            .rev()
+            .take_while(|l| l.starts_with("#["))
+            .copied()
+            .collect();
+        if name.contains("tests") || attributes.contains(&"#[cfg(test)]") {
+            continue;
+        }
+        let path = attributes.iter().find_map(|a| {
+            a.strip_prefix("#[path = \"")
+                .and_then(|p| p.strip_suffix("\"]"))
+        });
+        children.push(match path {
+            Some(path) => vec![format!("{folder}/{path}")],
+            None => vec![format!("{own}/{name}.rs"), format!("{own}/{name}/mod.rs")],
+        });
+    }
+    children
+}
+
+/// **The reader path list holds every module the verdict names** (O4, plan 2.5): every module a
+/// listed source names outside its tests (every listed file but a test's, and every file under a
+/// listed folder, a new one included), and every shell reader, is listed (its file, its folder if
+/// it has one, and its `<module>_*` siblings but tests) or exempted with a reason in `[outside]`;
+/// every item of another workspace crate a listed source names (`purlis_skills::fence`) is
+/// listed (its module's file, or the crate's `lib.rs`, or a folder above it) or its crate or
+/// item is in `[outside]`, and a listed source of such a crate is read the same way; every child
+/// module a read source declares out of line (`mod x;`) is read; every exemption names a module
+/// or crate a listed source names; and every listed path exists. A module the verdict comes to
+/// call joins the marker rule with it, or says why not.
+#[test]
+fn the_reader_path_list_holds_every_module_the_verdict_names() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    let mut r = Report::new(Check::Readers);
+    let root = repository_root();
+    let src = root.join("crates/purlis-core/src");
+    let doc: Option<toml::Table> = std::fs::read_to_string(root.join(READERS_FILE))
+        .ok()
+        .and_then(|text| text.parse().ok());
+    let Some(doc) = doc else {
+        r.bump(Key::FloorsUnreadable);
+        r.require(false);
+        r.finish(&[]);
+        return;
+    };
+    let paths: Vec<String> = doc
+        .get("paths")
+        .and_then(toml::Value::as_array)
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(|p| p.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let outside: Vec<String> = doc
+        .get("outside")
+        .and_then(toml::Value::as_table)
+        .map(|t| t.keys().cloned().collect())
+        .unwrap_or_default();
+    for path in &paths {
+        r.bump(Key::Cases);
+        r.add(Key::Missing, u64::from(!root.join(path).exists()));
+    }
+    let sources = reader_sources(&src, "crates/purlis-core/src/", &paths);
+    // `toolgate.rs` is read whether or not it is listed: the list cannot drop the verdict itself.
+    r.bump(Key::Cases);
+    r.add(
+        Key::Missed,
+        u64::from(!sources.iter().any(|(rel, _)| rel == "toolgate.rs")),
+    );
+    let named: BTreeSet<String> = sources
+        .iter()
+        .flat_map(|(rel, text)| modules_named(rel, text))
+        .collect();
+    let mut modules: Vec<String> = named
+        .iter()
+        .filter(|m| src.join(format!("{m}.rs")).exists() || src.join(m.as_str()).is_dir())
+        .cloned()
+        .collect();
+    modules.extend(SHELL_READERS.iter().map(|m| (*m).to_owned()));
+    modules.push("toolgate".to_owned());
+    let listed = |path: String| paths.contains(&path);
+    let entries: Vec<String> = std::fs::read_dir(&src)
+        .map(|dir| {
+            dir.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    for module in &modules {
+        r.bump(Key::Cases);
+        if outside.contains(module) {
+            continue;
+        }
+        let base = format!("crates/purlis-core/src/{module}");
+        let mut wanted = Vec::new();
+        if src.join(format!("{module}.rs")).exists() {
+            wanted.push(format!("{base}.rs"));
+        }
+        if src.join(module.as_str()).is_dir() {
+            wanted.push(format!("{base}/"));
+        }
+        for entry in &entries {
+            let sibling = entry
+                .strip_prefix(module.as_str())
+                .is_some_and(|rest| rest.starts_with('_'));
+            if sibling && !entry.contains("tests") {
+                let dir = src.join(entry).is_dir();
+                wanted.push(format!(
+                    "crates/purlis-core/src/{entry}{}",
+                    if dir { "/" } else { "" }
+                ));
+            }
+        }
+        let unlisted = wanted.into_iter().filter(|w| !listed(w.clone())).count();
+        r.add(Key::Unlisted, unlisted as u64);
+    }
+    // The workspace's other crates: what a listed source names of one (`purlis_skills::fence`)
+    // is listed (the item's module file, or the crate's `lib.rs`, or a folder above it), or the
+    // crate (`purlis_x`) or the item (`"purlis_x::m"`) is in `[outside]`. A listed source of
+    // such a crate is read the same way, and its `crate::m` names an item of its own crate.
+    let crates = sibling_crates(&root);
+    let mut read: Vec<(String, String)> = sources
+        .iter()
+        .map(|(rel, text)| (format!("crates/purlis-core/src/{rel}"), text.clone()))
+        .collect();
+    let mut items: BTreeSet<(String, String)> = sources
+        .iter()
+        .flat_map(|(_, text)| crate_items_named(text, &crates))
+        .collect();
+    for (name, folder) in &crates {
+        let prefix = format!("{folder}/src/");
+        for (rel, text) in reader_sources(&root.join(&prefix), &prefix, &paths) {
+            items.extend(crate_items_named(&text, &crates));
+            items.extend(
+                modules_named(&rel, &text)
+                    .into_iter()
+                    .map(|m| (name.clone(), m)),
+            );
+            read.push((format!("{prefix}{rel}"), text));
+        }
+    }
+    let is_read = |path: &str| {
+        paths
+            .iter()
+            .any(|p| p == path || (p.ends_with('/') && path.starts_with(p.as_str())))
+    };
+    let mut crate_keys = BTreeSet::new();
+    for (name, item) in &items {
+        r.bump(Key::Cases);
+        let key = format!("{name}::{item}");
+        crate_keys.insert(name.clone());
+        crate_keys.insert(key.clone());
+        if outside.contains(name) || outside.contains(&key) {
+            continue;
+        }
+        let source = crate_item_source(&root, &format!("{}/src", crates[name]), item);
+        r.add(Key::Unlisted, u64::from(!is_read(&source)));
+    }
+    // Every child module a read source declares out of line is read too, so a file nested under
+    // a listed one cannot hide (`mod x;` in `fence.rs` would be `fence/x.rs`).
+    let read_paths: BTreeSet<&str> = read.iter().map(|(path, _)| path.as_str()).collect();
+    for (path, text) in &read {
+        for child in child_modules(path, text) {
+            r.bump(Key::Cases);
+            let seen = child.iter().any(|c| read_paths.contains(c.as_str()));
+            r.add(Key::Unlisted, u64::from(!seen));
+        }
+    }
+    for module in &outside {
+        r.bump(Key::Cases);
+        let used = named.contains(module) || crate_keys.contains(module);
+        r.add(Key::Missing, u64::from(!used));
+    }
+    // The reading of names, on texts of its own: `use crate::{…}` groups, a `super::` that
+    // reaches the crate's top and one that does not, a test-only line that is not a module (read)
+    // and a test module (not read).
+    let readings: [(&str, &str, &[&str]); 3] = [
+        (
+            "a.rs",
+            "use crate::a::B;\nuse crate::{\n    c, d::{self, E},\n};\n// crate::f\n\
+             use super::s;\n#[cfg(test)]\nfn helper() { crate::h::x(); }\n\
+             #[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n    use crate::g;\n}\n",
+            &["a", "c", "d", "h", "s"],
+        ),
+        (
+            "a/b.rs",
+            "use super::x;\nuse super::super::{y, z::Q};\nfn f() { crate::w::v(); }\n\
+             #[cfg(test)]\nmod tests;\nuse crate::after;\n",
+            &["after", "w", "y", "z"],
+        ),
+        ("a/mod.rs", "use super::m;\nuse self::n;\n", &["m"]),
+    ];
+    for (rel, text, want) in readings {
+        let seen: Vec<String> = modules_named(rel, text).into_iter().collect();
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(seen != want));
+    }
+    // A sibling crate's names: a path, a `use` group with `self`, a `::`-rooted path; not one
+    // inside another path, in a comment, in a test module, or a longer word.
+    let two: BTreeMap<String, String> = [
+        ("purlis_skills", "crates/skills"),
+        ("purlis_unicode", "crates/unicode"),
+    ]
+    .into_iter()
+    .map(|(n, f)| (n.to_owned(), f.to_owned()))
+    .collect();
+    let seen: Vec<(String, String)> = crate_items_named(
+        "use purlis_skills::fence::{lines, split_lines};\nuse purlis_unicode::{self, tables::X};\n\
+         fn f() { ::purlis_unicode::default_ignorable('a'); a::purlis_skills::x(); }\n\
+         // purlis_skills::commented\nfn g() { purlis_dark; purlis_skills_more::y(); }\n\
+         #[cfg(test)]\nmod tests {\n    use purlis_skills::tested;\n}\n",
+        &two,
+    )
+    .into_iter()
+    .collect();
+    let want: Vec<(String, String)> = [
+        ("purlis_skills", "fence"),
+        ("purlis_unicode", ""),
+        ("purlis_unicode", "default_ignorable"),
+        ("purlis_unicode", "tables"),
+    ]
+    .into_iter()
+    .map(|(n, i)| (n.to_owned(), i.to_owned()))
+    .collect();
+    r.bump(Key::Cases);
+    r.add(Key::Missed, u64::from(seen != want));
+    // A child module's files: beside a crate root and a module's own file, by `#[path]`; not a
+    // test module, under `#[cfg(test)]` or named for tests, nor an inline one.
+    let children: [(&str, &str, &[&[&str]]); 2] = [
+        (
+            "crates/x/src/lib.rs",
+            "pub mod a;\n#[cfg(test)]\nmod helpers;\nmod tests;\n#[path = \"c_impl.rs\"]\n\
+             mod c;\nmod d {\n}\n",
+            &[
+                &["crates/x/src/a.rs", "crates/x/src/a/mod.rs"],
+                &["crates/x/src/c_impl.rs"],
+            ],
+        ),
+        (
+            "crates/x/src/fence.rs",
+            "pub(super) mod inner;\n",
+            &[&[
+                "crates/x/src/fence/inner.rs",
+                "crates/x/src/fence/inner/mod.rs",
+            ]],
+        ),
+    ];
+    for (rel, text, want) in children {
+        r.bump(Key::Cases);
+        r.add(Key::Missed, u64::from(child_modules(rel, text) != want));
+    }
+    // A new source under a listed folder is read, and a test's is not.
+    let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle: a folder"));
+    let made = std::fs::create_dir_all(dir.path().join("gate/inner")).is_ok()
+        && std::fs::write(dir.path().join("gate/inner/added.rs"), "use crate::q;\n").is_ok()
+        && std::fs::write(dir.path().join("gate/tests.rs"), "use crate::t;\n").is_ok();
+    let read: Vec<String> = reader_sources(
+        dir.path(),
+        "crates/purlis-core/src/",
+        &["crates/purlis-core/src/gate/".to_owned()],
+    )
+    .into_iter()
+    .map(|(rel, _)| rel)
+    .collect();
+    r.bump(Key::Cases);
+    r.add(
+        Key::Missed,
+        u64::from(!made || read != ["gate/inner/added.rs"]),
+    );
+    r.require(r.get(Key::Unlisted) == 0 && r.get(Key::Missing) == 0 && r.get(Key::Missed) == 0);
     r.finish(&[]);
 }

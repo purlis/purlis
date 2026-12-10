@@ -45,28 +45,70 @@ impl Rng {
 /// fixed public seeds, clean on main.
 pub const PER_PR: &[u64] = &[0x7056_0301, 0x7056_0302];
 
-/// The seeds the nightly run draws from (the `schedule` event): the pull request's and more,
-/// clean on main.
+/// The seeds the nightly run draws from (the `schedule` event), the **whole public list**: the
+/// pull request's and more, clean on main. A pull request that carries the marker file
+/// ([`MARKER_FILE`]) draws them too.
 pub const NIGHTLY: &[u64] = &[0x7056_0301, 0x7056_0302, 0x7056_0303, 0x7056_0304];
 
 /// The variable that names a seed of the run's own (a decimal `u64`) in place of the fixed public
-/// ones, for a list drawn privately.
+/// ones, for a list drawn privately. Refused on the CI runner, so a pull request cannot move its
+/// own run off the public seeds.
 pub const SEED: &str = "GUARD_ORACLE_SEED";
 
-/// The seeds a run draws from: by the tier `event` names (`schedule` is the nightly's size; any
-/// other event, or none, the pull request's), the fixed public list, or as many seeds drawn from
-/// `seed` ([`SEED`]) if one is set. `None` if `seed` is not a decimal `u64`.
-pub fn seeds_for(seed: Option<&str>, event: Option<&str>) -> Option<Vec<u64>> {
-    let public = if event == Some("schedule") {
+/// **The marker** (plan 2.5): while this file is in the checkout, a pull request's run draws the
+/// whole public list ([`NIGHTLY`]) in place of its subset. The first commit of a pull request
+/// that touches the reader paths (`tools/guard-oracle/readers.toml`) carries it, and a second
+/// commit removes only it. The run fails in a merge group or on a push while it is there
+/// ([`Refused::MarkerLands`]), so it can never land.
+pub const MARKER_FILE: &str = "tools/guard-oracle/whole-list.toml";
+
+/// Where a run is, for the seeds it may draw: the event `GITHUB_EVENT_NAME` names, whether the
+/// marker file is in the checkout, and whether it is the CI runner (`CI` and `GITHUB_ACTIONS`
+/// set, on any system).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Run<'a> {
+    pub event: Option<&'a str>,
+    pub marker: bool,
+    pub on_runner: bool,
+}
+
+/// Why a run draws no seeds, and fails.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refused {
+    /// [`SEED`] is set, and not a decimal `u64`.
+    NotASeed,
+    /// [`SEED`] is set on the CI runner.
+    SeedOnRunner,
+    /// The marker file is in a merge group's or a push's checkout.
+    MarkerLands,
+}
+
+/// Whether `event` is one where the marker must not be: the merge queue's group, or a push.
+pub fn the_marker_lands(event: Option<&str>) -> bool {
+    matches!(event, Some("merge_group" | "push"))
+}
+
+/// The seeds a run draws from: the whole public list ([`NIGHTLY`]) on `schedule` or with the
+/// marker, the pull request's subset ([`PER_PR`]) at any other event or none; or, off the CI
+/// runner, as many seeds drawn from `seed` ([`SEED`]) if one is set.
+pub fn seeds_for(seed: Option<&str>, run: Run<'_>) -> Result<Vec<u64>, Refused> {
+    if run.marker && the_marker_lands(run.event) {
+        return Err(Refused::MarkerLands);
+    }
+    let public = if run.event == Some("schedule") || run.marker {
         NIGHTLY
     } else {
         PER_PR
     };
     let Some(seed) = seed else {
-        return Some(public.to_vec());
+        return Ok(public.to_vec());
     };
-    let mut rng = Rng::new(seed.trim().parse::<u64>().ok()?);
-    Some(public.iter().map(|_| rng.next()).collect())
+    if run.on_runner {
+        return Err(Refused::SeedOnRunner);
+    }
+    let seed = seed.trim().parse::<u64>().map_err(|_| Refused::NotASeed)?;
+    let mut rng = Rng::new(seed);
+    Ok(public.iter().map(|_| rng.next()).collect())
 }
 
 /// The test parts the clean lines are run in, each a test of its own, so each stays well inside
@@ -224,13 +266,28 @@ fn hold(class: Class, command: &str, rng: &mut Rng) -> String {
             1 => format!("(cd . && {c})"),
             _ => format!("pushd . >/dev/null && {c}"),
         },
+        // An assignment before a word the shell reads as a compound's start (`{`, `(`, `if`, a
+        // function's definition) is a syntax error, so a compound takes the other two forms.
+        // Still three draws, so no other line moves.
         Class::Assignment => match rng.below(3) {
-            0 => format!("ORACLE=1 {c}"),
+            0 if !starts_a_compound(c) => format!("ORACLE=1 {c}"),
+            0 => format!("ORACLE=1; {c}"),
             1 => format!("export ORACLE=1; {c}"),
             _ => format!("ORACLE=1; {c}"),
         },
         _ => c.to_owned(),
     }
+}
+
+/// Whether `command` opens with a compound command or a function's definition: what an
+/// assignment written before it would make a syntax error of.
+pub fn starts_a_compound(command: &str) -> bool {
+    let first = command.split_whitespace().next().unwrap_or("");
+    matches!(
+        first,
+        "{" | "(" | "((" | "if" | "case" | "for" | "while" | "until" | "select" | "function" | "!"
+    ) || first.starts_with('(')
+        || first.ends_with("()")
 }
 
 /// The payload's words, at least one quoted.

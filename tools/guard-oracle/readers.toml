@@ -1,0 +1,145 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The reader path list (plan sections 0.5 and 2.5): the sources of the Bash guard's verdict that
+# read a command line, `toolgate` and the arms and shell readers it calls, plus the hook's two
+# arms beside it. One committed list, shared by:
+#
+# - the marker rule: every pull request that touches a path here runs the whole public list of
+#   the guard oracle before it lands. Its first commit adds `tools/guard-oracle/whole-list.toml`
+#   (the marker), a second commit removes only the marker, and the landing script checks that
+#   the marker's run was green at the whole list's size. The oracle fails in a merge group while
+#   the marker is there, so it cannot land;
+# - the landing script's finding rule: while a finding is open, a pull request that touches a
+#   path here lands only if it is the one that closes it;
+# - the freeze test (0.5), when it lands.
+#
+# A path is a file, or a folder ending in `/`. The `guard_oracle` target's
+# `the_reader_path_list_holds_every_module_the_verdict_names` reads every listed source that is
+# not a test, and every source under a listed folder, and fails when one of them names a module
+# (`crate::m` or `super::m` reaching the crate's top, outside a `#[cfg(test)]` module) that is
+# neither listed here nor in `[outside]`, when a listed module has a folder or a sibling
+# (`<module>_*`, its tests aside) that is not listed, when an `[outside]` module is named by no
+# listed source, or when a path here does not exist. It reads what a listed source names of the
+# workspace's other crates the same way (`purlis_skills::fence` wants `crates/skills/src/fence.rs`,
+# an item that is no module its crate's `lib.rs`), unless the crate (`purlis_x`) or the item
+# (`"purlis_x::m"`) is in `[outside]`; and every child module a read source declares
+# (`mod x;`, its tests aside) must be read too.
+
+paths = [
+  # The verdict.
+  "crates/purlis-core/src/toolgate.rs",
+  "crates/purlis-core/src/toolgate/",
+  # The shell readers.
+  "crates/purlis-core/src/shellseg.rs",
+  "crates/purlis-core/src/shellwrap.rs",
+  "crates/purlis-core/src/shellsubst.rs",
+  "crates/purlis-core/src/heredoc.rs",
+  "crates/purlis-core/src/heredoc/",
+  "crates/purlis-core/src/plainlead.rs",
+  "crates/purlis-core/src/plainlead/",
+  "crates/purlis-core/src/paramword.rs",
+  "crates/purlis-core/src/guardcaps.rs",
+  "crates/purlis-core/src/shellguard.rs",
+  # The arms the verdict runs, and what decides their families and modes.
+  "crates/purlis-core/src/leakguard.rs",
+  "crates/purlis-core/src/credguard.rs",
+  "crates/purlis-core/src/planeroot.rs",
+  "crates/purlis-core/src/planeroot/",
+  "crates/purlis-core/src/rootupdate.rs",
+  "crates/purlis-core/src/rootupdate/",
+  "crates/purlis-core/src/cloneupdate.rs",
+  "crates/purlis-core/src/cloneupdate/",
+  "crates/purlis-core/src/floorguard.rs",
+  "crates/purlis-core/src/floorguard/",
+  "crates/purlis-core/src/proseguard.rs",
+  "crates/purlis-core/src/handoffguard.rs",
+  "crates/purlis-core/src/dispatchguard.rs",
+  "crates/purlis-core/src/dispatchguard/",
+  "crates/purlis-core/src/refguard.rs",
+  "crates/purlis-core/src/rulespelling.rs",
+  "crates/purlis-core/src/consentspelling.rs",
+  "crates/purlis-core/src/commitguard.rs",
+  "crates/purlis-core/src/branchgit.rs",
+  "crates/purlis-core/src/branchgit/",
+  "crates/purlis-core/src/projectgit.rs",
+  "crates/purlis-core/src/mergehold.rs",
+  "crates/purlis-core/src/mergehold/",
+  "crates/purlis-core/src/enforcement.rs",
+  "crates/purlis-core/src/enforcement/",
+  "crates/purlis-core/src/attendance.rs",
+  "crates/purlis-core/src/dispatchunattended.rs",
+  # The hook's arms beside the verdict.
+  "crates/purlis-core/src/sandboxblock.rs",
+  "crates/purlis-core/src/sandboxblock/",
+  "crates/purlis-core/src/sandboxblock_background.rs",
+  "crates/purlis-core/src/sandboxblock_command.rs",
+  "crates/purlis-core/src/sandboxblock_denial.rs",
+  "crates/purlis-core/src/sandboxblock_denial/",
+  "crates/purlis-core/src/sandboxblock_drivers.rs",
+  "crates/purlis-core/src/sandboxblock_record.rs",
+  "crates/purlis-core/src/sandboxblock_stop.rs",
+  "crates/purlis-core/src/personagate.rs",
+  # What the readers call to read a line's text or its words.
+  "crates/purlis-core/src/livesub.rs",
+  "crates/purlis-core/src/pypath.rs",
+  "crates/purlis-core/src/casefold.rs",
+  "crates/purlis-core/src/gitconfig.rs",
+  "crates/purlis-core/src/cliname.rs",
+  "crates/purlis-core/src/extension/cli.rs",
+  "crates/purlis-core/src/handoff.rs",
+  "crates/purlis-core/src/names.rs",
+  "crates/purlis-core/src/names/",
+  # What the readers call in the workspace's other crates.
+  "crates/skills/src/fence.rs",
+  "crates/unicode/src/",
+]
+
+# Modules, and items of the workspace's other crates, a listed source names that read no command
+# line, each with why.
+[outside]
+active = "which workspace and persona a command acts on when none is named: plane state"
+askrisk = "what a yes risks, read from the project's settings file"
+chattools = "the names of the chat's MCP tools, which the dispatch guard compares as constants"
+contain = "opens files without following links, and checks a chat id is one name"
+datahome = "where the machine's data home is"
+diffscan = "the commit scan; the verdict takes only a rule's family from it"
+dispatchdecision = "decides on a dispatch request the dispatch guard has already read"
+dispatchgrant = "the person's dispatch grants, read from their store"
+dispatchlimits = "the dispatch limits, read from settings and the running chats"
+dispatchnever = "the pairs the person said never to, read from their file"
+doctor = "a timeout constant and a fix's name"
+envvar = "reads the hook's environment, not the line"
+eventlog = "records the hook's events; writes, reads no line"
+extension = "the extension registry; the part that reads a line's words, `extension/cli.rs`, is listed on its own"
+fence = "the test build's fence; acts only under test"
+forge = "the forge list's type, handed to the gated arms as data"
+forklock = "starts the programs the arms run; runs them, reads no line"
+harness = "which harness asked, handed in as data"
+hookstate = "the hooks' machine-local state, and an id made a filename"
+hookwire = "carries an ask to the app over its socket"
+inventory = "the plane's list of repos, read from its file"
+machine = "what purlis keeps outside a plane: config and stores"
+memstore = "the memory store; the readers take only `is_python_space` and `py_strip`, which it re-exports from `purlis_skills::fence`, listed on its own"
+panel = "what a panel may draw, for a handoff's text"
+personagrant = "whether a file is executable, and a persona's own scripts: files, not the line"
+personas = "persona definitions, read from their files"
+piececlaim = "which chat holds a branch folder: claim state"
+plane = "finds the plane's root from a folder"
+plugin = "the bundled plugin's names, as constants"
+profiles = "a harness profile's home folder"
+programs = "looks up on PATH a program word the reader has already taken"
+"purlis_linux_sandbox::refusal" = "the type of a call the Linux supervisor refused, and the channel that tells it: data, it reads no line"
+pyjson = "writes the verdict's JSON; reads no line"
+reopen = "labels of what was open at the last quit, for a handoff's text"
+rewrite = "writes plane files whole; writes, reads no line"
+sandbox = "the sandbox policy, handed to the arms as data"
+scaffold = "the settings file's scaffold, for its names"
+scanallow = "the commit scan allowlist's file name"
+secrets = "vault access and whether this process is the app; reads no line"
+secretshape = "credential patterns; the verdict takes only their rule ids"
+settings = "which settings file, as a type"
+shown = "shortens a value for a refusal's text"
+start = "a chat's start on a profile, as a type"
+tui = "the terminal layout's markup, for a handoff's text"
+worktree = "runs git for a branch folder's state; reads no line"
