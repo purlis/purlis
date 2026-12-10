@@ -1363,6 +1363,45 @@ impl Forge {
         }
     }
 
+    /// **The lock facts of `repo`** (`owner/name`; G6a, #7207): what this forge recorded about
+    /// its rulesets and protection, as the sign-in `caller` resolves to reads them, for
+    /// [`super::lock::read`]. `publishing` names the branches that publish. A read that fails is
+    /// in [`super::lock::Facts::read`], so it reads as cannot read, never as locked. GitLab's
+    /// facts are not read yet (G11, #7214), which reads the same way.
+    pub fn lock_facts_for(
+        &self,
+        transports: Arc<dyn Transports>,
+        caller: &Caller,
+        repo: &str,
+        publishing: &[String],
+    ) -> super::lock::Facts {
+        let asker = Asker {
+            forge: self.clone(),
+            transports: Arc::new(Kept::over(transports, PROBE_KEPT_FOR)),
+        };
+        match self.kind {
+            Kind::GitHub => super::github::lock::facts(&asker, caller, repo, publishing),
+            Kind::GitLab => super::lock::Facts {
+                repo: repo.to_owned(),
+                who_acts: super::lock::SignIn {
+                    login: String::new(),
+                },
+                read: Err("purlis does not read GitLab's lock facts yet (#7214)".to_owned()),
+            },
+        }
+    }
+
+    /// As [`Forge::lock_facts_for`], every request sent through `transport`.
+    pub fn lock_facts_over(
+        &self,
+        transport: Arc<dyn Transport>,
+        caller: &Caller,
+        repo: &str,
+        publishing: &[String],
+    ) -> super::lock::Facts {
+        self.lock_facts_for(Arc::new(Fixed(transport)), caller, repo, publishing)
+    }
+
     /// Refuse unless this forge can be asked as someone: its CLI installed and logged in.
     pub fn check_auth(&self) -> Result<(), ForgeError> {
         Cli::default().check_auth(self)
