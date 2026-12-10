@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796904297006,
+  "lastUpdate": 1796908816303,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74928,6 +74928,48 @@ window.BENCHMARK_DATA = {
             "value": 102.390102,
             "unit": "ms",
             "extra": "median of 5 runs: 100.800, 101.235, 102.390, 102.575, 103.163 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5b7097ed2b50e9c1cd566da4bceec6c4fc063e79",
+          "message": "Forge route: the app's lookup answers GitLab, keyed by the forge's port (G9b-B, part of #7795) (#9446)\n\n* Forge route: the app's lookup answers GitLab (G9b-B, part of #7795)\n\nThe app's object lookup places GitLab global ids (merge request, issue,\nnote, milestone) and reads a GitLab branch tip; the core reads GitLab's\nissue/mergeRequest/note/milestone roots by id, each tied to the chat's\nproject as the type the root returns. Rows 16, 35, 36 and 64 of the\nGitLab gap census; row 26's GraphQL half stays refused (GitLab has no\nread of a discussion by id). Fail closed on another project's id, a 404\nand a forge that does not answer.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FF8NM0RHTNHCYZQAR68Z13\nPurlis-Persona: steward\n\n* Forge route: the lookup keys by the forge's port, and a milestone by its project's id (G9b-B fix round, part of #7795)\n\nObjectRepo's reads now name the forge by host and port, as a recorded repo\ndoes: the app's cache and its choice of recorded project use both, so two\nGitLabs (or GHES servers) on one hostname at different ports never answer\nfor each other. A GitLab milestone is placed only where its project_id is\nthe recorded project's forge id. Tests for the port, createDiffNote, the\nmilestone root, row 35 with two projects, the milestone answers' adding up,\nrow 16 by GraphQL, row 64's selection bound and id forms, row 36's other\nkeys, and core unit tests for check_global_id and gitlab_object_root.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FR0F83MGSG3D98SPRPTCHE\nPurlis-Persona: steward\n\n* Forge route: the GitLab census's lookup takes the port, and the gap census marks G9b-B's rows\n\nRows 16, 35 and 36 are carried as on GitHub, row 64 by GitLab's own object\nroots; row 26's GraphQL half stays refused, since no GitLab root reads a\ndiscussion by id. Line citations re-read after merging main at 37ceb339d6.\nThe GitLab census test is unchanged by this branch: no row moved.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FR0F83MGSG3D98SPRPTCHE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T12:32:50Z",
+          "tree_id": "d95763108cb89317a57656c3bac5541fadc226a4",
+          "url": "https://github.com/purlis/purlis/commit/5b7097ed2b50e9c1cd566da4bceec6c4fc063e79"
+        },
+        "date": 1796908803892,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.352548,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.342, 0.346, 0.353, 0.353, 0.362 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.243427999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.129, 16.219, 16.243, 16.748, 16.792 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5784795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.029, 101.508, 101.578, 101.702, 102.050 ms"
           }
         ]
       }
