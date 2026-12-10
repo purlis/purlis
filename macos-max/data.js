@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796867770969,
+  "lastUpdate": 1796871134710,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -23456,6 +23456,126 @@ window.BENCHMARK_DATA = {
             "value": 127.5,
             "unit": "ms",
             "extra": "median of 10 switches: 136, 127, 122, 126, 138, 128, 128, 129, 119, 127 ms; worst 138 ms; commit 4f49ea29a5a8906c6e9377b00cdbbc6dba4216b9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b891b4cf0ed106eb79619705c2584729223db765",
+          "message": "WorkItems::update on both forges; read carries the body (W11) (#9407)\n\n* WorkItems::update over each adapter's update_issue; read carries the body (W11, part of #738)\n\nA trait method that changes an issue's title, body, state, labels and\nmilestone through the forge route, as the caller, on GitHub (PATCH) and\nGitLab (PUT, the milestone's id found by its iid first). WorkItem gains\nbody, which read, create, search and update fill.\n\nNew contract case update, with recordings on both forges, NOT_LIVE on\nboth until a per-run issue and milestone exist (#8841, #8842). read's\nrecordings carry a body. Recorded REST calls: GitHub 116 -> 117, GitLab\n129 -> 131. The fakes replay update's recordings for their shapes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E5PQNQGAXXCCS2GKEDCDZA\nPurlis-Persona: steward\n\n* W11: GitHub clears every label after the change, without reading a body\n\nGitHub answers DELETE issues/{n}/labels with 204 and no body, which update\nread as malformed JSON after the labels were gone, so the PATCH was never\nsent. The PATCH now goes first and the label clear after it, sent without\nparsing an answer; a refusal says the change was made and the clear failed.\nThe returned issue has no labels. A GitLab change that names nothing reads\nthe issue instead of sending an empty PUT.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E9NPRKVHB5E4XW3GCM9HQK\nPurlis-Persona: steward\n\n* Forge contract: the self-managed GitLab read override answers the issue's description too\n\nW11 added the description to gitlab/read.json's REST issue answer, but the\nself-managed family reads read.self_managed.json (GitLab 18.0), which kept its\nown copy of that answer without it, so item.body came back empty. GitLab's\nsingle-issue REST answer has always held the description, on 18.0 as on\ngitlab.com, so the override's first exchange now equals read.json's.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EHP126H4GCZVBFXBKBVJAA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T01:52:49Z",
+          "tree_id": "a7cdd9dce6e5cfbcb7883f16ab62e9ef8888ea82",
+          "url": "https://github.com/purlis/purlis/commit/b891b4cf0ed106eb79619705c2584729223db765"
+        },
+        "date": 1796871123924,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 41, 41, 40, 44, 41, 44, 41 ms; worst 46 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 42, 41, 45, 42, 42, 44, 43, 43 ms; worst 55 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 54, 49, 50, 50, 51, 51, 49, 52, 49 ms; worst 54 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 48, 57, 48, 50, 48, 49, 46, 51, 43 ms; worst 57 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 37, 53, 37, 41, 32, 44, 40, 47, 38 ms; worst 53 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 307,
+            "unit": "ms",
+            "extra": "median of 10 switches: 306, 304, 309, 302, 327, 310, 306, 308, 298, 331 ms; worst 331 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 41, 48, 42, 52, 50, 51, 44, 55 ms; worst 55 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 116, 134, 130, 122, 119, 121, 142, 130, 158 ms; worst 158 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 61, 40, 40, 41, 41, 43, 40, 40, 40, 40 ms; worst 61 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 38, 40, 36, 40, 52, 37, 37, 38, 45 ms; worst 52 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 65, 42, 37, 42, 43, 43, 42, 41, 43, 42 ms; worst 65 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 43, 42, 42, 45, 39, 40, 44, 38 ms; worst 45 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 42, 45, 43, 41, 42, 42, 40, 41 ms; worst 45 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 256,
+            "unit": "ms",
+            "extra": "median of 10 switches: 276, 262, 255, 277, 283, 255, 255, 254, 249, 257 ms; worst 283 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 48, 45, 41, 41, 47, 40, 47, 37, 45 ms; worst 48 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 131, 128, 145, 142, 116, 132, 126, 128, 124 ms; worst 145 ms; commit b891b4cf0ed106eb79619705c2584729223db765, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
