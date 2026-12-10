@@ -187,6 +187,24 @@ fn a_git_write_to_a_named_folder_as_a_function_bodys_first_command_is_held() {
     p.refused_as_written_plainly(&pairs);
 }
 
+/// A move the line makes before it defines a function leaves the body's reset held as the
+/// same body is without the move: the body runs wherever the shell calls it.
+#[test]
+fn a_reset_in_a_body_defined_after_a_move_is_held_as_without_the_move() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let pairs: Vec<(String, String)> = ["git reset --hard HEAD~1", "git reset --keep HEAD~1"]
+        .iter()
+        .map(|w| {
+            (
+                format!("(cd . && g() {{ {w}; }} && g)"),
+                format!("(true && g() {{ {w}; }} && g)"),
+            )
+        })
+        .collect();
+    p.refused_as_written_plainly(&pairs);
+}
+
 /// purlis's own commands that run only alone in their call are not alone where a function's
 /// body holds them. (The rider guard does not read inside a double-quoted substitution, a
 /// function or not, so that shape is not asked here.)

@@ -1810,17 +1810,30 @@ fn walk_line_as_written(
             {
                 walk.functions.insert(name.clone());
             }
-            let line: Vec<String> = body.iter().map(|w| crate::handoff::quote(w)).collect();
-            let mut called_at = here.clone();
-            called_at.merge(Whereabouts::unnamed());
+            let line = body
+                .iter()
+                .map(|w| crate::handoff::quote(w))
+                .collect::<Vec<_>>()
+                .join(" ");
+            // Each reading is walked on its own, so what one refuses the other cannot hide.
             walk_line(
-                &line.join(" "),
-                called_at,
+                &line,
+                Whereabouts::unnamed(),
                 &Outer::default(),
                 depth + 1,
                 shared,
                 walk,
             );
+            if !here.anywhere {
+                walk_line(
+                    &line,
+                    here.clone(),
+                    &Outer::default(),
+                    depth + 1,
+                    shared,
+                    walk,
+                );
+            }
         }
         let before = exported_chain.freeze(&exported);
         let assigned_before = assigned_chain.freeze(&assigned);
