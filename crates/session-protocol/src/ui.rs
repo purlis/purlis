@@ -1378,6 +1378,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // how often purlis reads the forge. A link has no window to show, and a chat never paces
     // the reads.
     "merge_watch_focus",
+    // The Work model (W5, #737): its rows carry private repos' item titles and the chats linked
+    // to them, for the window's Work view alone. A link is never served it.
+    "work_model",
 ];
 
 /// **The commands of who may dispatch to whom**, by name (spec #1483): every one is on

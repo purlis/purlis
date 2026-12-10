@@ -271,7 +271,12 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
     ),
     (
         Class::Git,
-        &["dispatch_away", "sandbox_network", "sandbox_state"],
+        &[
+            "dispatch_away",
+            "sandbox_network",
+            "sandbox_state",
+            "work_model",
+        ],
     ),
     (
         Class::Unmeasured,
