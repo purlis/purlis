@@ -905,11 +905,15 @@ fn found_in<T: Clone>(
                     }
                     continue;
                 }
+                // A body's move this cannot follow runs only when the function is called: where
+                // the reading stops at what it cannot see, it reads on where it was (O5).
+                _ if defines && unplaced == Unplaced::Stop => continue,
                 _ => {
                     out_of_sight!();
                     continue;
                 }
             },
+            "popd" if defines && unplaced == Unplaced::Stop => continue,
             "popd" => {
                 out_of_sight!();
                 continue;

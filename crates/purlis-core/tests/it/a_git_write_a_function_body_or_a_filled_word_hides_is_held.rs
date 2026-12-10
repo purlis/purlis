@@ -178,6 +178,13 @@ fn a_git_write_to_a_named_folder_as_a_function_bodys_first_command_is_held() {
     let line = format!("git -C {} add -A", p.folder.display());
     let root = format!("cd {} && git checkout main", p.root.display());
     p.refused_as_written_plainly(&shaped("", FIRST_IN_A_BODY, &[&line, &root]));
+    // A move in a body the reading cannot follow leaves a later write read where it was.
+    let moved = format!("x=$(g() {{ cd {}; }}; g) && ", p.root.display());
+    let pairs: Vec<(String, String)> = ["git add -A", "git commit -m x"]
+        .iter()
+        .map(|w| (format!("{moved}{w}"), w.to_string()))
+        .collect();
+    p.refused_as_written_plainly(&pairs);
 }
 
 /// purlis's own commands that run only alone in their call are not alone where a function's
