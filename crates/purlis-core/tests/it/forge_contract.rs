@@ -112,7 +112,7 @@ pub(crate) const CASES: &[&str] = &[
 
 /// The cases the live run does not run on a forge, each with why and the ticket that will run
 /// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is seven,
-/// on GitLab eleven.
+/// on GitLab eight.
 /// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
 /// tested.
 const NOT_LIVE: &[(&str, Kind, &str)] = &[
@@ -200,29 +200,10 @@ const NOT_LIVE: &[(&str, Kind, &str)] = &[
          against the fake (#8845)",
     ),
     (
-        "milestone_progress",
-        Kind::GitLab,
-        "its recording is hand-written from GitLab's documented shape, not recorded from \
-         gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
-    ),
-    (
         "update",
         Kind::GitHub,
         "it changes a fixture issue's title, body, state, labels and milestone, which needs an \
          issue and a milestone made per run and put back after it (#8841)",
-    ),
-    (
-        "update",
-        Kind::GitLab,
-        "its recording is hand-written from GitLab's documented shape, and it needs an issue \
-         and a milestone made per run on the GitLab fixture, which is not provisioned yet \
-         (#8842)",
-    ),
-    (
-        "list",
-        Kind::GitLab,
-        "its recording is hand-written from GitLab's documented shape, not recorded from \
-         gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
     ),
 ];
 
@@ -1802,9 +1783,13 @@ mod cases {
         let read = over.backend.milestone_progress(&over.caller, &path, false);
         if let How::Live = how {
             // The fixture provisions no milestones (`docs/forges.md`): whatever the repo holds,
-            // the listing reads, and holds only open ones, each on the repo's own page.
+            // the listing reads, and holds only open ones, each on the repo's own page, in
+            // each forge's own words (GitHub's `/milestone/N`, GitLab's `/-/milestones/N`).
             let read = read.expect("the forge lists the open milestones");
-            let page = format!("https://{}/{path}/milestone/", over.host);
+            let page = match kind {
+                "github" => format!("https://{}/{path}/milestone/", over.host),
+                _ => format!("https://{}/{path}/-/milestones/", over.host),
+            };
             for m in &read.listed {
                 assert_eq!(m.state, "open", "{m:?}");
                 assert!(m.url.starts_with(&page), "{m:?}");
@@ -2781,12 +2766,13 @@ fn github_leaves_out_seven_cases_and_runs_the_eight_the_per_run_scene_unblocks()
     }
 }
 
-/// On GitLab the live run leaves out eleven cases: the six that would mutate the fixture's open
+/// On GitLab the live run leaves out eight cases: the six that would mutate the fixture's open
 /// merge request run on a per-run scene of their own, as on GitHub (G2, #8842), and of the
 /// mutating cases only `enqueue_at` stays out, with no `queue` and no merge train on the free
-/// tier.
+/// tier. The three cases born since G2 run too (G3b): `list` and `milestone_progress` read
+/// whatever `api` holds, and `update` changes an issue and a milestone made per run.
 #[test]
-fn gitlab_leaves_out_eleven_cases_and_runs_the_six_its_per_run_scene_unblocks() {
+fn gitlab_leaves_out_eight_cases_and_runs_the_six_its_per_run_scene_unblocks() {
     purlis_core::unsteered!();
     let mut left: Vec<_> = NOT_LIVE
         .iter()
@@ -2801,15 +2787,21 @@ fn gitlab_leaves_out_eleven_cases_and_runs_the_six_its_per_run_scene_unblocks() 
             "create_repo",
             "delete_created_repo",
             "enqueue_at",
-            "list",
             "make_fork",
-            "milestone_progress",
             "open_draft_from_fork",
             "read",
             "search",
-            "update"
         ]
     );
+    // Born since G2 (W2, W11, #6476) and live since G3b: two that read, and one that writes
+    // only to the issue and milestone its run makes, never to a request.
+    for case in ["list", "milestone_progress", "update"] {
+        assert_eq!(not_live(Kind::GitLab, case), None, "{case} is live");
+        assert_eq!(live::plan(Kind::GitLab, case), None, "{case}: no request");
+        assert_eq!(live::makes_item(Kind::GitLab, case), case == "update");
+    }
+    // GitHub's `update` waits for its fixture (#8841): no per-run issue is made there.
+    assert!(!live::makes_item(Kind::GitHub, "update"));
     for case in [
         "open_draft",
         "request_auto_merge",
@@ -2921,6 +2913,10 @@ mod the_per_run_scene_by_kind {
                 (Kind::GitLab, "POST", Some("branches")) => json!({"name": field("branch")}),
                 (Kind::GitLab, "POST", Some("commits")) => json!({"id": HEAD}),
                 (Kind::GitLab, "POST", Some("merge_requests")) => json!({"iid": 31}),
+                (Kind::GitLab, "POST", Some("milestones")) => {
+                    json!({"id": 901, "iid": 3, "title": field("title")})
+                }
+                (Kind::GitLab, "POST", Some("issues")) => json!({"id": 84044, "iid": 44}),
                 _ => Value::Null,
             })
         }
@@ -3254,6 +3250,171 @@ mod the_per_run_scene_by_kind {
             [
                 "PUT projects/fixture%2Fapi/merge_requests/5",
                 "DELETE projects/fixture%2Fapi/repository/branches/live%2F1%2Fmerge_at%2Fbase",
+            ]
+        );
+    }
+
+    /// `update`'s per-run scene on GitLab (G3b): a milestone `live/<run>/update` and an open
+    /// issue of its own, made in GitLab's words, then the issue closed and the milestone
+    /// deleted, whatever the case did.
+    #[test]
+    fn on_gitlab_update_makes_its_own_milestone_and_issue_and_ends_both() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitLab);
+        let mut made = live::MadeItem::default();
+        let item = live::make_item(
+            Kind::GitLab,
+            "fixture",
+            RUN,
+            "update",
+            &|c| fixture.write(c),
+            &mut made,
+        );
+        assert_eq!(
+            item,
+            Ok(scene::Item {
+                number: 44,
+                milestone: 3,
+                milestone_title: "live/7-1/update".into(),
+                label: live::ITEM_LABEL.into(),
+                assignees: Vec::new(),
+            })
+        );
+        assert_eq!(
+            made,
+            live::MadeItem {
+                issue: Some(44),
+                milestone: Some(901)
+            }
+        );
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "POST projects/fixture%2Fapi/milestones",
+                "POST projects/fixture%2Fapi/issues",
+            ]
+        );
+        assert_eq!(
+            fixture.fields_of("/milestones"),
+            [Field::text("title", "live/7-1/update")]
+        );
+        let issue = fixture.fields_of("/issues");
+        assert_eq!(issue[0], Field::text("title", "forge-live update 7-1"));
+        // No label, milestone or assignee: the case sets them, and the run makes no label.
+        assert_eq!(issue.len(), 2, "{issue:?}");
+        let from = fixture.calls.borrow().len();
+        let failed = live::clean_up_item(Kind::GitLab, "fixture", &made, &|c| fixture.write(c));
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(
+            fixture.calls_from(from),
+            [
+                "PUT projects/fixture%2Fapi/issues/44",
+                "DELETE projects/fixture%2Fapi/milestones/901",
+            ]
+        );
+        assert_eq!(
+            fixture.fields_of("/issues/44"),
+            [Field::text("state_event", "close")]
+        );
+    }
+
+    /// An issue GitLab refuses still leaves the milestone made before it to delete.
+    #[test]
+    fn an_issue_gitlab_refuses_still_leaves_the_milestone_to_delete() {
+        purlis_core::unsteered!();
+        let mut fixture = Fixture::new(Kind::GitLab);
+        fixture.refuse = Some("/issues");
+        let mut made = live::MadeItem::default();
+        let got = live::make_item(
+            Kind::GitLab,
+            "fixture",
+            RUN,
+            "update",
+            &|c| fixture.write(c),
+            &mut made,
+        );
+        assert!(got.unwrap_err().contains("403"));
+        assert_eq!(
+            made,
+            live::MadeItem {
+                issue: None,
+                milestone: Some(901)
+            }
+        );
+        let from = fixture.calls.borrow().len();
+        live::clean_up_item(Kind::GitLab, "fixture", &made, &|c| fixture.write(c));
+        assert_eq!(
+            fixture.calls_from(from),
+            ["DELETE projects/fixture%2Fapi/milestones/901"]
+        );
+    }
+
+    /// GitHub's `update` waits for its fixture (#8841): nothing is made there.
+    #[test]
+    fn on_github_no_per_run_issue_is_made() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitHub);
+        let mut made = live::MadeItem::default();
+        let got = live::make_item(
+            Kind::GitHub,
+            "fixture",
+            RUN,
+            "update",
+            &|c| fixture.write(c),
+            &mut made,
+        );
+        assert!(got.unwrap_err().contains("#8841"));
+        assert!(fixture.calls_from(0).is_empty());
+        assert_eq!(made, live::MadeItem::default());
+    }
+
+    /// The sweep of what `update`'s runs left takes, by GitLab's own lists, only a run's
+    /// milestone (`live/<run>/<case>`, exactly) and its open issue (titled `forge-live update
+    /// …`), each older than a day: never a fixture milestone or anyone else's issue.
+    #[test]
+    fn on_gitlab_the_sweep_takes_only_the_runs_old_milestones_and_issues() {
+        purlis_core::unsteered!();
+        let old = "2026-12-01T00:00:00.000Z";
+        let young = "2026-12-08T23:00:00.000Z";
+        let now = "2026-12-09T00:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        let get = |path: &str| -> Result<Value, String> {
+            match path {
+                "projects/fixture%2Fapi/milestones?state=active&search=live%2F&per_page=100" => {
+                    Ok(json!([
+                        {"id": 901, "iid": 3, "title": "live/1-1/update", "created_at": old},
+                        {"id": 902, "iid": 4, "title": "live/9-1/update", "created_at": young},
+                        {"id": 903, "iid": 5, "title": "live/plans", "created_at": old},
+                        {"id": 904, "iid": 6, "title": "v1 live/", "created_at": old},
+                    ]))
+                }
+                "projects/fixture%2Fapi/issues?state=opened&in=title&search=forge-live%20update&per_page=100" => {
+                    Ok(json!([
+                        {"iid": 44, "title": "forge-live update 1-1", "created_at": old},
+                        {"iid": 45, "title": "forge-live update 9-1", "created_at": young},
+                        {"iid": 46, "title": "Why forge-live update fails", "created_at": old},
+                    ]))
+                }
+                _ => Err(format!("{path}: 404 Not Found")),
+            }
+        };
+        let fixture = Fixture::new(Kind::GitLab);
+        let took =
+            live::sweep_item_leftovers(Kind::GitLab, "fixture", now, &get, &|c| fixture.write(c));
+        assert_eq!(
+            took,
+            Ok(live::SweptItems {
+                closed: vec![44],
+                deleted: vec![901],
+            })
+        );
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "DELETE projects/fixture%2Fapi/milestones/901",
+                "PUT projects/fixture%2Fapi/issues/44",
             ]
         );
     }

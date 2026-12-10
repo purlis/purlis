@@ -32,7 +32,7 @@ use serde_json::Value;
 
 use super::Over;
 use super::native::NoCli;
-use super::scene::{PerRun, SAVE, Scene};
+use super::scene::{Item, PerRun, SAVE, Scene};
 
 /// The branch of the request that landed when the fixture was provisioned.
 pub const LANDED: &str = "charter/landed";
@@ -273,6 +273,8 @@ pub fn discover(
         base: "main".into(),
         repo: "api".into(),
         red,
+        // The issue `update` changes is made per run ([`make_item`]).
+        item: None,
     })
 }
 
@@ -392,6 +394,184 @@ pub fn plan(kind: Kind, case: &str) -> Option<Plan> {
         "enqueue_at" if kind == Kind::GitHub => own("queue", true, true),
         _ => None,
     }
+}
+
+/// The words the title of the issue [`make_item`] opens starts with; the sweep closes an open
+/// one a day old.
+pub const ITEM_TITLE: &str = "forge-live update";
+
+/// The label the `update` case sets on its per-run issue: one the fixture's `api` holds (the
+/// wizard makes it), so no run makes a label.
+pub const ITEM_LABEL: &str = "alpha";
+
+/// Whether `case` on `kind` changes an issue and a milestone the run makes for it: `update` on
+/// GitLab (G3b, #8842). GitHub's `update` waits for its fixture (#8841).
+pub fn makes_item(kind: Kind, case: &str) -> bool {
+    kind == Kind::GitLab && case == "update"
+}
+
+/// What [`make_item`] has made so far, each as soon as the forge has made it, so a step that
+/// fails still leaves [`clean_up_item`] all it needs.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MadeItem {
+    /// The issue, by its `iid`.
+    pub issue: Option<u64>,
+    /// The milestone, by its project-wide `id`, which GitLab deletes it by.
+    pub milestone: Option<u64>,
+}
+
+/// The per-run issue and milestone of `case` in run `run`, made in `owner`'s `api` on GitLab
+/// through `write` (the `update` case's per-run scene, G3b): the milestone `live/<run>/<case>`
+/// and an open issue titled [`ITEM_TITLE`] and the run, with no label, milestone or assignee.
+/// The case then retitles, closes, labels and sets the milestone of that issue alone.
+pub fn make_item(
+    kind: Kind,
+    owner: &str,
+    run: &str,
+    case: &str,
+    write: &dyn Fn(&Call) -> Result<Value, String>,
+    made: &mut MadeItem,
+) -> Result<Item, String> {
+    if kind != Kind::GitLab {
+        return Err(format!("{case} makes no per-run issue on {kind:?} (#8841)"));
+    }
+    let api = repo_path(kind, owner, "api");
+    let title = format!("live/{run}/{case}");
+    let milestone = write(&Call::write(
+        Method::Post,
+        format!("{api}/milestones"),
+        vec![Field::text("title", &title)],
+    ))
+    .map_err(|e| format!("making the milestone {title}: {e}"))?;
+    let id = milestone["id"]
+        .as_u64()
+        .ok_or_else(|| format!("the new milestone has no id: {milestone}"))?;
+    made.milestone = Some(id);
+    let iid = milestone["iid"]
+        .as_u64()
+        .ok_or_else(|| format!("the new milestone has no iid: {milestone}"))?;
+    let issue = write(&Call::write(
+        Method::Post,
+        format!("{api}/issues"),
+        vec![
+            Field::text("title", &format!("{ITEM_TITLE} {run}")),
+            Field::text(
+                "description",
+                &format!("The forge-live run {run}'s own issue, which {case} changes and closes."),
+            ),
+        ],
+    ))
+    .map_err(|e| format!("making the issue of {case}: {e}"))?;
+    let number = issue["iid"]
+        .as_u64()
+        .ok_or_else(|| format!("the new issue has no iid: {issue}"))?;
+    made.issue = Some(number);
+    Ok(Item {
+        number,
+        milestone: iid,
+        milestone_title: title,
+        label: ITEM_LABEL.into(),
+        assignees: Vec::new(),
+    })
+}
+
+/// Ends what [`make_item`] made in `owner`'s `api`, through `write`: it closes the issue (the
+/// case closed it already when it passed; GitLab answers a close of a closed issue as done), then
+/// deletes the milestone. A Developer cannot delete an issue, so the issue stays, closed. It
+/// answers each step that failed, for the run to tell, and never stops half-way.
+pub fn clean_up_item(
+    kind: Kind,
+    owner: &str,
+    made: &MadeItem,
+    write: &dyn Fn(&Call) -> Result<Value, String>,
+) -> Vec<String> {
+    let api = repo_path(kind, owner, "api");
+    let mut failed = Vec::new();
+    if let Some(iid) = made.issue
+        && let Err(e) = write(&Call::write(
+            Method::Put,
+            format!("{api}/issues/{iid}"),
+            vec![Field::text("state_event", "close")],
+        ))
+    {
+        failed.push(format!("closing the issue {iid}: {e}"));
+    }
+    if let Some(id) = made.milestone
+        && let Err(e) = write(&Call::write(
+            Method::Delete,
+            format!("{api}/milestones/{id}"),
+            vec![],
+        ))
+    {
+        failed.push(format!("deleting the milestone {id}: {e}"));
+    }
+    failed
+}
+
+/// What [`sweep_item_leftovers`] took: the issues it closed by `iid`, the milestones it deleted
+/// by `id`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SweptItems {
+    pub closed: Vec<u64>,
+    pub deleted: Vec<u64>,
+}
+
+/// Close and delete what earlier runs' [`make_item`] left in `owner`'s `api` on GitLab that is
+/// older than a day at `now`, by GitLab's own lists: active milestones titled exactly
+/// `live/<run>/<case>`, and open issues whose title starts with [`ITEM_TITLE`]. Answers what it
+/// took.
+pub fn sweep_item_leftovers(
+    kind: Kind,
+    owner: &str,
+    now: i64,
+    get: &dyn Fn(&str) -> Result<Value, String>,
+    write: &dyn Fn(&Call) -> Result<Value, String>,
+) -> Result<SweptItems, String> {
+    let mut took = SweptItems::default();
+    if kind != Kind::GitLab {
+        return Ok(took);
+    }
+    let api = repo_path(kind, owner, "api");
+    let old = |entry: &Value| -> Result<bool, String> {
+        let at = entry["created_at"]
+            .as_str()
+            .ok_or_else(|| format!("no created_at: {entry}"))?;
+        Ok(now - epoch(at)? > A_DAY)
+    };
+    let milestones = get(&format!(
+        "{api}/milestones?state=active&search=live%2F&per_page=100"
+    ))?;
+    for m in milestones.as_array().into_iter().flatten() {
+        let title = m["title"].as_str().unwrap_or_default();
+        let run_made = title
+            .strip_prefix("live/")
+            .is_some_and(|rest| rest.split('/').count() == 2);
+        if run_made && old(m)? {
+            let id = m["id"].as_u64().ok_or("a milestone with no id")?;
+            write(&Call::write(
+                Method::Delete,
+                format!("{api}/milestones/{id}"),
+                vec![],
+            ))?;
+            took.deleted.push(id);
+        }
+    }
+    let issues = get(&format!(
+        "{api}/issues?state=opened&in=title&search=forge-live%20update&per_page=100"
+    ))?;
+    for issue in issues.as_array().into_iter().flatten() {
+        let title = issue["title"].as_str().unwrap_or_default();
+        if title.starts_with(&format!("{ITEM_TITLE} ")) && old(issue)? {
+            let iid = issue["iid"].as_u64().ok_or("an issue with no iid")?;
+            write(&Call::write(
+                Method::Put,
+                format!("{api}/issues/{iid}"),
+                vec![Field::text("state_event", "close")],
+            ))?;
+            took.closed.push(iid);
+        }
+    }
+    Ok(took)
 }
 
 /// One `refs/heads/live/…` ref the forge lists, and when its tip was committed.
@@ -673,6 +853,8 @@ pub struct Finally {
     repo: String,
     made: Made,
     through_queue: bool,
+    /// The issue and milestone [`make_item`] made, if the case has them.
+    item: Option<MadeItem>,
 }
 
 /// A clean-up that failed is told, never a panic in a drop: the next night sweeps it.
@@ -711,6 +893,26 @@ impl Drop for Finally {
             )
         {
             told(&format!("sweeping the leftovers: {e}"));
+        }
+        if let Some(item) = &self.item {
+            for failed in clean_up_item(kind, &self.owner, item, &|call| write(http, forge, call)) {
+                told(&failed);
+            }
+            let first = swept()
+                .lock()
+                .map(|mut done| done.insert(format!("items:{}:{}", kind.word(), self.owner)))
+                .unwrap_or(false);
+            if first
+                && let Err(e) = sweep_item_leftovers(
+                    kind,
+                    &self.owner,
+                    jiff::Timestamp::now().as_second(),
+                    &|path| get(http, forge, path),
+                    &|call| write(http, forge, call),
+                )
+            {
+                told(&format!("sweeping the issues and milestones left: {e}"));
+            }
         }
     }
 }
@@ -1197,6 +1399,7 @@ pub fn over(kind: Kind, case: &str) -> Over {
             repo: plan.repo.to_string(),
             made: Made::default(),
             through_queue: plan.through_queue,
+            item: None,
         };
         let (forge, made) = (&target.forge, &mut guard.made);
         let run = make_per_run(
@@ -1211,6 +1414,30 @@ pub fn over(kind: Kind, case: &str) -> Over {
         )
         .unwrap_or_else(|e| panic!("the per-run scene of {case}: {e}"));
         scene = scene.per_run(&run);
+        finally = Some(Box::new(guard) as Box<dyn std::any::Any>);
+    } else if makes_item(kind, case) {
+        // Held before anything is made, as above.
+        let mut guard = Finally {
+            http: http.clone(),
+            forge: target.forge.clone(),
+            owner: target.owner.clone(),
+            repo: "api".into(),
+            made: Made::default(),
+            through_queue: false,
+            item: Some(MadeItem::default()),
+        };
+        let forge = &target.forge;
+        let made = guard.item.as_mut().expect("held above");
+        let item = make_item(
+            kind,
+            &target.owner,
+            run_id(),
+            case,
+            &|call| write(&http, forge, call),
+            made,
+        )
+        .unwrap_or_else(|e| panic!("the per-run issue of {case}: {e}"));
+        scene = scene.per_run_item(item);
         finally = Some(Box::new(guard) as Box<dyn std::any::Any>);
     }
     let account = Account {
