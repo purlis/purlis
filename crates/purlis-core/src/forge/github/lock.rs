@@ -129,7 +129,10 @@ fn protection(
     }
 
     let mut classic = Vec::new();
-    for branch in std::iter::once(&default_branch).chain(publishing) {
+    let others = publishing
+        .iter()
+        .filter(|branch| **branch != default_branch);
+    for branch in std::iter::once(&default_branch).chain(others) {
         let api = format!("{repo}/branches/{}/protection", quote(branch));
         let doing = format!("reading the branch protection of {branch} in {path}");
         if let Some(answer) = asker.found(caller, &api, &doing, branch_not_protected)? {

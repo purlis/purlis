@@ -829,6 +829,10 @@ impl Requests for GitLab {
         })
     }
 
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
+        lock::facts(&self.0, caller, path, publishing)
+    }
+
     /// GitLab's own judgement of the branch (Q252): `protected` on
     /// `repository/branches/{branch}`, which GitLab computes from every protected branch rule,
     /// wildcards (`release/*`) included. A 404 is no such branch, so none ([`no_branch`]); a

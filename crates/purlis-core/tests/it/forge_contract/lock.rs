@@ -651,7 +651,7 @@ fn a_non_admins_empty_repository_bypass_list_never_reads_locked() {
 mod gitlab {
     use super::*;
 
-    const REPO: &str = "acme/app";
+    pub(super) const REPO: &str = "acme/app";
     const MAIN: &str = "protected branch main";
     const TAGS: &str = "protected tags *";
 
@@ -1077,5 +1077,147 @@ mod gitlab {
                 &["protected branches of acme/app", "more than 300 rules"],
             );
         }
+    }
+}
+
+/// **One reader** (G6b, #7207, design 7.1): on every recorded lock answer of both forges, the
+/// merge ask shows for a request into a branch the lock covers what the lock says of that
+/// branch. Protects where no gap leaves the branch uncovered, none where one does, and unknown,
+/// in the lock's own words, where the lock cannot be read. The ask reads the same exchanges the
+/// lock row reads, and no other.
+#[test]
+fn the_merge_ask_and_the_lock_status_agree() {
+    purlis_core::unsteered!();
+    for (kind, repo, scenes) in [
+        ("github", REPO, SCENES),
+        ("gitlab", gitlab::REPO, GITLAB_SCENES),
+    ] {
+        for scene in scenes {
+            let publishing = agreeing::publishing(kind, scene);
+            let text = recording(kind, &format!("lock.{scene}"));
+            let forge = Forge::default_of(agreeing::kind(kind));
+            let recorded = Arc::new(Recorded::parse(&text).unwrap());
+            let facts = forge.lock_facts_over(recorded.clone(), &caller(), repo, &publishing);
+            spent(&recorded);
+            let lock = lock::read(&facts, &[]);
+            let base = publishing.first().cloned().unwrap_or_else(|| {
+                facts
+                    .read
+                    .as_ref()
+                    .map(|protection| protection.default_branch.clone())
+                    .unwrap_or_else(|_| "main".to_owned())
+            });
+
+            let asked = agreeing::ask(kind, repo, &text, &base);
+
+            assert_eq!(
+                asked,
+                agreeing::the_lock_says(&lock, &base),
+                "{kind} lock.{scene}: the merge ask into {base} and the lock disagree ({:?})",
+                lock.state
+            );
+        }
+    }
+}
+
+/// The helpers of [`the_merge_ask_and_the_lock_status_agree`].
+mod agreeing {
+    use super::*;
+    use purlis_core::mergehold::Ruleset;
+
+    pub(super) fn kind(kind: &str) -> Kind {
+        match kind {
+            "github" => Kind::GitHub,
+            _ => Kind::GitLab,
+        }
+    }
+
+    /// The publishing branches each scene was recorded with, as its own row reads it.
+    pub(super) fn publishing(kind: &str, scene: &str) -> Vec<String> {
+        let branches: &[&str] = match (kind, scene) {
+            ("github", "publishing") => &["gh-pages"],
+            ("gitlab", "wildcard") => &["release/v1/next"],
+            ("gitlab", "publishing") => &["pages"],
+            _ => &[],
+        };
+        branches.iter().map(|b| (*b).to_owned()).collect()
+    }
+
+    /// What the lock says of `branch`, as the merge ask shows it: the oracle the ask is held to.
+    pub(super) fn the_lock_says(lock: &Lock, branch: &str) -> Ruleset {
+        let gaps: Vec<&Gap> = match &lock.state {
+            LockState::CannotRead(why) => return Ruleset::Unknown(why.clone()),
+            LockState::Locked => Vec::new(),
+            LockState::LockedExcept { accepted } => accepted.iter().collect(),
+            LockState::NotLocked { open, accepted } => open.iter().chain(accepted).collect(),
+        };
+        let leaves = |gap: &&Gap| match gap {
+            Gap::DefaultBranchNotLocked { branch: b }
+            | Gap::PublishingBranchOutside { branch: b } => b == branch,
+            Gap::NotEnforced {
+                uncovered: ProtectedRef::Branch(b),
+                ..
+            }
+            | Gap::ExcludedRef {
+                uncovered: ProtectedRef::Branch(b),
+                ..
+            } => b == branch,
+            _ => false,
+        };
+        if gaps.iter().any(leaves) {
+            Ruleset::None
+        } else {
+            Ruleset::Protects
+        }
+    }
+
+    /// The ruleset a merge ask shows for request 12 of `repo` into `base`, read over the lock
+    /// scene `text` and the request's own read; every exchange of the scene is asked for.
+    pub(super) fn ask(kind: &str, repo: &str, text: &str, base: &str) -> Ruleset {
+        let mut recording: Value = serde_json::from_str(text).unwrap();
+        let request = request(kind, repo, base);
+        recording["exchanges"].as_array_mut().unwrap().push(request);
+        let recorded = Arc::new(Recorded::parse(&recording.to_string()).unwrap());
+        let backend = Forge::default_of(self::kind(kind)).backend_over(recorded.clone());
+
+        let read = purlis_core::mergehold::read(
+            Arc::from(backend),
+            repo,
+            12,
+            std::time::Duration::from_secs(20),
+            40,
+        )
+        .expect("the request's head was read");
+
+        assert_eq!(read.at.base, base);
+        let unspent: Vec<String> = recorded
+            .unspent()
+            .iter()
+            .map(|call| format!("{call:?}"))
+            .collect();
+        assert!(
+            unspent.is_empty(),
+            "the merge ask did not read the lock's exchanges: {unspent:?}"
+        );
+        read.facts.ruleset
+    }
+
+    /// The forge's answer to request 12's read, into `base`.
+    fn request(kind: &str, repo: &str, base: &str) -> Value {
+        let (path, out) = match kind {
+            "github" => (
+                format!("repos/{repo}/pulls/12"),
+                json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
+                       "head": {"sha": SHA},
+                       "base": {"ref": base, "repo": {"allow_merge_commit": true}}}),
+            ),
+            _ => (
+                format!("projects/{}/merge_requests/12", repo.replace('/', "%2F")),
+                json!({"iid": 12, "title": "Add the parser", "author": {"username": "octo"},
+                       "sha": SHA, "target_branch": base}),
+            ),
+        };
+        json!({"call": {"endpoint": {"rest": {"method": null, "path": path}}, "fields": []},
+               "reply": {"code": 0, "out": out.to_string(), "err": "", "status": 200}})
     }
 }
