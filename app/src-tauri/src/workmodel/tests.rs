@@ -317,6 +317,22 @@ fn a_repo_the_forge_never_answered_for_is_named_unread_and_a_filled_one_is_not()
 }
 
 #[test]
+fn a_repo_whose_cache_file_cannot_be_read_is_named_unread_never_left_out() {
+    let f = fixture();
+    let broken = Place::github("github.com", "acme/docs").unwrap();
+    // A folder where its file should be: there, and not readable as one.
+    std::fs::create_dir_all(f.cache.file_of(&broken)).unwrap();
+    assert!(f.cache.read(&broken).is_err());
+    let mut places = places();
+    places.insert(broken.clone());
+    let (repos, links) = read(&f.root, &f.cache, &places);
+    let model = model("alpha", &repos, &links, &[]);
+    assert_eq!(model.unread, [broken.as_str()]);
+    // The readable repos are drawn as before.
+    assert_eq!(model.open_total + model.closed_total, 5);
+}
+
+#[test]
 fn a_repo_the_forge_answered_with_no_items_is_read_and_empty_not_unread() {
     let f = fixture();
     let empty = Place::github("github.com", "acme/docs").unwrap();

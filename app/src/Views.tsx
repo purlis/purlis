@@ -162,6 +162,7 @@ import { ViewOpenButton } from "./ViewOpen";
 import {
   memoryIn,
   personaIn,
+  workIn,
   sessionsAt,
   todosIn,
   useViewChanged,
@@ -1073,6 +1074,8 @@ function followed(view: ViewRef): About | undefined {
   if (archive !== undefined) return memoryIn(archive);
   if (view.view === SESSION_VIEW) return sessionsAt(view.key);
   if (view.view === "persona" && view.key !== "") return personaIn(view.key);
+  const work = workOf(view);
+  if (work !== undefined) return workIn(work);
   const todo = view.view === TODO_VIEW ? todoRefOf(view.key) : undefined;
   return todo === undefined ? undefined : todosIn(todo.workspace);
 }

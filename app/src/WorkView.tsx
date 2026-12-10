@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ListTodo, TriangleAlert } from "lucide-react";
 import { commands, type PlaneId, type WorkModel } from "./bindings";
@@ -38,6 +38,25 @@ export const WORK_READ_AGAIN_MS = 60_000;
 export type WorkSaid = undefined | { read: WorkModel } | { trouble: string };
 
 /**
+ * **Open or closed, as the person last chose it for each workspace** (W6), for as long as the
+ * window is: a tab switched away from and back keeps its choice. Not saved: a new window opens on
+ * the open items.
+ */
+const SHOWN = new Map<string, WorkShown>();
+
+const shownKey = (plane: PlaneId, workspace: string) => `${plane}\u0000${workspace}`;
+
+/** Which items the Work view of `workspace` showed last in this window, the open ones at first. */
+export function shownIn(plane: PlaneId, workspace: string): WorkShown {
+  return SHOWN.get(shownKey(plane, workspace)) ?? "open";
+}
+
+/** Forgets every workspace's choice: for tests, which share the module. */
+export function forgetWorkShown(): void {
+  SHOWN.clear();
+}
+
+/**
  * **A workspace's Work view** (W6, #737): the forge items of its repos, from the Work model
  * (`work_model`, W5), with the chats linked to each. A read view: a row opens the item's page on
  * its forge, and a linked chat open in this app is brought to the front. Nothing here writes.
@@ -61,31 +80,46 @@ export function WorkView({
   onShowChat: (session: number) => void;
 }) {
   const [said, setSaid] = useState<WorkSaid>();
-  const [shown, setShown] = useState<WorkShown>("open");
+  const [shown, setShown] = useState<WorkShown>(() => shownIn(plane, workspace));
   const [again, setAgain] = useState(0);
   const focused = useWindowFocused();
   useWhileShown(WORK_READ_AGAIN_MS, () => setAgain((was) => was + 1));
+  // **One ask at a time**: returning to the window says so three ways at once (shown again, the
+  // focus, the watcher's sweep), and each ask starts git three times per clone. A reason to ask
+  // that comes while one is in flight is answered by it; the minute's ask catches anything later.
+  const asking = useRef(false);
+  const mounted = useRef(true);
   useEffect(() => {
-    let gone = false;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (asking.current) return;
+    asking.current = true;
     void commands
       .workModel(plane, workspace)
       .then((answer) => {
-        if (gone) return;
+        if (!mounted.current) return;
         setSaid(answer.status === "error" ? { trouble: answer.error } : { read: answer.data });
       })
       .catch((err: unknown) => {
-        if (!gone) setSaid({ trouble: String(err) });
+        if (mounted.current) setSaid({ trouble: String(err) });
+      })
+      .finally(() => {
+        asking.current = false;
       });
-    return () => {
-      gone = true;
-    };
   }, [plane, workspace, changed, focused, again]);
   return (
     <WorkList
       workspace={workspace}
       said={said}
       shown={shown}
-      onShown={setShown}
+      onShown={(to) => {
+        SHOWN.set(shownKey(plane, workspace), to);
+        setShown(to);
+      }}
       onOpen={(url) => void openUrl(url).catch(() => undefined)}
       onShowChat={onShowChat}
       onAgain={() => setAgain((was) => was + 1)}

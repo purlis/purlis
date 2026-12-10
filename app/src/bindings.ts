@@ -23674,9 +23674,9 @@ export type WorkModel = {
 	/**
 	 *  **The repos the forge has not answered for yet** (W6), as their keys begin
 	 *  (`github:github.com/acme/api`): a clone of the workspace whose items the fill has never
-	 *  taken. Their items are not "none": the view says they have not been read, so an empty
-	 *  list is never mistaken for an empty tracker. Every repo, where this machine has no item
-	 *  cache at all.
+	 *  taken, or whose cache file cannot be read. Their items are not "none": the view says they
+	 *  have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
+	 *  where this machine has no item cache at all.
 	 */
 	unread: string[],
 };

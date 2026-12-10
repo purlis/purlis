@@ -3,8 +3,17 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { mergeFocusOf, sayMergeFocus, showsAWorkView } from "./mergeFocus";
-import { changesView, workView, type Content, type ViewRef } from "./tabs";
+import { mergeFocusOf, sayMergeFocus, showsAWorkView, workViewInFront } from "./mergeFocus";
+import {
+  changesView,
+  noTabs,
+  openTab,
+  openViewBesidePane,
+  workView,
+  type Content,
+  type Tabs,
+  type ViewRef,
+} from "./tabs";
 
 function told(): unknown[] {
   const sent: unknown[] = [];
@@ -45,6 +54,37 @@ describe("what the window tells the forge poller it shows (W3b, #735)", () => {
     stop();
     window.dispatchEvent(new Event("focus"));
     expect(sent).toEqual(["workspace", "workspace"]);
+  });
+
+  it("reads a Work view beside a chat as drawn, unless the chat's pane is zoomed alone (W6)", () => {
+    const chat = openTab(noTabs(), 3, "3");
+    const id = chat.order[0];
+    const chatPane = chat.byId[id].focused;
+    const beside = openViewBesidePane(
+      chat,
+      chatPane,
+      workView("alpha"),
+      "Work · alpha",
+      "alpha",
+      "row",
+    );
+    const workPane = beside.byId[id].focused;
+    expect(workPane).not.toBe(chatPane);
+    expect(workViewInFront(beside)).toBe(true);
+    expect(workViewInFront(chat)).toBe(false);
+
+    const zoomedTo = (pane: number): Tabs => ({
+      ...beside,
+      byId: { ...beside.byId, [id]: { ...beside.byId[id], focused: pane, zoomed: pane } },
+    });
+    expect(workViewInFront(zoomedTo(chatPane))).toBe(false);
+    expect(workViewInFront(zoomedTo(workPane))).toBe(true);
+    // A zoom no longer holds once the focus has moved off its pane: both panes are drawn.
+    const moved: Tabs = {
+      ...beside,
+      byId: { ...beside.byId, [id]: { ...beside.byId[id], focused: workPane, zoomed: chatPane } },
+    };
+    expect(workViewInFront(moved)).toBe(true);
   });
 
   it("never says hidden: every window hidden is the core's own reading", () => {

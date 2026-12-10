@@ -7,6 +7,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { ViewPane } from "./Views";
 import { memoryView, type MemoryRef } from "./memories";
+import { workView } from "./tabs";
 import type { PlaneAnswer, PlaneChange } from "./bindings";
 
 /**
@@ -36,6 +37,7 @@ function core(): { asked: string[] } {
           took_ms: 1,
           overreach: null,
         };
+      if (cmd === "work_model") return { rows: [], open_total: 0, closed_total: 0, unread: [] };
       if (cmd === "memory_read")
         return {
           scope: NOTE.scope,
@@ -156,6 +158,68 @@ describe("a persona's view, told the plane changed (#1160 L1)", () => {
       { answer: "panels", workspace: null },
       { answer: "views" },
     ]);
+    await waitFor(() => expect(asks()).toBe(first + 1));
+  });
+});
+
+describe("a workspace's Work view, told the plane changed (W6)", () => {
+  it("asks for its model again for its workspace's link log, and not for a memory, todo or record write", async () => {
+    const { asked } = core();
+    render(
+      <ViewPane
+        plane={PLANE}
+        view={workView("alpha")}
+        title="Work · alpha"
+        waits={false}
+        offered={[]}
+        onOpenView={() => {}}
+        onAsk={() => {}}
+        onVaultChanged={() => {}}
+      />,
+    );
+    await waitFor(() => expect(asked).toContain("work_model"));
+    await settle();
+    const asks = () => asked.filter((one) => one === "work_model").length;
+    const first = asks();
+
+    // A busy project: memories, todos and session records written in alpha and elsewhere, each
+    // as `planechange.rs` says it. None of them is the Work model's, which starts git per clone.
+    await written("memory", "alpha", [
+      { answer: "panels", workspace: "alpha" },
+      { answer: "views" },
+    ]);
+    await written("todos", "beta", [
+      { answer: "sidebar" },
+      { answer: "panels", workspace: "beta" },
+      { answer: "git" },
+      { answer: "views" },
+    ]);
+    await written("sessions", "alpha", [
+      { answer: "panels", workspace: "alpha" },
+      { answer: "views" },
+    ]);
+    await personaWrote("memory", "steward", [
+      { answer: "panels", workspace: null },
+      { answer: "views" },
+    ]);
+    await settle();
+    expect(asks()).toBe(first);
+
+    // A chat linked to an item in alpha: a line of its work link log.
+    await act(() =>
+      emit("plane-changed", {
+        plane: PLANE,
+        changes: [
+          {
+            kind: "workspace",
+            workspace: "alpha",
+            persona: null,
+            path: "workspaces/alpha/work/01K6H0Z8Y3V1N3G4QK0A9T5B7C.jsonl",
+          },
+        ],
+        answers: [{ answer: "panels", workspace: "alpha" }, { answer: "views" }],
+      }),
+    );
     await waitFor(() => expect(asks()).toBe(first + 1));
   });
 });

@@ -14,6 +14,7 @@ import { forgetShown } from "./test-shown";
 import { stripNamed } from "./test-strips";
 import { cellsOf, findGrid } from "./ui/table/table.testkit";
 import { CAPPED_WORK, SOME_WORK } from "./workRows.fixtures";
+import { forgetWorkShown } from "./WorkView";
 
 /**
  * **The Work view** (W6, #737) against the whole window: offered from the palette for the
@@ -39,6 +40,7 @@ afterEach(() => {
   cleanup();
   clearMocks();
   forgetShown();
+  forgetWorkShown();
   vi.mocked(openUrl).mockClear();
 });
 
@@ -176,6 +178,22 @@ describe("the Work view", () => {
 
     await userEvent.click(screen.getByRole("radio", { name: /Open/ }));
     await waitFor(() => expect(titles(table)).toHaveLength(3));
+  });
+
+  it("keeps the closed items chosen across a switch to another tab and back", async () => {
+    core();
+    render(<App />);
+    const table = await opened();
+    await userEvent.click(screen.getByRole("radio", { name: /Closed/ }));
+    await waitFor(() => expect(titles(table)).toEqual(["Drop the old setting"]));
+
+    await userEvent.click(within(strip()).getByRole("tab", { name: /Port the picker/ }));
+    await waitFor(() => expect(selected()).toContain("Port the picker"));
+    await userEvent.click(within(strip()).getByRole("tab", { name: /Work · alpha/ }));
+
+    const again = await findGrid(screen, "Work in alpha");
+    expect(screen.getByRole("radio", { name: /Closed/ })).toBeChecked();
+    expect(titles(again)).toEqual(["Drop the old setting"]);
   });
 
   it("says 200 of N for each state past the model's cap", async () => {

@@ -56,9 +56,9 @@ pub(crate) struct WorkModel {
     pub closed_total: u32,
     /// **The repos the forge has not answered for yet** (W6), as their keys begin
     /// (`github:github.com/acme/api`): a clone of the workspace whose items the fill has never
-    /// taken. Their items are not "none": the view says they have not been read, so an empty
-    /// list is never mistaken for an empty tracker. Every repo, where this machine has no item
-    /// cache at all.
+    /// taken, or whose cache file cannot be read. Their items are not "none": the view says they
+    /// have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
+    /// where this machine has no item cache at all.
     pub unread: Vec<String>,
 }
 
@@ -303,7 +303,8 @@ fn linked_chat(id: String, open: &[OpenChat]) -> WorkChat {
 
 /// **What the model of `ws` is built from**, read from `cache` and the project at `root`: each
 /// of `places` as the cache holds it, and every workspace's link log, folded. Reads only. A
-/// repo whose cache file cannot be read is left out, and logged.
+/// repo whose cache file cannot be read is held as never filled, and logged: the view names it
+/// unread rather than leaving it out, so its tracker is never said to list nothing.
 pub(crate) fn read(
     root: &Path,
     cache: &ItemCache,
@@ -311,11 +312,11 @@ pub(crate) fn read(
 ) -> (Vec<(Place, Held)>, Fold) {
     let repos = places
         .iter()
-        .filter_map(|place| match cache.read(place) {
-            Ok(held) => Some((place.clone(), held)),
+        .map(|place| match cache.read(place) {
+            Ok(held) => (place.clone(), held),
             Err(why) => {
                 tracing::info!("purlis: a repo's items are not in the Work view: {why}");
-                None
+                (place.clone(), Held::default())
             }
         })
         .collect();

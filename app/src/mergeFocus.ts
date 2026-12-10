@@ -3,7 +3,8 @@
 
 import { useEffect } from "react";
 import { commands, type MergeFocus } from "./bindings";
-import { workOf, type Content } from "./tabs";
+import { contentsOf, workOf, type Content, type Tabs } from "./tabs";
+import { zoomedOf } from "./tiling";
 
 /**
  * **What the window tells the forge poller it shows** (W3b, #735; R-228): the merge watch, and
@@ -25,6 +26,21 @@ import { workOf, type Content } from "./tabs";
  */
 export function showsAWorkView(drawn: readonly Content[]): boolean {
   return drawn.some((content) => content.kind === "view" && workOf(content.view) !== undefined);
+}
+
+/**
+ * **Whether the tab in front of `tabs` draws a Work view** ({@link showsAWorkView}): of its panes,
+ * the one zoomed to fill it alone while a zoom holds (`tiling.zoomedOf`), else every pane.
+ */
+export function workViewInFront(tabs: Tabs): boolean {
+  const front = tabs.inFront;
+  if (front === undefined) return false;
+  const zoomed = zoomedOf(tabs, front);
+  return showsAWorkView(
+    contentsOf(tabs, front)
+      .filter(({ pane }) => zoomed === undefined || pane === zoomed)
+      .map(({ content }) => content),
+  );
 }
 
 export function mergeFocusOf(shown: {
