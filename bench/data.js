@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796863563791,
+  "lastUpdate": 1796866461577,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74466,6 +74466,48 @@ window.BENCHMARK_DATA = {
             "value": 101.65694099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.829, 101.118, 101.657, 102.722, 102.922 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4f49ea29a5a8906c6e9377b00cdbbc6dba4216b9",
+          "message": "The forge-write log and the public-repo refusal (W9, part of #741) (#9410)\n\n* The forge-write log and the public-repo refusal (part of #741, W9)\n\nEvery forge write the window, a command, a trigger or a chat makes is listed in\n<config>/purlis/forge-writes.jsonl: who, the chat, the host, the repo, the\noperation as a template, when, and the outcome; never a body, token or query.\nLines come from the forge seam's one sender (Asker::send, every transport) and\nfrom the forge route's AuditRecord, each that could write. Append-only, never\ntrimmed; a torn last line is left and the next starts on its own. A chat is\ndenied it to read and write (human-powers class).\n\nA trigger's comment on a public repo is refused at one seam check\n(Surface::Trigger over Visibility::Public) and logged as refused.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E8X88VJA77TW70B5EZ1B0R\nPurlis-Persona: steward\n\n* Forge-write log: mark mutations where built, log held acts and signing writes, say what is not listed (review of #9405)\n\n- Call::mutation marks a GraphQL write where the backend builds it (ADR 0070); the\n  enqueue, board and GitLab work-item mutations use it, and the operation name is read\n  past a document's leading # comments, its name and its variables.\n- Held acts (tag, release, CI-file push, fork) and signing setup's key add/remove and\n  test commit are listed through writelog::send_listed, a held act's as window with the\n  asking chat's id.\n- The route's log write leaves the by_chat lock.\n- Docs and changelog name what is not listed: purlis's git pushes, token and sign-in\n  calls, and the public-repo refusal covering comments only.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9EEHR86M5YCPXX5A8CRNKY9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T00:41:30Z",
+          "tree_id": "cc60615cad4c745cd0648c418ee96c7009ad7c19",
+          "url": "https://github.com/purlis/purlis/commit/4f49ea29a5a8906c6e9377b00cdbbc6dba4216b9"
+        },
+        "date": 1796866450672,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6893214999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.666, 0.677, 0.689, 0.720, 0.752 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6523585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.471, 16.601, 16.652, 16.702, 16.832 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.55654200000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.242, 101.485, 101.557, 102.301, 102.737 ms"
           }
         ]
       }
