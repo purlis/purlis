@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796937111718,
+  "lastUpdate": 1796937860093,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75264,6 +75264,48 @@ window.BENCHMARK_DATA = {
             "value": 101.28222450000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.490, 101.144, 101.282, 101.432, 102.924 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7a50dd2abe70be9e77cfd76053c5631b1ebff1f4",
+          "message": "Settings › Project › Repo locks: the lock row per repo, on both forges (G12a, part of #7208) (#9465)\n\n* Settings › Project › Repo locks: the lock row per repo, on both forges (G12a, part of #7208)\n\nA window-only command, lock_shown, gives a row for each repo the forge route\nserves a chat of the project: its lock state (locked, locked with gaps\naccepted, not locked, cannot read), its gaps and residuals in plain words in\neach forge's own nouns, who acts, its forge and when it was read. It answers\nfrom the lock cache while fresh (an hour; five minutes for a failed read, or\na read as another sign-in) and otherwise reads through the forge's reader as\nthe window, as the serving account, in the background, and keeps the read.\nThe state is recomputed from the cached facts and the acceptances held now.\nA repo no route serves has no row (a_repo_with_no_chat_shows_no_lock_row).\n\nGap words match each variant by the fields they name, so #9448's identity\nchange only touches the names they read. No publishing branch is named yet:\nthe lock covers the default branch and every tag. No accept press (G12b).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9FZ7MHF8KAEFH277YDM87SW\nPurlis-Persona: steward\n\n* Repo locks: the row after #9448's gap identity, gap words on real data, honest states, and a row for a repo whose lock is not read (G12a, part of #7208)\n\n- Acceptances are read for the repo the forge identifies (Facts::repo_id); facts with no id have none.\n- Gap words: a team, group, app, user or role the reader knows only by id is said once ('the team with id 7'), GitHub's deploy key bypass names every deploy key, GitHub role ids are said as ids, GitLab roles as 'at least the Developer role', and a GitLab rule by its name alone.\n- 'Not locked' is 'Not fully locked'; the forge is said not to stop a chat only where the person's own sign-in can bypass it, and 'Locked, gaps accepted' with that bypass has a line of its own.\n- A repo no account serves, or that purlis cannot name, has a 'Not read' row that says why; the empty state says no repo is confirmed for a clone.\n- Tests seed the person's acceptances as a file, so no test is a writer.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9G5WSB916HJ014AQC6YM4R6\nPurlis-Persona: steward\n\n* Repo locks: bindings for the row's new fields, formatting, and the Project level's group list names Repo locks\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9G5WSB916HJ014AQC6YM4R6\nPurlis-Persona: steward\n\n* Story pictures for the Repo locks row and the settings list that now names it (G12a, #9457)\n\nLockRows (Each State, No Repo Yet) gets its first baselines; SettingsSearch's\nSet Here picture gains the Repo locks entry in the section list. Drawn by the\nstories run of #9457 at 5967fffa and pulled with the run's artifacts.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GCSHD92Q92X602JJ69JDWX\nPurlis-Persona: steward\n\n* Palette count: 1500 since G12a, the Repo locks group and its lock row (#7208)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9GKYP3K2EY20A69EXDSVPQB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T20:36:36Z",
+          "tree_id": "647d95e3f83de8a5a2cd1cd71d983f0170762fdf",
+          "url": "https://github.com/purlis/purlis/commit/7a50dd2abe70be9e77cfd76053c5631b1ebff1f4"
+        },
+        "date": 1796937848325,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7440475,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.732, 0.737, 0.744, 0.747, 0.747 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.543703999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.449, 16.537, 16.544, 16.546, 16.726 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.34758199999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.593, 101.863, 102.348, 102.362, 102.549 ms"
           }
         ]
       }
