@@ -31,8 +31,9 @@ export const LOCK_ROWS_SETTING = "project.lock.repos";
 export const STATE_SAID: Record<LockShownState, string> = {
   locked: "Locked",
   locked_except: "Locked, gaps accepted",
-  not_locked: "Not locked",
+  not_locked: "Not fully locked",
   cannot_read: "Cannot read",
+  not_read: "Not read",
 };
 
 const STATE_VARIANT: Record<LockShownState, BadgeVariant> = {
@@ -40,14 +41,40 @@ const STATE_VARIANT: Record<LockShownState, BadgeVariant> = {
   locked_except: "neutral",
   not_locked: "waiting",
   cannot_read: "neutral",
+  not_read: "neutral",
 };
 
-/** What each state means, in a sentence; cannot read says why instead. */
-export const STATE_SAYS: Record<Exclude<LockShownState, "cannot_read">, string> = {
+/**
+ * What each state means, in a sentence; cannot read and not read say why instead. The forge is
+ * said not to stop a chat only where the person's own sign-in can bypass it: a chat acts with
+ * that sign-in.
+ */
+export const STATE_SAYS = {
   locked: "The forge stops a chat from changing the default branch or a tag here.",
   locked_except: "The forge stops a chat here, except through the gaps below, each accepted.",
-  not_locked: "The forge does not stop a chat here. Each open gap below is a way past it.",
-};
+  locked_except_bypass: "The forge does not stop your sign-in here; purlis's route and your press do.",
+  not_locked: "Not fully locked. Each open gap below is a way past the forge's protection.",
+  not_locked_bypass:
+    "The forge does not stop a chat here: your sign-in can bypass it. Each open gap below is another way past it.",
+} as const;
+
+/** The sentence under `row`'s name. */
+export function stateSays(row: LockRow): string {
+  switch (row.state) {
+    case "cannot_read":
+    case "not_read":
+      return row.why ?? "";
+    case "locked":
+      return STATE_SAYS.locked;
+    case "locked_except":
+      return row.person_can_bypass ? STATE_SAYS.locked_except_bypass : STATE_SAYS.locked_except;
+    case "not_locked":
+      return row.person_can_bypass ? STATE_SAYS.not_locked_bypass : STATE_SAYS.not_locked;
+  }
+}
+
+/** What the group says when no repo is confirmed for a clone of the project. */
+export const NO_REPO_YET = "No repo is confirmed for a clone of this project yet.";
 
 export const FORGE_SAID: Record<LockForge, string> = { github: "GitHub", gitlab: "GitLab" };
 
@@ -110,8 +137,8 @@ export function LockRows({ ids, read }: { ids: RowIds; read: LockRead }) {
       ) : read.rows.length === 0 ? (
         <EmptyState
           variant="panel"
-          headline="No chat works in a repo of this project yet."
-          body="A repo is listed here once a chat of this project works in it."
+          headline={NO_REPO_YET}
+          body="A repo is listed here once it is confirmed for a clone of this project."
         />
       ) : (
         read.rows.map((row) => <LockRepo key={`${row.forge}:${row.host}/${row.repo}`} row={row} />)
@@ -128,11 +155,11 @@ function LockRepo({ row }: { row: LockRow }) {
       label={row.repo}
       level={4}
       size="sm"
-      defaultExpanded={row.state === "not_locked" || row.state === "cannot_read"}
+      defaultExpanded={row.state !== "locked" && row.state !== "locked_except"}
       trail={<Badge variant={STATE_VARIANT[row.state]}>{STATE_SAID[row.state]}</Badge>}
       data-testid={`lock-${row.repo}`}
     >
-      <p>{row.state === "cannot_read" ? row.why : STATE_SAYS[row.state]}</p>
+      <p>{stateSays(row)}</p>
       {open.length > 0 && (
         <ul aria-label="Open gaps">
           {open.map((gap) => (
@@ -148,8 +175,9 @@ function LockRepo({ row }: { row: LockRow }) {
         </ul>
       )}
       <p className="ui-setting-help ui-text-secondary">
-        Chats act here as you, {row.who_acts}, through purlis. {FORGE_SAID[row.forge]} · {row.host}{" "}
-        · read {when(row.read_at)}.
+        {row.who_acts !== null && <>Chats act here as you, {row.who_acts}, through purlis. </>}
+        {FORGE_SAID[row.forge]} · {row.host}
+        {row.read_at !== null && <> · read {when(row.read_at)}</>}.
       </p>
       {row.state !== "cannot_read" && row.residuals.length > 0 && (
         <Disclosure label="What the lock does not close" level={5} size="sm">

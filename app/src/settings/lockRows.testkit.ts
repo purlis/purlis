@@ -40,6 +40,7 @@ function base(forge: LockForge, repo: string): LockRow {
     repo,
     who_acts: "the-person",
     state: "locked",
+    person_can_bypass: false,
     gaps: [],
     residuals: residuals(forge),
     why: null,
@@ -47,26 +48,78 @@ function base(forge: LockForge, repo: string): LockRow {
   };
 }
 
+/** A rule by its name, as the core says it: GitLab's name is already a noun. */
+const A_RULE: Record<LockForge, string> = {
+  github: "the ruleset branches",
+  gitlab: "the protected branch main",
+};
+
+const A_TEAM: Record<LockForge, string> = {
+  github: "The team with id 7",
+  gitlab: "The group with id 7",
+};
+
 export function locked(forge: LockForge, repo = "acme/app"): LockRow {
   return base(forge, repo);
 }
 
+/** Locked except the person's own bypass, accepted by default. */
 export function lockedExcept(forge: LockForge, repo = "acme/app"): LockRow {
   return {
     ...base(forge, repo),
     state: "locked_except",
+    person_can_bypass: true,
     gaps: [{ says: BYPASS_SAYS, accepted: true }],
   };
 }
 
+/** Locked except a gap the person accepted, and no bypass of their own. */
+export function lockedExceptAccepted(forge: LockForge, repo = "acme/app"): LockRow {
+  return {
+    ...base(forge, repo),
+    state: "locked_except",
+    gaps: [{ says: `${A_TEAM[forge]} can bypass ${A_RULE[forge]} at any time.`, accepted: true }],
+  };
+}
+
+/** Not fully locked: an open gap, and no bypass of the person's own. */
 export function notLocked(forge: LockForge, repo = "acme/app"): LockRow {
   return {
     ...base(forge, repo),
     state: "not_locked",
+    gaps: [{ says: `No active ${RULE[forge]} protects every tag.`, accepted: false }],
+  };
+}
+
+/** Not fully locked, and the person's own sign-in can bypass too. */
+export function notLockedPersonBypasses(forge: LockForge, repo = "acme/app"): LockRow {
+  return {
+    ...base(forge, repo),
+    state: "not_locked",
+    person_can_bypass: true,
     gaps: [
       { says: `No active ${RULE[forge]} protects every tag.`, accepted: false },
       { says: BYPASS_SAYS, accepted: true },
     ],
+  };
+}
+
+export const NO_ACCOUNT_CHOSEN: Record<LockForge, string> = {
+  github:
+    "No GitHub account is chosen for this repo, so chats cannot act on it through purlis, and purlis does not read its lock. Choose the account that serves it.",
+  gitlab:
+    "No GitLab account is chosen for this repo, so chats cannot act on it through purlis, and purlis does not read its lock. Choose the account that serves it.",
+};
+
+/** A repo no account serves: its lock is not read, and it says why. */
+export function notRead(forge: LockForge, repo = "acme/app"): LockRow {
+  return {
+    ...base(forge, repo),
+    state: "not_read",
+    who_acts: null,
+    residuals: [],
+    why: NO_ACCOUNT_CHOSEN[forge],
+    read_at: null,
   };
 }
 

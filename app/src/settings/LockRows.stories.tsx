@@ -14,13 +14,16 @@ import type { LockRow } from "../bindings";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { SettingGroup } from "./components";
 import { LiveRow } from "./SettingsTab";
-import { lockRowsSetting, STATE_SAYS } from "./lockRows";
+import { lockRowsSetting, NO_REPO_YET, STATE_SAYS } from "./lockRows";
 import {
   cannotRead,
   GITLAB_TAGS_REFUSED,
   locked,
   lockedExcept,
+  NO_ACCOUNT_CHOSEN,
   notLocked,
+  notLockedPersonBypasses,
+  notRead,
 } from "./lockRows.testkit";
 
 /** The Repo locks group as Settings › Project draws it, in the project `p1`. */
@@ -57,9 +60,11 @@ type Story = StoryObj<typeof meta>;
 
 /**
  * **Each state, on both forges**: a GitHub repo locked, a GitLab one locked but for the person's
- * own bypass, a GitHub one not locked (open), and a GitLab one whose protected tags a Developer
- * cannot read (open, with why). Tab reaches the first fold; Enter opens it and says why it is
- * locked; Tab walks on to the next.
+ * own bypass, a GitHub one not fully locked (open), a GitLab one not fully locked that the
+ * person's sign-in can bypass too (open), a GitLab one whose protected tags a Developer cannot
+ * read (open, with why), and a GitHub one no account serves, whose lock is not read (open, with
+ * why). Tab reaches the first fold; Enter opens it and says why it is locked; Tab walks on to the
+ * next.
  */
 export const EachState: Story = {
   parameters: {
@@ -67,7 +72,9 @@ export const EachState: Story = {
       locked("github", "acme/web"),
       lockedExcept("gitlab", "acme/app"),
       notLocked("github", "acme/api"),
+      notLockedPersonBypasses("gitlab", "acme/site"),
       cannotRead("gitlab", "acme/docs"),
+      notRead("github", "acme/tools"),
     ],
   },
   play: async ({ canvas, userEvent }) => {
@@ -76,6 +83,8 @@ export const EachState: Story = {
     await expect(web).toHaveAttribute("aria-expanded", "false");
     await expect(within(group).getByText(GITLAB_TAGS_REFUSED)).toBeVisible();
     await expect(within(group).getByText(STATE_SAYS.not_locked)).toBeVisible();
+    await expect(within(group).getByText(STATE_SAYS.not_locked_bypass)).toBeVisible();
+    await expect(within(group).getByText(NO_ACCOUNT_CHOSEN.github)).toBeVisible();
     await userEvent.tab();
     await untilFocused(() => web, "Tab reaches acme/web's fold");
     expectFocusInSight();
@@ -93,12 +102,12 @@ export const EachState: Story = {
   },
 };
 
-/** **No repo yet**: no chat of the project works in a repo, so there is no row, and it says so. */
+/** **No repo yet**: no repo is confirmed for a clone of the project, so there is no row, and it says so. */
 export const NoRepoYet: Story = {
   play: async ({ canvas }) => {
     const group = await canvas.findByRole("region", { name: "Repo locks" });
     await expect(
-      await within(group).findByText("No chat works in a repo of this project yet."),
+      await within(group).findByText(NO_REPO_YET),
     ).toBeVisible();
     await expect(within(group).queryByRole("button")).toBeNull();
   },

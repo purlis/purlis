@@ -9,6 +9,7 @@ import {
   FORGE_SAID,
   LOCK_ROWS_SETTING,
   LockRows,
+  NO_REPO_YET,
   STATE_SAID,
   STATE_SAYS,
   lockRowsSetting,
@@ -18,10 +19,14 @@ import {
   BYPASS_SAYS,
   GITHUB_RULESET_REFUSED,
   GITLAB_TAGS_REFUSED,
+  NO_ACCOUNT_CHOSEN,
   cannotRead,
   locked,
   lockedExcept,
+  lockedExceptAccepted,
   notLocked,
+  notLockedPersonBypasses,
+  notRead,
 } from "./lockRows.testkit";
 
 /**
@@ -72,7 +77,7 @@ describe("the lock row", () => {
     }
     render(<Row />);
 
-    expect(await screen.findByText("No chat works in a repo of this project yet.")).toBeTruthy();
+    expect(await screen.findByText(NO_REPO_YET)).toBeTruthy();
   });
 
   it("says the core's refusal when the locks cannot be read", async () => {
@@ -105,17 +110,56 @@ describe("the lock row", () => {
         const row = fold("acme/app");
         expect(within(row).getByText(STATE_SAID.locked_except)).toBeTruthy();
         within(row).getByRole("button").click();
-        await waitFor(() => expect(within(row).getByText(STATE_SAYS.locked_except)).toBeTruthy());
+        await waitFor(() =>
+          expect(within(row).getByText(STATE_SAYS.locked_except_bypass)).toBeTruthy(),
+        );
+        expect(within(row).queryByText(STATE_SAYS.locked_except)).toBeNull();
         const accepted = within(row).getByRole("list", { name: "Accepted gaps" });
         expect(within(accepted).getByText(BYPASS_SAYS)).toBeTruthy();
       });
 
-      it("draws a repo that is not locked open, its open gaps before the accepted", () => {
+      it("says a repo locked but for gaps the person accepted is stopped by the forge", async () => {
+        shown([lockedExceptAccepted(forge)]);
+
+        const row = fold("acme/app");
+        within(row).getByRole("button").click();
+        await waitFor(() => expect(within(row).getByText(STATE_SAYS.locked_except)).toBeTruthy());
+        expect(within(row).queryByText(STATE_SAYS.locked_except_bypass)).toBeNull();
+      });
+
+      it("says a repo with an open gap is not fully locked, not that the forge stops nothing", () => {
         shown([notLocked(forge)]);
 
         const row = fold("acme/app");
         expect(within(row).getByText(STATE_SAID.not_locked)).toBeTruthy();
         expect(within(row).getByText(STATE_SAYS.not_locked)).toBeTruthy();
+        expect(within(row).queryByText(/The forge does not stop/)).toBeNull();
+      });
+
+      it("says the forge does not stop a chat only where the person's sign-in can bypass it", () => {
+        shown([notLockedPersonBypasses(forge)]);
+
+        const row = fold("acme/app");
+        expect(within(row).getByText(STATE_SAYS.not_locked_bypass)).toBeTruthy();
+        expect(within(row).queryByText(STATE_SAYS.not_locked)).toBeNull();
+      });
+
+      it("draws a repo whose lock is not read open, with why, and no sign-in or read time", () => {
+        shown([notRead(forge)]);
+
+        const row = fold("acme/app");
+        expect(within(row).getByText(STATE_SAID.not_read)).toBeTruthy();
+        expect(within(row).getByRole("button").getAttribute("aria-expanded")).toBe("true");
+        expect(within(row).getByText(NO_ACCOUNT_CHOSEN[forge])).toBeTruthy();
+        expect(within(row).queryByText(/Chats act here as you/)).toBeNull();
+        expect(within(row).queryByText(/ · read /)).toBeNull();
+      });
+
+      it("draws a repo that is not fully locked open, its open gaps before the accepted", () => {
+        shown([notLockedPersonBypasses(forge)]);
+
+        const row = fold("acme/app");
+        expect(within(row).getByText(STATE_SAID.not_locked)).toBeTruthy();
         const open = within(row).getByRole("list", { name: "Open gaps" });
         const rule = forge === "github" ? "ruleset" : "protection rule";
         expect(within(open).getByText(`No active ${rule} protects every tag.`)).toBeTruthy();
