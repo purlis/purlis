@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796863298865,
+  "lastUpdate": 1796863563791,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -74424,6 +74424,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4208445,
             "unit": "ms",
             "extra": "median of 5 runs: 100.849, 101.372, 101.421, 101.610, 101.696 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c7d741821a89c55fa3199d033260a776eb02bcbb",
+          "message": "Research: the GitLab gap cells, amended with the lock's probe rows, sized G9b groups and the 1.0 marks (part of #7795) (#9401)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9E90X8BX137MH717896QGAM\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-09T23:50:37Z",
+          "tree_id": "239406e7b2ec86fa1047e040642cd67d46899105",
+          "url": "https://github.com/purlis/purlis/commit/c7d741821a89c55fa3199d033260a776eb02bcbb"
+        },
+        "date": 1796863553396,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3405785,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.325, 0.340, 0.341, 0.347, 0.354 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.784005999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.106, 16.725, 16.784, 16.789, 16.872 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.65694099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.829, 101.118, 101.657, 102.722, 102.922 ms"
           }
         ]
       }
