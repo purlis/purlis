@@ -527,6 +527,8 @@ const WALK_ONLY_CODE = {
   "crates/purlis-core/tests/it/every_named_limit_on_a_runners_path_is_sorted.rs":
     "crates/ and app/src-tauri/ Rust",
   "crates/purlis-core/tests/it/seven_unsafe_blocks.rs": "crates/ and app/src-tauri/ Rust",
+  "crates/purlis-core/tests/it/lock_acceptances_are_written_by_the_window_alone.rs":
+    "crates/ and app/src-tauri/ Rust and manifests, and the root Cargo.toml (#9449)",
   "crates/purlis-core/tests/guard_oracle/main.rs":
     "crates/purlis-core/src's names, and tools/guard-oracle/, which runs everything",
   "crates/purlis-core/tests/it/only_the_resolver_builds_the_native_transport.rs": "shipped Rust",
