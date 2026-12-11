@@ -320,6 +320,7 @@ mod windowprefs;
 mod windows;
 mod workcache;
 mod worklinks;
+mod workitem;
 mod workmodel;
 mod workspaces;
 mod workspacewrites;

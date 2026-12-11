@@ -2495,6 +2495,8 @@ export const commands = {
 	/**  The work item the chat in `session` works on, read through its aliases, or `null`. */
 	chatWorkItem: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("chat_work_item", { plane, session })),
 	workModel: __WINDOW_ONLY_RESULT,
+	workItem: __WINDOW_ONLY_RESULT,
+	saveWorkItem: __WINDOW_ONLY_RESULT,
 	/**
 	 *  One memory, for its tab. `null` is a memory that is not there any more — a tab put back at a
 	 *  launch can name one archived since — which the tab draws as a view whose source has gone.
@@ -20229,6 +20231,46 @@ export type WorkChat = {
 	ci_red: boolean,
 };
 
+/**
+ *  **A change the person asked for** ([`save_work_item`]): each field that is set is sent, and
+ *  one left out is left as it is on the forge.
+ */
+export type WorkItemChange = {
+	/**  The whole description afterwards. */
+	body?: string | null,
+	/**  Every label it carries afterwards; an empty list takes them all off. */
+	labels?: string[] | null,
+	/**  The milestone it is in afterwards. */
+	milestone?: WorkMilestoneSet | null,
+};
+
+/**  **What the pane is drawn from** ([`work_item`]). */
+export type WorkItemDetail = {
+	item: WorkItemFields,
+	/**
+	 *  The repo's open milestones, in the forge's order: read only where the person may move
+	 *  the item between them, else empty.
+	 */
+	milestones: WorkMilestoneChoice[],
+	/**
+	 *  Why the milestones could not be read, where they could not: the rest of the pane still
+	 *  draws, and the milestone control is not offered.
+	 */
+	milestones_trouble: string | null,
+};
+
+/**  **An item as the pane draws it**: its own fields as the forge last answered them. */
+export type WorkItemFields = {
+	title: string,
+	/**  Its description, as Markdown: empty where it has none. */
+	body: string,
+	labels: string[],
+	/**  Its milestone's title, where it is in one. */
+	milestone: string | null,
+	assignees: string[],
+	url: string,
+};
+
 /**  What an item is. Requests are not in the item cache yet. */
 export type WorkKind = 
 /**  A GitHub issue or a GitLab issue. */
@@ -20236,10 +20278,38 @@ export type WorkKind =
 /**  A GitLab group's epic. */
 "epic";
 
+/**
+ *  **What the signed-in person may change of an item** (W12, #738): each control of the detail
+ *  pane is drawn only where it is `true`. A display rule, from the rights the fill last read:
+ *  the forge still judges every write.
+ */
+export type WorkMay = {
+	/**  Its description. */
+	body: boolean,
+	/**  Its labels. */
+	labels: boolean,
+	/**  Its milestone. */
+	milestone: boolean,
+};
+
 /**  An item's milestone: its title and due day (`YYYY-MM-DD`). */
 export type WorkMilestone = {
 	title: string,
 	due: string | null,
+};
+
+/**  One milestone the item can be moved into: the number the seam's change names it by. */
+export type WorkMilestoneChoice = {
+	number: number,
+	title: string,
+};
+
+/**
+ *  The milestone an item is put in: `number` as [`WorkMilestoneChoice::number`] names it, or
+ *  none to take it out of its milestone.
+ */
+export type WorkMilestoneSet = {
+	number: number | null,
 };
 
 /**  **The Work model of a workspace**: its rows, in the order the view draws them. */
@@ -20299,6 +20369,8 @@ export type WorkRow = {
 	 *  a chat of another workspace working on the item is listed too.
 	 */
 	chats: WorkChat[],
+	/**  What the signed-in person may change of it from the detail pane (W12, [`may`]). */
+	may: WorkMay,
 };
 
 /**  Whether an item is still open. */

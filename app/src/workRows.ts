@@ -1,7 +1,17 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ForgeKind, WorkChat, WorkModel, WorkRow, WorkVisibility } from "./bindings";
+import type {
+  ForgeKind,
+  WorkChat,
+  WorkItemChange,
+  WorkItemFields,
+  WorkMay,
+  WorkMilestoneChoice,
+  WorkModel,
+  WorkRow,
+  WorkVisibility,
+} from "./bindings";
 
 /**
  * **What the Work view says of its model** (W6, #737; `WorkView.tsx`): the rows of one state,
@@ -131,4 +141,67 @@ export function emptySaid(model: WorkModel): { headline: string; body: string } 
     headline: "No issues in this workspace's repos",
     body: "The forge listed none for its repos, or none of its repos is on GitHub or GitLab.",
   };
+}
+
+// ---- The detail pane (W12, #738) ----------------------------------------------------------
+
+/** Whether the person may change anything of an item from its pane: a control offered at all. */
+export function editable(may: WorkMay): boolean {
+  return may.body || may.labels || may.milestone;
+}
+
+/**
+ * **What the pane's edit holds**, as typed: the description, the labels as one line of names
+ * separated by commas, and the milestone chosen (its number, `""` for none, or {@link KEPT} while
+ * the item stays in a milestone the list does not offer, a closed one).
+ */
+export type WorkDraft = { body: string; labels: string; milestone: string };
+
+/** The milestone choice that keeps the item where it is: one not among the open ones listed. */
+export const KEPT = "kept";
+
+/** The pane's edit as it starts: the item as the forge last answered it. */
+export function draftOf(
+  item: WorkItemFields,
+  milestones: readonly WorkMilestoneChoice[],
+): WorkDraft {
+  const listed = milestones.find((m) => m.title === item.milestone);
+  return {
+    body: item.body,
+    labels: item.labels.join(", "),
+    milestone: item.milestone === null ? "" : listed === undefined ? KEPT : String(listed.number),
+  };
+}
+
+/** Labels typed as one line: each name trimmed, the empty ones dropped, each once. */
+export function labelsTyped(line: string): string[] {
+  const kept: string[] = [];
+  for (const name of line.split(",").map((one) => one.trim()))
+    if (name !== "" && !kept.includes(name)) kept.push(name);
+  return kept;
+}
+
+/**
+ * **The change Save sends**: each field the person changed from `item` and `may` change, and
+ * nothing else; `undefined` where nothing changed, so Save has nothing to send.
+ */
+export function changeOf(
+  draft: WorkDraft,
+  item: WorkItemFields,
+  milestones: readonly WorkMilestoneChoice[],
+  may: WorkMay,
+): WorkItemChange | undefined {
+  const change: WorkItemChange = { body: null, labels: null, milestone: null };
+  if (may.body && draft.body !== item.body) change.body = draft.body;
+  const labels = labelsTyped(draft.labels);
+  if (may.labels && labels.join("\u0000") !== item.labels.join("\u0000")) change.labels = labels;
+  if (
+    may.milestone &&
+    draft.milestone !== draftOf(item, milestones).milestone &&
+    draft.milestone !== KEPT
+  )
+    change.milestone = { number: draft.milestone === "" ? null : Number(draft.milestone) };
+  return change.body === null && change.labels === null && change.milestone === null
+    ? undefined
+    : change;
 }

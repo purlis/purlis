@@ -1384,6 +1384,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The Work model (W5, #737): its rows carry private repos' item titles and the chats linked
     // to them, for the window's Work view alone. A link is never served it.
     "work_model",
+    // The Work view's detail pane (W12, #738): an item's description as its forge holds it,
+    // and the person's change to it, sent to the forge as them on their press of Save. A link is
+    // never served either.
+    "work_item",
+    "save_work_item",
 ];
 
 /// **The commands of who may dispatch to whom**, by name (spec #1483): every one is on
