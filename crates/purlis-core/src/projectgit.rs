@@ -247,17 +247,21 @@ fn locking(
 ) -> Option<(String, String)> {
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let exported = shellwrap::exported_env_shared(&argvs);
-    for (i, segment) in segments.iter().enumerate() {
+    // A segment's outward words are its substitution's where one stands among its assignments
+    // (`x=$(…) git …`): the command after them is in its own words, read as well.
+    let readings = segments.iter().enumerate().flat_map(|(i, segment)| {
+        let own = (!segment.assigns_only && segment.own != segment.argv).then_some(&segment.own);
+        std::iter::once((i, segment, &segment.argv)).chain(own.map(|own| (i, segment, own)))
+    });
+    for (i, segment, argv) in readings {
         let before = exported.before(i);
-        // A function's definition is read as its body's first command (O5).
-        let words = shellwrap::past_a_definition(&segment.argv);
-        let defines = words.len() != segment.argv.len();
-        let call = shellwrap::split_env_chdir(words);
+        let call = shellwrap::split_env_chdir(argv);
         let program = base_lower(&call.prog);
-        // Where the rest of the line runs is no longer `cwd`: fail open. A move in a body
-        // runs only where the function is called, and the line goes on where it was.
+        // Where the rest of the line runs is no longer `cwd`: fail open. A move in a function's
+        // body runs only where the function is called, and the line goes on where it was: the
+        // body's later commands are read from there as well (O5).
         if matches!(program.as_str(), "cd" | "pushd" | "popd") {
-            if defines {
+            if segment.in_bodies > 0 {
                 continue;
             }
             return None;

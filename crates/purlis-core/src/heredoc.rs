@@ -3809,13 +3809,11 @@ struct BuiltProgram {
 
 /// `reading`'s program, where the shell builds it, past the assignments and wrappers in front.
 fn built_program(reading: &shellseg::Reading, name: &str) -> Option<BuiltProgram> {
-    // A function's definition is read as its body's first command (O5).
-    let from = reading.own.len() - shellwrap::past_a_definition(&reading.own).len();
-    let (prog, ..) = shellwrap::split_env(&reading.own[from..]);
+    let (prog, ..) = shellwrap::split_env(&reading.own);
     if !prog.contains(BUILDS) {
         return None;
     }
-    let at = from + reading.own[from..].iter().position(|w| *w == prog)?;
+    let at = reading.own.iter().position(|w| *w == prog)?;
     // Where the line did not lex, nothing measured the word: it is read as the lexer left it.
     let word = match reading.own_source.get(at).filter(|s| !s.is_empty()) {
         Some(source) => spell(source),

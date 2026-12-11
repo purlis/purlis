@@ -365,8 +365,25 @@ fn a_cd_in_a_subshell_or_a_pipeline_is_not_carried_over() {
         format!("(cd {folder} && ls); git commit -m x"),
         format!("cd {folder} | cat; git commit -m x"),
         format!("echo $(cd {folder}); git commit -m x"),
+        format!("(cd {folder} && ls); (git commit -m x)"),
+        format!("x=$(cd {folder}) && git commit -m x"),
     ] {
         assert_eq!(l.ask(&cmd, &l.clone), None, "{cmd}");
+    }
+}
+
+/// Inside a subshell or a substitution, a move is followed to the git after it there (O5).
+#[test]
+fn a_cd_in_a_subshell_or_a_substitution_moves_the_git_after_it_there() {
+    let l = Layout::new();
+    let folder = l.folder.display();
+    for cmd in [
+        format!("(cd {folder} && git commit -m x)"),
+        format!("(cd {folder}; git commit -m x); ls"),
+        format!("x=$(cd {folder} && git commit -m x)"),
+        format!("(ls) && (cd {folder} && git commit -m x)"),
+    ] {
+        assert!(l.ask(&cmd, &l.clone).is_some(), "{cmd}");
     }
 }
 
@@ -1587,4 +1604,84 @@ fn a_branch_named_beside_a_sort_or_a_format_or_a_filled_operand_is_a_write() {
     ] {
         assert!(reads_only(sub, &words(post)), "git {sub} {post}");
     }
+}
+
+/// `git branch` and `git tag` are read as git's own option parser reads them, and `git config`
+/// and `git apply` know every option they read past (O5): a `--sort`
+/// or `--format` takes the next word whatever it is, `--contains` and its kin take the next word
+/// where one follows, `--no-list` undoes a `-l`, and an option this does not know, an
+/// abbreviation among them, may write.
+#[test]
+fn a_branch_or_a_tag_lists_only_as_gits_parser_reads_its_options() {
+    let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_string).collect() };
+    for (sub, post) in [
+        ("branch", "--sort --list nb"),
+        ("branch", "--format --list nb"),
+        ("branch", "-l --no-list nb"),
+        ("branch", "--list --no-list nb"),
+        ("branch", "--sort=x --format --contains nb"),
+        ("branch", "--lis nb"),
+        ("branch", "-lf main HEAD"),
+        ("branch", "-q nb"),
+        ("branch", "-r nb"),
+        ("branch", "--track=direct --list nb"),
+        ("tag", "-l --no-list v1"),
+        ("tag", "--sort --list v1"),
+        ("tag", "--forc v4 HEAD -l"),
+        ("tag", "v1 HEAD"),
+        ("config", "--remove-sectio core"),
+        ("config", "--unse user.name"),
+        ("config", "--get --no-get user.name x"),
+        ("apply", "--stat --appl p"),
+        ("apply", "--check --cached p"),
+    ] {
+        assert!(!reads_only(sub, &words(post)), "git {sub} {post}");
+    }
+    for (sub, post) in [
+        ("branch", "-v"),
+        ("branch", "-vv nb"),
+        ("branch", "--show-current"),
+        // git takes `--no-list` as the commit, and fails on it.
+        ("branch", "--contains --no-list nb"),
+        ("branch", "-a --list nb"),
+        ("branch", "--merged main"),
+        ("branch", "--no-merged"),
+        ("branch", "--points-at HEAD"),
+        ("branch", "--color=always -r"),
+        ("tag", ""),
+        ("tag", "-l v1"),
+        ("tag", "-n3"),
+        ("tag", "-n v1"),
+        ("tag", "--sort -v:refname"),
+        ("tag", "-v v1"),
+        ("tag", "--contains HEAD"),
+        ("config", "--global --get user.name"),
+        ("config", "--file=f --show-origin user.name"),
+        ("apply", "--stat p"),
+    ] {
+        let post: Vec<String> = words(post).into_iter().filter(|w| !w.is_empty()).collect();
+        assert!(reads_only(sub, &post), "git {sub} {post:?}");
+    }
+}
+
+/// A word the shell may make into more words, by brace expansion or a glob, is filled in as a
+/// `$X` is: of a git that may write, it may be any words (O5).
+#[test]
+fn a_braced_operand_of_a_git_that_may_write_is_a_write_and_a_glob_is_its_pattern() {
+    let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_string).collect() };
+    for (sub, post) in [
+        ("symbolic-ref", "{HEAD,refs/heads/b}"),
+        ("config", "{user.name,x}"),
+        ("reflog", "{expire,--all}"),
+        ("branch", "--list {a,-D}"),
+        ("tag", "-l x{,y}"),
+    ] {
+        assert!(!reads_only(sub, &words(post)), "git {sub} {post}");
+    }
+    // A listing's pattern, quoted or not: the words come here unquoted.
+    for (sub, post) in [("branch", "--list feat*"), ("tag", "-l v*")] {
+        assert!(reads_only(sub, &words(post)), "git {sub} {post}");
+    }
+    // A command that only reads reads whatever its words are.
+    assert!(reads_only("log", &words("--format={x,y} *")));
 }

@@ -144,17 +144,50 @@ pub(crate) fn past_function_headers(toks: &[String]) -> Option<usize> {
     found.then_some(at)
 }
 
-/// A segment's words as the command it runs: past the header of a function it defines, its
-/// body's first command ([`past_function_headers`]), and the words as given otherwise. The
-/// reader hands `f ( ) { <cmd>` over as one segment, so an arm that reads a segment's program
-/// from its first word reads `f` and never `<cmd>` (O5). A header is one only where it opens a
-/// body (`{` or `(`), as bash's grammar has it: prose a heredoc's body holds, read as a command
-/// only as a hedge (`name()` and a word after it), names no function.
-pub(crate) fn past_a_definition(toks: &[String]) -> &[String] {
-    match past_function_headers(toks).map(|at| at.min(toks.len())) {
-        Some(at) if toks[..at].last().is_some_and(|w| w == "{" || w == "(") => &toks[at..],
-        _ => toks,
+/// The names a function's header defines, where `argv` opens with one (`f ( ) {`,
+/// `function f {`, zsh's `function a b {` and `a b ( )`), after any keyword a command follows,
+/// and the words after the header and the `{` or `(` that opens the body: none where the
+/// reader handed the body over apart ([`shellseg::JoinedSegment::in_bodies`]). `None` for any
+/// other segment.
+pub(crate) fn function_header(argv: &[String]) -> Option<(&[String], &[String])> {
+    let from = argv
+        .iter()
+        .position(|w| w == "function" || !SHELL_KEYWORDS.contains(&w.as_str()))?;
+    let words = &argv[from..];
+    let keyword = words.first().is_some_and(|w| w == "function");
+    let names_from = usize::from(keyword);
+    let parens = words
+        .windows(2)
+        .position(|pair| pair[0] == "(" && pair[1] == ")");
+    let names_end = match parens {
+        Some(at) if at >= names_from => at,
+        _ if keyword => words
+            .iter()
+            .position(|w| matches!(w.as_str(), "{" | "("))
+            .unwrap_or(words.len()),
+        _ => return None,
+    };
+    let names = &words[names_from..names_end];
+    if names.is_empty()
+        || names
+            .iter()
+            .any(|w| SHELL_KEYWORDS.contains(&w.as_str()) || w.contains('='))
+    {
+        return None;
     }
+    let mut rest = &words[names_end..];
+    if let [open, close, after @ ..] = rest
+        && open == "("
+        && close == ")"
+    {
+        rest = after;
+    }
+    if let [open, after @ ..] = rest
+        && matches!(open.as_str(), "{" | "(")
+    {
+        rest = after;
+    }
+    Some((names, rest))
 }
 
 /// Long wrapper flags that take NO value, per wrapper (#7423, round 7). A long flag no table lists
@@ -2909,26 +2942,29 @@ mod tests {
         assert_eq!(option_word("env", "cat", true), Counts);
     }
 
-    /// A definition is read from its body's first command only where its header opens a body;
-    /// `name()` with a word after it, or `function` with words, is prose read as a hedge (O5).
+    /// A function's header names the functions it defines, in each spelling bash and zsh have,
+    /// and prose a heredoc's body holds is no header (O5).
     #[test]
-    fn a_definition_is_read_past_only_where_its_header_opens_a_body() {
+    fn a_header_names_the_functions_it_defines() {
         let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_string).collect() };
-        for (seg, runs) in [
-            ("g ( ) { git add -A", "git add -A"),
-            ("g ( ) ( git add -A", "git add -A"),
-            ("function g { git add -A", "git add -A"),
-            ("function g ( ) { git add -A", "git add -A"),
-            ("then g ( ) { git add -A", "git add -A"),
+        for (seg, names) in [
+            ("g ( ) {", "g"),
+            ("g ( ) (", "g"),
+            ("g ( )", "g"),
+            ("function g {", "g"),
+            ("function g ( ) {", "g"),
+            ("function a b {", "a b"),
+            ("a b ( ) {", "a b"),
+            ("then g ( ) {", "g"),
         ] {
-            assert_eq!(past_a_definition(&words(seg)), &words(runs)[..], "{seg:?}");
+            let seg = words(seg);
+            let (found, rest) =
+                function_header(&seg).unwrap_or_else(|| panic!("{}", seg.join(" ")));
+            assert_eq!(found, &words(names)[..], "{seg:?}");
+            assert!(rest.is_empty(), "{seg:?}");
         }
-        for seg in [
-            "render ( ) [x] is called",
-            "function returns the value",
-            "git status",
-        ] {
-            assert_eq!(past_a_definition(&words(seg)), &words(seg)[..], "{seg:?}");
+        for seg in ["render [x] is called", "git status", "x=1 ( )"] {
+            assert_eq!(function_header(&words(seg)), None, "{seg:?}");
         }
     }
 }
