@@ -153,7 +153,8 @@ export function editable(may: WorkMay): boolean {
 /**
  * **What the pane's edit holds**, as typed: the description, the labels as one line of names
  * separated by commas, and the milestone chosen (its number, `""` for none, or {@link KEPT} while
- * the item stays in a milestone the list does not offer, a closed one).
+ * the item stays in a milestone the list of open ones does not offer: a closed one, or one past
+ * the pages read).
  */
 export type WorkDraft = { body: string; labels: string; milestone: string };
 

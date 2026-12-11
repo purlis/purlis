@@ -245,7 +245,7 @@ export function WorkItemPane({
                 isDisabled={saving}
                 options={[
                   ...(draft.milestone === KEPT && item.milestone !== null
-                    ? [{ value: KEPT, label: `${item.milestone} (closed)` }]
+                    ? [{ value: KEPT, label: `${item.milestone} (current)` }]
                     : []),
                   { value: "", label: "No milestone" },
                   ...milestones.map((m) => ({ value: String(m.number), label: m.title })),
