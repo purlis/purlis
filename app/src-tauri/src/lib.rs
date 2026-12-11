@@ -2204,6 +2204,10 @@ async fn start_chat(
     let config = planes.config().map(std::path::Path::to_path_buf);
     let cancel = hostedsessions::a_cancellable_start(held.root());
     let start = move || -> Result<Started, poolprofiles::LimitRefused> {
+        // The person's new chat, a pool's or a runner's too, waits while a prerequisite of the
+        // project is open, until they answer or press Cancel (ADR 0130 §5): before a branch is
+        // cut for it or it is readied, so an Accept that releases it is what it is readied under.
+        prerequisites::hold_start(&held, &purlis_core::sandbox::Made::Window, &cancel)?;
         let cwd = cwd.map(PathBuf::from);
         start_picked(
             &held,
@@ -2238,10 +2242,10 @@ struct Picker {
     rows: u16,
 }
 
-/// **The picker's start**, off the window's thread: it waits while a prerequisite of the
-/// project is open, cuts the chat's branch where `cwd` is a repo's clone and the picker's box
-/// asks for one (named `branch` exactly where one is given, else after the chat's label), and
-/// starts the chat in it, taking the branch back if the start is refused.
+/// **The picker's start**, off the window's thread, once its caller's hold has let it go
+/// ([`start_chat`], [`start_on_item`]): it cuts the chat's branch where `cwd` is a repo's clone
+/// and the picker's box asks for one (named `branch` exactly where one is given, else after the
+/// chat's label), and starts the chat in it, taking the branch back if the start is refused.
 fn start_picked(
     held: &planes::Held,
     config: Option<&std::path::Path>,
@@ -2265,10 +2269,6 @@ fn start_picked(
     {
         // The Start the window named, from its first step (#7865).
         let _start_named = named.map(purlis_session_protocol::steps::starting);
-        // The person's new chat, a pool's or a runner's too, waits while a prerequisite of the
-        // project is open, until they answer or press Cancel (ADR 0130 §5): before a branch is
-        // cut for it or it is readied, so an Accept that releases it is what it is readied under.
-        prerequisites::hold_start(held, &purlis_core::sandbox::Made::Window, &cancel)?;
         // Timed by phase, and written to the slow log where it took a second or more (H12).
         let hot = held.chats().open_count();
         purlis_core::opening::recording(hot, purlis_core::slowlog::Start::New, move || {
@@ -2364,48 +2364,19 @@ async fn start_chat_on_item(
     let config = planes.config().map(std::path::Path::to_path_buf);
     let cancel = hostedsessions::a_cancellable_start(held.root());
     let start = move || -> Result<Started, poolprofiles::LimitRefused> {
-        let cache = purlis_core::work::cache::root(&purlis_core::sandbox::Machine::this())
-            .map(purlis_core::work::cache::ItemCache::at);
-        let planned = workstart::planned(
-            held.root(),
-            &on.workspace,
-            &on.item,
-            cache.as_ref(),
-            &purlis_core::forge::Caller::window(),
-            &|repo| repo.backend(),
-        )?;
-        started_on_item(
-            &on.item,
-            &planned.clone,
-            planned.start.branch(),
-            boxes,
-            |boxes, clone, branch| {
-                start_picked(
-                    &held,
-                    config.as_deref(),
-                    cancel,
-                    Picker {
-                        profile,
-                        persona,
-                        name,
-                        label,
-                        boxes,
-                        columns,
-                        rows,
-                    },
-                    Some(clone),
-                    Some(branch),
-                )
-            },
-            |session| {
-                worklinks::link(
-                    held.root(),
-                    held.chats(),
-                    session,
-                    &on.item,
-                    jiff::Timestamp::now(),
-                )
-                .map(drop)
+        start_on_item(
+            &held,
+            config.as_deref(),
+            cancel,
+            on,
+            Picker {
+                profile,
+                persona,
+                name,
+                label,
+                boxes,
+                columns,
+                rows,
             },
         )
     };
@@ -2416,6 +2387,57 @@ async fn start_chat_on_item(
         move || Ok(start()),
     )
     .await?
+}
+
+/// **[`start_chat_on_item`]'s start**, off the window's thread: it waits while a prerequisite
+/// of the project is open, as the picker's start does, then plans the item's clone and branch,
+/// starts the chat there as the picker's start is ([`start_picked`]) and links it to the item.
+fn start_on_item(
+    held: &planes::Held,
+    config: Option<&std::path::Path>,
+    cancel: std::sync::Arc<AtomicBool>,
+    on: OnItem,
+    picker: Picker,
+) -> Result<Started, poolprofiles::LimitRefused> {
+    // The person's press, so held as [`start_chat`]'s is (ADR 0130 §5), and before the item is
+    // read or its branch cut: what it starts under is what is there once they answer.
+    prerequisites::hold_start(held, &purlis_core::sandbox::Made::Window, &cancel)?;
+    let cache = purlis_core::work::cache::root(&purlis_core::sandbox::Machine::this())
+        .map(purlis_core::work::cache::ItemCache::at);
+    let planned = workstart::planned(
+        held.root(),
+        &on.workspace,
+        &on.item,
+        cache.as_ref(),
+        &purlis_core::forge::Caller::window(),
+        &|repo| repo.backend(),
+    )?;
+    started_on_item(
+        &on.item,
+        &planned.clone,
+        planned.start.branch(),
+        picker.boxes.clone(),
+        |boxes, clone, branch| {
+            start_picked(
+                held,
+                config,
+                cancel,
+                Picker { boxes, ..picker },
+                Some(clone),
+                Some(branch),
+            )
+        },
+        |session| {
+            worklinks::link(
+                held.root(),
+                held.chats(),
+                session,
+                &on.item,
+                jiff::Timestamp::now(),
+            )
+            .map(drop)
+        },
+    )
 }
 
 /// **A chat started on `item`** (W15), once [`workstart::planned`] has answered its `clone` and
