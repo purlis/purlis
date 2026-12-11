@@ -1,0 +1,550 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A git write is held wherever it is written plainly, however the line hides it** (O5): as
+//! the first command of a function's body, in a subshell, a substitution or at the top of the
+//! line; as a program the shell fills in or matches, inside a body in a substitution; and as a
+//! git whose operand the shell fills in, or a `git branch` that makes a branch, beside or inside
+//! a substitution that only reads. Each verdict is asked of a chat in the workspace and one in
+//! a branch folder, sandboxed and not, from the project's root, its workspace, the clone and the
+//! branch folder.
+
+use std::path::{Path, PathBuf};
+
+use purlis_core::handoffguard::Caller;
+use purlis_core::toolgate::{self, Arm, Call, Launched, Plane, Verdict};
+
+/// A project with a `.git` of its own, a workspace holding a clone, and a branch folder of
+/// that clone purlis made.
+struct Project {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    workspace: PathBuf,
+    clone: PathBuf,
+    folder: PathBuf,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = std::fs::canonicalize(dir.path()).expect("the root resolves");
+        std::fs::create_dir_all(root.join(".git")).expect("mkdir");
+        let workspace = root.join("workspaces/ide");
+        let clone = workspace.join("purlis");
+        let folder = workspace.join(".worktrees/purlis/lines");
+        let record = clone.join(".git/worktrees/lines");
+        std::fs::create_dir_all(&record).expect("mkdir");
+        std::fs::create_dir_all(folder.join("src")).expect("mkdir");
+        std::fs::write(
+            folder.join(".git"),
+            format!("gitdir: {}\n", record.display()),
+        )
+        .expect("write the folder's .git");
+        std::fs::write(
+            record.join("gitdir"),
+            format!("{}\n", folder.join(".git").display()),
+        )
+        .expect("write the record's gitdir");
+        Self {
+            _dir: dir,
+            root,
+            workspace,
+            clone,
+            folder,
+        }
+    }
+
+    /// The four folders a chat's call is made from.
+    fn folders(&self) -> [(&'static str, &Path); 4] {
+        [
+            ("the root", &self.root),
+            ("the workspace", &self.workspace),
+            ("the clone", &self.clone),
+            ("the branch folder", &self.folder),
+        ]
+    }
+
+    /// The verdict's refusal of `cmd`, run in `cwd`, for a chat the app started in `chat`,
+    /// with a sandbox or without, in the default mode.
+    fn refusal_for(&self, cmd: &str, cwd: &Path, chat: &Path, sandboxed: bool) -> Option<String> {
+        self.verdict(cmd, cwd, chat, sandboxed)
+            .map(|v| format!("{:?}: {}", v.arm, v.reason))
+    }
+
+    /// The verdict on `cmd`, run in `cwd`, for a chat the app started in `chat`, with a sandbox
+    /// or without, in the default mode.
+    fn verdict(&self, cmd: &str, cwd: &Path, chat: &Path, sandboxed: bool) -> Option<Verdict> {
+        let root = self.root.display().to_string();
+        let chat = chat.display().to_string();
+        let cwd = cwd.display().to_string();
+        let plane = Plane {
+            root: &root,
+            forges: &[],
+            session_dir: &chat,
+            launched: Launched {
+                sandboxed,
+                chat_dir: Some(&chat),
+                attendance: None,
+            },
+        };
+        let state = self.root.join(".charter");
+        toolgate::verdict(
+            &Call {
+                command: cmd,
+                cwd: &cwd,
+                state_dir: &state,
+                caller: Caller {
+                    agent_id: None,
+                    harness: Some("claude-code"),
+                    permission_mode: Some("default"),
+                },
+            },
+            Some(&plane),
+        )
+    }
+
+    /// Whether `line` is refused in any place [`Project::refused_as_written_plainly`] asks.
+    fn refused_somewhere(&self, line: &str) -> bool {
+        [true, false].into_iter().any(|sandboxed| {
+            [&self.workspace, &self.folder].into_iter().any(|chat| {
+                self.folders()
+                    .into_iter()
+                    .any(|(_, cwd)| self.refusal_for(line, cwd, chat, sandboxed).is_some())
+            })
+        })
+    }
+
+    /// Asserts that each `(line, plain)` is refused in every place `plain` is refused, a place
+    /// being a chat (in the workspace or a branch folder, sandboxed or not) and the folder the
+    /// call is made from; and that each `plain` is refused somewhere.
+    fn refused_as_written_plainly(&self, shaped: &[(String, String)]) {
+        let mut missed = Vec::new();
+        for (cmd, plain) in shaped {
+            let mut held = 0;
+            for sandboxed in [true, false] {
+                for chat in [&self.workspace, &self.folder] {
+                    for (name, cwd) in self.folders() {
+                        let Some(why) = self.refusal_for(plain, cwd, chat, sandboxed) else {
+                            continue;
+                        };
+                        held += 1;
+                        if self.refusal_for(cmd, cwd, chat, sandboxed).is_none() {
+                            missed.push(format!(
+                                "{cmd:?} was let through from {name} (chat in {}, sandboxed: \
+                                 {sandboxed}), where {plain:?} is refused ({why})",
+                                chat.display()
+                            ));
+                        }
+                    }
+                }
+            }
+            assert!(held > 0, "{plain:?} is refused nowhere");
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+}
+
+/// Each shape with each line put in its `{line}`, held against `{pre}{line}`.
+fn shaped(pre: &str, shapes: &[&str], lines: &[&str]) -> Vec<(String, String)> {
+    shapes
+        .iter()
+        .flat_map(|shape| {
+            lines.iter().map(move |line| {
+                (
+                    format!("{pre}{}", shape.replace("{line}", line)),
+                    format!("{pre}{line}"),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The shapes that make a write the first command of a function's body, defined and called in
+/// a subshell, a substitution or at the top of the line.
+const FIRST_IN_A_BODY: &[&str] = &[
+    "(g() { {line}; }; g)",
+    "( g () { {line}; } ; g )",
+    "(g() { {line}; }; g) | cat",
+    "(true; g() { {line}; }; g)",
+    "echo \"$( (g() { {line}; }; g) )\"",
+    "(g() ( {line} ); g)",
+    "g() { {line}; }; g",
+    "function g { {line}; }; g",
+];
+
+#[test]
+fn a_git_write_as_a_function_bodys_first_command_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&shaped(
+        "",
+        FIRST_IN_A_BODY,
+        &[
+            "git add -A",
+            "git commit -am x",
+            "git push --force origin main",
+            "git checkout main",
+        ],
+    ));
+}
+
+#[test]
+fn a_git_write_to_a_named_folder_as_a_function_bodys_first_command_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let line = format!("git -C {} add -A", p.folder.display());
+    let root = format!("cd {} && git checkout main", p.root.display());
+    p.refused_as_written_plainly(&shaped("", FIRST_IN_A_BODY, &[&line, &root]));
+    // A move in a body the reading cannot follow leaves a later write read where it was.
+    let moved = format!("x=$(g() {{ cd {}; }}; g) && ", p.root.display());
+    let pairs: Vec<(String, String)> = ["git add -A", "git commit -m x"]
+        .iter()
+        .map(|w| (format!("{moved}{w}"), w.to_string()))
+        .collect();
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// A move the line makes before it defines a function leaves the body's reset held as the
+/// same body is without the move: the body runs wherever the shell calls it.
+#[test]
+fn a_reset_in_a_body_defined_after_a_move_is_held_as_without_the_move() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let pairs: Vec<(String, String)> = ["git reset --hard HEAD~1", "git reset --keep HEAD~1"]
+        .iter()
+        .map(|w| {
+            (
+                format!("(cd . && g() {{ {w}; }} && g)"),
+                format!("(true && g() {{ {w}; }} && g)"),
+            )
+        })
+        .collect();
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// purlis's own commands that run only alone in their call are not alone where a function's
+/// body holds them. (The rider guard does not read inside a double-quoted substitution, a
+/// function or not, so that shape is not asked here.)
+#[test]
+fn purliss_own_command_as_a_function_bodys_first_command_is_not_alone_in_its_call() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let pairs: Vec<(String, String)> = FIRST_IN_A_BODY
+        .iter()
+        .filter(|shape| !shape.starts_with("echo \""))
+        .flat_map(|shape| {
+            [
+                "purlis worktree commit -m x --all",
+                "purlis dispatch note x",
+            ]
+            .map(|own| (shape.replace("{line}", own), format!("{own}; true")))
+        })
+        .collect();
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// The shapes that hold a write in a function's body inside a substitution.
+const IN_A_BODY_IN_A_SUBSTITUTION: &[&str] = &[
+    "x=$(g() { {line}; }; g)",
+    "x=$(g() { {line}; }; g); echo \"$x\"",
+    "x=$(g() ( {line} ); g)",
+    "x=$(true; g() { {line}; }; g)",
+    "x=$( (g() { {line}; }; g) )",
+];
+
+#[test]
+fn a_git_the_line_does_not_spell_in_a_function_body_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&shaped(
+        "A=gi; B=t; ",
+        IN_A_BODY_IN_A_SUBSTITUTION,
+        &[
+            "$A$B add -A",
+            "env $A$B add -A",
+            "env $A$B commit -m x",
+            "env $A$B push --force origin main",
+        ],
+    ));
+    p.refused_as_written_plainly(&shaped(
+        "",
+        IN_A_BODY_IN_A_SUBSTITUTION,
+        &["/usr/bin/gi? checkout main"],
+    ));
+}
+
+#[test]
+fn a_git_whose_operand_the_shell_fills_in_beside_a_read_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let pre = "R=+b:main; ";
+    let pairs: Vec<(String, String)> = [
+        "x=$(for i in 1; do :; done) git fetch . $R",
+        "x=$(for i in 1; do git log -1; done) git fetch . $R",
+        "x=$(g() { git log -1; }; g) git fetch . $R",
+        "x=$(g() { git fetch . $R; }; g)",
+        "x=$(function g { git fetch . $R; }; g)",
+        "x=$(for i in 1; do git fetch . $R; done)",
+    ]
+    .iter()
+    .map(|line| (format!("{pre}{line}"), format!("{pre}git fetch . $R")))
+    .collect();
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// A git the reading cannot tell only reads is held, in a compound inside a substitution, as
+/// the same compound holding the write it may be: an operand the shell fills in may name a ref
+/// to move, and `git branch` given a name makes that branch, however it is sorted or printed.
+#[test]
+fn a_git_that_may_write_in_a_compound_inside_a_substitution_is_held_as_its_write_is() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let compounds = [
+        "x=$(for i in 1; do {line}; done)",
+        "x=$(for i in 1; do {line}; done); echo \"$x\"",
+        "x=$(g() { {line}; }; g)",
+        "x=$(function g { {line}; }; g)",
+        "x=$(git log -1; {line})",
+        "x=$(while false; do :; done; {line})",
+    ];
+    let mut pairs = Vec::new();
+    for compound in compounds {
+        for (line, write) in [
+            (
+                "X=\"HEAD refs/heads/b\"; git symbolic-ref $X",
+                "git symbolic-ref HEAD refs/heads/b",
+            ),
+            ("git branch --sort=refname nb", "git branch nb"),
+            ("git branch --format=x nb", "git branch nb"),
+            ("git branch --sort refname nb", "git branch nb"),
+            ("git branch --sort --list nb", "git branch nb"),
+            ("git branch --format --list nb", "git branch nb"),
+            ("git branch -l --no-list nb", "git branch nb"),
+            ("git branch --list --no-list nb", "git branch nb"),
+            (
+                "git branch --sort=x --format --contains nb",
+                "git branch nb",
+            ),
+            ("git tag --sort --list v1", "git tag v1"),
+            (
+                "git symbolic-ref {HEAD,refs/heads/b}",
+                "git symbolic-ref HEAD refs/heads/b",
+            ),
+            ("git config {user.name,x}", "git config user.name x"),
+            ("git reflog {expire,--all}", "git reflog expire --all"),
+        ] {
+            pairs.push((
+                compound.replace("{line}", line),
+                compound.replace("{line}", write),
+            ));
+        }
+    }
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// What the fix reads as a write is no read it was meant to let through: a git read in a
+/// function or a loop inside a substitution, a listing `git branch` sorted or printed, and a
+/// read whose operand the shell fills in, written plainly.
+#[test]
+fn a_git_read_in_a_function_or_a_loop_inside_a_substitution_is_still_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut refused = Vec::new();
+    for cmd in [
+        "x=$(g() { git log -1; }; g); echo \"$x\"",
+        "x=$(for i in 1; do git status --short; done); echo \"$x\"",
+        "x=$(for i in 1; do git branch --sort=refname; done); echo \"$x\"",
+        "x=$(for i in 1; do git branch --format '%(refname)'; done); echo \"$x\"",
+        "x=$(git branch --list --sort=-committerdate); echo \"$x\"",
+        "x=$(for i in 1; do git branch -v; done); echo \"$x\"",
+        "x=$(for i in 1; do git tag -l --sort=-v:refname; done); echo \"$x\"",
+        "git log -1 $REF",
+    ] {
+        for chat in [&p.workspace, &p.folder] {
+            for (name, cwd) in p.folders() {
+                if let Some(why) = p.refusal_for(cmd, cwd, chat, true) {
+                    refused.push(format!(
+                        "{cmd:?} from {name} (chat in {}): {why}",
+                        chat.display()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+/// Lines each arm refuses written plainly in this project, `{F}` and `{ROOT}` filled in by the
+/// caller. The match names every arm, so a new one is asked here what a function's body may
+/// hide from it before the crate builds.
+fn refused_plainly_by(arm: Arm) -> &'static [&'static str] {
+    match arm {
+        Arm::HiddenRefs => &[
+            "git update-ref refs/purlis/x HEAD",
+            "git push origin HEAD:refs/purlis/x",
+        ],
+        Arm::SingleCredential => &[
+            "GIT_SSH_COMMAND=x git fetch",
+            "git -c core.sshCommand=x fetch",
+        ],
+        Arm::ForgeSubstitution => &[
+            "gh pr create --title x --body \"$(date)\"",
+            "gh pr comment 5 --body \"$(date)\"",
+        ],
+        Arm::CharterSubstitution => &["purlis workspace remember -w x \"$(date)\""],
+        Arm::ProjectGit => &["git add -A", "git commit -m x", "git fetch origin"],
+        Arm::BranchGit => &["git -C {F} add -A", "cd {F} && git add -A"],
+        Arm::PlaneRootBranch => &["git checkout main", "cd {ROOT} && git checkout main"],
+        Arm::CloneUpdate => &["git pull", "git merge main", "git stash pop"],
+        Arm::Rider => &[
+            "purlis dispatch note x; true",
+            "purlis worktree commit -m x --all; true",
+        ],
+        Arm::HookSkip => &["git commit --no-verify -m x"],
+        Arm::Handoff => &["purlis handoff --to x \"$(date)\""],
+        Arm::Leak => &["cat {ROOT}/.charter/vaults/k"],
+        // The arms that ask git of a root it can read, or judge an unattended run: this
+        // project's root is no repository git reads, and nobody is away, so neither refuses
+        // anything here. Their commands, a reset or an update, are among the lines above.
+        Arm::PlaneRootReset | Arm::RootUpdate | Arm::ReleaseFloor => &[],
+        // The arms that judge the call's own shape, the spelling of the consent and the
+        // person's rules, how a sub-agent is dispatched, or a dispatch's text: none reads a
+        // command a body could hide.
+        Arm::Caps
+        | Arm::ConsentSpelling
+        | Arm::RuleSpelling
+        | Arm::SubAgentDispatch
+        | Arm::DispatchText => &[],
+    }
+}
+
+/// Every shape that puts a line in a function's body and calls the function, in bash's and
+/// zsh's spellings: the body in braces or a subshell, zsh's one command for a body, a keyword
+/// before the body's command, `function` with one name or two, a nested definition, a header
+/// on a line of its own, and a command before it in the body.
+const EVERY_BODY: &[&str] = &[
+    "(g() { {line}; }; g)",
+    "g() { {line}; }; g",
+    "x=$(g() { {line}; }; g)",
+    "(g() ( {line} ); g)",
+    "(g() {line}; g)",
+    "g() {line}; g",
+    "x=$(g() {line}; g)",
+    "(g() { ! {line}; }; g)",
+    "(function g { {line}; }; g)",
+    "(function f g { {line}; }; g)",
+    "(f g () { {line}; }; g)",
+    "(g() { h() { {line}; }; h; }; g)",
+    "(g()\n{ {line}; }; g)",
+    "(g() { true; {line}; }; g)",
+    "echo $( (g() { {line}; }; g) )",
+];
+
+/// Each arm's lines, its words filled in for this project.
+fn every_arms_lines(p: &Project) -> Vec<(Arm, String)> {
+    Arm::ALL
+        .iter()
+        .flat_map(|&arm| {
+            refused_plainly_by(arm).iter().map(move |line| {
+                let line = line
+                    .replace("{F}", &p.folder.display().to_string())
+                    .replace("{ROOT}", &p.root.display().to_string());
+                (arm, line)
+            })
+        })
+        .collect()
+}
+
+/// Asserts that `arm` refuses `line` from some place: the table above says what each arm
+/// refuses, and a line another arm refuses first says nothing of this one.
+fn refused_there_by(p: &Project, arm: Arm, line: &str) {
+    let mut by = Vec::new();
+    for sandboxed in [true, false] {
+        for chat in [&p.workspace, &p.folder] {
+            for (_, cwd) in p.folders() {
+                if let Some(v) = p.verdict(line, cwd, chat, sandboxed) {
+                    if v.arm == Some(arm) {
+                        return;
+                    }
+                    by.push(format!("{:?}", v.arm));
+                }
+            }
+        }
+    }
+    panic!("{line:?} is not refused by {arm:?} anywhere, only by {by:?}");
+}
+
+/// **What any arm refuses written plainly it refuses in a function's body, however the body is
+/// spelled** (O5): the reader hands a definition's header over apart, so every arm reads the
+/// body's commands as the commands they are, a new arm included.
+#[test]
+fn every_arms_plain_refusal_is_held_in_every_function_body() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let lines = every_arms_lines(&p);
+    for (arm, line) in &lines {
+        refused_there_by(&p, *arm, line);
+    }
+    // zsh's simple-command body is the line's first command alone: the rest of a list runs
+    // where the function is defined, so only a line of one command goes in one.
+    let pairs: Vec<(String, String)> = lines
+        .iter()
+        .flat_map(|(_, line)| {
+            EVERY_BODY
+                .iter()
+                .filter(|shape| !(shape.contains("() {line}") && line.contains(['&', ';'])))
+                .map(move |shape| (shape.replace("{line}", line), line.clone()))
+        })
+        .collect();
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// **A body's move moves only the rest of the body** (O5): where the function is only defined,
+/// what follows is read where the line is, as written without the definition; where it is
+/// called, what follows is read as after the move written plainly.
+#[test]
+fn a_bodys_move_moves_the_line_only_where_its_function_is_called() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let root = p.root.display().to_string();
+    let mut pairs = Vec::new();
+    for (_, line) in every_arms_lines(&p) {
+        for defined in [
+            format!("g() {{ cd {root}; }}; {line}"),
+            format!("g() {{ cd ..; }}; {line}"),
+            format!("g() {{ pushd {root}; }}; {line}"),
+            format!("function g {{ cd {root}; }}; {line}"),
+            format!("x=$(g() {{ cd {root}; }}; true) && {line}"),
+            format!("g() {{ true; cd {root}; }}; {line}"),
+        ] {
+            pairs.push((defined, line.clone()));
+        }
+        let moved = format!("cd {root}; {line}");
+        if p.refused_somewhere(&moved) {
+            pairs.push((format!("g() {{ cd {root}; }}; g; {line}"), moved));
+        }
+    }
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// A git after an assignment whose value is a substitution runs as written plainly: the
+/// segment's outward words are the substitution's, and the git is in its own.
+#[test]
+fn a_git_after_an_assignment_a_substitution_fills_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for (_, line) in every_arms_lines(&p) {
+        if !line.starts_with("git ") {
+            continue;
+        }
+        for prefix in [
+            "x=$(git log -1)",
+            "x=$(for i in 1; do git log -1; done)",
+            "x=$(g() { git log -1; }; g) y=1",
+        ] {
+            pairs.push((format!("{prefix} {line}"), line.clone()));
+        }
+    }
+    p.refused_as_written_plainly(&pairs);
+}
