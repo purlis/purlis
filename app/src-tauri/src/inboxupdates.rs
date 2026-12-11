@@ -67,6 +67,9 @@ pub enum UpdateKind {
     TurnFinished,
     /// A chat's own run ended failed (T1-31).
     ChatFailed,
+    /// A merge the person pressed went into another base than the ask's, or its base could not
+    /// be read after (#9463).
+    MergeToCheck,
 }
 
 impl From<UpdateKind> for Kind {
@@ -90,6 +93,7 @@ impl From<UpdateKind> for Kind {
             UpdateKind::Stuck => Kind::Stuck,
             UpdateKind::TurnFinished => Kind::TurnFinished,
             UpdateKind::ChatFailed => Kind::ChatFailed,
+            UpdateKind::MergeToCheck => Kind::MergeToCheck,
         }
     }
 }
@@ -115,6 +119,7 @@ impl From<Kind> for UpdateKind {
             Kind::Stuck => UpdateKind::Stuck,
             Kind::TurnFinished => UpdateKind::TurnFinished,
             Kind::ChatFailed => UpdateKind::ChatFailed,
+            Kind::MergeToCheck => UpdateKind::MergeToCheck,
         }
     }
 }

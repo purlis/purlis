@@ -44,6 +44,7 @@ fn facts() -> Facts {
             failed: Vec::new(),
         },
         ruleset: Ruleset::None,
+        gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at: 40,
@@ -717,7 +718,9 @@ fn a_press_coming_back_leaves_a_later_press_of_the_same_key_marked() {
     raised_as(&holds, LandAs::Enqueue, HEAD);
     asked_once_more(&holds, &key_at(HEAD));
     let (release_first, first) = press_held_at_the_forge(&holds);
-    holds.forget(4);
+    // The chat's try again at another head retires it, and one more at the first head raises it
+    // again (a chat that closes no longer takes a pressing ask away: #9463).
+    raised_as(&holds, LandAs::Enqueue, MOVED);
     raised_as(&holds, LandAs::Enqueue, HEAD);
     asked_once_more(&holds, &key_at(HEAD));
     // The second press fails fast if it is let through, so it is held on a thread too.
@@ -782,6 +785,49 @@ fn a_press_against_a_running_one_names_both_acts() {
                 ),
             ],
             "{act:?}"
+        );
+    }
+}
+
+/// #9463: a chat that ends while a press of its ask is at the forge leaves the ask listed until
+/// the press returns, so whatever asks whether a merge ask waits on the request (the forge
+/// route's refusal of a retarget) still sees it for the whole press. The press's return takes
+/// it away, whatever it answers, and a later ask of another chat is left as it is.
+#[test]
+fn a_pressing_ask_stays_listed_until_its_press_returns_though_its_chat_ends() {
+    purlis_core::unsteered!();
+    for released in [true, false] {
+        let holds = Arc::new(Holds::default());
+        raised_as(&holds, LandAs::Enqueue, HEAD);
+        asked_once_more(&holds, &key_at(HEAD));
+        holds.raise_as(5, key_at(MOVED), facts(), LandAs::Merge, 1_000);
+        let (release, press) = press_held_at_the_forge(&holds);
+
+        holds.forget(4);
+
+        let sessions = |holds: &Holds| {
+            holds
+                .every()
+                .iter()
+                .map(|one| one.session)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sessions(&holds),
+            vec![4, 5],
+            "released {released}: the pressing ask is still listed"
+        );
+        if released {
+            release.send(()).unwrap();
+            assert_eq!(press.join().unwrap(), Ok(()));
+        } else {
+            drop(release);
+            assert!(press.join().is_err(), "the press ended with no answer");
+        }
+        assert_eq!(
+            sessions(&holds),
+            vec![5],
+            "released {released}: its press returned, so its closed chat's ask went"
         );
     }
 }

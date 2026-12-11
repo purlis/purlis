@@ -90,6 +90,7 @@ fn facts() -> mergehold::Facts {
             failed: Vec::new(),
         },
         ruleset: mergehold::Ruleset::None,
+        gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at: 40,

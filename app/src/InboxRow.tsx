@@ -56,6 +56,7 @@ const TROUBLE: ReadonlySet<UpdateKind> = new Set<UpdateKind>([
   "report-undelivered",
   "commit-refused",
   "question-failed",
+  "merge-to-check",
 ]);
 
 /** The kind of an update: trouble where it says something came to nothing. */
