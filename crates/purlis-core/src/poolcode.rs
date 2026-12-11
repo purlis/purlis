@@ -24,7 +24,8 @@
 //!   is shown [`defaults`]. **Reset** ([`reset`]) writes a file that cannot be read anew, every
 //!   pool on its defaults, and never touches a newer purlis's.
 //!
-//! It ships with no key ([`KEYS`]): each arrives with its behaviour.
+//! Each key ([`KEYS`]) arrives with its behaviour, the first `codeTries` ([`CODE_TRIES`]), and is
+//! set with [`set`] and returned to its default with [`reset_key`] (#9346).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -48,15 +49,50 @@ pub struct Key {
     pub name: &'static str,
     /// Its name in plain words, as the Pool page's Code group and `purlis pool code` say it.
     pub plain: &'static str,
+    /// What it does, in a sentence or two, under its control on the Pool page.
+    pub help: &'static str,
+    /// The values it takes, in words: "a whole number from 1 to 10".
+    pub takes: &'static str,
     pub default: fn() -> Value,
     /// Where the default would widen what goes to a runner, the narrower value; otherwise the
     /// default.
     pub safe: fn() -> Value,
     pub accepts: fn(&Value) -> bool,
+    /// Every value its control offers, in order.
+    pub choices: fn() -> Vec<Value>,
+    /// **Why its default is what it is** (D3, R-036), in the shape of a limit's.
+    pub measured: crate::poollimits::Measurement,
 }
 
-/// **Every key this build reads.** None yet: each ships with its behaviour.
-pub const KEYS: &[Key] = &[];
+/// **Every key this build reads**, each shipped with its behaviour.
+pub const KEYS: &[Key] = &[CODE_TRIES];
+
+/// **`codeTries`: the most tries of a code send** (D8 of the code-to-runners design, #9346): how
+/// many times a chat's code is sent to the pool's runner before the send fails, every try within
+/// Longest code send. Its safe value is its default, since fewer tries protects nothing.
+pub const CODE_TRIES: Key = Key {
+    name: "codeTries",
+    plain: "Most tries of a code send",
+    help: "How many times purlis sends a chat's code to this pool's runner before it gives up, \
+           when the link drops during a send. Each try waits for the link to be back first, and \
+           every try fits within Longest code send.",
+    takes: "a whole number from 1 to 10",
+    default: || Value::from(3),
+    safe: || Value::from(3),
+    accepts: |value| value.as_u64().is_some_and(|n| (1..=10).contains(&n)),
+    choices: || (1..=10).map(Value::from).collect(),
+    measured: crate::poollimits::Measurement {
+        on: "the drop that started the code-to-runners effort on 2026-12-09 (#9337), and the \
+             link cut mid-send by D0's fault harness (#9344)",
+        found: "a link that drops mid-send is back within one wait, so a send fails only where \
+                it drops again on every try; Longest code send, not the count, bounds how long \
+                the tries take together",
+        chosen_because: "three tries ride out a link that drops twice in one send, and since \
+                         Longest code send bounds them all, a fourth would add waiting to a \
+                         link that is not coming back; to be measured again from P0b's \
+                         reproductions (D14)",
+    },
+};
 
 /// **What became of the file as it was read.**
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,9 +320,9 @@ fn raw(config_root: &Path) -> Raw {
 pub(crate) fn forget_locked(
     config_root: &Path,
     name: &str,
-    _locked: &crate::runners::Locked,
+    locked: &crate::runners::Locked,
 ) -> std::io::Result<()> {
-    change(config_root, |pools| pools.remove(name).is_some())
+    change(config_root, locked, |pools| pools.remove(name).is_some())
 }
 
 /// **Carries pool `from`'s entry to `to`**, as the pool is renamed: whole, keys this build does
@@ -303,9 +339,9 @@ pub(crate) fn rename_locked(
     config_root: &Path,
     from: &str,
     to: &str,
-    _locked: &crate::runners::Locked,
+    locked: &crate::runners::Locked,
 ) -> std::io::Result<()> {
-    change(config_root, |pools| match pools.remove(from) {
+    change(config_root, locked, |pools| match pools.remove(from) {
         Some(entry) => {
             pools.insert(to.to_owned(), entry);
             true
@@ -314,23 +350,42 @@ pub(crate) fn rename_locked(
     })
 }
 
-/// Applies `how` to the file's `pools` and writes it whole, `0600`, where `how` changed them. A
-/// newer file keeps its version and everything this build does not know.
+/// Why a change of the file was not made.
+enum Changed {
+    /// The file could not be read, with why, naming it by its name alone.
+    Unreadable(String),
+    Io(std::io::Error),
+}
+
+/// [`change_locked`], in the words of an I/O error, naming where the file is.
 fn change(
     config_root: &Path,
+    locked: &crate::runners::Locked,
     how: impl FnOnce(&mut serde_json::Map<String, Value>) -> bool,
 ) -> std::io::Result<()> {
+    change_locked(config_root, locked, how).map_err(|why| match why {
+        Changed::Unreadable(why) => std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "purlis could not read {}: {why}",
+                crate::machine::dir(config_root).join(FILE).display()
+            ),
+        ),
+        Changed::Io(why) => why,
+    })
+}
+
+/// Applies `how` to the file's `pools` and writes it whole, `0600`, where `how` changed them; a
+/// file that is not there is an empty one, written only once `how` puts something in it. A newer
+/// file keeps its version and everything this build does not know.
+fn change_locked(
+    config_root: &Path,
+    _locked: &crate::runners::Locked,
+    how: impl FnOnce(&mut serde_json::Map<String, Value>) -> bool,
+) -> Result<(), Changed> {
     let mut whole = match raw(config_root) {
-        Raw::Absent => return Ok(()),
-        Raw::Unreadable(why) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!(
-                    "purlis could not read {}: {why}",
-                    crate::machine::dir(config_root).join(FILE).display()
-                ),
-            ));
-        }
+        Raw::Absent => serde_json::json!({"version": VERSION, "pools": {}}),
+        Raw::Unreadable(why) => return Err(Changed::Unreadable(why)),
         Raw::Read { whole, .. } => whole,
     };
     let Some(pools) = whole.get_mut("pools").and_then(Value::as_object_mut) else {
@@ -341,16 +396,17 @@ fn change(
     }
     let text = format!("{whole:#}\n");
     if text.len() as u64 > AT_MOST {
-        return Err(std::io::Error::new(
+        return Err(Changed::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!(
                 "{FILE} would be longer than {AT_MOST} bytes, which purlis does not read, so it is \
                  left as it was"
             ),
-        ));
+        )));
     }
-    purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))?
-        .replace_file(FILE, text.as_bytes())
+    purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))
+        .and_then(|folder| folder.replace_file(FILE, text.as_bytes()))
+        .map_err(Changed::Io)
 }
 
 /// **One value of a pool's Code group in force, and where it comes from** (design §2, #9343),
@@ -414,10 +470,7 @@ fn settings_of(codes: &PoolCodes, pool: &str) -> Vec<Shown> {
             Some(Shown {
                 key: key.name,
                 plain: key.plain,
-                value: match &in_force.value {
-                    Value::String(said) => said.clone(),
-                    other => other.to_string(),
-                },
+                value: said(&in_force.value),
                 from: from.to_owned(),
                 limit: false,
             })
@@ -505,6 +558,137 @@ pub fn reset_pool(config_root: &Path, pool: &str) -> Result<Reset, String> {
         forget_locked(config_root, pool, &locked).map_err(|why| why.to_string())?;
     }
     Ok(reset)
+}
+
+/// **Sets pool `pool`'s code setting `key` to the value in the words `typed`** (#9346): the
+/// person's own act, from the Pool page or `purlis pool code <pool> <key> <value>`. The words are
+/// read as JSON where they are JSON, and as a word where they are not, so `5` is a number and
+/// `link` a word. Refused, with nothing written, for a pool this machine does not have, a key this
+/// build does not know, a value the key does not take, and a file that cannot be read. The file is
+/// made where there is none; a newer purlis's keeps its version and every key this build does not
+/// know.
+pub fn set(config_root: &Path, pool: &str, key: &str, typed: &str) -> Result<(), String> {
+    set_with(config_root, pool, key, typed, KEYS)
+}
+
+/// [`set`], for the keys `keys`.
+pub(crate) fn set_with(
+    config_root: &Path,
+    pool: &str,
+    key: &str,
+    typed: &str,
+    keys: &'static [Key],
+) -> Result<(), String> {
+    let key = key_named(key, keys)?;
+    let typed = typed.trim();
+    let value =
+        serde_json::from_str::<Value>(typed).unwrap_or_else(|_| Value::String(typed.to_owned()));
+    if !(key.accepts)(&value) {
+        return Err(format!(
+            "{} takes {}, not {}",
+            key.plain,
+            key.takes,
+            crate::shown::short(typed)
+        ));
+    }
+    let locked = crate::runners::lock(config_root);
+    crate::runners::limits_held_of(config_root, pool).map_err(|why| why.to_string())?;
+    written(
+        pool,
+        change_locked(config_root, &locked, |pools| {
+            let entry = pools
+                .entry(pool.to_owned())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            if !entry.is_object() {
+                *entry = Value::Object(serde_json::Map::new());
+            }
+            entry.as_object_mut().is_some_and(|entry| {
+                entry.insert(key.name.to_owned(), value.clone()) != Some(value)
+            })
+        }),
+    )
+}
+
+/// **Returns pool `pool`'s code setting `key` to its default** (#9346), forgetting it in the
+/// pool's entry, and the entry with it once it holds nothing: `purlis pool code <pool> <key>
+/// --reset` and the setting's Reset on the Pool page. A value that could not be read is forgotten
+/// the same way. Refused where the file cannot be read: Reset of the whole file writes it anew.
+pub fn reset_key(config_root: &Path, pool: &str, key: &str) -> Result<(), String> {
+    reset_key_with(config_root, pool, key, KEYS)
+}
+
+/// [`reset_key`], for the keys `keys`.
+pub(crate) fn reset_key_with(
+    config_root: &Path,
+    pool: &str,
+    key: &str,
+    keys: &'static [Key],
+) -> Result<(), String> {
+    let key = key_named(key, keys)?;
+    let locked = crate::runners::lock(config_root);
+    crate::runners::limits_held_of(config_root, pool).map_err(|why| why.to_string())?;
+    written(
+        pool,
+        change_locked(config_root, &locked, |pools| {
+            let Some(entry) = pools.get_mut(pool) else {
+                return false;
+            };
+            let forgot = entry
+                .as_object_mut()
+                .is_some_and(|entry| entry.remove(key.name).is_some());
+            if entry.as_object().is_some_and(serde_json::Map::is_empty) {
+                pools.remove(pool);
+            }
+            forgot
+        }),
+    )
+}
+
+/// The key named `name`, or why there is none, naming those there are.
+fn key_named(name: &str, keys: &'static [Key]) -> Result<&'static Key, String> {
+    keys.iter().find(|key| key.name == name).ok_or_else(|| {
+        let known: Vec<&str> = keys.iter().map(|key| key.name).collect();
+        format!(
+            "a pool has no code setting named {}: this purlis knows {}",
+            crate::shown::short(name),
+            known.join(", ")
+        )
+    })
+}
+
+/// What a change of pool `pool`'s entry came to, in the words the window and the command say.
+fn written(pool: &str, done: Result<(), Changed>) -> Result<(), String> {
+    match done {
+        Ok(()) => Ok(()),
+        Err(Changed::Unreadable(why)) => Err(format!(
+            "purlis could not read {FILE}: {why}, so nothing was changed. `purlis pool code {pool} \
+             --reset` writes it anew, every pool on its defaults, as Reset on the Pool page does"
+        )),
+        Err(Changed::Io(why)) => Err(why.to_string()),
+    }
+}
+
+/// **The words a value is said in**: a word as it is, anything else as JSON.
+#[must_use]
+pub fn said(value: &Value) -> String {
+    match value {
+        Value::String(said) => said.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Why `key` has no measured record, where it has none (R-036).
+#[cfg(test)]
+fn no_record(key: &Key) -> Option<String> {
+    let crate::poollimits::Measurement {
+        on,
+        found,
+        chosen_because,
+    } = key.measured;
+    [on, found, chosen_because]
+        .iter()
+        .any(|said| said.trim().is_empty())
+        .then(|| format!("{} has no measured record", key.name))
 }
 
 #[cfg(test)]

@@ -12,18 +12,32 @@ use std::os::unix::fs::PermissionsExt;
 const TRIES: Key = Key {
     name: "someTries",
     plain: "Some tries",
+    help: "How many tries.",
+    takes: "a whole number from 1 to 10",
     default: || serde_json::json!(3),
     safe: || serde_json::json!(3),
     accepts: |value| value.as_u64().is_some_and(|n| (1..=10).contains(&n)),
+    choices: || (1..=10).map(|n| serde_json::json!(n)).collect(),
+    measured: A_RECORD,
 };
 
 /// A choice, default `auto`, whose safe value is `link`.
 const SOURCE: Key = Key {
     name: "someSource",
     plain: "Some source",
+    help: "Where from.",
+    takes: "auto or link",
     default: || serde_json::json!("auto"),
     safe: || serde_json::json!("link"),
     accepts: |value| matches!(value.as_str(), Some("auto" | "link")),
+    choices: || vec![serde_json::json!("auto"), serde_json::json!("link")],
+    measured: A_RECORD,
+};
+
+const A_RECORD: crate::poollimits::Measurement = crate::poollimits::Measurement {
+    on: "a test",
+    found: "what a test finds",
+    chosen_because: "a test chose it",
 };
 
 const KEYS_HERE: &[Key] = &[TRIES, SOURCE];
@@ -101,20 +115,78 @@ fn a_pools_code_settings_are_read_by_pool_name() {
     assert_eq!(read.in_force("build-box", "noSuchKey"), None);
 }
 
-/// R-014: the file ships with no key; whatever a pool's entry holds is said not read.
+/// R-035 (#9346): `codeTries` is a key from 1 to 10, named "Most tries of a code send", whose
+/// default is 3 and whose safe value is its default, since fewer tries protects nothing: a pool
+/// with no value, a value it does not take, and a file that cannot be read all give 3.
 #[test]
-fn the_file_ships_with_no_key() {
-    assert!(KEYS.is_empty());
-    let config = tempfile::tempdir().unwrap();
-    put(
-        config.path(),
-        r#"{"version": 1, "pools": {"build-box": {"codeTries": 3}}}"#,
-    );
-    let read = read(config.path());
-    assert_eq!(read.file, File::Read);
+fn code_tries_is_read_from_1_to_10_with_3_its_default_and_its_safe_value() {
+    let key = KEYS
+        .iter()
+        .find(|key| key.name == "codeTries")
+        .expect("codeTries is a key");
+    assert_eq!(key.plain, "Most tries of a code send");
+    assert_eq!((key.default)(), serde_json::json!(3));
+    assert_eq!((key.safe)(), (key.default)());
     assert_eq!(
-        read.not_read("build-box"),
-        [("codeTries".to_owned(), NotRead::UnknownKey)]
+        (key.choices)(),
+        (1..=10).map(|n| serde_json::json!(n)).collect::<Vec<_>>()
+    );
+    let config = tempfile::tempdir().unwrap();
+    let tries = |pool: &str| read(config.path()).in_force(pool, "codeTries").unwrap();
+    assert_eq!(
+        tries("build-box"),
+        InForce {
+            value: serde_json::json!(3),
+            from: Source::Default
+        }
+    );
+    for n in [1, 7, 10] {
+        put(
+            config.path(),
+            &format!(r#"{{"version": 1, "pools": {{"build-box": {{"codeTries": {n}}}}}}}"#),
+        );
+        assert_eq!(tries("build-box"), set(serde_json::json!(n)));
+    }
+    for bad in ["0", "11", "-1", "2.5", r#""3""#, "null", "true"] {
+        put(
+            config.path(),
+            &format!(r#"{{"version": 1, "pools": {{"build-box": {{"codeTries": {bad}}}}}}}"#),
+        );
+        assert_eq!(
+            tries("build-box"),
+            not_read(key, NotRead::BadValue),
+            "codeTries {bad}"
+        );
+    }
+    put(config.path(), "not json");
+    assert_eq!(
+        tries("build-box"),
+        InForce {
+            value: serde_json::json!(3),
+            from: Source::FileUnreadable
+        }
+    );
+}
+
+/// R-036 (#9346): every `pool-code.json` key has a measured record in `Measurement`'s shape,
+/// checked from the first key; a key with no record is caught.
+#[test]
+fn every_pool_code_key_has_a_measured_record() {
+    assert!(!KEYS.is_empty(), "checked from the first key");
+    for key in KEYS.iter().chain(KEYS_HERE) {
+        assert_eq!(no_record(key), None, "{}", key.name);
+    }
+    let unmeasured = Key {
+        measured: crate::poollimits::Measurement {
+            on: "",
+            found: " ",
+            chosen_because: "",
+        },
+        ..TRIES
+    };
+    assert_eq!(
+        no_record(&unmeasured),
+        Some("someTries has no measured record".to_owned())
     );
 }
 
@@ -507,6 +579,11 @@ fn every_key_accepts_its_default_and_its_safe_value() {
     for key in KEYS.iter().chain(KEYS_HERE) {
         assert!((key.accepts)(&(key.default)()), "{}'s default", key.name);
         assert!((key.accepts)(&(key.safe)()), "{}'s safe value", key.name);
+        let choices = (key.choices)();
+        assert!(choices.contains(&(key.default)()), "{}'s choices", key.name);
+        for choice in choices {
+            assert!((key.accepts)(&choice), "{}: {choice}", key.name);
+        }
     }
 }
 
@@ -701,6 +778,7 @@ fn the_in_force_view_on_defaults_is_every_default() {
     assert_eq!(
         defaults().values,
         [
+            a_setting(&KEYS[0], "3", "the default"),
             a_limit(LimitId::CodeSize, 1024, "the default"),
             a_limit(LimitId::CodeSendTime, 10, "the default"),
         ]
@@ -779,4 +857,133 @@ fn a_pools_reset_on_a_readable_file_forgets_its_entry_alone() {
     let read = read_with(config.path(), KEYS_HERE);
     assert_eq!(in_force(&read, "build-box", &TRIES).from, Source::Default);
     assert_eq!(in_force(&read, "laptop", &TRIES), set(serde_json::json!(2)));
+}
+
+/// R-035 (#9346): setting a key writes the pool's entry, `0600`, making the file where there was
+/// none, and keeps every other pool's entry and every key this build does not know.
+#[test]
+fn setting_a_key_writes_the_pools_entry_and_keeps_everything_else() {
+    let machine = a_machine_with_build_box();
+    let config = machine.path();
+    set_with(config, "build-box", "someTries", "7", KEYS_HERE).unwrap();
+    assert_eq!(
+        the_file(config),
+        serde_json::json!({"version": 1, "pools": {"build-box": {"someTries": 7}}})
+    );
+    let path = crate::machine::dir(config).join(FILE);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        in_force(&read_with(config, KEYS_HERE), "build-box", &TRIES),
+        set(serde_json::json!(7))
+    );
+
+    put(
+        config,
+        r#"{"version": 1, "pools": {"build-box": {"someTries": 7, "someColour": "red"}, "laptop": {"someTries": 2}}}"#,
+    );
+    set_with(config, "build-box", "someSource", " link ", KEYS_HERE).unwrap();
+    set_with(config, "build-box", "someTries", " 3 ", KEYS_HERE).unwrap();
+    assert_eq!(
+        the_file(config),
+        serde_json::json!({"version": 1, "pools": {
+            "build-box": {"someTries": 3, "someColour": "red", "someSource": "link"},
+            "laptop": {"someTries": 2},
+        }})
+    );
+
+    // A newer purlis's file keeps its version and what this build does not know.
+    put(
+        config,
+        r#"{"version": 2, "pools": {"build-box": {"someColour": "red"}}, "teams": {}}"#,
+    );
+    set_with(config, "build-box", "someTries", "5", KEYS_HERE).unwrap();
+    assert_eq!(
+        the_file(config),
+        serde_json::json!({"version": 2, "pools": {"build-box": {"someColour": "red", "someTries": 5}}, "teams": {}})
+    );
+}
+
+/// R-035 (#9346): a value the key does not take, a key this build does not know, a pool this
+/// machine does not have and a file that cannot be read are each refused in words, and nothing is
+/// written.
+#[test]
+fn a_set_that_cannot_be_made_is_refused_in_words_and_writes_nothing() {
+    let machine = a_machine_with_build_box();
+    let config = machine.path();
+    for typed in ["0", "11", "three", "2.5", ""] {
+        let why = set_with(config, "build-box", "someTries", typed, KEYS_HERE).unwrap_err();
+        assert!(
+            why.contains("Some tries takes a whole number from 1 to 10"),
+            "{typed}: {why}"
+        );
+    }
+    let why = set_with(config, "build-box", "noSuchKey", "3", KEYS_HERE).unwrap_err();
+    assert!(why.contains("noSuchKey"), "{why}");
+    assert!(why.contains("someTries, someSource"), "{why}");
+    let why = set_with(config, "elsewhere", "someTries", "3", KEYS_HERE).unwrap_err();
+    assert!(why.contains("elsewhere"), "{why}");
+    assert!(!crate::machine::dir(config).join(FILE).exists());
+
+    let path = put(config, "not json");
+    let why = set_with(config, "build-box", "someTries", "3", KEYS_HERE).unwrap_err();
+    assert!(why.contains("could not read pool-code.json"), "{why}");
+    assert!(why.contains("--reset"), "{why}");
+    assert!(
+        !why.contains(&config.display().to_string()),
+        "names the file, not where it is: {why}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+}
+
+/// R-035 (#9346): resetting one key forgets that key alone, so it is on its default; the pool's
+/// other keys stay, an entry left empty goes, and a file that cannot be read is refused and left.
+#[test]
+fn resetting_a_key_forgets_that_key_alone() {
+    let machine = a_machine_with_build_box();
+    let config = machine.path();
+    reset_key_with(config, "build-box", "someTries", KEYS_HERE).unwrap();
+    assert!(!crate::machine::dir(config).join(FILE).exists());
+
+    put(
+        config,
+        r#"{"version": 1, "pools": {"build-box": {"someTries": 7, "someSource": "link"}, "laptop": {"someTries": 2}}}"#,
+    );
+    reset_key_with(config, "build-box", "someTries", KEYS_HERE).unwrap();
+    assert_eq!(
+        the_file(config),
+        serde_json::json!({"version": 1, "pools": {"build-box": {"someSource": "link"}, "laptop": {"someTries": 2}}})
+    );
+    assert_eq!(
+        in_force(&read_with(config, KEYS_HERE), "build-box", &TRIES).from,
+        Source::Default
+    );
+    reset_key_with(config, "build-box", "someSource", KEYS_HERE).unwrap();
+    assert_eq!(
+        the_file(config),
+        serde_json::json!({"version": 1, "pools": {"laptop": {"someTries": 2}}})
+    );
+
+    // A value it could not read is reset too: that is how it is put right.
+    put(
+        config,
+        r#"{"version": 1, "pools": {"build-box": {"someTries": 70}}}"#,
+    );
+    reset_key_with(config, "build-box", "someTries", KEYS_HERE).unwrap();
+    assert_eq!(
+        the_file(config),
+        serde_json::json!({"version": 1, "pools": {}})
+    );
+
+    assert!(
+        reset_key_with(config, "build-box", "noSuchKey", KEYS_HERE)
+            .unwrap_err()
+            .contains("noSuchKey")
+    );
+    let path = put(config, "not json");
+    let why = reset_key_with(config, "build-box", "someTries", KEYS_HERE).unwrap_err();
+    assert!(why.contains("could not read pool-code.json"), "{why}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
 }
