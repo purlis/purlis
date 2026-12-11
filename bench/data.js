@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796975165167,
+  "lastUpdate": 1796976548288,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75558,6 +75558,48 @@ window.BENCHMARK_DATA = {
             "value": 100.540999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.124, 100.539, 100.541, 102.018, 102.252 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9fb5c261a5182a2ec1b41851112927c2602143f0",
+          "message": "Work view: Start a chat on this, and each linked chat's live state (W15, part of #739) (#9494)\n\n* Work view: Start a chat on this, and each linked chat's live state (W15, part of #739)\n\nAn open issue's row offers Start a chat on this: the new-chat picker, then\nstart_chat_on_item, which runs W14's start for the window's caller, cuts the\nbranch named after the issue in the workspace's clone, starts the chat there\nand links it to the item. The window's Push hands W14's closings, so the\nrequest says Closes #n once.\n\nEach linked chat in the Work model carries running, needs you, its open\nrequest and CI red, from the board and the sweeper's per-folder reading:\nno new polling.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H8KX7WHRXEYZWBVX9C3DYX\nPurlis-Persona: steward\n\n* Work view: a start on an item is always on its branch, and closes only its own repo's issue (W15, part of #739)\n\n- Closings: the window's Push hands \"Closes #n\" only for a chat whose folder is a clone of the\n  issue's repo (the origin check `planned` makes); the Push question names the line per\n  destination before the person confirms.\n- A start on an item names its branch exactly: where the planned folder is no clone, it is\n  refused, never started where it stands.\n- The picker draws no New branch box for an item start, and files it in the item's workspace.\n- The command body is `started_on_item`, tested: the forced branch, the link after the start,\n  the notice when the link fails, and a refused start that links nothing.\n- The no-request CI arm ignores a run that names a request (a closed one's).\n- The row's Start button's accessible name holds its visible text (axe\n  label-content-name-mismatch, which kept the stories run from drawing baselines).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HE8WRRW28YV2F0741Q6R4A\nPurlis-Persona: steward\n\n* Work view: the stories run's pictures for Start a chat on this and each chat's state (W15, part of #739)\n\nDrawn by #9489's stories run 48710258129 (re-run attempt 2), pulled with\nstory-baselines-pull: 144 new pictures for StartAChat, ChatRunning,\nChatNeedsYou, ChatPullRequestOpen, ChatCiFailing and ChatMergeRequestOpen,\nand List and Capped redrawn for the row's new action.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HK71T153XM5ZM3KWRHJ4WD\nPurlis-Persona: steward\n\n* Work view: a start on an item waits on an open prerequisite before it reads the item (W15, part of #739)\n\nStart a chat on this is the person's press, so it is held as the picker's\nstart is (ADR 0130 §5), and before its checks: the hold moves out of the\nshared start_picked into each start's own door, start_chat and the new\nstart_on_item, which now holds before workstart::planned reads the item or\na branch is cut. The holds list names start_on_item, and a new test sees an\nitem start on a missing workspace wait, end on Cancel with the\nprerequisite's sentence, and start no chat.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HSKN3AAGW29GAWDTCQ6SRJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T07:22:54Z",
+          "tree_id": "46567058db2659e20847b5a2b076ae34287b8cdb",
+          "url": "https://github.com/purlis/purlis/commit/9fb5c261a5182a2ec1b41851112927c2602143f0"
+        },
+        "date": 1796976537108,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.73585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.720, 0.724, 0.736, 0.753, 0.758 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4506675,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.234, 16.304, 16.451, 16.507, 16.696 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.159013,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.354, 100.973, 101.159, 102.431, 102.998 ms"
           }
         ]
       }
