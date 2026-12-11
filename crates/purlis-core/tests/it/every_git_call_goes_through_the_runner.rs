@@ -27,6 +27,13 @@ const ALLOWED: &[(&str, usize, &str)] = &[];
 /// The source trees a shipped build compiles, from the workspace root.
 const TREES: [&str; 2] = ["crates", "app/src-tauri"];
 
+/// The crates no shipped build compiles at all, whole: the test-only crates
+/// `tools/release-features.mjs` fails a shipping build for resolving (`TEST_ONLY_CRATES`). The
+/// fixture forge runs `git http-backend` as a CGI program, with the environment CGI is given,
+/// which the runner does not pass: it is a test's forge, never a git purlis runs on a person's
+/// repository.
+const TEST_ONLY_CRATES: [&str; 1] = ["fixture-forge"];
+
 /// One git process started outside the runner, as this test reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Site {
@@ -81,6 +88,17 @@ fn every_git_call_outside_tests_goes_through_the_runner_or_is_allowed_with_a_rea
         let dir = workspace.join(tree);
         assert!(dir.is_dir(), "{} is not there", dir.display());
         sources(&dir, &["rs"], &mut files);
+    }
+    let release_features =
+        std::fs::read_to_string(workspace.join("tools/release-features.mjs")).unwrap();
+    for crate_name in TEST_ONLY_CRATES {
+        assert!(
+            release_features.contains(&format!("{{ crate: \"{crate_name}\", canary:")),
+            "{crate_name} is skipped here as test-only, and tools/release-features.mjs's \
+             TEST_ONLY_CRATES does not hold it out of shipped builds"
+        );
+        let skipped = workspace.join("crates").join(crate_name);
+        files.retain(|f| !f.starts_with(&skipped));
     }
     assert!(files.len() > 300, "the walk found {} files", files.len());
     let found = sites(&files, |f| {
