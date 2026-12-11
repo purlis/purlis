@@ -6,12 +6,12 @@
 //! `forge/lock/accepted.rs`, and its one way out, `accepted::press`, exists only in a build with
 //! purlis-core's `window-press` feature. Two checks hold that:
 //!
-//! 1. **Who turns the feature on** is read from every manifest: the app alone, never the CLI
+//! 1. **Who turns the feature on** is read from every manifest of the workspace: the app alone, never the CLI
 //!    (which is also the MCP server, `purlis mcp`, and the link handler) nor any other crate,
 //!    by any spelling Cargo takes (the workspace's own dependency line, a renamed dependency, a
 //!    feature of another crate, or a feature of purlis-core that implies it). A build of the CLI
 //!    alone (`cargo build -p purlis-cli`, the workspace's default members) then has no `press`.
-//! 2. **Who names `press`** is read from every Rust source outside the app. The feature is not
+//! 2. **Who names `press`** is read from every Rust source of the workspace outside the app. The feature is not
 //!    enough alone: a build of several packages in one cargo run unifies their features, so the
 //!    release desktop build, which builds the app and the CLI together, and `cargo clippy
 //!    --workspace`, which takes in the app, compile the CLI against a purlis-core that has
@@ -27,6 +27,12 @@
 //! to every chat's sandbox, and any new writer is source code that arrives through a reviewed
 //! pull request. Two more pins keep that review short: no workspace member depends on the app,
 //! and the store's public items are listed here, so a new public way to write is a diff to read.
+//!
+//! **What it reads is the workspace's own trees, `crates/` and `app/src-tauri/`** (with the root
+//! `Cargo.toml`), each of which runs the Rust suite whenever it changes, so the scan needs no
+//! whole-tree guard in CI. `operator/` and `tools/` are left to review: a change there alone runs
+//! no Rust suite, and neither links purlis-core (the operator is a workspace of its own that links
+//! only the cluster doctor, and the probes under `tools/` link none of purlis).
 //!
 //! Inside the app, the window's accept command is the one caller: a file of the app that names
 //! `press` is listed in [`APP_WRITERS`] (the store locks its file only within one process, so a
@@ -52,9 +58,12 @@ const THE_STORE: &str = "crates/purlis-core/src/forge/lock/accepted.rs";
 /// Each name is a path from the repo's root.
 const APP_WRITERS: &[&str] = &[];
 
-/// The folders of the repo whose Rust sources are read for a reference to `press`: everything
-/// with Rust in it but the app.
-const SCANNED: &[&str] = &["crates", "operator", "tools"];
+/// The folders of the repo whose Rust sources are read for a reference to `press`: the
+/// workspace's crates, the app aside. `operator/` and `tools/` are left to review (see the top).
+const SCANNED: &[&str] = &["crates"];
+
+/// The folders of the repo whose manifests are read, beside the root's: the workspace's own.
+const MANIFEST_TREES: &[&str] = &["crates", "app/src-tauri"];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -251,7 +260,7 @@ fn only_the_app_turns_on_the_one_way_to_write_the_persons_lock_acceptances() {
     purlis_core::unsteered!();
     let root = root();
     let mut files = vec![root.join("Cargo.toml")];
-    for dir in ["crates", "app", "operator", "tools"] {
+    for dir in MANIFEST_TREES {
         manifests(&root.join(dir), &mut files);
     }
     let read: Vec<String> = files.iter().map(|f| from_root(f, &root)).collect();
@@ -312,7 +321,7 @@ fn no_crate_depends_on_the_app_so_none_reaches_its_accept_command() {
 
     let root = root();
     let mut files = vec![root.join("Cargo.toml")];
-    for dir in ["crates", "app", "operator", "tools"] {
+    for dir in MANIFEST_TREES {
         manifests(&root.join(dir), &mut files);
     }
     let app = parsed(&root.join(THE_APP));
