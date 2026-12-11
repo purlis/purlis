@@ -68,8 +68,9 @@ const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
 /// the fake stamps.
 const START: u64 = 1_767_225_600_000;
 
-/// The fake, asked in-process as the native transport would ask github.com.
-struct OverTheFake(Arc<FakeForge>);
+/// The fake, asked in-process as the native transport would ask github.com (or gitlab.com, for
+/// GitLab's journey).
+pub(super) struct OverTheFake(pub(super) Arc<FakeForge>);
 
 impl OverTheFake {
     fn ask(&self, method: &str, url: &str, body: Option<&Value>) -> (u16, String) {
@@ -88,7 +89,7 @@ impl OverTheFake {
         (answer.status, out)
     }
 
-    fn json(&self, method: &str, url: &str, body: Option<&Value>) -> Value {
+    pub(super) fn json(&self, method: &str, url: &str, body: Option<&Value>) -> Value {
         let (status, out) = self.ask(method, url, body);
         assert!(
             (200..300).contains(&status),
@@ -141,7 +142,7 @@ fn github(over: &Arc<OverTheFake>) -> Box<dyn ForgeBackend> {
     .backend_over(over.clone())
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let mut git = std::process::Command::new("git");
     git.current_dir(dir)
         .args(args)
