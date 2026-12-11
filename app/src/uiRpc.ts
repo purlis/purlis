@@ -2205,6 +2205,7 @@ export const commands = {
 	poolLimits: __WINDOW_ONLY_RESULT,
 	poolLimitCheck: __WINDOW_ONLY_RESULT,
 	poolLimitSet: __WINDOW_ONLY_RESULT,
+	poolCodeReset: __WINDOW_ONLY_RESULT,
 	poolProfileRemove: __WINDOW_ONLY_RESULT,
 	poolSignInStart: __WINDOW_ONLY_LIMIT_REFUSED,
 	poolSignInNext: __WINDOW_ONLY_RESULT,
@@ -9832,8 +9833,16 @@ export type MergeShown = {
 	checks: string,
 	/**  When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02". */
 	read_at: number,
-	/**  Whether a ruleset protects the base, as purlis read it. */
+	/**
+	 *  Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
+	 *  it (G6b).
+	 */
 	ruleset: RulesetShown,
+	/**
+	 *  **Where it is unknown, why, in the lock's own words** (#9480): purlis's sentence of what
+	 *  it could not read, written out inertly. None for a ruleset that is known.
+	 */
+	ruleset_why: string | null,
 	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
@@ -12025,6 +12034,16 @@ export type PoolAdding = {
 	trust?: string | null,
 };
 
+/**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
+export type PoolCodeFile = 
+/**
+ *  It could not be read, so every pool's code settings are on their safe values: Reset
+ *  writes it anew ([`pool_code_reset`]).
+ */
+{ state: "unreadable"; why: string } | 
+/**  A newer purlis wrote it: this one reads the settings it knows, and never resets it. */
+{ state: "newer" };
+
 /**
  *  **The disk one pool's runners hold** (#3493, spec #2041 story 55): their home volumes
  *  together, a draining runner's included.
@@ -12059,6 +12078,11 @@ export type PoolLimitGroup = {
 	/**  When a change applies, where that's the same for all of its limits. */
 	applies: string | null,
 	limits: PoolLimitRow[],
+	/**
+	 *  The Code group's alone: the file of every pool's code settings, where it is not as this
+	 *  purlis writes it (#9343). `null` where it reads it, and on every other group.
+	 */
+	code_file: PoolCodeFile | null,
 };
 
 /**  **A limit a start was refused on**, as Start a chat offers to raise it (spec #4275). */
@@ -19479,7 +19503,12 @@ export type UpdateKind =
 /**  A chat's turn ended (T1-31): its finish row, with its blocks still unresolved. */
 "turn-finished" | 
 /**  A chat's own run ended failed (T1-31). */
-"chat-failed";
+"chat-failed" | 
+/**
+ *  A merge the person pressed went into another base than the ask's, or its base could not
+ *  be read after (#9463).
+ */
+"merge-to-check";
 
 /**  An update the window derived from its source, to be noted. */
 export type UpdateNoted = {

@@ -59,7 +59,7 @@ use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
     self, Base, ByForge, HeadSha, Holds, Invalid, MergeKey, OnHost, Raised, Refreshed, Repo,
-    Request, Reread, Seen, Watched,
+    Request, Reread, Seen, TheLock, Watched,
 };
 
 use crate::asking::{MergeShown, RulesetShown};
@@ -73,6 +73,10 @@ use crate::planes::{Held, PlaneId, Planes};
 pub struct MergeHolds {
     holds: Holds,
     on: Mutex<Vec<(u32, MergeKey, OnForge)>>,
+    /// **The requests a press or the watch found in a merge queue or train** (#9463), with the
+    /// forge each is on: no ask waits on them any more, but a chat's retarget of one is still
+    /// refused ([`MergeHolds::waits_on`]) until the watch reads that it landed or left.
+    queued: Mutex<Vec<(MergeKey, OnForge)>>,
     /// Whether the watch of the forge runs ([`watch`]).
     watching: AtomicBool,
 }
@@ -93,17 +97,55 @@ impl MergeHolds {
     /// `port`**, by any chat (#9444): what the forge route asks before it carries a chat's
     /// retarget of it. A forge's host names its port where it is not 443 (`host:8443`). The repo
     /// and host are compared in any case; an ask whose forge is not known counts, whatever its
-    /// host.
+    /// host. **An ask whose press is at the forge counts** though its chat has closed, and **so
+    /// does a request a press or the watch found in a merge queue or train** (#9463), until the
+    /// watch reads that it landed or left it.
     pub fn waits_on(&self, host: &str, port: u16, repo: &str, number: u64) -> bool {
         let with_port = format!("{host}:{port}");
+        let on_it = |on: &OnForge| {
+            on.forge.host.eq_ignore_ascii_case(&with_port)
+                || (port == 443 && on.forge.host.eq_ignore_ascii_case(host))
+        };
+        let names =
+            |key: &MergeKey| key.number == number && key.repo.as_str().eq_ignore_ascii_case(repo);
         self.holds.every().iter().any(|one| {
-            one.key.number == number
-                && one.key.repo.as_str().eq_ignore_ascii_case(repo)
-                && self.forge_of(one.session, &one.key).is_none_or(|on| {
-                    on.forge.host.eq_ignore_ascii_case(&with_port)
-                        || (port == 443 && on.forge.host.eq_ignore_ascii_case(host))
-                })
-        })
+            names(&one.key)
+                && self
+                    .forge_of(one.session, &one.key)
+                    .is_none_or(|on| on_it(&on))
+        }) || self
+            .queued()
+            .iter()
+            .any(|(key, on)| names(key) && on_it(on))
+    }
+
+    /// The requests found in a merge queue or train, with their forges (#9463).
+    fn queued(&self) -> Vec<(MergeKey, OnForge)> {
+        self.queued
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// `key`'s request was found in a merge queue or train on `on` (#9463): a chat's retarget
+    /// of it is refused until the watch reads that it landed or left.
+    fn queue(&self, key: &MergeKey, on: OnForge) {
+        let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        queued.retain(|(at, _)| !at.same_request(key));
+        queued.push((key.clone(), on));
+    }
+
+    /// `key`'s request is in no merge queue or train any more (#9463).
+    fn unqueue(&self, key: &MergeKey) {
+        self.queued
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(at, _)| at != key);
+    }
+
+    /// Whether anything is for the watch to read: an ask that waits, or a request in a queue.
+    fn watched(&self) -> bool {
+        !self.holds.every().is_empty() || !self.queued().is_empty()
     }
 
     /// The forge an ask for `key` was raised on, by any chat.
@@ -147,6 +189,20 @@ impl MergeHolds {
         every.push((session, key.clone(), on));
     }
 
+    /// **Chat `session`'s ask for `key`, raised on `on`, showing `facts`**, as a raise leaves it:
+    /// for a test that drives the app's glue around the holds (#9463).
+    #[cfg(test)]
+    pub(crate) fn raised_for_a_test(
+        &self,
+        session: u32,
+        key: MergeKey,
+        facts: mergehold::Facts,
+        on: OnForge,
+    ) {
+        self.holds.raise(session, key.clone(), facts, 1_000);
+        self.on_forge(session, &key, on);
+    }
+
     /// Only the forges of asks that still wait are kept.
     fn prune(&self) {
         let waiting = self.holds.every();
@@ -176,14 +232,22 @@ pub(crate) trait Project {
     /// app's own login ([`mergehold::read`]) within `within`: the hook's
     /// [`mergehold::THE_FORGE_IS_READ_WITHIN`] where a hook waits on it, else
     /// [`mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN`] (#9317).
+    /// `lock` says whether the repo's lock is read too ([`TheLock`], #9480).
     fn read(
         &self,
         on: &OnForge,
         number: u64,
         within: std::time::Duration,
+        lock: TheLock,
     ) -> Result<mergehold::Read, String>;
     /// Writes one stop of chat `chat` into the event log.
     fn record(&self, chat: u32, stop: Stop);
+    /// **Keeps an Update in the Inbox about chat `chat`** (#9463): `key` names it, so one said
+    /// twice is kept once, and `says` is the line. It outlives the ask's row.
+    fn keep_update(&self, chat: u32, key: String, says: String);
+    /// **Tells chat `chat`, on its next turn, the outcome of an Ask of its** (#9463), in
+    /// [`purlis_core::askoutcome::Outcome::line`]'s words.
+    fn tell_chat(&self, chat: u32, outcome: purlis_core::askoutcome::Outcome);
     /// The asks may have moved.
     fn moved(&self);
     /// The changes of a request into `base` at `head` of the repo `on` names, as the forge gives
@@ -223,14 +287,34 @@ impl Project for Held {
         on: &OnForge,
         number: u64,
         within: std::time::Duration,
+        lock: TheLock,
     ) -> Result<mergehold::Read, String> {
-        mergehold::read(
+        mergehold::read_with(
             on.backend().into(),
             &on.path,
             number,
             within,
             crate::sandboxing::now_secs(),
+            lock,
         )
+    }
+
+    fn keep_update(&self, chat: u32, key: String, says: String) {
+        self.tell_question_update(purlis_core::inboxupdates::Update {
+            key,
+            kind: purlis_core::inboxupdates::Kind::MergeToCheck,
+            at: crate::sandboxing::now_secs(),
+            session: Some(chat),
+            chain: self.chats().shown_name(chat).into_iter().collect(),
+            says,
+            read: false,
+            dismissed: false,
+            baselined: false,
+        });
+    }
+
+    fn tell_chat(&self, chat: u32, outcome: purlis_core::askoutcome::Outcome) {
+        self.chats().tell_outcome(chat, outcome);
     }
 
     fn record(&self, chat: u32, stop: Stop) {
@@ -405,26 +489,58 @@ fn watch(held: &Weak<Held>) {
 /// took over meanwhile.
 fn carries_on(holds: &MergeHolds) -> bool {
     holds.watching.store(false, Ordering::SeqCst);
-    !holds.every().is_empty() && !holds.watching.swap(true, Ordering::SeqCst)
+    holds.watched() && !holds.watching.swap(true, Ordering::SeqCst)
 }
 
-/// One reading of every waiting merge ask's request in `project`: whether any still waits.
+/// One reading of every waiting merge ask's request in `project`, and of every request found in
+/// a merge queue or train (#9463): whether any still waits or is queued.
+///
+/// **The repo's lock is not read here** (#9480): it costs the forge 4 or more calls, and the
+/// raise, the ask once more and the press each read it, so a press is still held to a fresh
+/// read. An ask keeps the lock it shows, unless its lock is still to be read
+/// ([`mergehold::Ruleset::still_to_read`]): a raise on a hook's path, whose short wait the lock
+/// read usually outlasts, shows it unknown until this read.
 fn watched_once(project: &dyn Project) -> bool {
     let holds = project.holds();
+    for (key, on) in holds.queued() {
+        // Queued still, or not read: a retarget is refused a round more.
+        if let Some(Landing::Open | Landing::Merged | Landing::Closed) = project.landed(&on, &key) {
+            holds.unqueue(&key);
+        }
+    }
     if holds.every().is_empty() {
-        return false;
+        return holds.watched();
     }
     let read = |key: &MergeKey| {
         let on = holds.forge_for(key)?;
+        let shown = holds
+            .every()
+            .into_iter()
+            .find(|one| one.key == *key)
+            .map(|one| one.facts);
+        let lock = match &shown {
+            Some(facts) if !facts.ruleset.still_to_read() => TheLock::Skipped,
+            _ => TheLock::Read,
+        };
         let read = project
             .read(
                 &on,
                 key.number,
                 mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+                lock,
             )
             .ok()?;
         let now = key_at(key, &read.at).ok()?;
-        Some((now, read.facts))
+        let mut facts = read.facts;
+        // The lock the ask shows stands for the base it was read for; another base's is still
+        // to be read, and is said so.
+        if let (TheLock::Skipped, Some(shown)) = (lock, shown)
+            && now.base == key.base
+        {
+            facts.ruleset = shown.ruleset;
+            facts.gaps = shown.gaps;
+        }
+        Some((now, facts))
     };
     let landed = |key: &MergeKey| {
         let on = holds.forge_for(key)?;
@@ -438,6 +554,12 @@ fn watched_once(project: &dyn Project) -> bool {
             landing,
         } = one
         {
+            // Queued already: a chat's retarget of it is refused until it lands or leaves.
+            if *landing == Landing::Queued
+                && let Some(on) = holds.forge_of(*session, key)
+            {
+                holds.queue(key, on);
+            }
             settled(project, *session, key, *landing);
             continue;
         }
@@ -574,7 +696,7 @@ fn raise(
     let holds = project.holds();
     let resolve = |request: &Request| -> Result<(MergeKey, mergehold::Facts), String> {
         let read = project
-            .read(&on, request.number, within)
+            .read(&on, request.number, within, TheLock::Read)
             .map_err(|why| format!("purlis could not read it from the forge ({why})."))?;
         let key = MergeKey {
             repo: repo.clone(),
@@ -762,6 +884,7 @@ pub(crate) fn viewed(
             &on,
             u64::from(number),
             mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            TheLock::Read,
         )
         .map_err(|why| format!("purlis could not read it from the forge ({why})."))?;
     if read.at.sha != key.head.as_str() || read.at.base != key.base.as_str() {
@@ -805,6 +928,7 @@ pub(crate) fn reread(
             &on,
             u64::from(number),
             mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            TheLock::Read,
         )
         .map_err(|why| format!("purlis could not read it from the forge again ({why})."))?;
     let now = key_at(&was, &read.at).map_err(|why| why.to_string())?;
@@ -915,14 +1039,54 @@ pub fn pressed(
         }
     }
     held.chats().asks_may_have_moved();
-    // A merge into another base than the ask's is said as loudly as a refusal (#9444).
-    merged.and_then(|elsewhere| elsewhere.map_or(Ok(()), Err))
+    // A request it put in a merge queue is watched until it lands or leaves (#9463).
+    if held.merge_holds().watched() {
+        watch(&held.weak());
+    }
+    // A merge into another base than the ask's is said as loudly as a refusal (#9444), and
+    // kept in the Inbox, which outlives the row (#9463).
+    merged.and_then(|surprise| surprise.map_or(Ok(()), |surprise| Err(surprise.said)))
 }
 
-/// [`pressed`] in `project`, through the forge `backend_of` makes the client of: `Some` sentence
-/// where it merged into another base than the ask's ([`merged_elsewhere`]).
+/// **A press that merged, but not the merge the person was asked about** (#9444, #9463): into
+/// another base than the ask's, or into a base purlis could not read after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Surprise {
+    /// What the person is told, at once on the row and in the Inbox after it has gone.
+    pub said: String,
+    /// What the chat is told on its next turn.
+    pub answer: purlis_core::askoutcome::Answer,
+}
+
+/// **Says `surprise` where it lasts** (#9463): an Update in the Inbox, which outlives the ask's
+/// row, and the chat's next turn, which is told the merge is not what it asked for.
+fn told(project: &dyn Project, session: u32, key: &MergeKey, surprise: &Surprise) {
+    project.keep_update(
+        session,
+        format!(
+            "merge-to-check:{}:{}:{}",
+            key.repo.as_str(),
+            key.number,
+            key.head.as_str()
+        ),
+        surprise.said.clone(),
+    );
+    project.tell_chat(
+        session,
+        purlis_core::askoutcome::Outcome {
+            about: purlis_core::askoutcome::About::Merge {
+                repo: key.repo.as_str().to_owned(),
+                number: key.number,
+            },
+            answer: surprise.answer.clone(),
+        },
+    );
+}
+
+/// [`pressed`] in `project`, through the forge `backend_of` makes the client of: `Some`
+/// [`Surprise`] where it merged, but not as asked, which is [`told`] where it lasts.
 #[allow(clippy::too_many_arguments)]
-fn pressed_in(
+pub(crate) fn pressed_in(
     project: &dyn Project,
     session: u32,
     repo: &str,
@@ -931,7 +1095,7 @@ fn pressed_in(
     seen: Seen,
     digest: &str,
     backend_of: &dyn Fn(&OnForge) -> Box<dyn ForgeBackend>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Surprise>, String> {
     let (now, facts, refreshed) = reread(project, session, repo, number, head, Reread::Presses)?;
     // A moved head or base is another ask, which the person has not been shown (Q242).
     if refreshed == Refreshed::Moved {
@@ -950,7 +1114,7 @@ fn pressed_in(
     if !project.holds().holds.shows(session, &now, digest) {
         return Err(SHOWN_OTHER.to_owned());
     }
-    press(
+    let surprise = press(
         project.holds(),
         session,
         repo,
@@ -959,7 +1123,11 @@ fn pressed_in(
         seen,
         backend_of,
         &|| project.moved(),
-    )
+    )?;
+    if let Some(surprise) = &surprise {
+        told(project, session, &now, surprise);
+    }
+    Ok(surprise)
 }
 
 /// **The forge a press reaches, telling `marked` before the first question it asks**: by then
@@ -1025,8 +1193,9 @@ pub(crate) fn answered(project: &dyn Project, session: u32, merge: bool) {
 
 /// The press of chat `session`'s ask in `holds`, shown `seen`, through the forge its repo is on,
 /// which `backend_of` makes the client of: the forge's own, in the app. `marked` is called once
-/// the ask is marked as being performed ([`Marked`]). `Some` sentence where it merged into
-/// another base than the ask's ([`merged_elsewhere`]).
+/// the ask is marked as being performed ([`Marked`]). `Some` [`Surprise`] where it merged into
+/// another base than the ask's ([`merged_elsewhere`]), or into one it could not read after. A
+/// request it put in a merge queue or train is kept as queued ([`MergeHolds::waits_on`]).
 #[allow(clippy::too_many_arguments)]
 fn press(
     holds: &MergeHolds,
@@ -1037,7 +1206,7 @@ fn press(
     seen: Seen,
     backend_of: &dyn Fn(&OnForge) -> Box<dyn ForgeBackend>,
     marked: &dyn Fn(),
-) -> Result<Option<String>, String> {
+) -> Result<Option<Surprise>, String> {
     let (key, on) = waiting(holds, session, repo, number, head)?;
     let backend = backend_of(&on);
     let forge = Marked {
@@ -1055,17 +1224,35 @@ fn press(
     holds.prune();
     let (_, merged) = pressed?;
     tracing::info!("purlis: chat {session}'s held merge was pressed: {merged:?}");
-    // A retarget raced the press (#9444): it merged, into a base the person was not asked of.
-    if let mergehold::Merged::NowInto { base } = &merged {
-        tracing::error!(
-            "purlis: chat {session}'s held merge of #{number} in {repo} merged into {}, not {} \
-             as it was asked",
-            base.as_str(),
-            key.base.as_str()
-        );
-        return Ok(Some(merged_elsewhere(&key.base, base)));
+    let asked = key.base.as_str().to_owned();
+    match merged {
+        mergehold::Merged::Now => Ok(None),
+        // No ask waits on it now, but a retarget of it still moves what it lands into (#9463).
+        mergehold::Merged::Queued => {
+            holds.queue(&key, on);
+            Ok(None)
+        }
+        // A retarget raced the press (#9444): it merged, into a base the person was not asked of.
+        mergehold::Merged::NowInto { base } => {
+            tracing::error!(
+                "purlis: chat {session}'s held merge of #{number} in {repo} merged into {}, not \
+                 {asked} as it was asked",
+                base.as_str()
+            );
+            Ok(Some(Surprise {
+                said: merged_elsewhere(&key.base, &base),
+                answer: purlis_core::askoutcome::Answer::MergedInto {
+                    base: base.as_str().to_owned(),
+                    asked,
+                },
+            }))
+        }
+        // Whether it merged as asked is not known (#9463): never said as merged as asked.
+        mergehold::Merged::NowUnconfirmed { why } => Ok(Some(Surprise {
+            said: merged_unconfirmed(&key.base, &why),
+            answer: purlis_core::askoutcome::Answer::MergedUnconfirmed { asked, why },
+        })),
     }
-    Ok(None)
 }
 
 /// **What the person is told where a press merged into another base than the ask's** (#9444):
@@ -1076,6 +1263,18 @@ fn merged_elsewhere(was: &Base, now: &Base) -> String {
          merge. Check that branch on the forge, and revert the merge there if it should not be \
          in it.",
         now.as_str(),
+        was.as_str()
+    )
+}
+
+/// **What the person is told where a press merged and its base could not be read after**
+/// (#9463): it merged, but into which branch is not known, so never "merged as asked".
+fn merged_unconfirmed(was: &Base, why: &str) -> String {
+    format!(
+        "Merged, but purlis could not confirm the base: it could not read the request after the \
+         merge ({}). Check on the forge that it merged into {}, and revert the merge there if \
+         it did not.",
+        why.trim().trim_end_matches('.'),
         was.as_str()
     )
 }

@@ -14,6 +14,7 @@ import type {
   UpdateNoted,
 } from "./bindings";
 import { needSays } from "./chatState";
+import { mergePressed } from "./asks";
 import { refusedWord } from "./copy";
 import {
   KEPT_FOR_MS,
@@ -470,6 +471,30 @@ describe("noting, keeping and settling (#1693)", () => {
       [null, "read"],
       [null, "dismissed"],
     ]);
+  });
+
+  it("reads again what the app kept itself once a merge press comes back, so a merge to check shows as its row goes (#9463)", async () => {
+    const kept: InboxUpdate[] = [];
+    store(kept);
+    const { result } = renderHook(() => useInboxUpdates(PLANE, []));
+    await waitFor(() => expect(result.current.updates).toEqual([]));
+    // The press merged into another base: the app keeps the update, and the row goes.
+    kept.push({
+      key: "merge-to-check:o/r:12:0123",
+      kind: "merge-to-check",
+      at: 30,
+      session: 4,
+      chain: ["steward 4"],
+      says: "Merged, but into nightly, not main.",
+      read: false,
+    });
+    act(() => mergePressed("/home/dev/another-plane"));
+    act(() => mergePressed(PLANE));
+    await waitFor(() =>
+      expect(result.current.updates?.map((one) => one.kind)).toEqual(["merge-to-check"]),
+    );
+    expect(KIND_SAID["merge-to-check"]).toBe("Check a merge");
+    expect(fromOf("merge-to-check")).toBe("mine");
   });
 
   it("keeps the list in this window, and says why, where the machine keeps none", async () => {

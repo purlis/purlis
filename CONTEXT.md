@@ -234,6 +234,15 @@ never reaches a chat. It holds for the whole machine, so it is a setting of the 
 (ADR 0072 §2, ADR 0077).
 _Avoid_: forge login (for purlis's own sign-in), connection, integration
 
+**Token connection**:
+A forge credential that is not a person's sign-in: a token supplied where no person signs in
+(CI, `purlis serve`, a cluster's operator), or one a person pastes for a host where no
+application can be registered. It is a fine-grained GitHub token, a job or installation token,
+or a GitLab project, group or personal access token; a classic GitHub token is refused. purlis
+never renews one (ADR 0128 D9).
+_Avoid_: PAT (for the kind of connection), bot token, service account, sign-in (that is a
+**Forge account**'s)
+
 **Forge registration**:
 What a forge host knows purlis by when a person signs in. On GitHub it is an OAuth app with the
 device flow on; on GitLab it is an OAuth application that is not confidential and signs in with
@@ -689,8 +698,13 @@ machine, or a cluster that makes them on demand. A cluster's is defined once for
 **runner provider** is the code behind one. It belongs to **Project**. A pool's **limits** are the
 numbers that bound its runners where the right value depends on the person's setup, each a plain
 phrase such as "Longest wait for a sign-in"; a number that guards a security boundary stays fixed
-or can only be made stricter, and internal tuning stays in code. Window text says limit, never
-timeout, quota or config.
+or can only be made stricter, and internal tuning stays in code. A pool's **code settings** are
+the person's choices of how its code goes to its runners, such as how many tries a code send
+has: kept per pool on the person's machine, beside its runners, set only by the person on the
+Pool page's Code group or with `purlis pool code`, and never by a chat, which may not even read
+them. A code setting is not a limit, even one with a number: the Code group shows both, each
+with where its value comes from (#9342, #9343). Window text says limit, never timeout,
+quota or config.
 _Avoid_: node pool (that is the cluster's), fleet, cluster (for the pool), warm pool (that is one
 setting of it), runner provider (that is the code)
 
