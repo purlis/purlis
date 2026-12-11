@@ -549,9 +549,11 @@ async fn a_runner_that_exited_ends_the_next_send_and_its_connector_says_how() {
     assert_eq!((stopped.oom_killed, stopped.exit_code), (false, Some(143)));
 }
 
-/// **A window that links after the runner stopped finds it down until `link_back`** (#9344): a
-/// link the relay makes for a window that comes after the stop is down as the others are, in the
-/// last reason the relay was told, and nothing is sent; once the runner links again it lands.
+/// **A link made after the runner stopped is down until `link_back`** (#9344): another window,
+/// open before the stop but holding nothing, dials its project's link at its first send, after
+/// the stop. The relay's link to the runner for it is down as the others are, in the last reason
+/// the relay was told, and nothing is sent; once the runner links again it lands. (A window
+/// opened after the stop is refused before it opens: its own link is down too.)
 #[tokio::test(start_paused = true)]
 async fn a_window_linked_after_the_runner_stopped_is_refused_until_link_back() {
     let world = World::on_paused_time().await;
@@ -560,15 +562,15 @@ async fn a_window_linked_after_the_runner_stopped_is_refused_until_link_back() {
         .await
         .unwrap()
         .expect("sent before the stop");
+    let other = Arc::new(world.on_the_window(World::another_window).await.unwrap());
     world.faults.runner_stops(Stands::Exited(143)).await;
 
-    let other = Arc::new(world.on_the_window(World::another_window).await.unwrap());
     let again = Arc::clone(&other);
     let said = world
         .on_the_window(move |_| again.hold_with_the_code())
         .await
         .unwrap()
-        .expect_err("the runner is down for a window that came after the stop");
+        .expect_err("the runner is down for a link made after the stop");
     assert!(
         said.contains("Runner not linked (the runner's container is not running)"),
         "{said}"
