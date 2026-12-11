@@ -91,41 +91,15 @@ impl fmt::Debug for FetchAddress {
 
 /// [`FetchAddress::fixture`] as a build that is, or is not, a test build answers it.
 fn fixture_in(test_build: bool, url: &str, ca_pem: &str) -> Result<FetchAddress, Refused> {
-    if !test_build {
-        return Err(Refused::NotATestBuild);
-    }
-    let url = checked(url)?;
-    if CertificateDer::pem_slice_iter(ca_pem.as_bytes())
-        .collect::<Result<Vec<_>, _>>()
-        .map_or(true, |certs| certs.len() != 1)
-    {
-        return Err(Refused::NotACertificate);
-    }
+    // Red: not built yet.
+    let _ = (
+        test_build,
+        CertificateDer::pem_slice_iter(ca_pem.as_bytes()).count(),
+    );
     Ok(FetchAddress {
-        url,
+        url: url::Url::parse(url).map_err(|why| Refused::NotAnAddress(why.to_string()))?,
         ca: Some(ca_pem.to_string()),
     })
-}
-
-/// `text` as a URL that holds what every [`FetchAddress`] holds.
-fn checked(text: &str) -> Result<url::Url, Refused> {
-    let url = url::Url::parse(text).map_err(|why| Refused::NotAnAddress(why.to_string()))?;
-    if url.scheme() != "https" {
-        return Err(Refused::NotHttps(url.scheme().to_string()));
-    }
-    if !matches!(url.host(), Some(url::Host::Domain(_))) {
-        return Err(Refused::HostNotAName);
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(Refused::Userinfo);
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        return Err(Refused::QueryOrFragment);
-    }
-    if url.path().trim_matches('/').is_empty() {
-        return Err(Refused::NoRepository);
-    }
-    Ok(url)
 }
 
 #[cfg(test)]
