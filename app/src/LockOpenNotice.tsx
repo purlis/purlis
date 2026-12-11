@@ -59,10 +59,15 @@ function rowOf(unlocked: RepoUnlocked): LockRow {
  */
 const keepsSeen = (): boolean => inTheWindow(commands, "lockWarningShown");
 
+/** How long a warning stays in sight, without a break, before it counts as seen. */
+export const SEEN_AFTER_MS = 3_000;
+
 /**
- * **Seen once in sight** (#9506): `onSeen` is called once its element is in sight in a window
- * that is drawn, and again each time it comes back into sight. A webview with no observer sees
- * nothing this way, so the warning is not used up there.
+ * **Seen once it stayed in sight** (#9506): `onSeen` is called once its element has been in sight,
+ * in a window that is drawn, for {@link SEEN_AFTER_MS} without a break, and again each time it
+ * comes back for as long. Leaving sight starts the count over, so a pane passed by on the way to
+ * another uses up nothing. A webview with no observer sees nothing this way, so the warning is not
+ * used up there.
  */
 function SeenInSight({ onSeen }: { onSeen: () => void }) {
   const at = useRef<HTMLSpanElement>(null);
@@ -74,8 +79,14 @@ function SeenInSight({ onSeen }: { onSeen: () => void }) {
     const element = at.current;
     if (element === null || typeof IntersectionObserver === "undefined") return undefined;
     let inSight = false;
+    let counting: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
-      if (inSight && document.visibilityState !== "hidden") seen.current();
+      if (!inSight || document.visibilityState === "hidden") {
+        clearTimeout(counting);
+        counting = undefined;
+      } else {
+        counting ??= setTimeout(() => seen.current(), SEEN_AFTER_MS);
+      }
     };
     const observer = new IntersectionObserver((entries) => {
       const last = entries.at(-1);
@@ -85,6 +96,7 @@ function SeenInSight({ onSeen }: { onSeen: () => void }) {
     observer.observe(element);
     document.addEventListener("visibilitychange", look);
     return () => {
+      clearTimeout(counting);
       observer.disconnect();
       document.removeEventListener("visibilitychange", look);
     };
@@ -100,8 +112,8 @@ function SeenInSight({ onSeen }: { onSeen: () => void }) {
  * was read, and never on a linked device), **Open repo locks** (Settings › Project, a press per
  * gap), and **Dismiss**. Once the repo reads locked, the core takes it down on every pane.
  *
- * **The day is used up only once the person saw it** (ruling of 2026-12-11, #9506): once it is
- * drawn in sight in a pane, or dismissed, the window tells the core (`lock_warning_shown`), and
+ * **The day is used up only once the person saw it** (ruling of 2026-12-11, #9506): once it has
+ * stayed in sight in a pane for {@link SEEN_AFTER_MS}, or is dismissed, the window tells the core (`lock_warning_shown`), and
  * the rest of the day's chats on the repo say it on their pane head alone. A pane never drawn
  * (its chat closed first, or a chat started it and no one looked) leaves it for the next chat.
  */

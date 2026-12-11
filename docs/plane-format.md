@@ -2109,10 +2109,10 @@ and its tab says so (#3787).
   person from being warned; one that read it would learn which repos are open.
 - **Writes:** when the forge route is given to a chat's run for a repo whose lock has a gap the
   person has not accepted, the chat's pane warns of it unless this file holds today. The day is
-  written only once the person saw the warning: the window drew it in a pane in sight, or the
-  person dismissed it (window-only `lock_warning_shown`; #9506). A route given never writes it,
-  so a chat that closed first, or one a chat started that no one looked at, leaves the warning
-  for the next chat. Each write is whole or not at all (`rewrite::replace`, 0600).
+  written only once the person saw the warning: it stayed in sight in a pane for 3 seconds
+  without a break, or the person dismissed it (window-only `lock_warning_shown`; #9506). A route
+  given never writes it, so a chat that closed first, or one a chat started that no one looked
+  at, leaves the warning for the next chat. Each write is whole or not at all (`rewrite::replace`, 0600).
 - **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
   parsing, or that is a link reads as never warned: one more warning that day, never one fewer.
 - **Tier:** Machine, device-bound, rebuildable — losing it costs a warning given again, nothing

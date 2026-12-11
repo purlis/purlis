@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { commands, type RepoUnlocked } from "./bindings";
@@ -11,6 +11,7 @@ import {
   LockOpenMark,
   LockOpenNotice,
   OPEN_REPO_LOCKS,
+  SEEN_AFTER_MS,
   acceptSaid,
   lockOpenSaid,
 } from "./LockOpenNotice";
@@ -70,6 +71,35 @@ function seenAsked(): unknown[] {
   return asked;
 }
 
+/** Lets `ms` go by on the fake clock. */
+const goBy = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+/** The window hidden, or drawn again. */
+const windowIs = (state: DocumentVisibilityState) =>
+  act(() => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+/** A webview whose observer says what the test tells it of the pane being in sight. */
+class Told {
+  static tell: (inSight: boolean) => void = () => undefined;
+  constructor(private readonly told: IntersectionObserverCallback) {}
+  observe(target: Element) {
+    Told.tell = (isIntersecting) =>
+      this.told(
+        [{ target, isIntersecting } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver,
+      );
+    Told.tell(true);
+  }
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+}
+
 /** A webview whose observer sees every element out of sight: a pane not drawn. */
 class OutOfSight {
   constructor(private readonly told: IntersectionObserverCallback) {}
@@ -92,6 +122,8 @@ afterEach(() => {
   cleanup();
   clearMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   held.unlocked = [];
   askSettingsLink.mockClear();
 });
@@ -148,28 +180,81 @@ describe("LockOpenNotice", () => {
     expect(screen.getByRole("button", { name: OPEN_REPO_LOCKS })).toBeTruthy();
   });
 
-  it("uses up the repo's day once it is drawn in sight, and tells it once", async () => {
+  it("uses up the repo's day once it stayed in sight for 3 seconds, and tells it once", async () => {
+    vi.useFakeTimers();
     const asked = seenAsked();
     held.unlocked = [unlocked()];
     render(<LockOpenNotice plane="/p" session={4} />);
-    await waitFor(() => expect(asked).toEqual([SEEN]));
+    await goBy(SEEN_AFTER_MS - 1);
+    expect(asked).toEqual([]);
+    await goBy(1);
+    expect(asked).toEqual([SEEN]);
     tell(unlocked());
-    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await goBy(SEEN_AFTER_MS);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await goBy(0);
+    expect(asked).toEqual([SEEN]);
+    expect(SEEN_AFTER_MS).toBe(3_000);
+  });
+
+  it("uses up nothing in sight for a second in a window then hidden, and counts over", async () => {
+    vi.useFakeTimers();
+    const asked = seenAsked();
+    held.unlocked = [unlocked()];
+    render(<LockOpenNotice plane="/p" session={4} />);
+    await goBy(1_000);
+    windowIs("hidden");
+    await goBy(SEEN_AFTER_MS * 2);
+    expect(asked).toEqual([]);
+    windowIs("visible");
+    await goBy(SEEN_AFTER_MS - 1);
+    expect(asked).toEqual([]);
+    await goBy(1);
+    expect(asked).toEqual([SEEN]);
+  });
+
+  it("uses up nothing in a pane that left sight after a second, and counts over", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("IntersectionObserver", Told);
+    const asked = seenAsked();
+    held.unlocked = [unlocked()];
+    render(<LockOpenNotice plane="/p" session={4} />);
+    await goBy(1_000);
+    act(() => Told.tell(false));
+    await goBy(SEEN_AFTER_MS * 2);
+    expect(asked).toEqual([]);
+    act(() => Told.tell(true));
+    await goBy(SEEN_AFTER_MS - 1);
+    expect(asked).toEqual([]);
+    await goBy(1);
+    expect(asked).toEqual([SEEN]);
+  });
+
+  it("dismissed at once uses up the day", async () => {
+    vi.useFakeTimers();
+    const asked = seenAsked();
+    held.unlocked = [unlocked()];
+    render(<LockOpenNotice plane="/p" session={4} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await goBy(0);
     expect(asked).toEqual([SEEN]);
   });
 
   it("drawn out of sight uses up nothing until the person dismisses it", async () => {
+    vi.useFakeTimers();
     vi.stubGlobal("IntersectionObserver", OutOfSight);
     const asked = seenAsked();
     held.unlocked = [unlocked()];
     render(<LockOpenNotice plane="/p" session={4} />);
-    await new Promise((done) => setTimeout(done, 20));
+    await goBy(SEEN_AFTER_MS * 2);
     expect(asked).toEqual([]);
-    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(asked).toEqual([SEEN]));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await goBy(0);
+    expect(asked).toEqual([SEEN]);
   });
 
   it("on a linked device offers no accept and uses up nothing", async () => {
+    vi.useFakeTimers();
     const was = { accept: commands.lockGapAccept, seen: commands.lockWarningShown };
     Object.assign(commands, {
       lockGapAccept: windowOnlyResult,
@@ -182,7 +267,7 @@ describe("LockOpenNotice", () => {
       expect(screen.getByText(lockOpenSaid(unlocked()))).toBeTruthy();
       expect(screen.queryByRole("button", { name: acceptSaid(unlocked()) })).toBeNull();
       expect(screen.getByRole("button", { name: OPEN_REPO_LOCKS })).toBeTruthy();
-      await new Promise((done) => setTimeout(done, 20));
+      await goBy(SEEN_AFTER_MS * 2);
       expect(asked).toEqual([]);
     } finally {
       Object.assign(commands, { lockGapAccept: was.accept, lockWarningShown: was.seen });
