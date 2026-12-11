@@ -1424,6 +1424,7 @@ impl Connection {
                         )
                     })?
                     .with_pools_in(self.runners_config())
+                    .named(self.link_name())
             }
             None => {
                 let dial = lock(&self.dial)
@@ -2208,6 +2209,9 @@ pub struct HostLink {
     /// **How that runner stands, as its pool's connector reads it** (D2c of #9337): what a send
     /// whose link ended under it asks first. None asks nothing, as a link of no pool's does.
     stands: Option<RunnerStands>,
+    /// The name the window keeps for the runner it reaches, `<pool>` or `<pool>/<runner>`
+    /// ([`Connection::link_name`]), whose kinds each transfer's line names (#9338).
+    named: Option<String>,
 }
 
 /// **How a pool's runner stands, as its connector reads it** (`docker inspect`'s `State`,
@@ -2830,6 +2834,7 @@ impl HostLink {
             pools_in: None,
             reached,
             stands: None,
+            named: None,
         })
     }
 
@@ -2947,6 +2952,30 @@ impl HostLink {
     fn with_pools_in(mut self, config: Option<PathBuf>) -> HostLink {
         self.pools_in = config;
         self
+    }
+
+    /// This link, kept by the window under `named` ([`Connection::link_name`]).
+    fn named(mut self, named: Option<&str>) -> HostLink {
+        self.named = named.map(str::to_owned);
+        self
+    }
+
+    /// What this link's transfers are told apart by ([`crate::runnercode::transferred_with`]).
+    fn sent_to(&self) -> &str {
+        crate::runnercode::transferred_with(
+            self.reached.as_deref(),
+            self.named.as_deref(),
+            self.pool.as_deref(),
+        )
+    }
+
+    /// **Where this link's transfers go, by kind** (#9338): its pool's and its runner's.
+    fn bound(&self) -> crate::runnercode::Bound {
+        crate::runnercode::bound_of(
+            self.pools_in.as_deref(),
+            self.named.as_deref().or(self.pool.as_deref()),
+            self.reached_runner(),
+        )
     }
 
     /// **This link's pool's limits, as they stand now** (spec #4275): read at each attempt, so a
@@ -3758,6 +3787,7 @@ impl HostLink {
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
     ) -> Result<T, NotSent> {
         let transfer = self.next_transfer();
+        crate::runnercode::said_starting(transfer, self.bound(), self.sent_to());
         let stream = self.stream_for(transfer);
         let SendHeld {
             most,
@@ -3828,6 +3858,7 @@ impl HostLink {
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
     ) -> Result<(T, u64), String> {
         let transfer = self.next_transfer();
+        crate::runnercode::said_starting(transfer, self.bound(), self.sent_to());
         let stream = self.stream_for(transfer);
         let most = self.most_bundle_bytes;
         let asked = ask(Arc::clone(&self.client), transfer);

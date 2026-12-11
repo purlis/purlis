@@ -84,10 +84,11 @@ pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
 pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
-    Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, DispatchRef,
-    DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, HeldNames, NoObjects, Node,
-    NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo,
-    Unanswered, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
+    Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
+    Decision, DispatchRef, DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, HeldNames,
+    NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, RetryRef,
+    TipSource, TouchedRepo, Unanswered, WaitingMerges, follows_gitlab_ci_storage,
+    is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -433,6 +434,11 @@ pub struct ForgeProxy {
     /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
     /// (#8381).
     dispatchable: Option<DispatchableWorkflows>,
+    /// Where the listener reads the CI storage host the project names for a GitLab instance, at
+    /// each redirect it may follow (G9b-I).
+    ci_storage: Option<CiStorageHosts>,
+    /// Where each chat's policy asks whether a merge ask waits on a request it retargets (#9444).
+    waiting_merges: Option<WaitingMerges>,
     /// Told each refusal of a chat that proved itself, of the two kinds a forge refusal is
     /// ([`Refused`]): what Settings › Project › Policy counts under "Would have blocked".
     refusals: Option<RefusalSink>,
@@ -477,8 +483,10 @@ impl ForgeProxy {
             tips: None,
             recorded: None,
             held_heads: None,
+            waiting_merges: None,
             held_names: None,
             dispatchable: None,
+            ci_storage: None,
             refusals: None,
             counted: Mutex::new(HashMap::new()),
             count_window: COUNT_WINDOW,
@@ -672,6 +680,29 @@ impl ForgeProxy {
         self
     }
 
+    /// Where the listener reads the CI storage host the project names for a GitLab instance
+    /// ([`CiStorageHosts`], G9b-I): asked at each redirect of a job log or an artifact, so a host
+    /// the project drops is not followed again. Without it, only gitlab.com's bucket is followed.
+    #[must_use]
+    pub fn with_gitlab_ci_storage(mut self, named: CiStorageHosts) -> Self {
+        self.ci_storage = Some(named);
+        self
+    }
+
+    /// The CI storage host named for the GitLab instance on `host:port` ([`Self::with_gitlab_ci_storage`]),
+    /// asked now; `None` where none is.
+    pub fn gitlab_ci_storage(&self, host: &str, port: u16) -> Option<String> {
+        self.ci_storage.as_ref().and_then(|named| named(host, port))
+    }
+
+    /// Where each chat's policy asks whether a merge ask waits on a request, before an edit that
+    /// moves it to another base ([`WaitingMerges`], #9444): asked at every such edit.
+    #[must_use]
+    pub fn with_waiting_merges(mut self, waiting: WaitingMerges) -> Self {
+        self.waiting_merges = Some(waiting);
+        self
+    }
+
     /// Where a recorded branch the forge no longer lists is told, so its record ends.
     #[must_use]
     pub fn with_gone(mut self, sink: GoneSink) -> Self {
@@ -764,6 +795,9 @@ impl ForgeProxy {
         }
         if let Some(dispatchable) = &self.dispatchable {
             policy = policy.with_dispatchable_workflows(dispatchable.clone());
+        }
+        if let Some(waiting) = &self.waiting_merges {
+            policy = policy.with_waiting_merges(waiting.clone());
         }
         self.policies
             .lock()

@@ -37,6 +37,7 @@ const TREES: &[&str] = &[
     "crates/purlis-core/src/clusterpool",
     "crates/purlis-core/src/runners.rs",
     "crates/purlis-core/src/forge/forwarding.rs",
+    "crates/purlis-core/src/poolcode.rs",
     "crates/purlis-core/src/pools.rs",
     "crates/purlis-core/src/boundedrun.rs",
     "crates/purlis-core/src/profilestore/onrunner.rs",
@@ -299,6 +300,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "CAPABILITIES_MOST_AHEAD",
         Security,
         "bounds what signed or untrusted input can claim",
+    ),
+    (
+        "crates/purlis-core/src/poolcode.rs",
+        "VERSION",
+        Internal,
+        "what the format or a tool holds",
+    ),
+    (
+        "crates/purlis-core/src/poolcode.rs",
+        "AT_MOST",
+        Internal,
+        "the most purlis reads or writes of its own file of each pool's code settings (#9342)",
     ),
     (
         "crates/purlis-core/src/pools.rs",

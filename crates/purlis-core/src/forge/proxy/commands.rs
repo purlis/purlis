@@ -82,8 +82,9 @@ pub(crate) fn is_merge_label(label: &str) -> bool {
 }
 
 /// Whether any line of `text` is one of [`COMMANDS`], or the whole of it is a merge label. A label
-/// quick action is not read here: on GitLab every quick action is refused ([`has_quick_action`]). GitLab deletes every `\r` before it reads quick actions
-/// (`content.delete!("\r")`), so the text is read as written and with every `\r` removed.
+/// quick action is not read here: on GitLab, [`has_quick_action`] refuses one that names a merge
+/// label. GitLab deletes every `\r` before it reads quick actions (`content.delete!("\r")`), so
+/// the text is read as written and with every `\r` removed.
 pub fn has_merge_command(text: &str) -> bool {
     has_merge_command_as_written(text)
         || (text.contains('\r') && has_merge_command_as_written(&text.replace('\r', "")))
@@ -107,36 +108,190 @@ fn has_merge_command_as_written(text: &str) -> bool {
     })
 }
 
-/// The quick actions that set labels. Their arguments are not parsed (GitLab's reading of them
-/// has too many forms: punctuation, zero-width marks, ids, several words), so each is refused
-/// whatever follows its name, and labels are set through the API's `labels` field instead.
+/// The quick actions that set labels. Any of them followed by anything but a space or the line's
+/// end is refused (`/label~x`, `/label\u{200b}~x`): GitLab's reading of a label list has too many
+/// forms to guess at, so only [`label_args`]' strict one is carried.
 const LABEL_ACTIONS: &[&str] = &["label", "unlabel", "relabel"];
 
-/// Whether any line of `text` is a GitLab quick action: a `/` and a word at the start of a line.
-/// Lines end at every break in [`LINE_BREAKS`], not only GitLab's `\n`, so no line is skipped. GitLab ignores one in a code block, but the proxy refuses it there too: a fence is
-/// not worth reading to be right about.
+/// Whether `text` holds a GitLab quick action a chat may not write (G9b-C, the person's ruling of
+/// 2026-12-10, #7795). An action that only changes the item it is written on is carried:
+///
+/// - `/label` and `/unlabel` with labels by name, `~bug` or `~"needs review"` ([`label_args`]);
+/// - `/assign_reviewer`, or its alias `/reviewer`, with `@username`s ([`is_username`]);
+/// - `/estimate` with a duration, `1d 4h` ([`is_duration`]).
+///
+/// Every other action is refused, `/milestone` included: GitLab finds a `%name` among the
+/// project's milestones and its groups', and the text cannot say which one it names. So is an
+/// allowed action whose arguments the strict reading does not take.
+///
+/// Every line is read, a line in a code block, an HTML block or a `>>>` quote included: GitLab's
+/// readers of a text's blocks differ from one version to the next and from any reading here, so a
+/// line one of them skips may be one another runs. Lines end at every break in [`LINE_BREAKS`],
+/// and the text is read again with every `\r` deleted, as GitLab deletes them
+/// (`content.delete!("\r")`). A line is read past its indent and any list or quote markers
+/// ([`past_markers`]).
 pub(crate) fn has_quick_action(text: &str) -> bool {
-    has_quick_action_as_written(text)
-        || (text.contains('\r') && has_quick_action_as_written(&text.replace('\r', "")))
+    has_refused_line(text) || (text.contains('\r') && has_refused_line(&text.replace('\r', "")))
 }
 
-fn has_quick_action_as_written(text: &str) -> bool {
-    text.split(LINE_BREAKS).any(|line| {
-        line.trim_start().strip_prefix('/').is_some_and(|rest| {
-            // GitLab folds case with Unicode rules before it matches (a Kelvin sign is a `k`), so
-            // the word is read as Unicode letters and digits, and a non-ASCII one is refused.
-            let word: String = rest
+fn has_refused_line(text: &str) -> bool {
+    text.split(LINE_BREAKS)
+        .any(|line| is_refused_action(past_markers(line)))
+}
+
+/// `line` past its indent and any Markdown list or quote markers before its text (`- `, `* `,
+/// `+ `, `1. `, `1) `, `>`, and a task's `[ ]` or `[x]`), so a quick action a list item or a quote
+/// opens with is read as one.
+fn past_markers(line: &str) -> &str {
+    let mut rest = line.trim_start();
+    loop {
+        let after = if let Some(after) = rest.strip_prefix('>') {
+            after
+        } else if let Some(after) = rest
+            .strip_prefix(['-', '*', '+'])
+            .filter(|after| after.starts_with(char::is_whitespace))
+        {
+            after
+        } else if let Some(after) = rest
+            .strip_prefix(|c: char| c.is_ascii_digit())
+            .map(|after| after.trim_start_matches(|c: char| c.is_ascii_digit()))
+            .and_then(|after| after.strip_prefix(['.', ')']))
+            .filter(|after| after.starts_with(char::is_whitespace))
+        {
+            after
+        } else if let Some(after) = ["[ ]", "[x]", "[X]", "[~]"]
+            .iter()
+            .find_map(|box_| rest.strip_prefix(box_))
+            .filter(|after| after.starts_with(char::is_whitespace))
+        {
+            after
+        } else {
+            return rest;
+        };
+        rest = after.trim_start();
+    }
+}
+
+/// Whether `line` is a quick action that is not carried. A line is one when, past its indent, it
+/// is a `/` and a word (Unicode letters, digits and `_`, as GitLab folds case with Unicode rules
+/// before it matches) followed by whitespace or its end.
+fn is_refused_action(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix('/') else {
+        return false;
+    };
+    let len: usize = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .map(char::len_utf8)
+        .sum();
+    let (word, args) = rest.split_at(len);
+    if word.is_empty() {
+        return false;
+    }
+    let word = word.to_lowercase();
+    if !args.chars().next().is_none_or(char::is_whitespace) {
+        return LABEL_ACTIONS.contains(&word.as_str());
+    }
+    // A word that is not ASCII may fold to one on the list (a Kelvin sign is a `k`): refused.
+    !(word.is_ascii() && is_carried(&word, args))
+}
+
+/// Whether the action `word` (lower case) is carried with `args`: one space, then arguments its
+/// reading takes, at least one.
+fn is_carried(word: &str, args: &str) -> bool {
+    let Some(args) = args.strip_prefix(' ') else {
+        return false;
+    };
+    let mut words = args.split(' ').filter(|w| !w.is_empty()).peekable();
+    match word {
+        "label" | "unlabel" => label_args(args),
+        "assign_reviewer" | "reviewer" => words.peek().is_some() && words.all(is_username),
+        "estimate" => words.peek().is_some() && words.all(is_duration),
+        _ => false,
+    }
+}
+
+/// Whether `args` is one or more labels by name, each `~name` (ASCII letters, digits, `_` and
+/// `-`) or `~"name"` (those and spaces and `:`, for a scoped label), neither opening with a digit,
+/// which GitLab may read as an id, apart by spaces, and none a label a bot merges on. A project's
+/// prefix (`grp/proj~x`), a label by id (`~17`), a comma, punctuation GitLab may leave off
+/// (`~x.`) and anything else are refused.
+fn label_args(args: &str) -> bool {
+    let mut rest = args.trim_start_matches(' ');
+    if rest.is_empty() || is_merge_label(args) {
+        return false;
+    }
+    while !rest.is_empty() {
+        let Some(after) = rest.strip_prefix('~') else {
+            return false;
+        };
+        let (name, after) = if let Some(quoted) = after.strip_prefix('"') {
+            let Some(close) = quoted.find('"') else {
+                return false;
+            };
+            let name = &quoted[..close];
+            if name.trim().is_empty()
+                || name.starts_with(|c: char| c.is_ascii_digit())
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | ':'))
+            {
+                return false;
+            }
+            (name, &quoted[close + 1..])
+        } else {
+            let end = after.find(' ').unwrap_or(after.len());
+            let name = &after[..end];
+            if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '-')
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                return false;
+            }
+            (name, &after[end..])
+        };
+        if is_merge_label(name) || !(after.is_empty() || after.starts_with(' ')) {
+            return false;
+        }
+        rest = after.trim_start_matches(' ');
+    }
+    true
+}
+
+/// Whether `word` is `@username` in GitLab's shape: ASCII letters, digits, `_`, `.` and `-`,
+/// opening with neither `.` nor `-` and not ending with `.`. A group's path (`@grp/sub`), an
+/// email, `@all` and a bare name are refused.
+fn is_username(word: &str) -> bool {
+    word.strip_prefix('@').is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            && !name.ends_with('.')
+            && name
                 .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            !word.is_empty()
-                && (LABEL_ACTIONS.contains(&word.to_lowercase().as_str())
-                    || rest[word.len()..]
-                        .chars()
-                        .next()
-                        .is_none_or(char::is_whitespace))
-        })
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            && !name.eq_ignore_ascii_case("all")
     })
+}
+
+/// Whether `word` is a duration as GitLab's time tracking writes one: one or more groups of up to
+/// six digits and a unit, `mo`, `w`, `d`, `h` or `m` (`1h30m`).
+fn is_duration(word: &str) -> bool {
+    let mut rest = word;
+    while !rest.is_empty() {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || digits > 6 {
+            return false;
+        }
+        rest = &rest[digits..];
+        rest = match rest.strip_prefix("mo") {
+            Some(after) => after,
+            None => match rest.strip_prefix(['w', 'd', 'h', 'm']) {
+                Some(after) => after,
+                None => return false,
+            },
+        };
+    }
+    !word.is_empty()
 }
 
 /// A body that was read.

@@ -143,6 +143,8 @@ import {
   GITLAB_ACCESS_VIEW,
   DEVICES_TITLE,
   DEVICES_VIEW,
+  workTitle,
+  workView,
   type AskedBy,
   type Direction,
   isOneJob,
@@ -2752,6 +2754,18 @@ export function catalogue(now: Now): Offer[] {
           title: changesTitle(workspace),
         }),
         note: `${workspace}: each cross-repo change, each member's request and its checks.`,
+      });
+    }
+    // Its Work view (W6, #737), for the workspace in front of the operator: a view tab keyed by
+    // the workspace and filed on its strip, which reads what the item cache already holds.
+    if (workspace === now.focused) {
+      offers.push({
+        ...can(`workspace.work:${workspace}`, "Open work", {
+          verb: "openView",
+          view: workView(workspace),
+          title: workTitle(workspace),
+        }),
+        note: `${workspace}: its repos' issues, and the chats working on each.`,
       });
     }
     // LIVE or LOCAL (charter-app#301): the row says which way it goes, and asks before it does.

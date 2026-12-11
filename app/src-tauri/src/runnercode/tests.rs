@@ -1981,3 +1981,335 @@ fn a_send_made_again_whole_keeps_that_the_runner_may_have_taken_it() {
     assert!(not_sent.reached, "{not_sent:?}");
     assert!(!not_sent.refused, "{not_sent:?}");
 }
+
+/// A runner's host that notes the number of each code transfer it is asked to take, and is
+/// otherwise `inner`.
+#[derive(Clone)]
+struct NotingTransfers {
+    inner: Hosting,
+    transfers: Arc<std::sync::Mutex<Vec<u64>>>,
+}
+
+impl purlis_host::protocol::session::Host for NotingTransfers {
+    async fn call(
+        &self,
+        command: purlis_host::protocol::session::Command,
+        peer: &purlis_host::protocol::session::Peer,
+    ) -> Result<purlis_host::protocol::session::Answer, Refusal> {
+        if let purlis_host::protocol::session::Command::TakeCode { transfer, .. } = &command {
+            self.transfers.lock().unwrap().push(*transfer);
+        }
+        self.inner.call(command, peer).await
+    }
+
+    async fn elicits_a_secret(&self, chat: &str, ask: &str) -> bool {
+        self.inner.elicits_a_secret(chat, ask).await
+    }
+
+    async fn link_ended(&self, peer: &purlis_host::protocol::session::Peer) {
+        self.inner.link_ended(peer).await;
+    }
+
+    fn answered(&self, word: &'static str, waited: std::time::Duration, ran: std::time::Duration) {
+        self.inner.answered(word, waited, ran);
+    }
+
+    async fn subscribe(
+        &self,
+        since: purlis_host::protocol::session::Since,
+        peer: &purlis_host::protocol::session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<purlis_host::protocol::session::Pushed>, Refusal> {
+        self.inner.subscribe(since, peer).await
+    }
+}
+
+/// What a test's log holds, as the window's log would.
+#[derive(Clone, Default)]
+struct Logged(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logged {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logged {
+    type Writer = Logged;
+    fn make_writer(&'a self) -> Logged {
+        self.clone()
+    }
+}
+
+/// **The window logs, for each transfer it starts, the pool's kind and the runner's** (#9338,
+/// D9.1, D9.2): only the desktop knows them, so its line is what says whether a send that died
+/// went to a fresh, kept or successor runner, and of which kind of pool, joined to the runner's
+/// own lines by the transfer number they all carry.
+#[test]
+fn a_send_logs_its_pool_and_runner_kind() {
+    let world = World::new();
+    let config = tempfile::tempdir().unwrap();
+    let path = purlis_core::machine::dir(config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        serde_json::json!({
+            "version": 1,
+            "pools": [{
+                "name": "builds",
+                "kind": "docker",
+                "image": "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            }],
+            "runners": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let runner = NotingTransfers {
+        inner: Hosting::running_with(
+            crate::sessionhost::Composes::as_the_tests_ship(),
+            StandIns::default(),
+        )
+        .keeping_projects_in(world.projects.clone())
+        .moving_code_with(purlis_core::codelink::Moves::in_home(
+            world.projects.parent().unwrap().to_path_buf(),
+        )),
+        transfers: Arc::default(),
+    };
+    let window = crate::hostedsessions::tests::in_memory_with_a_runner(
+        runner.inner.clone(),
+        runner.clone(),
+        &world._runtime,
+    );
+    window.runners_in(config.path().to_path_buf());
+    // A runner of its own: whether this run moved code with a runner before is the process's,
+    // and no other test sends to this one.
+    let sessions = HostedSessions::on_a_pools_runner(
+        window.to_a_pool("builds/fresh-9338000000000001"),
+        &world.root,
+    );
+    let logged = Logged::default();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(logged.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .finish(),
+    );
+
+    sessions
+        .link_of_a_start_in_a_test()
+        .expect("held, its code sent");
+
+    let asked = runner.transfers.lock().unwrap().clone();
+    assert!(!asked.is_empty(), "the runner was sent the code");
+    let said = String::from_utf8_lossy(&logged.0.lock().unwrap()).into_owned();
+    for transfer in asked {
+        let line = said
+            .lines()
+            .find(|line| {
+                line.contains("purlis::code_transfer")
+                    && line
+                        .split_whitespace()
+                        .any(|word| word == format!("transfer={transfer}"))
+            })
+            .unwrap_or_else(|| panic!("no line of transfer {transfer} in:\n{said}"));
+        assert!(line.contains("pool_kind=\"docker\""), "{line}");
+        assert!(line.contains("runner_kind=\"fresh\""), "{line}");
+        let run = line
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix("run="))
+            .unwrap_or_else(|| panic!("no run in {line}"));
+        assert!(
+            run.len() == 17
+                && run.starts_with('r')
+                && run[1..].bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{line}"
+        );
+    }
+    let started: Vec<&str> = said
+        .lines()
+        .filter(|line| line.contains("this window started a code transfer"))
+        .collect();
+    for (at, line) in started.iter().enumerate() {
+        assert_eq!(
+            line.contains("transferred_before=false"),
+            at == 0,
+            "only this run's first transfer with the runner reads as its first: {line}"
+        );
+    }
+}
+
+/// **A transfer's kinds, row by row** (#9338): each kind of pool and of runner the window's line
+/// names, read from one `runners.json`: `fresh` by the runner's name only, never the pool's, and
+/// `unknown` where the file cannot be read or keeps no such pool or runner.
+#[cfg(unix)]
+#[test]
+fn a_transfer_names_each_kind_of_pool_and_runner() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let runner = |name: &str, n: u8| {
+        serde_json::json!({
+            "name": name, "pool": "docker", "container": format!("{n:x}").repeat(64),
+            "image": IMAGE, "user": "10001:10001", "home": "/nonexistent-home/purlis",
+            "device": format!("01JB0RUNNER000000000000000{n}"),
+            "key": format!("{n}{n}").repeat(32), "paired": 1,
+        })
+    };
+    let mut successor = runner("builds-01234567", 2);
+    successor["of"] = "builds".into();
+    let file = serde_json::json!({
+        "version": 1,
+        "pools": [
+            { "name": "builds", "kind": "docker", "image": IMAGE },
+            { "name": "fresh-builds", "kind": "docker", "image": IMAGE },
+            {
+                "name": "remote", "kind": "remote-docker", "image": IMAGE,
+                "route": "ssh://me@runners.example/var/run/docker.sock",
+                "pin": {
+                    "hostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINiGzfjDDJsgYLYCmdkf8Fel9sE6Ma14Y2+c33Y/qZ2n",
+                    "engine": "engine-b",
+                },
+            },
+            {
+                "name": "team", "kind": "cluster", "kubeconfig": "/nonexistent-home/.kube/config",
+                "context": "team", "pool": "default", "namespace": "ada",
+                "operatorKey": format!("ed25519:{}", "ab".repeat(32)),
+                "cluster": "3e9a4b2c-7d10-4f5e-8a6b-9c0d1e2f3a4b",
+                "holds": ["/opt/homebrew/bin/kubectl"],
+            },
+        ],
+        "runners": [
+            runner("builds", 1),
+            successor,
+            runner("fresh-builds", 3),
+            runner("remote", 4),
+            {
+                "name": "team", "pool": "cluster", "namespace": "ada", "claim": "team-1",
+                "claimUid": "6f1c2b8e-0f43-4c2e-9d7a-1b2c3d4e5f60",
+                "requester": "ada@example.com", "pod": "team-1",
+                "device": "01JB0RUNNER0000000000000005", "key": "55".repeat(32),
+                "paired": 1_800_000_000_u64,
+            },
+        ],
+    });
+    let keep = |config: &Path, text: &str| {
+        let path = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let kept = tempfile::tempdir().unwrap();
+    keep(kept.path(), &file.to_string());
+    let unreadable = tempfile::tempdir().unwrap();
+    keep(unreadable.path(), "not as purlis writes it");
+    let bound = |pool: &'static str, runner: &'static str| super::Bound { pool, runner };
+
+    let rows = [
+        (
+            "kept",
+            Some(kept.path()),
+            Some("builds"),
+            Some("builds"),
+            bound("docker", "kept"),
+        ),
+        (
+            "successor",
+            Some(kept.path()),
+            Some("builds"),
+            Some("builds-01234567"),
+            bound("docker", "successor"),
+        ),
+        (
+            "fresh",
+            Some(kept.path()),
+            Some("team/fresh-01m7hnda"),
+            None,
+            bound("cluster", "fresh"),
+        ),
+        (
+            "cluster",
+            Some(kept.path()),
+            Some("team"),
+            None,
+            bound("cluster", "kept"),
+        ),
+        (
+            "remote-docker",
+            Some(kept.path()),
+            Some("remote"),
+            None,
+            bound("remote-docker", "kept"),
+        ),
+        (
+            "a pool named fresh-",
+            Some(kept.path()),
+            Some("fresh-builds"),
+            None,
+            bound("docker", "kept"),
+        ),
+        (
+            "a runner not kept",
+            Some(kept.path()),
+            Some("builds"),
+            Some("builds-gone"),
+            bound("docker", "unknown"),
+        ),
+        (
+            "a pool not kept",
+            Some(kept.path()),
+            Some("gone"),
+            None,
+            bound("unknown", "unknown"),
+        ),
+        (
+            "an unreadable runners.json",
+            Some(unreadable.path()),
+            Some("builds"),
+            Some("builds-01234567"),
+            bound("unknown", "unknown"),
+        ),
+        (
+            "a link to no pool",
+            Some(kept.path()),
+            None,
+            None,
+            bound("none", "none"),
+        ),
+    ];
+    assert_eq!(
+        purlis_core::runners::pools(kept.path())
+            .expect("the file is read as written")
+            .len(),
+        3
+    );
+    for (row, pools_in, named, reached, expected) in rows {
+        assert_eq!(super::bound_of(pools_in, named, reached), expected, "{row}");
+    }
+}
+
+/// **A runner this run moved code with reads so, and one made again under its name does not**
+/// (#9338): the window tells them apart by the runner and the key its host proved.
+#[test]
+fn a_runner_made_again_under_its_name_reads_as_not_transferred_before() {
+    let before =
+        |reached| super::transferred_before(super::transferred_with(reached, Some("builds"), None));
+    assert!(!before(Some("builds/builds@9338aa")), "the first send");
+    assert!(before(Some("builds/builds@9338aa")), "the second");
+    assert!(
+        !before(Some("builds/builds@9338bb")),
+        "the runner made again, its key new"
+    );
+    assert_eq!(
+        super::transferred_with(None, Some("builds/fresh-9338"), Some("builds")),
+        "builds/fresh-9338",
+        "a link whose host said nothing is told by its name"
+    );
+}

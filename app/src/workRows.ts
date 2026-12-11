@@ -1,0 +1,102 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import type { WorkChat, WorkModel, WorkRow, WorkVisibility } from "./bindings";
+
+/**
+ * **What the Work view says of its model** (W6, #737; `WorkView.tsx`): the rows of one state,
+ * how many of how many it shows, and each row's words. Pure, so the view, its stories and its
+ * tests read one copy.
+ */
+
+/** Which of the two lists the view shows: the open items or the closed ones. */
+export type WorkShown = "open" | "closed";
+
+/** The rows of `shown`'s state, in the model's order (the latest changed first). */
+export function rowsShown(model: WorkModel, shown: WorkShown): WorkRow[] {
+  return model.rows.filter((row) => row.state === shown);
+}
+
+/** How many items of `shown`'s state there are, before the model's cap. */
+export function totalOf(model: WorkModel, shown: WorkShown): number {
+  return shown === "open" ? model.open_total : model.closed_total;
+}
+
+/**
+ * **"200 of 431"**, where the model left some of `shown`'s items out (its cap is 200 of each
+ * state): `undefined` where it holds them all.
+ */
+export function cappedSaid(model: WorkModel, shown: WorkShown): string | undefined {
+  const drawn = rowsShown(model, shown).length;
+  const total = totalOf(model, shown);
+  return drawn < total ? `${drawn} of ${total}` : undefined;
+}
+
+/** A repo as its people name it: `acme/api` for `github:github.com/acme/api`. */
+export function repoSaid(repo: string): string {
+  const place = repo.slice(repo.indexOf(":") + 1);
+  const path = place.indexOf("/");
+  return path === -1 ? place : place.slice(path + 1);
+}
+
+/** An item as its people name it: `acme/api#12`, or a GitLab epic's `team&5`. */
+export function keySaid(row: WorkRow): string {
+  return row.key.startsWith(row.repo)
+    ? `${repoSaid(row.repo)}${row.key.slice(row.repo.length)}`
+    : row.key;
+}
+
+/**
+ * **Who can read an item's repo, in a word**, as the forge said it (`null` before the fill read
+ * the repo). Unknown is said as unknown: it is never drawn as private, nor as public.
+ */
+export function visibilitySaid(visibility: WorkVisibility | null): string {
+  return visibility ?? "visibility unknown";
+}
+
+/** A milestone, with its due day where it has one. */
+export function milestoneSaid(row: WorkRow): string {
+  const milestone = row.milestone;
+  if (milestone === null) return "";
+  return milestone.due === null ? milestone.title : `${milestone.title}, due ${milestone.due}`;
+}
+
+/** When the forge last changed an item: its day, as the forge's clock says it (UTC). */
+export function updatedSaid(stamp: string): string {
+  return /^\d{4}-\d{2}-\d{2}/.exec(stamp)?.[0] ?? stamp;
+}
+
+/** A linked chat's name: its own where this app has it open. */
+export function chatSaid(chat: WorkChat): string {
+  if (chat.name === null) return "a chat not open here";
+  return chat.branch === null ? chat.name : `${chat.name} (${chat.branch})`;
+}
+
+/** Whether a press on a linked chat can bring it to the front: it is open in this app. */
+export function chatShows(chat: WorkChat): chat is WorkChat & { session: number } {
+  return chat.open && chat.session !== null;
+}
+
+/** The repos the forge hasn't answered for yet, in a sentence; `undefined` where there are none. */
+export function unreadSaid(unread: readonly string[]): string | undefined {
+  if (unread.length === 0) return undefined;
+  const names = unread.map(repoSaid);
+  const list =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `Not read from the forge yet: ${list}. Their items are listed once purlis has read them.`;
+}
+
+/** What the view says when there is nothing to list at all. */
+export function emptySaid(model: WorkModel): { headline: string; body: string } {
+  if (model.unread.length > 0)
+    return {
+      headline: "Not read from the forge yet",
+      body: "purlis reads each repo's issues from its forge in the background, more often while this view is open. They're listed here once it has.",
+    };
+  return {
+    headline: "No issues in this workspace's repos",
+    body: "The forge listed none for its repos, or none of its repos is on GitHub or GitLab.",
+  };
+}

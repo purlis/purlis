@@ -89,6 +89,23 @@ impl MergeHolds {
         self.prune();
     }
 
+    /// **Whether a merge ask waits on request `number` of `repo` on the forge at `host` and
+    /// `port`**, by any chat (#9444): what the forge route asks before it carries a chat's
+    /// retarget of it. A forge's host names its port where it is not 443 (`host:8443`). The repo
+    /// and host are compared in any case; an ask whose forge is not known counts, whatever its
+    /// host.
+    pub fn waits_on(&self, host: &str, port: u16, repo: &str, number: u64) -> bool {
+        let with_port = format!("{host}:{port}");
+        self.holds.every().iter().any(|one| {
+            one.key.number == number
+                && one.key.repo.as_str().eq_ignore_ascii_case(repo)
+                && self.forge_of(one.session, &one.key).is_none_or(|on| {
+                    on.forge.host.eq_ignore_ascii_case(&with_port)
+                        || (port == 443 && on.forge.host.eq_ignore_ascii_case(host))
+                })
+        })
+    }
+
     /// The forge an ask for `key` was raised on, by any chat.
     fn forge_for(&self, key: &MergeKey) -> Option<OnForge> {
         self.on
@@ -898,10 +915,12 @@ pub fn pressed(
         }
     }
     held.chats().asks_may_have_moved();
-    merged
+    // A merge into another base than the ask's is said as loudly as a refusal (#9444).
+    merged.and_then(|elsewhere| elsewhere.map_or(Ok(()), Err))
 }
 
-/// [`pressed`] in `project`, through the forge `backend_of` makes the client of.
+/// [`pressed`] in `project`, through the forge `backend_of` makes the client of: `Some` sentence
+/// where it merged into another base than the ask's ([`merged_elsewhere`]).
 #[allow(clippy::too_many_arguments)]
 fn pressed_in(
     project: &dyn Project,
@@ -912,7 +931,7 @@ fn pressed_in(
     seen: Seen,
     digest: &str,
     backend_of: &dyn Fn(&OnForge) -> Box<dyn ForgeBackend>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let (now, facts, refreshed) = reread(project, session, repo, number, head, Reread::Presses)?;
     // A moved head or base is another ask, which the person has not been shown (Q242).
     if refreshed == Refreshed::Moved {
@@ -963,6 +982,15 @@ impl mergehold::MergeForge for Marked<'_> {
     fn enqueue_at(&self, key: &MergeKey, squash: bool) -> Result<mergehold::Merged, String> {
         self.forge.enqueue_at(key, squash)
     }
+
+    fn land(
+        &self,
+        key: &MergeKey,
+        squash: bool,
+        act: mergehold::LandAs,
+    ) -> Result<mergehold::Merged, mergehold::NotMerged> {
+        self.forge.land(key, squash, act)
+    }
 }
 
 /// What View changes says where the forge has the request at another head or base than its
@@ -997,7 +1025,8 @@ pub(crate) fn answered(project: &dyn Project, session: u32, merge: bool) {
 
 /// The press of chat `session`'s ask in `holds`, shown `seen`, through the forge its repo is on,
 /// which `backend_of` makes the client of: the forge's own, in the app. `marked` is called once
-/// the ask is marked as being performed ([`Marked`]).
+/// the ask is marked as being performed ([`Marked`]). `Some` sentence where it merged into
+/// another base than the ask's ([`merged_elsewhere`]).
 #[allow(clippy::too_many_arguments)]
 fn press(
     holds: &MergeHolds,
@@ -1008,7 +1037,7 @@ fn press(
     seen: Seen,
     backend_of: &dyn Fn(&OnForge) -> Box<dyn ForgeBackend>,
     marked: &dyn Fn(),
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let (key, on) = waiting(holds, session, repo, number, head)?;
     let backend = backend_of(&on);
     let forge = Marked {
@@ -1026,7 +1055,29 @@ fn press(
     holds.prune();
     let (_, merged) = pressed?;
     tracing::info!("purlis: chat {session}'s held merge was pressed: {merged:?}");
-    Ok(())
+    // A retarget raced the press (#9444): it merged, into a base the person was not asked of.
+    if let mergehold::Merged::NowInto { base } = &merged {
+        tracing::error!(
+            "purlis: chat {session}'s held merge of #{number} in {repo} merged into {}, not {} \
+             as it was asked",
+            base.as_str(),
+            key.base.as_str()
+        );
+        return Ok(Some(merged_elsewhere(&key.base, base)));
+    }
+    Ok(None)
+}
+
+/// **What the person is told where a press merged into another base than the ask's** (#9444):
+/// the merge happened, so it is said as a surprise to act on, never as a refusal.
+fn merged_elsewhere(was: &Base, now: &Base) -> String {
+    format!(
+        "Merged, but into {}, not {} as you were asked: its base was changed just before the \
+         merge. Check that branch on the forge, and revert the merge there if it should not be \
+         in it.",
+        now.as_str(),
+        was.as_str()
+    )
 }
 
 /// The waiting ask a press names, and the forge its repo is on.

@@ -2823,6 +2823,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::runners::NOT_WARMED_FILE),
                 Access::ReadWrite,
             );
+            // Each pool's code settings (#9342, D3): the person's alone, denied as they are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::poolcode::FILE),
+                Access::ReadWrite,
+            );
             // The runners a removal left on another engine (#2587): denied as they are.
             deny(
                 Class::HumanPowers,

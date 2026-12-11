@@ -57,13 +57,21 @@ pub enum Refusal {
     /// A milestone (`milestoneId`) the forge does not place in the repo of the issue or pull
     /// request the mutation writes: one it cannot place, or another repo's (#8360).
     MilestoneNotCarried,
+    /// **A request moved to another base while a merge ask waits on it** (#9444): GitHub's
+    /// `PATCH pulls/{n}` with `base` or `updatePullRequest` with `baseRefName`, GitLab's `PUT
+    /// merge_requests/{iid}` with `target_branch` or `mergeRequestUpdate` with `targetBranch`.
+    /// The person's press merges at the base the ask was raised at, and neither forge's merge
+    /// call can be held to a base, so a retarget then could merge into a base the person never
+    /// approved. One whose request purlis cannot name is refused too.
+    RetargetWhileAsked,
     /// A pull request or issue edit by GraphQL that asks for more than the REST write does
     /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
     /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
     /// `CLOSED`, or no one pull request; or a mutation that sets assignees, which no route of a
-    /// chat's carries. On GitLab, a `mergeRequestSetReviewers` that replaces or removes reviewers
-    /// or names one that is no username, and a key either merge request mutation of G9b-F does
-    /// not take.
+    /// chat's carries; or one that requests reviews (`requestReviews`, `requestReviewsByLogin`),
+    /// which REST's `POST pulls/{n}/requested_reviewers` carries adding only (part of #7795).
+    /// On GitLab, a `mergeRequestSetReviewers` that replaces or removes reviewers or names one
+    /// that is no username, and a key either merge request mutation of G9b-F does not take.
     GraphqlEditNotCarried,
     /// Approving or reviewing in a way that counts toward a merge.
     Approval,
@@ -168,6 +176,77 @@ pub enum Refusal {
     /// A workflow dispatch (`POST actions/workflows/{id}/dispatches`) whose `ref` is not a branch
     /// this chat owns, and why (#8381).
     WorkflowDispatch(DispatchRef),
+    /// A GitLab job's or pipeline's retry (`POST jobs/{id}/retry`, `POST pipelines/{id}/retry`)
+    /// whose ref is not a branch this chat owns, and why (G9b-D, part of #7795).
+    CiRetry(RetryRef),
+}
+
+/// **Why a GitLab retry was refused** (G9b-D, the person's ruling of 2026-12-10 on #7795): the
+/// route carries a job's or a pipeline's retry only where GitLab says it ran on a branch of the
+/// chat's own project that the chat owns, decided as a workflow dispatch decides its branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryRef {
+    /// GitLab did not say which ref the job or pipeline ran on: no such job or pipeline in this
+    /// project (one of another project's), or the forge could not be asked.
+    Unread,
+    /// It ran on a tag, a merge request's ref or anything else that is not a branch.
+    NotABranch,
+    /// It ran on the repo's default branch.
+    DefaultBranch,
+    /// It ran on a protected branch.
+    Protected,
+    /// It ran on a branch this chat does not own at the forge's tip now.
+    NotOwned,
+    /// It ran on a branch this chat owns, at a commit that is not the one the chat owns there
+    /// now (an earlier one), or GitLab did not say which commit it ran on.
+    NotTheOwnedCommit,
+}
+
+impl RetryRef {
+    /// What the chat is told: why, and what would be carried.
+    #[must_use]
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::Unread => {
+                "a chat retries a job or a pipeline only where GitLab says which branch of this project it ran on; this one GitLab did not place in this project, or could not be asked about (try again)"
+            }
+            Self::NotABranch => {
+                "a chat retries a job or a pipeline only when it ran on a branch, never on a tag or a merge request's ref; push a branch and let its pipeline run"
+            }
+            Self::DefaultBranch => {
+                "a chat never retries a job or a pipeline of the default branch: that is the person's to run, from the forge or the window"
+            }
+            Self::Protected => {
+                "a chat never retries a job or a pipeline of a protected branch: that is the person's to run"
+            }
+            Self::NotOwned => {
+                "a chat retries a job or a pipeline only on a branch this chat owns: one it pushed, at the tip it pushed (push first; if the branch moved since, push again), or one the person pushed for it, held in this chat's own branch folder at that very commit. Another chat's branch, or nobody's, is the person's to run"
+            }
+            Self::NotTheOwnedCommit => {
+                "a chat retries a job or a pipeline only at the commit it owns on its branch: one that ran on an earlier commit of the branch, or on a commit GitLab did not name, is the person's to run. Push the branch and retry the pipeline its tip ran"
+            }
+        }
+    }
+}
+
+/// **A GitLab job or pipeline a retry names** (G9b-D): what [`ObjectRepo::ci_ref`] is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CiObject {
+    Job(u64),
+    Pipeline(u64),
+}
+
+/// **The ref a GitLab job or pipeline ran on**, as GitLab says it ([`ObjectRepo::ci_ref`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiRef {
+    /// The ref's name as GitLab gives it: a branch's name, a tag's, or `refs/merge-requests/…`.
+    pub name: String,
+    /// Whether GitLab says the ref is a tag.
+    pub tag: bool,
+    /// The commit GitLab says it ran on (a pipeline's `sha`, a job's `commit.id`), or `None`
+    /// where the answer names no whole commit id. A retry is carried only where this is the tip
+    /// the chat owns ([`RetryRef::NotTheOwnedCommit`]).
+    pub sha: Option<String>,
 }
 
 /// **Why a workflow dispatch was refused** (#8381): the route carries GitHub's
@@ -214,14 +293,17 @@ impl Refusal {
     pub fn advice(self) -> Option<&'static str> {
         match self {
             Self::QuickAction => Some(
-                "set labels through the API's labels field, not a /label, /unlabel or /relabel line, and leave other quick actions out of the text",
+                "of GitLab's quick actions only /label and /unlabel with labels by name (~bug, ~\"needs review\"), /assign_reviewer or /reviewer with @usernames, and /estimate with a duration (1d 4h) are carried, one action to a line: leave every other one out of the text, set a milestone through the API's milestone_id, and set other labels through the API's labels field",
             ),
             Self::LabelById => Some("name labels in the API's labels field, not by id"),
+            Self::RetargetWhileAsked => Some(
+                "a merge ask waits on this request in the window, so a chat does not change its base while it waits: ask the person to withdraw the ask (Don't merge) first, or retarget once it is settled and ask for the merge again",
+            ),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
             ),
             Self::GraphqlEditNotCarried => Some(
-                "a pull request edit is carried with what the REST edit takes: title, body, base, state (OPEN or CLOSED), maintainerCanModify, and a milestone of the same repo, through `gh pr edit --title/--body/--body-file/--base` or `gh api -X PATCH repos/OWNER/REPO/pulls/N -f title=... -f body=... -f base=...`; add labels by name with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'`; assignees and projects are not set from a chat, so ask the person; on GitLab, reviewers are only added, with `mergeRequestSetReviewers` and `operationMode: APPEND`, by username",
+                "a pull request edit is carried with what the REST edit takes: title, body, base, state (OPEN or CLOSED), maintainerCanModify, and a milestone of the same repo, through `gh pr edit --title/--body/--body-file/--base` or `gh api -X PATCH repos/OWNER/REPO/pulls/N -f title=... -f body=... -f base=...`; add labels by name with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'`; request reviewers with `gh api -X POST repos/OWNER/REPO/pulls/N/requested_reviewers -f 'reviewers[]=LOGIN'` (or `team_reviewers[]=SLUG`); assignees and projects are not set from a chat, so ask the person; on GitLab, reviewers are only added, with `mergeRequestSetReviewers` and `operationMode: APPEND`, by username",
             ),
             // A chat put back after a restart keeps the credential of a route that went with the
             // old app (ADR 0128 D3a); the app's own git has one for it (#7694, #7878).
@@ -248,6 +330,7 @@ impl Refusal {
             Self::RefTag => Some(REF_TAG_ADVICE),
             Self::CommitWrite => Some(COMMIT_WRITE_ADVICE),
             Self::WorkflowDispatch(why) => Some(why.advice()),
+            Self::CiRetry(why) => Some(why.advice()),
             _ => None,
         }
     }
@@ -306,8 +389,8 @@ pub enum Class {
     CommentWrite,
     IssueWrite,
     LabelWrite,
-    /// A rerun of a workflow run of the chat's repo (#7358), or a retry or cancel of a GitLab
-    /// pipeline or job.
+    /// A rerun of a workflow run of the chat's repo (#7358), or a retry of a GitLab pipeline or
+    /// job that ran on a branch the chat owns (G9b-D).
     CiWrite,
     /// A run of an existing workflow on a branch the chat owns (`workflow_dispatch`, #8381): the
     /// forge operation `ci.dispatch`.
@@ -488,6 +571,22 @@ pub trait ObjectRepo: Send + Sync {
     ) -> Option<String> {
         None
     }
+
+    /// The ref the GitLab job or pipeline `object` of the project `repo` (lower-case path) on
+    /// `host:port` ran on, as GitLab says it now, or `None` when GitLab places no such object in
+    /// that project or cannot be asked. **`None` refuses**: a retry runs on the object's ref, so a
+    /// ref that is not known is not retried (G9b-D). A resolver that does not implement it refuses
+    /// every retry.
+    fn ci_ref(
+        &self,
+        _kind: Kind,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _object: CiObject,
+    ) -> Option<CiRef> {
+        None
+    }
 }
 
 /// **A node the forge placed** ([`ObjectRepo::repo_of`]): the repo it is in and its type. The
@@ -643,6 +742,29 @@ pub fn is_gitlab_ci_storage(host: &str, path: &str) -> bool {
 /// The one GitLab host whose redirects to [`is_gitlab_ci_storage`] are followed.
 pub const GITLAB_COM: &str = "gitlab.com";
 
+/// **The CI storage host the project names for the GitLab instance on `host:port`** (G9b-I, the
+/// person's ruling of 2026-12-10 on #7795): `[gitlab_ci_storage]` in its committed settings, read
+/// as `[policy]` is ([`crate::enforcement::gitlab_ci_storage_in_force`]), asked at each redirect,
+/// so a host the project drops is not followed again. `None` where none is named.
+pub type CiStorageHosts = Arc<dyn Fn(&str, u16) -> Option<String> + Send + Sync>;
+
+/// **Whether a GitLab instance's redirect to `host`, at `path`, is followed** (G9b-I): to
+/// gitlab.com's own bucket ([`is_gitlab_ci_storage`]) from gitlab.com, or to the one host the
+/// project `named` for this instance ([`CiStorageHosts`]), compared without case. Nothing is
+/// guessed: a host no setting names, or one named for another instance, is not followed. The
+/// listener asks this only of a credentialed read's redirect, followed once, by a GET, with no
+/// credential, as the bucket's is.
+#[must_use]
+pub fn follows_gitlab_ci_storage(
+    instance: &str,
+    named: Option<&str>,
+    host: &str,
+    path: &str,
+) -> bool {
+    (instance.eq_ignore_ascii_case(GITLAB_COM) && is_gitlab_ci_storage(host, path))
+        || named.is_some_and(|named| !named.is_empty() && named.eq_ignore_ascii_case(host))
+}
+
 /// The reads outside any repo that `gh`, `glab` and git need, and nothing else.
 const NON_REPO_READS: &[(&[&str], Kind)] = &[
     // The API root, which `gh auth status` reads to check the token and its scopes: the same
@@ -732,6 +854,8 @@ pub struct ChatPolicy {
     held_names: Option<HeldNames>,
     /// Where the workflows a chat may dispatch in a repo are read, at each dispatch (#8381).
     dispatchable: Option<DispatchableWorkflows>,
+    /// Where a retarget asks whether a merge ask waits on its request (#9444).
+    waiting: Option<WaitingMerges>,
 }
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
@@ -764,6 +888,12 @@ pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> bool + Send + Sync>;
 /// project drops from its list is refused on the very next one. An empty list, or no source at
 /// all, dispatches nothing.
 pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
+
+/// **Whether a merge ask waits on a request** (#9444), `(host, port, repo path, number)`: asked at
+/// **every** edit that moves a request to another base, and never kept, so an ask raised a moment
+/// ago is seen at once. Yes refuses the edit ([`Refusal::RetargetWhileAsked`]). With no source,
+/// no merge is held for the chat's project, and the edit is carried.
+pub type WaitingMerges = Arc<dyn Fn(&str, u16, &str, u64) -> bool + Send + Sync>;
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -810,7 +940,46 @@ impl ChatPolicy {
             held: None,
             held_names: None,
             dispatchable: None,
+            waiting: None,
         }
+    }
+
+    /// Ask `waiting` whether a merge ask waits on a request, at each edit that retargets one
+    /// ([`WaitingMerges`], #9444).
+    #[must_use]
+    pub fn with_waiting_merges(mut self, waiting: WaitingMerges) -> Self {
+        self.waiting = Some(waiting);
+        self
+    }
+
+    /// **A retarget is refused while a merge ask waits on its request** (#9444): each request
+    /// `retargets` names is asked of [`WaitingMerges`] by its repo's path and number on `host`
+    /// (the forge at `host` and `port`).
+    /// One it cannot name, or whose pull request the forge does not place, is refused: fail
+    /// closed. With no source, every one is carried.
+    fn no_merge_waits(
+        &self,
+        kind: Kind,
+        host: &str,
+        port: u16,
+        retargets: &[graphql::Retarget],
+        objects: &dyn ObjectRepo,
+    ) -> Result<(), Refusal> {
+        let Some(waiting) = &self.waiting else {
+            return Ok(());
+        };
+        for retarget in retargets {
+            let named = match retarget {
+                graphql::Retarget::Node(id) => objects.pull_of(kind, host, port, id).ok().flatten(),
+                graphql::Retarget::Number { path, number } => Some((path.clone(), *number)),
+                graphql::Retarget::Unnamed => None,
+            };
+            match named {
+                Some((path, number)) if !waiting(host, port, &path, number) => {}
+                _ => return Err(Refusal::RetargetWhileAsked),
+            }
+        }
+        Ok(())
     }
 
     /// Ask `held` whether this chat holds a pull request's head in a branch folder of its own,
@@ -1508,6 +1677,7 @@ impl ChatPolicy {
                     repo: r.path.clone(),
                 })
                 .collect();
+            self.no_merge_waits(kind, &first.host, first.port, &decided.retargets, objects)?;
             let (repo_id, repo) = match touched.first() {
                 Some(one) => (one.repo_id, one.repo.clone()),
                 None => (None, String::new()),
@@ -1565,6 +1735,11 @@ impl ChatPolicy {
                 &|r, file| self.dispatches(r, file),
                 merging,
             )?;
+            if let Some(number) = rest::retargets(kind, method, &rel, &target, parsed.as_ref()) {
+                let path = repo.path.clone();
+                let named = [graphql::Retarget::Number { path, number }];
+                self.no_merge_waits(kind, &repo.host, repo.port, &named, objects)?;
+            }
             let mut parsed = parsed;
             // A dispatch's `ref` is sent as `refs/heads/<branch>`, the branch that was checked
             // (#8381, N1).
@@ -2243,8 +2418,8 @@ fn refuse_unpinned(decided: Decision) -> Decision {
 #[cfg(test)]
 mod tests {
     use super::{
-        Allowed, Class, Decision, Kind, Refusal, Surface, is_ci_storage_host, is_gitlab_ci_storage,
-        refuse_unpinned,
+        Allowed, Class, Decision, Kind, Refusal, Surface, follows_gitlab_ci_storage,
+        is_ci_storage_host, is_gitlab_ci_storage, refuse_unpinned,
     };
 
     const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
@@ -2331,6 +2506,53 @@ mod tests {
             ),
         ] {
             assert!(!is_gitlab_ci_storage(host, path), "{host}{path}");
+        }
+    }
+
+    /// G9b-I: an instance's redirect is followed to the one host the project named for it, and
+    /// gitlab.com's to its bucket; nothing else is guessed.
+    #[test]
+    fn a_gitlab_redirect_is_followed_only_to_the_bucket_or_the_host_named_for_that_instance() {
+        let bucket = ("storage.googleapis.com", "/gitlab-gprd-artifacts/x");
+        assert!(follows_gitlab_ci_storage(
+            "gitlab.com",
+            None,
+            bucket.0,
+            bucket.1
+        ));
+        // A self-managed instance does not follow gitlab.com's bucket, named or not.
+        assert!(!follows_gitlab_ci_storage(
+            "git.corp.example",
+            None,
+            bucket.0,
+            bucket.1
+        ));
+        let named = Some("objects.corp.example");
+        for host in ["objects.corp.example", "Objects.Corp.Example"] {
+            assert!(
+                follows_gitlab_ci_storage("git.corp.example", named, host, "/b/x"),
+                "{host}"
+            );
+        }
+        for host in [
+            "corp.example",
+            "evil.objects.corp.example",
+            "objects.corp.example.evil.example",
+            "storage.googleapis.com",
+        ] {
+            assert!(
+                !follows_gitlab_ci_storage("git.corp.example", named, host, "/b/x"),
+                "{host}"
+            );
+        }
+        // Unnamed, or named empty: nothing is followed.
+        for named in [None, Some("")] {
+            assert!(!follows_gitlab_ci_storage(
+                "git.corp.example",
+                named,
+                "objects.corp.example",
+                "/b/x"
+            ));
         }
     }
 
