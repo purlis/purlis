@@ -24,7 +24,8 @@
 //! - **A merge's facts are the forge's** ([`read`]): only a repo the project's inventory lists
 //!   is merged ([`listed_in`], R-118); the ask's title, author, base and checks are read from
 //!   the forge, never from the chat, whose line carries none of them (R-119); and whether a
-//!   ruleset protects the base is read with the app's own forge login (R-146).
+//!   ruleset protects the base is read with the app's own forge login (R-146), as a projection
+//!   of the repo's lock, so the ask and the lock row read one answer (G6b, #7207).
 //!
 //! - **A press is bound to what the person was shown** (R-150, Q248): it says the ruleset state
 //!   its row showed ([`Seen`]), and merges only while that is the state the ask holds, which a
@@ -850,14 +851,18 @@ pub fn asked(
     Ok((key, raised))
 }
 
-/// **Whether a ruleset protects a request's base**, as the app's own login read it (R-146).
+/// **Whether a ruleset protects a request's base**, as the app's own login read it (R-146): a
+/// projection of the repo's lock (G6b, #7207, design 7.1), read from the same facts by the same
+/// function as the lock row ([`crate::forge::lock::covers_branch`]), so the two never disagree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ruleset {
-    /// A ruleset protects it: GitHub's rules for the branch, GitLab's protected branch.
+    /// The lock covers it: an active ruleset that restricts it targets it and does not exclude
+    /// it (GitHub's ruleset, GitLab's protected branch). Who may bypass it is the lock row's to
+    /// name.
     Protects,
-    /// None does.
+    /// None does: the lock names a gap that leaves it uncovered.
     None,
-    /// The forge did not say, in these words. Never read as none.
+    /// The lock could not be read, in these words, or was not read in time. Never read as none.
     Unknown(String),
 }
 
@@ -971,7 +976,12 @@ pub fn read(
     let ruleset = {
         let (path, base) = (path.to_owned(), at.base.clone());
         alongside(&backend, move |forge| {
-            forge.ruleset_protects(&crate::forge::backend::Caller::window(), &path, &base)
+            let facts = forge.lock_facts(
+                &crate::forge::backend::Caller::window(),
+                &path,
+                std::slice::from_ref(&base),
+            );
+            crate::forge::lock::covers_branch(&facts, &base)
         })
     };
     let checks = checks
@@ -980,7 +990,7 @@ pub fn read(
     let ruleset = match ruleset.recv_timeout(left()) {
         Ok(Ok(true)) => Ruleset::Protects,
         Ok(Ok(false)) => Ruleset::None,
-        Ok(Err(why)) => Ruleset::Unknown(why.to_string()),
+        Ok(Err(why)) => Ruleset::Unknown(why),
         Err(_) => Ruleset::Unknown(late.to_owned()),
     };
     let approved_by = match (

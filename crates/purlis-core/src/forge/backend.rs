@@ -895,14 +895,21 @@ pub trait Requests {
 
     /// **Whether a ruleset protects `branch`** of the repo at `path` (R-146, Q127): GitHub's
     /// rules for the branch, which its rulesets give it, and GitLab's protected branch of that
-    /// name, its way of protecting one. A merge ask reads it as the window, with the app's own
-    /// login ([`crate::mergehold::read`]). Strict.
+    /// name, its way of protecting one. Project readiness reads it
+    /// ([`crate::forge::readiness`]); a merge ask reads the lock instead ([`Requests::lock_facts`]).
+    /// Strict.
     fn ruleset_protects(
         &self,
         caller: &Caller,
         path: &str,
         branch: &str,
     ) -> Result<bool, ForgeError>;
+
+    /// **The lock facts of the repo at `path`** (G6b, #7207), as [`Forge::lock_facts_for`] reads
+    /// them, with `publishing` as the branches that publish. A merge ask reads it as the window
+    /// and shows what [`super::lock::covers_branch`] says of its base, so the ask and the lock
+    /// row read one answer ([`crate::mergehold::read`]). A read that fails is in the facts.
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts;
 
     /// The description `pr` holds, whole: GitHub's `body`, GitLab's `description`. A request
     /// with none is the empty string (ADR 0060: `charter change push` splices its block in).

@@ -652,11 +652,12 @@ scene.rs`), not literal names, and the live run reads the scene's numbers and co
 fixture when it starts. It never gates a pull request; a red night keeps one issue open.
 
 The cases that do not run live are listed, each with its reason and the ticket that will run
-it, in `NOT_LIVE`: seven on GitHub and eight on GitLab since G3b (#8842). Each case that would land,
+it, in `NOT_LIVE`: eight on GitHub and nine on GitLab since G3b (#8842). Each case that would land,
 queue or comment on the fixture's one open request runs on a request opened per run instead
 (A7b on GitHub, G2 on GitLab), but for GitLab's `enqueue_at`, whose merge train is Premium.
 `read` and `search` need fixture issues and a board (A8), the repo and fork cases need rights
 the token is not given (#8845), and GitLab's `annotations` needs more of its fixture (#8842).
+`lock_facts` (G6b) waits on both forges for a fixture lock for it to read (#8842).
 GitHub's `update` waits for an issue and a milestone made per run there (#8841). A forge with no
 token or owner set says so in the run's summary and stops, green, and a night that tested
 nothing leaves the nightly's issue as it is: only a night that tested both forges and passed
@@ -891,7 +892,8 @@ mixed-forge example.
 sign in to purlis and work. It is not part of `ForgeBackend`: its forge-specific reads are a
 separate trait, `readiness::Probe`, implemented in `github/readiness.rs` and `gitlab/readiness.rs`
 (so no request is built outside those two), and the default branch's protection is read through
-the seam's own `Requests::ruleset_protects`, the reading the hold on landing a change uses.
+the seam's own `Requests::ruleset_protects`. The merge hold reads the lock instead
+(`lock::covers_branch`, G6b), which needs the bypass lists only a repo's admins are shown.
 Nothing is stored (a report is derived on each ask), so there is no tier to name.
 
 | Check | GitHub | GitLab | Applies to |
