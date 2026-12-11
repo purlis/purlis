@@ -344,6 +344,9 @@ stand-in.workspace = true
 # `tools/release-features.mjs` holds.
 fake-forge.workspace = true
 tempfile.workspace = true
+# A CA certificate as the fixture forge makes one, for `forge::fetchaddress`'s tests. The version
+# and features `forge-wiring` takes, so it adds no crate to the tree.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 # The recorded forge over HTTP (ADR 0070 §7): a server the native transport's tests talk to, which
 # answers only the requests a test mounted. It runs its own runtime on its own thread, so a
 # synchronous test drives it through `tokio`'s `block_on`.

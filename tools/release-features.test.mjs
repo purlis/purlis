@@ -530,13 +530,21 @@ const fakeForgeForCoresTests = [
   "2purlis-core v0.5.2 (/w/crates/purlis-core) (*)",
 ].join("\n");
 
-test("the fake forge is a test-only crate, its canary the core's tests, and publish = false", () => {
-  assert.deepEqual(TEST_ONLY_CRATES, [{ crate: "fake-forge", canary: "purlis-core" }]);
+test("the fake forge and the fixture forge are test-only crates, each with its canary, and publish = false", () => {
+  assert.deepEqual(TEST_ONLY_CRATES, [
+    { crate: "fake-forge", canary: "purlis-core" },
+    { crate: "fixture-forge", canary: "purlis-app" },
+  ]);
   assert.deepEqual(dependents(fakeForgeForCoresTests, "fake-forge"), ["purlis-core"]);
-  const packages = [{ name: "purlis-core", publish: [] }, { name: "fake-forge", publish: [] }];
+  const packages = [
+    { name: "purlis-core", publish: [] },
+    { name: "fake-forge", publish: [] },
+    { name: "fixture-forge", publish: [] },
+  ];
   assert.deepEqual(testOnlyCrateErrors(packages), []);
   assert.deepEqual(testOnlyCrateErrors(packages.map((p) => ({ ...p, publish: null }))), [
     "fake-forge is a test-only crate and could be published: give it publish = false",
+    "fixture-forge is a test-only crate and could be published: give it publish = false",
   ]);
   assert.deepEqual(testOnlyCrateErrors(packages.filter((p) => p.name !== "fake-forge")), [
     "TEST_ONLY_CRATES lists fake-forge, and no package of the workspace is it",

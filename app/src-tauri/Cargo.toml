@@ -191,6 +191,9 @@ tauri = { version = "2", features = ["test", "tray-icon", "unstable"] }
 # Fenced for `cargo test --workspace`, which is the invocation that compiles and runs this
 # crate's tests — and the one named in charter-app#129.
 purlis-core = { workspace = true, features = ["fenced", "test-support"] }
+# The fixture forge (B1, #9339): `git http-backend` behind https with its own CA, which the forge
+# fetch's tests stand up in `World`. A dev-dependency only, which `tools/release-features.mjs` holds.
+fixture-forge.workspace = true
 stand-in.workspace = true
 # The fake forge journey J4 pushes to, behind the real listener and push gate
 # (`forgewiring/journey_j4.rs`, #8828). A test's dependency only: `tools/release-features.mjs`

@@ -113,8 +113,13 @@ export const NEVER_SHIPPED = [
  * a package whose `[dev-dependencies]` asks for it, so the check is seen to find it where it is.
  * `fake-forge` is the fake forge the listener's tests put behind the real proxy
  * (spec-verified-forge §3.1): a forge that answers anything it is asked has no place in a binary.
+ * `fixture-forge` is `git http-backend` behind https with a CA of its own (B1, #9339), which the
+ * app's forge fetch tests stand up: a CA no person's build trusts has no place in one either.
  */
-export const TEST_ONLY_CRATES = [{ crate: "fake-forge", canary: "purlis-core" }];
+export const TEST_ONLY_CRATES = [
+  { crate: "fake-forge", canary: "purlis-core" },
+  { crate: "fixture-forge", canary: "purlis-app" },
+];
 
 /** The Tauri project `tauri build` builds, run from `app/`. */
 export const TAURI_PROJECT = "app/src-tauri";
