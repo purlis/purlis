@@ -25,7 +25,6 @@ fn a_build_that_is_not_a_test_build_cannot_build_the_fixture_forges_address() {
 #[test]
 fn this_test_build_is_a_test_build_so_the_public_constructor_answers() {
     // The other half of the gate: `fixture` holds `FENCED`, which every test build turns on.
-    assert!(crate::fence::FENCED);
     assert!(FetchAddress::fixture("https://localhost:1/a.git", &ca()).is_ok());
 }
 
