@@ -35,6 +35,9 @@
 //!   control the person has no rights for rather than greying it. Rights not yet read are no
 //!   rights: nothing is offered on a guess.
 //!
+//! - **Grouped by one field** (W7, [`board`]): the board (by state) and the milestones view (by
+//!   milestone, with its progress) are both [`board::group`] over the same items.
+//!
 //! A chat never reaches it: it is a window command, and the sandbox holds the cache's folder.
 
 use std::cmp::Ordering;
@@ -50,6 +53,10 @@ use purlis_core::work::{State, TrackerKey};
 
 use crate::changes::ForgeKind;
 use crate::planes::{PlaneId, Planes};
+
+pub(crate) mod board;
+
+use board::WorkGroups;
 
 /// The most rows of each state the model answers (W6's cap): this many open, and this many
 /// closed.
@@ -72,6 +79,9 @@ pub(crate) struct WorkModel {
     /// have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
     /// where this machine has no item cache at all.
     pub unread: Vec<String>,
+    /// **The items grouped by state and by milestone** (W7): what the board and the milestones
+    /// view draw, each group's counts over every item, the capped ones included.
+    pub groups: WorkGroups,
 }
 
 /// **One forge item**, with the chats that work on it.
@@ -305,6 +315,7 @@ pub(crate) fn model(
         })
         .collect();
     items.sort_by(|(_, _, a, _), (_, _, b, _)| drawn_before(a, b));
+    let all: Vec<&Cached> = items.iter().map(|(_, _, item, _)| *item).collect();
     let (mut open_total, mut closed_total) = (0_u32, 0_u32);
     let mut rows = Vec::new();
     for (place, cached, item, forge) in items {
@@ -326,7 +337,6 @@ pub(crate) fn model(
         }
     }
     WorkModel {
-        rows,
         open_total,
         closed_total,
         unread: repos
@@ -334,6 +344,8 @@ pub(crate) fn model(
             .filter(|(_, held)| never_read(held))
             .map(|(place, _)| place.as_str().to_owned())
             .collect(),
+        groups: board::groups(&all, &rows.iter().map(|row| row.key.as_str()).collect()),
+        rows,
     }
 }
 
@@ -533,6 +545,7 @@ pub(crate) fn answer(
                 .iter()
                 .map(|place| place.as_str().to_owned())
                 .collect(),
+            groups: board::groups(&[], &BTreeSet::new()),
         });
     };
     let (repos, links) = read(root, cache, &places);

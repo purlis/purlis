@@ -20260,6 +20260,39 @@ export type WorkChat = {
 	ci_red: boolean,
 };
 
+/**  **One group**: a board's column or a milestone. */
+export type WorkGroup = {
+	/**
+	 *  What tells it apart from the field's other groups: `open`, `closed`, `milestone:<title>`
+	 *  or `none`.
+	 */
+	key: string,
+	/**  Its name as the view draws it: `Open`, a milestone's title, `No milestone`. */
+	title: string,
+	/**
+	 *  A milestone's due day (`YYYY-MM-DD`): the earliest any repo gives a milestone of its
+	 *  title. `null` for a state, or a milestone with no due day.
+	 */
+	due: string | null,
+	/**  How many of its items are closed, of every item of it (not only those in `rows`). */
+	closed: number,
+	/**  How many items it holds, those past the model's cap included. */
+	total: number,
+	/**  The keys of the model's rows in it, in the model's order. */
+	rows: string[],
+};
+
+/**  **The groups of a workspace's items, by each field the view can group by.** */
+export type WorkGroups = {
+	/**  The board: Open, then Closed, both always there. */
+	state: WorkGroup[],
+	/**
+	 *  A group per milestone, the soonest due first and those with no due day after them, by
+	 *  title; then the items in no milestone, where there are any.
+	 */
+	milestone: WorkGroup[],
+};
+
 /**
  *  **A change the person asked for** ([`save_work_item`]): each field that is set is sent, and
  *  one left out is left as it is on the forge.
@@ -20363,6 +20396,11 @@ export type WorkModel = {
 	 *  where this machine has no item cache at all.
 	 */
 	unread: string[],
+	/**
+	 *  **The items grouped by state and by milestone** (W7): what the board and the milestones
+	 *  view draw, each group's counts over every item, the capped ones included.
+	 */
+	groups: WorkGroups,
 };
 
 /**  **One forge item**, with the chats that work on it. */

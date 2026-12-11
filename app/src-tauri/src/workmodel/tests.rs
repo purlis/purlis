@@ -10,6 +10,7 @@ use purlis_core::work::log::{Cause, Op, append, append_alias};
 
 use purlis_core::reposmodel::{Checks, Mergeable, NeedsRead, OpenRequest, RecordedCi};
 
+use super::board::WorkGroup;
 use super::*;
 
 const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
@@ -898,4 +899,219 @@ fn an_epic_offers_no_control_whatever_the_rights() {
         may(all, ForgeKind::Gitlab, WorkKind::Epic),
         WorkMay::default()
     );
+}
+
+// **Group by one field** (W7, #737): the board and the milestones view, from one mechanism.
+
+/// An item of `key_text` in the milestone `title`, due on `due` where it has a due day.
+fn in_milestone(
+    key_text: &str,
+    state: State,
+    updated: &str,
+    title: &str,
+    due: Option<jiff::civil::Date>,
+) -> Cached {
+    let mut it = item(key_text, key_text, state, updated);
+    it.milestone = Some(CachedMilestone {
+        title: title.to_owned(),
+        due,
+    });
+    it
+}
+
+/// The fixture, with `1.0` given two closed items (one in each repo) beside `api#12`, and an
+/// earlier milestone `0.9` holding one open item.
+fn grouped_fixture() -> Fixture {
+    let f = fixture();
+    let due = Some(jiff::civil::date(2026, 12, 31));
+    f.cache
+        .upsert(
+            &api(),
+            &[
+                in_milestone(
+                    "github:github.com/acme/api#16",
+                    State::Closed,
+                    "2026-12-06T10:00:00Z",
+                    "1.0",
+                    due,
+                ),
+                in_milestone(
+                    "github:github.com/acme/api#17",
+                    State::Open,
+                    "2026-11-01T10:00:00Z",
+                    "0.9",
+                    Some(jiff::civil::date(2026, 11, 30)),
+                ),
+            ],
+            None,
+        )
+        .unwrap();
+    f.cache
+        .upsert(
+            &app(),
+            &[in_milestone(
+                "gitlab:gitlab.example.com/team/app#4",
+                State::Closed,
+                "2026-12-03T10:00:00Z",
+                "1.0",
+                due,
+            )],
+            None,
+        )
+        .unwrap();
+    f
+}
+
+/// A group as `(key, title, due, closed, total, rows)`.
+type Said<'a> = (&'a str, &'a str, Option<&'a str>, u32, u32, Vec<&'a str>);
+
+/// Each group as [`Said`].
+fn said(groups: &[WorkGroup]) -> Vec<Said<'_>> {
+    groups
+        .iter()
+        .map(|group| {
+            (
+                group.key.as_str(),
+                group.title.as_str(),
+                group.due.as_deref(),
+                group.closed,
+                group.total,
+                group.rows.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect()
+}
+
+/// #737's acceptance, for W7: "the board rebuilds to the same state and writes no file". The
+/// board (by state) and the milestones (with their progress) are built twice from the same cache
+/// and come out the same, and building them wrote nothing.
+#[test]
+fn the_board_rebuilds_to_the_same_state_and_writes_no_file() {
+    let f = grouped_fixture();
+    let before = files_under(&f.dir);
+    let first = model_of(&f);
+    let second = model_of(&f);
+    assert_eq!(
+        first.groups, second.groups,
+        "the same cache, the same groups"
+    );
+    assert_eq!(
+        files_under(&f.dir),
+        before,
+        "grouping wrote, removed or touched no file"
+    );
+    let api = |n: u32| format!("github:github.com/acme/api#{n}");
+    let (a12, a13, a14, a15, a16, a17) = (api(12), api(13), api(14), api(15), api(16), api(17));
+    let g3 = "gitlab:gitlab.example.com/team/app#3";
+    let g4 = "gitlab:gitlab.example.com/team/app#4";
+    assert_eq!(
+        said(&first.groups.state),
+        vec![
+            (
+                "open",
+                "Open",
+                None,
+                0,
+                5,
+                vec![g3, a12.as_str(), a14.as_str(), a15.as_str(), a17.as_str()]
+            ),
+            (
+                "closed",
+                "Closed",
+                None,
+                3,
+                3,
+                vec![a16.as_str(), a13.as_str(), g4]
+            ),
+        ],
+        "the board: Open then Closed, each in the model's order"
+    );
+    assert_eq!(
+        said(&first.groups.milestone),
+        vec![
+            (
+                "milestone:0.9",
+                "0.9",
+                Some("2026-11-30"),
+                0,
+                1,
+                vec![a17.as_str()]
+            ),
+            (
+                "milestone:1.0",
+                "1.0",
+                Some("2026-12-31"),
+                2,
+                3,
+                vec![a12.as_str(), a16.as_str(), g4]
+            ),
+            (
+                "none",
+                "No milestone",
+                None,
+                1,
+                4,
+                vec![g3, a14.as_str(), a15.as_str(), a13.as_str()]
+            ),
+        ],
+        "a group per milestone across both repos, the soonest due first, with its closed of all"
+    );
+}
+
+/// A milestone's progress counts every item of it, not only the rows W6's cap leaves: 205 closed
+/// items and 1 open one are 205 of 206, though only 200 closed rows are drawn.
+#[test]
+fn a_milestones_progress_counts_the_items_the_cap_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    let cache = ItemCache::at(base.join("item-cache"));
+    let mut items: Vec<Cached> = (1..=205)
+        .map(|n| {
+            in_milestone(
+                &format!("github:github.com/acme/api#{n}"),
+                State::Closed,
+                "2026-12-01T10:00:00Z",
+                "1.0",
+                None,
+            )
+        })
+        .collect();
+    items.push(in_milestone(
+        "github:github.com/acme/api#999",
+        State::Open,
+        "2026-12-01T10:00:00Z",
+        "1.0",
+        None,
+    ));
+    cache.upsert(&api(), &items, None).unwrap();
+    let (repos, links) = read(&root, &cache, &BTreeSet::from([api()]));
+    let model = model("alpha", &repos, &links, &[]);
+    let [milestone] = model.groups.milestone.as_slice() else {
+        panic!("one milestone: {:?}", said(&model.groups.milestone));
+    };
+    assert_eq!((milestone.closed, milestone.total), (205, 206));
+    assert_eq!(
+        milestone.rows.len(),
+        1 + MOST_ROWS,
+        "its rows are the model's"
+    );
+    assert_eq!(milestone.due, None, "a milestone with no due day says none");
+}
+
+/// With no item cache on this machine there is nothing to group, but the board still has its two
+/// columns, so the view never draws a board with none.
+#[test]
+fn with_no_item_cache_the_board_has_its_two_empty_columns_and_no_milestone() {
+    let f = fixture();
+    let model = answer(&f.root, "alpha", None, &[]).unwrap();
+    assert_eq!(
+        said(&model.groups.state),
+        vec![
+            ("open", "Open", None, 0, 0, vec![]),
+            ("closed", "Closed", None, 0, 0, vec![]),
+        ]
+    );
+    assert!(model.groups.milestone.is_empty());
 }

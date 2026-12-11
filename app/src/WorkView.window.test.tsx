@@ -13,7 +13,14 @@ import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetShown } from "./test-shown";
 import { stripNamed } from "./test-strips";
 import { cellsOf, findGrid } from "./ui/table/table.testkit";
-import { CAPPED_WORK, LIVE_WORK, MAY_NOTHING, PICKER_DETAIL, SOME_WORK } from "./workRows.fixtures";
+import {
+  CAPPED_WORK,
+  LIVE_WORK,
+  MAY_NOTHING,
+  MILESTONE_WORK,
+  PICKER_DETAIL,
+  SOME_WORK,
+} from "./workRows.fixtures";
 import { forgetWorkShown } from "./WorkView";
 
 /**
@@ -248,6 +255,53 @@ describe("the Work view", () => {
     const again = await findGrid(screen, "Work in alpha");
     expect(screen.getByRole("radio", { name: /Closed/ })).toBeChecked();
     expect(titles(again)).toEqual(["Drop the old setting"]);
+  });
+
+  it("groups the items by state into the board, and by milestone with each one's progress", async () => {
+    core(MILESTONE_WORK);
+    render(<App />);
+    await opened();
+
+    await userEvent.click(screen.getByRole("radio", { name: "Board" }));
+    const open = await screen.findByRole("region", { name: "Open" });
+    expect(titles(within(open).getByRole("grid"))).toEqual([
+      "Ship the board",
+      "Say the due day",
+      "Sort by number",
+    ]);
+    const closed = screen.getByRole("region", { name: "Closed" });
+    expect(titles(within(closed).getByRole("grid"))).toEqual([
+      "Draw the progress",
+      "Count every item",
+      "Drop the old list",
+    ]);
+
+    await userEvent.click(screen.getByRole("radio", { name: "Milestones" }));
+    const due = await screen.findByRole("region", { name: "1.0, due 2026-12-31" });
+    expect(within(due).getByRole("progressbar", { name: "Progress of 1.0" })).toHaveAttribute(
+      "aria-valuetext",
+      "2 of 3 closed",
+    );
+    expect(
+      within(screen.getByTestId("work-by-milestone"))
+        .getAllByRole("region")
+        .map((region) => region.getAttribute("aria-label")),
+    ).toEqual(["1.0, due 2026-12-31", "1.1", "No milestone"]);
+  });
+
+  it("keeps the grouping chosen across a switch to another tab and back", async () => {
+    core(MILESTONE_WORK);
+    render(<App />);
+    await opened();
+    await userEvent.click(screen.getByRole("radio", { name: "Milestones" }));
+    await screen.findByRole("region", { name: "1.1" });
+
+    await userEvent.click(within(strip()).getByRole("tab", { name: /Port the picker/ }));
+    await waitFor(() => expect(selected()).toContain("Port the picker"));
+    await userEvent.click(within(strip()).getByRole("tab", { name: /Work · alpha/ }));
+
+    await screen.findByRole("region", { name: "1.1" });
+    expect(screen.getByRole("radio", { name: "Milestones" })).toBeChecked();
   });
 
   it("says 200 of N for each state past the model's cap", async () => {
