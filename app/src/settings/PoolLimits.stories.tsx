@@ -571,6 +571,13 @@ export const CodeFileNewer: Story = {
   },
 };
 
+/** The select's list has gone, given as long as WebKit takes to draw its next frame in a busy run,
+ *  so a picture taken after the story is of the row and not of a list still closing. */
+const listClosed = () =>
+  waitFor(() => expect(within(document.body).queryByRole("listbox")).toBeNull(), {
+    timeout: 3_000,
+  });
+
 /** The Code group's `codeTries` select (#9346): named by what it holds, then by its own name. */
 const theTries = (code: HTMLElement) =>
   within(code).getByRole("button", { name: /Most tries of a code send$/ });
@@ -615,6 +622,7 @@ export const CodeTriesPicked: Story = {
     await untilFocused(() => filter, "the list's filter takes the keyboard");
     await userEvent.keyboard("5");
     await userEvent.keyboard("{ArrowDown}{Enter}");
+    await listClosed();
     await waitFor(() => expect(theTries(code)).toHaveTextContent("5"));
     await within(code).findByText("You set this");
     const reset = within(code).getByRole("button", {
@@ -682,6 +690,7 @@ export const CodeTriesSaveRefused: Story = {
     await userEvent.keyboard("{Enter}");
     await within(document.body).findByRole("textbox", { name: "Filter" });
     await userEvent.keyboard("8{ArrowDown}{Enter}");
+    await listClosed();
     await within(code).findByText(/so nothing was changed/);
     await expect(theTries(code)).toHaveTextContent("3");
   },
