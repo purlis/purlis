@@ -25,6 +25,7 @@ import {
   LIVE_WORK,
   MILESTONE_WORK,
   NO_WORK,
+  PAST_CAP_MILESTONE_WORK,
   SOME_WORK,
   UNREAD_WORK,
   withGroups,
@@ -305,5 +306,25 @@ export const Milestones: Story = {
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(args.onOpen).toHaveBeenCalledWith("github:github.com/acme/api#31"));
+  },
+};
+
+/**
+ * **A milestone none of whose items is shown** (W7): `0.9`'s twelve items are all closed and older
+ * than the latest 200 the model keeps, so its group has its count and full progress, and says none
+ * of its items is among those shown, never that it has none.
+ */
+export const MilestonePastTheCap: Story = {
+  args: { said: { read: PAST_CAP_MILESTONE_WORK }, firstGroup: "milestone" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const past = canvas.getByRole("region", { name: "0.9" });
+    await expect(
+      within(past).getByRole("progressbar", { name: "Progress of 0.9" }),
+    ).toHaveAttribute("aria-valuetext", "12 of 12 closed");
+    await expect(
+      within(past).getByText("None of its items is among the latest 200 shown"),
+    ).toBeVisible();
+    await expect(within(past).queryByText("No items in 0.9")).toBeNull();
   },
 };

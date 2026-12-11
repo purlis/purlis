@@ -5,8 +5,9 @@
 //! milestone) are one mechanism, [`group`], over the cached items the model is built from. The
 //! view only draws the groups it is handed.
 //!
-//! - **A group's counts are of every item of it**, the ones W6's cap left out of the rows
-//!   included: a milestone's progress is its closed items over all of them, across both states.
+//! - **A group's counts are of the items purlis holds of it**, the ones W6's cap left out of the
+//!   rows included: a milestone's progress is its closed items over all of them, across both
+//!   states. They are not the forge's whole milestone, only the items purlis holds.
 //! - **A group's rows** are the keys of the model's rows that fall in it, in the model's order.
 //! - Pure, like the model: the same items give the same groups, and nothing is written.
 
@@ -37,9 +38,10 @@ pub(crate) struct WorkGroup {
     /// A milestone's due day (`YYYY-MM-DD`): the earliest any repo gives a milestone of its
     /// title. `null` for a state, or a milestone with no due day.
     pub due: Option<String>,
-    /// How many of its items are closed, of every item of it (not only those in `rows`).
+    /// How many of its items are closed, of the items purlis holds of it (not only those in
+    /// `rows`).
     pub closed: u32,
-    /// How many items it holds, those past the model's cap included.
+    /// How many of the items purlis holds are in it, those past the model's cap included.
     pub total: u32,
     /// The keys of the model's rows in it, in the model's order.
     pub rows: Vec<String>,

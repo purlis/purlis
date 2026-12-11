@@ -62,6 +62,17 @@ export function groupCappedSaid(group: WorkGroup): string | undefined {
   return group.rows.length < group.total ? `${group.rows.length} of ${group.total}` : undefined;
 }
 
+/**
+ * **What a group with no row says**: that it holds no item, or, where it holds some but none is
+ * among the rows the model's cap kept (a milestone whose items are all closed and older than the
+ * latest 200), that none of them is shown.
+ */
+export function groupNoneSaid(group: WorkGroup): string {
+  return group.total === 0
+    ? `No items in ${group.title}`
+    : "None of its items is among the latest 200 shown";
+}
+
 /** How many items of `shown`'s state there are, before the model's cap. */
 export function totalOf(model: WorkModel, shown: WorkShown): number {
   return shown === "open" ? model.open_total : model.closed_total;

@@ -20274,9 +20274,12 @@ export type WorkGroup = {
 	 *  title. `null` for a state, or a milestone with no due day.
 	 */
 	due: string | null,
-	/**  How many of its items are closed, of every item of it (not only those in `rows`). */
+	/**
+	 *  How many of its items are closed, of the items purlis holds of it (not only those in
+	 *  `rows`).
+	 */
 	closed: number,
-	/**  How many items it holds, those past the model's cap included. */
+	/**  How many of the items purlis holds are in it, those past the model's cap included. */
 	total: number,
 	/**  The keys of the model's rows in it, in the model's order. */
 	rows: string[],

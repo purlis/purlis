@@ -210,6 +210,25 @@ export const MILESTONE_WORK: WorkModel = withGroups({
 });
 
 /**
+ * **A milestone none of whose items is among the rows** (W7): {@link MILESTONE_WORK} with `0.9`,
+ * all twelve of its items closed and older than the latest 200 the model keeps, so its group has
+ * a count and full progress but no row.
+ */
+export const PAST_CAP_MILESTONE_WORK: WorkModel = {
+  ...MILESTONE_WORK,
+  closed_total: MILESTONE_WORK.closed_total + 12,
+  groups: {
+    ...MILESTONE_WORK.groups,
+    milestone: [
+      // The model's order: those due first, then by title (0.9 before 1.1), no milestone last.
+      ...MILESTONE_WORK.groups.milestone.filter((group) => group.due !== null),
+      { key: "milestone:0.9", title: "0.9", due: null, closed: 12, total: 12, rows: [] },
+      ...MILESTONE_WORK.groups.milestone.filter((group) => group.due === null),
+    ],
+  },
+};
+
+/**
  * **Each state a linked chat's card shows** (W15, #739), one row each: running, needs you, a pull
  * request open, CI failing on it, and a merge request open on GitLab.
  */

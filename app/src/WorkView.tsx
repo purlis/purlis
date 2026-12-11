@@ -22,6 +22,7 @@ import {
   chatStatesSaid,
   emptySaid,
   groupCappedSaid,
+  groupNoneSaid,
   groupRows,
   groupSaid,
   groupsOf,
@@ -410,7 +411,7 @@ function WorkGroupSection({
       <WorkTable
         label={`${named} in ${workspace}`}
         rows={rows}
-        none={`No items in ${group.title}`}
+        none={groupNoneSaid(group)}
         {...actions}
       />
     </section>
