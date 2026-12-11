@@ -342,16 +342,33 @@ impl FakeForge {
         }
         let before = self.tips();
         let reply = self.git("git-receive-pack", false, body);
-        let changed = receive::events(&before, &self.tips(), self.clock.now());
+        self.received(&before);
+        reply
+    }
+
+    /// **A push git makes straight into [`Self::bare`]**, as a test that binds no socket pushes
+    /// (a `file://` remote): `push` runs it, and what it moved is then taken as a push over HTTP
+    /// is ([`Self::receive`]): its ref events kept, its CI plans ([`crate::Ci::on_push`]) run on
+    /// each new tip, and its pull requests' `mergeable` unknown. `push`'s answer is the answer.
+    /// A rule's refusal ([`Self::refuse`]) is not asked: git writes the bare repo itself.
+    pub fn pushed_by_path<R>(&self, push: impl FnOnce() -> R) -> R {
+        let before = self.tips();
+        let answer = push();
+        self.received(&before);
+        answer
+    }
+
+    /// What a push moved since the tips were `before`, kept as its ref events; then each plan
+    /// naming a branch it made or moved schedules a run on the new tip, and a head or a base it
+    /// moved makes its pull requests' `mergeable` unknown from now.
+    fn received(&self, before: &BTreeMap<String, String>) {
+        let changed = receive::events(before, &self.tips(), self.clock.now());
         let moved = !changed.is_empty();
         self.model().events.extend(changed.iter().cloned());
-        // Each plan naming a branch the push made or moved schedules a run on its new tip.
         self.ci_pushed(&changed);
-        // A head or a base the push moved makes its pull requests' `mergeable` unknown from now.
         if moved {
             self.note_pulls();
         }
-        reply
     }
 
     /// `GET repos/acme/app/git/ref/heads/<branch>`, as GitHub answers it.

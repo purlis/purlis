@@ -38,6 +38,10 @@ pub(crate) struct Planned {
     pub start: Start,
     /// The workspace's clone of the item's repo: the folder the branch is cut from.
     pub clone: PathBuf,
+    /// That clone's name in the workspace: the member the start's change names ([`registered`]).
+    pub repo: String,
+    /// The item's title, as the cache holds it: the reason the start's change gives.
+    pub title: String,
 }
 
 /// The place a forge repo's items are cached under, as the Work model names it.
@@ -66,12 +70,13 @@ pub(crate) fn planned(
         format!("{key} is not an item on GitHub or GitLab, so no chat starts on it")
     })?;
     let clones = purlis_core::repos::clones(root, ws).map_err(|why| why.to_string())?;
-    let (clone, repo) = clones
+    let (clone, name, repo) = clones
         .repos
         .iter()
         .filter_map(|clone| {
             let repo = purlis_core::finished::repo_of(root, ws, &clone.name).ok()?;
-            (place_of(&repo).as_ref() == Some(&place)).then(|| (clone.path.clone(), repo))
+            (place_of(&repo).as_ref() == Some(&place))
+                .then(|| (clone.path.clone(), clone.name.clone(), repo))
         })
         .next()
         .ok_or_else(|| {
@@ -82,7 +87,83 @@ pub(crate) fn planned(
         })?;
     let item = cached_item(cache, &place, &key)?;
     let start = start::begin(caller, &item, &*backend_of(&repo)).map_err(|why| why.to_string())?;
-    Ok(Planned { start, clone })
+    Ok(Planned {
+        title: item.title.clone(),
+        start,
+        clone,
+        repo: name,
+    })
+}
+
+/// **The change a chat started on an item works in** (W16, #739): the branch `branch` of clone
+/// `repo` of workspace `ws` as a member of a change, so the Changes view's Push opens its request
+/// and hands it the start's closing ([`closings`]). Without one, nothing the window offers opens
+/// the request a started chat's work goes into.
+///
+/// - **A change that already has the branch** in that repo answers, and nothing is written: one
+///   the person made by hand, or an earlier start's. Its slug is the answer.
+/// - **Otherwise a new change named after the branch** (`12-fix-the-login-page`), its reason the
+///   item's `title`, made by `by` at `now`, whose one member is the branch.
+/// - **A change of that name that holds the repo on another branch** is refused, and so is a
+///   record of the workspace that can't be read: nothing is written over either.
+pub(crate) fn registered(
+    root: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+    title: &str,
+    by: &str,
+    now: jiff::Timestamp,
+) -> Result<String, String> {
+    use purlis_core::change::{Member, Record, store};
+    let listing = store::read_all(root, ws);
+    if let Some(record) = listing.records.iter().find(|record| {
+        record
+            .members
+            .iter()
+            .any(|member| member.repo == repo && member.branch == branch)
+    }) {
+        return Ok(record.change.clone());
+    }
+    if let Some(unread) = listing.unread {
+        return Err(unread.why);
+    }
+    let slug = branch;
+    if let Some((_, why)) = listing.refused.iter().find(|(stem, _)| stem == slug) {
+        return Err(format!("the change {slug} can't be read: {why}"));
+    }
+    let mut record = match listing.records.into_iter().find(|r| r.change == slug) {
+        Some(record) => record,
+        None => Record::new(
+            slug,
+            &one_line(title),
+            by,
+            &now.strftime("%Y-%m-%dT%H:%M:%S+00:00").to_string(),
+        ),
+    };
+    if let Some(member) = record.member(repo) {
+        return Err(format!(
+            "the change {slug} already has {repo} on the branch {}",
+            member.branch
+        ));
+    }
+    record.members.push(Member {
+        repo: repo.to_owned(),
+        branch: branch.to_owned(),
+        needs: Vec::new(),
+    });
+    store::write(root, ws, &record).map_err(|why| why.to_string())?;
+    Ok(slug.to_owned())
+}
+
+/// `title` as a change's one-line reason: its lines joined by spaces, and never empty.
+fn one_line(title: &str) -> String {
+    let line = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        "work on an item".to_owned()
+    } else {
+        line.chars().take(purlis_core::change::TEXT_LIMIT).collect()
+    }
 }
 
 /// Item `key`, as the cache holds it for `place`: what its branch is named after.
@@ -163,3 +244,6 @@ pub(crate) fn closings(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod journey;
