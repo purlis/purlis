@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796949147912,
+  "lastUpdate": 1796954988740,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75432,6 +75432,48 @@ window.BENCHMARK_DATA = {
             "value": 101.89637350000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.594, 101.866, 101.896, 101.926, 102.361 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d7fa7f19a86d68520a73bc9a8a26ebae5865b3a9",
+          "message": "Forge live: GitLab's list, milestone_progress and update go live, update on a per-run issue and milestone (G3b, part of #8842) (#9484)\n\nlist and milestone_progress only read; milestone_progress's live leg now takes\nGitLab's /-/milestones/ pages. update makes its own milestone live/<run>/update\nand issue in api, closes the issue and deletes the milestone after, and sweeps\na run's leftovers a day old. GitLab's NOT_LIVE goes from eleven to eight.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H0GMXXGNG7X7ZW5CAW3YCA\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T01:21:34Z",
+          "tree_id": "8ee5f8fd920acf8cfe833e2c37c89181abd51b9e",
+          "url": "https://github.com/purlis/purlis/commit/d7fa7f19a86d68520a73bc9a8a26ebae5865b3a9"
+        },
+        "date": 1796954977852,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.568244,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.566, 0.568, 0.576, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.297712500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.206, 16.257, 16.298, 16.482, 16.716 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.67723799999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.473, 101.595, 101.677, 102.487, 103.205 ms"
           }
         ]
       }
