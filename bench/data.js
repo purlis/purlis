@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797016555979,
+  "lastUpdate": 1797018990682,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75810,6 +75810,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8370455,
             "unit": "ms",
             "extra": "median of 5 runs: 101.505, 101.602, 101.837, 102.069, 102.530 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ca12e6addaf3986c4c0e02f38dea86d7a30f8165",
+          "message": "Work view: one detail pane per item, edited with controls hidden by rights (W12) (#9499)\n\n* Work view: Start a chat on this, and each linked chat's live state (W15, part of #739)\n\nAn open issue's row offers Start a chat on this: the new-chat picker, then\nstart_chat_on_item, which runs W14's start for the window's caller, cuts the\nbranch named after the issue in the workspace's clone, starts the chat there\nand links it to the item. The window's Push hands W14's closings, so the\nrequest says Closes #n once.\n\nEach linked chat in the Work model carries running, needs you, its open\nrequest and CI red, from the board and the sweeper's per-folder reading:\nno new polling.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H8KX7WHRXEYZWBVX9C3DYX\nPurlis-Persona: steward\n\n* Work view: a start on an item is always on its branch, and closes only its own repo's issue (W15, part of #739)\n\n- Closings: the window's Push hands \"Closes #n\" only for a chat whose folder is a clone of the\n  issue's repo (the origin check `planned` makes); the Push question names the line per\n  destination before the person confirms.\n- A start on an item names its branch exactly: where the planned folder is no clone, it is\n  refused, never started where it stands.\n- The picker draws no New branch box for an item start, and files it in the item's workspace.\n- The command body is `started_on_item`, tested: the forced branch, the link after the start,\n  the notice when the link fails, and a refused start that links nothing.\n- The no-request CI arm ignores a run that names a request (a closed one's).\n- The row's Start button's accessible name holds its visible text (axe\n  label-content-name-mismatch, which kept the stories run from drawing baselines).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HE8WRRW28YV2F0741Q6R4A\nPurlis-Persona: steward\n\n* Work view: the stories run's pictures for Start a chat on this and each chat's state (W15, part of #739)\n\nDrawn by #9489's stories run 48710258129 (re-run attempt 2), pulled with\nstory-baselines-pull: 144 new pictures for StartAChat, ChatRunning,\nChatNeedsYou, ChatPullRequestOpen, ChatCiFailing and ChatMergeRequestOpen,\nand List and Capped redrawn for the row's new action.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HK71T153XM5ZM3KWRHJ4WD\nPurlis-Persona: steward\n\n* Work view: a start on an item waits on an open prerequisite before it reads the item (W15, part of #739)\n\nStart a chat on this is the person's press, so it is held as the picker's\nstart is (ADR 0130 §5), and before its checks: the hold moves out of the\nshared start_picked into each start's own door, start_chat and the new\nstart_on_item, which now holds before workstart::planned reads the item or\na branch is cut. The holds list names start_on_item, and a new test sees an\nitem start on a missing workspace wait, end on Cancel with the\nprerequisite's sentence, and start no chat.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HSKN3AAGW29GAWDTCQ6SRJ\nPurlis-Persona: steward\n\n* Work view: one detail pane per item, edited with controls hidden by rights (W12, part of #738)\n\nA row of the Work view opens its item's detail pane: the description read from the forge\n(W11's read) and rendered as Markdown, labels, milestone, assignees, linked chats with W15's\nstates, and its page. Edit changes the description, labels and milestone through the new\nwindow-only save_work_item over W11's update, only on Save and only what changed; a control the\nperson has no rights for (the item cache's rights, W3a) is not drawn.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J1G9A9C1YWBEPTA0JQDPQ2\nPurlis-Persona: steward\n\n* Work view's detail pane: bindings with main's commands, the field help listed, an unlisted milestone said as current\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J1G9A9C1YWBEPTA0JQDPQ2\nPurlis-Persona: steward\n\n* W12: rustfmt's mod order, and the Editing story reads Save's aria-disabled (a hinted unavailable button keeps the focus)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J95QHWX7CHM3N45R8HE9YB\nPurlis-Persona: steward\n\n* W12 e2e: the work item pane puts the accounts file back, so a later spec reads Not signed in\n\nA sign-out keeps the account on the list, signed out (ADR 0077 §3), so after this spec\nyour-repos.e2e.ts read \"Your sign-in … has ended\" on github.com and gitlab.com and failed\nscenario part 3 three times out of three.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J95QHWX7CHM3N45R8HE9YB\nPurlis-Persona: steward\n\n* W12: the WorkItemPane story pictures, from #9499's own stories run (48835035641)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J95QHWX7CHM3N45R8HE9YB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T19:15:49Z",
+          "tree_id": "fed8f56c7017bd56eeb62c34450b5d714b95bce4",
+          "url": "https://github.com/purlis/purlis/commit/ca12e6addaf3986c4c0e02f38dea86d7a30f8165"
+        },
+        "date": 1797018976847,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3724085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.346, 0.367, 0.372, 0.373, 0.384 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.406569,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.213, 16.336, 16.407, 16.425, 16.473 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.66614799999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.780, 101.434, 101.666, 101.997, 102.405 ms"
           }
         ]
       }
