@@ -2086,7 +2086,7 @@ fn a_send_logs_its_pool_and_runner_kind() {
     let window = crate::hostedsessions::tests::in_memory_with_a_runner(
         runner.inner.clone(),
         runner.clone(),
-        &world._runtime,
+        world.runtime(),
     );
     window.runners_in(config.path().to_path_buf());
     // A runner of its own: whether this run moved code with a runner before is the process's,
