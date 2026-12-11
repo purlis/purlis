@@ -3,7 +3,15 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { appStateOf, press, theProjectsFoldersAreAccepted, untilSays } from "../acting.js";
@@ -15,6 +23,7 @@ import {
   noForgeAnswers,
   theForgeAnswers,
 } from "../recordedForge.js";
+import { THE_RUNS_TREE } from "../harness.js";
 import { focusWorkspace, runFromThePalette } from "../reach.js";
 import {
   aProjectOfItsOwn,
@@ -45,7 +54,10 @@ import {
  * as the fill would have kept them.
  *
  * Nothing is left behind: both accounts are signed out, the recording taken back, and the project
- * of its own closed. It starts no chat.
+ * of its own closed. It starts no chat. **The accounts file is put back as it was**: a sign-out
+ * keeps the account on the list, signed out (ADR 0077 §3), and a later spec on github.com or
+ * gitlab.com would read "Your sign-in … has ended" where a machine with no account says "Not
+ * signed in" (`your-repos.e2e.ts`).
  */
 
 const PANE = 'section[data-testid="work-detail"]';
@@ -54,6 +66,30 @@ const GITLAB_TITLE = "Port the picker, on GitLab";
 const BODY = "Port the picker to React.\n\nKeys stay as they are.";
 const CHANGE = { body: BODY, labels: ["bug"], milestone: "M4" };
 const TOKEN = "pasted-for-the-recorded-forge";
+
+/** The forge accounts file of every config home of the run, with its text, or none where absent. */
+function theAccountsFiles(): Map<string, string | undefined> {
+  const found = new Map<string, string | undefined>();
+  for (const home of readdirSync(THE_RUNS_TREE).filter((one) => one.startsWith("config-"))) {
+    const at = join(THE_RUNS_TREE, home);
+    if (!statSync(at).isDirectory()) continue;
+    for (const dir of readdirSync(at)) {
+      if (!statSync(join(at, dir)).isDirectory()) continue;
+      const file = join(at, dir, "forge-accounts.json");
+      found.set(file, existsSync(file) ? readFileSync(file, "utf8") : undefined);
+    }
+  }
+  return found;
+}
+
+/** Puts every accounts file back as `was` had it: its text, or no file where there was none. */
+function theAccountsFilesAsTheyWere(was: Map<string, string | undefined>): void {
+  for (const file of theAccountsFiles().keys()) {
+    const text = was.get(file);
+    if (text === undefined) rmSync(file, { force: true });
+    else writeFileSync(file, text);
+  }
+}
 
 /** Presses the tab of the project at `path`. */
 async function theTabOf(path: string): Promise<void> {
@@ -162,9 +198,12 @@ describe("an issue's detail pane in the Work view, on both forges (#738)", funct
 
   let first = "";
   let plane = "";
+  /** The run's accounts files before the spec signed in, to put back. */
+  let accountsWere = new Map<string, string | undefined>();
 
   before(async () => {
     first = (await ask<string[]>("open_planes"))[0];
+    accountsWere = theAccountsFiles();
     plane = aProjectOfItsOwn(738, (root) => {
       aClone(root, "api", "https://github.com/acme/api.git");
       aClone(root, "api-lab", "https://gitlab.com/acme/api.git");
@@ -204,6 +243,8 @@ describe("an issue's detail pane in the Work view, on both forges (#738)", funct
       for (const account of await ask<{ id: string }[]>("forge_accounts"))
         await ask("forge_sign_out", { id: account.id });
     });
+    // After the sign-out, which deletes the tokens: the signed-out records go with the file.
+    await step(() => theAccountsFilesAsTheyWere(accountsWere));
     noForgeAnswers();
     await step(closeTheProjectsOfItsOwn);
     await step(async () => {
