@@ -880,6 +880,10 @@ fn a_start_on_an_item_always_cuts_the_issues_branch_in_its_clone_then_links_the_
             ));
             Ok(started(9))
         },
+        || {
+            order.borrow_mut().push("register".to_owned());
+            Ok(())
+        },
         |session| {
             order.borrow_mut().push(format!("link {session}"));
             Ok(())
@@ -891,6 +895,7 @@ fn a_start_on_an_item_always_cuts_the_issues_branch_in_its_clone_then_links_the_
         vec![
             "start new_branch=true in /project/workspaces/alpha/api on 12-fix-the-login-page"
                 .to_owned(),
+            "register".to_owned(),
             "link 9".to_owned(),
         ]
     );
@@ -905,6 +910,7 @@ fn a_start_on_an_item_whose_link_fails_stays_started_and_says_so_in_its_pane() {
         "12-fix-the-login-page",
         item_boxes(),
         |_, _, _| Ok(started(9)),
+        || Ok(()),
         |_| Err("the work link log could not be written".to_owned()),
     )
     .expect("still started");
@@ -914,6 +920,34 @@ fn a_start_on_an_item_whose_link_fails_stays_started_and_says_so_in_its_pane() {
         vec![format!(
             "This chat started, but it isn't linked to {ITEM}: the work link log could not be written"
         )]
+    );
+}
+
+#[test]
+fn a_start_on_an_item_whose_change_cant_be_written_stays_started_linked_and_says_so() {
+    let linked = std::cell::Cell::new(false);
+    let answered = started_on_item(
+        ITEM,
+        std::path::Path::new("/project/workspaces/alpha/api"),
+        "12-fix-the-login-page",
+        item_boxes(),
+        |_, _, _| Ok(started(9)),
+        || Err("the change 12-fix-the-login-page already has api on the branch other".to_owned()),
+        |_| {
+            linked.set(true);
+            Ok(())
+        },
+    )
+    .expect("still started");
+    assert!(linked.get(), "the chat is linked all the same");
+    assert_eq!(
+        answered.notices,
+        vec![
+            "This chat started, but its branch 12-fix-the-login-page isn't in a change, so Push \
+             in Changes won't open its request: the change 12-fix-the-login-page already has api \
+             on the branch other"
+                .to_owned()
+        ]
     );
 }
 
@@ -928,6 +962,7 @@ fn a_refused_start_on_an_item_is_the_answer_and_links_nothing() {
         "12-fix-the-login-page",
         item_boxes(),
         |_, _, branch| Err(format!("the branch {branch} already exists").into()),
+        || panic!("registered a change after a refused start"),
         |session| panic!("linked session {session} after a refused start"),
     )
     .expect_err("refused");

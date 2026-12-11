@@ -11,6 +11,10 @@ use purlis_core::work::log::{Op, append};
 use super::*;
 use crate::workmodel::{ChatLive, OpenChat};
 
+/// #739's acceptance on GitHub's fake (W16).
+#[cfg(unix)]
+mod journey;
+
 const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
 /// A chat linked to `acme/api#12`.
 const LINKED: &str = "01K6H10000AAAAAAAAAAAAAAAA";
@@ -127,6 +131,114 @@ fn a_start_on_an_issue_is_cut_in_the_workspaces_clone_of_its_repo_on_a_branch_na
     assert_eq!(planned.clone, f.root.join("workspaces/alpha/api"));
     assert_eq!(planned.start.closing_line(), "Closes #12");
     assert_eq!(planned.start.item(), &key("github:github.com/acme/api#12"));
+    assert_eq!(planned.repo, "api");
+    assert_eq!(planned.title, "Fix the login page");
+}
+
+const BRANCH: &str = "12-fix-the-login-page";
+
+fn register(f: &Fixture, branch: &str) -> Result<String, String> {
+    registered(
+        &f.root,
+        "alpha",
+        "api",
+        branch,
+        "Fix the login page",
+        "Fixture",
+        "2026-12-11T10:00:00Z".parse().unwrap(),
+    )
+}
+
+fn changes(f: &Fixture) -> Vec<purlis_core::change::Record> {
+    purlis_core::change::store::read_all(&f.root, "alpha").records
+}
+
+#[test]
+fn a_started_branch_is_registered_in_a_change_named_after_it_whose_push_closes_the_issue() {
+    let f = fixture();
+    assert_eq!(register(&f, BRANCH), Ok(BRANCH.to_owned()));
+    let records = changes(&f);
+    assert_eq!(records.len(), 1, "{records:?}");
+    let record = &records[0];
+    assert_eq!(record.change, BRANCH);
+    assert_eq!(record.why, "Fix the login page");
+    assert_eq!(record.by, "Fixture");
+    assert_eq!(record.created, "2026-12-11T10:00:00+00:00");
+    assert_eq!(
+        record.members,
+        vec![purlis_core::change::Member {
+            repo: "api".into(),
+            branch: BRANCH.into(),
+            needs: Vec::new(),
+        }]
+    );
+}
+
+#[test]
+fn registering_the_same_branch_again_answers_its_change_and_writes_no_second() {
+    let f = fixture();
+    register(&f, BRANCH).unwrap();
+    let before = changes(&f);
+    assert_eq!(register(&f, BRANCH), Ok(BRANCH.to_owned()));
+    assert_eq!(changes(&f), before);
+}
+
+#[test]
+fn a_hand_made_change_that_holds_the_started_branch_is_answered_and_not_duplicated() {
+    let f = fixture();
+    let mut by_hand = purlis_core::change::Record::new(
+        "login",
+        "the person's own change",
+        "Person",
+        "2026-12-10T09:00:00+00:00",
+    );
+    by_hand.members.push(purlis_core::change::Member {
+        repo: "api".into(),
+        branch: BRANCH.into(),
+        needs: Vec::new(),
+    });
+    purlis_core::change::store::write(&f.root, "alpha", &by_hand).unwrap();
+    assert_eq!(register(&f, BRANCH), Ok("login".to_owned()));
+    assert_eq!(changes(&f), vec![by_hand]);
+}
+
+#[test]
+fn a_change_of_the_branchs_name_holding_the_repo_on_another_branch_is_refused_and_kept() {
+    let f = fixture();
+    let mut other = purlis_core::change::Record::new(
+        BRANCH,
+        "something else",
+        "Person",
+        "2026-12-10T09:00:00+00:00",
+    );
+    other.members.push(purlis_core::change::Member {
+        repo: "api".into(),
+        branch: "another".into(),
+        needs: Vec::new(),
+    });
+    purlis_core::change::store::write(&f.root, "alpha", &other).unwrap();
+    let refused = register(&f, BRANCH).unwrap_err();
+    assert_eq!(
+        refused,
+        format!("the change {BRANCH} already has api on the branch another")
+    );
+    assert_eq!(changes(&f), vec![other]);
+}
+
+#[test]
+fn a_title_of_many_lines_is_one_lines_reason() {
+    let f = fixture();
+    registered(
+        &f.root,
+        "alpha",
+        "api",
+        BRANCH,
+        "Fix the\nlogin   page",
+        "Fixture",
+        "2026-12-11T10:00:00Z".parse().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(changes(&f)[0].why, "Fix the login page");
 }
 
 #[test]

@@ -534,3 +534,35 @@ fn a_push_handed_a_closing_names_its_line_before_the_yes_and_writes_it_in_the_bl
     assert_eq!(recorded.unspent(), Vec::new(), "{pushed:?}");
     assert!(world.remote_has_branch("widget"));
 }
+
+#[test]
+fn a_pushed_branchs_kept_answer_is_dropped_so_the_next_sweep_asks_for_its_request() {
+    use purlis_core::finished::{Request, RequestCache};
+    let world = World::new(&[("widget", &[])]);
+    let requests = RequestCache::empty();
+    requests.bind(
+        "alpha",
+        "widget",
+        purlis_core::forge::Kind::GitHub,
+        "github.com",
+        "acme/widget",
+    );
+    let pushed = requests.key_of("alpha", "widget", BRANCH).unwrap();
+    let other = requests.key_of("alpha", "widget", "another").unwrap();
+    // Read before the first push: no request, kept for up to a day.
+    requests.keep(pushed.clone(), Request::None);
+    requests.keep(other.clone(), Request::None);
+
+    asked_again(&requests, "alpha", &[widget_destination(&world)]);
+
+    assert_eq!(
+        requests.answer(&pushed),
+        None,
+        "the pushed branch is asked again"
+    );
+    assert_eq!(
+        requests.answer(&other),
+        Some(Request::None),
+        "another branch keeps its answer"
+    );
+}
