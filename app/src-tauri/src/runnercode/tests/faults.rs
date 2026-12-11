@@ -415,9 +415,9 @@ async fn a_link_cut_part_way_links_again_and_the_next_send_lands_whole() {
     assert_eq!(world.taken.bundles(), 1, "the runner took the code once");
 }
 
-/// **The relay held linking again, an hour of paused time, then `link_back`** (#9344): while
-/// no link is up the window's send is refused as one nothing was started for, in the relay's
-/// words; once a new link is up the window's send lands.
+/// **The relay held linking again, then `link_back`** (#9344): while no link is up the window's
+/// send is refused as one nothing was started for, in the relay's words with the last reason it
+/// was told; once a new link is up the window's send lands.
 #[tokio::test(start_paused = true)]
 async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
     let world = World::on_paused_time().await;
@@ -431,13 +431,15 @@ async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
         .still_linking_because("the runner's machine did not answer")
         .await;
 
-    tokio::time::advance(Duration::from_secs(3600)).await;
     let said = world
         .on_the_window(|world| world.sessions.hold_with_the_code())
         .await
         .unwrap()
         .expect_err("no link to the runner");
-    assert!(said.contains("Runner not linked"), "{said}");
+    assert!(
+        said.contains("Runner not linked (the runner's machine did not answer)"),
+        "{said}"
+    );
     assert!(
         said.ends_with(&format!("({})", session::NOT_STARTED)),
         "{said}"
@@ -503,6 +505,41 @@ async fn a_runner_that_exited_ends_the_next_send_and_its_connector_says_how() {
     assert_eq!(world.faults.asked(), 1, "{said}");
     let stopped = (world.faults.connector())().expect("stopped");
     assert_eq!((stopped.oom_killed, stopped.exit_code), (false, Some(143)));
+}
+
+/// **A window that links after the runner stopped finds it down until `link_back`** (#9344): a
+/// link the relay makes for a window that comes after the stop is down as the others are, in the
+/// last reason the relay was told, and nothing is sent; once the runner links again it lands.
+#[tokio::test(start_paused = true)]
+async fn a_window_linked_after_the_runner_stopped_is_refused_until_link_back() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect("sent before the stop");
+    world.faults.runner_stops(Stands::Exited(143)).await;
+
+    let other = Arc::new(world.on_the_window(World::another_window).await.unwrap());
+    let again = Arc::clone(&other);
+    let said = world
+        .on_the_window(move |_| again.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect_err("the runner is down for a window that came after the stop");
+    assert!(
+        said.contains("Runner not linked (the runner's container is not running)"),
+        "{said}"
+    );
+    assert_eq!(world.taken.bundles(), 1, "nothing more reached the runner");
+
+    world.faults.links_again().await;
+    let again = Arc::clone(&other);
+    world
+        .on_the_window(move |_| again.hold_with_the_code())
+        .await
+        .unwrap()
+        .expect("sent once the runner is linked again");
 }
 
 /// **A take held while paused time moves on, then let go** (#9344): a held take is on a
@@ -587,8 +624,11 @@ async fn one_relay_holds_two_windows_and_a_cut_ends_both() {
         .await
         .unwrap();
 
-    assert!(first.is_err_and(|said| said.contains("Runner not linked")));
-    assert!(second.is_err_and(|said| said.contains("Runner not linked")));
+    let not_linked = "Runner not linked (the runner's machine did not answer)";
+    let first = first.expect_err("the first window's link was cut");
+    assert!(first.contains(not_linked), "the first window: {first}");
+    let second = second.expect_err("the second window's link was cut");
+    assert!(second.contains(not_linked), "the second window: {second}");
 }
 
 /// **An older peer** (#9344): the runner answers the relay's link as the version it speaks,
