@@ -336,7 +336,30 @@ fn answer(shared: &Shared, switches: &Switches, request: &http::Request) -> Opti
         .target
         .split_once('?')
         .unwrap_or((request.target.as_str(), ""));
+    if let Some(seconds) = switches.limited {
+        return Some(http::Answer::empty(
+            "429 Too Many Requests",
+            &[("Retry-After", &seconds.to_string())],
+        ));
+    }
+    if switches.unavailable {
+        return Some(http::Answer::empty("503 Service Unavailable", &[]));
+    }
+    let path = if switches.redirects {
+        match path.strip_prefix("/moved") {
+            Some(moved) => moved,
+            None => {
+                let to = format!("{}/moved{}", shared.base, request.target);
+                return Some(http::Answer::empty("302 Found", &[("Location", &to)]));
+            }
+        }
+    } else {
+        path
+    };
     let fetch = request.method == "POST" && path.ends_with("/git-upload-pack");
+    if fetch && switches.silent {
+        return None;
+    }
     let wants = if fetch {
         pktline::wants(&request.plain_body())
     } else {
@@ -372,19 +395,19 @@ fn answer(shared: &Shared, switches: &Switches, request: &http::Request) -> Opti
             body: pktline::not_our_ref(oid),
         });
     }
-    Some(http::backend(
-        &shared.root,
-        request,
-        path,
-        query,
-        &alternates,
-    ))
+    let mut answer = http::backend(&shared.root, request, path, query, &alternates);
+    if let (true, Some(text)) = (fetch, &switches.sideband) {
+        answer.body = pktline::with_sideband_text(&answer.body, text);
+    }
+    Some(answer)
 }
 
 /// Whether the forge serves `oid` from `repository` under `switches`: what a branch reaches
 /// always, an oid it does not hold at all as upload-pack answers it.
 fn serves(repository: &Path, alternates: &str, oid: &str, switches: &Switches) -> bool {
-    let _ = switches;
+    if switches.refused.contains(oid) {
+        return false;
+    }
     let reached = git::run(
         repository,
         alternates,
@@ -399,14 +422,12 @@ fn serves(repository: &Path, alternates: &str, oid: &str, switches: &Switches) -
     if reached.ok && !reached.out.is_empty() {
         return true;
     }
-    if git::run(
-        repository,
-        "",
-        &["cat-file", "-e", &format!("{oid}^{{commit}}")],
-    )
-    .ok
-    {
-        return true;
+    let commit = format!("{oid}^{{commit}}");
+    if git::run(repository, "", &["cat-file", "-e", &commit]).ok {
+        return switches.serves_force_pushed_away;
+    }
+    if git::run(repository, alternates, &["cat-file", "-e", &commit]).ok {
+        return switches.serves_forks_through_parent;
     }
     true
 }
