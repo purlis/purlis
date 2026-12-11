@@ -1867,13 +1867,17 @@ fn walk_line_as_written(
         }
         // A body runs where its function is called: a call of one the line defines reads its
         // commands, in turn, from where the call is (O5).
-        let called = shellwrap::split_env_chdir(&seg.argv).prog;
         // A body already read from this place, with what the line knew there, is not read
         // again.
-        let spot = Spot::of(&here);
+        let called = if walk.body_texts.is_empty() {
+            String::new()
+        } else {
+            shellwrap::split_env_chdir(&seg.argv).prog
+        };
         if let Some((texts, read)) = walk.body_texts.get_mut(&called)
-            && !read.contains(&spot)
             && !walk.calling.contains(&called)
+            && let spot = Spot::of(&here)
+            && !read.contains(&spot)
         {
             read.push(spot);
             let texts = texts.clone();
