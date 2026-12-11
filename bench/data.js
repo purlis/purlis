@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797012011311,
+  "lastUpdate": 1797016555979,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75768,6 +75768,48 @@ window.BENCHMARK_DATA = {
             "value": 101.72455349999998,
             "unit": "ms",
             "extra": "median of 5 runs: 101.192, 101.554, 101.725, 101.823, 102.419 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "61577d094c5904bc05087a4ed88724bf57f47f42",
+          "message": "Work view: a chat started on an issue is pushed with Closes #n, and the e2e on GitHub's fake (W16, part of #739) (#9502)\n\n* Work view: a chat started on an issue is pushed with Closes #n, and the e2e on GitHub's fake (W16, part of #739)\n\nStart a chat on this now puts the issue's branch in a change named after it\n(workstart::registered), so Push in Changes opens the request with the\nclosing: before, nothing in the window opened a request for a started\nchat's branch. A change that already holds the branch is used as it is.\n\nThe window's Push drops each pushed branch's kept RequestCache answer\n(changes::asked_again), so the next sweep asks for its request: a \"no\nrequest\" read before the first push was kept for up to a day, and the card\nshowed no open request after the Push had opened one.\n\nThe journey (workstart/journey.rs) walks #739's acceptance on the fake\nforge, in-process: the fill lists the issue, the start cuts its branch and\nregisters its change, the chat commits, the Push opens the request with\nCloses #n once (GitHub's closingIssuesReferences names the issue), and the\ncard shows running, request open, CI red, needs you; merging on the fake\ncloses the issue and the next fill shows it closed. The fake takes a push\ngit makes into its bare repo by path as one over HTTP (pushed_by_path), so\nits CI plans run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J2F5REV9G2ZT7NQ4RX15VJ\nPurlis-Persona: steward\n\n* Work view: the W16 journey lives under workstart/tests/, where the window-background scan reads no test code (part of #739)\n\nsavefix's only_the_look_and_the_refresh_on_coming_forward_ask_as_the_window_with_nobody_waiting\nreads shipped sources for Caller::window().background(), and skips only files\nnamed tests.rs or under tests/: it counted workstart/journey.rs as shipped.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J2F5REV9G2ZT7NQ4RX15VJ\nPurlis-Persona: steward\n\n* Work view: rustfmt's import order in the W16 journey (part of #739)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J2F5REV9G2ZT7NQ4RX15VJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T18:36:47Z",
+          "tree_id": "3ee68065fa3e2aa25241e22fd585ccbfccd8b665",
+          "url": "https://github.com/purlis/purlis/commit/61577d094c5904bc05087a4ed88724bf57f47f42"
+        },
+        "date": 1797016542642,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4442565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.407, 0.432, 0.444, 0.457, 0.483 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.537694,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.049, 16.231, 16.538, 16.606, 16.866 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8370455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.505, 101.602, 101.837, 102.069, 102.530 ms"
           }
         ]
       }
