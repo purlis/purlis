@@ -746,7 +746,7 @@ fn a_github_deploy_key_bypass_on_a_disabled_ruleset_does_not_read_the_keys() {
 mod gitlab {
     use super::*;
 
-    const REPO: &str = "acme/app";
+    pub(super) const REPO: &str = "acme/app";
     const MAIN: &str = "protected branch main";
     const TAGS: &str = "protected tags *";
 
@@ -1172,5 +1172,250 @@ mod gitlab {
                 &["protected branches of acme/app", "more than 300 rules"],
             );
         }
+    }
+}
+
+/// **One reader** (G6b, #7207, design 7.1): on every recorded lock answer of both forges, the
+/// merge ask shows for a request into a branch the lock covers what the lock says of that
+/// branch. Protects where no gap leaves the branch uncovered, none where one does, and unknown,
+/// in the lock's own words, where the lock cannot be read. The ask reads the same exchanges the
+/// lock row reads, and no other.
+#[test]
+fn the_merge_ask_and_the_lock_status_agree() {
+    purlis_core::unsteered!();
+    let mut read = Vec::new();
+    for (kind, repo, scenes) in [
+        ("github", REPO, SCENES),
+        ("gitlab", gitlab::REPO, GITLAB_SCENES),
+    ] {
+        for scene in scenes {
+            let publishing = agreeing::publishing(kind, scene);
+            let text = recording(kind, &format!("lock.{scene}"));
+            let forge = Forge::default_of(agreeing::kind(kind));
+            let recorded = Arc::new(Recorded::parse(&text).unwrap());
+            let facts = forge.lock_facts_over(recorded.clone(), &caller(), repo, &publishing);
+            spent(&recorded);
+            let lock = lock::read(&facts, &[]);
+            let base = publishing.first().cloned().unwrap_or_else(|| {
+                facts
+                    .read
+                    .as_ref()
+                    .map(|protection| protection.default_branch.clone())
+                    .unwrap_or_else(|_| "main".to_owned())
+            });
+
+            let asked = agreeing::ask(kind, repo, &text, &base);
+
+            assert_eq!(
+                asked,
+                agreeing::the_lock_says(&lock, &base),
+                "{kind} lock.{scene}: the merge ask into {base} and the lock disagree ({:?})",
+                lock.state
+            );
+            read.push(format!("{kind} {scene} {:?}", asked.seen()));
+        }
+    }
+    // #9480: an oracle that repeats the code under test agrees with it whatever both say, so
+    // each scene's state is also pinned, as read once by hand from its recording.
+    let pinned: Vec<String> = agreeing::PINNED
+        .iter()
+        .map(|(kind, scene, seen)| format!("{kind} {scene} {seen:?}"))
+        .collect();
+    assert_eq!(read, pinned, "each lock scene's merge ask state, as pinned");
+}
+
+/// **The watch's read leaves the lock unread** (#9480): the lock is 4 or more calls a read, and
+/// the watch reads every waiting ask each round. A read that skips it asks the forge for the
+/// request alone, on both forges, and says the lock was not read, never none or covered.
+#[test]
+fn a_read_that_skips_the_lock_asks_the_forge_nothing_of_it() {
+    purlis_core::unsteered!();
+    use purlis_core::mergehold::{LOCK_NOT_READ, Ruleset, TheLock};
+    for (kind, repo) in [("github", REPO), ("gitlab", gitlab::REPO)] {
+        let recording = json!({
+            "source": "the request's read alone, as the merge ask's tests write it",
+            "exchanges": [agreeing::request(kind, repo, "main")],
+        });
+        let recorded = Arc::new(Recorded::parse(&recording.to_string()).unwrap());
+        let backend = Forge::default_of(agreeing::kind(kind)).backend_over(recorded.clone());
+
+        let read = purlis_core::mergehold::read_with(
+            Arc::from(backend),
+            repo,
+            12,
+            std::time::Duration::from_secs(20),
+            40,
+            TheLock::Skipped,
+        )
+        .expect("the request's head was read");
+
+        assert_eq!(
+            read.facts.ruleset,
+            Ruleset::Unknown(LOCK_NOT_READ.to_owned()),
+            "{kind}: no lock call was made, or it would have been refused"
+        );
+        assert_eq!(read.facts.gaps, "", "{kind}");
+        spent(&recorded);
+    }
+}
+
+/// The helpers of [`the_merge_ask_and_the_lock_status_agree`].
+mod agreeing {
+    use super::*;
+    use purlis_core::mergehold::{Ruleset, Seen};
+
+    /// **What the merge ask shows of each lock scene** (#9480), pinned: the base the scene's
+    /// request merges into is its first publishing branch, else the default branch.
+    pub(super) const PINNED: &[(&str, &str, Seen)] = &[
+        ("github", "locked", Seen::Protects),
+        ("github", "person", Seen::Protects),
+        ("github", "role", Seen::Protects),
+        ("github", "not_enforced", Seen::None),
+        ("github", "excluded", Seen::None),
+        ("github", "other_actor", Seen::Protects),
+        ("github", "exempt", Seen::Protects),
+        ("github", "default_branch", Seen::None),
+        ("github", "publishing", Seen::None),
+        ("github", "tags", Seen::Protects),
+        ("github", "classic", Seen::Protects),
+        ("github", "organization", Seen::Protects),
+        ("github", "bypass_hidden", Seen::Unknown),
+        ("github", "unknown_actor", Seen::Unknown),
+        ("github", "classic_not_found", Seen::Unknown),
+        ("github", "rulesets_refused", Seen::Unknown),
+        ("github", "update_only", Seen::None),
+        ("github", "no_update", Seen::None),
+        ("github", "tags_without_creation", Seen::Protects),
+        ("github", "disabled", Seen::None),
+        ("github", "unknown_enforcement", Seen::Unknown),
+        ("github", "unknown_target", Seen::Unknown),
+        ("github", "unknown_level", Seen::Unknown),
+        ("github", "unknown_mode", Seen::Unknown),
+        ("github", "detail_refused", Seen::Unknown),
+        ("github", "page_cap", Seen::Unknown),
+        ("github", "admin_not_enforced", Seen::Protects),
+        ("github", "restrictions", Seen::Protects),
+        ("github", "allowance_list_missing", Seen::Unknown),
+        ("github", "organization_empty", Seen::Protects),
+        ("github", "admin_empty_list", Seen::Unknown),
+        ("gitlab", "maintainers", Seen::Protects),
+        ("gitlab", "developers_merge", Seen::Protects),
+        ("gitlab", "no_one", Seen::Protects),
+        ("gitlab", "person_user", Seen::Protects),
+        ("gitlab", "other_user", Seen::Protects),
+        ("gitlab", "group", Seen::Protects),
+        ("gitlab", "deploy_key", Seen::Protects),
+        ("gitlab", "default_branch", Seen::None),
+        ("gitlab", "wildcard", Seen::Protects),
+        ("gitlab", "publishing", Seen::None),
+        ("gitlab", "tags", Seen::Protects),
+        ("gitlab", "tags_nested", Seen::Protects),
+        ("gitlab", "group_maintainer", Seen::Protects),
+        ("gitlab", "instance_admin", Seen::Protects),
+        ("gitlab", "owner", Seen::Protects),
+        ("gitlab", "branches_refused", Seen::Unknown),
+        ("gitlab", "tags_refused", Seen::Unknown),
+        ("gitlab", "unknown_level", Seen::Unknown),
+        ("gitlab", "unknown_entry", Seen::Unknown),
+        ("gitlab", "list_missing", Seen::Unknown),
+        ("gitlab", "empty_list", Seen::Unknown),
+        ("gitlab", "no_permissions", Seen::Unknown),
+        ("gitlab", "page_cap", Seen::Unknown),
+    ];
+
+    pub(super) fn kind(kind: &str) -> Kind {
+        match kind {
+            "github" => Kind::GitHub,
+            _ => Kind::GitLab,
+        }
+    }
+
+    /// The publishing branches each scene was recorded with, as its own row reads it.
+    pub(super) fn publishing(kind: &str, scene: &str) -> Vec<String> {
+        let branches: &[&str] = match (kind, scene) {
+            ("github", "publishing") => &["gh-pages"],
+            ("gitlab", "wildcard") => &["release/v1/next"],
+            ("gitlab", "publishing") => &["pages"],
+            _ => &[],
+        };
+        branches.iter().map(|b| (*b).to_owned()).collect()
+    }
+
+    /// What the lock says of `branch`, as the merge ask shows it: the oracle the ask is held to.
+    pub(super) fn the_lock_says(lock: &Lock, branch: &str) -> Ruleset {
+        let gaps: Vec<&Gap> = match &lock.state {
+            LockState::CannotRead(why) => return Ruleset::Unknown(why.clone()),
+            LockState::Locked => Vec::new(),
+            LockState::LockedExcept { accepted } => accepted.iter().collect(),
+            LockState::NotLocked { open, accepted } => open.iter().chain(accepted).collect(),
+        };
+        let leaves = |gap: &&Gap| match gap {
+            Gap::DefaultBranchNotLocked { branch: b }
+            | Gap::PublishingBranchOutside { branch: b } => b == branch,
+            Gap::NotEnforced {
+                uncovered: ProtectedRef::Branch(b),
+                ..
+            }
+            | Gap::ExcludedRef {
+                uncovered: ProtectedRef::Branch(b),
+                ..
+            } => b == branch,
+            _ => false,
+        };
+        if gaps.iter().any(leaves) {
+            Ruleset::None
+        } else {
+            Ruleset::Protects
+        }
+    }
+
+    /// The ruleset a merge ask shows for request 12 of `repo` into `base`, read over the lock
+    /// scene `text` and the request's own read; every exchange of the scene is asked for.
+    pub(super) fn ask(kind: &str, repo: &str, text: &str, base: &str) -> Ruleset {
+        let mut recording: Value = serde_json::from_str(text).unwrap();
+        let request = request(kind, repo, base);
+        recording["exchanges"].as_array_mut().unwrap().push(request);
+        let recorded = Arc::new(Recorded::parse(&recording.to_string()).unwrap());
+        let backend = Forge::default_of(self::kind(kind)).backend_over(recorded.clone());
+
+        let read = purlis_core::mergehold::read(
+            Arc::from(backend),
+            repo,
+            12,
+            std::time::Duration::from_secs(20),
+            40,
+        )
+        .expect("the request's head was read");
+
+        assert_eq!(read.at.base, base);
+        let unspent: Vec<String> = recorded
+            .unspent()
+            .iter()
+            .map(|call| format!("{call:?}"))
+            .collect();
+        assert!(
+            unspent.is_empty(),
+            "the merge ask did not read the lock's exchanges: {unspent:?}"
+        );
+        read.facts.ruleset
+    }
+
+    /// The forge's answer to request 12's read, into `base`.
+    pub(super) fn request(kind: &str, repo: &str, base: &str) -> Value {
+        let (path, out) = match kind {
+            "github" => (
+                format!("repos/{repo}/pulls/12"),
+                json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
+                       "head": {"sha": SHA},
+                       "base": {"ref": base, "repo": {"allow_merge_commit": true}}}),
+            ),
+            _ => (
+                format!("projects/{}/merge_requests/12", repo.replace('/', "%2F")),
+                json!({"iid": 12, "title": "Add the parser", "author": {"username": "octo"},
+                       "sha": SHA, "target_branch": base}),
+            ),
+        };
+        json!({"call": {"endpoint": {"rest": {"method": null, "path": path}}, "fields": []},
+               "reply": {"code": 0, "out": out.to_string(), "err": "", "status": 200}})
     }
 }

@@ -1286,3 +1286,125 @@ fn an_acceptance_of_a_user_covers_them_renamed_and_not_another_user_of_their_log
         1
     );
 }
+
+/// **What the merge ask reads of a branch** (G6b, #9480): covered where no gap of the lock
+/// leaves it uncovered, a bypass gap included; not covered where one does; and an error where
+/// the lock cannot be read, or was not read for the branch, in words that say which.
+#[test]
+fn covers_branch_reads_each_branch_by_the_gaps_that_leave_it_uncovered() {
+    let excluded = {
+        let mut protection = the_person_alone();
+        protection.rulesets[0]
+            .exclude
+            .push("refs/heads/nightly".to_owned());
+        protection
+    };
+    let not_enforced = {
+        let mut protection = no_one();
+        protection.rulesets[0].enforcement = Enforcement::Evaluate;
+        protection
+    };
+    let unread = Facts {
+        read: Err("needs admin".to_owned()),
+        ..facts(no_one())
+    };
+    let rows: [(&str, Facts, &str, Result<bool, &str>); 9] = [
+        (
+            "locked, the default branch",
+            facts(no_one()),
+            "main",
+            Ok(true),
+        ),
+        (
+            "locked, a publishing branch",
+            facts(no_one()),
+            "nightly",
+            Ok(true),
+        ),
+        (
+            "the person may bypass: still covered",
+            facts(the_person_alone()),
+            "main",
+            Ok(true),
+        ),
+        (
+            "another branch excluded: this one covered",
+            facts(excluded.clone()),
+            "main",
+            Ok(true),
+        ),
+        ("excluded", facts(excluded), "nightly", Ok(false)),
+        (
+            "a ruleset in evaluate mode",
+            facts(not_enforced),
+            "main",
+            Ok(false),
+        ),
+        (
+            "no ruleset at all",
+            facts(Protection {
+                rulesets: vec![],
+                ..no_one()
+            }),
+            "main",
+            Ok(false),
+        ),
+        (
+            "not read for the branch",
+            facts(no_one()),
+            "feature",
+            Err("was not read for the branch feature"),
+        ),
+        (
+            "the lock cannot be read",
+            unread,
+            "main",
+            Err("needs admin"),
+        ),
+    ];
+    for (row, facts, branch, expected) in rows {
+        let read = covers_branch(&facts, branch);
+        match expected {
+            Ok(covered) => assert_eq!(read, Ok(covered), "{row}"),
+            Err(words) => {
+                let said = read.expect_err(row);
+                assert!(said.contains(words), "{row}: {said}");
+            }
+        }
+    }
+}
+
+/// **The gaps a merge ask is bound to** (#9480): a loosening that leaves the base covered, such
+/// as a team added to the bypass list, keeps [`covers_branch`] at covered, but is another digest
+/// of the gaps, so a press made against the old one asks again. The same gaps are the same
+/// digest, and a lock that cannot be read has none.
+#[test]
+fn a_loosening_that_keeps_the_base_covered_is_another_gaps_digest() {
+    use crate::mergehold::gaps_digest;
+    let before = facts(the_person_alone());
+    let loosened = {
+        let mut protection = the_person_alone();
+        protection.rulesets[0].bypass = Some(vec![
+            person(BypassMode::PullRequest),
+            Bypass {
+                actor: team(7, "deployers"),
+                mode: BypassMode::PullRequest,
+            },
+        ]);
+        facts(protection)
+    };
+    assert_eq!(covers_branch(&before, "main"), Ok(true));
+    assert_eq!(covers_branch(&loosened, "main"), Ok(true), "still covered");
+    assert_ne!(gaps_digest(&before), gaps_digest(&loosened));
+    assert_eq!(
+        gaps_digest(&before),
+        gaps_digest(&facts(the_person_alone()))
+    );
+    assert_eq!(
+        gaps_digest(&Facts {
+            read: Err("needs admin".to_owned()),
+            ..facts(no_one())
+        }),
+        ""
+    );
+}

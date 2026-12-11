@@ -439,6 +439,25 @@ impl Gap {
     pub fn boundary(&self) -> Option<Boundary> {
         matches!(self, Gap::PersonCanBypass).then_some(Boundary::RouteAllowlistAndPress)
     }
+
+    /// Whether this gap leaves the branch `branch` uncovered: no active ruleset that restricts
+    /// it targets it without excluding it. A bypass gap leaves no branch uncovered; it names who
+    /// gets past a ruleset that does cover it.
+    pub fn leaves_uncovered(&self, branch: &str) -> bool {
+        match self {
+            Gap::DefaultBranchNotLocked { branch: b }
+            | Gap::PublishingBranchOutside { branch: b } => b == branch,
+            Gap::NotEnforced {
+                uncovered: ProtectedRef::Branch(b),
+                ..
+            }
+            | Gap::ExcludedRef {
+                uncovered: ProtectedRef::Branch(b),
+                ..
+            } => b == branch,
+            _ => false,
+        }
+    }
 }
 
 /// **What the lock does not close** (slice 0), shown as information, accepted by default.
@@ -515,6 +534,32 @@ pub fn read(facts: &Facts, accepted: &[Gap]) -> Lock {
     }
 }
 
+/// **Whether the lock covers the branch `branch`** (G6b, design 7.1): what the merge ask shows
+/// of a request into it, read by [`read`] and nothing else, so the ask and the lock row never
+/// disagree. `Ok(true)` where no gap of the lock leaves it uncovered, `Ok(false)` where one does,
+/// and `Err` with the lock's own words where the lock cannot be read, or where `facts` were not
+/// read for `branch` (it is neither the default branch nor a publishing one): never covered by a
+/// guess.
+pub fn covers_branch(facts: &Facts, branch: &str) -> Result<bool, String> {
+    let gaps = match read(facts, &[]).state {
+        LockState::CannotRead(why) => return Err(why),
+        LockState::Locked => Vec::new(),
+        LockState::LockedExcept { accepted } => accepted,
+        LockState::NotLocked { open, accepted } => open.into_iter().chain(accepted).collect(),
+    };
+    let read_for = facts.read.as_ref().is_ok_and(|protection| {
+        protection.default_branch == branch
+            || protection.publishing_branches.iter().any(|b| b == branch)
+    });
+    if !read_for {
+        return Err(format!(
+            "the lock of {} was not read for the branch {branch}",
+            facts.repo
+        ));
+    }
+    Ok(!gaps.iter().any(|gap| gap.leaves_uncovered(branch)))
+}
+
 fn state_of(gaps: BTreeSet<Gap>, accepted: &[Gap]) -> LockState {
     if gaps.is_empty() {
         return LockState::Locked;
@@ -566,6 +611,9 @@ fn refs(protection: &Protection) -> impl Iterator<Item = Ref<'_>> {
             protection
                 .publishing_branches
                 .iter()
+                // A publishing branch that is the default one is read as the default one, so a
+                // read naming it twice says of it what a read naming it once does.
+                .filter(|branch| **branch != protection.default_branch)
                 .map(|branch| Ref::Publishing(branch)),
         )
         .chain(std::iter::once(Ref::Tags))

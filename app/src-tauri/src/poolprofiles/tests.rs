@@ -839,7 +839,7 @@ fn a_pools_page_says_which_limit_the_file_got_wrong() {
         held: serde_json::json!("lots"),
         why: "Most a profile may send: size is a whole number".to_owned(),
     }];
-    let shown = limits_shown(&Chosen::default(), &refused, true, &[]);
+    let shown = limits_shown(&Chosen::default(), &refused, true, &[], None);
     let rows: Vec<&PoolLimitRow> = shown
         .groups
         .iter()
@@ -866,7 +866,7 @@ fn a_pools_page_shows_what_the_team_set() {
     let chosen = Chosen::default()
         .under_team(Some(&team))
         .with(LimitId::SignInWait, Some(100));
-    let shown = limits_shown(&chosen, &[], false, &[]);
+    let shown = limits_shown(&chosen, &[], false, &[], None);
     let rows: Vec<&PoolLimitRow> = shown
         .groups
         .iter()
@@ -901,7 +901,7 @@ fn a_pools_page_says_what_its_runners_memory_holds_of_a_profile() {
         .with(LimitId::Memory, Some(1024))
         .on_a_runner_of(1024)
         .with(LimitId::ProfileSize, Some(1000));
-    let shown = limits_shown(&chosen, &[], true, &[]);
+    let shown = limits_shown(&chosen, &[], true, &[], None);
     let rows: Vec<&PoolLimitRow> = shown
         .groups
         .iter()
@@ -917,7 +917,13 @@ fn a_pools_page_says_what_its_runners_memory_holds_of_a_profile() {
     let files = rows.iter().find(|row| row.key == "profileFiles").unwrap();
     assert_eq!(files.highest_said, None);
 
-    let roomy = limits_shown(&Chosen::default().on_a_runner_of(4096), &[], true, &[]);
+    let roomy = limits_shown(
+        &Chosen::default().on_a_runner_of(4096),
+        &[],
+        true,
+        &[],
+        None,
+    );
     assert!(
         roomy
             .groups
@@ -953,7 +959,7 @@ fn the_windows_check_refuses_as_the_file_does() {
 fn a_pools_page_lists_every_limit_once_with_what_the_person_set() {
     use purlis_core::poollimits::{Chosen, LimitId, all};
     let chosen = Chosen::default().with(LimitId::ProfileFiles, Some(9000));
-    let shown = limits_shown(&chosen, &[], true, &[]);
+    let shown = limits_shown(&chosen, &[], true, &[], None);
     let rows: Vec<&PoolLimitRow> = shown
         .groups
         .iter()
@@ -1003,7 +1009,7 @@ fn a_sign_in_that_ran_out_offers_double_and_the_page_leaves_out_the_vouch_wait()
     assert_eq!(refused.pool, "ran-out-signing-in");
     assert_eq!(refused.hits[0].limit, LimitId::SignInWait);
 
-    let page = limits_shown(&Chosen::default(), &[], true, &[]);
+    let page = limits_shown(&Chosen::default(), &[], true, &[], None);
     let keys: Vec<&str> = page
         .groups
         .iter()
@@ -1150,10 +1156,10 @@ fn only_a_docker_pools_page_lists_the_limits_shaping_its_runner_and_what_waits()
             .map(|row| row.key.clone())
             .collect()
     };
-    let cluster = limits_shown(&Chosen::default(), &[], false, &[]);
+    let cluster = limits_shown(&Chosen::default(), &[], false, &[], None);
     assert!(!keys(&cluster).contains(&"memory".to_owned()));
     assert!(cluster.waiting.is_empty());
-    let docker = limits_shown(&Chosen::default(), &[], true, &[LimitId::Memory]);
+    let docker = limits_shown(&Chosen::default(), &[], true, &[LimitId::Memory], None);
     assert!(keys(&docker).contains(&"memory".to_owned()));
     assert_eq!(docker.waiting, vec!["Memory".to_owned()]);
     let runner = docker
@@ -1389,4 +1395,46 @@ fn a_start_refused_as_changed_keeps_again_and_marks_the_runner_refused() {
         [(pool.to_owned(), "work".to_owned())]
     );
     assert!(kept_until_restart::refused_before(pool, "work"));
+}
+
+/// #9343 (R-022): the Code group says a file of code settings it cannot read, for Reset, and one
+/// a newer purlis wrote, with no Reset; no other group says either, and a file read says nothing.
+#[test]
+fn the_code_group_says_what_became_of_the_file_of_code_settings() {
+    use purlis_core::poolcode::File;
+    use purlis_core::poollimits::{Chosen, Group};
+    let said = |file: &File| -> Vec<(String, Option<PoolCodeFile>)> {
+        let code_file = code_file_said(file);
+        limits_shown(&Chosen::default(), &[], true, &[], code_file.as_ref())
+            .groups
+            .into_iter()
+            .map(|group| (group.label, group.code_file))
+            .collect()
+    };
+    let unreadable = File::Unreadable("pool-code.json is not as purlis writes it".to_owned());
+    for (file, code) in [
+        (File::Absent, None),
+        (File::Read, None),
+        (
+            unreadable.clone(),
+            Some(PoolCodeFile::Unreadable {
+                why: "pool-code.json is not as purlis writes it".to_owned(),
+            }),
+        ),
+        (File::Newer { version: 2 }, Some(PoolCodeFile::Newer)),
+    ] {
+        let groups = said(&file);
+        assert!(
+            groups.iter().any(|(label, _)| label == Group::Code.plain()),
+            "the page has a Code group: {groups:?}"
+        );
+        for (label, shown) in groups {
+            let want = if label == Group::Code.plain() {
+                code.clone()
+            } else {
+                None
+            };
+            assert_eq!(shown, want, "{file:?}: {label}");
+        }
+    }
 }

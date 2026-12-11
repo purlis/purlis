@@ -58,13 +58,13 @@ refusal codes, never a shape a guard lets through.
 | Status | Cells |
 |---|---|
 | Same | 39 |
-| Differently | 19 |
-| Refused | 4 |
+| Differently | 20 |
+| Refused | 3 |
 | Not reached | 2 |
 | Unproven | 5 |
 | **Total** | **69** |
 
-The refused cells (eight before G9b-B, four now) are the gaps G9b has to rule on. Five of the twenty "differently" cells
+The refused cells (eight before G9b-B, three since G9b-D) are the gaps G9b has to rule on. Five of the twenty "differently" cells
 also cost a GitLab chat something on a normal day (rows 3, 21, 31, 39 and 44). The ranking below
 counts those too. The five unproven cells are the lock's (rows 65 to 69): no chat meets them in its
 work, but they bound what the lock may claim for a GitLab repo.
@@ -88,7 +88,9 @@ The frequency is judged from the work, not measured: no log of GitLab chats exis
    ordinary text.
 2. **A job can't be retried on its own** (row 40, `NotOnList`). Only a whole pipeline's retry is
    carried (`rest.rs:114`). A flaky job means retrying the pipeline, and `glab ci retry` retries
-   a job **[verify]**. GitHub carries rerun of failed jobs.
+   a job **[verify]**. GitHub carries rerun of failed jobs. *Since G9b-D (2026-12-10):* a job's
+   retry, and a pipeline's, is carried where GitLab says it ran on a branch the chat owns
+   (`check_retry`); see row 40.
 3. **Opening an MR from a branch the person pushed for the chat is refused** (row 16,
    `UnownedPullHead`). The app reads a branch's tip on GitHub only (`objects.rs:280`, `:586`), so
    the branch-folder hold of #8356 never opens an MR on GitLab. An MR from a branch the chat
@@ -103,7 +105,8 @@ The frequency is judged from the work, not measured: no log of GitLab chats exis
    pushed or allowed can't be updated from the chat at all.
 6. **Retrying a pipeline is the only CI write**: no new MR pipeline and no trigger (row 42,
    `WorkflowDispatch(GitLab)`). That is a separate question for the person by design
-   (`policy.rs:283`).
+   (`policy.rs:283`). *Ruled 2026-12-10 (G9b-D):* triggers and a new pipeline stay refused; a
+   retry on the chat's own branch is carried (row 40).
 7. **Reviewers are set by REST only** (row 19): GitLab's GraphQL reviewer mutation is not on the
    list (`GraphqlUnknownMutation`). `glab` sets them by REST **[verify]**, so this is rare.
    *Since G9b-F (2026-12-10):* `mergeRequestSetReviewers` adds reviewers by username on the
@@ -124,7 +127,9 @@ The frequency is judged from the work, not measured: no log of GitLab chats exis
     its GraphQL. *Since G9b-G (2026-12-10):* the project's REST search of issues, merge requests
     and commits is carried.
 11. **Job artifacts on a self-managed instance's object storage** (row 38): only gitlab.com's own
-    bucket is followed (`policy.rs:591`).
+    bucket is followed (`policy.rs:591`). *Since G9b-I (2026-12-10):* the project's committed
+    `[gitlab_ci_storage]` names one storage host per instance, and a read's redirect there is
+    followed as the bucket's is, once the person accepts it.
 
 ## The table
 
@@ -138,7 +143,7 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 |---|---|---|---|---|
 | 1 | Who the token is, and the API root `gh` checks | `GET /`, `user`, `meta`, `rate_limit` (`policy.rs:602`) | `api/v4/user`, `api/v4/version` (`policy.rs:609`) | Same |
 | 2 | A call that names no host | `github.localhost` read as the one GitHub host (`policy.rs:930`) | No alias: `glab` reaches the host itself through `CONNECT` (`policy.rs:964`) | Differently |
-| 3 | Following a download off the forge's host | Tunnelled to GitHub's download hosts, for github.com only (`policy.rs:964`) | gitlab.com's one artifact bucket only (`policy.rs:591`). A self-managed instance's object storage is not followed | Differently |
+| 3 | Following a download off the forge's host | Tunnelled to GitHub's download hosts, for github.com only (`policy.rs:964`) | gitlab.com's one artifact bucket only (`policy.rs:591`). A self-managed instance's object storage is not followed. *Since G9b-I:* also the one host the project's committed `[gitlab_ci_storage]` names for that instance (host and port), once accepted, for a read's redirect only (`follows_gitlab_ci_storage`); a host it does not name, or names for another instance, is not followed | Differently |
 
 ### Repository reads
 
@@ -193,11 +198,11 @@ with `app/`. `rest.rs`, `graphql.rs`, `policy.rs`, `git.rs` and `schema.rs` are 
 | # | Operation (GitHub) | GitHub | GitLab | Status |
 |---|---|---|---|---|
 | 37 | Read runs, jobs, checks | `actions/{runs,jobs,artifacts,workflows}`, check runs and suites (`rest.rs:1160`, `:1140`) | Pipelines, their jobs and test reports, `jobs` (`rest.rs:946`–`951`, `:1169`). No `bridges` or `variables` | Differently |
-| 38 | A job's log and artifacts | Redirected to GitHub's hosts, tunnelled (row 3) | Served by the instance. gitlab.com's bucket only (`policy.rs:591`) | Differently |
-| 39 | Rerun a run | `rerun` (`rest.rs:103`) | A pipeline's `retry` (`rest.rs:114`) | Differently |
-| 40 | Rerun failed jobs, or one job | `rerun-failed-jobs` (`rest.rs:103`) | A job's retry: `NotOnList`, on purpose (`rest.rs:108`–`113`) | Refused |
+| 38 | A job's log and artifacts | Redirected to GitHub's hosts, tunnelled (row 3) | Served by the instance. gitlab.com's bucket only (`policy.rs:591`). *Since G9b-I:* and the instance's storage host the project names (row 3) | Differently |
+| 39 | Rerun a run | `rerun` (`rest.rs:105`) | A pipeline's `retry` (`rest.rs:118`). *Since G9b-D:* only where GitLab says it ran on a branch the chat owns, at the commit the chat owns (row 40) | Differently |
+| 40 | Rerun failed jobs, or one job | `rerun-failed-jobs` (`rest.rs:106`) | A job's retry: `NotOnList`, on purpose, before G9b-D. *Since G9b-D:* a job's or a pipeline's retry (`rest.rs:118`) is carried where GitLab says (read by the app's lookup, `ObjectRepo::ci_ref`) it ran on a branch the chat owns, as a workflow dispatch's branch is decided, and at the commit the chat owns there now (`check_retry`, `rest.rs:1758`). The default or a protected branch, another chat's, an earlier commit of the chat's own branch or one GitLab does not name, a tag, a merge request's ref, and a job GitLab does not place in the project are `CiRetry(…)`. Narrower than GitHub, which reruns any run of the repo | Differently |
 | 41 | Approve a fork's run, start a manual job | `Approval` (`rest.rs:674`) | `play`: `Approval` (`rest.rs:683`–`684`) | Same |
-| 42 | Run a workflow on a branch | `workflow_dispatch` on a branch the chat owns (`rest.rs:127`, `:1537`) | Pipeline triggers: `WorkflowDispatch(GitLab)` (`rest.rs:135`, `:1666`; `policy.rs:283`) | Refused |
+| 42 | Run a workflow on a branch | `workflow_dispatch` on a branch the chat owns (`rest.rs:127`, `:1537`) | Pipeline triggers: `WorkflowDispatch(GitLab)` (`rest.rs:135`, `:1666`; `policy.rs:283`). *Ruled 2026-12-10 (G9b-D):* triggers and a new pipeline (`POST pipeline`, `POST pipelines`) stay refused; a retry on the chat's own branch is row 40's | Refused |
 | 43 | A push that changes a CI file | Held. Workflow files, pushed with the second credential (`prepare.rs:424`) | Held. Any YAML file and the configured path (`ci.rs:591`), pushed with the everyday sign-in | Differently |
 
 ### Merging
@@ -301,12 +306,12 @@ refused" ruling the ticket is a gap cell named in #7795, and nothing is built. P
 | **A. GitLab verdict census** | none closed; it makes every REST and GraphQL row a diff someone reads | GitLab's published REST description for project routes **[verify: it covers only part of v4]**, and a `Project` field list | 1.5 to 2 | new `tests/it/the_forge_census_holds_the_proxys_verdict_on_every_gitlab_project_route_and_field.rs`, `tests/fixtures/forge-census/{gitlab.tsv,gitlab-rest-operations.tsv,README.md}`, `tools/forge-census-rest-operations.mjs` and its test, `tests/it/main.rs` | Wait |
 | **B. The app's lookup on GitLab** | 16, 26 (its GraphQL half), 35, 36, 64 | none | 1.5 | `app/src-tauri/src/forgeroute/objects.rs`, `objects/tests.rs`; `forge/proxy/graphql.rs` and `schema.rs` for GitLab's object roots (row 64; GitLab's roots by global id **[verify]**) | Wait |
 | **C. Quick actions read by what they do** | 31 | Ruled 2026-12-10: `/label`, `/unlabel`, `/assign_reviewer`, `/milestone`, `/estimate`; built without `/milestone`, whose `%name` the text cannot place | 0.5 to 1 | `forge/proxy/commands.rs` and its tests, `forge/proxy/rest.rs` (`check_body`) | Wait |
-| **D. GitLab CI writes** | 40, 42 | Ruling: a job's retry, a new MR pipeline, triggers (`rest.rs:108`) | 0.5 per write allowed | `forge/proxy/rest.rs` (`GITLAB_CI_WRITES`, `GITLAB_PIPELINE_TRIGGERS`), `forge/proxy/policy.rs` (`DispatchRef::GitLab`) | Wait |
+| **D. GitLab CI writes** | 40, 42 | Ruled 2026-12-10: a retry on the chat's own branch; triggers and new pipelines stay refused | 0.5 per write allowed | `forge/proxy/rest.rs` (`GITLAB_CI_WRITES`, `check_retry`), `forge/proxy/policy.rs` (`RetryRef`), `app/src-tauri/src/forgeroute/objects.rs` (`ci_ref`) | Wait |
 | **E. A head update that keeps history** | 21 | Ruling: may the #8356 hold ever take a rebase | 0.5 | `forge/proxy/policy.rs` (`owns_head`), `forge/proxy/rest.rs` (`HeadWrite::Rebase`) | Wait |
 | **F. Reviewers and milestone by GraphQL** | 19, 35 (its mutation half) | none | 0.5 | `forge/proxy/graphql.rs` (`mutation_allowed`, `takes`) and its tests | Wait |
 | **G. Issue links and project search** | 12, 33 | none; each row with its other-project check | 1 | `forge/proxy/rest.rs` (`GITLAB_READS`, `write_class`), `forge/proxy/graphql.rs` (`root_allowed`), `forge/proxy/policy.rs` | Wait |
 | **H. The lock's GitLab probe** | 65 to 69 | A fixture person for `glab`; whether `glab` keeps a token in the keyring **[verify]** | 1 | `src/forgelock.rs`, `src/forgelock/tests.rs`, `tests/it/a_chat_with_no_mint_has_no_forge_credential.rs` | Wait, MUST on the trigger above |
-| **I. Self-managed CI storage** | 3, 38 | Ruling: an operator-named storage host | 0.5 to 1 | `forge/proxy/policy.rs` (`is_gitlab_ci_storage`), the route's config | Wait |
+| **I. Self-managed CI storage** | 3, 38 | Ruled 2026-12-10: one storage host per instance, named in the committed settings | 0.5 to 1 | `forge/proxy/policy.rs` (`follows_gitlab_ci_storage`), `enforcement.rs` (`[gitlab_ci_storage]`), `listener/serve.rs` | Wait |
 | **J. GraphQL table depth** | 63 | `glab`'s own queries, read for the fields it selects **[verify]** | 0.5 | `forge/proxy/schema.rs` and `schema/tests.rs` | Wait |
 
 **Not ticketed:** row 44 (G0), and rows 11 and 49, where GitLab has nothing the route models.

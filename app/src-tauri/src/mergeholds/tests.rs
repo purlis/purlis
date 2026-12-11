@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
+use purlis_core::askoutcome::{About, Answer as Told, Outcome};
 use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
 use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
 use purlis_core::hookwire::{Answer, MergeAsk};
-use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen};
+use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen, TheLock};
 
 use super::{MergeHolds, Project, answer_within};
 
@@ -43,6 +44,12 @@ struct Fake {
     landing: Mutex<Option<Landing>>,
     /// How long each read of the forge was given, in turn.
     waited: Mutex<Vec<std::time::Duration>>,
+    /// Whether each read of the forge read the repo's lock, in turn (#9480).
+    locks: Mutex<Vec<TheLock>>,
+    /// Every Inbox update kept: the chat, its key and what it says (#9463).
+    updates: Mutex<Vec<(u32, String, String)>>,
+    /// Every outcome a chat was told (#9463).
+    told: Mutex<Vec<(u32, Outcome)>>,
 }
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
@@ -71,6 +78,7 @@ fn facts() -> mergehold::Facts {
             failed: Vec::new(),
         },
         ruleset: mergehold::Ruleset::Protects,
+        gaps: "the gaps of the lock".to_owned(),
         approved_by: None,
         squash: false,
         read_at: 40,
@@ -109,6 +117,9 @@ impl Fake {
             counted: Mutex::new(Vec::new()),
             landing: Mutex::new(Some(Landing::Open)),
             waited: Mutex::new(Vec::new()),
+            locks: Mutex::new(Vec::new()),
+            updates: Mutex::new(Vec::new()),
+            told: Mutex::new(Vec::new()),
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -164,17 +175,33 @@ impl Project for Fake {
         on: &OnForge,
         number: u64,
         within: std::time::Duration,
+        lock: TheLock,
     ) -> Result<mergehold::Read, String> {
         self.waited.lock().unwrap().push(within);
+        self.locks.lock().unwrap().push(lock);
         assert_eq!(
             (on.path.as_str(), on.forge.host.as_str()),
             ("o/r", "github.com")
         );
         assert!(number > 0);
-        self.read.lock().unwrap().clone()
+        // As the core's read does: a read that skips the lock says it was not read.
+        self.read.lock().unwrap().clone().map(|mut read| {
+            if lock == TheLock::Skipped {
+                read.facts.ruleset =
+                    mergehold::Ruleset::Unknown(mergehold::LOCK_NOT_READ.to_owned());
+                read.facts.gaps = String::new();
+            }
+            read
+        })
     }
     fn record(&self, chat: u32, stop: Stop) {
         self.recorded.lock().unwrap().push((chat, stop));
+    }
+    fn keep_update(&self, chat: u32, key: String, says: String) {
+        self.updates.lock().unwrap().push((chat, key, says));
+    }
+    fn tell_chat(&self, chat: u32, outcome: Outcome) {
+        self.told.lock().unwrap().push((chat, outcome));
     }
     fn moved(&self) {
         *self.redrawn.lock().unwrap() += 1;
@@ -1477,7 +1504,8 @@ fn a_press_that_merged_into_another_base_says_so() {
         &|| {},
     )
     .expect("it merged")
-    .expect("it says where");
+    .expect("it says where")
+    .said;
 
     assert!(said.contains("into nightly, not main"), "{said}");
     assert!(project.holds.every().is_empty(), "the ask is answered");
@@ -1548,4 +1576,267 @@ fn a_waiting_merge_ask_is_found_by_its_repo_number_and_forge() {
         !holds.waits_on("github.com", 443, "o/r", 12),
         "its chat closed"
     );
+}
+
+/// The person pressed Merge a second time on chat 4's ask at [`HEAD`], as the window presses it,
+/// through the forge `exchanges` answer.
+fn pressed_through(
+    project: &Fake,
+    exchanges: Vec<serde_json::Value>,
+) -> Result<Option<super::Surprise>, String> {
+    let transport = recorded(exchanges);
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+    let pressed = super::pressed_in(
+        project,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &facts().digest(mergehold::LandAs::Merge),
+        &backend_of,
+    );
+    assert_eq!(transport.unspent().len(), 0, "every recorded call was made");
+    pressed
+}
+
+/// #9463: a merge into another base than the ask's was said only on the row, which goes with
+/// the ask. It is kept as an Inbox update, which outlives the row, and the chat is told on its
+/// next turn that it merged into that base, not the one it asked about.
+#[test]
+fn a_merge_into_another_base_is_kept_in_the_inbox_and_told_to_its_chat() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let mut exchanges = a_github_merge_at_head();
+    *exchanges.last_mut().expect("the read after the merge") = github_pull_into("nightly");
+
+    let surprise = pressed_through(&project, exchanges)
+        .expect("it merged")
+        .expect("not as asked");
+
+    assert!(project.holds.every().is_empty(), "the row went");
+    let updates = project.updates.lock().unwrap().clone();
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    let (chat, key, says) = &updates[0];
+    assert_eq!(*chat, 4);
+    assert_eq!(*says, surprise.said);
+    assert!(says.contains("into nightly, not main"), "{says}");
+    assert!(key.contains("o/r") && key.contains(HEAD), "{key}");
+    let told = project.told.lock().unwrap().clone();
+    assert_eq!(
+        told,
+        [(
+            4,
+            Outcome {
+                about: About::Merge {
+                    repo: "o/r".to_owned(),
+                    number: 12
+                },
+                answer: Told::MergedInto {
+                    base: "nightly".to_owned(),
+                    asked: "main".to_owned()
+                },
+            }
+        )]
+    );
+    assert!(
+        told[0].1.line().contains("`nightly`, not `main`"),
+        "{}",
+        told[0].1.line()
+    );
+}
+
+/// #9463: the read after the merge fails. It merged, but into which base is not known, so the
+/// person is told purlis could not confirm the base, in the Inbox, and the chat is told not to
+/// take it as merged as it asked. A plain merge keeps nothing and tells the chat nothing.
+#[test]
+fn a_merge_whose_base_cannot_be_read_after_says_it_could_not_confirm_the_base() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let mut exchanges = a_github_merge_at_head();
+    *exchanges.last_mut().expect("the read after the merge") = serde_json::json!({
+        "call": {"endpoint": {"rest": {"method": null, "path": "repos/o/r/pulls/12"}},
+                 "fields": []},
+        "reply": {"code": 1, "out": "", "err": "HTTP 502: Bad Gateway"}
+    });
+
+    let surprise = pressed_through(&project, exchanges)
+        .expect("it merged")
+        .expect("not said as merged as asked");
+
+    assert!(
+        surprise.said.contains("could not confirm the base"),
+        "{}",
+        surprise.said
+    );
+    assert!(surprise.said.contains("main"), "{}", surprise.said);
+    assert_eq!(project.updates.lock().unwrap().len(), 1);
+    let told = project.told.lock().unwrap().clone();
+    assert!(
+        matches!(&told[..], [(4, Outcome { answer: Told::MergedUnconfirmed { asked, .. }, .. })] if asked == "main"),
+        "{told:?}"
+    );
+
+    // A plain merge, as asked: nothing kept, nothing told.
+    let plain = Fake::new();
+    assert!(matches!(
+        answer(&plain, &plain.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&plain);
+    assert_eq!(pressed_through(&plain, a_github_merge_at_head()), Ok(None));
+    assert!(plain.updates.lock().unwrap().is_empty());
+    assert!(plain.told.lock().unwrap().is_empty());
+}
+
+/// #9463: once a press puts the request in its merge queue, no ask waits on it, but a chat's
+/// retarget of it would still move what it lands into. It is refused until the watch reads that
+/// it landed or left the queue.
+#[test]
+fn a_request_a_press_queued_refuses_a_retarget_until_it_lands_or_leaves() {
+    purlis_core::unsteered!();
+    for (left_as, what) in [
+        (Landing::Merged, "landed"),
+        (Landing::Open, "left the queue"),
+    ] {
+        let project = Fake::new();
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        let mut exchanges = vec![github_pull_into("main")];
+        exchanges.extend(github_contract("lands_through_queue"));
+        exchanges.push(github_pull_into("main"));
+        exchanges.extend(github_contract("enqueue_at"));
+        let transport = recorded(exchanges);
+        asked_once_more(&project);
+        let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+        assert_eq!(
+            super::press(
+                &project.holds,
+                4,
+                "o/r",
+                12,
+                HEAD,
+                Seen::Protects,
+                &backend_of,
+                &|| {}
+            ),
+            Ok(None)
+        );
+        assert!(project.holds.every().is_empty(), "no ask waits");
+        assert!(
+            project.holds.waits_on("github.com", 443, "o/r", 12),
+            "queued: a retarget is refused"
+        );
+
+        *project.landing.lock().unwrap() = Some(Landing::Queued);
+        assert!(super::watched_once(&project), "still queued: watched on");
+        assert!(project.holds.waits_on("github.com", 443, "o/r", 12));
+
+        *project.landing.lock().unwrap() = Some(left_as);
+        assert!(!super::watched_once(&project), "{what}: nothing to watch");
+        assert!(
+            !project.holds.waits_on("github.com", 443, "o/r", 12),
+            "{what}: a retarget is carried again"
+        );
+    }
+}
+
+/// #9463: the watch settles an ask whose request the forge already has queued. A retarget of it
+/// is refused all the same, until it leaves the queue.
+#[test]
+fn a_request_the_watch_found_queued_refuses_a_retarget_until_it_leaves() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    *project.landing.lock().unwrap() = Some(Landing::Queued);
+    assert!(super::watched_once(&project));
+    assert!(project.holds.every().is_empty(), "the ask was settled");
+    assert!(project.holds.waits_on("github.com", 443, "o/r", 12));
+    assert!(super::carries_on(&project.holds), "the watch carries on");
+
+    *project.landing.lock().unwrap() = Some(Landing::Closed);
+    assert!(!super::watched_once(&project));
+    assert!(!project.holds.waits_on("github.com", 443, "o/r", 12));
+}
+
+/// #9480: the lock is 4 or more calls to the forge a read, and the watch reads every waiting ask
+/// every 30 seconds. It reads no lock where the ask shows one, and the ask keeps the lock it
+/// shows, with nothing redrawn; the raise, the ask once more and the press each read it.
+#[test]
+fn the_watch_reads_no_lock_where_the_ask_shows_one() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let before = *project.redrawn.lock().unwrap();
+    project.locks.lock().unwrap().clear();
+
+    assert!(super::watched_once(&project));
+
+    assert_eq!(*project.locks.lock().unwrap(), [TheLock::Skipped]);
+    let shown = &project.holds.every()[0].facts;
+    assert_eq!(shown.ruleset, mergehold::Ruleset::Protects);
+    assert_eq!(shown.gaps, "the gaps of the lock");
+    assert_eq!(*project.redrawn.lock().unwrap(), before, "nothing changed");
+
+    // The ask once more and the press read it.
+    project.locks.lock().unwrap().clear();
+    asked_once_more(&project);
+    assert_eq!(*project.locks.lock().unwrap(), [TheLock::Read]);
+}
+
+/// #9480: a raise on a hook's path has 1.2 seconds, which the lock's 4 or more calls usually
+/// outlast, so it shows the lock unknown for being late. The watch reads such a lock, and only
+/// such: one the lock's own words say cannot be read is not read again each round.
+#[test]
+fn the_watch_reads_a_lock_the_raise_read_too_late_and_no_other_unknown() {
+    purlis_core::unsteered!();
+    for (unknown, reads) in [
+        (mergehold::LATE, TheLock::Read),
+        (mergehold::LOCK_NOT_READ, TheLock::Read),
+        (
+            "the bypass list of ruleset r was not shown to octo",
+            TheLock::Skipped,
+        ),
+    ] {
+        let project = Fake::new();
+        let mut late = at(HEAD);
+        late.facts.ruleset = mergehold::Ruleset::Unknown(unknown.to_owned());
+        late.facts.gaps = String::new();
+        *project.read.lock().unwrap() = Ok(late);
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        *project.read.lock().unwrap() = Ok(at(HEAD));
+        project.locks.lock().unwrap().clear();
+
+        assert!(super::watched_once(&project));
+
+        assert_eq!(*project.locks.lock().unwrap(), [reads], "{unknown}");
+        if reads == TheLock::Read {
+            assert_eq!(
+                project.holds.every()[0].facts.ruleset,
+                mergehold::Ruleset::Protects,
+                "{unknown}: the ask shows the lock now"
+            );
+        }
+    }
 }

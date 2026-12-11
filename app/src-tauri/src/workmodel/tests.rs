@@ -8,6 +8,8 @@ use purlis_core::forge::backend::{About, Issues, PushProtection, Visibility};
 use purlis_core::work::cache::CachedMilestone;
 use purlis_core::work::log::{Cause, Op, append, append_alias};
 
+use purlis_core::reposmodel::{Checks, Mergeable, NeedsRead, OpenRequest, RecordedCi};
+
 use super::*;
 
 const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
@@ -198,14 +200,20 @@ fn places() -> BTreeSet<Place> {
 fn open_chats() -> Vec<OpenChat> {
     vec![
         OpenChat {
+            session: 4,
             id: PICKER_CHAT.to_owned(),
             name: "Port the picker".to_owned(),
             branch: Some("port-the-picker".to_owned()),
+            folder: None,
+            live: ChatLive::default(),
         },
         OpenChat {
+            session: 7,
             id: TODO_CHAT.to_owned(),
             name: "Tabs".to_owned(),
             branch: None,
+            folder: None,
+            live: ChatLive::default(),
         },
     ]
 }
@@ -304,6 +312,46 @@ fn a_repo_the_fill_has_not_read_says_nothing_of_who_can_read_it() {
 }
 
 #[test]
+fn a_repo_the_forge_never_answered_for_is_named_unread_and_a_filled_one_is_not() {
+    let f = fixture();
+    let never = Place::github("github.com", "acme/docs").unwrap();
+    let mut places = places();
+    places.insert(never.clone());
+    let (repos, links) = read(&f.root, &f.cache, &places);
+    let model = model("alpha", &repos, &links, &[]);
+    assert_eq!(model.unread, [never.as_str()]);
+}
+
+#[test]
+fn a_repo_whose_cache_file_cannot_be_read_is_named_unread_never_left_out() {
+    let f = fixture();
+    let broken = Place::github("github.com", "acme/docs").unwrap();
+    // A folder where its file should be: there, and not readable as one.
+    std::fs::create_dir_all(f.cache.file_of(&broken)).unwrap();
+    assert!(f.cache.read(&broken).is_err());
+    let mut places = places();
+    places.insert(broken.clone());
+    let (repos, links) = read(&f.root, &f.cache, &places);
+    let model = model("alpha", &repos, &links, &[]);
+    assert_eq!(model.unread, [broken.as_str()]);
+    // The readable repos are drawn as before.
+    assert_eq!(model.open_total + model.closed_total, 5);
+}
+
+#[test]
+fn a_repo_the_forge_answered_with_no_items_is_read_and_empty_not_unread() {
+    let f = fixture();
+    let empty = Place::github("github.com", "acme/docs").unwrap();
+    f.cache
+        .upsert_counting(&empty, &[], None, 0, Some(at("2026-12-01T10:00:00Z")))
+        .unwrap();
+    let (repos, links) = read(&f.root, &f.cache, &BTreeSet::from([empty]));
+    let model = model("alpha", &repos, &links, &[]);
+    assert!(model.unread.is_empty(), "{:?}", model.unread);
+    assert!(model.rows.is_empty());
+}
+
+#[test]
 fn a_gitlab_projects_internal_visibility_is_its_own_word_not_public_or_private() {
     let f = fixture();
     f.cache
@@ -363,6 +411,11 @@ fn a_chat_linked_to_an_item_is_on_its_row_with_its_name_and_branch() {
             name: Some("Port the picker".to_owned()),
             branch: Some("port-the-picker".to_owned()),
             open: true,
+            session: Some(4),
+            running: false,
+            needs_you: false,
+            request: None,
+            ci_red: false,
         }]
     );
     assert!(
@@ -396,6 +449,11 @@ fn a_link_naming_a_chat_this_app_does_not_have_open_is_kept_on_its_row_as_not_op
             name: None,
             branch: None,
             open: false,
+            session: None,
+            running: false,
+            needs_you: false,
+            request: None,
+            ci_red: false,
         }]
     );
 }
@@ -547,4 +605,196 @@ fn past_200_open_items_the_closed_ones_are_still_in_the_model() {
         (205, 3),
         "each state's total, for W6's \"200 of N\""
     );
+}
+
+// **The card's live state** (W15, #739): each linked chat's running, needs you, request open
+// and CI red, from what the app already holds of it. One test per state, then the model.
+
+/// The commit a folder's branch is at, in these tests.
+const TIP: &str = "1111111111111111111111111111111111111111";
+/// Another commit: one the branch has moved on from.
+const OLDER: &str = "2222222222222222222222222222222222222222";
+
+/// An open request of a folder's branch, `#31`, whose own checks say `checks`.
+fn request(checks: Checks) -> OpenRequest {
+    OpenRequest {
+        number: 31,
+        mergeable: Mergeable::Clean,
+        checks,
+        head: Some(TIP.to_owned()),
+    }
+}
+
+/// The CI the forge cache recorded for a folder: `state`, for request `#31`, about `head`.
+fn recorded(state: &str, head: &str) -> RecordedCi {
+    RecordedCi {
+        state: Some(state.to_owned()),
+        request: Some(31),
+        at: at("2026-12-10T09:00:00Z"),
+        head: Some(head.to_owned()),
+    }
+}
+
+/// What the sweeper read of a folder at [`TIP`]: its open request and its recorded CI.
+fn folder(request: Option<OpenRequest>, ci: Option<RecordedCi>) -> NeedsRead {
+    NeedsRead {
+        request,
+        ci,
+        tip: Some(TIP.to_owned()),
+        ..NeedsRead::default()
+    }
+}
+
+#[test]
+fn a_chat_whose_turn_is_in_flight_is_running_and_nothing_else() {
+    assert_eq!(
+        live(true, false, None),
+        ChatLive {
+            running: true,
+            ..ChatLive::default()
+        }
+    );
+}
+
+#[test]
+fn a_chat_in_the_needs_you_queue_needs_you() {
+    assert_eq!(
+        live(false, true, None),
+        ChatLive {
+            needs_you: true,
+            ..ChatLive::default()
+        }
+    );
+}
+
+#[test]
+fn a_chat_whose_folder_has_an_open_request_shows_it_open_with_its_number() {
+    let read = folder(Some(request(Checks::Passing)), None);
+    assert_eq!(
+        live(false, false, Some(&read)),
+        ChatLive {
+            request: Some(31),
+            ..ChatLive::default()
+        }
+    );
+}
+
+#[test]
+fn a_request_whose_checks_fail_is_ci_red() {
+    let read = folder(Some(request(Checks::Failing)), None);
+    let live = live(false, false, Some(&read));
+    assert_eq!((live.request, live.ci_red), (Some(31), true));
+}
+
+#[test]
+fn a_request_with_no_checks_of_its_own_is_ci_red_where_its_ci_failed_at_the_folders_tip() {
+    let read = folder(Some(request(Checks::None)), Some(recorded("failed", TIP)));
+    assert!(live(false, false, Some(&read)).ci_red);
+}
+
+#[test]
+fn ci_that_failed_at_a_commit_the_branch_has_left_is_not_red() {
+    let read = folder(Some(request(Checks::None)), Some(recorded("failed", OLDER)));
+    let live = live(false, false, Some(&read));
+    assert_eq!((live.request, live.ci_red), (Some(31), false));
+}
+
+#[test]
+fn running_or_passing_checks_are_not_red() {
+    for checks in [Checks::Running, Checks::Passing, Checks::None] {
+        let read = folder(Some(request(checks)), None);
+        assert!(!live(false, false, Some(&read)).ci_red, "{checks:?}");
+    }
+}
+
+#[test]
+fn a_folder_with_no_open_request_shows_none_and_its_failed_ci_at_the_tip_is_red() {
+    let read = folder(
+        None,
+        Some(RecordedCi {
+            request: None,
+            ..recorded("failed", TIP)
+        }),
+    );
+    assert_eq!(
+        live(false, false, Some(&read)),
+        ChatLive {
+            ci_red: true,
+            ..ChatLive::default()
+        }
+    );
+}
+
+#[test]
+fn a_failed_run_of_a_request_since_closed_is_not_red() {
+    // The cache recorded #31's run failing at the tip; #31 is no longer open, so the card has
+    // no request badge, and "CI failing" beside none would be about a closed request.
+    let read = folder(None, Some(recorded("failed", TIP)));
+    assert_eq!(live(false, false, Some(&read)), ChatLive::default());
+}
+
+#[test]
+fn a_chat_the_app_knows_nothing_of_shows_no_state() {
+    assert_eq!(live(false, false, None), ChatLive::default());
+    assert_eq!(
+        live(false, false, Some(&NeedsRead::default())),
+        ChatLive::default()
+    );
+}
+
+#[test]
+fn the_model_carries_each_open_chats_live_state_onto_its_rows_and_none_for_a_chat_not_open() {
+    let f = fixture();
+    let (repos, links) = read(&f.root, &f.cache, &places());
+    let mut chats = open_chats();
+    let read = folder(Some(request(Checks::Failing)), None);
+    chats[0].live = live(true, true, Some(&read));
+    let model = model("alpha", &repos, &links, &chats);
+    let picker = &row(&model, "github:github.com/acme/api#12").chats[0];
+    assert_eq!(
+        (
+            picker.running,
+            picker.needs_you,
+            picker.request,
+            picker.ci_red
+        ),
+        (true, true, Some(31), true)
+    );
+    let gone = &row(&model, "gitlab:gitlab.example.com/team/app#3").chats[0];
+    assert_eq!(
+        (gone.running, gone.needs_you, gone.request, gone.ci_red),
+        (false, false, None, false)
+    );
+}
+
+#[test]
+fn a_chats_folder_is_the_listed_folder_its_directory_is_in() {
+    let listed = |piece: &str, path: &str| purlis_core::sweep::ListedFolder {
+        folder: purlis_core::sweep::Folder {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: piece.to_owned(),
+        },
+        branch: Some(piece.to_owned()),
+        path: PathBuf::from(path),
+        gone: false,
+        last_commit: None,
+        borrows_objects: false,
+    };
+    let folders = [
+        listed("one", "/p/workspaces/alpha/.worktrees/api/one"),
+        listed("one-more", "/p/workspaces/alpha/.worktrees/api/one-more"),
+    ];
+    let found = |cwd: &str| {
+        folder_of(Path::new(cwd), folders.iter()).map(|listed| listed.folder.piece.clone())
+    };
+    assert_eq!(
+        found("/p/workspaces/alpha/.worktrees/api/one-more"),
+        Some("one-more".to_owned())
+    );
+    assert_eq!(
+        found("/p/workspaces/alpha/.worktrees/api/one/src"),
+        Some("one".to_owned())
+    );
+    assert_eq!(found("/p/workspaces/alpha/api"), None);
 }

@@ -151,7 +151,7 @@ pub struct Closing {
 impl Closing {
     /// Whether this is the closing of `branch` of `repo`: the same kind of forge, the same host
     /// and the same path, host and path read without regard to case, as a forge reads them.
-    pub(crate) fn of(&self, repo: &Repo, branch: &str) -> bool {
+    pub fn of(&self, repo: &Repo, branch: &str) -> bool {
         self.repo.forge.kind == repo.forge.kind
             && self.repo.forge.host.eq_ignore_ascii_case(&repo.forge.host)
             && self.repo.path.eq_ignore_ascii_case(&repo.path)

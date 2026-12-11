@@ -6,11 +6,18 @@ import type { LookShown, MergeShown, RulesetShown } from "./bindings";
 /** **The gap beside merge protection** (R-151, phase 1's wording): what purlis's hold can't stop. */
 export const MERGE_GAP = "A script that merges with the chat's token gets past purlis.";
 
-/** **The ruleset state, as purlis read it** (R-147), bound to that read (R-150). */
-const RULESET_SAID: Record<RulesetShown, (base: string) => string> = {
+/**
+ * **The ruleset state, as purlis read it** (R-147), bound to that read (R-150): what the repo's
+ * lock says of the base (G6b). Where it can't be read, the lock's own words say why (#9480).
+ */
+const RULESET_SAID: Record<RulesetShown, (base: string, why: string | null) => string> = {
   protects: (base) => `A ruleset protects ${base}.`,
-  none: (base) => `No ruleset on ${base}. That's fine: the merge still waits for you.`,
-  unknown: (base) => `purlis could not tell whether a ruleset protects ${base}.`,
+  none: (base) =>
+    `The repo's lock does not cover ${base}. That's fine: the merge still waits for you.`,
+  unknown: (base, why) =>
+    why === null
+      ? `purlis could not tell whether the repo's lock covers ${base}.`
+      : `purlis could not tell whether the repo's lock covers ${base}: ${why.replace(/[.\s]+$/u, "")}.`,
 };
 
 /** **What the person has seen of the head** (T1-41; R-122, R-123), as the core says it. A merge
@@ -52,7 +59,7 @@ export function MergeFacts({ facts }: { facts: MergeShown }) {
   return (
     <span className="merge-facts">
       {`Into ${facts.base}, opened by ${facts.author}. Checks ${facts.checks} as of ${clock(facts.read_at)}. `}
-      <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base)} ${MERGE_GAP}`}</span>
+      <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${MERGE_GAP}`}</span>
       {` ${LOOK_SAID[facts.look](facts)}`}
       {!facts.pushed_here && ` ${NOT_PUSHED_HERE}`}
       {" Title, as the chat may have written it: "}

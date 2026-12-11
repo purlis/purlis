@@ -4323,6 +4323,21 @@ export const commands = {
 	 */
 	startChat: (plane: PlaneId, profile: string, persona: string | null, cwd: string | null, name: string, label: string | null, boxes: Boxes, columns: number, rows: number) => typedError<Started, LimitRefused>(__TAURI_INVOKE("start_chat", { plane, profile, persona, cwd, name, label, boxes, columns, rows })),
 	/**
+	 *  **Start a chat on this** (W15, #739): the Work view's start of a chat on a work item, with the
+	 *  persona and harness the picker chose.
+	 * 
+	 *  The chat starts in the workspace's clone of the item's repo, on a branch of its own named
+	 *  after the issue (`12-fix-the-login-page`, W14's `work::start`), and is linked to the item in
+	 *  the work link log, so the Work view lists it on the item's row and the window's Push writes
+	 *  `Closes #12` into its request's block. The window's alone: the person's press on the row,
+	 *  never a link or a chat (`ui::WINDOW_ONLY`). A start a trigger asked for on a public repo is
+	 *  refused before anything is cut, by the forge seam's one check (W9); this press is no trigger.
+	 * 
+	 *  A start that is refused takes its branch back, as the picker's does. A link that could not be
+	 *  written leaves the chat started, and says so in its pane.
+	 */
+	startChatOnItem: (plane: PlaneId, on: OnItem, profile: string, persona: string | null, name: string, label: string | null, boxes: Boxes, columns: number, rows: number) => typedError<Started, LimitRefused>(__TAURI_INVOKE("start_chat_on_item", { plane, on, profile, persona, name, label, boxes, columns, rows })),
+	/**
 	 *  **The person pressed Cancel while a chat started in this project** (#4264): it stops waiting
 	 *  for the session host, and a chat that comes up after is closed.
 	 */
@@ -5013,6 +5028,12 @@ export const commands = {
 	 *  restarted.
 	 */
 	poolLimitSet: (pool: string, key: string, value: number | null) => typedError<null, string>(__TAURI_INVOKE("pool_limit_set", { pool, key, value })),
+	/**
+	 *  **Writes the file of every pool's code settings anew, where it cannot be read** (#9343, D3):
+	 *  the Code group's Reset, the person's own press in their window. A file a newer purlis wrote is
+	 *  never reset.
+	 */
+	poolCodeReset: () => typedError<null, string>(__TAURI_INVOKE("pool_code_reset")),
 	/**
 	 *  **Takes profile `name` off pool `pool`** (#4047): its runner forgets it first, its folder
 	 *  and its sign-in there with it, then the pool's record leaves it out, starting from the
@@ -6021,7 +6042,8 @@ export const commands = {
 	 */
 	reopenedFocuses: (plane: PlaneId) => typedError<Focused[], string>(__TAURI_INVOKE("reopened_focuses", { plane })),
 	/**
-	 *  What Push would do to `change`: each member's repo, branch and destination, and each member
+	 *  What Push would do to `change`: each member's repo, branch and destination, the line its
+	 *  request will say to close the issue a chat on its branch was started on (W15), and each member
 	 *  that would not be pushed. Pushes nothing.
 	 * 
 	 *  On a blocking thread: it asks git in every member's clone.
@@ -6030,6 +6052,10 @@ export const commands = {
 	/**
 	 *  Push `change` as the operator confirmed it: `charter change push`, refused when what it would
 	 *  push is no longer `confirmed`.
+	 * 
+	 *  **A chat started on an issue closes it** (W14, W15): each open chat the work link log links
+	 *  to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
+	 *  request from that branch says `Closes #12` in its block, once.
 	 * 
 	 *  On a blocking thread: it pushes, and opens or updates each member's request.
 	 */
@@ -13336,8 +13362,16 @@ export type MergeShown = {
 	checks: string,
 	/**  When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02". */
 	read_at: number,
-	/**  Whether a ruleset protects the base, as purlis read it. */
+	/**
+	 *  Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
+	 *  it (G6b).
+	 */
 	ruleset: RulesetShown,
+	/**
+	 *  **Where it is unknown, why, in the lock's own words** (#9480): purlis's sentence of what
+	 *  it could not read, written out inertly. None for a ruleset that is known.
+	 */
+	ruleset_why: string | null,
 	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
@@ -13994,6 +14028,15 @@ export type OlderSandbox = {
 export type OnADevice = {
 	chats: ChatOnADevice[],
 	browsers: BrowserOnADevice[],
+};
+
+/**
+ *  **The item a chat is started on** (W15): its workspace, and its tracker key as the Work model
+ *  names it (`github:github.com/acme/api#12`).
+ */
+export type OnItem = {
+	workspace: string,
+	item: string,
 };
 
 /**  One chat still running under an older sandbox ([`OlderSandbox`]). */
@@ -15520,6 +15563,16 @@ export type PoolAdding = {
 	trust?: string | null,
 };
 
+/**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
+export type PoolCodeFile = 
+/**
+ *  It could not be read, so every pool's code settings are on their safe values: Reset
+ *  writes it anew ([`pool_code_reset`]).
+ */
+{ state: "unreadable"; why: string } | 
+/**  A newer purlis wrote it: this one reads the settings it knows, and never resets it. */
+{ state: "newer" };
+
 /**
  *  **The disk one pool's runners hold** (#3493, spec #2041 story 55): their home volumes
  *  together, a draining runner's included.
@@ -15554,6 +15607,11 @@ export type PoolLimitGroup = {
 	/**  When a change applies, where that's the same for all of its limits. */
 	applies: string | null,
 	limits: PoolLimitRow[],
+	/**
+	 *  The Code group's alone: the file of every pool's code settings, where it is not as this
+	 *  purlis writes it (#9343). `null` where it reads it, and on every other group.
+	 */
+	code_file: PoolCodeFile | null,
 };
 
 /**  **A limit a start was refused on**, as Start a chat offers to raise it (spec #4275). */
@@ -17047,6 +17105,11 @@ export type PushDestination = {
 	forge: ForgeKind,
 	/**  What its forge calls a request: `pull request` or `merge request`. */
 	request: string,
+	/**
+	 *  The line its request's block will say to close the issue a chat on this branch was
+	 *  started on (`Closes #12`, W15), named before the person confirms; `null` for none.
+	 */
+	closes: string | null,
 };
 
 /**  What a Push would do, before it does any of it. */
@@ -22969,7 +23032,12 @@ export type UpdateKind =
 /**  A chat's turn ended (T1-31): its finish row, with its blocks still unresolved. */
 "turn-finished" | 
 /**  A chat's own run ended failed (T1-31). */
-"chat-failed";
+"chat-failed" | 
+/**
+ *  A merge the person pressed went into another base than the ask's, or its base could not
+ *  be read after (#9463).
+ */
+"merge-to-check";
 
 /**  An update the window derived from its source, to be noted. */
 export type UpdateNoted = {
@@ -23700,6 +23768,23 @@ export type WorkChat = {
 	branch: string | null,
 	/**  Whether this app has it open: a link outlives its chat until it is unlinked. */
 	open: boolean,
+	/**  Its session in this run, which the window shows it by (W6); `null` where it is not open. */
+	session: number | null,
+	/**  A turn of it is in flight (W15). `false` where it is not open. */
+	running: boolean,
+	/**  It is in the needs-you queue: an ask of it waits on the person, or a notice does. */
+	needs_you: boolean,
+	/**
+	 *  The open request of the branch its folder is on, by its number, as the RequestCache last
+	 *  heard it; `null` where it has none, or none is known.
+	 */
+	request: number | null,
+	/**
+	 *  Its CI is failing ([`live`]): its open request's checks fail, or, where it has no open
+	 *  request, the run the forge cache last recorded failed at the commit its folder is at and
+	 *  names no request. A failed run of a request since closed says nothing.
+	 */
+	ci_red: boolean,
 };
 
 /**  What an item is. Requests are not in the item cache yet. */
@@ -23729,6 +23814,14 @@ export type WorkModel = {
 	open_total: number,
 	/**  How many closed rows there were before the cap. */
 	closed_total: number,
+	/**
+	 *  **The repos the forge has not answered for yet** (W6), as their keys begin
+	 *  (`github:github.com/acme/api`): a clone of the workspace whose items the fill has never
+	 *  taken, or whose cache file cannot be read. Their items are not "none": the view says they
+	 *  have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
+	 *  where this machine has no item cache at all.
+	 */
+	unread: string[],
 };
 
 /**  **One forge item**, with the chats that work on it. */

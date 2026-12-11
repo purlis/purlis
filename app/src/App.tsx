@@ -1670,9 +1670,14 @@ function App() {
     showing.at === "plane" && planes.includes(showing.plane) && showing.plane !== steps.holding
       ? showing.plane
       : undefined;
-  // **What the forge poller paces itself to** (W3b, #735): a project in front, or something
-  // else. No Work view yet (W6), and every window hidden is the core's own reading.
-  useMergeFocus(mergeFocusOf({ workView: false, project: inFront }));
+  // **What the forge poller paces itself to** (W3b, #735): a Work view drawn in the project in
+  // front (W6), that project, or something else. Every window hidden is the core's own reading.
+  useMergeFocus(
+    mergeFocusOf({
+      workView: inFront !== undefined && reports[inFront]?.workView === true,
+      project: inFront,
+    }),
+  );
   /** Whether the opener — and the window's own palette with it — is what this window draws.
    *  Only once the core has said what the launch resolved and the restore has finished
    *  opening what it remembered: both are about to decide whether there is a project here. */
@@ -2175,6 +2180,7 @@ function App() {
       askDropMembership: () => undefined,
       forgetFailedClone: () => undefined,
       newChatIn: () => undefined,
+      startChatOnItem: () => undefined,
       // Both are rows the catalogue marks unavailable with no plane — there is nowhere to make
       // a workspace and no workspace to delete — so `perform` refuses them before either of
       // these is reached. They exist because `Doing` is one shape for every surface.

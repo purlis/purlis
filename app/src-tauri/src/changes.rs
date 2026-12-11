@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::change::land::{self, How, Through, Verified};
-use purlis_core::change::push::{self, Destination};
+use purlis_core::change::push::{self, Closing, Destination};
 use purlis_core::forge::pr::Repo;
 use purlis_core::forge::{ForgeBackend, Kind};
 use purlis_core::repocmd::Say;
@@ -98,11 +98,15 @@ pub(crate) struct PushDestination {
     pub forge: ForgeKind,
     /// What its forge calls a request: `pull request` or `merge request`.
     pub request: String,
+    /// The line its request's block will say to close the issue a chat on this branch was
+    /// started on (`Closes #12`, W15), named before the person confirms; `null` for none.
+    pub closes: Option<String>,
 }
 
 impl From<Destination> for PushDestination {
     fn from(d: Destination) -> Self {
         Self {
+            closes: None,
             head_short: push::short(&d.head),
             repo: d.repo,
             branch: d.branch,
@@ -316,11 +320,13 @@ fn workspace_ok(ws: &str) -> Result<(), String> {
     }
 }
 
-/// [`change_push_question`], without a runtime.
+/// [`change_push_question`], without a runtime: each destination names the line of the
+/// `closing` its repo and branch would write (W15), as [`push_in`] hands them to the push.
 pub(crate) fn push_question_in(
     root: &Path,
     ws: &str,
     slug: &str,
+    closing: &[Closing],
     reach: &Reach,
 ) -> Result<PushQuestion, String> {
     workspace_ok(ws)?;
@@ -328,11 +334,45 @@ pub(crate) fn push_question_in(
     let found = push::destinations_with(root, ws, slug, reach.route, &mut |l| said.push(l));
     match found {
         Ok(found) => Ok(PushQuestion {
-            destinations: found.into_iter().map(PushDestination::from).collect(),
+            destinations: found
+                .into_iter()
+                .map(|d| {
+                    let closes = closes(root, ws, &d, closing);
+                    PushDestination {
+                        closes,
+                        ..PushDestination::from(d)
+                    }
+                })
+                .collect(),
             not_pushed: parted(said).1,
         }),
         Err(code) => Err(refusal(code, said)),
     }
+}
+
+/// The line of the closing in `closing` that destination `d` of workspace `ws` would write:
+/// matched as the push matches it ([`Closing::of`]), by the forge repo the member's clone's
+/// `origin` names and the branch pushed.
+fn closes(root: &Path, ws: &str, d: &Destination, closing: &[Closing]) -> Option<String> {
+    if closing.is_empty() {
+        return None;
+    }
+    let repo = purlis_core::finished::repo_of(root, ws, &d.repo).ok()?;
+    closing
+        .iter()
+        .find(|c| c.of(&repo, &d.branch))
+        .map(|c| c.line.clone())
+}
+
+/// **The closings the window's Push hands**, for the chats `held` has open (W15,
+/// `workstart::closings`): the question names them, and the push writes them.
+fn closings_of(root: &Path, held: &crate::planes::Held, reach: &Reach) -> Vec<Closing> {
+    crate::workstart::closings(
+        root,
+        &purlis_core::work::log::fold(root),
+        &crate::workmodel::open_chats(held),
+        reach.backend_of,
+    )
 }
 
 /// A refused question's words: the core's, as `workspaces::ran` hands any refusal back.
@@ -342,23 +382,26 @@ fn refusal(code: u8, said: Vec<Say>) -> String {
         .unwrap_or_default()
 }
 
-/// [`change_push`], without a runtime.
+/// [`change_push`], without a runtime: each member whose repo and branch a `closing` names gets
+/// its line in its request's block (W14, W15).
 pub(crate) fn push_in(
     root: &Path,
     ws: &str,
     slug: &str,
     confirmed: Vec<PushDestination>,
+    closing: &[Closing],
     reach: &Reach,
 ) -> Result<Vec<String>, String> {
     workspace_ok(ws)?;
     let confirmed: Vec<Destination> = confirmed.into_iter().map(Destination::from).collect();
     let mut said = Vec::new();
     let code = crate::forgeaccounts::window_git(|| {
-        push::push_confirmed_with(
+        push::push_confirmed_closing_with(
             root,
             ws,
             slug,
             &confirmed,
+            closing,
             reach.backend_of,
             reach.route,
             &mut |l| said.push(l),
@@ -437,7 +480,8 @@ fn real<T>(config: Option<&Path>, then: impl FnOnce(&Reach) -> T) -> T {
     })
 }
 
-/// What Push would do to `change`: each member's repo, branch and destination, and each member
+/// What Push would do to `change`: each member's repo, branch and destination, the line its
+/// request will say to close the issue a chat on its branch was started on (W15), and each member
 /// that would not be pushed. Pushes nothing.
 ///
 /// On a blocking thread: it asks git in every member's clone.
@@ -449,11 +493,13 @@ pub(crate) async fn change_push_question(
     workspace: String,
     change: String,
 ) -> Result<PushQuestion, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
     let config = planes.config().map(Path::to_path_buf);
     tauri::async_runtime::spawn_blocking(move || {
         real(config.as_deref(), |reach| {
-            push_question_in(&root, &workspace, &change, reach)
+            let closing = closings_of(&root, &held, reach);
+            push_question_in(&root, &workspace, &change, &closing, reach)
         })
     })
     .await
@@ -462,6 +508,10 @@ pub(crate) async fn change_push_question(
 
 /// Push `change` as the operator confirmed it: `charter change push`, refused when what it would
 /// push is no longer `confirmed`.
+///
+/// **A chat started on an issue closes it** (W14, W15): each open chat the work link log links
+/// to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
+/// request from that branch says `Closes #12` in its block, once.
 ///
 /// On a blocking thread: it pushes, and opens or updates each member's request.
 #[tauri::command]
@@ -474,13 +524,15 @@ pub(crate) async fn change_push(
     change: String,
     confirmed: Vec<PushDestination>,
 ) -> Result<Vec<String>, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
     let config = planes.config().map(Path::to_path_buf);
     let running = busy.claim(&root, &workspace, &change)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _running = running;
         real(config.as_deref(), |reach| {
-            push_in(&root, &workspace, &change, confirmed, reach)
+            let closing = closings_of(&root, &held, reach);
+            push_in(&root, &workspace, &change, confirmed, &closing, reach)
         })
     })
     .await
