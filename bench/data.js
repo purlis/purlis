@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796978768500,
+  "lastUpdate": 1796985854245,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75684,6 +75684,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8807775,
             "unit": "ms",
             "extra": "median of 5 runs: 101.236, 101.798, 101.881, 102.086, 102.562 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3f94c40972ce34f26cd9ed6896f116194e22d297",
+          "message": "Runner fault harness through the window's own send, on paused time (D0, #9344) (#9467)\n\n* The runner fault harness, through the window's own send in one World (#9344)\n\nCarries #9461's head 44b7da9390 (f0cd4e8535 and 44b7da9390) onto main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness tests: a cut by bytes is spent, taking waits for the next take, R-028 whole\n\nTests only, to be seen red: a link cut part way links again and carries the next send whole;\nTaken::taking waits for a take begun after it is called; R-028 asserts the whole sentence the\nwindow says. The changelog drops the connector sentence a release build never does (D2c).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: a cut by bytes is spent once it fires, taking waits for its own take, a wall-clock guard\n\n- Faults::cuts_after's budget goes back to no cut in the same step that ends a link, so a link\n  brought up again is not cut on its first byte.\n- Taken::taking waits until a take begins after it is called, not on any take that ever began.\n- World::on_the_window ends the test's process after 60 s of real time, so a relay that never\n  answers fails fast rather than holding the test until its runner gives up.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: taking's test sends its second take from another window\n\nA window sends the project's code once on its link, so the second send of the test is another\nwindow's, of a commit the runner lacks.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness tests: a window linked after a stop is refused, and the relay's reason is asserted\n\nTests only, to be seen red: a window that links after the runner stopped is refused until\nlink_back. The relay's last reason is asserted in the sentence of a link that is down, so\nstill_linking_because can fail a test. The hour of paused time that nothing needed is gone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: a runner cut or stopped stays down for a window that comes after, and the re-review's nits\n\n- Faults holds whether the runner is down, set by cuts_the_link (and so runner_stops), cleared by\n  links_again: a link the relay makes meanwhile is told down, in the last reason it was told.\n- a_line names its cut and keeps the read a usize; cuts_after's doc says only the line that\n  spends the budget ends; the module doc names each fault once.\n- Gate has named fields; World drops its folder last; on_the_window says process::exit ends the\n  whole binary under plain cargo test.\n- a_bare_link_answered_as goes through a_bare_link_speaking, which takes what the host answers as.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: the link made after a stop is the other window's project link\n\nA window opened after the runner stopped is refused before it opens, its own link down too, so\nthe test opens it before the stop and the link made after it is the project link its first send\ndials.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: #9456's transfer test reaches the runtime through World::runtime\n\nWorld keeps its runtime in Runs since the fault harness, so the test #9456 added asks\nWorld::runtime for it, as the other tests on a runtime of their own do.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T09:57:28Z",
+          "tree_id": "b6eba13b62d6df77dcba36fc12f1699b182278f8",
+          "url": "https://github.com/purlis/purlis/commit/3f94c40972ce34f26cd9ed6896f116194e22d297"
+        },
+        "date": 1796985840415,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7543465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.739, 0.745, 0.754, 0.771, 0.797 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6341375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.500, 16.542, 16.634, 16.785, 16.833 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.210735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.731, 101.815, 102.211, 102.713, 103.037 ms"
           }
         ]
       }
