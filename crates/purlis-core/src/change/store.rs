@@ -129,6 +129,13 @@ fn held(
     .map_err(String::from)
 }
 
+/// `changes/` of workspace `ws`, held (V74), made only if it is there: what
+/// [`super::started::let_go`] locks, reads and removes through (#9505).
+#[cfg(unix)]
+pub(super) fn held_changes(plane: &Path, ws: &str) -> Result<Option<crate::held::Store>, String> {
+    held(plane, ws, crate::held::Make::Nothing)
+}
+
 /// The text of `name` in workspace `ws`'s held `changes/`, exactly as it is on disk.
 #[cfg(unix)]
 fn read_held(plane: &Path, ws: &str, name: &str) -> Result<String, String> {
@@ -152,8 +159,12 @@ pub(crate) fn append_line(
     #[cfg(unix)]
     {
         contain::writable(plane, &path).ok()?;
-        let mut held = held(plane, ws, crate::held::Make::All).ok()??;
-        for dir in below {
+        let changes = held(plane, ws, crate::held::Make::All).ok()??;
+        // In turn with a start's change being let go of (#9505): no line lands between its
+        // read of the logs and its remove.
+        let _turn = changes.lock().ok()?;
+        let mut held = changes.sub(below.first()?, true).ok()??;
+        for dir in below.iter().skip(1) {
             held = held.sub(dir, true).ok()??;
         }
         let name = path.file_name()?.to_str()?;
@@ -208,6 +219,9 @@ pub fn write(plane: &Path, ws: &str, record: &Record) -> Result<PathBuf, WriteEr
         let store = held(plane, ws, crate::held::Make::All)
             .map_err(WriteError::Plane)?
             .ok_or_else(|| WriteError::Plane(format!("could not make {}", path.display())))?;
+        // In turn with a start's change being let go of (#9505): no write lands between its
+        // read of the record and its remove.
+        let _turn = store.lock().map_err(WriteError::Plane)?;
         store
             .replace(
                 &format!("{}.json", record.change),

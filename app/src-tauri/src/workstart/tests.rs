@@ -145,7 +145,6 @@ fn register(f: &Fixture, branch: &str) -> Result<String, String> {
         branch,
         "Fix the login page",
         "Fixture",
-        Some("laptop"),
         "2026-12-11T10:00:00Z".parse().unwrap(),
     )
 }
@@ -178,11 +177,11 @@ fn a_started_branch_is_registered_in_a_change_named_after_it_whose_push_closes_t
 /// **The start notes what it wrote** (#9505): the change's one member and a hash of the
 /// record's bytes, so the change goes with its branch only while it is still exactly that.
 #[test]
-fn a_start_notes_beside_its_change_exactly_what_it_wrote() {
+fn a_start_notes_exactly_what_it_wrote() {
     use purlis_core::change::{started, store};
     let f = fixture();
     register(&f, BRANCH).unwrap();
-    let lines = started::of(&f.root, "alpha", BRANCH);
+    let lines = started::of(&f.root, "alpha", BRANCH).unwrap();
     assert_eq!(lines.len(), 1, "{lines:?}");
     let line = &lines[0];
     assert_eq!((line.repo.as_str(), line.branch.as_str()), ("api", BRANCH));
@@ -211,8 +210,58 @@ fn a_hand_made_change_the_start_answers_gets_no_start_note() {
     purlis_core::change::store::write(&f.root, "alpha", &by_hand).unwrap();
     assert_eq!(register(&f, BRANCH), Ok(BRANCH.to_owned()));
     assert_eq!(
-        purlis_core::change::started::of(&f.root, "alpha", BRANCH),
+        purlis_core::change::started::of(&f.root, "alpha", BRANCH).unwrap(),
         Vec::new()
+    );
+}
+
+/// **From the window's own start to the branch's delete** (#9512's review): the change
+/// `registered` made, and noted in the app's own state, goes when the one delete function
+/// deletes its branch, and the removal says so.
+#[test]
+fn the_change_a_start_registered_goes_when_the_one_delete_function_deletes_its_branch() {
+    use purlis_core::worktree::standing::{self, Dropped};
+    let f = fixture();
+    let clone = f.root.join("workspaces/alpha/api");
+    git(
+        &clone,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            "-m",
+            "First",
+        ],
+    );
+    git(&clone, &["branch", BRANCH]);
+    git(
+        &clone,
+        &["config", &format!("branch.{BRANCH}.charterBase"), "main"],
+    );
+    let mut rev = std::process::Command::new("git");
+    rev.current_dir(&clone).args(["rev-parse", BRANCH]);
+    let tip = purlis_core::forklock::output(&mut rev).expect("git runs");
+    let tip = String::from_utf8(tip.stdout).unwrap().trim().to_owned();
+    register(&f, BRANCH).unwrap();
+
+    let id = ulid::Ulid::from_parts(1_780_000_000_000, 7);
+    assert_eq!(
+        standing::drop_carried(&f.root, "alpha", "api", BRANCH, &tip, id),
+        Dropped::Deleted
+    );
+
+    assert!(
+        !purlis_core::change::store::exists(&f.root, "alpha", BRANCH),
+        "{:?}",
+        changes(&f)
+    );
+    assert_eq!(
+        standing::take_let_go(),
+        Some(format!("Removed the empty change {BRANCH} its start made"))
     );
 }
 
@@ -301,7 +350,6 @@ fn a_title_of_many_lines_is_one_lines_reason() {
         BRANCH,
         "Fix the\nlogin   page",
         "Fixture",
-        Some("laptop"),
         "2026-12-11T10:00:00Z".parse().unwrap(),
     )
     .unwrap();

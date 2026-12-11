@@ -89,14 +89,13 @@ fn as_started(f: &support::Fixture, branch: &str) -> Record {
 }
 
 /// A start of `branch` in workspace `ws`, as `workstart::registered` makes one: the change
-/// written, then what it wrote noted beside it.
+/// written, then what it wrote noted in the app's own state.
 fn started_in(f: &support::Fixture, ws: &str, branch: &str) -> Record {
     let record = as_started(f, branch);
     change::store::write(&f.plane, ws, &record).unwrap();
     change::started::record(
         &f.plane,
         ws,
-        "laptop",
         branch,
         &f.repo,
         branch,
@@ -215,6 +214,86 @@ fn a_start_change_with_a_pending_landing_is_kept() {
         record,
         "a land in flight reads this record"
     );
+}
+
+/// `workspaces/<ws>/changes/log/` and below, made, for a test to put a log file in.
+fn log_folder(f: &support::Fixture, below: &[&str]) -> std::path::PathBuf {
+    let mut dir = f.plane.join("workspaces").join(&f.ws).join("changes/log");
+    for sub in below {
+        dir = dir.join(sub);
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A landing log that cannot be read whole (a torn append left bytes that are not UTF-8) may
+/// hold a landing of the change: it is kept, never read as "nothing landed it" (#9512's review).
+#[test]
+fn a_start_change_is_kept_while_a_landing_log_cannot_be_read() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    let record = started(&f, "lane");
+    let mut torn = br#"{"change":"lane","repo":"api"}"#.to_vec();
+    torn.extend_from_slice(b"\n{\"change\":\"la\xff\xfe");
+    std::fs::write(log_folder(&f, &[]).join("desk.jsonl"), torn).unwrap();
+
+    assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
+    assert_eq!(
+        change::store::read(&f.plane, &f.ws, "lane").unwrap(),
+        record,
+        "a log that can't be read may hold its landing"
+    );
+    assert_eq!(standing::take_let_go(), None);
+}
+
+/// A line naming the change in a shape the landing reader would not take (another build's, or
+/// a hand edit's) still says something landed it, or started to: it keeps the change.
+#[test]
+fn a_start_change_named_by_an_odd_shaped_log_line_is_kept() {
+    purlis_core::unsteered!();
+    for below in [&[][..], &["pending"][..]] {
+        let f = support::plane_with_clone("api");
+        let tip = cut(&f, "lane");
+        let record = started(&f, "lane");
+        std::fs::write(
+            log_folder(&f, below).join("desk.jsonl"),
+            "{\"change\":\"lane\",\"note\":\"landed by hand\"}\n",
+        )
+        .unwrap();
+
+        assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
+        assert_eq!(
+            change::store::read(&f.plane, &f.ws, "lane").unwrap(),
+            record,
+            "a line in log/{below:?} names it"
+        );
+    }
+}
+
+/// A person's change of the same shape is kept even where a start's note names that change,
+/// once its bytes are not the ones the note's hash was taken of.
+#[test]
+fn a_person_s_change_beside_a_start_note_of_another_hash_is_kept() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    started(&f, "lane");
+    let mut own = as_started(&f, "lane");
+    own.why = "The person's own change".into();
+    own.by = "Person".into();
+    change::store::write(&f.plane, &f.ws, &own).unwrap();
+
+    assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
+    assert_eq!(
+        change::store::read(&f.plane, &f.ws, "lane").unwrap(),
+        own,
+        "the note's hash is of other bytes"
+    );
+    assert_eq!(standing::take_let_go(), None);
 }
 
 #[test]
