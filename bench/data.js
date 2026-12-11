@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796947668444,
+  "lastUpdate": 1796949147912,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75390,6 +75390,48 @@ window.BENCHMARK_DATA = {
             "value": 102.5010675,
             "unit": "ms",
             "extra": "median of 5 runs: 101.490, 102.035, 102.501, 102.602, 102.765 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "512d438b14ab94ff354775a7f7b47c171aec2b0a",
+          "message": "The Work view: a workspace's forge items, open or closed, sending work focus (W6, part of #737) (#9476)\n\n* The Work view: a workspace's forge items, open or closed, sending work focus (W6, part of #737)\n\nA new Work tab per workspace (palette: Open work) lists the Work model's rows: title, key with\nwho can read its repo (unknown said as unknown), state, labels, milestone, assignees, linked\nchats and the day it last changed. Open/Closed with each state's count, and \"200 of N\" past\nthe model's cap. A row opens its page; a linked chat open here comes to the front. Read-only.\n\nThe model gains `unread` (repos the forge never answered for, so an unread tracker is never\ndrawn as empty) and each linked chat's `session`. While a Work view is drawn in the tab in\nfront, the window tells the forge poller `work`. A workspace rename follows the tab.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9G9CF361NT4QJD1KAMK7KXC\nPurlis-Persona: steward\n\n* The Work view: asks only for its own changes, one at a time, and names an unreadable repo unread (W6 review)\n\n- followed() gains a Work case (workIn): the view asks again for a work link log, its\n  workspace's folder or a clone arriving, never for a memory, todo or record write.\n- One ask in flight at a time, so a return to the window asks once.\n- A repo whose item cache file cannot be read is held as never filled: unread, never\n  left out of the model.\n- The Open/Closed choice is kept per workspace across tab switches; the zoom reading\n  moves to mergeFocus.workViewInFront, with a test; the List story presses Enter on a row.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9GM6P4CXYDJFZQM158GQ1X2\nPurlis-Persona: steward\n\n* The Work view: an empty filter says so through EmptyState, not a paragraph of its own (emptyStates guard)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9GSF76ETSHM2XNS28FRN0E3\nPurlis-Persona: steward\n\n* The Work view's Capped story in a tab's height, so its 200 rows scroll inside the view\n\nIts picture at full length was 6,131 to 7,655 px tall, over the 4,096 px a baseline may be, so\nstory-baselines-pull refused the whole take.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9GSF76ETSHM2XNS28FRN0E3\nPurlis-Persona: steward\n\n* The Work view's story baselines, drawn by #9476's stories run (48660085061)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9GSF76ETSHM2XNS28FRN0E3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T23:36:43Z",
+          "tree_id": "e467936b3d799df08b5d0580ca338fd815974811",
+          "url": "https://github.com/purlis/purlis/commit/512d438b14ab94ff354775a7f7b47c171aec2b0a"
+        },
+        "date": 1796949133694,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.700434,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.691, 0.700, 0.714, 0.722 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.660304500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.146, 16.595, 16.660, 16.684, 16.773 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.89637350000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.594, 101.866, 101.896, 101.926, 102.361 ms"
           }
         ]
       }
