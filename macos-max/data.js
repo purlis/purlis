@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796975849662,
+  "lastUpdate": 1796977845193,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -26454,6 +26454,126 @@ window.BENCHMARK_DATA = {
             "value": 131,
             "unit": "ms",
             "extra": "median of 10 switches: 141, 144, 148, 161, 129, 123, 126, 127, 133, 129 ms; worst 161 ms; commit 39dd2e984ee68e3615095c0cd69ff75be5bef7e5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9fb5c261a5182a2ec1b41851112927c2602143f0",
+          "message": "Work view: Start a chat on this, and each linked chat's live state (W15, part of #739) (#9494)\n\n* Work view: Start a chat on this, and each linked chat's live state (W15, part of #739)\n\nAn open issue's row offers Start a chat on this: the new-chat picker, then\nstart_chat_on_item, which runs W14's start for the window's caller, cuts the\nbranch named after the issue in the workspace's clone, starts the chat there\nand links it to the item. The window's Push hands W14's closings, so the\nrequest says Closes #n once.\n\nEach linked chat in the Work model carries running, needs you, its open\nrequest and CI red, from the board and the sweeper's per-folder reading:\nno new polling.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H8KX7WHRXEYZWBVX9C3DYX\nPurlis-Persona: steward\n\n* Work view: a start on an item is always on its branch, and closes only its own repo's issue (W15, part of #739)\n\n- Closings: the window's Push hands \"Closes #n\" only for a chat whose folder is a clone of the\n  issue's repo (the origin check `planned` makes); the Push question names the line per\n  destination before the person confirms.\n- A start on an item names its branch exactly: where the planned folder is no clone, it is\n  refused, never started where it stands.\n- The picker draws no New branch box for an item start, and files it in the item's workspace.\n- The command body is `started_on_item`, tested: the forced branch, the link after the start,\n  the notice when the link fails, and a refused start that links nothing.\n- The no-request CI arm ignores a run that names a request (a closed one's).\n- The row's Start button's accessible name holds its visible text (axe\n  label-content-name-mismatch, which kept the stories run from drawing baselines).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HE8WRRW28YV2F0741Q6R4A\nPurlis-Persona: steward\n\n* Work view: the stories run's pictures for Start a chat on this and each chat's state (W15, part of #739)\n\nDrawn by #9489's stories run 48710258129 (re-run attempt 2), pulled with\nstory-baselines-pull: 144 new pictures for StartAChat, ChatRunning,\nChatNeedsYou, ChatPullRequestOpen, ChatCiFailing and ChatMergeRequestOpen,\nand List and Capped redrawn for the row's new action.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HK71T153XM5ZM3KWRHJ4WD\nPurlis-Persona: steward\n\n* Work view: a start on an item waits on an open prerequisite before it reads the item (W15, part of #739)\n\nStart a chat on this is the person's press, so it is held as the picker's\nstart is (ADR 0130 §5), and before its checks: the hold moves out of the\nshared start_picked into each start's own door, start_chat and the new\nstart_on_item, which now holds before workstart::planned reads the item or\na branch is cut. The holds list names start_on_item, and a new test sees an\nitem start on a missing workspace wait, end on Cancel with the\nprerequisite's sentence, and start no chat.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HSKN3AAGW29GAWDTCQ6SRJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T07:22:54Z",
+          "tree_id": "46567058db2659e20847b5a2b076ae34287b8cdb",
+          "url": "https://github.com/purlis/purlis/commit/9fb5c261a5182a2ec1b41851112927c2602143f0"
+        },
+        "date": 1796977833553,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 41, 38, 46, 43, 41, 41, 41, 46 ms; worst 46 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 46, 42, 43, 45, 43, 42, 44, 42, 43 ms; worst 53 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 47, 50, 50, 66, 51, 50, 51, 47, 52 ms; worst 66 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 62, 52, 49, 49, 49, 58, 49, 51, 49, 49 ms; worst 62 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 37, 43, 40, 47, 33, 46, 42, 45, 39 ms; worst 47 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 316.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 317, 310, 315, 314, 323, 311, 316, 323, 317, 335 ms; worst 335 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 42, 43, 43, 44, 46, 42, 51, 44, 43 ms; worst 51 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 130, 126, 124, 128, 121, 135, 129, 125, 126 ms; worst 136 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 39, 39, 39, 40, 44, 40, 38, 41 ms; worst 46 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 42, 38, 40, 36, 37, 41, 40, 40 ms; worst 42 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 47, 43, 43, 42, 45, 42, 44, 42, 44 ms; worst 47 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 36, 43, 44, 40, 43, 40, 44, 39, 43 ms; worst 59 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 50, 48, 52, 41, 48, 44, 40, 46 ms; worst 52 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 265, 271, 257, 301, 258, 266, 264, 258, 253 ms; worst 301 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 44, 40, 50, 46, 45, 48, 48, 43, 47 ms; worst 50 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 143, 131, 125, 121, 123, 126, 127, 124, 121 ms; worst 143 ms; commit 9fb5c261a5182a2ec1b41851112927c2602143f0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
