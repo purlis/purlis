@@ -44,6 +44,62 @@ pub(crate) fn in_memory<H: session::Host + Clone>(
     (connection, link)
 }
 
+/// **[`in_memory`], through a host that answers as `speaks`, on a runtime the test does not own**
+/// (#9344): the window's own link and each project link it dials, a relay of an older version
+/// among them, each project link made through `made` before the window holds it. `runtime` may
+/// be a test's own, its clock paused, whose links this opens from a blocking thread.
+pub(crate) fn in_memory_through<H: session::Host + Clone>(
+    hosting: H,
+    speaks: purlis_session_protocol::version::Speaks,
+    made: impl Fn(HostLink) -> HostLink + Send + Sync + 'static,
+    runtime: &tokio::runtime::Handle,
+) -> Arc<Connection> {
+    let link = Arc::new(
+        runtime
+            .block_on({
+                let (hosting, speaks) = (hosting.clone(), speaks.clone());
+                async move {
+                    let client = a_bare_link_answered_as(hosting, speaks).await?;
+                    HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+                }
+            })
+            .expect("the window speaks to the host"),
+    );
+    let handle = runtime.clone();
+    let made = Arc::new(made);
+    let dial: Dial = Arc::new(move |within, naming| {
+        let (hosting, speaks, made) = (hosting.clone(), speaks.clone(), Arc::clone(&made));
+        open_within(&handle, within, async move {
+            let client = a_bare_link_answered_as(hosting, speaks).await?;
+            let link =
+                HostLink::over_named(client, tokio::runtime::Handle::current(), || {}, naming)
+                    .await?;
+            Ok(made(link))
+        })
+    });
+    let connection = Arc::new(Connection::default());
+    connection.ready(link, dial);
+    connection
+}
+
+/// The link [`in_memory_through`] speaks over: the window speaking this build's versions, the
+/// host answering as `speaks`.
+async fn a_bare_link_answered_as<H: session::Host>(
+    hosting: H,
+    speaks: purlis_session_protocol::version::Speaks,
+) -> Result<Link, String> {
+    let (windows_end, hosts_end) = tokio::io::duplex(1 << 20);
+    a_bare_link_speaking(
+        windows_end,
+        hosts_end,
+        hosting,
+        || {},
+        session::speaks(),
+        speaks,
+    )
+    .await
+}
+
 /// [`in_memory`], whose links to a pool's runner reach `runner` (#2050): as a window whose host
 /// relays them, seen apart from the relay, which `purlis-host`'s tests hold to its rules.
 pub(crate) fn in_memory_with_a_runner<H: session::Host + Clone, R: session::Host + Clone>(
@@ -258,16 +314,26 @@ async fn a_bare_link_over_then<H: session::Host>(
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
 ) -> Result<Link, String> {
-    a_bare_link_speaking(windows_end, hosts_end, hosting, closed, session::speaks()).await
+    a_bare_link_speaking(
+        windows_end,
+        hosts_end,
+        hosting,
+        closed,
+        session::speaks(),
+        session::speaks(),
+    )
+    .await
 }
 
-/// [`a_bare_link_over_then`], the window speaking `speaks`: an older window's link.
+/// [`a_bare_link_over_then`], the window speaking `speaks` and the host answering as `answers`:
+/// an older window's link, or one to an older host.
 async fn a_bare_link_speaking<H: session::Host>(
     windows_end: tokio::io::DuplexStream,
     hosts_end: tokio::io::DuplexStream,
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
     speaks: purlis_session_protocol::version::Speaks,
+    answers: purlis_session_protocol::version::Speaks,
 ) -> Result<Link, String> {
     use purlis_session_protocol::auth::{Credentials, Scope};
     use purlis_session_protocol::link;
@@ -277,7 +343,7 @@ async fn a_bare_link_speaking<H: session::Host>(
 
     let (client, served) = tokio::join!(
         link::connect(windows_end, speaks, Scope::LocalUi, HELD.of(Scope::LocalUi)),
-        link::serve_any(hosts_end, session::speaks(), &HELD)
+        link::serve_any(hosts_end, answers, &HELD)
     );
     let served = served.map_err(|why| why.to_string())?;
     tokio::spawn(async move {
@@ -5493,6 +5559,7 @@ fn a_link_to_an_older_host_lists_not_all_it_holds() {
                 Hosting::running_with(ComposesNothing, StandIns::default()),
                 || {},
                 older,
+                session::speaks(),
             )
             .await?;
             HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
