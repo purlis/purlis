@@ -99,6 +99,10 @@ pub enum Kind {
     TurnFinished,
     /// A chat's own run ended failed (T1-31, R-241).
     ChatFailed,
+    /// **A merge the person pressed is not the merge they were asked about** (#9463): it merged
+    /// into another base than the ask's, or its base could not be read after. Kept after its
+    /// ask's row has gone, so the warning outlives it.
+    MergeToCheck,
 }
 
 /// One update, as it is kept.

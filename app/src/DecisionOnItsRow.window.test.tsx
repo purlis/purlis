@@ -463,6 +463,7 @@ const FACTS: MergeShown = {
   checks: "PASSED",
   read_at: READ_AT,
   ruleset: "none",
+  ruleset_why: null,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -677,7 +678,7 @@ describe("a held merge in Asks (R-115)", () => {
     const { view, asked, moves } = await opened([MERGE]);
     const row = rowOf(view, "steward 3");
     expect(row).toHaveTextContent(
-      "No ruleset on main. That's fine: the merge still waits for you.",
+      "The repo's lock does not cover main. That's fine: the merge still waits for you.",
     );
     await confirming(view);
 
@@ -689,7 +690,7 @@ describe("a held merge in Asks (R-115)", () => {
       ).toBeNull(),
     );
     expect(rowOf(view, "steward 3")).toHaveTextContent("A ruleset protects main.");
-    expect(rowOf(view, "steward 3")).not.toHaveTextContent("No ruleset on main");
+    expect(rowOf(view, "steward 3")).not.toHaveTextContent("The repo's lock does not cover main");
     expect(asked("merge_held_request")).toEqual([]);
   });
 
@@ -774,7 +775,30 @@ describe("a held merge in Asks (R-115)", () => {
     const { view } = await opened([MERGE]);
     const row = rowOf(view, "steward 3");
     expect(row.querySelector(".merge-protection")).toHaveTextContent(
-      "No ruleset on main. That's fine: the merge still waits for you. A script that merges with the chat's token gets past purlis.",
+      "The repo's lock does not cover main. That's fine: the merge still waits for you. A script that merges with the chat's token gets past purlis.",
+    );
+  });
+
+  it("says what the lock said where it could not tell whether the lock covers the base (#9480)", async () => {
+    const unknown = (ruleset_why: string | null): Shown => ({
+      ...MERGE,
+      answer: {
+        via: "merge-hold",
+        repo: "o/r",
+        number: 12,
+        head: "0123456789abcdef0123456789abcdef01234567",
+        facts: { ...FACTS, ruleset: "unknown", ruleset_why },
+        performing: null,
+      },
+    });
+    const { view } = await opened([unknown("the bypass list of ruleset r was not shown...")]);
+    expect(rowOf(view, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
+      "purlis could not tell whether the repo's lock covers main: the bypass list of ruleset r was not shown.",
+    );
+    cleanup();
+    const { view: plain } = await opened([unknown(null)]);
+    expect(rowOf(plain, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
+      "purlis could not tell whether the repo's lock covers main.",
     );
   });
 

@@ -44,6 +44,7 @@ fn facts(read_at: u64) -> Facts {
             failed: Vec::new(),
         },
         ruleset: Ruleset::None,
+        gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at,

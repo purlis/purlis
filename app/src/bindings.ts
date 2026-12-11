@@ -13336,8 +13336,16 @@ export type MergeShown = {
 	checks: string,
 	/**  When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02". */
 	read_at: number,
-	/**  Whether a ruleset protects the base, as purlis read it. */
+	/**
+	 *  Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
+	 *  it (G6b).
+	 */
 	ruleset: RulesetShown,
+	/**
+	 *  **Where it is unknown, why, in the lock's own words** (#9480): purlis's sentence of what
+	 *  it could not read, written out inertly. None for a ruleset that is known.
+	 */
+	ruleset_why: string | null,
 	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
@@ -22969,7 +22977,12 @@ export type UpdateKind =
 /**  A chat's turn ended (T1-31): its finish row, with its blocks still unresolved. */
 "turn-finished" | 
 /**  A chat's own run ended failed (T1-31). */
-"chat-failed";
+"chat-failed" | 
+/**
+ *  A merge the person pressed went into another base than the ask's, or its base could not
+ *  be read after (#9463).
+ */
+"merge-to-check";
 
 /**  An update the window derived from its source, to be noted. */
 export type UpdateNoted = {

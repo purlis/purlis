@@ -308,6 +308,7 @@ fn facts(squash: bool) -> purlis_core::mergehold::Facts {
             failed: Vec::new(),
         },
         ruleset: purlis_core::mergehold::Ruleset::None,
+        gaps: String::new(),
         approved_by: None,
         squash,
         read_at: 40,
@@ -386,6 +387,30 @@ fn a_merge_into_another_base_than_the_asks_is_said() {
             base: "nightly".try_into().unwrap()
         })
     );
+    assert!(holds.every().is_empty(), "it merged: the ask is answered");
+    assert_eq!(unspent, Vec::<String>::new());
+}
+
+/// #9463: the read of the merged request after the merge fails. Whether it merged into the
+/// ask's base is not known, so the press never says it merged as asked: it says it could not
+/// confirm the base, in the forge's words, for the app to tell the person.
+#[test]
+fn a_merge_whose_base_cannot_be_read_after_is_not_said_as_merged_as_asked() {
+    purlis_core::unsteered!();
+    let mut exchanges = vec![github_pull()];
+    exchanges.extend(github_no_queue());
+    exchanges.push(github_pull());
+    exchanges.push(github_merge("merge"));
+    exchanges.push(json!({
+        "call": {"endpoint": {"rest": {"method": null, "path": "repos/acme/api/pulls/12"}},
+                 "fields": []},
+        "reply": {"code": 1, "out": "", "err": "HTTP 502: Bad Gateway"}
+    }));
+    let (merged, holds, unspent) = pressed(Kind::GitHub, exchanges);
+    let Ok(Merged::NowUnconfirmed { why }) = &merged else {
+        panic!("merged, but not said as unconfirmed: {merged:?}");
+    };
+    assert!(why.contains("502"), "the forge's words: {why}");
     assert!(holds.every().is_empty(), "it merged: the ask is answered");
     assert_eq!(unspent, Vec::<String>::new());
 }
