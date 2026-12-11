@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796941080906,
+  "lastUpdate": 1796947668444,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75348,6 +75348,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9495045,
             "unit": "ms",
             "extra": "median of 5 runs: 101.369, 101.654, 101.950, 102.076, 102.283 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "39d7f443aa6f258018ae563493eb66f41a55b1f0",
+          "message": "Merge ask: its ruleset is a projection of the repo's lock (G6b, part of #7207) (#9472)\n\n* Merge ask: its ruleset is a projection of the repo's lock (G6b, part of #7207)\n\nThe merge ask reads the lock facts (Requests::lock_facts) with its base as\nthe publishing branch and shows what lock::covers_branch says of the base,\nso the ask and the lock row read one answer. Red first:\nthe_merge_ask_and_the_lock_status_agree, over every recorded lock scene of\nboth forges. Carries the guard oracle's whole-list marker (O4).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GRFFVAA5CS63NP6WJ9GBF9\nPurlis-Persona: steward\n\n* Forge contract: a lock_facts case on both forges (G6b, part of #7207)\n\nThe seam's new lock_facts method gets its contract case, recorded from the\nlock.locked and lock.maintainers scenes moved to the scene's acme/api. It is\nleft out of the live run on both forges until the lock rows go live with\nG3b (#8842).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GRFFVAA5CS63NP6WJ9GBF9\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (part of G6b's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GRFFVAA5CS63NP6WJ9GBF9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-10T23:19:14Z",
+          "tree_id": "4269583c509e132f7066cfb842943a35f77af959",
+          "url": "https://github.com/purlis/purlis/commit/39d7f443aa6f258018ae563493eb66f41a55b1f0"
+        },
+        "date": 1796947658215,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.566381,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.563, 0.566, 0.568, 0.569 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5597625,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.307, 16.491, 16.560, 16.691, 16.870 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.5010675,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.490, 102.035, 102.501, 102.602, 102.765 ms"
           }
         ]
       }
