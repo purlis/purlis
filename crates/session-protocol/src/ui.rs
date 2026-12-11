@@ -1190,6 +1190,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_limits",
     "pool_limit_check",
     "pool_limit_set",
+    // The file of every pool's code settings written anew where it cannot be read (#9343): a
+    // chat sets no code setting, so only the person's own window resets it.
+    "pool_code_reset",
     // Signing a profile in on a pool's runner with no terminal (#4042): it runs the runner's
     // own sign-in and passes the person's code to it, so only their own window drives it.
     "pool_sign_in_start",
