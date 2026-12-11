@@ -323,6 +323,7 @@ mod worklinks;
 mod workmodel;
 mod workspaces;
 mod workspacewrites;
+mod workstart;
 mod worktrees;
 mod yoursandbox;
 
@@ -2202,17 +2203,72 @@ async fn start_chat(
     let held = planes.held(&plane)?;
     let config = planes.config().map(std::path::Path::to_path_buf);
     let cancel = hostedsessions::a_cancellable_start(held.root());
+    let start = move || -> Result<Started, poolprofiles::LimitRefused> {
+        let cwd = cwd.map(PathBuf::from);
+        start_picked(
+            &held,
+            config.as_deref(),
+            cancel,
+            Picker {
+                profile,
+                persona,
+                name,
+                label,
+                boxes,
+                columns,
+                rows,
+            },
+            cwd.as_deref(),
+            None,
+        )
+    };
+    // The door answers its own failure as a `String`; a start's refusal rides inside it.
+    crate::answer("start_chat", "starting the chat", move || Ok(start())).await?
+}
+
+/// **What the picker chose for a chat's start**, as both of its starts take it: [`start_chat`]
+/// and [`start_chat_on_item`].
+struct Picker {
+    profile: String,
+    persona: Option<String>,
+    name: String,
+    label: Option<String>,
+    boxes: Boxes,
+    columns: u16,
+    rows: u16,
+}
+
+/// **The picker's start**, off the window's thread: it waits while a prerequisite of the
+/// project is open, cuts the chat's branch where `cwd` is a repo's clone and the picker's box
+/// asks for one (named `branch` exactly where one is given, else after the chat's label), and
+/// starts the chat in it, taking the branch back if the start is refused.
+fn start_picked(
+    held: &planes::Held,
+    config: Option<&std::path::Path>,
+    cancel: std::sync::Arc<AtomicBool>,
+    Picker {
+        profile,
+        persona,
+        name,
+        label,
+        boxes,
+        columns,
+        rows,
+    }: Picker,
+    cwd: Option<&std::path::Path>,
+    branch: Option<String>,
+) -> Result<Started, poolprofiles::LimitRefused> {
     let named = boxes
         .start
         .as_deref()
         .and_then(purlis_session_protocol::steps::StartId::parse);
-    let start = move || -> Result<Started, poolprofiles::LimitRefused> {
+    {
         // The Start the window named, from its first step (#7865).
         let _start_named = named.map(purlis_session_protocol::steps::starting);
         // The person's new chat, a pool's or a runner's too, waits while a prerequisite of the
         // project is open, until they answer or press Cancel (ADR 0130 §5): before a branch is
         // cut for it or it is readied, so an Accept that releases it is what it is readied under.
-        prerequisites::hold_start(&held, &purlis_core::sandbox::Made::Window, &cancel)?;
+        prerequisites::hold_start(held, &purlis_core::sandbox::Made::Window, &cancel)?;
         // Timed by phase, and written to the slow log where it took a second or more (H12).
         let hot = held.chats().open_count();
         purlis_core::opening::recording(hot, purlis_core::slowlog::Start::New, move || {
@@ -2228,15 +2284,18 @@ async fn start_chat(
             let (mut started, said) = poolprofiles::offering_limits(|| {
                 hostedsessions::cancelled_by(cancel, || {
                     purlis_core::profiles::git_asked_once(|| {
-                        worktrees::on_a_branch(
+                        worktrees::on_a_branch_as(
                             held.root(),
-                            config.as_deref(),
-                            cwd.as_deref().map(std::path::Path::new),
-                            named.as_deref(),
+                            config,
+                            cwd,
+                            match branch {
+                                Some(exactly) => purlis_core::chatpiece::Naming::Exactly(exactly),
+                                None => purlis_core::chatpiece::Naming::After(named.clone()),
+                            },
                             boxes.new_branch,
-                            |cwd| {
+                            |cwd, _| {
                                 start_chat_in(
-                                    &held,
+                                    held,
                                     profile,
                                     persona,
                                     cwd,
@@ -2258,9 +2317,105 @@ async fn start_chat(
             started.notices.splice(0..0, said);
             Ok(started)
         })
+    }
+}
+
+/// **The item a chat is started on** (W15): its workspace, and its tracker key as the Work model
+/// names it (`github:github.com/acme/api#12`).
+#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+struct OnItem {
+    workspace: String,
+    item: String,
+}
+
+/// **Start a chat on this** (W15, #739): the Work view's start of a chat on a work item, with the
+/// persona and harness the picker chose.
+///
+/// The chat starts in the workspace's clone of the item's repo, on a branch of its own named
+/// after the issue (`12-fix-the-login-page`, W14's `work::start`), and is linked to the item in
+/// the work link log, so the Work view lists it on the item's row and the window's Push writes
+/// `Closes #12` into its request's block. The window's alone: the person's press on the row,
+/// never a link or a chat (`ui::WINDOW_ONLY`). A start a trigger asked for on a public repo is
+/// refused before anything is cut, by the forge seam's one check (W9); this press is no trigger.
+///
+/// A start that is refused takes its branch back, as the picker's does. A link that could not be
+/// written leaves the chat started, and says so in its pane.
+// Over clippy's threshold, as `start_chat` is: every one is a value the window sends.
+#[tauri::command]
+#[specta::specta]
+#[allow(clippy::too_many_arguments)]
+async fn start_chat_on_item(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    on: OnItem,
+    profile: String,
+    persona: Option<String>,
+    name: String,
+    label: Option<String>,
+    boxes: Boxes,
+    columns: u16,
+    rows: u16,
+) -> Result<Started, poolprofiles::LimitRefused> {
+    let label = match label {
+        Some(raw) => purlis_core::reopen::label(&raw)?,
+        None => None,
+    };
+    let held = planes.held(&plane)?;
+    let config = planes.config().map(std::path::Path::to_path_buf);
+    let cancel = hostedsessions::a_cancellable_start(held.root());
+    let start = move || -> Result<Started, poolprofiles::LimitRefused> {
+        let cache = purlis_core::work::cache::root(&purlis_core::sandbox::Machine::this())
+            .map(purlis_core::work::cache::ItemCache::at);
+        let planned = workstart::planned(
+            held.root(),
+            &on.workspace,
+            &on.item,
+            cache.as_ref(),
+            &purlis_core::forge::Caller::window(),
+            &|repo| repo.backend(),
+        )?;
+        // Always on a branch of its own: the issue's.
+        let boxes = Boxes {
+            new_branch: true,
+            ..boxes
+        };
+        let mut started = start_picked(
+            &held,
+            config.as_deref(),
+            cancel,
+            Picker {
+                profile,
+                persona,
+                name,
+                label,
+                boxes,
+                columns,
+                rows,
+            },
+            Some(&planned.clone),
+            Some(planned.start.branch().to_owned()),
+        )?;
+        if let Err(why) = worklinks::link(
+            held.root(),
+            held.chats(),
+            started.session,
+            &on.item,
+            jiff::Timestamp::now(),
+        ) {
+            started.notices.push(format!(
+                "This chat started, but it isn't linked to {}: {why}",
+                on.item
+            ));
+        }
+        Ok(started)
     };
     // The door answers its own failure as a `String`; a start's refusal rides inside it.
-    crate::answer("start_chat", "starting the chat", move || Ok(start())).await?
+    crate::answer(
+        "start_chat_on_item",
+        "starting a chat on the item",
+        move || Ok(start()),
+    )
+    .await?
 }
 
 /// **The person pressed Cancel while a chat started in this project** (#4264): it stops waiting

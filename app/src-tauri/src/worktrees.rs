@@ -695,6 +695,10 @@ fn cut_branch(
 /// started. A crash between the cut and the start is not covered: the release build aborts on
 /// a panic, so no cleanup runs and the branch and its folder stay (see `chatpiece::Held`); the
 /// listing then says the branch is unclaimed, and how long it has been (#835).
+///
+/// The app's starts call [`on_a_branch_as`] since W15 (the picker's start names its branch either
+/// way); this form is its tests'.
+#[cfg(test)]
 pub fn on_a_branch<T>(
     plane: &Path,
     config: Option<&Path>,
@@ -716,13 +720,26 @@ pub fn on_a_branch_cut<T>(
     new_branch: bool,
     start: impl FnOnce(Option<PathBuf>, Option<&chatpiece::Cut>) -> Result<T, String>,
 ) -> Result<(T, Vec<String>), String> {
+    let naming = chatpiece::Naming::After(label.map(str::to_string));
+    on_a_branch_as(plane, config, cwd, naming, new_branch, start)
+}
+
+/// [`on_a_branch_cut`], with the branch named by `naming`: what "Start a chat on this" (W15)
+/// cuts under the name W14 gives an issue's branch, exactly (`chatpiece::Naming::Exactly`).
+pub fn on_a_branch_as<T>(
+    plane: &Path,
+    config: Option<&Path>,
+    cwd: Option<&Path>,
+    naming: chatpiece::Naming,
+    new_branch: bool,
+    start: impl FnOnce(Option<PathBuf>, Option<&chatpiece::Cut>) -> Result<T, String>,
+) -> Result<(T, Vec<String>), String> {
     let clone = cwd
         .filter(|_| new_branch)
         .and_then(|at| chatpiece::clone_at(plane, at));
     let Some((workspace, repo)) = clone else {
         return start(cwd.map(Path::to_path_buf), None).map(|started| (started, Vec::new()));
     };
-    let naming = chatpiece::Naming::After(label.map(str::to_string));
     // The cut and its taking back each take the repo's turn, as the window's own branch verbs
     // do (#1534), so neither runs beside a Remove or a Merge of the same repo; the chat's start
     // runs without it, so a slow start keeps no verb waiting.

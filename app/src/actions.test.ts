@@ -306,6 +306,7 @@ function doing(): Doing & { calls: string[] } {
       calls.push(`askDropMembership:${workspace}:${repo}`);
     }),
     newChatIn: note("newChatIn"),
+    startChatOnItem: note("startChatOnItem"),
     sendKey: vi.fn(async (key: string) => {
       calls.push(`sendKey:${key}`);
       return { ok: true as const };

@@ -25,6 +25,12 @@
 //! - Requests (pull and merge requests) are not in the item cache, so the model has none yet:
 //!   a row is an issue or a GitLab epic.
 //!
+//! - **Each linked chat's live state** (W15, #739): running, needs you, its request open and its
+//!   CI red, from what the app already holds and nothing asked anew ([`live`]): the board's
+//!   glance and its needs-you queue for the chat, and the sweeper's last reading of the folder
+//!   the chat works in (the RequestCache's open request of its branch, and the CI the forge
+//!   cache recorded for it), as the Repos view reads them. No poll of its own.
+//!
 //! A chat never reaches it: it is a window command, and the sandbox holds the cache's folder.
 
 use std::cmp::Ordering;
@@ -32,6 +38,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use purlis_core::forge::backend::Visibility;
+use purlis_core::reposmodel::{Checks, NeedsRead};
+use purlis_core::sweep::ListedFolder;
 use purlis_core::work::cache::{Cached, Held, ItemCache, Place};
 use purlis_core::work::log::Fold;
 use purlis_core::work::{State, TrackerKey};
@@ -152,6 +160,25 @@ pub(crate) struct WorkChat {
     pub open: bool,
     /// Its session in this run, which the window shows it by (W6); `null` where it is not open.
     pub session: Option<u32>,
+    /// A turn of it is in flight (W15). `false` where it is not open.
+    pub running: bool,
+    /// It is in the needs-you queue: an ask of it waits on the person, or a notice does.
+    pub needs_you: bool,
+    /// The open request of the branch its folder is on, by its number, as the RequestCache last
+    /// heard it; `null` where it has none, or none is known.
+    #[specta(type = Option<u32>)]
+    pub request: Option<u64>,
+    /// Its branch's CI last failed, at the commit its folder is at ([`live`]).
+    pub ci_red: bool,
+}
+
+/// **What the app knows of an open chat's work now** (W15): a [`WorkChat`]'s live state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ChatLive {
+    pub running: bool,
+    pub needs_you: bool,
+    pub request: Option<u64>,
+    pub ci_red: bool,
 }
 
 /// **A chat this app has open**, as the model is handed it.
@@ -162,6 +189,49 @@ pub(crate) struct OpenChat {
     pub id: String,
     pub name: String,
     pub branch: Option<String>,
+    /// What the app knows of its work now ([`live`]).
+    pub live: ChatLive,
+}
+
+/// **An open chat's live state**, from what the app holds of it: whether a turn of it is
+/// `running` (the board's glance), whether it `needs_you` (the needs-you queue), and the
+/// sweeper's last reading of its `folder`, where it works in a listed one.
+///
+/// - **Its request is open** where the RequestCache holds an open request of the folder's branch.
+/// - **Its CI is red** where that request's checks fail, read by the Repos view's one rule
+///   ([`purlis_core::reposmodel::checks_of`]): the request's own checks, or, where it carries
+///   none, the CI the forge cache recorded for it at the folder's own tip. With no open request,
+///   where the recorded CI failed at the folder's tip. A record of a commit the branch has left
+///   says nothing.
+pub(crate) fn live(running: bool, needs_you: bool, folder: Option<&NeedsRead>) -> ChatLive {
+    let request = folder.and_then(|folder| folder.request.as_ref());
+    let ci_red = folder.is_some_and(|folder| match request {
+        Some(request) => {
+            purlis_core::reposmodel::checks_of(request, folder.ci.as_ref(), folder.tip.as_deref())
+                == Checks::Failing
+        }
+        None => folder.ci.as_ref().is_some_and(|ci| {
+            Checks::of_ci(ci.state.as_deref()) == Checks::Failing
+                && ci.head.is_some()
+                && ci.head == folder.tip
+        }),
+    });
+    ChatLive {
+        running,
+        needs_you,
+        request: request.map(|request| request.number),
+        ci_red,
+    }
+}
+
+/// The listed folder a chat working in `cwd` is in: the one whose path `cwd` is, or is under.
+fn folder_of<'a>(
+    cwd: &Path,
+    folders: impl Iterator<Item = &'a ListedFolder>,
+) -> Option<&'a ListedFolder> {
+    folders
+        .filter(|listed| !listed.gone && cwd.starts_with(&listed.path))
+        .max_by_key(|listed| listed.path.components().count())
 }
 
 /// **The model of workspace `ws`**: each repo's cached items, with `links` laid over them and
@@ -290,6 +360,10 @@ fn linked_chat(id: String, open: &[OpenChat]) -> WorkChat {
             branch: chat.branch.clone(),
             open: true,
             session: Some(chat.session),
+            running: chat.live.running,
+            needs_you: chat.live.needs_you,
+            request: chat.live.request,
+            ci_red: chat.live.ci_red,
         },
         None => WorkChat {
             id,
@@ -297,6 +371,10 @@ fn linked_chat(id: String, open: &[OpenChat]) -> WorkChat {
             branch: None,
             open: false,
             session: None,
+            running: false,
+            needs_you: false,
+            request: None,
+            ci_red: false,
         },
     }
 }
@@ -341,19 +419,37 @@ fn places_of(root: &Path, ws: &str) -> Result<BTreeSet<Place>, String> {
         .collect())
 }
 
-/// The chats this app has open in the project, each with the branch its folder is on.
-fn open_chats(chats: &crate::chats::Chats) -> Vec<OpenChat> {
+/// The chats this app has open in the project, each with the branch its folder is on and its
+/// live state ([`live`]): the board's glance and needs-you queue, and the sweeper's last reading
+/// of the folder it works in. Read from what the app holds: nothing is asked of git or the forge
+/// beyond the branch its folder's `HEAD` names.
+pub(crate) fn open_chats(held: &crate::planes::Held) -> Vec<OpenChat> {
+    let chats = held.chats();
+    let board = held.board();
+    let seen = held.sweeper_seen();
     chats
         .listed(&|_, _, _| Default::default(), &|_| None)
         .into_iter()
-        .map(|(session, chat)| OpenChat {
-            session,
-            id: chat.id,
-            name: chat.name,
-            branch: chats
-                .chat_at(session)
-                .and_then(|at| at.cwd)
-                .and_then(|cwd| purlis_core::glrefresh::branch_on(&cwd)),
+        .map(|(session, chat)| {
+            let cwd = chats.chat_at(session).and_then(|at| at.cwd);
+            let folder = seen.as_ref().zip(cwd.as_deref()).and_then(|(seen, cwd)| {
+                let listed = folder_of(
+                    cwd,
+                    seen.listings.values().flat_map(|listing| &listing.folders),
+                )?;
+                seen.needs.get(&listed.folder)
+            });
+            OpenChat {
+                session,
+                id: chat.id,
+                name: chat.name,
+                branch: cwd.as_deref().and_then(purlis_core::glrefresh::branch_on),
+                live: live(
+                    board.glance(session).state == purlis_core::state::State::Running,
+                    board.now(session).needs_you,
+                    folder,
+                ),
+            }
         })
         .collect()
 }
@@ -401,12 +497,7 @@ pub async fn work_model(
     crate::answer("work_model", "reading the workspace's work", move || {
         let cache = purlis_core::work::cache::root(&purlis_core::sandbox::Machine::this())
             .map(ItemCache::at);
-        answer(
-            held.root(),
-            &workspace,
-            cache.as_ref(),
-            &open_chats(held.chats()),
-        )
+        answer(held.root(), &workspace, cache.as_ref(), &open_chats(&held))
     })
     .await
 }

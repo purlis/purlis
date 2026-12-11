@@ -121,10 +121,11 @@ export const LANES = {
       "dispatchGoneTold",
     ],
   },
-  /** The project's work log: the item a chat is linked to, and the Work model laid over it. */
+  /** The project's work log: the item a chat is linked to, and the Work model laid over it.
+   *  Start a chat on this (W15) links the chat it starts, so it waits for the reads before it. */
   workLink: {
     reads: ["chatWorkItem", "workModel"],
-    changes: ["chatWorkLink", "chatWorkUnlink"],
+    changes: ["chatWorkLink", "chatWorkUnlink", "startChatOnItem"],
   },
   /**
    * This machine's lock stores (G12a, #7208): each repo's last lock read, which the read keeps

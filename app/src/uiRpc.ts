@@ -1966,6 +1966,7 @@ export const commands = {
 	harnessCards: (plane: PlaneId) => typedError<HarnessGlance[], string>(__TAURI_INVOKE("harness_cards", { plane })),
 	approveProfile: __WINDOW_ONLY_RESULT,
 	startChat: __WINDOW_ONLY_LIMIT_REFUSED,
+	startChatOnItem: __WINDOW_ONLY_LIMIT_REFUSED,
 	cancelChatStart: __WINDOW_ONLY_RESULT,
 	/**
 	 *  The piece a chat's working directory sits in, or `None`.
@@ -10488,6 +10489,15 @@ export type OlderSandbox = {
 export type OnADevice = {
 	chats: ChatOnADevice[],
 	browsers: BrowserOnADevice[],
+};
+
+/**
+ *  **The item a chat is started on** (W15): its workspace, and its tracker key as the Work model
+ *  names it (`github:github.com/acme/api#12`).
+ */
+export type OnItem = {
+	workspace: string,
+	item: string,
 };
 
 /**  One chat still running under an older sandbox ([`OlderSandbox`]). */
@@ -20196,6 +20206,17 @@ export type WorkChat = {
 	open: boolean,
 	/**  Its session in this run, which the window shows it by (W6); `null` where it is not open. */
 	session: number | null,
+	/**  A turn of it is in flight (W15). `false` where it is not open. */
+	running: boolean,
+	/**  It is in the needs-you queue: an ask of it waits on the person, or a notice does. */
+	needs_you: boolean,
+	/**
+	 *  The open request of the branch its folder is on, by its number, as the RequestCache last
+	 *  heard it; `null` where it has none, or none is known.
+	 */
+	request: number | null,
+	/**  Its branch's CI last failed, at the commit its folder is at ([`live`]). */
+	ci_red: boolean,
 };
 
 /**  What an item is. Requests are not in the item cache yet. */

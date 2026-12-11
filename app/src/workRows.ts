@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { WorkChat, WorkModel, WorkRow, WorkVisibility } from "./bindings";
+import type { ForgeKind, WorkChat, WorkModel, WorkRow, WorkVisibility } from "./bindings";
 
 /**
  * **What the Work view says of its model** (W6, #737; `WorkView.tsx`): the rows of one state,
@@ -75,6 +75,38 @@ export function chatSaid(chat: WorkChat): string {
 /** Whether a press on a linked chat can bring it to the front: it is open in this app. */
 export function chatShows(chat: WorkChat): chat is WorkChat & { session: number } {
   return chat.open && chat.session !== null;
+}
+
+/**
+ * **Whether a chat can be started on an item** (W15, #739): an open issue. An epic has no request
+ * to close it, and a closed item has no work left to start.
+ */
+export function startable(row: WorkRow): boolean {
+  return row.kind === "issue" && row.state === "open";
+}
+
+/** One state a linked chat's card shows (W15), as the model says it. */
+export type ChatStateShown = "running" | "needs-you" | "request" | "ci-red";
+
+/**
+ * **A linked chat's live state, in words** (W15, #739): each state the model says it is in, in
+ * the order the card draws them: needs you first, as the one that waits on the person. A request
+ * is named in its forge's words: a pull request on GitHub, a merge request on GitLab.
+ */
+export function chatStatesSaid(
+  chat: WorkChat,
+  forge: ForgeKind,
+): { state: ChatStateShown; said: string }[] {
+  const states: { state: ChatStateShown; said: string }[] = [];
+  if (chat.needs_you) states.push({ state: "needs-you", said: "Needs you" });
+  if (chat.running) states.push({ state: "running", said: "Running" });
+  if (chat.request !== null)
+    states.push({
+      state: "request",
+      said: forge === "gitlab" ? `MR !${chat.request} open` : `PR #${chat.request} open`,
+    });
+  if (chat.ci_red) states.push({ state: "ci-red", said: "CI failing" });
+  return states;
 }
 
 /** The repos the forge hasn't answered for yet, in a sentence; `undefined` where there are none. */

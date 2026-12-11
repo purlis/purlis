@@ -342,23 +342,26 @@ fn refusal(code: u8, said: Vec<Say>) -> String {
         .unwrap_or_default()
 }
 
-/// [`change_push`], without a runtime.
+/// [`change_push`], without a runtime: each member whose repo and branch a `closing` names gets
+/// its line in its request's block (W14, W15).
 pub(crate) fn push_in(
     root: &Path,
     ws: &str,
     slug: &str,
     confirmed: Vec<PushDestination>,
+    closing: &[purlis_core::change::push::Closing],
     reach: &Reach,
 ) -> Result<Vec<String>, String> {
     workspace_ok(ws)?;
     let confirmed: Vec<Destination> = confirmed.into_iter().map(Destination::from).collect();
     let mut said = Vec::new();
     let code = crate::forgeaccounts::window_git(|| {
-        push::push_confirmed_with(
+        push::push_confirmed_closing_with(
             root,
             ws,
             slug,
             &confirmed,
+            closing,
             reach.backend_of,
             reach.route,
             &mut |l| said.push(l),
@@ -463,6 +466,10 @@ pub(crate) async fn change_push_question(
 /// Push `change` as the operator confirmed it: `charter change push`, refused when what it would
 /// push is no longer `confirmed`.
 ///
+/// **A chat started on an issue closes it** (W14, W15): each open chat the work link log links
+/// to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
+/// request from that branch says `Closes #12` in its block, once.
+///
 /// On a blocking thread: it pushes, and opens or updates each member's request.
 #[tauri::command]
 #[specta::specta]
@@ -474,13 +481,19 @@ pub(crate) async fn change_push(
     change: String,
     confirmed: Vec<PushDestination>,
 ) -> Result<Vec<String>, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
     let config = planes.config().map(Path::to_path_buf);
     let running = busy.claim(&root, &workspace, &change)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _running = running;
         real(config.as_deref(), |reach| {
-            push_in(&root, &workspace, &change, confirmed, reach)
+            let closing = crate::workstart::closings(
+                &purlis_core::work::log::fold(&root),
+                &crate::workmodel::open_chats(&held),
+                reach.backend_of,
+            );
+            push_in(&root, &workspace, &change, confirmed, &closing, reach)
         })
     })
     .await

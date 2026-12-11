@@ -660,6 +660,7 @@ macro_rules! app_commands {
                 harness_cards,
                 approve_profile,
                 start_chat,
+                start_chat_on_item,
                 cancel_chat_start,
                 worktrees::worktree_of_chat,
                 worktrees::worktree_list,

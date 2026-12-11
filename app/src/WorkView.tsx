@@ -17,10 +17,12 @@ import {
   cappedSaid,
   chatSaid,
   chatShows,
+  chatStatesSaid,
   emptySaid,
   keySaid,
   milestoneSaid,
   rowsShown,
+  startable,
   unreadSaid,
   updatedSaid,
   visibilitySaid,
@@ -65,12 +67,18 @@ export function forgetWorkShown(): void {
  * plane), **when the window gains the focus, and once a minute while it is shown**: the item cache
  * fills on its own, and nothing announces it. While it is drawn, the window tells the forge
  * poller `work` (`mergeFocus.ts`), so the fill runs every minute.
+ *
+ * **Start a chat on this** (W15, #739), on an open issue's row, opens the new-chat picker for that
+ * item: the chat starts on a branch named after the issue, linked to it (`start_chat_on_item`).
+ * Each linked chat's card shows its live state, as the model says it: running, needs you, its
+ * request open and its CI failing.
  */
 export function WorkView({
   plane,
   workspace,
   changed,
   onShowChat,
+  onStartChat,
 }: {
   plane: PlaneId;
   workspace: string;
@@ -78,6 +86,8 @@ export function WorkView({
   changed: number;
   /** Bring the chat in `session` to the front. */
   onShowChat: (session: number) => void;
+  /** Open the picker for a chat on the item `key`: none where this window cannot start one. */
+  onStartChat?: (key: string) => void;
 }) {
   const [said, setSaid] = useState<WorkSaid>();
   const [shown, setShown] = useState<WorkShown>(() => shownIn(plane, workspace));
@@ -122,6 +132,7 @@ export function WorkView({
       }}
       onOpen={(url) => void openUrl(url).catch(() => undefined)}
       onShowChat={onShowChat}
+      onStartChat={onStartChat}
       onAgain={() => setAgain((was) => was + 1)}
     />
   );
@@ -145,6 +156,7 @@ export function WorkList({
   onShown,
   onOpen,
   onShowChat,
+  onStartChat,
   onAgain,
 }: {
   workspace: string;
@@ -155,6 +167,8 @@ export function WorkList({
   onOpen: (url: string) => void;
   /** Bring the chat in `session` to the front. */
   onShowChat: (session: number) => void;
+  /** Open the picker for a chat on the item `key` (W15): an open issue's row offers it. */
+  onStartChat?: (key: string) => void;
   /** Ask for the model again, after a refusal. */
   onAgain: () => void;
 }) {
@@ -248,22 +262,42 @@ export function WorkList({
                 <TableCell>{row.assignees.join(", ")}</TableCell>
                 <TableCell textValue={row.chats.map(chatSaid).join(", ")}>
                   <span className="work-chats">
-                    {row.chats.map((chat) =>
-                      chatShows(chat) ? (
-                        <Button
-                          key={chat.id}
-                          size="sm"
-                          variant="quiet-link"
-                          aria-label={`Show the chat ${chatSaid(chat)}`}
-                          onPress={() => onShowChat(chat.session)}
-                        >
-                          {chatSaid(chat)}
-                        </Button>
-                      ) : (
-                        <span key={chat.id} className="ui-text-secondary">
-                          {chatSaid(chat)}
-                        </span>
-                      ),
+                    {row.chats.map((chat) => (
+                      <span key={chat.id} className="work-chat">
+                        {chatShows(chat) ? (
+                          <Button
+                            size="sm"
+                            variant="quiet-link"
+                            aria-label={`Show the chat ${chatSaid(chat)}`}
+                            onPress={() => onShowChat(chat.session)}
+                          >
+                            {chatSaid(chat)}
+                          </Button>
+                        ) : (
+                          <span className="ui-text-secondary">{chatSaid(chat)}</span>
+                        )}
+                        {chatStatesSaid(chat, row.forge).map(({ state, said }) => (
+                          <Badge
+                            key={state}
+                            data-chat-state={state}
+                            variant={
+                              state === "needs-you" || state === "ci-red" ? "waiting" : "neutral"
+                            }
+                          >
+                            {said}
+                          </Badge>
+                        ))}
+                      </span>
+                    ))}
+                    {onStartChat !== undefined && startable(row) && (
+                      <Button
+                        size="sm"
+                        variant="quiet-link"
+                        aria-label={`Start a chat on ${keySaid(row)}`}
+                        onPress={() => onStartChat(row.key)}
+                      >
+                        Start a chat on this
+                      </Button>
                     )}
                   </span>
                 </TableCell>
