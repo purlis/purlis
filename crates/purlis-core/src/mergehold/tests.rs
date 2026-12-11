@@ -151,7 +151,8 @@ const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 /// A transport that answers `exchanges`, as the forge contract's recordings do.
 fn recorded(exchanges: serde_json::Value) -> std::sync::Arc<crate::forge::recorded::Recorded> {
     let text = serde_json::json!({"source": "GitHub REST API version 2022-11-28: pulls, checks, \
-                                             commits' status, and rules for a branch",
+                                             commits' status, the user, the repo \
+                                             and its rulesets, and branch protection",
                                   "exchanges": exchanges});
     std::sync::Arc::new(crate::forge::recorded::Recorded::parse(&text.to_string()).unwrap())
 }
@@ -214,21 +215,20 @@ fn the_ruleset_check_uses_the_apps_forge_login_not_the_chats_token() {
     let runs = json!({"total_count": 1, "check_runs": [{"id": 4, "status": "completed",
                                                         "conclusion": "success"}]});
     let status = json!({"state": "success", "total_count": 0, "statuses": []});
-    let rules = json!([{"type": "pull_request", "ruleset_source_type": "Repository",
-                        "ruleset_source": "o/r", "ruleset_id": 42}]);
+    let mut exchanges = vec![
+        get("repos/o/r/pulls/12", pulls),
+        get(
+            &format!("repos/o/r/commits/{HEAD}/check-runs?per_page=100"),
+            runs,
+        ),
+        get(
+            &format!("repos/o/r/commits/{HEAD}/status?per_page=100"),
+            status,
+        ),
+    ];
+    exchanges.extend(main_locked());
     let logins = std::sync::Arc::new(Logins {
-        app: recorded(json!([
-            get("repos/o/r/pulls/12", pulls),
-            get(
-                &format!("repos/o/r/commits/{HEAD}/check-runs?per_page=100"),
-                runs
-            ),
-            get(
-                &format!("repos/o/r/commits/{HEAD}/status?per_page=100"),
-                status
-            ),
-            get("repos/o/r/rules/branches/main", rules),
-        ])),
+        app: recorded(serde_json::Value::Array(exchanges)),
         chat: std::sync::Arc::default(),
     });
     let backend =
@@ -254,8 +254,8 @@ fn the_ruleset_check_uses_the_apps_forge_login_not_the_chats_token() {
 }
 
 /// The GitHub exchanges of request 12 of `o/r` at [`HEAD`], into `main`: the request, its
-/// checks (one passed run, no statuses), and the `rules` reply for `main`.
-fn request_12(rules: serde_json::Value) -> serde_json::Value {
+/// checks (one passed run, no statuses), and the exchanges of its repo's lock, `lock`.
+fn request_12(lock: Vec<serde_json::Value>) -> serde_json::Value {
     use serde_json::json;
     let get = |path: &str, out: serde_json::Value| {
         json!({"call": {"endpoint": {"rest": {"method": null, "path": path}}, "fields": []},
@@ -267,20 +267,70 @@ fn request_12(rules: serde_json::Value) -> serde_json::Value {
     let runs = json!({"total_count": 1, "check_runs": [{"id": 4, "status": "completed",
                                                         "conclusion": "success"}]});
     let status = json!({"state": "success", "total_count": 0, "statuses": []});
-    let mut rules_exchange = get("repos/o/r/rules/branches/main", json!([]));
-    rules_exchange["reply"] = rules;
-    json!([
+    let mut exchanges = vec![
         get("repos/o/r/pulls/12", pulls),
         get(
             &format!("repos/o/r/commits/{HEAD}/check-runs?per_page=100"),
-            runs
+            runs,
         ),
         get(
             &format!("repos/o/r/commits/{HEAD}/status?per_page=100"),
-            status
+            status,
         ),
-        rules_exchange,
-    ])
+    ];
+    exchanges.extend(lock);
+    serde_json::Value::Array(exchanges)
+}
+
+/// A GET of `path` that the forge answers `out`.
+fn answered(path: &str, out: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"call": {"endpoint": {"rest": {"method": null, "path": path}}, "fields": []},
+                       "reply": {"code": 0, "out": out.to_string(), "err": ""}})
+}
+
+/// The lock reads of `o/r` up to its rulesets list, which the forge answers `listed`: who the
+/// sign-in is, and the repo, whose admin it is and whose default branch is `main`.
+fn lock_up_to_the_rulesets(listed: serde_json::Value) -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let mut rulesets = answered(
+        "repos/o/r/rulesets?includes_parents=true&per_page=100&page=1",
+        json!([]),
+    );
+    rulesets["reply"] = listed;
+    vec![
+        answered(
+            "user",
+            json!({"login": "octo-person", "id": 1000001, "type": "User"}),
+        ),
+        answered(
+            "repos/o/r",
+            json!({"id": 2000001, "full_name": "o/r", "default_branch": "main",
+                   "permissions": {"admin": true}}),
+        ),
+        rulesets,
+    ]
+}
+
+/// The lock reads of `o/r`, where one active ruleset, 42, restricts updates and deletions of
+/// `main` with nobody to bypass it, and `main` has no classic protection: `main` is covered.
+fn main_locked() -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let mut exchanges = lock_up_to_the_rulesets(json!({"code": 0, "err": "",
+        "out": json!([{"id": 42}]).to_string()}));
+    exchanges.push(answered(
+        "repos/o/r/rulesets/42?includes_parents=true",
+        json!({"id": 42, "name": "main", "target": "branch", "source_type": "Repository",
+               "source": "o/r", "enforcement": "active",
+               "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+               "rules": [{"type": "update"}, {"type": "deletion"}],
+               "bypass_actors": [], "current_user_can_bypass": "never"}),
+    ));
+    let mut classic = answered("repos/o/r/branches/main/protection", json!({}));
+    classic["reply"] = json!({"code": 1, "status": 404,
+        "out": json!({"message": "Branch not protected", "status": "404"}).to_string(),
+        "err": "gh: Branch not protected (HTTP 404)"});
+    exchanges.push(classic);
+    exchanges
 }
 
 /// The app's login over `recorded`, where a call whose path holds `slow` is answered only
@@ -319,11 +369,8 @@ fn github_over(
 /// the ask is still raised, at the head and with the ruleset the forge did give, in time.
 #[test]
 fn a_slow_checks_read_is_unknown_and_the_ask_is_still_raised() {
-    let rules = serde_json::json!({"code": 0, "err": "", "out": serde_json::json!(
-        [{"type": "pull_request", "ruleset_source_type": "Repository", "ruleset_source": "o/r",
-          "ruleset_id": 42}]).to_string()});
     let backend = github_over(std::sync::Arc::new(Slow {
-        recorded: recorded(request_12(rules)),
+        recorded: recorded(request_12(main_locked())),
         slow: "check-runs",
         late: THE_FORGE_IS_READ_WITHIN * 3,
     }));
@@ -372,9 +419,8 @@ fn a_slow_checks_read_is_unknown_and_the_ask_is_still_raised() {
 /// window's re-reads. Red where they were read within the hook's [`THE_FORGE_IS_READ_WITHIN`].
 #[test]
 fn a_cold_head_read_slower_than_the_hooks_wait_is_read_off_the_hook() {
-    let rules = serde_json::json!({"code": 0, "err": "", "out": "[]"});
     let backend = github_over(std::sync::Arc::new(Slow {
-        recorded: recorded(request_12(rules)),
+        recorded: recorded(request_12(main_locked())),
         slow: "pulls/12",
         late: THE_FORGE_IS_READ_WITHIN + std::time::Duration::from_millis(600),
     }));
@@ -395,9 +441,8 @@ fn a_cold_head_read_slower_than_the_hooks_wait_is_read_off_the_hook() {
 /// refused merge names what to look at.
 #[test]
 fn a_head_read_past_its_wait_names_the_read_and_the_wait() {
-    let rules = serde_json::json!({"code": 0, "err": "", "out": "[]"});
     let backend = github_over(std::sync::Arc::new(Slow {
-        recorded: recorded(request_12(rules)),
+        recorded: recorded(request_12(main_locked())),
         slow: "pulls/12",
         late: std::time::Duration::from_millis(800),
     }));
@@ -420,14 +465,13 @@ fn a_head_read_past_its_wait_names_the_read_and_the_wait() {
 /// A ruleset read the forge fails is unknown, in its words, never none.
 ///
 /// A pin (Q208, Q252): it was never seen red, since the read already kept the forge's error.
-/// The mutation it catches is mapping the rules call's `Err` to none, `Ok(Err(_)) =>
-/// Ruleset::None` in `read`, or a `ruleset_protects` that reads a failed rules call as
-/// `Ok(false)`.
+/// The mutation it catches is mapping the lock's `Err` to none, `Ok(Err(_)) =>
+/// Ruleset::None` in `read`, or a lock reader that reads a failed rulesets call as no rulesets.
 #[test]
 fn a_failed_ruleset_read_is_unknown_never_none() {
     let refused = serde_json::json!({"code": 1, "status": 500,
         "out": "{\"message\": \"Server Error\"}", "err": "gh: Server Error (HTTP 500)"});
-    let backend = github_over(recorded(request_12(refused)));
+    let backend = github_over(recorded(request_12(lock_up_to_the_rulesets(refused))));
 
     let read = read(
         std::sync::Arc::from(backend),

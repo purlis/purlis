@@ -252,7 +252,7 @@ fn gitlab_label_lists_are_split_and_each_label_is_checked() {
 }
 
 #[test]
-fn every_label_quick_action_is_refused_whatever_it_names() {
+fn a_label_quick_action_gitlab_may_read_as_another_label_is_refused() {
     purlis_core::unsteered!();
     let s = Scene::new();
     let note = |text: &str| {
@@ -278,13 +278,15 @@ fn every_label_quick_action_is_refused_whatever_it_names() {
         "/label ~bug\r~automerge",
         "/label bug \"ship it\"",
         "/label ~17",
-        "/unlabel ~bug",
-        "/LABEL ~bug",
-        // An ordinary label is a quick action too: labels are set through the labels field.
-        "/label ~bug ~docs",
+        "/relabel ~bug",
     ] {
         let out = note(text);
         assert!(is_refused(&out, Refusal::QuickAction), "{text:?}: {out:?}");
+    }
+    // Ordinary labels by name are carried (G9b-C).
+    for text in ["/unlabel ~bug", "/LABEL ~bug", "/label ~bug ~docs"] {
+        let out = note(text);
+        assert!(matches!(out, Outcome::Forward(_)), "{text:?}: {out:?}");
     }
 }
 

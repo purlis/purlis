@@ -57,11 +57,21 @@ pub enum Refusal {
     /// A milestone (`milestoneId`) the forge does not place in the repo of the issue or pull
     /// request the mutation writes: one it cannot place, or another repo's (#8360).
     MilestoneNotCarried,
+    /// **A request moved to another base while a merge ask waits on it** (#9444): GitHub's
+    /// `PATCH pulls/{n}` with `base` or `updatePullRequest` with `baseRefName`, GitLab's `PUT
+    /// merge_requests/{iid}` with `target_branch` or `mergeRequestUpdate` with `targetBranch`.
+    /// The person's press merges at the base the ask was raised at, and neither forge's merge
+    /// call can be held to a base, so a retarget then could merge into a base the person never
+    /// approved. One whose request purlis cannot name is refused too.
+    RetargetWhileAsked,
     /// A pull request or issue edit by GraphQL that asks for more than the REST write does
     /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
     /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
     /// `CLOSED`, or no one pull request; or a mutation that sets assignees, which no route of a
-    /// chat's carries.
+    /// chat's carries; or one that requests reviews (`requestReviews`, `requestReviewsByLogin`),
+    /// which REST's `POST pulls/{n}/requested_reviewers` carries adding only (part of #7795).
+    /// On GitLab, a `mergeRequestSetReviewers` that replaces or removes reviewers or names one
+    /// that is no username, and a key either merge request mutation of G9b-F does not take.
     GraphqlEditNotCarried,
     /// Approving or reviewing in a way that counts toward a merge.
     Approval,
@@ -212,14 +222,17 @@ impl Refusal {
     pub fn advice(self) -> Option<&'static str> {
         match self {
             Self::QuickAction => Some(
-                "set labels through the API's labels field, not a /label, /unlabel or /relabel line, and leave other quick actions out of the text",
+                "of GitLab's quick actions only /label and /unlabel with labels by name (~bug, ~\"needs review\"), /assign_reviewer or /reviewer with @usernames, and /estimate with a duration (1d 4h) are carried, one action to a line: leave every other one out of the text, set a milestone through the API's milestone_id, and set other labels through the API's labels field",
             ),
             Self::LabelById => Some("name labels in the API's labels field, not by id"),
+            Self::RetargetWhileAsked => Some(
+                "a merge ask waits on this request in the window, so a chat does not change its base while it waits: ask the person to withdraw the ask (Don't merge) first, or retarget once it is settled and ask for the merge again",
+            ),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
             ),
             Self::GraphqlEditNotCarried => Some(
-                "a pull request edit is carried with what the REST edit takes: title, body, base, state (OPEN or CLOSED), maintainerCanModify, and a milestone of the same repo, through `gh pr edit --title/--body/--body-file/--base` or `gh api -X PATCH repos/OWNER/REPO/pulls/N -f title=... -f body=... -f base=...`; add labels by name with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'`; assignees and projects are not set from a chat, so ask the person",
+                "a pull request edit is carried with what the REST edit takes: title, body, base, state (OPEN or CLOSED), maintainerCanModify, and a milestone of the same repo, through `gh pr edit --title/--body/--body-file/--base` or `gh api -X PATCH repos/OWNER/REPO/pulls/N -f title=... -f body=... -f base=...`; add labels by name with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'`; request reviewers with `gh api -X POST repos/OWNER/REPO/pulls/N/requested_reviewers -f 'reviewers[]=LOGIN'` (or `team_reviewers[]=SLUG`); assignees and projects are not set from a chat, so ask the person; on GitLab, reviewers are only added, with `mergeRequestSetReviewers` and `operationMode: APPEND`, by username",
             ),
             // A chat put back after a restart keeps the credential of a route that went with the
             // old app (ADR 0128 D3a); the app's own git has one for it (#7694, #7878).
@@ -435,36 +448,55 @@ pub struct Unanswered;
 /// Which allowed repo, if any, a GraphQL object id belongs to. The forge alone knows; the proxy
 /// asks. Until a resolver is wired in ([`NoObjects`]), a mutation on an object (not a new one,
 /// which names its repo) is refused.
+///
+/// **Every method names the forge by `host` and `port`**, as a recorded repo does
+/// (`AllowedRepo::serves`): two forges on one hostname at different ports are two forges, and an
+/// answer from one never stands for the other.
 pub trait ObjectRepo: Send + Sync {
-    /// The node `node_id` is, on `host`: the repo it is in and its type, from one read of the
+    /// The node `node_id` is, on `host:port`: the repo it is in and its type, from one read of the
     /// forge. `None` where the forge places it in no repo or could not be asked.
-    fn repo_of(&self, kind: Kind, host: &str, node_id: &str) -> Option<Node>;
+    fn repo_of(&self, kind: Kind, host: &str, port: u16, node_id: &str) -> Option<Node>;
 
     /// The normalised `owner/repo` path and the number of the pull request `node_id` is, on
-    /// `host`: what a held merge names (#7543). `Ok(None)` where the id is not a pull request,
+    /// `host:port`: what a held merge names (#7543). `Ok(None)` where the id is not a pull request,
     /// and [`Unanswered`] where the forge did not answer (#8685); either way the merge is not
     /// asked about, and the chat is told which.
     fn pull_of(
         &self,
         _kind: Kind,
         _host: &str,
+        _port: u16,
         _node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         Ok(None)
     }
 
-    /// The head of the pull request `pull` names, on `host`, or `None` when the forge cannot say.
+    /// The head of the pull request `pull` names, on `host:port`, or `None` when the forge cannot
+    /// say.
     /// **`None` refuses**: update-branch writes to the head, so a head that is not known is not
     /// written to (#7494). A resolver that does not implement it refuses every update-branch.
-    fn pull_head(&self, _kind: Kind, _host: &str, _pull: PullRef<'_>) -> Option<PullHead> {
+    fn pull_head(
+        &self,
+        _kind: Kind,
+        _host: &str,
+        _port: u16,
+        _pull: PullRef<'_>,
+    ) -> Option<PullHead> {
         None
     }
 
-    /// The tip of `branch` in the repo `repo` (lower-case `owner/repo`) on `host`, as the forge
-    /// says it now, or `None` when it cannot say. **`None` refuses**: a workflow dispatch runs at
-    /// the branch's tip, so a tip that is not known is not run (#8381). A resolver that does not
+    /// The tip of `branch` in the repo `repo` (lower-case `owner/repo`) on `host:port`, as the
+    /// forge says it now, or `None` when it cannot say. **`None` refuses**: a workflow dispatch
+    /// runs at the branch's tip, so a tip that is not known is not run (#8381). A resolver that does not
     /// implement it refuses every dispatch.
-    fn branch_tip(&self, _kind: Kind, _host: &str, _repo: &str, _branch: &str) -> Option<String> {
+    fn branch_tip(
+        &self,
+        _kind: Kind,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _branch: &str,
+    ) -> Option<String> {
         None
     }
 }
@@ -564,7 +596,7 @@ pub(super) type Dispatches<'a> = &'a dyn Fn(&AllowedRepo, &str) -> bool;
 pub struct NoObjects;
 
 impl ObjectRepo for NoObjects {
-    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<Node> {
         None
     }
 }
@@ -711,6 +743,8 @@ pub struct ChatPolicy {
     held_names: Option<HeldNames>,
     /// Where the workflows a chat may dispatch in a repo are read, at each dispatch (#8381).
     dispatchable: Option<DispatchableWorkflows>,
+    /// Where a retarget asks whether a merge ask waits on its request (#9444).
+    waiting: Option<WaitingMerges>,
 }
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
@@ -743,6 +777,12 @@ pub type HeldNames = Arc<dyn Fn(&str, u64, &str) -> bool + Send + Sync>;
 /// project drops from its list is refused on the very next one. An empty list, or no source at
 /// all, dispatches nothing.
 pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + Sync>;
+
+/// **Whether a merge ask waits on a request** (#9444), `(host, port, repo path, number)`: asked at
+/// **every** edit that moves a request to another base, and never kept, so an ask raised a moment
+/// ago is seen at once. Yes refuses the edit ([`Refusal::RetargetWhileAsked`]). With no source,
+/// no merge is held for the chat's project, and the edit is carried.
+pub type WaitingMerges = Arc<dyn Fn(&str, u16, &str, u64) -> bool + Send + Sync>;
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -789,7 +829,46 @@ impl ChatPolicy {
             held: None,
             held_names: None,
             dispatchable: None,
+            waiting: None,
         }
+    }
+
+    /// Ask `waiting` whether a merge ask waits on a request, at each edit that retargets one
+    /// ([`WaitingMerges`], #9444).
+    #[must_use]
+    pub fn with_waiting_merges(mut self, waiting: WaitingMerges) -> Self {
+        self.waiting = Some(waiting);
+        self
+    }
+
+    /// **A retarget is refused while a merge ask waits on its request** (#9444): each request
+    /// `retargets` names is asked of [`WaitingMerges`] by its repo's path and number on `host`
+    /// (the forge at `host` and `port`).
+    /// One it cannot name, or whose pull request the forge does not place, is refused: fail
+    /// closed. With no source, every one is carried.
+    fn no_merge_waits(
+        &self,
+        kind: Kind,
+        host: &str,
+        port: u16,
+        retargets: &[graphql::Retarget],
+        objects: &dyn ObjectRepo,
+    ) -> Result<(), Refusal> {
+        let Some(waiting) = &self.waiting else {
+            return Ok(());
+        };
+        for retarget in retargets {
+            let named = match retarget {
+                graphql::Retarget::Node(id) => objects.pull_of(kind, host, port, id).ok().flatten(),
+                graphql::Retarget::Number { path, number } => Some((path.clone(), *number)),
+                graphql::Retarget::Unnamed => None,
+            };
+            match named {
+                Some((path, number)) if !waiting(host, port, &path, number) => {}
+                _ => return Err(Refusal::RetargetWhileAsked),
+            }
+        }
+        Ok(())
     }
 
     /// Ask `held` whether this chat holds a pull request's head in a branch folder of its own,
@@ -1162,6 +1241,7 @@ impl ChatPolicy {
         match objects.pull_head(
             kind,
             &repo.host,
+            repo.port,
             PullRef::Number {
                 repo: &path,
                 number,
@@ -1486,6 +1566,7 @@ impl ChatPolicy {
                     repo: r.path.clone(),
                 })
                 .collect();
+            self.no_merge_waits(kind, &first.host, first.port, &decided.retargets, objects)?;
             let (repo_id, repo) = match touched.first() {
                 Some(one) => (one.repo_id, one.repo.clone()),
                 None => (None, String::new()),
@@ -1543,6 +1624,11 @@ impl ChatPolicy {
                 &|r, file| self.dispatches(r, file),
                 merging,
             )?;
+            if let Some(number) = rest::retargets(kind, method, &rel, &target, parsed.as_ref()) {
+                let path = repo.path.clone();
+                let named = [graphql::Retarget::Number { path, number }];
+                self.no_merge_waits(kind, &repo.host, repo.port, &named, objects)?;
+            }
             let mut parsed = parsed;
             // A dispatch's `ref` is sent as `refs/heads/<branch>`, the branch that was checked
             // (#8381, N1).

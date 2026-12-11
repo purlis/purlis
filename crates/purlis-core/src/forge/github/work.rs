@@ -1247,6 +1247,44 @@ mod tests {
         );
     }
 
+    /// #9327's review: a first fill cut among the open items inside a crowded second
+    /// (`open <from> <cut-off> p<n>`) goes on at page `n` of that second, and once the open
+    /// items run out, reads everything since the cut-off from its own first page: the open
+    /// walk's page is never carried across the switch to `all`.
+    #[test]
+    fn an_open_cursor_with_a_page_resumes_there_and_reads_all_from_its_first_page() {
+        let from = "2025-01-01T08:15:00Z";
+        let cutoff = "2026-09-10T00:00:00Z";
+        let (github, recorded) = over(json!([
+            // Page 3 of the open items changed in that second: the rest of them, then one
+            // changed after the cut-off, where the open walk ends.
+            listing(
+                "open",
+                Some(from),
+                3,
+                vec![
+                    changed(301, "open", from),
+                    changed(302, "open", "2026-01-01T00:00:00Z"),
+                    changed(303, "open", "2026-10-01T00:00:00Z"),
+                ]
+            ),
+            // Everything changed since the cut-off, from page 1.
+            listing(
+                "all",
+                Some(cutoff),
+                1,
+                vec![changed(303, "open", "2026-10-01T00:00:00Z")]
+            ),
+        ]));
+        let cursor = format!("open {from} {cutoff} p3");
+        let page = listed(&github, Since::Cursor(&cursor));
+        spent(&recorded);
+        assert_eq!(
+            (numbers(&page), page.cursor.as_str(), page.more),
+            (vec![301, 302, 303], "2026-10-01T00:00:00Z", false)
+        );
+    }
+
     /// A later poll asks only for what changed since its cursor, open and closed alike, and a
     /// poll that finds nothing keeps the cursor it was given.
     #[test]
@@ -1500,6 +1538,64 @@ mod tests {
         spent(&recorded);
         assert_eq!((numbers(&page), page.skipped), (vec![5], 1));
         assert_eq!(page.cursor, "2026-12-01T09:00:00Z");
+    }
+
+    /// #9398's review: GitHub's `since` answers the change a cursor holds again, so a quiet
+    /// repo whose latest row is unkeyable answers that row at every poll. It is counted once,
+    /// not once a poll.
+    #[test]
+    fn an_unkeyable_last_row_a_quiet_repo_answers_again_is_counted_once() {
+        let since = "2026-12-01T00:00:00Z";
+        let last = "2026-12-01T09:00:00Z";
+        let odd = || {
+            let mut odd = changed(4, "open", last);
+            odd["html_url"] = json!("https://github.com/o/r/discussions/4");
+            odd
+        };
+        let (github, recorded) = over(json!([
+            listing(
+                "all",
+                Some(since),
+                1,
+                vec![changed(5, "open", "2026-12-01T08:00:00Z"), odd()]
+            ),
+            // The next poll: nothing changed, and GitHub answers the row at `last` again.
+            listing("all", Some(last), 1, vec![odd()]),
+        ]));
+        let first = listed(&github, Since::Cursor(since));
+        let second = listed(&github, Since::Cursor(&first.cursor));
+        spent(&recorded);
+        assert_eq!(
+            (first.skipped, second.skipped, second.cursor.as_str()),
+            (1, 0, last)
+        );
+    }
+
+    /// #9398's review: a full page that ends on an unkeyable row asks the next page from that
+    /// row's change, which answers it again: it is counted once within the call.
+    #[test]
+    fn a_full_page_ending_on_an_unkeyable_row_counts_it_once() {
+        let since = "2026-12-01T00:00:00Z";
+        let mut rows = hundred(1, "open", since);
+        let last = "2026-12-01T01:39:00Z";
+        rows[99]["html_url"] = json!("https://github.com/o/r/discussions/100");
+        let again = rows[99].clone();
+        let (github, recorded) = over(json!([
+            listing("all", Some(since), 1, rows),
+            listing(
+                "all",
+                Some(last),
+                1,
+                vec![again, changed(101, "open", "2026-12-01T02:00:00Z")]
+            ),
+        ]));
+        let page = listed(&github, Since::Cursor(since));
+        spent(&recorded);
+        let read = numbers(&page);
+        assert_eq!(
+            (read.len(), read.last(), page.skipped),
+            (100, Some(&101), 1)
+        );
     }
 
     #[test]

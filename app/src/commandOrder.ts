@@ -121,8 +121,17 @@ export const LANES = {
       "dispatchGoneTold",
     ],
   },
-  /** The project's work log: the item a chat is linked to. */
-  workLink: { reads: ["chatWorkItem"], changes: ["chatWorkLink", "chatWorkUnlink"] },
+  /** The project's work log: the item a chat is linked to, and the Work model laid over it. */
+  workLink: {
+    reads: ["chatWorkItem", "workModel"],
+    changes: ["chatWorkLink", "chatWorkUnlink"],
+  },
+  /**
+   * This machine's lock stores (G12a, #7208): each repo's last lock read, which the read keeps
+   * again when it is stale, and the gaps the person accepted, which only the window's accept
+   * press will change (G12b).
+   */
+  lock: { reads: ["lockShown"], changes: [] },
   /** This machine's store: the person's pins in a project, by its path. */
   pins: {
     reads: ["planePins", "chatsRunOn", "projectChatsRunOn"],

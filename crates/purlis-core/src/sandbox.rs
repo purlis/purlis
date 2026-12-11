@@ -2823,6 +2823,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::runners::NOT_WARMED_FILE),
                 Access::ReadWrite,
             );
+            // Each pool's code settings (#9342, D3): the person's alone, denied as they are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::poolcode::FILE),
+                Access::ReadWrite,
+            );
             // The runners a removal left on another engine (#2587): denied as they are.
             deny(
                 Class::HumanPowers,
@@ -3056,15 +3062,30 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // ...and the forge repos' object caches (ADR 0128, amended 2026-11-24), a held push's base
     // read through an alternate: no chat reads or writes it, under every spelling of the data
     // home, so none plants an object a push is then read against.
+    // ...and the forge item cache (FW-7, #735; #9308's review): what the person's credential read
+    // of each repo's issues, private repos' included, and what the Work view draws. No chat reads
+    // it, so none learns a private repo's items through it, and none writes it, so none plants
+    // an item the window then shows as the forge's.
+    // ...and the lock's two stores (G7, #7207): each repo's last lock read, and the gaps the
+    // person accepted. No chat writes them, so none accepts a way past the lock for the person
+    // or shows a repo locked that is not, and none reads them, so none learns which ways the
+    // person left open.
     for data in Homes::data_homes(machine) {
-        paths.push(Denial {
-            class: Class::Integrity,
-            path: data.join(crate::forgewire::OBJECT_CACHE_DIR),
-            access: Access::ReadWrite,
-            named: None,
-            reach: Reach::AndBelow,
-            any_case: machine.os == Os::MacOs,
-        });
+        for dir in [
+            crate::forgewire::OBJECT_CACHE_DIR,
+            crate::work::cache::DIR,
+            crate::forge::lock::cache::DIR,
+            crate::forge::lock::accepted::DIR,
+        ] {
+            paths.push(Denial {
+                class: Class::Integrity,
+                path: data.join(dir),
+                access: Access::ReadWrite,
+                named: None,
+                reach: Reach::AndBelow,
+                any_case: machine.os == Os::MacOs,
+            });
+        }
     }
     // A list that is not whole is never held by the store alone.
     keyring |= unresolved.is_some();

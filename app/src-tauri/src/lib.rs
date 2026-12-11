@@ -198,6 +198,7 @@ mod killswitch;
 mod kubectl;
 mod lifecycle;
 mod live;
+mod lockshown;
 mod loginasks;
 #[cfg(unix)]
 mod loginitems;
@@ -317,7 +318,9 @@ mod watchset;
 mod windowevents;
 mod windowprefs;
 mod windows;
+mod workcache;
 mod worklinks;
+mod workmodel;
 mod workspaces;
 mod workspacewrites;
 mod worktrees;
@@ -5029,10 +5032,13 @@ pub fn run() {
                 std::sync::Arc::clone(&app_clock),
                 purlis_core::sweep::Limits::default(),
             );
-            let merge_watches = mergewatch::MergeWatches::for_the_app(
-                std::sync::Arc::clone(&app_clock),
-                merges_seen.hears(),
-            );
+            // Each repo the watch reads also fills the item cache the Work view reads (W3a).
+            let hears = match workcache::Fill::for_the_app(std::sync::Arc::clone(&app_clock)) {
+                Some(fill) => fill.after(merges_seen.hears()),
+                None => merges_seen.hears(),
+            };
+            let merge_watches =
+                mergewatch::MergeWatches::for_the_app(std::sync::Arc::clone(&app_clock), hears);
             merges_seen.attach(&merge_watches);
             mergewatch::hold_for_the_app(&merge_watches);
             app.manage(sweeper::AppClock(std::sync::Arc::clone(&app_clock)));

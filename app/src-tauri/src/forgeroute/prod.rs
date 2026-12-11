@@ -263,6 +263,62 @@ impl ConfirmedRecorded {
     }
 }
 
+impl ConfirmedRecorded {
+    /// **Each repo confirmed for a clone of `project`**, with the clone and the account that
+    /// serves it, or why none does: read from the record alone, with no forge asked. The ones
+    /// with an account are those [`Recorded::serving`] names. The lock row (`lockshown`, G12a)
+    /// reads a repo's lock as this account, and says why it reads none for the others.
+    pub fn confirmed_with_serving(
+        &self,
+        project: &Path,
+    ) -> Vec<(
+        ConfirmedRepo,
+        PathBuf,
+        Result<accounts::ForgeAccount, NotServing>,
+    )> {
+        let listed = accounts::listed(&self.config_root).unwrap_or_default();
+        self.confirmed_for(project)
+            .into_iter()
+            .map(|(repo, clone)| {
+                let serving = match confirmed::account_for(&self.config_root, &repo, &listed) {
+                    Serving::Account(account) => match confirmed::serves(
+                        &self.config_root,
+                        &clone,
+                        repo.kind,
+                        &repo.host,
+                        &repo.path,
+                        repo.repo_id,
+                    ) {
+                        Ok(Admission::Confirmed(_)) => Ok(account),
+                        Ok(_) => Err(NotServing::NotAdmitted),
+                        Err(why) => Err(NotServing::CannotTell(why)),
+                    },
+                    Serving::Unchosen => Err(NotServing::Unchosen),
+                    Serving::ChosenIsSignedOut { .. } => Err(NotServing::SignedOut),
+                    Serving::ApplicationChanged { .. } => Err(NotServing::ApplicationChanged),
+                };
+                (repo, clone, serving)
+            })
+            .collect()
+    }
+}
+
+/// **Why no account serves a confirmed repo** to a chat of the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotServing {
+    /// The person has not chosen the account that serves it.
+    Unchosen,
+    /// The chosen account is signed out or gone.
+    SignedOut,
+    /// The chosen account was signed in through another application than the host pins now.
+    ApplicationChanged,
+    /// The clone is not one the person trusts, or the repo at its address is not the one
+    /// confirmed.
+    NotAdmitted,
+    /// Whether it serves could not be told.
+    CannotTell(String),
+}
+
 impl Recorded for ConfirmedRecorded {
     /// The repos a chat of `project` may reach: each confirmed repo of its clones whose account is
     /// chosen and whose forge answers the person's read of it now (its default branch, which a
@@ -375,26 +431,10 @@ impl Recorded for ConfirmedRecorded {
 
     /// The same, with the clone each is confirmed for.
     fn serving_clones(&self, project: &Path) -> Vec<(String, String, PathBuf)> {
-        let listed = accounts::listed(&self.config_root).unwrap_or_default();
-        self.confirmed_for(project)
+        self.confirmed_with_serving(project)
             .into_iter()
-            .filter(|(repo, clone)| {
-                matches!(
-                    confirmed::account_for(&self.config_root, repo, &listed),
-                    Serving::Account(_)
-                ) && matches!(
-                    confirmed::serves(
-                        &self.config_root,
-                        clone,
-                        repo.kind,
-                        &repo.host,
-                        &repo.path,
-                        repo.repo_id
-                    ),
-                    Ok(Admission::Confirmed(_))
-                )
-            })
-            .map(|(repo, clone)| (confirmed::address_of(&repo.host).0, repo.path, clone))
+            .filter(|(_, _, serving)| serving.is_ok())
+            .map(|(repo, clone, _)| (confirmed::address_of(&repo.host).0, repo.path, clone))
             .collect()
     }
 

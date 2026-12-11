@@ -1039,6 +1039,7 @@ export const commands = {
 	agentIdentities: __WINDOW_ONLY_RESULT,
 	agentIdentityRemove: __WINDOW_ONLY_RESULT,
 	gitlabAccessList: __WINDOW_ONLY_RESULT,
+	lockShown: __WINDOW_ONLY_RESULT,
 	gitlabAccessRemove: __WINDOW_ONLY_RESULT,
 	forgePkceSignIn: __WINDOW_ONLY_RESULT,
 	forgePkceSignInCancel: __WINDOW_ONLY,
@@ -2492,6 +2493,7 @@ export const commands = {
 	chatWorkUnlink: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("chat_work_unlink", { plane, session })),
 	/**  The work item the chat in `session` works on, read through its aliases, or `null`. */
 	chatWorkItem: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("chat_work_item", { plane, session })),
+	workModel: __WINDOW_ONLY_RESULT,
 	/**
 	 *  One memory, for its tab. `null` is a memory that is not there any more — a tab put back at a
 	 *  launch can name one archived since — which the tab draws as a view whose source has gone.
@@ -9425,6 +9427,61 @@ export type LocalModelRow = {
 	/**  The harness that can use it with no account (`opencode`). */
 	harness: string,
 };
+
+/**  The forge a row is on. */
+export type LockForge = "github" | "gitlab";
+
+/**  One named way past the lock, in plain words. */
+export type LockGap = {
+	says: string,
+	/**  Accepted, by default or by the person; an open gap otherwise. */
+	accepted: boolean,
+};
+
+/**  **One repo's lock row.** */
+export type LockRow = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	/**
+	 *  The login chats act as here: the person's sign-in, through the route. None where no
+	 *  account serves the repo.
+	 */
+	who_acts: string | null,
+	state: LockShownState,
+	/**
+	 *  Whether the person's own sign-in can bypass the forge's protection here
+	 *  ([`Gap::PersonCanBypass`]): the forge then does not stop a chat acting with it.
+	 */
+	person_can_bypass: boolean,
+	/**  Open gaps first, then the accepted ones. */
+	gaps: LockGap[],
+	/**  What the lock does not close, as information. */
+	residuals: string[],
+	/**
+	 *  Why it could not be read ([`LockShownState::CannotRead`]), or why it is not read
+	 *  ([`LockShownState::NotRead`]).
+	 */
+	why: string | null,
+	/**  When the forge was read, RFC 3339; none where it is not read. */
+	read_at: string | null,
+};
+
+/**  A repo's lock state, as the row names it. */
+export type LockShownState = 
+/**  No gap. */
+"locked" | 
+/**  Every gap accepted: by default (the person can bypass), or by the person. */
+"locked_except" | 
+/**  A gap the person has not accepted. */
+"not_locked" | 
+/**  The forge's protection could not be read. */
+"cannot_read" | 
+/**
+ *  purlis does not read this repo's lock: no account serves it to a chat, or purlis cannot
+ *  name it. [`LockRow::why`] says which.
+ */
+"not_read";
 
 /**
  *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
@@ -20126,6 +20183,104 @@ export type WithoutSandbox = {
 	/**  What the person typed as the reason, or null. */
 	reason: string | null,
 };
+
+/**  **A chat linked to an item.** */
+export type WorkChat = {
+	/**  Its ULID, as the link names it. */
+	id: string,
+	/**  Its name, where this app has it open. */
+	name: string | null,
+	/**  The branch its folder is on, where it is on one: `null` for a detached HEAD. */
+	branch: string | null,
+	/**  Whether this app has it open: a link outlives its chat until it is unlinked. */
+	open: boolean,
+	/**  Its session in this run, which the window shows it by (W6); `null` where it is not open. */
+	session: number | null,
+};
+
+/**  What an item is. Requests are not in the item cache yet. */
+export type WorkKind = 
+/**  A GitHub issue or a GitLab issue. */
+"issue" | 
+/**  A GitLab group's epic. */
+"epic";
+
+/**  An item's milestone: its title and due day (`YYYY-MM-DD`). */
+export type WorkMilestone = {
+	title: string,
+	due: string | null,
+};
+
+/**  **The Work model of a workspace**: its rows, in the order the view draws them. */
+export type WorkModel = {
+	/**
+	 *  The open rows, then the closed ones, each the latest changed first: at most
+	 *  [`MOST_ROWS`] of each.
+	 */
+	rows: WorkRow[],
+	/**
+	 *  How many open rows there were before the cap: more than `rows` holds when some were
+	 *  left out.
+	 */
+	open_total: number,
+	/**  How many closed rows there were before the cap. */
+	closed_total: number,
+	/**
+	 *  **The repos the forge has not answered for yet** (W6), as their keys begin
+	 *  (`github:github.com/acme/api`): a clone of the workspace whose items the fill has never
+	 *  taken, or whose cache file cannot be read. Their items are not "none": the view says they
+	 *  have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
+	 *  where this machine has no item cache at all.
+	 */
+	unread: string[],
+};
+
+/**  **One forge item**, with the chats that work on it. */
+export type WorkRow = {
+	/**  Its tracker key, `github:github.com/acme/api#12`. */
+	key: string,
+	title: string,
+	state: WorkState,
+	kind: WorkKind,
+	forge: ForgeKind,
+	/**  The repo it is in, as its keys begin: `github:github.com/acme/api`. */
+	repo: string,
+	/**
+	 *  Who can read the repo, as the fill's read of it said once this run; `null` until it has
+	 *  read the repo. **A display hint, never a gate**: `null` and `private` are never safe to
+	 *  write by, and nothing decides from it what may be sent to the forge.
+	 */
+	visibility: WorkVisibility | null,
+	labels: string[],
+	milestone: WorkMilestone | null,
+	assignees: string[],
+	/**  When the forge last changed it, RFC 3339. */
+	updated_at: string,
+	/**  Its page on the forge. */
+	url: string,
+	/**
+	 *  Whether **this workspace's** link log holds it: a link of its own, or a chat's written
+	 *  there.
+	 */
+	linked: boolean,
+	/**
+	 *  The chats whose work link names it, through its aliases, **from every workspace's log**:
+	 *  a chat of another workspace working on the item is listed too.
+	 */
+	chats: WorkChat[],
+};
+
+/**  Whether an item is still open. */
+export type WorkState = "open" | "closed";
+
+/**  Who can read a repo, in the forge's word. */
+export type WorkVisibility = 
+/**  Everyone. */
+"public" | 
+/**  Everyone signed in to the instance: GitLab's `internal`. */
+"internal" | 
+/**  Only those given access. */
+"private";
 
 /**  The personas one workspace's chats ran as, as the reopen record keeps them (#3593). */
 export type WorkedIn = {

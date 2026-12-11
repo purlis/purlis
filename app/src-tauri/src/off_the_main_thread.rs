@@ -271,7 +271,12 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
     ),
     (
         Class::Git,
-        &["dispatch_away", "sandbox_network", "sandbox_state"],
+        &[
+            "dispatch_away",
+            "sandbox_network",
+            "sandbox_state",
+            "work_model",
+        ],
     ),
     (
         Class::Unmeasured,
@@ -412,6 +417,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "link_secret_ask",
             "list_grantable_folder",
             "locate_project",
+            "lock_shown",
             "members_may_always_send",
             "memory_archive",
             "memory_archived",

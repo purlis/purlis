@@ -30,6 +30,7 @@ use super::{
 // tests until the seam takes them, so the compiler would call them dead.
 #[allow(dead_code)]
 pub(crate) mod graphql;
+pub(super) mod lock;
 mod making;
 #[cfg(test)]
 mod mergeability_tests;
@@ -476,6 +477,7 @@ impl Repos for GitHub {
         );
         Ok(About {
             can_push: answer["permissions"]["push"].as_bool(),
+            can_triage: answer["permissions"]["triage"].as_bool(),
             uploads_need_sign_in: None,
             visibility,
             issues,
@@ -619,6 +621,24 @@ const MERGE_GATES: [&str; 5] = [
 /// GitHub's message for a branch with no classic protection, its only 404 that means none
 /// (Q252).
 const BRANCH_NOT_PROTECTED: &str = "Branch not protected";
+
+/// Whether `reply` is GitHub's own `404 Branch not protected`: the one refusal of
+/// `branches/{b}/protection` that means no classic protection (Q252). A plain `404 Not Found`
+/// (a login without admin access, protected or not) and a 403 are not.
+fn branch_not_protected(reply: &super::transport::Reply) -> bool {
+    let a_404 = reply.status == Some(404) || reply.err.contains("(HTTP 404)");
+    let message = serde_json::from_str::<Value>(&reply.out)
+        .ok()
+        .and_then(|body| body["message"].as_str().map(str::to_owned));
+    a_404
+        && (message.as_deref() == Some(BRANCH_NOT_PROTECTED)
+            || reply
+                .err
+                .trim()
+                .strip_prefix("gh: ")
+                .and_then(|said| said.strip_suffix(" (HTTP 404)"))
+                == Some(BRANCH_NOT_PROTECTED))
+}
 
 /// How many pages of a pull request's reviews are read (T1-41).
 const REVIEW_PAGES: u32 = 3;
@@ -812,6 +832,10 @@ impl Requests for GitHub {
         })
     }
 
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
+        lock::facts(&self.0, caller, path, publishing)
+    }
+
     /// **Whether a merge into `branch` is gated** (Q248): by a rule GitHub's rulesets give the
     /// branch that gates one ([`MERGE_GATES`]), else by its classic branch protection where it
     /// requires reviews or checks, or restricts who pushes. Rules that gate no merge (deletion,
@@ -846,21 +870,7 @@ impl Requests for GitHub {
         }
         let api = format!("{repo}/branches/{}/protection", quote(branch));
         let doing = format!("reading the branch protection of {branch} in {path}");
-        let not_protected = |reply: &super::transport::Reply| {
-            let a_404 = reply.status == Some(404) || reply.err.contains("(HTTP 404)");
-            let message = serde_json::from_str::<Value>(&reply.out)
-                .ok()
-                .and_then(|body| body["message"].as_str().map(str::to_owned));
-            a_404
-                && (message.as_deref() == Some(BRANCH_NOT_PROTECTED)
-                    || reply
-                        .err
-                        .trim()
-                        .strip_prefix("gh: ")
-                        .and_then(|said| said.strip_suffix(" (HTTP 404)"))
-                        == Some(BRANCH_NOT_PROTECTED))
-        };
-        let Some(protection) = self.0.found(caller, &api, &doing, not_protected)? else {
+        let Some(protection) = self.0.found(caller, &api, &doing, branch_not_protected)? else {
             return Ok(false);
         };
         Ok([

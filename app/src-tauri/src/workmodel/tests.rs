@@ -1,0 +1,594 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use purlis_core::forge::backend::{About, Issues, PushProtection, Visibility};
+use purlis_core::work::cache::CachedMilestone;
+use purlis_core::work::log::{Cause, Op, append, append_alias};
+
+use super::*;
+
+const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
+/// A chat this app has open, on `api#12`.
+const PICKER_CHAT: &str = "01K6H10000AAAAAAAAAAAAAAAA";
+/// A chat the link log names that this app does not have open, on `app#3`.
+const GONE_CHAT: &str = "01K6H10000BBBBBBBBBBBBBBBB";
+/// A chat linked to a todo that was promoted to `api#14`.
+const TODO_CHAT: &str = "01K6H10000CCCCCCCCCCCCCCCC";
+
+fn key(text: &str) -> TrackerKey {
+    TrackerKey::parse(text).unwrap()
+}
+
+fn at(text: &str) -> jiff::Timestamp {
+    text.parse().unwrap()
+}
+
+/// The public GitHub repo.
+fn api() -> Place {
+    Place::github("github.com", "acme/api").unwrap()
+}
+
+/// The private GitLab project.
+fn app() -> Place {
+    Place::gitlab("gitlab.example.com", "team/app").unwrap()
+}
+
+fn about(visibility: Visibility) -> About {
+    About {
+        visibility,
+        issues: Issues::Open,
+        push_protection: PushProtection::Unknown,
+        can_push: Some(true),
+        can_triage: Some(true),
+        uploads_need_sign_in: None,
+    }
+}
+
+fn item(key_text: &str, title: &str, state: State, updated: &str) -> Cached {
+    Cached {
+        key: key(key_text),
+        title: title.to_owned(),
+        state,
+        labels: Vec::new(),
+        milestone: None,
+        assignees: Vec::new(),
+        updated_at: at(updated),
+        url: format!("https://example.com/{title}"),
+    }
+}
+
+/// **The fixture workspace**: project `alpha` with two repos in the item cache, a public
+/// GitHub one and a private GitLab one, and its link log:
+///
+/// - `api#12`, open, labelled and in a milestone, linked to [`PICKER_CHAT`], which is open;
+/// - `api#13`, closed, which the workspace links itself;
+/// - `api#14`, open, which a todo [`TODO_CHAT`] works on was promoted to;
+/// - `api#15`, open, linked to nothing;
+/// - `app#3`, open, linked to [`GONE_CHAT`], which this app does not have open.
+struct Fixture {
+    _dir: tempfile::TempDir,
+    dir: PathBuf,
+    root: PathBuf,
+    cache: ItemCache,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    for ws in ["alpha", "beta"] {
+        std::fs::create_dir_all(root.join("workspaces").join(ws)).unwrap();
+    }
+    let cache = ItemCache::at(base.join("item-cache"));
+    cache.set_about(&api(), &about(Visibility::Public)).unwrap();
+    let mut picker = item(
+        "github:github.com/acme/api#12",
+        "Port the picker",
+        State::Open,
+        "2026-12-01T10:00:00Z",
+    );
+    picker.labels = vec!["bug".to_owned()];
+    picker.assignees = vec!["ana".to_owned()];
+    picker.milestone = Some(CachedMilestone {
+        title: "1.0".to_owned(),
+        due: Some(jiff::civil::date(2026, 12, 31)),
+    });
+    cache
+        .upsert(
+            &api(),
+            &[
+                picker,
+                item(
+                    "github:github.com/acme/api#13",
+                    "Drop the old theme",
+                    State::Closed,
+                    "2026-12-05T10:00:00Z",
+                ),
+                item(
+                    "github:github.com/acme/api#14",
+                    "Name the tabs",
+                    State::Open,
+                    "2026-11-20T10:00:00Z",
+                ),
+                item(
+                    "github:github.com/acme/api#15",
+                    "Sort the list",
+                    State::Open,
+                    "2026-11-10T10:00:00Z",
+                ),
+            ],
+            None,
+        )
+        .unwrap();
+    cache
+        .set_about(&app(), &about(Visibility::Private))
+        .unwrap();
+    cache
+        .upsert(
+            &app(),
+            &[item(
+                "gitlab:gitlab.example.com/team/app#3",
+                "Ship the build",
+                State::Open,
+                "2026-12-02T10:00:00Z",
+            )],
+            None,
+        )
+        .unwrap();
+
+    let ts = |s: &str| at(&format!("2026-12-0{s}T09:00:00Z"));
+    append(
+        &root,
+        "alpha",
+        DEVICE,
+        ts("1"),
+        &Op::link_chat(key("github:github.com/acme/api#12"), PICKER_CHAT),
+    )
+    .unwrap();
+    append(
+        &root,
+        "alpha",
+        DEVICE,
+        ts("2"),
+        &Op::link_chat(key("gitlab:gitlab.example.com/team/app#3"), GONE_CHAT),
+    )
+    .unwrap();
+    append(
+        &root,
+        "alpha",
+        DEVICE,
+        ts("3"),
+        &Op::link(key("github:github.com/acme/api#13")),
+    )
+    .unwrap();
+    let todo = key("todo:alpha/20261202-090000-name-the-tabs");
+    append(
+        &root,
+        "alpha",
+        DEVICE,
+        ts("4"),
+        &Op::link_chat(todo.clone(), TODO_CHAT),
+    )
+    .unwrap();
+    append_alias(
+        &root,
+        "alpha",
+        DEVICE,
+        ts("5"),
+        todo,
+        key("github:github.com/acme/api#14"),
+        Cause::Promoted,
+    )
+    .unwrap();
+    Fixture {
+        _dir: dir,
+        dir: base,
+        root,
+        cache,
+    }
+}
+
+fn places() -> BTreeSet<Place> {
+    BTreeSet::from([api(), app()])
+}
+
+fn open_chats() -> Vec<OpenChat> {
+    vec![
+        OpenChat {
+            session: 4,
+            id: PICKER_CHAT.to_owned(),
+            name: "Port the picker".to_owned(),
+            branch: Some("port-the-picker".to_owned()),
+        },
+        OpenChat {
+            session: 7,
+            id: TODO_CHAT.to_owned(),
+            name: "Tabs".to_owned(),
+            branch: None,
+        },
+    ]
+}
+
+fn model_of(fixture: &Fixture) -> WorkModel {
+    let (repos, links) = read(&fixture.root, &fixture.cache, &places());
+    model("alpha", &repos, &links, &open_chats())
+}
+
+fn row<'a>(model: &'a WorkModel, key: &str) -> &'a WorkRow {
+    model
+        .rows
+        .iter()
+        .find(|row| row.key == key)
+        .unwrap_or_else(|| panic!("{key} is a row of {:?}", keys(model)))
+}
+
+fn keys(model: &WorkModel) -> Vec<&str> {
+    model.rows.iter().map(|row| row.key.as_str()).collect()
+}
+
+#[test]
+fn layer_one_is_every_cached_item_of_both_repos_open_first_then_the_latest_changed() {
+    let f = fixture();
+    let model = model_of(&f);
+    assert_eq!(
+        keys(&model),
+        [
+            "gitlab:gitlab.example.com/team/app#3",
+            "github:github.com/acme/api#12",
+            "github:github.com/acme/api#14",
+            "github:github.com/acme/api#15",
+            "github:github.com/acme/api#13",
+        ],
+        "the closed item comes after every open one, though it changed last"
+    );
+    assert_eq!((model.open_total, model.closed_total), (4, 1));
+    assert_eq!(
+        row(&model, "github:github.com/acme/api#13").state,
+        WorkState::Closed
+    );
+}
+
+#[test]
+fn each_row_carries_the_items_fields_its_forge_and_repo_and_who_can_read_the_repo() {
+    let f = fixture();
+    let model = model_of(&f);
+    let picker = row(&model, "github:github.com/acme/api#12");
+    assert_eq!(picker.title, "Port the picker");
+    assert_eq!(picker.state, WorkState::Open);
+    assert_eq!(picker.kind, WorkKind::Issue);
+    assert_eq!(picker.forge, ForgeKind::Github);
+    assert_eq!(picker.repo, "github:github.com/acme/api");
+    assert_eq!(picker.visibility, Some(WorkVisibility::Public));
+    assert_eq!(picker.labels, ["bug"]);
+    assert_eq!(picker.assignees, ["ana"]);
+    assert_eq!(
+        picker.milestone,
+        Some(WorkMilestone {
+            title: "1.0".to_owned(),
+            due: Some("2026-12-31".to_owned()),
+        })
+    );
+    assert_eq!(picker.updated_at, "2026-12-01T10:00:00Z");
+    assert_eq!(picker.url, "https://example.com/Port the picker");
+
+    let build = row(&model, "gitlab:gitlab.example.com/team/app#3");
+    assert_eq!(build.forge, ForgeKind::Gitlab);
+    assert_eq!(build.repo, "gitlab:gitlab.example.com/team/app");
+    assert_eq!(
+        build.visibility,
+        Some(WorkVisibility::Private),
+        "the GitLab project is private"
+    );
+}
+
+#[test]
+fn a_repo_the_fill_has_not_read_says_nothing_of_who_can_read_it() {
+    let f = fixture();
+    let unread = Place::github("github.com", "acme/web").unwrap();
+    f.cache
+        .upsert(
+            &unread,
+            &[item(
+                "github:github.com/acme/web#1",
+                "Fix the footer",
+                State::Open,
+                "2026-12-01T10:00:00Z",
+            )],
+            None,
+        )
+        .unwrap();
+    let (repos, links) = read(&f.root, &f.cache, &BTreeSet::from([unread]));
+    let model = model("alpha", &repos, &links, &[]);
+    assert_eq!(row(&model, "github:github.com/acme/web#1").visibility, None);
+}
+
+#[test]
+fn a_repo_the_forge_never_answered_for_is_named_unread_and_a_filled_one_is_not() {
+    let f = fixture();
+    let never = Place::github("github.com", "acme/docs").unwrap();
+    let mut places = places();
+    places.insert(never.clone());
+    let (repos, links) = read(&f.root, &f.cache, &places);
+    let model = model("alpha", &repos, &links, &[]);
+    assert_eq!(model.unread, [never.as_str()]);
+}
+
+#[test]
+fn a_repo_whose_cache_file_cannot_be_read_is_named_unread_never_left_out() {
+    let f = fixture();
+    let broken = Place::github("github.com", "acme/docs").unwrap();
+    // A folder where its file should be: there, and not readable as one.
+    std::fs::create_dir_all(f.cache.file_of(&broken)).unwrap();
+    assert!(f.cache.read(&broken).is_err());
+    let mut places = places();
+    places.insert(broken.clone());
+    let (repos, links) = read(&f.root, &f.cache, &places);
+    let model = model("alpha", &repos, &links, &[]);
+    assert_eq!(model.unread, [broken.as_str()]);
+    // The readable repos are drawn as before.
+    assert_eq!(model.open_total + model.closed_total, 5);
+}
+
+#[test]
+fn a_repo_the_forge_answered_with_no_items_is_read_and_empty_not_unread() {
+    let f = fixture();
+    let empty = Place::github("github.com", "acme/docs").unwrap();
+    f.cache
+        .upsert_counting(&empty, &[], None, 0, Some(at("2026-12-01T10:00:00Z")))
+        .unwrap();
+    let (repos, links) = read(&f.root, &f.cache, &BTreeSet::from([empty]));
+    let model = model("alpha", &repos, &links, &[]);
+    assert!(model.unread.is_empty(), "{:?}", model.unread);
+    assert!(model.rows.is_empty());
+}
+
+#[test]
+fn a_gitlab_projects_internal_visibility_is_its_own_word_not_public_or_private() {
+    let f = fixture();
+    f.cache
+        .set_about(&app(), &about(Visibility::Internal))
+        .unwrap();
+    let model = model_of(&f);
+    assert_eq!(
+        row(&model, "gitlab:gitlab.example.com/team/app#3").visibility,
+        Some(WorkVisibility::Internal)
+    );
+}
+
+#[test]
+fn items_changed_at_the_same_time_are_ordered_by_number_not_by_text() {
+    let f = fixture();
+    let same = "2026-12-08T10:00:00Z";
+    f.cache
+        .upsert(
+            &api(),
+            &[
+                item(
+                    "github:github.com/acme/api#100",
+                    "Hundred",
+                    State::Open,
+                    same,
+                ),
+                item(
+                    "github:github.com/acme/api#13",
+                    "Thirteen",
+                    State::Open,
+                    same,
+                ),
+                item("github:github.com/acme/api#9", "Nine", State::Open, same),
+            ],
+            None,
+        )
+        .unwrap();
+    let model = model_of(&f);
+    assert_eq!(
+        keys(&model)[..3],
+        [
+            "github:github.com/acme/api#9",
+            "github:github.com/acme/api#13",
+            "github:github.com/acme/api#100",
+        ]
+    );
+}
+
+#[test]
+fn a_chat_linked_to_an_item_is_on_its_row_with_its_name_and_branch() {
+    let f = fixture();
+    let model = model_of(&f);
+    assert_eq!(
+        row(&model, "github:github.com/acme/api#12").chats,
+        [WorkChat {
+            id: PICKER_CHAT.to_owned(),
+            name: Some("Port the picker".to_owned()),
+            branch: Some("port-the-picker".to_owned()),
+            open: true,
+            session: Some(4),
+        }]
+    );
+    assert!(
+        row(&model, "github:github.com/acme/api#15")
+            .chats
+            .is_empty(),
+        "an item no chat is linked to has none"
+    );
+}
+
+#[test]
+fn a_chat_linked_to_a_todo_since_promoted_is_on_the_issue_the_todo_became() {
+    let f = fixture();
+    let model = model_of(&f);
+    let chats: Vec<&str> = row(&model, "github:github.com/acme/api#14")
+        .chats
+        .iter()
+        .map(|chat| chat.id.as_str())
+        .collect();
+    assert_eq!(chats, [TODO_CHAT]);
+}
+
+#[test]
+fn a_link_naming_a_chat_this_app_does_not_have_open_is_kept_on_its_row_as_not_open() {
+    let f = fixture();
+    let model = model_of(&f);
+    assert_eq!(
+        row(&model, "gitlab:gitlab.example.com/team/app#3").chats,
+        [WorkChat {
+            id: GONE_CHAT.to_owned(),
+            name: None,
+            branch: None,
+            open: false,
+            session: None,
+        }]
+    );
+}
+
+#[test]
+fn an_item_the_workspaces_log_links_is_marked_linked_and_one_it_does_not_is_not() {
+    let f = fixture();
+    let model = model_of(&f);
+    assert!(row(&model, "github:github.com/acme/api#13").linked);
+    assert!(
+        row(&model, "github:github.com/acme/api#12").linked,
+        "a chat's link written in the workspace's log is the workspace's too"
+    );
+    assert!(!row(&model, "github:github.com/acme/api#15").linked);
+
+    let (repos, links) = read(&f.root, &f.cache, &places());
+    let beta = super::model("beta", &repos, &links, &open_chats());
+    assert!(
+        beta.rows.iter().all(|row| !row.linked),
+        "another workspace's links are not beta's"
+    );
+}
+
+#[test]
+fn past_200_closed_rows_those_changed_longest_ago_are_left_out_and_the_total_counts_them() {
+    let f = fixture();
+    let many: Vec<Cached> = (100..300)
+        .map(|n| {
+            item(
+                &format!("github:github.com/acme/api#{n}"),
+                &format!("Old {n}"),
+                State::Closed,
+                // Later numbers changed later.
+                &format!(
+                    "2026-0{}-{:02}T10:00:00Z",
+                    1 + (n - 100) / 28,
+                    1 + (n - 100) % 28
+                ),
+            )
+        })
+        .collect();
+    f.cache.upsert(&api(), &many, None).unwrap();
+    let model = model_of(&f);
+    assert_eq!(
+        (model.open_total, model.closed_total),
+        (4, 201),
+        "the model counts every row it had"
+    );
+    assert_eq!(model.rows.len(), 4 + MOST_ROWS);
+    let left_out: Vec<String> = (100..101)
+        .map(|n| format!("github:github.com/acme/api#{n}"))
+        .collect();
+    for gone in &left_out {
+        assert!(
+            !keys(&model).contains(&gone.as_str()),
+            "{gone}, among the closed items changed longest ago, is left out"
+        );
+    }
+    assert_eq!(
+        keys(&model)[..4],
+        [
+            "gitlab:gitlab.example.com/team/app#3",
+            "github:github.com/acme/api#12",
+            "github:github.com/acme/api#14",
+            "github:github.com/acme/api#15",
+        ],
+        "every open item stays"
+    );
+}
+
+/// Every file and folder under `dir`, with its size, a hash of its bytes and when it last
+/// changed.
+fn files_under(dir: &Path) -> BTreeMap<PathBuf, (u64, u64, std::time::SystemTime)> {
+    use std::hash::{Hash, Hasher};
+    let mut out = BTreeMap::new();
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(at) = left.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                left.push(path.clone());
+            }
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            if meta.is_file() {
+                std::fs::read(&path).unwrap().hash(&mut hash);
+            }
+            out.insert(path, (meta.len(), hash.finish(), meta.modified().unwrap()));
+        }
+    }
+    out
+}
+
+/// #737's first box: "the board rebuilds from scratch to the same state and writes no file".
+#[test]
+fn building_the_model_twice_from_the_same_inputs_gives_the_same_model_and_writes_no_file() {
+    let f = fixture();
+    let before = files_under(&f.dir);
+    let first = model_of(&f);
+    let second = model_of(&f);
+    assert_eq!(first, second);
+    assert_eq!(
+        files_under(&f.dir),
+        before,
+        "reading and building the model wrote, removed or touched no file"
+    );
+}
+
+/// W6's toggle shows the closed list as well as the open one, so 205 open items must not starve
+/// the 3 closed ones: each state is capped at [`MOST_ROWS`] on its own.
+#[test]
+fn past_200_open_items_the_closed_ones_are_still_in_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    let cache = ItemCache::at(base.join("item-cache"));
+    let mut items: Vec<Cached> = (1..=205)
+        .map(|n| {
+            item(
+                &format!("github:github.com/acme/api#{n}"),
+                &format!("Open {n}"),
+                State::Open,
+                "2026-12-01T10:00:00Z",
+            )
+        })
+        .collect();
+    items.extend((1001..=1003).map(|n| {
+        item(
+            &format!("github:github.com/acme/api#{n}"),
+            &format!("Closed {n}"),
+            State::Closed,
+            "2026-12-09T10:00:00Z",
+        )
+    }));
+    cache.upsert(&api(), &items, None).unwrap();
+    let (repos, links) = read(&root, &cache, &BTreeSet::from([api()]));
+    let model = model("alpha", &repos, &links, &[]);
+    let closed = model
+        .rows
+        .iter()
+        .filter(|row| row.state == WorkState::Closed)
+        .count();
+    let open = model.rows.len() - closed;
+    assert_eq!(closed, 3, "every closed item is kept beside 205 open ones");
+    assert_eq!(open, MOST_ROWS, "the open items are capped on their own");
+    assert_eq!(
+        (model.open_total, model.closed_total),
+        (205, 3),
+        "each state's total, for W6's \"200 of N\""
+    );
+}

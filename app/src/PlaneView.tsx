@@ -778,6 +778,7 @@ import { usePaneRoom } from "./usePaneRoom";
 import { ChatPersonaState } from "./ChatPersonaState";
 import { carryPaneBand, forgetPaneBand, forgetPaneBands, paneBand } from "./noticeSettle";
 import { useWorkedHere } from "./workedHere";
+import { workViewInFront } from "./mergeFocus";
 import { newTabRows } from "./newTabList";
 import {
   newAsks,
@@ -11333,6 +11334,8 @@ export const PlaneView = memo(function PlaneView({
       readOnly: readOnlySaid,
       // The level of the chat in front, for the title bar (#2071).
       sandbox: tabs.inFront === undefined ? null : sandboxOf(chatOf(tabs, tabs.inFront)),
+      // Whether a Work view is drawn in the tab in front (W6): the forge poller's pace.
+      workView: workViewInFront(tabs),
       // Where ⌘P's files are found first (FM-7): the cockpit's branch, else the one the
       // explorer picked (FM-5).
       branch: nearBranch,

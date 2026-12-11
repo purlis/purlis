@@ -48,6 +48,7 @@ use serde_json::{Value, json};
 mod list;
 #[path = "../forge_contract/live.rs"]
 mod live;
+mod lock;
 #[path = "../forge_contract/native.rs"]
 mod native;
 #[path = "../forge_contract/scene.rs"]
@@ -73,6 +74,7 @@ pub(crate) const CASES: &[&str] = &[
     "head",
     "landing_at",
     "ruleset_protects",
+    "lock_facts",
     "reviews",
     "changes",
     "commits_between",
@@ -110,8 +112,8 @@ pub(crate) const CASES: &[&str] = &[
 ];
 
 /// The cases the live run does not run on a forge, each with why and the ticket that will run
-/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is seven,
-/// on GitLab eleven.
+/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is eight,
+/// on GitLab twelve.
 /// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
 /// tested.
 const NOT_LIVE: &[(&str, Kind, &str)] = &[
@@ -222,6 +224,18 @@ const NOT_LIVE: &[(&str, Kind, &str)] = &[
         Kind::GitLab,
         "its recording is hand-written from GitLab's documented shape, not recorded from \
          gitlab.com, and the GitLab fixture that would check it is not provisioned yet (#8842)",
+    ),
+    (
+        "lock_facts",
+        Kind::GitHub,
+        "its rulesets are hand-written from GitHub's documented shape, and the fixture has no \
+         ruleset set up for the lock to read; the lock rows go live with G3b (#8842)",
+    ),
+    (
+        "lock_facts",
+        Kind::GitLab,
+        "its recording is hand-written from GitLab's documented shape, and the GitLab fixture \
+         that would check it is not provisioned yet; the lock rows go live with G3b (#8842)",
     ),
 ];
 
@@ -472,6 +486,8 @@ mod cases {
                 push_protection: PushProtection::Unknown,
                 // GitHub's `permissions.push`; GitLab's Developer access.
                 can_push: Some(true),
+                // GitHub's `permissions.triage`; GitLab's Reporter access and above.
+                can_triage: Some(true),
                 // GitLab's `enforce_auth_checks_on_uploads`, which gitlab.com turns on for a new
                 // project and names to a Developer (the live run of 2026-12-08); GitHub has none.
                 uploads_need_sign_in: match kind {
@@ -645,6 +661,27 @@ mod cases {
         assert_eq!(
             over.backend
                 .ruleset_protects(&over.caller, &scene.path("api"), "main"),
+            Ok(true)
+        );
+        spent(&over);
+    }
+
+    /// The lock facts of the scene's repo (G6b, #7207): read whole, and the default branch is
+    /// covered by the lock, which the merge ask shows as protected. Each gap's own row is in
+    /// `forge_contract/lock.rs`.
+    pub fn lock_facts(kind: &str, how: How) {
+        let Some(over) = over(kind, "lock_facts", how) else {
+            return;
+        };
+        let path = over.scene.path("api");
+        let facts = over.backend.lock_facts(&over.caller, &path, &[]);
+        assert_eq!(facts.repo, path);
+        assert_eq!(
+            facts.read.as_ref().map(|p| p.default_branch.as_str()),
+            Ok("main")
+        );
+        assert_eq!(
+            purlis_core::forge::lock::covers_branch(&facts, "main"),
             Ok(true)
         );
         spent(&over);
@@ -2009,6 +2046,12 @@ macro_rules! contract {
             }
             #[test]
             $(#[$attr])?
+            fn lock_facts_reads_a_lock_that_covers_the_default_branch() {
+                purlis_core::unsteered!();
+                super::cases::lock_facts(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
             fn reviews_lists_who_reviewed_the_request_and_of_which_commit() {
                 purlis_core::unsteered!();
                 super::cases::reviews(stringify!($forge), super::How::$how);
@@ -2605,8 +2648,9 @@ const SCENES: &[(&str, &str, &str)] = &[
 ];
 
 /// Every recording names a case of [`CASES`], by its stem with or without `.self_managed`, or
-/// is one of [`SCENES`]. A self-managed override whose case was renamed would otherwise go
-/// unread, and the self-managed run would quietly fall back to the case's main recording.
+/// is one of [`SCENES`], or is one of the forge's lock scenes ([`lock::scenes`]). A self-managed override
+/// whose case was renamed would otherwise go unread, and the self-managed run would quietly fall
+/// back to the case's main recording.
 #[test]
 fn every_recording_on_both_forges_names_a_case() {
     purlis_core::unsteered!();
@@ -2621,6 +2665,12 @@ fn every_recording_on_both_forges_names_a_case() {
             if SCENES
                 .iter()
                 .any(|(k, case, scene)| *k == kind && stem == format!("{case}.{scene}"))
+            {
+                continue;
+            }
+            if stem
+                .strip_prefix("lock.")
+                .is_some_and(|scene| lock::scenes(kind).contains(&scene))
             {
                 continue;
             }
@@ -2720,12 +2770,12 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
     }
 }
 
-/// On GitHub the live run leaves out seven cases (spec §7): the eight that need only the
+/// On GitHub the live run leaves out eight cases (spec §7): the eight that need only the
 /// fixture went live with the per-run scene (A7b, #8839), and each has a plan or, for
 /// `annotations`, the fixture's `charter/red`. `update` (W11) waits for an issue and a
 /// milestone made per run (#8841).
 #[test]
-fn github_leaves_out_seven_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
+fn github_leaves_out_eight_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
     purlis_core::unsteered!();
     let mut left: Vec<_> = NOT_LIVE
         .iter()
@@ -2738,6 +2788,7 @@ fn github_leaves_out_seven_cases_and_runs_the_eight_the_per_run_scene_unblocks()
         [
             "create_repo",
             "delete_created_repo",
+            "lock_facts",
             "make_fork",
             "open_draft_from_fork",
             "read",
@@ -2771,12 +2822,12 @@ fn github_leaves_out_seven_cases_and_runs_the_eight_the_per_run_scene_unblocks()
     }
 }
 
-/// On GitLab the live run leaves out eleven cases: the six that would mutate the fixture's open
+/// On GitLab the live run leaves out twelve cases: the six that would mutate the fixture's open
 /// merge request run on a per-run scene of their own, as on GitHub (G2, #8842), and of the
 /// mutating cases only `enqueue_at` stays out, with no `queue` and no merge train on the free
 /// tier.
 #[test]
-fn gitlab_leaves_out_eleven_cases_and_runs_the_six_its_per_run_scene_unblocks() {
+fn gitlab_leaves_out_twelve_cases_and_runs_the_six_its_per_run_scene_unblocks() {
     purlis_core::unsteered!();
     let mut left: Vec<_> = NOT_LIVE
         .iter()
@@ -2792,6 +2843,7 @@ fn gitlab_leaves_out_eleven_cases_and_runs_the_six_its_per_run_scene_unblocks() 
             "delete_created_repo",
             "enqueue_at",
             "list",
+            "lock_facts",
             "make_fork",
             "milestone_progress",
             "open_draft_from_fork",
@@ -4131,6 +4183,7 @@ mod who_can_open_an_issue {
                 issues: Issues::Off,
                 push_protection: PushProtection::Unknown,
                 can_push: None,
+                can_triage: None,
                 uploads_need_sign_in: None,
             }
         );
@@ -4157,6 +4210,8 @@ mod who_can_open_an_issue {
                 issues: Issues::Open,
                 push_protection: PushProtection::Unknown,
                 can_push: Some(false),
+                // A Guest (10) may not triage.
+                can_triage: Some(false),
                 uploads_need_sign_in: None,
             }
         );
@@ -4170,6 +4225,15 @@ mod who_can_open_an_issue {
         assert_eq!(
             (developer.can_push, developer.uploads_need_sign_in),
             (Some(true), Some(true))
+        );
+        // A Reporter may triage the project's issues, and may not push.
+        let reporter = json!({"visibility": "private",
+                              "permissions": {"project_access": {"access_level": 20},
+                                              "group_access": null}});
+        let reporter = gitlab(reporter);
+        assert_eq!(
+            (reporter.can_triage, reporter.can_push),
+            (Some(true), Some(false))
         );
     }
 
@@ -4230,12 +4294,19 @@ mod network_log {
     ];
 
     /// Each case's recording, then its self-managed override where there is one, then the
-    /// forge's own [`SCENES`], so a path only an override or a scene asks is checked too.
+    /// forge's own [`SCENES`] and its lock scenes ([`lock::scenes`]), so a path only
+    /// an override or a scene asks is checked too.
     fn paths(kind: &str) -> Vec<String> {
+        let lock_scenes = lock::scenes(kind);
         let scenes = SCENES
             .iter()
             .filter(|(k, _, _)| *k == kind)
-            .map(|(_, case, scene)| recording(kind, &format!("{case}.{scene}")));
+            .map(|(_, case, scene)| recording(kind, &format!("{case}.{scene}")))
+            .chain(
+                lock_scenes
+                    .iter()
+                    .map(|scene| recording(kind, &format!("lock.{scene}"))),
+            );
         CASES
             .iter()
             .flat_map(|case| {

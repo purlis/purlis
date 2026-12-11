@@ -25,8 +25,9 @@
 //! and `gitlab/readiness.rs`, which keeps "nothing outside those two builds a request" true.
 //! [`evaluate`] is pure: facts in, a [`Report`] out, so every check is tested without a forge.
 //! The default branch's protection is read through the seam's own
-//! [`Requests::ruleset_protects`](super::backend::Requests::ruleset_protects), the merge hold's
-//! reading, so the two never disagree.
+//! [`Requests::ruleset_protects`](super::backend::Requests::ruleset_protects). The merge hold
+//! reads the lock instead ([`super::lock::covers_branch`]), which needs the bypass lists only a
+//! repo's admins are shown, where readiness asks of anyone with access.
 //!
 //! Nothing here is stored. A report is derived from the forge each time it is asked for (on
 //! demand, on project open, and by `purlis doctor`), so there is no tier to name.

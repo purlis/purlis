@@ -966,6 +966,44 @@ fn a_cut_inside_a_crowded_millisecond_goes_on_at_its_next_page() {
     assert_eq!((rest.cursor.as_str(), rest.more), (at, false));
 }
 
+/// #9387's review, the GitLab twin of GitHub's test through the shared walk: a first fill cut
+/// among the open items inside a crowded millisecond (`open <from> <cut-off> p<n>`) goes on at
+/// page `n` of it, and once the open items run out, reads everything since the cut-off from
+/// its own first page: the open walk's page is never carried across the switch to `all`.
+#[test]
+fn an_open_cursor_with_a_page_resumes_there_and_reads_all_from_its_first_page() {
+    let from = "2025-01-01T08:15:00.042Z";
+    let cutoff = "2026-09-10T00:00:00Z";
+    let (gitlab, recorded) = over(json!([
+        // Page 3 of the open items changed at that millisecond: the rest of them, then one
+        // changed after the cut-off, where the open walk ends.
+        listing(
+            "opened",
+            Some(from),
+            3,
+            vec![
+                changed(301, "opened", from),
+                changed(302, "opened", "2026-01-01T00:00:00.000Z"),
+                changed(303, "opened", "2026-10-01T00:00:00.000Z"),
+            ]
+        ),
+        // Everything changed since the cut-off, from page 1.
+        listing(
+            "all",
+            Some(cutoff),
+            1,
+            vec![changed(303, "opened", "2026-10-01T00:00:00.000Z")]
+        ),
+    ]));
+    let cursor = format!("open {from} {cutoff} p3");
+    let page = listed(&gitlab, Since::Cursor(&cursor));
+    spent(&recorded);
+    assert_eq!(
+        (numbers(&page), page.cursor.as_str(), page.more),
+        (vec![301, 302, 303], "2026-10-01T00:00:00Z", false)
+    );
+}
+
 /// Five hundred items or more changed at one millisecond fill every page a call may ask: the
 /// next call reads on from the page after them, among the open items of a first fill too, so
 /// the listing moves and ends rather than reading the same five pages for ever.

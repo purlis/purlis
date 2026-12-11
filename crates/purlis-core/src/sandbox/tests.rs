@@ -715,10 +715,39 @@ fn every_harness_denies_a_chat_reading_or_writing_the_dispatch_records() {
 /// fetched. Denied for reading and writing, in what every harness is compiled, on both systems.
 #[test]
 fn every_harness_denies_a_chat_reading_or_writing_the_forge_object_caches() {
+    every_harness_denies_reading_and_writing(crate::forgewire::object_cache_root);
+}
+
+/// FW-7 (#735, #9308's review): the item cache holds what the person's credential read of each
+/// repo's issues, a private repo's included, and the Work view draws it as the forge's. A chat
+/// that read it would learn a private repo's items; one that wrote it would plant an item the
+/// window shows. Denied for reading and writing, in what every harness is compiled, on both
+/// systems, before the app's first fill writes it.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_forge_item_cache() {
+    every_harness_denies_reading_and_writing(crate::work::cache::root);
+}
+
+/// G7 (#7207): the person's acceptances of a repo's lock are the person's decision that a way
+/// past the lock may stand, and the lock cache is what the window draws as each repo's lock. A
+/// chat that wrote either could accept a gap for the person or show a repo locked that is not;
+/// one that read either would learn which ways past the lock the person left open. Both are held
+/// from every chat, reading and writing, in what every harness is compiled, on both systems.
+#[test]
+fn a_lock_acceptance_never_reaches_a_chat() {
+    every_harness_denies_reading_and_writing(crate::forge::lock::accepted::root);
+    every_harness_denies_reading_and_writing(crate::forge::lock::cache::root);
+}
+
+/// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
+/// list, in each harness's settings and the file tools' own denial, and in the seatbelt profile.
+fn every_harness_denies_reading_and_writing(
+    root_on: fn(&crate::sandbox::Machine) -> Option<std::path::PathBuf>,
+) {
     for os in [Os::MacOs, Os::Linux] {
         let (_plane, denied) = denied_with(None, os);
         let machine = machine(os);
-        let cache = crate::forgewire::object_cache_root(&machine).expect("a data home");
+        let cache = root_on(&machine).expect("a data home");
         let held = paths(&denied, Class::Integrity, Access::ReadWrite);
         assert!(held.contains(&cache), "{} not in {held:?}", cache.display());
 
@@ -1955,6 +1984,33 @@ fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
     }
 }
 
+/// A pool's code settings (D3, R-015) are the person's alone to set: a chat neither reads,
+/// writes nor replaces `pool-code.json`, under every name the config home has. The file is denied
+/// reading and writing, and the folder that holds it is denied writing, so no rename over it
+/// either.
+#[test]
+fn a_chat_can_neither_read_write_nor_replace_the_pool_code_file() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        let folders = paths(&denied, Class::HumanPowers, Access::Write);
+        for config in ["purlis", "charter"] {
+            let home = std::path::PathBuf::from(format!("/nonexistent-home/op/.config/{config}"));
+            let file = home.join(crate::poolcode::FILE);
+            assert!(
+                held.contains(&file),
+                "{os:?}: {} is not held",
+                file.display()
+            );
+            assert!(
+                folders.contains(&home),
+                "{os:?}: {} may be written, so the file could be replaced",
+                home.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
     // The native forge transport's ETag store holds raw answers the human's sign-in token
@@ -1972,6 +2028,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pools-not-warmed.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
             // When each of them ran (#3492).
@@ -1987,6 +2044,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-hours.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),

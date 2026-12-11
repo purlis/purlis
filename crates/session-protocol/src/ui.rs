@@ -312,6 +312,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "agent_identity_remove",
     "gitlab_access_list",
     "gitlab_access_remove",
+    // The lock row per repo (G12a, #7208): how each repo a chat works in is protected, and who
+    // may bypass it. Read for the person's Settings alone.
+    "lock_shown",
     // The browser sign-in to gitlab.com (#730, ADR 0077 §3): it opens the person's browser and
     // a loopback listener on this machine, and ends with a token in the keychain. No link
     // starts one or stops one.
@@ -1375,6 +1378,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // how often purlis reads the forge. A link has no window to show, and a chat never paces
     // the reads.
     "merge_watch_focus",
+    // The Work model (W5, #737): its rows carry private repos' item titles and the chats linked
+    // to them, for the window's Work view alone. A link is never served it.
+    "work_model",
 ];
 
 /// **The commands of who may dispatch to whom**, by name (spec #1483): every one is on

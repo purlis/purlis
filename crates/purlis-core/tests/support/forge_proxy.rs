@@ -45,7 +45,7 @@ impl CredentialSource for Creds {
 pub struct Objects(pub HashMap<String, String>);
 
 impl ObjectRepo for Objects {
-    fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<Node> {
         self.0.get(id).map(|repo| Node::new(repo, typename_of(id)))
     }
 }
@@ -132,11 +132,11 @@ impl ObjectsWithHeads {
 }
 
 impl ObjectRepo for ObjectsWithHeads {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
-        self.objects.repo_of(kind, host, id)
+    fn repo_of(&self, kind: Kind, host: &str, port: u16, id: &str) -> Option<Node> {
+        self.objects.repo_of(kind, host, port, id)
     }
 
-    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+    fn pull_head(&self, _: Kind, _: &str, _: u16, pull: PullRef<'_>) -> Option<PullHead> {
         let key = match pull {
             PullRef::Node(id) => id.to_string(),
             PullRef::Number { repo, number } => format!("{repo}#{number}"),
@@ -149,7 +149,7 @@ impl ObjectRepo for ObjectsWithHeads {
         })
     }
 
-    fn branch_tip(&self, _: Kind, _: &str, repo: &str, branch: &str) -> Option<String> {
+    fn branch_tip(&self, _: Kind, _: &str, _: u16, repo: &str, branch: &str) -> Option<String> {
         self.branches.get(&format!("{repo}:{branch}")).cloned()
     }
 }
@@ -175,13 +175,13 @@ pub struct CountingObjects {
 }
 
 impl ObjectRepo for CountingObjects {
-    fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<Node> {
+    fn repo_of(&self, kind: Kind, host: &str, port: u16, id: &str) -> Option<Node> {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        self.known.repo_of(kind, host, id)
+        self.known.repo_of(kind, host, port, id)
     }
 
-    fn pull_head(&self, kind: Kind, host: &str, pull: PullRef<'_>) -> Option<PullHead> {
-        self.known.pull_head(kind, host, pull)
+    fn pull_head(&self, kind: Kind, host: &str, port: u16, pull: PullRef<'_>) -> Option<PullHead> {
+        self.known.pull_head(kind, host, port, pull)
     }
 }
 

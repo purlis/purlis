@@ -17,6 +17,15 @@
 //! - **A cursor per repo**: what the next poll asks from (the forge's "changed since"
 //!   timestamp, or its own cursor), written with the page that reached it, so it survives a
 //!   reopen. A page with no cursor keeps the one held.
+//! - **When the forge last answered for it** ([`Held::read_at`]): the time of the last page the
+//!   fill took, so a reader offline, or whose forge refuses, still has every item and can say how
+//!   old they are. A read of the cache never asks the forge, so it never fails for want of one.
+//! - **The person's rights on the repo** ([`Rights`]), as the fill's repo read answered them,
+//!   so the Work view hides what the person may not do there (#738), **who can read the
+//!   repo**, as the same read said ([`Held::visibility`]: a display hint, never a gate), and
+//!   **how many rows the
+//!   forge listed that are no item purlis can key** ([`Held::skipped`]), which `purlis doctor`
+//!   names.
 //! - **Whole or not at all**: each write is a temp file renamed over the old one
 //!   ([`crate::rewrite::replace`]).
 //! - **Bounded**: at most [`MOST_ITEMS`] items a repo. Past it, the closed items changed
@@ -35,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{Kind, Milestone, State, Tracker, TrackerKey, WorkItem};
+use crate::forge::backend::{About, Visibility};
 
 /// The folder of [`root`], in a data home.
 pub const DIR: &str = "item-cache";
@@ -163,6 +173,29 @@ impl Cached {
     }
 }
 
+/// **What the person may do on a repo**, as the forge's own read of the repo says
+/// ([`crate::forge::backend::About`]): `None` where it does not say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rights {
+    /// Push to it: GitHub's `permissions.push`, GitLab's Developer and above.
+    #[serde(default)]
+    pub push: Option<bool>,
+    /// Triage its issues (labels, assignees, milestones, close and reopen): GitHub's
+    /// `permissions.triage`, GitLab's Reporter and above.
+    #[serde(default)]
+    pub triage: Option<bool>,
+}
+
+impl Rights {
+    /// The rights a forge's read of the repo answered.
+    pub fn of(about: &crate::forge::backend::About) -> Rights {
+        Rights {
+            push: about.can_push,
+            triage: about.can_triage,
+        }
+    }
+}
+
 /// The file, as written.
 #[derive(Debug, Serialize, Deserialize)]
 struct File {
@@ -170,15 +203,34 @@ struct File {
     place: Place,
     #[serde(default)]
     cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rights: Option<Rights>,
+    /// The forge's word for who can read the repo (`public`, `internal`, `private`); absent
+    /// before the first read, and in files written before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visibility: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    skipped: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_at: Option<Timestamp>,
     #[serde(default)]
     items: Vec<Cached>,
 }
 
-/// **What the cache holds for one repo**, read once: its items by key and its cursor.
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// **What the cache holds for one repo**, read once: its items by key, its cursor, the person's
+/// rights on it, who can read it and how many rows it left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Held {
     items: Vec<Cached>,
     cursor: Option<String>,
+    rights: Option<Rights>,
+    visibility: Option<Visibility>,
+    skipped: u64,
+    read_at: Option<Timestamp>,
 }
 
 impl Held {
@@ -190,6 +242,33 @@ impl Held {
     /// What the next poll asks from; `None` before the first fill.
     pub fn cursor(&self) -> Option<&str> {
         self.cursor.as_deref()
+    }
+
+    /// The person's rights on the repo, as its last read answered; `None` before one.
+    pub fn rights(&self) -> Option<Rights> {
+        self.rights
+    }
+
+    /// **Who can read the repo**, as the fill's last read of it answered, once per run; `None`
+    /// before one, and for a word purlis does not know.
+    ///
+    /// **A display hint, never a gate.** It may be a run old, so nothing decides with it
+    /// whether text may be written to the forge: `None` and [`Visibility::Private`] are never
+    /// read as safe to write (W12, W14 or anyone), and W9's refusal asks the forge live.
+    pub fn visibility(&self) -> Option<Visibility> {
+        self.visibility
+    }
+
+    /// How many rows the forge listed, in every fill so far, that are no item purlis can key,
+    /// and were left out (`ItemPage::skipped`).
+    pub fn skipped(&self) -> u64 {
+        self.skipped
+    }
+
+    /// **When the forge last answered for the repo**: the time of the last page the fill took;
+    /// `None` before the first. What the Work view says its items are as of, offline included.
+    pub fn read_at(&self) -> Option<Timestamp> {
+        self.read_at
     }
 }
 
@@ -252,24 +331,77 @@ impl ItemCache {
         if bytes.len() > MOST_BYTES {
             return Ok(Held::default());
         }
-        let held = match serde_json::from_slice::<File>(&bytes) {
-            Ok(file) if file.v == V && &file.place == place => Held {
-                items: file
-                    .items
-                    .into_iter()
-                    .filter(|item| Place::of(&item.key).as_ref() == Some(place))
-                    .collect(),
-                cursor: file.cursor,
-            },
+        Ok(match serde_json::from_slice::<File>(&bytes) {
+            Ok(file) if file.v == V && &file.place == place => Self::held_of(file),
             _ => Held::default(),
+        })
+    }
+
+    fn held_of(file: File) -> Held {
+        let place = file.place;
+        Held {
+            items: file
+                .items
+                .into_iter()
+                .filter(|item| Place::of(&item.key).as_ref() == Some(&place))
+                .collect(),
+            cursor: file.cursor,
+            rights: file.rights,
+            visibility: file.visibility.as_deref().and_then(Visibility::parse),
+            skipped: file.skipped,
+            read_at: file.read_at,
+        }
+    }
+
+    /// **Every repo the cache holds**, each with what it holds, in no set order: what `purlis
+    /// doctor` reads. A file that is not one this cache wrote, under its own name, is left out.
+    pub fn every_place(&self) -> io::Result<Vec<(Place, Held)>> {
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(why) => return Err(why),
         };
-        Ok(held)
+        let mut every = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let Ok(bytes) = crate::contain::read_no_link(&self.dir, &path) else {
+                continue;
+            };
+            if bytes.len() > MOST_BYTES {
+                continue;
+            }
+            match serde_json::from_slice::<File>(&bytes) {
+                Ok(file) if file.v == V && self.file_of(&file.place) == path => {
+                    let place = file.place.clone();
+                    every.push((place, Self::held_of(file)));
+                }
+                _ => {}
+            }
+        }
+        Ok(every)
     }
 
     /// **Takes one page of `place`'s items**: each replaces the item held under its key unless
     /// the one held changed later, every other item is kept, and `cursor`, when given, becomes
     /// the repo's. Refused, with nothing written, when an item is not `place`'s.
     pub fn upsert(&self, place: &Place, page: &[Cached], cursor: Option<&str>) -> io::Result<()> {
+        self.upsert_counting(place, page, cursor, 0, None)
+    }
+
+    /// **Takes one page of a fill**, as [`ItemCache::upsert`] does, counts the `skipped` rows
+    /// the forge listed beside it that are no item purlis can key, and, when given, keeps
+    /// `read_at`, when the forge answered it, as the repo's [`Held::read_at`].
+    pub fn upsert_counting(
+        &self,
+        place: &Place,
+        page: &[Cached],
+        cursor: Option<&str>,
+        skipped: usize,
+        read_at: Option<Timestamp>,
+    ) -> io::Result<()> {
         if let Some(stray) = page
             .iter()
             .find(|item| Place::of(&item.key).as_ref() != Some(place))
@@ -279,24 +411,62 @@ impl ItemCache {
                 format!("{} is not an item of {}", stray.key, place.as_str()),
             ));
         }
-        let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-        let Held {
-            mut items,
-            cursor: held_cursor,
-        } = self.read(place)?;
-        for incoming in page {
-            match items.binary_search_by(|held| held.key.cmp(&incoming.key)) {
-                Ok(at) if items[at].updated_at > incoming.updated_at => {}
-                Ok(at) => items[at] = incoming.clone(),
-                Err(at) => items.insert(at, incoming.clone()),
+        self.change(place, |held| {
+            for incoming in page {
+                match held
+                    .items
+                    .binary_search_by(|one| one.key.cmp(&incoming.key))
+                {
+                    Ok(at) if held.items[at].updated_at > incoming.updated_at => {}
+                    Ok(at) => held.items[at] = incoming.clone(),
+                    Err(at) => held.items.insert(at, incoming.clone()),
+                }
             }
-        }
-        self.bound(&mut items);
+            if let Some(cursor) = cursor {
+                held.cursor = Some(cursor.to_string());
+            }
+            held.skipped = held
+                .skipped
+                .saturating_add(u64::try_from(skipped).unwrap_or(u64::MAX));
+            if let Some(at) = read_at {
+                held.read_at = Some(at);
+            }
+        })
+    }
+
+    /// **Keeps the person's `rights` on `place`**, as the fill's read of the repo answered,
+    /// in place of those held. Its items and cursor stay.
+    pub fn set_rights(&self, place: &Place, rights: Rights) -> io::Result<()> {
+        self.change(place, |held| held.rights = Some(rights))
+    }
+
+    /// **Keeps what the fill's read of `place`'s repo answered** (`Repos::about`): the person's
+    /// rights on it and who can read it, in place of those held. Its items and cursor stay.
+    pub fn set_about(&self, place: &Place, about: &About) -> io::Result<()> {
+        let rights = Rights::of(about);
+        let visibility = about.visibility;
+        self.change(place, |held| {
+            held.rights = Some(rights);
+            held.visibility = Some(visibility);
+        })
+    }
+
+    /// Reads what `place` holds, makes `change`, bounds it and writes it whole, one change at a
+    /// time in this process.
+    fn change(&self, place: &Place, change: impl FnOnce(&mut Held)) -> io::Result<()> {
+        let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.read(place)?;
+        change(&mut held);
+        self.bound(&mut held.items);
         let file = File {
             v: V,
             place: place.clone(),
-            cursor: cursor.map(str::to_string).or(held_cursor),
-            items,
+            cursor: held.cursor,
+            rights: held.rights,
+            visibility: held.visibility.map(|v| v.word().to_owned()),
+            skipped: held.skipped,
+            read_at: held.read_at,
+            items: held.items,
         };
         self.write(place, &file)
     }

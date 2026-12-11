@@ -24,7 +24,8 @@
 //! - **A merge's facts are the forge's** ([`read`]): only a repo the project's inventory lists
 //!   is merged ([`listed_in`], R-118); the ask's title, author, base and checks are read from
 //!   the forge, never from the chat, whose line carries none of them (R-119); and whether a
-//!   ruleset protects the base is read with the app's own forge login (R-146).
+//!   ruleset protects the base is read with the app's own forge login (R-146), as a projection
+//!   of the repo's lock, so the ask and the lock row read one answer (G6b, #7207).
 //!
 //! - **A press is bound to what the person was shown** (R-150, Q248): it says the ruleset state
 //!   its row showed ([`Seen`]), and merges only while that is the state the ask holds, which a
@@ -850,14 +851,18 @@ pub fn asked(
     Ok((key, raised))
 }
 
-/// **Whether a ruleset protects a request's base**, as the app's own login read it (R-146).
+/// **Whether a ruleset protects a request's base**, as the app's own login read it (R-146): a
+/// projection of the repo's lock (G6b, #7207, design 7.1), read from the same facts by the same
+/// function as the lock row ([`crate::forge::lock::covers_branch`]), so the two never disagree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ruleset {
-    /// A ruleset protects it: GitHub's rules for the branch, GitLab's protected branch.
+    /// The lock covers it: an active ruleset that restricts it targets it and does not exclude
+    /// it (GitHub's ruleset, GitLab's protected branch). Who may bypass it is the lock row's to
+    /// name.
     Protects,
-    /// None does.
+    /// None does: the lock names a gap that leaves it uncovered.
     None,
-    /// The forge did not say, in these words. Never read as none.
+    /// The lock could not be read, in these words, or was not read in time. Never read as none.
     Unknown(String),
 }
 
@@ -971,7 +976,12 @@ pub fn read(
     let ruleset = {
         let (path, base) = (path.to_owned(), at.base.clone());
         alongside(&backend, move |forge| {
-            forge.ruleset_protects(&crate::forge::backend::Caller::window(), &path, &base)
+            let facts = forge.lock_facts(
+                &crate::forge::backend::Caller::window(),
+                &path,
+                std::slice::from_ref(&base),
+            );
+            crate::forge::lock::covers_branch(&facts, &base)
         })
     };
     let checks = checks
@@ -980,7 +990,7 @@ pub fn read(
     let ruleset = match ruleset.recv_timeout(left()) {
         Ok(Ok(true)) => Ruleset::Protects,
         Ok(Ok(false)) => Ruleset::None,
-        Ok(Err(why)) => Ruleset::Unknown(why.to_string()),
+        Ok(Err(why)) => Ruleset::Unknown(why),
         Err(_) => Ruleset::Unknown(late.to_owned()),
     };
     let approved_by = match (
@@ -1058,12 +1068,17 @@ pub struct At {
 }
 
 /// What a press got the forge to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Merged {
     /// Merged now.
     Now,
     /// Put in its base branch's merge queue or train, which merges it in its turn.
     Queued,
+    /// **Merged now, but into `base`, not the base the ask was raised at** (#9444): the forge
+    /// said so when the merged request was read after the merge. Neither forge's merge call can
+    /// be held to a base, so a retarget that lands between the last read and the merge is seen
+    /// only here. The app tells the person, loudly.
+    NowInto { base: Base },
 }
 
 /// **Whether the project's inventory lists the repo at `path` on `forge`** (Q239): a row of the
@@ -1103,6 +1118,16 @@ pub trait MergeForge {
     fn enqueue_at(&self, _key: &MergeKey, _squash: bool) -> Result<Merged, String> {
         Err("this forge cannot put a request in a merge queue".to_owned())
     }
+    /// **Performs `act` at `key.head`**, by the repo's method (`squash`): [`Self::merge_at`] or
+    /// [`Self::enqueue_at`], an enqueue never falling back to a merge. [`ByForge`] also reads the
+    /// base again just before the call, and the merged request's base after it (#9444).
+    fn land(&self, key: &MergeKey, squash: bool, act: LandAs) -> Result<Merged, NotMerged> {
+        match act {
+            LandAs::Merge => self.merge_at(key, squash),
+            LandAs::Enqueue => self.enqueue_at(key, squash),
+        }
+        .map_err(NotMerged::Forge)
+    }
 }
 
 /// **A press, through a forge backend** (Q239): a repo that lands through a merge queue or
@@ -1123,6 +1148,38 @@ impl ByForge<'_> {
             url: String::new(),
         }
     }
+
+    /// **The base the request merges into now**, read once more just before the merge or
+    /// enqueue call (#9444): one that moved since the press's first read merges nothing.
+    fn base_still(&self, key: &MergeKey) -> Result<(), NotMerged> {
+        let now = self.at(key).map_err(NotMerged::Forge)?.base;
+        if now == key.base {
+            Ok(())
+        } else {
+            Err(NotMerged::BaseMoved {
+                was: key.base.as_str().to_owned(),
+                now: now.as_str().to_owned(),
+            })
+        }
+    }
+
+    /// **What the merged request merged into** (#9444), as the forge says after the merge: a
+    /// base other than the ask's is [`Merged::NowInto`]. A read that fails says nothing, and is
+    /// logged.
+    fn merged_into(&self, key: &MergeKey) -> Merged {
+        match self.at(key) {
+            Ok(at) if at.base != key.base => Merged::NowInto { base: at.base },
+            Ok(_) => Merged::Now,
+            Err(why) => {
+                tracing::warn!(
+                    "purlis: #{} of {} merged, and its base could not be read after: {why}",
+                    key.number,
+                    self.path
+                );
+                Merged::Now
+            }
+        }
+    }
 }
 
 impl MergeForge for ByForge<'_> {
@@ -1138,6 +1195,17 @@ impl MergeForge for ByForge<'_> {
     }
 
     fn merge_at(&self, key: &MergeKey, squash: bool) -> Result<Merged, String> {
+        self.land(key, squash, LandAs::Merge).map_err(forge_words)
+    }
+
+    fn enqueue_at(&self, key: &MergeKey, squash: bool) -> Result<Merged, String> {
+        self.land(key, squash, LandAs::Enqueue).map_err(forge_words)
+    }
+
+    /// A repo that lands through a merge queue or train has the request put in it, whichever
+    /// `act`; any other is merged at the key's head, and an enqueue there is refused. The base
+    /// is read again between learning how it lands and the call, and after a merge.
+    fn land(&self, key: &MergeKey, squash: bool, act: LandAs) -> Result<Merged, NotMerged> {
         let pr = Self::pr(key);
         // No commit text of purlis's: the forge writes what its own Merge button would (#8559).
         let how = crate::forge::pr::MergeAs {
@@ -1149,50 +1217,44 @@ impl MergeForge for ByForge<'_> {
         let queued = self
             .backend
             .lands_through_queue(&self.caller, &self.path, &pr)
-            .map_err(|why| format!("purlis could not tell how it lands: {why}"))?;
+            .map_err(|why| {
+                NotMerged::Forge(format!("purlis could not tell how it lands: {why}"))
+            })?;
+        if act == LandAs::Enqueue && !queued {
+            return Err(NotMerged::Forge(format!(
+                "{} has no merge queue for its base branch, so nothing was done. It was not \
+                 merged instead",
+                self.path
+            )));
+        }
+        self.base_still(key)?;
         if queued {
             return self
                 .backend
                 .enqueue_at(&self.caller, &self.path, &pr, head, &how)
                 .map(|()| Merged::Queued)
-                .map_err(|why| why.to_string());
+                .map_err(|why| NotMerged::Forge(why.to_string()));
         }
         match self
             .backend
             .merge_at(&self.caller, &self.path, &pr, head, &how)
-            .map_err(|why| why.to_string())?
+            .map_err(|why| NotMerged::Forge(why.to_string()))?
         {
-            crate::forge::pr::MergedAt::Now => Ok(Merged::Now),
-            crate::forge::pr::MergedAt::Later(why) => Err(format!(
+            crate::forge::pr::MergedAt::Now => Ok(self.merged_into(key)),
+            crate::forge::pr::MergedAt::Later(why) => Err(NotMerged::Forge(format!(
                 "{why}. It will merge whatever head the branch has when a pipeline passes, not \
                  the one you were asked about. Cancel its auto-merge on the forge."
-            )),
+            ))),
         }
     }
+}
 
-    fn enqueue_at(&self, key: &MergeKey, squash: bool) -> Result<Merged, String> {
-        let pr = Self::pr(key);
-        let queued = self
-            .backend
-            .lands_through_queue(&self.caller, &self.path, &pr)
-            .map_err(|why| format!("purlis could not tell how it lands: {why}"))?;
-        if !queued {
-            return Err(format!(
-                "{} has no merge queue for its base branch, so nothing was done. It was not \
-                 merged instead",
-                self.path
-            ));
-        }
-        // No commit text of purlis's: the forge writes what its own Merge button would (#8559).
-        let how = crate::forge::pr::MergeAs {
-            squash,
-            title: None,
-            message: None,
-        };
-        self.backend
-            .enqueue_at(&self.caller, &self.path, &pr, key.head.as_str(), &how)
-            .map(|()| Merged::Queued)
-            .map_err(|why| why.to_string())
+/// A press's refusal as the words of [`MergeForge::merge_at`]: the forge's own, where it was
+/// the forge's.
+fn forge_words(why: NotMerged) -> String {
+    match why {
+        NotMerged::Forge(words) => words,
+        other => other.to_string(),
     }
 }
 
@@ -1368,10 +1430,12 @@ pub enum NotMerged {
     #[error("the forge did not merge it: {0}")]
     Forge(String),
     /// The request now merges into another branch than the one it was asked about. The ask
-    /// still waits; the chat's next try asks again at the new base.
+    /// still waits, no longer asked once more (#7213): a press merges nothing until the person
+    /// is asked again, even once the base is put back. The chat's next try asks again at the new
+    /// base.
     #[error(
         "the request now merges into {now}, not {was} as it did when you were asked, so nothing \
-         was merged"
+         was merged. Press Merge again"
     )]
     BaseMoved { was: String, now: String },
     /// The repo's merge method is not the one the person was shown (ADR 0128 D8.1): the ask
@@ -1577,7 +1641,7 @@ impl Holds {
             let on = self.on_host(one.session, &one.key);
             let viewed = on
                 .as_ref()
-                .and_then(|on| self.viewed.of(on, one.key.number));
+                .and_then(|on| self.viewed.of(on, one.key.number, &one.key.base));
             // Counted from the head the person viewed, however the move was found (Q277).
             let since = match (&on, &viewed) {
                 (Some(on), Some(from)) if *from != one.key.head => {
@@ -1633,7 +1697,7 @@ impl Holds {
     /// marks nothing.
     pub fn view(&self, session: u32, key: &MergeKey) {
         if let Some(on) = self.on_host(session, key) {
-            self.viewed.mark(&on, key.number, &key.head);
+            self.viewed.mark(&on, key.number, &key.head, &key.base);
         }
     }
 
@@ -1653,7 +1717,7 @@ impl Holds {
             let Some(on) = self.on_host(one.session, &one.key) else {
                 continue;
             };
-            let Some(from) = self.viewed.of(&on, one.key.number) else {
+            let Some(from) = self.viewed.of(&on, one.key.number, &one.key.base) else {
                 continue;
             };
             let one = (on, from, one.key.head);
@@ -1835,6 +1899,9 @@ impl Holds {
                 if at.base == key.base {
                     Ok(at)
                 } else {
+                    // A base purlis saw move is a change the person was not shown (#7213): the
+                    // ask is asked of again, even once the base is put back.
+                    taken.asked = false;
                     Err(NotMerged::BaseMoved {
                         was: key.base.as_str().to_owned(),
                         now: at.base.as_str().to_owned(),
@@ -1856,12 +1923,13 @@ impl Holds {
             })
             .and_then(|at| {
                 // Each act is performed by its own call, pinned to `key.head`; an enqueue
-                // never falls back to a merge.
-                match act {
-                    LandAs::Merge => forge.merge_at(key, at.squash),
-                    LandAs::Enqueue => forge.enqueue_at(key, at.squash),
-                }
-                .map_err(NotMerged::Forge)
+                // never falls back to a merge. A base that moved just before the call is
+                // asked of again, as the first read's is (#9444).
+                forge.land(key, at.squash, act).inspect_err(|why| {
+                    if matches!(why, NotMerged::BaseMoved { .. }) {
+                        taken.asked = false;
+                    }
+                })
             });
         let mut held = self.lock();
         let at = held

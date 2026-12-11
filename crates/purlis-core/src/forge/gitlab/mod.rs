@@ -26,6 +26,7 @@ use super::{
     listed_description, listed_id, listed_str, listed_topics, mapped, quote, truthy, word_of,
 };
 
+pub(super) mod lock;
 mod making;
 mod read;
 mod readiness;
@@ -351,22 +352,28 @@ impl Repos for GitLab {
                 .as_bool()
                 .or_else(|| answer["pre_receive_secret_detection_enabled"].as_bool()),
         );
-        // Developer (30) and above may push. A `permissions` block with neither access is a
-        // stranger's answer; none at all says nothing.
-        let can_push = answer
-            .get("permissions")
-            .filter(|p| p.is_object())
-            .map(|p| {
-                ["project_access", "group_access"]
-                    .iter()
-                    .filter_map(|via| p[via]["access_level"].as_u64())
-                    .any(|level| level >= 30)
-            });
+        // Reporter (20) and above may triage issues, Developer (30) and above may push. A
+        // `permissions` block with neither access is a stranger's answer; none at all says
+        // nothing.
+        let access_at_least = |least: u64| {
+            answer
+                .get("permissions")
+                .filter(|p| p.is_object())
+                .map(|p| {
+                    ["project_access", "group_access"]
+                        .iter()
+                        .filter_map(|via| p[via]["access_level"].as_u64())
+                        .any(|level| level >= least)
+                })
+        };
+        let can_push = access_at_least(30);
+        let can_triage = access_at_least(20);
         Ok(About {
             visibility,
             issues,
             push_protection,
             can_push,
+            can_triage,
             uploads_need_sign_in: answer["enforce_auth_checks_on_uploads"].as_bool(),
         })
     }
@@ -820,6 +827,10 @@ impl Requests for GitLab {
                 .or_else(|| record["squash"].as_bool())
                 .unwrap_or(false),
         })
+    }
+
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
+        lock::facts(&self.0, caller, path, publishing)
     }
 
     /// GitLab's own judgement of the branch (Q252): `protected` on

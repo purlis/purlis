@@ -1,0 +1,1223 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Each forge's reads into the lock facts** (G6a, #7207; G11, #7214; ADR 0128): one row per
+//! gap kind the lock names (`src/forge/lock.rs`), each forge's recorded answers read into
+//! [`Facts`] by [`Forge::lock_facts_over`] and then into a [`Lock`], over the recorded transport
+//! and over the native one. A read the sign-in may not make, or an answer in words purlis does
+//! not know, reads as cannot read, never as locked. The GitLab rows are in [`gitlab`].
+//!
+//! The recordings are `tests/forge_contract/<forge>/lock.<scene>.json`, each listed in
+//! [`SCENES`] (GitHub's) or [`GITLAB_SCENES`].
+//! `user` and the repo are recorded from github.com (purlis/purlis, trimmed, the sign-in's login
+//! and id replaced by a stand-in); the rulesets and branch protection are hand-written from
+//! GitHub's documented shape, as each recording's `source` says, because a chat's forge route
+//! refuses those reads.
+
+use super::*;
+use purlis_core::forge::lock::{
+    self, Actor, BypassMode, Covers, Enforcement, Facts, Gap, Level, Lock, LockState, Named,
+    ProtectedRef, RulesetId, RulesetRef, Target,
+};
+
+/// Every lock scene recorded under `tests/forge_contract/github/`, as `lock.<scene>.json`.
+pub(crate) const SCENES: &[&str] = &[
+    "locked",
+    "person",
+    "role",
+    "not_enforced",
+    "excluded",
+    "other_actor",
+    "exempt",
+    "default_branch",
+    "publishing",
+    "tags",
+    "classic",
+    "organization",
+    "bypass_hidden",
+    "unknown_actor",
+    "classic_not_found",
+    "rulesets_refused",
+    "update_only",
+    "no_update",
+    "tags_without_creation",
+    "disabled",
+    "unknown_enforcement",
+    "unknown_target",
+    "unknown_level",
+    "unknown_mode",
+    "detail_refused",
+    "page_cap",
+    "admin_not_enforced",
+    "restrictions",
+    "allowance_list_missing",
+    "organization_empty",
+    "admin_empty_list",
+];
+
+/// Every lock scene recorded under `tests/forge_contract/gitlab/`, as `lock.<scene>.json`.
+pub(crate) const GITLAB_SCENES: &[&str] = &[
+    "maintainers",
+    "developers_merge",
+    "no_one",
+    "person_user",
+    "other_user",
+    "group",
+    "deploy_key",
+    "default_branch",
+    "wildcard",
+    "publishing",
+    "tags",
+    "tags_nested",
+    "group_maintainer",
+    "instance_admin",
+    "owner",
+    "branches_refused",
+    "tags_refused",
+    "unknown_level",
+    "unknown_entry",
+    "list_missing",
+    "empty_list",
+    "no_permissions",
+    "page_cap",
+];
+
+/// The lock scenes of `kind` (`github` or `gitlab`).
+pub(crate) fn scenes(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "github" => SCENES,
+        _ => GITLAB_SCENES,
+    }
+}
+
+const REPO: &str = "purlis/purlis";
+
+/// The login the recordings' `user` answers.
+const PERSON: &str = "octo-person";
+
+const HOWS: [How; 2] = [How::Recorded, How::Native];
+
+/// GitHub's facts for `scene`, read as `how` says, with `publishing` as the publishing branches;
+/// every recorded exchange was asked for.
+fn facts(scene: &str, how: How, publishing: &[&str]) -> Facts {
+    let text = recording("github", &format!("lock.{scene}"));
+    let publishing: Vec<String> = publishing.iter().map(|b| (*b).to_owned()).collect();
+    let forge = Forge::default_of(Kind::GitHub);
+    match how {
+        How::Recorded => {
+            let recorded = Arc::new(Recorded::parse(&text).unwrap());
+            let facts = forge.lock_facts_over(recorded.clone(), &caller(), REPO, &publishing);
+            spent(&recorded);
+            facts
+        }
+        _ => {
+            let (transports, me, check) = native::served("github", default_host("github"), &text);
+            let facts = forge.lock_facts_for(transports, &me, REPO, &publishing);
+            check();
+            facts
+        }
+    }
+}
+
+/// The lock of `scene`, with no gap accepted, after checking it names the person as who acts.
+fn lock_of(scene: &str, how: How, publishing: &[&str]) -> Lock {
+    let lock = lock::read(&facts(scene, how, publishing), &[]);
+    assert_eq!(lock.repo, REPO);
+    assert_eq!(lock.who_acts.login, PERSON, "{scene}: who acts");
+    lock
+}
+
+fn open(gaps: Vec<Gap>) -> LockState {
+    LockState::NotLocked {
+        open: gaps,
+        accepted: Vec::new(),
+    }
+}
+
+fn main_branch() -> ProtectedRef {
+    ProtectedRef::Branch("main".to_owned())
+}
+
+/// A ruleset as a gap names it: by `id`, `level` and `target`, with `name` shown.
+fn ruleset(id: RulesetId, level: Level, target: Target, name: &str) -> RulesetRef {
+    RulesetRef {
+        id,
+        level,
+        target,
+        name: name.to_owned(),
+    }
+}
+
+/// The recordings' repository ruleset 101 on the default branch.
+fn branches() -> RulesetRef {
+    ruleset(
+        RulesetId::Id(101),
+        Level::Repository,
+        Target::Branch,
+        "purlis: branches",
+    )
+}
+
+/// The recordings' repository ruleset 102 on every tag.
+fn tags() -> RulesetRef {
+    ruleset(
+        RulesetId::Id(102),
+        Level::Repository,
+        Target::Tag,
+        "purlis: tags",
+    )
+}
+
+/// The recordings' organization ruleset 103 on the default branch.
+fn org_branches() -> RulesetRef {
+    ruleset(
+        RulesetId::Id(103),
+        Level::Organization,
+        Target::Branch,
+        "purlis org: branches",
+    )
+}
+
+fn covers(include: &[&str]) -> Covers {
+    Covers {
+        include: include.iter().map(|p| (*p).to_owned()).collect(),
+        exclude: vec![],
+    }
+}
+
+fn named(id: u64, name: &str) -> Named {
+    Named {
+        id,
+        name: name.to_owned(),
+    }
+}
+
+#[test]
+fn every_lock_scene_is_listed_once_and_its_recording_is_on_disk() {
+    purlis_core::unsteered!();
+    for kind in ["github", "gitlab"] {
+        let mut seen = std::collections::HashSet::new();
+        for scene in scenes(kind) {
+            assert!(seen.insert(scene), "{kind}: lock.{scene} is listed twice");
+            let file = recordings().join(kind).join(format!("lock.{scene}.json"));
+            assert!(file.is_file(), "{kind}: no recording for lock.{scene}");
+        }
+    }
+}
+
+#[test]
+fn githubs_active_rulesets_with_no_bypass_on_the_default_branch_and_every_tag_read_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(lock_of("locked", how, &[]).state, LockState::Locked);
+    }
+}
+
+/// The issue's acceptance: the person alone, by `pull_request` on branches and `always` on tags,
+/// reads locked, with the person's bypass named.
+#[test]
+fn the_person_alone_bypassing_on_github_reads_locked_with_the_bypass_named() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("person", how, &[]).state,
+            LockState::LockedExcept {
+                accepted: vec![Gap::PersonCanBypass]
+            }
+        );
+    }
+}
+
+/// A bypass list that names only a role, while GitHub's own `current_user_can_bypass` says the
+/// sign-in can bypass: both are named.
+#[test]
+fn githubs_own_answer_that_the_sign_in_can_bypass_is_named_beside_the_role_it_lists() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("role", how, &[]).state,
+            LockState::NotLocked {
+                open: vec![Gap::OtherBypassActor {
+                    ruleset: branches(),
+                    covers: covers(&["~DEFAULT_BRANCH"]),
+                    actor: Actor::RepositoryRole("role 5".to_owned()),
+                    mode: BypassMode::Always,
+                }],
+                accepted: vec![Gap::PersonCanBypass],
+            }
+        );
+    }
+}
+
+#[test]
+fn a_github_ruleset_in_evaluate_mode_reads_not_enforced() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("not_enforced", how, &[]).state,
+            open(vec![Gap::NotEnforced {
+                ruleset: branches(),
+                enforcement: Enforcement::Evaluate,
+                uncovered: main_branch(),
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_github_ruleset_that_excludes_the_default_branch_reads_the_excluded_ref() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("excluded", how, &[]).state,
+            open(vec![Gap::ExcludedRef {
+                ruleset: branches(),
+                pattern: "refs/heads/main".to_owned(),
+                uncovered: main_branch(),
+            }])
+        );
+    }
+}
+
+#[test]
+fn an_app_on_a_github_bypass_list_reads_another_bypass_actor() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("other_actor", how, &[]).state,
+            open(vec![Gap::OtherBypassActor {
+                ruleset: branches(),
+                covers: covers(&["~DEFAULT_BRANCH"]),
+                actor: Actor::Integration(named(15368, "app 15368")),
+                mode: BypassMode::Always,
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_team_exempt_from_a_github_ruleset_reads_an_exempt_bypass() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("exempt", how, &[]).state,
+            open(vec![Gap::ExemptBypass {
+                ruleset: tags(),
+                covers: covers(&["refs/tags/**/*"]),
+                actor: Actor::Team(named(7, "team 7")),
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_github_repo_with_no_branch_ruleset_reads_its_default_branch_not_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("default_branch", how, &[]).state,
+            open(vec![Gap::DefaultBranchNotLocked {
+                branch: "main".to_owned()
+            }])
+        );
+    }
+}
+
+/// The publishing branch's classic protection is read too.
+#[test]
+fn a_publishing_branch_outside_every_github_ruleset_reads_outside() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("publishing", how, &["gh-pages"]).state,
+            open(vec![Gap::PublishingBranchOutside {
+                branch: "gh-pages".to_owned()
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_github_tag_ruleset_on_some_tags_reads_tags_not_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("tags", how, &[]).state,
+            open(vec![Gap::TagsNotLocked])
+        );
+    }
+}
+
+#[test]
+fn githubs_classic_protection_that_lets_another_user_bypass_reads_a_classic_bypass() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("classic", how, &[]).state,
+            open(vec![Gap::ClassicProtectionBypass {
+                branch: "main".to_owned(),
+                actor: Actor::User("user 1".to_owned()),
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_github_organization_ruleset_shown_without_its_bypass_list_reads_unread() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("organization", how, &[]).state,
+            open(vec![Gap::OrganizationRulesetUnread {
+                ruleset: org_branches(),
+                covers: covers(&["~DEFAULT_BRANCH"]),
+            }])
+        );
+    }
+}
+
+/// The cannot-read rows: each says why, and none reads locked.
+fn cannot_read(scene: &str, how: How, says: &[&str]) {
+    let state = lock_of(scene, how, &[]).state;
+    let LockState::CannotRead(why) = &state else {
+        panic!("{scene}: {state:?} is not cannot read");
+    };
+    for words in says {
+        assert!(
+            why.contains(words),
+            "{scene}: {why:?} does not say {words:?}"
+        );
+    }
+}
+
+/// GitHub shows a repository ruleset's bypass list only to who can edit it, and a branch's
+/// classic protection only to an admin of the repo: a sign-in that is neither reads neither.
+#[test]
+fn a_github_sign_in_that_cannot_edit_the_rulesets_cannot_read_the_lock() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "bypass_hidden",
+            how,
+            &["branch protection of main", "Not Found"],
+        );
+    }
+}
+
+#[test]
+fn a_github_bypass_actor_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read("unknown_actor", how, &["ruleset 101", "EnterpriseOwner"]);
+    }
+}
+
+/// Q252: GitHub answers a sign-in without admin `404 Not Found` for a protected branch's
+/// protection too, so only its `Branch not protected` is none.
+#[test]
+fn githubs_plain_404_for_classic_protection_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "classic_not_found",
+            how,
+            &["branch protection of main", "Not Found"],
+        );
+    }
+}
+
+#[test]
+fn a_refused_read_of_githubs_rulesets_cannot_be_read_and_is_never_no_rules() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "rulesets_refused",
+            how,
+            &["rulesets of purlis/purlis", "Resource not accessible"],
+        );
+    }
+}
+
+/// The strict reading of "restricts" (`docs/research/forge-credential-lock.md`, section 8): a
+/// ruleset that restricts updates but not deletions locks nothing.
+#[test]
+fn a_github_branch_ruleset_that_restricts_only_updates_leaves_the_default_branch_not_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("update_only", how, &[]).state,
+            open(vec![Gap::DefaultBranchNotLocked {
+                branch: "main".to_owned()
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_github_branch_ruleset_that_does_not_restrict_updates_leaves_the_default_branch_not_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("no_update", how, &[]).state,
+            open(vec![Gap::DefaultBranchNotLocked {
+                branch: "main".to_owned()
+            }])
+        );
+    }
+}
+
+/// A tag can be made where none was, so a tag ruleset must restrict creations too.
+#[test]
+fn a_github_tag_ruleset_that_does_not_restrict_creations_reads_tags_not_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("tags_without_creation", how, &[]).state,
+            open(vec![Gap::TagsNotLocked])
+        );
+    }
+}
+
+#[test]
+fn a_disabled_github_ruleset_reads_not_enforced() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("disabled", how, &[]).state,
+            open(vec![Gap::NotEnforced {
+                ruleset: branches(),
+                enforcement: Enforcement::Disabled,
+                uncovered: main_branch(),
+            }])
+        );
+    }
+}
+
+#[test]
+fn a_github_enforcement_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "unknown_enforcement",
+            how,
+            &["ruleset 101", "an enforcement purlis does not know: paused"],
+        );
+    }
+}
+
+#[test]
+fn a_github_ruleset_target_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "unknown_target",
+            how,
+            &["ruleset 101", "a target purlis does not know: environment"],
+        );
+    }
+}
+
+#[test]
+fn a_github_ruleset_level_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "unknown_level",
+            how,
+            &["ruleset 101", "a level purlis does not know: Galaxy"],
+        );
+    }
+}
+
+#[test]
+fn a_github_bypass_mode_purlis_does_not_know_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "unknown_mode",
+            how,
+            &["ruleset 102", "a bypass mode purlis does not know: audit"],
+        );
+    }
+}
+
+/// A ruleset listed whose detail cannot be read is not a ruleset missing: the read fails.
+#[test]
+fn a_github_ruleset_whose_detail_read_fails_after_the_list_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "detail_refused",
+            how,
+            &["ruleset 101 of purlis/purlis", "Resource not accessible"],
+        );
+    }
+}
+
+/// A list that fills every page read may go on past it: unreadable, never cut short.
+#[test]
+fn a_github_ruleset_list_that_fills_every_page_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "page_cap",
+            how,
+            &["rulesets of purlis/purlis", "more than 300 rulesets"],
+        );
+    }
+}
+
+/// Classic protection not enforced for admins lets every admin past it, the person among them.
+#[test]
+fn githubs_classic_protection_not_enforced_for_admins_names_the_admin_person_and_the_admin_role() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("admin_not_enforced", how, &[]).state,
+            LockState::NotLocked {
+                open: vec![Gap::ClassicProtectionBypass {
+                    branch: "main".to_owned(),
+                    actor: Actor::RepositoryRole("admin".to_owned()),
+                }],
+                accepted: vec![Gap::PersonCanBypass],
+            }
+        );
+    }
+}
+
+#[test]
+fn githubs_classic_push_restrictions_that_allow_another_user_read_a_classic_bypass() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("restrictions", how, &[]).state,
+            open(vec![Gap::ClassicProtectionBypass {
+                branch: "main".to_owned(),
+                actor: Actor::User("user 1000002".to_owned()),
+            }])
+        );
+    }
+}
+
+/// Bypass allowances that name no list of some kind are not an empty list: they cannot be read.
+#[test]
+fn githubs_classic_bypass_allowances_missing_a_list_cannot_be_read() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "allowance_list_missing",
+            how,
+            &["branch protection of main", "no list of apps"],
+        );
+    }
+}
+
+/// An organization ruleset's bypass list shows only to who can edit it, which the repo's answer
+/// cannot tell: an empty one reads as not shown.
+#[test]
+fn a_github_organization_ruleset_with_an_empty_bypass_list_reads_unread() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        assert_eq!(
+            lock_of("organization_empty", how, &[]).state,
+            open(vec![Gap::OrganizationRulesetUnread {
+                ruleset: org_branches(),
+                covers: covers(&["~DEFAULT_BRANCH"]),
+            }])
+        );
+    }
+}
+
+/// B2: GitHub may answer a sign-in that cannot edit a repository ruleset an empty bypass list,
+/// so a non-admin's empty list is not shown, never "nobody bypasses". With main's classic
+/// protection answered `Branch not protected`, nothing but that rule keeps it from reading
+/// locked.
+#[test]
+fn a_non_admins_empty_repository_bypass_list_never_reads_locked() {
+    purlis_core::unsteered!();
+    for how in HOWS {
+        cannot_read(
+            "admin_empty_list",
+            how,
+            &["bypass list of ruleset purlis: branches", "not shown"],
+        );
+    }
+}
+
+/// **GitLab's reads into the lock facts** (G11, #7214): its protected branches and tags, each a
+/// ruleset whose access levels are its bypass list (`src/forge/gitlab/lock.rs` says which level
+/// means what). A Maintainer may delete a protected branch or tag whatever a rule lists, so every
+/// rule that covers a ref names the Maintainer role, and no GitLab project reads plain locked.
+mod gitlab {
+    use super::*;
+
+    pub(super) const REPO: &str = "acme/app";
+    const MAIN: &str = "protected branch main";
+    const TAGS: &str = "protected tags *";
+
+    fn facts(scene: &str, how: How, publishing: &[&str]) -> Facts {
+        let text = recording("gitlab", &format!("lock.{scene}"));
+        let publishing: Vec<String> = publishing.iter().map(|b| (*b).to_owned()).collect();
+        let forge = Forge::default_of(Kind::GitLab);
+        match how {
+            How::Recorded => {
+                let recorded = Arc::new(Recorded::parse(&text).unwrap());
+                let facts = forge.lock_facts_over(recorded.clone(), &caller(), REPO, &publishing);
+                spent(&recorded);
+                facts
+            }
+            _ => {
+                let (transports, me, check) =
+                    native::served("gitlab", default_host("gitlab"), &text);
+                let facts = forge.lock_facts_for(transports, &me, REPO, &publishing);
+                check();
+                facts
+            }
+        }
+    }
+
+    fn lock_of(scene: &str, how: How, publishing: &[&str]) -> Lock {
+        let lock = lock::read(&facts(scene, how, publishing), &[]);
+        assert_eq!(lock.repo, REPO);
+        assert_eq!(lock.who_acts.login, PERSON, "{scene}: who acts");
+        lock
+    }
+
+    /// A GitLab rule as a gap names it, and the refs it covers.
+    type Rule = (RulesetRef, Covers);
+
+    /// The rule on `main`, the default branch: protected branch rule 1.
+    fn main_rule() -> Rule {
+        (
+            ruleset(RulesetId::Id(1), Level::Repository, Target::Branch, MAIN),
+            covers(&["~DEFAULT_BRANCH"]),
+        )
+    }
+
+    /// The rule on every tag, `*`, which GitLab answers no id for.
+    fn tags_rule() -> Rule {
+        (
+            ruleset(
+                RulesetId::Pattern("*".to_owned()),
+                Level::Repository,
+                Target::Tag,
+                TAGS,
+            ),
+            covers(&["~ALL"]),
+        )
+    }
+
+    /// `rule` lets `actor` past by `mode`.
+    fn past((ruleset, covers): Rule, actor: Actor, mode: BypassMode) -> Gap {
+        Gap::OtherBypassActor {
+            ruleset,
+            covers,
+            actor,
+            mode,
+        }
+    }
+
+    fn role(name: &str) -> Actor {
+        Actor::RepositoryRole(name.to_owned())
+    }
+
+    /// Every Maintainer past `rule`: they may delete what it protects.
+    fn maintainers(rule: Rule) -> Gap {
+        past(rule, role("maintainer"), BypassMode::Always)
+    }
+
+    /// `open`, with the person's own bypass accepted.
+    fn with_the_person(open: Vec<Gap>) -> LockState {
+        LockState::NotLocked {
+            open,
+            accepted: vec![Gap::PersonCanBypass],
+        }
+    }
+
+    fn cannot_read(scene: &str, how: How, says: &[&str]) {
+        let state = lock_of(scene, how, &[]).state;
+        let LockState::CannotRead(why) = &state else {
+            panic!("{scene}: {state:?} is not cannot read");
+        };
+        for words in says {
+            assert!(
+                why.contains(words),
+                "{scene}: {why:?} does not say {words:?}"
+            );
+        }
+    }
+
+    /// GitLab's default: Maintainers push, merge and create tags. The person is one, and so is
+    /// every other Maintainer.
+    #[test]
+    fn gitlabs_default_protection_names_the_maintainers_and_the_person_among_them() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("maintainers", how, &[]).state,
+                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
+            );
+        }
+    }
+
+    /// `merge_access_levels` lets its actors past by merging a request: GitHub's `pull_request`.
+    #[test]
+    fn developers_allowed_to_merge_on_gitlab_bypass_by_merge_request() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("developers_merge", how, &[]).state,
+                with_the_person(vec![
+                    past(main_rule(), role("developer"), BypassMode::PullRequest),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                ])
+            );
+        }
+    }
+
+    /// "No one" names no one, but a Maintainer may still delete a protected ref; the person, a
+    /// Developer, is not past it.
+    #[test]
+    fn gitlab_rules_for_no_one_still_name_the_maintainers_who_may_delete() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("no_one", how, &[]).state,
+                LockState::NotLocked {
+                    open: vec![maintainers(main_rule()), maintainers(tags_rule())],
+                    accepted: Vec::new(),
+                }
+            );
+        }
+    }
+
+    /// A paid tier's rules name users, and who may unprotect: the person by its user id, and
+    /// Admins by `unprotect_access_levels`.
+    #[test]
+    fn a_gitlab_rule_naming_the_person_and_admins_who_may_unprotect_names_both() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("person_user", how, &[]).state,
+                with_the_person(vec![
+                    past(main_rule(), role("admin"), BypassMode::Always),
+                    maintainers(main_rule()),
+                    past(tags_rule(), role("admin"), BypassMode::Always),
+                    maintainers(tags_rule()),
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn another_user_allowed_to_push_on_gitlab_reads_another_bypass_actor() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("other_user", how, &[]).state,
+                with_the_person(vec![
+                    past(
+                        main_rule(),
+                        Actor::User("user 42".to_owned()),
+                        BypassMode::Always
+                    ),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_group_allowed_to_merge_reads_a_team_bypassing_by_merge_request() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("group", how, &[]).state,
+                with_the_person(vec![
+                    past(
+                        main_rule(),
+                        Actor::Team(named(7, "acme-reviewers")),
+                        BypassMode::PullRequest
+                    ),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_deploy_key_allowed_to_push_reads_a_deploy_key_bypass() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("deploy_key", how, &[]).state,
+                with_the_person(vec![
+                    past(main_rule(), Actor::DeployKey(Some(9)), BypassMode::Always),
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_project_with_no_protected_branch_reads_its_default_branch_not_locked() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("default_branch", how, &[]).state,
+                with_the_person(vec![
+                    maintainers(tags_rule()),
+                    Gap::DefaultBranchNotLocked {
+                        branch: "main".to_owned()
+                    },
+                ])
+            );
+        }
+    }
+
+    /// GitLab's `*` runs past a `/`, where GitHub's stops: `release/*` protects
+    /// `release/v1/next` on GitLab.
+    #[test]
+    fn a_gitlab_wildcard_protects_a_publishing_branch_nested_below_it() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("wildcard", how, &["release/v1/next"]).state,
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers((
+                        ruleset(
+                            RulesetId::Id(2),
+                            Level::Repository,
+                            Target::Branch,
+                            "protected branch release/*",
+                        ),
+                        covers(&["refs/heads/release/v1/next"]),
+                    )),
+                    maintainers(tags_rule()),
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn a_publishing_branch_no_gitlab_rule_names_reads_outside() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("publishing", how, &["pages"]).state,
+                with_the_person(vec![
+                    maintainers(main_rule()),
+                    maintainers(tags_rule()),
+                    Gap::PublishingBranchOutside {
+                        branch: "pages".to_owned()
+                    },
+                ])
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_protected_tag_rule_on_some_tags_reads_tags_not_locked() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("tags", how, &[]).state,
+                with_the_person(vec![maintainers(main_rule()), Gap::TagsNotLocked])
+            );
+        }
+    }
+
+    /// GitLab's `**/*` names only tags holding a `/` (its `*` runs past one), so `v1.0` is not
+    /// protected; read with GitHub's meaning, the same text would name every tag.
+    #[test]
+    fn a_gitlab_tag_rule_spelled_like_githubs_every_tag_reads_tags_not_locked() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("tags_nested", how, &[]).state,
+                with_the_person(vec![maintainers(main_rule()), Gap::TagsNotLocked])
+            );
+        }
+    }
+
+    /// The sign-in's role is the higher of its project's and its group's: a Developer of the
+    /// project who is a Maintainer of its group is past a rule for Maintainers.
+    #[test]
+    fn a_sign_in_maintaining_the_group_is_past_a_gitlab_rule_for_maintainers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("group_maintainer", how, &[]).state,
+                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
+            );
+        }
+    }
+
+    /// An instance administrator holds every role, whatever its project role says.
+    #[test]
+    fn an_instance_administrator_is_past_a_gitlab_rule_for_maintainers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("instance_admin", how, &[]).state,
+                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
+            );
+        }
+    }
+
+    /// An Owner (level 50, which no rule lists) holds the Maintainer role and more.
+    #[test]
+    fn a_project_owner_is_past_a_gitlab_rule_for_maintainers() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            assert_eq!(
+                lock_of("owner", how, &[]).state,
+                with_the_person(vec![maintainers(main_rule()), maintainers(tags_rule())])
+            );
+        }
+    }
+
+    /// A list the sign-in may not read is unknown, never "nothing protected".
+    #[test]
+    fn gitlabs_protected_branches_refused_to_the_sign_in_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "branches_refused",
+                how,
+                &["protected branches of acme/app", "403 Forbidden"],
+            );
+        }
+    }
+
+    #[test]
+    fn gitlabs_protected_tags_refused_to_the_sign_in_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "tags_refused",
+                how,
+                &["protected tags of acme/app", "403 Forbidden"],
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_access_level_purlis_does_not_know_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "unknown_level",
+                how,
+                &[MAIN, "an access level purlis does not know: 35"],
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_access_entry_naming_no_one_purlis_knows_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "unknown_entry",
+                how,
+                &[MAIN, "an entry that names no one purlis knows"],
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_rule_missing_a_list_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read("list_missing", how, &[MAIN, "names no merge_access_levels"]);
+        }
+    }
+
+    /// GitLab answers "no one" as an entry of its own, so an empty list is one not shown, never
+    /// "nobody may".
+    #[test]
+    fn a_gitlab_rule_showing_an_empty_list_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "empty_list",
+                how,
+                &[MAIN, "shows its push_access_levels empty"],
+            );
+        }
+    }
+
+    /// Without the sign-in's role, a rule that names a role cannot say whether the person is
+    /// past it.
+    #[test]
+    fn a_gitlab_project_that_names_no_permissions_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "no_permissions",
+                how,
+                &["reading acme/app", "what the sign-in may do"],
+            );
+        }
+    }
+
+    #[test]
+    fn a_gitlab_protected_branch_list_that_fills_every_page_cannot_be_read() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            cannot_read(
+                "page_cap",
+                how,
+                &["protected branches of acme/app", "more than 300 rules"],
+            );
+        }
+    }
+}
+
+/// **One reader** (G6b, #7207, design 7.1): on every recorded lock answer of both forges, the
+/// merge ask shows for a request into a branch the lock covers what the lock says of that
+/// branch. Protects where no gap leaves the branch uncovered, none where one does, and unknown,
+/// in the lock's own words, where the lock cannot be read. The ask reads the same exchanges the
+/// lock row reads, and no other.
+#[test]
+fn the_merge_ask_and_the_lock_status_agree() {
+    purlis_core::unsteered!();
+    for (kind, repo, scenes) in [
+        ("github", REPO, SCENES),
+        ("gitlab", gitlab::REPO, GITLAB_SCENES),
+    ] {
+        for scene in scenes {
+            let publishing = agreeing::publishing(kind, scene);
+            let text = recording(kind, &format!("lock.{scene}"));
+            let forge = Forge::default_of(agreeing::kind(kind));
+            let recorded = Arc::new(Recorded::parse(&text).unwrap());
+            let facts = forge.lock_facts_over(recorded.clone(), &caller(), repo, &publishing);
+            spent(&recorded);
+            let lock = lock::read(&facts, &[]);
+            let base = publishing.first().cloned().unwrap_or_else(|| {
+                facts
+                    .read
+                    .as_ref()
+                    .map(|protection| protection.default_branch.clone())
+                    .unwrap_or_else(|_| "main".to_owned())
+            });
+
+            let asked = agreeing::ask(kind, repo, &text, &base);
+
+            assert_eq!(
+                asked,
+                agreeing::the_lock_says(&lock, &base),
+                "{kind} lock.{scene}: the merge ask into {base} and the lock disagree ({:?})",
+                lock.state
+            );
+        }
+    }
+}
+
+/// The helpers of [`the_merge_ask_and_the_lock_status_agree`].
+mod agreeing {
+    use super::*;
+    use purlis_core::mergehold::Ruleset;
+
+    pub(super) fn kind(kind: &str) -> Kind {
+        match kind {
+            "github" => Kind::GitHub,
+            _ => Kind::GitLab,
+        }
+    }
+
+    /// The publishing branches each scene was recorded with, as its own row reads it.
+    pub(super) fn publishing(kind: &str, scene: &str) -> Vec<String> {
+        let branches: &[&str] = match (kind, scene) {
+            ("github", "publishing") => &["gh-pages"],
+            ("gitlab", "wildcard") => &["release/v1/next"],
+            ("gitlab", "publishing") => &["pages"],
+            _ => &[],
+        };
+        branches.iter().map(|b| (*b).to_owned()).collect()
+    }
+
+    /// What the lock says of `branch`, as the merge ask shows it: the oracle the ask is held to.
+    pub(super) fn the_lock_says(lock: &Lock, branch: &str) -> Ruleset {
+        let gaps: Vec<&Gap> = match &lock.state {
+            LockState::CannotRead(why) => return Ruleset::Unknown(why.clone()),
+            LockState::Locked => Vec::new(),
+            LockState::LockedExcept { accepted } => accepted.iter().collect(),
+            LockState::NotLocked { open, accepted } => open.iter().chain(accepted).collect(),
+        };
+        let leaves = |gap: &&Gap| match gap {
+            Gap::DefaultBranchNotLocked { branch: b }
+            | Gap::PublishingBranchOutside { branch: b } => b == branch,
+            Gap::NotEnforced {
+                uncovered: ProtectedRef::Branch(b),
+                ..
+            }
+            | Gap::ExcludedRef {
+                uncovered: ProtectedRef::Branch(b),
+                ..
+            } => b == branch,
+            _ => false,
+        };
+        if gaps.iter().any(leaves) {
+            Ruleset::None
+        } else {
+            Ruleset::Protects
+        }
+    }
+
+    /// The ruleset a merge ask shows for request 12 of `repo` into `base`, read over the lock
+    /// scene `text` and the request's own read; every exchange of the scene is asked for.
+    pub(super) fn ask(kind: &str, repo: &str, text: &str, base: &str) -> Ruleset {
+        let mut recording: Value = serde_json::from_str(text).unwrap();
+        let request = request(kind, repo, base);
+        recording["exchanges"].as_array_mut().unwrap().push(request);
+        let recorded = Arc::new(Recorded::parse(&recording.to_string()).unwrap());
+        let backend = Forge::default_of(self::kind(kind)).backend_over(recorded.clone());
+
+        let read = purlis_core::mergehold::read(
+            Arc::from(backend),
+            repo,
+            12,
+            std::time::Duration::from_secs(20),
+            40,
+        )
+        .expect("the request's head was read");
+
+        assert_eq!(read.at.base, base);
+        let unspent: Vec<String> = recorded
+            .unspent()
+            .iter()
+            .map(|call| format!("{call:?}"))
+            .collect();
+        assert!(
+            unspent.is_empty(),
+            "the merge ask did not read the lock's exchanges: {unspent:?}"
+        );
+        read.facts.ruleset
+    }
+
+    /// The forge's answer to request 12's read, into `base`.
+    fn request(kind: &str, repo: &str, base: &str) -> Value {
+        let (path, out) = match kind {
+            "github" => (
+                format!("repos/{repo}/pulls/12"),
+                json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
+                       "head": {"sha": SHA},
+                       "base": {"ref": base, "repo": {"allow_merge_commit": true}}}),
+            ),
+            _ => (
+                format!("projects/{}/merge_requests/12", repo.replace('/', "%2F")),
+                json!({"iid": 12, "title": "Add the parser", "author": {"username": "octo"},
+                       "sha": SHA, "target_branch": base}),
+            ),
+        };
+        json!({"call": {"endpoint": {"rest": {"method": null, "path": path}}, "fields": []},
+               "reply": {"code": 0, "out": out.to_string(), "err": "", "status": 200}})
+    }
+}
