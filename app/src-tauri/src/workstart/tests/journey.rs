@@ -51,7 +51,7 @@ use purlis_core::state::{Board, Detail, Event, State};
 use purlis_core::work::log::{Op, append};
 use serde_json::{Value, json};
 
-use super::*;
+use crate::workstart::*;
 use crate::changes::{self, Reach};
 use crate::workcache::{Fill, Reads};
 use crate::workmodel::{self, OpenChat, WorkChat, WorkRow, WorkState, live};

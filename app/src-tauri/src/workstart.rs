@@ -244,6 +244,3 @@ pub(crate) fn closings(
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(all(test, unix))]
-mod journey;

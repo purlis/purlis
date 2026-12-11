@@ -11,6 +11,10 @@ use purlis_core::work::log::{Op, append};
 use super::*;
 use crate::workmodel::{ChatLive, OpenChat};
 
+/// #739's acceptance on GitHub's fake (W16).
+#[cfg(unix)]
+mod journey;
+
 const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
 /// A chat linked to `acme/api#12`.
 const LINKED: &str = "01K6H10000AAAAAAAAAAAAAAAA";
