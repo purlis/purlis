@@ -3,7 +3,12 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  KEPT,
   cappedSaid,
+  changeOf,
+  draftOf,
+  editable,
+  labelsTyped,
   chatSaid,
   chatShows,
   chatStatesSaid,
@@ -19,7 +24,11 @@ import {
 } from "./workRows";
 import {
   CAPPED_WORK,
+  MAY_ALL,
+  MAY_NOTHING,
+  MAY_TRIAGE,
   NO_WORK,
+  PICKER_DETAIL,
   SOME_WORK,
   UNREAD_WORK,
   workChat,
@@ -124,5 +133,61 @@ describe("Start a chat on this, and a linked chat's live state (W15, #739)", () 
     expect(chatStatesSaid(workChat(1, { request: 7 }), "gitlab")).toEqual([
       { state: "request", said: "MR !7 open" },
     ]);
+  });
+});
+
+describe("the detail pane's change (W12, #738)", () => {
+  const item = PICKER_DETAIL.item;
+  const listed = PICKER_DETAIL.milestones;
+
+  it("starts the edit from the item, its milestone chosen by its number", () => {
+    expect(draftOf(item, listed)).toEqual({
+      body: item.body,
+      labels: "ui, picker",
+      milestone: "3",
+    });
+    expect(draftOf({ ...item, milestone: null }, listed).milestone).toBe("");
+    expect(draftOf({ ...item, milestone: "0.9" }, listed).milestone).toBe(KEPT);
+  });
+
+  it("reads typed labels trimmed, each once, none empty", () => {
+    expect(labelsTyped(" ui , bug,, ui ,")).toEqual(["ui", "bug"]);
+    expect(labelsTyped("")).toEqual([]);
+  });
+
+  it("sends nothing where nothing changed, and only what changed", () => {
+    const draft = draftOf(item, listed);
+    expect(changeOf(draft, item, listed, MAY_ALL)).toBeUndefined();
+    expect(changeOf({ ...draft, labels: "ui,  picker " }, item, listed, MAY_ALL)).toBeUndefined();
+    expect(changeOf({ ...draft, labels: "ui, bug" }, item, listed, MAY_ALL)).toEqual({
+      body: null,
+      labels: ["ui", "bug"],
+      milestone: null,
+    });
+    expect(changeOf({ ...draft, milestone: "" }, item, listed, MAY_ALL)).toEqual({
+      body: null,
+      labels: null,
+      milestone: { number: null },
+    });
+    expect(changeOf({ ...draft, milestone: "4", body: "x" }, item, listed, MAY_ALL)).toEqual({
+      body: "x",
+      labels: null,
+      milestone: { number: 4 },
+    });
+  });
+
+  it("never sends a field the person has no rights for", () => {
+    const draft = { body: "x", labels: "bug", milestone: "4" };
+    expect(changeOf(draft, item, listed, MAY_NOTHING)).toBeUndefined();
+    expect(changeOf(draft, item, listed, MAY_TRIAGE)).toEqual({
+      body: null,
+      labels: ["bug"],
+      milestone: { number: 4 },
+    });
+  });
+
+  it("offers the pane's controls only where some right allows one", () => {
+    expect(editable(MAY_NOTHING)).toBe(false);
+    expect(editable(MAY_TRIAGE)).toBe(true);
   });
 });

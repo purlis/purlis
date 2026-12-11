@@ -878,6 +878,8 @@ macro_rules! app_commands {
                 worklinks::chat_work_unlink,
                 worklinks::chat_work_item,
                 workmodel::work_model,
+                workitem::work_item,
+                workitem::save_work_item,
                 memories::memory_read,
                 memories::memory_edit,
                 memories::memory_archive,

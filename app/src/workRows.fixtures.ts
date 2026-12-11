@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { WorkChat, WorkModel, WorkRow } from "./bindings";
+import type { WorkChat, WorkItemDetail, WorkMay, WorkModel, WorkRow } from "./bindings";
 
 /**
  * **Stand-in Work models** (W6, #737), as `work_model` answers them, for the Work view's stories
@@ -10,6 +10,15 @@ import type { WorkChat, WorkModel, WorkRow } from "./bindings";
 
 const API = "github:github.com/acme/api";
 const APP = "gitlab:gitlab.example.com/team/app";
+
+/** Every control of the detail pane offered: the person may push to the repo (W12). */
+export const MAY_ALL: WorkMay = { body: true, labels: true, milestone: true };
+
+/** No control offered: the person has neither push nor triage rights on the repo (W12). */
+export const MAY_NOTHING: WorkMay = { body: false, labels: false, milestone: false };
+
+/** Triage rights alone, on GitHub: labels and milestone, not the description (W12). */
+export const MAY_TRIAGE: WorkMay = { body: false, labels: true, milestone: true };
 
 /** One row of `acme/api`, as the model draws it; `over` changes any field. */
 export function workRow(number: number, over: Partial<WorkRow> = {}): WorkRow {
@@ -28,6 +37,7 @@ export function workRow(number: number, over: Partial<WorkRow> = {}): WorkRow {
     url: `https://github.com/acme/api/issues/${number}`,
     linked: false,
     chats: [],
+    may: MAY_ALL,
     ...over,
   };
 }
@@ -150,4 +160,24 @@ export const LIVE_WORK: WorkModel = {
   open_total: 5,
   closed_total: 0,
   unread: [],
+};
+
+/**
+ * **Issue 12 of `acme/api` as the pane reads it** (W12, #738): its description in Markdown, its
+ * labels and milestone, and the repo's open milestones to move it between.
+ */
+export const PICKER_DETAIL: WorkItemDetail = {
+  item: {
+    title: "Port the picker",
+    body: "The picker still draws its own list.\n\n- Keys stay as they are\n- **Search** keeps its place",
+    labels: ["ui", "picker"],
+    milestone: "1.0",
+    assignees: ["dev-one"],
+    url: "https://github.com/acme/api/issues/12",
+  },
+  milestones: [
+    { number: 3, title: "1.0" },
+    { number: 4, title: "1.1" },
+  ],
+  milestones_trouble: null,
 };
