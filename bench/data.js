@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796976548288,
+  "lastUpdate": 1796977718086,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75600,6 +75600,48 @@ window.BENCHMARK_DATA = {
             "value": 101.159013,
             "unit": "ms",
             "extra": "median of 5 runs: 100.354, 100.973, 101.159, 102.431, 102.998 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "771044e2f88db5f0321635b1eec323bc044d1e4f",
+          "message": "Merge hold: what a press merged is kept, a queued request holds its base, the ask is bound to the lock's gaps (#9463, #9480) (#9493)\n\n* Merge hold: what a press merged is kept, a queued request holds its base, the ask is bound to the lock's gaps (#9463, #9480)\n\n#9463: a merge into another base, or one whose base could not be read\nafter, is kept as an Inbox update and told to the chat; a pressing ask\nstays counted until its press returns; a request in a merge queue or\ntrain refuses a retarget until it lands or leaves; a journey test of the\nrefusal through the route and the plane's merge holds.\n\n#9480: the ask's words say whether the repo's lock covers the base; the\npress is bound to a digest of the lock's gaps; the watch no longer reads\nthe lock where the ask shows one; readiness says what it reads and\npoints at the lock row; lock scenes pinned and covers_branch rows.\n\nCarries the guard oracle's whole-list marker (mergehold.rs is a reader\npath); the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H6T9B1QX11XG57Y6PDJMXB\nPurlis-Persona: steward\n\n* Merge hold: purlis-cli's held-action test shows the lock's gaps too (#9480)\n\nThe facts gained the digest of the lock's gaps; the cli's it test builds\nthem as well.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H6T9B1QX11XG57Y6PDJMXB\nPurlis-Persona: steward\n\n* Recorded behaviour: doctor's readiness hint names the check by what it reads (#9480)\n\nThe branch check is now \"Merges into the default branch gated by a\nrule\" and points at the lock row, so the doctor scenario\ndoctor-a-plane-that-can-clone-its-own-repo-without-discover moves on\npurpose: its hint says the new title and detail. Re-recorded by hand\nfrom CI's replay (a sandboxed chat cannot copy the fixture plane).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H6T9B1QX11XG57Y6PDJMXB\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (part of #9463/#9480's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H6T9B1QX11XG57Y6PDJMXB\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker again, for the pictures' round (part of #9463/#9480's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HSF93RFWVZ8FJXFKQQFZYR\nPurlis-Persona: steward\n\n* Stories: the merge ask's pictures say the repo's lock does not cover main (#9480)\n\nDrawn by #9493's own stories run 48724301295 and pulled with story-baselines-pull.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HSF93RFWVZ8FJXFKQQFZYR\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (part of #9463/#9480's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HSF93RFWVZ8FJXFKQQFZYR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T07:40:03Z",
+          "tree_id": "4f34b1ae4143a67a46300d54d0b732c77eb03c4a",
+          "url": "https://github.com/purlis/purlis/commit/771044e2f88db5f0321635b1eec323bc044d1e4f"
+        },
+        "date": 1796977707446,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7184925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.694, 0.711, 0.718, 0.722, 0.729 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4482135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.245, 16.421, 16.448, 16.628, 16.715 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.79368600000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.142, 101.531, 101.794, 102.087, 102.421 ms"
           }
         ]
       }
