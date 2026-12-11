@@ -1,10 +1,11 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ListTodo, TriangleAlert } from "lucide-react";
 import { commands, type PlaneId, type WorkModel } from "./bindings";
+import { WorkItemPane, type ItemSaid } from "./WorkItemPane";
 import { Badge } from "./ui/badge/Badge";
 import { Button } from "./ui/button/Button";
 import { EmptyState } from "./ui/empty-state/EmptyState";
@@ -72,6 +73,10 @@ export function forgetWorkShown(): void {
  * item: the chat starts on a branch named after the issue, linked to it (`start_chat_on_item`).
  * Each linked chat's card shows its live state, as the model says it: running, needs you, its
  * request open and its CI failing.
+ *
+ * **A row opens its item's detail pane** (W12, #738; `WorkItemPane`): the item read from its forge
+ * (`work_item`), with its description, and the person's change to it saved there on their press
+ * of Save (`save_work_item`), each control drawn only where the person has rights for it.
  */
 export function WorkView({
   plane,
@@ -92,6 +97,10 @@ export function WorkView({
   const [said, setSaid] = useState<WorkSaid>();
   const [shown, setShown] = useState<WorkShown>(() => shownIn(plane, workspace));
   const [again, setAgain] = useState(0);
+  const [opened, setOpened] = useState<string>();
+  // The pane's answer, with the ask it answers: one for another ask reads as not yet answered.
+  const [item, setItem] = useState<{ asked: string; said: ItemSaid }>();
+  const [itemAgain, setItemAgain] = useState(0);
   const focused = useWindowFocused();
   useWhileShown(WORK_READ_AGAIN_MS, () => setAgain((was) => was + 1));
   // **One ask at a time**: returning to the window says so three ways at once (shown again, the
@@ -121,6 +130,32 @@ export function WorkView({
         asking.current = false;
       });
   }, [plane, workspace, changed, focused, again]);
+  const row =
+    said !== undefined && "read" in said
+      ? said.read.rows.find((one) => one.key === opened)
+      : undefined;
+  // What the person may change of it, as a word: rights the fill read since change what the read
+  // asks (the milestones are read only where the item can be moved between them).
+  const rights = row === undefined ? "" : `${row.may.body}${row.may.labels}${row.may.milestone}`;
+  // The opened item, read from its forge when it is opened, when the rights it is drawn by change
+  // and when Try again asks: never on the minute's ask, which reads only what is kept.
+  const asked = `${opened ?? ""}\u0000${rights}\u0000${itemAgain}`;
+  useEffect(() => {
+    if (opened === undefined) return;
+    let current = true;
+    const answered = (said: ItemSaid) => {
+      if (current) setItem({ asked, said });
+    };
+    void commands
+      .workItem(plane, workspace, opened)
+      .then((answer) =>
+        answered(answer.status === "error" ? { trouble: answer.error } : { read: answer.data }),
+      )
+      .catch((err: unknown) => answered({ trouble: String(err) }));
+    return () => {
+      current = false;
+    };
+  }, [plane, workspace, opened, asked]);
   return (
     <WorkList
       workspace={workspace}
@@ -130,10 +165,27 @@ export function WorkView({
         SHOWN.set(shownKey(plane, workspace), to);
         setShown(to);
       }}
-      onOpen={(url) => void openUrl(url).catch(() => undefined)}
+      onOpen={(key) => setOpened(key)}
       onShowChat={onShowChat}
       onStartChat={onStartChat}
       onAgain={() => setAgain((was) => was + 1)}
+      detail={
+        row === undefined ? undefined : (
+          <WorkItemPane
+            key={row.key}
+            row={row}
+            said={item?.asked === asked ? item.said : undefined}
+            onSave={async (change) => {
+              const answer = await commands.saveWorkItem(plane, workspace, row.key, change);
+              return answer.status === "error" ? { trouble: answer.error } : { saved: answer.data };
+            }}
+            onClose={() => setOpened(undefined)}
+            onOpen={(url) => void openUrl(url).catch(() => undefined)}
+            onShowChat={onShowChat}
+            onAgain={() => setItemAgain((was) => was + 1)}
+          />
+        )
+      }
     />
   );
 }
@@ -158,15 +210,18 @@ export function WorkList({
   onShowChat,
   onStartChat,
   onAgain,
+  detail,
 }: {
   workspace: string;
   said: WorkSaid;
   shown: WorkShown;
   onShown: (shown: WorkShown) => void;
-  /** Open an item's page on its forge. */
-  onOpen: (url: string) => void;
+  /** Open the detail pane of the item `key` (W12). */
+  onOpen: (key: string) => void;
   /** Bring the chat in `session` to the front. */
   onShowChat: (session: number) => void;
+  /** The opened item's detail pane, drawn beside the list (W12). */
+  detail?: ReactNode;
   /** Open the picker for a chat on the item `key` (W15): an open issue's row offers it. */
   onStartChat?: (key: string) => void;
   /** Ask for the model again, after a refusal. */
@@ -220,93 +275,96 @@ export function WorkList({
           {unread}
         </p>
       )}
-      {rows.length === 0 ? (
-        <EmptyState
-          variant="panel"
-          headline={shown === "open" ? "No open items" : "No closed items"}
-          testid="work-none-shown"
-        />
-      ) : (
-        <Table aria-label={`Work in ${workspace}`} className="work-list">
-          <TableHeader>
-            <TableColumn isRowHeader>Title</TableColumn>
-            <TableColumn>Item</TableColumn>
-            <TableColumn>State</TableColumn>
-            <TableColumn>Labels</TableColumn>
-            <TableColumn>Milestone</TableColumn>
-            <TableColumn>Assignees</TableColumn>
-            <TableColumn>Chats</TableColumn>
-            <TableColumn>Updated</TableColumn>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row) => (
-              <TableRow
-                key={row.key}
-                id={row.key}
-                textValue={row.title}
-                data-testid={`work-${keySaid(row)}`}
-                onAction={() => onOpen(row.url)}
-              >
-                <TableCell>{row.title}</TableCell>
-                <TableCell textValue={keySaid(row)}>
-                  <span className="work-item">
-                    {keySaid(row)}
-                    <Badge data-visibility={row.visibility ?? "unknown"}>
-                      {visibilitySaid(row.visibility)}
-                    </Badge>
-                  </span>
-                </TableCell>
-                <TableCell>{row.kind === "epic" ? `${row.state} epic` : row.state}</TableCell>
-                <TableCell>{row.labels.join(", ")}</TableCell>
-                <TableCell>{milestoneSaid(row)}</TableCell>
-                <TableCell>{row.assignees.join(", ")}</TableCell>
-                <TableCell textValue={row.chats.map(chatSaid).join(", ")}>
-                  <span className="work-chats">
-                    {row.chats.map((chat) => (
-                      <span key={chat.id} className="work-chat">
-                        {chatShows(chat) ? (
-                          <Button
-                            size="sm"
-                            variant="quiet-link"
-                            aria-label={`Show the chat ${chatSaid(chat)}`}
-                            onPress={() => onShowChat(chat.session)}
-                          >
-                            {chatSaid(chat)}
-                          </Button>
-                        ) : (
-                          <span className="ui-text-secondary">{chatSaid(chat)}</span>
-                        )}
-                        {chatStatesSaid(chat, row.forge).map(({ state, said }) => (
-                          <Badge
-                            key={state}
-                            data-chat-state={state}
-                            variant={
-                              state === "needs-you" || state === "ci-red" ? "waiting" : "neutral"
-                            }
-                          >
-                            {said}
-                          </Badge>
-                        ))}
-                      </span>
-                    ))}
-                    {onStartChat !== undefined && startable(row) && (
-                      <Button
-                        size="sm"
-                        variant="quiet-link"
-                        aria-label={`Start a chat on this: ${keySaid(row)}`}
-                        onPress={() => onStartChat(row.key)}
-                      >
-                        Start a chat on this
-                      </Button>
-                    )}
-                  </span>
-                </TableCell>
-                <TableCell>{updatedSaid(row.updated_at)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <div className="work-split">
+        {rows.length === 0 ? (
+          <EmptyState
+            variant="panel"
+            headline={shown === "open" ? "No open items" : "No closed items"}
+            testid="work-none-shown"
+          />
+        ) : (
+          <Table aria-label={`Work in ${workspace}`} className="work-list">
+            <TableHeader>
+              <TableColumn isRowHeader>Title</TableColumn>
+              <TableColumn>Item</TableColumn>
+              <TableColumn>State</TableColumn>
+              <TableColumn>Labels</TableColumn>
+              <TableColumn>Milestone</TableColumn>
+              <TableColumn>Assignees</TableColumn>
+              <TableColumn>Chats</TableColumn>
+              <TableColumn>Updated</TableColumn>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => (
+                <TableRow
+                  key={row.key}
+                  id={row.key}
+                  textValue={row.title}
+                  data-testid={`work-${keySaid(row)}`}
+                  onAction={() => onOpen(row.key)}
+                >
+                  <TableCell>{row.title}</TableCell>
+                  <TableCell textValue={keySaid(row)}>
+                    <span className="work-item">
+                      {keySaid(row)}
+                      <Badge data-visibility={row.visibility ?? "unknown"}>
+                        {visibilitySaid(row.visibility)}
+                      </Badge>
+                    </span>
+                  </TableCell>
+                  <TableCell>{row.kind === "epic" ? `${row.state} epic` : row.state}</TableCell>
+                  <TableCell>{row.labels.join(", ")}</TableCell>
+                  <TableCell>{milestoneSaid(row)}</TableCell>
+                  <TableCell>{row.assignees.join(", ")}</TableCell>
+                  <TableCell textValue={row.chats.map(chatSaid).join(", ")}>
+                    <span className="work-chats">
+                      {row.chats.map((chat) => (
+                        <span key={chat.id} className="work-chat">
+                          {chatShows(chat) ? (
+                            <Button
+                              size="sm"
+                              variant="quiet-link"
+                              aria-label={`Show the chat ${chatSaid(chat)}`}
+                              onPress={() => onShowChat(chat.session)}
+                            >
+                              {chatSaid(chat)}
+                            </Button>
+                          ) : (
+                            <span className="ui-text-secondary">{chatSaid(chat)}</span>
+                          )}
+                          {chatStatesSaid(chat, row.forge).map(({ state, said }) => (
+                            <Badge
+                              key={state}
+                              data-chat-state={state}
+                              variant={
+                                state === "needs-you" || state === "ci-red" ? "waiting" : "neutral"
+                              }
+                            >
+                              {said}
+                            </Badge>
+                          ))}
+                        </span>
+                      ))}
+                      {onStartChat !== undefined && startable(row) && (
+                        <Button
+                          size="sm"
+                          variant="quiet-link"
+                          aria-label={`Start a chat on this: ${keySaid(row)}`}
+                          onPress={() => onStartChat(row.key)}
+                        >
+                          Start a chat on this
+                        </Button>
+                      )}
+                    </span>
+                  </TableCell>
+                  <TableCell>{updatedSaid(row.updated_at)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        {detail}
+      </div>
     </>
   );
 }

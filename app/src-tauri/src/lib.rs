@@ -319,6 +319,7 @@ mod windowevents;
 mod windowprefs;
 mod windows;
 mod workcache;
+mod workitem;
 mod worklinks;
 mod workmodel;
 mod workspaces;
