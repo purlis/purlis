@@ -6,11 +6,11 @@
 //! meets a fault goes through the window's own send, real git at both ends. Each fault is one
 //! call:
 //!
-//! - [`Faults::cuts_after`] ends the runner's link once that many more bytes have gone toward
-//!   the runner, and [`Faults::cuts_the_link`] ends it now;
-//! - [`Faults::cuts_the_link`] alone leaves the relay linking again,
-//!   [`Faults::still_linking_because`] tells it why, and [`Faults::links_again`] brings up a new
-//!   link, which the relay carries over to and tells the window `link_back`;
+//! - [`Faults::cuts_after`] ends the link that carries the runner that many more bytes;
+//! - [`Faults::cuts_the_link`] ends every link now and leaves the runner down, so the relay links
+//!   again and a link it makes for a window that comes after is down too, until
+//!   [`Faults::links_again`] brings up a new link, which the relay carries over to and tells the
+//!   window `link_back`; [`Faults::still_linking_because`] tells the relay why meanwhile;
 //! - [`Faults::runner_stops`] ends the link as a runner that stopped would, and the window's
 //!   send asks the connector ([`Faults::connector`]) how it stands, as Docker's `inspect` says
 //!   it ([`purlis_core::dockerpool::stopped`]);
@@ -83,6 +83,13 @@ const SAYS_NOT_ANSWERED: Version = Version {
 /// No cut: what [`Faults::cuts_after`] holds until a test sets one.
 const NO_CUT: u64 = u64::MAX;
 
+/// **Whether the runner's links are down**, and the last reason the relay was told why.
+#[derive(Default)]
+struct Downed {
+    is: bool,
+    because: Option<String>,
+}
+
 /// One window's links to the runner, as the relay keeps them: where it is told of each, and what
 /// cuts the one that is up.
 struct Kept {
@@ -99,6 +106,9 @@ pub(super) struct Faults {
     /// carrying them is cut: [`NO_CUT`] where none is set.
     left: Arc<AtomicU64>,
     kept: Mutex<Vec<Kept>>,
+    /// Down since [`Faults::cuts_the_link`] until [`Faults::links_again`]: a link the relay makes
+    /// meanwhile is told down, in the last reason told ([`Faults::still_linking_because`]).
+    down: Mutex<Downed>,
     stands: Mutex<Stands>,
     /// How many times the window asked the connector how the runner stands.
     asked: AtomicUsize,
@@ -111,6 +121,7 @@ impl Faults {
             peer,
             left: Arc::new(AtomicU64::new(NO_CUT)),
             kept: Mutex::new(Vec::new()),
+            down: Mutex::new(Downed::default()),
             stands: Mutex::new(Stands::Running),
             asked: AtomicUsize::new(0),
         })
@@ -133,11 +144,26 @@ impl Faults {
                     kept.len() - 1
                 };
                 let faults = Arc::clone(&faults);
-                tokio::spawn(async move { faults.link_up(at).await });
+                tokio::spawn(async move { faults.links_or_says_down(at).await });
                 Links::told_by(links)
             })),
             says_not_answered: relay >= SAYS_NOT_ANSWERED,
         }
+    }
+
+    /// **The first link for the window's link `at`**: up, unless the runner is down
+    /// ([`Faults::cuts_the_link`]), when the relay is told so, in the last reason it was told.
+    async fn links_or_says_down(&self, at: usize) {
+        let down = {
+            let down = self.down.lock().unwrap();
+            down.is.then(|| down.because.clone())
+        };
+        let Some(because) = down else {
+            return self.link_up(at).await;
+        };
+        let told = self.kept.lock().unwrap()[at].told.clone();
+        let because = because.unwrap_or_else(|| "the runner's link was cut".to_owned());
+        let _ = told.send(Linked::Down(Down::because(&because))).await;
     }
 
     /// A new link from the relay to the runner for the window's link `at`, through a line this
@@ -162,9 +188,10 @@ impl Faults {
         let _ = told.send(Linked::Up(Box::new(link))).await;
     }
 
-    /// **The runner's links end once `bytes` more have gone toward the runner**, over any of
-    /// them: what each carries, its framing and every command with the bundles. The cut is
-    /// spent once it ends a link: a link that comes up after it is cut by nothing.
+    /// **The link that carries the runner `bytes` more ends**, counted over all of them: what
+    /// each carries, its framing and every command with the bundles. Only that line ends; the
+    /// others stay up. The cut is spent once it ends a link: a link that comes up after it is cut
+    /// by nothing.
     pub(super) fn cuts_after(&self, bytes: u64) {
         self.left.store(bytes, Ordering::SeqCst);
     }
@@ -172,6 +199,7 @@ impl Faults {
     /// **The runner's links end now**, and the relay is left linking again until
     /// [`Faults::links_again`].
     pub(super) fn cuts_the_link(&self) {
+        self.down.lock().unwrap().is = true;
         for kept in self.kept.lock().unwrap().iter() {
             kept.cut.notify_one();
         }
@@ -180,6 +208,7 @@ impl Faults {
     /// **The relay is told why it is linking again**, as a kept link tells it of a try that
     /// failed: the window hears it in `link_down`.
     pub(super) async fn still_linking_because(&self, why: &str) {
+        self.down.lock().unwrap().because = Some(why.to_owned());
         let told: Vec<_> = self
             .kept
             .lock()
@@ -195,6 +224,7 @@ impl Faults {
     /// **A new link to the runner comes up for each window's link**: the relay carries it over
     /// to it, and tells the window `link_back`.
     pub(super) async fn links_again(&self) {
+        *self.down.lock().unwrap() = Downed::default();
         let links = {
             let mut kept = self.kept.lock().unwrap();
             for kept in kept.iter_mut() {
@@ -310,19 +340,31 @@ async fn a_line(
         loop {
             let read = match from_relay.read(&mut chunk).await {
                 Ok(0) | Err(_) => return,
-                Ok(read) => read as u64,
+                Ok(read) => read,
             };
+            let wanted = read as u64;
             // Taken from what is left in one step, so lines that carry bytes at once never
             // take more than it holds between them. The cut it makes spends it: what is left goes
             // back to no cut in that step, so a link brought up again is cut by nothing.
             let before = left.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-                (left != NO_CUT).then(|| if left <= read { NO_CUT } else { left - read })
+                (left != NO_CUT).then(|| {
+                    if left <= wanted {
+                        NO_CUT
+                    } else {
+                        left - wanted
+                    }
+                })
             });
-            let may = before.map_or(read, |before| before.min(read));
-            if to_runner.write_all(&chunk[..may as usize]).await.is_err() {
+            let cut = before.is_ok_and(|before| before <= wanted);
+            let may = match before {
+                // At most `read`, so it is a `usize`.
+                Ok(before) if cut => before as usize,
+                _ => read,
+            };
+            if to_runner.write_all(&chunk[..may]).await.is_err() {
                 return;
             }
-            if before.is_ok_and(|before| before == may) {
+            if cut {
                 return;
             }
         }

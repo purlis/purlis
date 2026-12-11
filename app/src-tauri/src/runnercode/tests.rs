@@ -274,7 +274,16 @@ impl purlis_host::Code for Counting {
 /// running on, so a gate never opened would otherwise leave its test waiting for ever. Past that
 /// the work goes on, and the test fails on its answer.
 #[derive(Clone, Default)]
-struct Gate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+struct Gate {
+    at: Arc<GateAt>,
+}
+
+/// What a [`Gate`] holds: whether it is shut, and where work waiting at it is told it opened.
+#[derive(Default)]
+struct GateAt {
+    shut: std::sync::Mutex<bool>,
+    opened: std::sync::Condvar,
+}
 
 /// The longest work waits at a shut [`Gate`], in the machine's own time.
 const HELD_AT_MOST: std::time::Duration = std::time::Duration::from_secs(10);
@@ -286,19 +295,19 @@ const ON_THE_WINDOW_AT_MOST: std::time::Duration = std::time::Duration::from_sec
 
 impl Gate {
     fn shut(&self) {
-        *self.0.0.lock().unwrap() = true;
+        *self.at.shut.lock().unwrap() = true;
     }
 
     fn open(&self) {
-        *self.0.0.lock().unwrap() = false;
-        self.0.1.notify_all();
+        *self.at.shut.lock().unwrap() = false;
+        self.at.opened.notify_all();
     }
 
     fn wait(&self) {
-        let shut = self.0.0.lock().unwrap();
+        let shut = self.at.shut.lock().unwrap();
         let _ = self
-            .0
-            .1
+            .at
+            .opened
             .wait_timeout_while(shut, HELD_AT_MOST, |shut| *shut)
             .unwrap();
     }
@@ -324,7 +333,6 @@ enum Runs {
 /// the runner's links in the test's hands ([`faults::Faults`], #9344): the window sends as it
 /// does, through `HostedSessions`, and every fault is met by that send.
 struct World {
-    _dir: tempfile::TempDir,
     root: PathBuf,
     projects: PathBuf,
     sessions: HostedSessions,
@@ -341,6 +349,9 @@ struct World {
     /// A take held as the test ends is let go, so the runtime's end does not wait on it.
     _lets_go: OpensAtTheEnd,
     runs: Runs,
+    /// Dropped last, once a held take is let go and the runtime has ended, so nothing still at
+    /// work finds its folders gone.
+    _dir: tempfile::TempDir,
 }
 
 /// A chat's fresh runner of pool `builds`, by the name a link reaches it by.
@@ -484,7 +495,9 @@ impl World {
     /// It ends the test's process if it has not returned within [`ON_THE_WINDOW_AT_MOST`] of real
     /// time: while it runs paused time does not move on by itself, so a relay that never answers
     /// would otherwise hold the test until its runner gives up on it, and a blocking thread that
-    /// never returns holds the runtime's end too, so a panic alone would not end it.
+    /// never returns holds the runtime's end too, so a panic alone would not end it. Under
+    /// `cargo nextest` that ends this test alone; under plain `cargo test` it ends the whole test
+    /// binary, every other test in it with it.
     fn on_the_window<T: Send + 'static>(
         self: &Arc<Self>,
         does: impl FnOnce(&World) -> T + Send + 'static,

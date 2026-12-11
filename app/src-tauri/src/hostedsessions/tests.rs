@@ -88,25 +88,16 @@ async fn a_bare_link_answered_as<H: session::Host>(
     hosting: H,
     speaks: purlis_session_protocol::version::Speaks,
 ) -> Result<Link, String> {
-    use purlis_session_protocol::auth::{Credentials, Scope};
-    use purlis_session_protocol::link;
-
-    static HELD: std::sync::LazyLock<Credentials> =
-        std::sync::LazyLock::new(|| Credentials::mint().expect("credentials"));
-
     let (windows_end, hosts_end) = tokio::io::duplex(1 << 20);
-    let (client, served) = tokio::join!(
-        link::connect(
-            windows_end,
-            session::speaks(),
-            Scope::LocalUi,
-            HELD.of(Scope::LocalUi)
-        ),
-        link::serve_any(hosts_end, speaks, &HELD)
-    );
-    let served = served.map_err(|why| why.to_string())?;
-    tokio::spawn(session::serve(served, hosting, None));
-    client.map_err(|why| why.to_string())
+    a_bare_link_speaking(
+        windows_end,
+        hosts_end,
+        hosting,
+        || {},
+        session::speaks(),
+        speaks,
+    )
+    .await
 }
 
 /// [`in_memory`], whose links to a pool's runner reach `runner` (#2050): as a window whose host
@@ -323,16 +314,26 @@ async fn a_bare_link_over_then<H: session::Host>(
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
 ) -> Result<Link, String> {
-    a_bare_link_speaking(windows_end, hosts_end, hosting, closed, session::speaks()).await
+    a_bare_link_speaking(
+        windows_end,
+        hosts_end,
+        hosting,
+        closed,
+        session::speaks(),
+        session::speaks(),
+    )
+    .await
 }
 
-/// [`a_bare_link_over_then`], the window speaking `speaks`: an older window's link.
+/// [`a_bare_link_over_then`], the window speaking `speaks` and the host answering as `answers`:
+/// an older window's link, or one to an older host.
 async fn a_bare_link_speaking<H: session::Host>(
     windows_end: tokio::io::DuplexStream,
     hosts_end: tokio::io::DuplexStream,
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
     speaks: purlis_session_protocol::version::Speaks,
+    answers: purlis_session_protocol::version::Speaks,
 ) -> Result<Link, String> {
     use purlis_session_protocol::auth::{Credentials, Scope};
     use purlis_session_protocol::link;
@@ -342,7 +343,7 @@ async fn a_bare_link_speaking<H: session::Host>(
 
     let (client, served) = tokio::join!(
         link::connect(windows_end, speaks, Scope::LocalUi, HELD.of(Scope::LocalUi)),
-        link::serve_any(hosts_end, session::speaks(), &HELD)
+        link::serve_any(hosts_end, answers, &HELD)
     );
     let served = served.map_err(|why| why.to_string())?;
     tokio::spawn(async move {
@@ -5558,6 +5559,7 @@ fn a_link_to_an_older_host_lists_not_all_it_holds() {
                 Hosting::running_with(ComposesNothing, StandIns::default()),
                 || {},
                 older,
+                session::speaks(),
             )
             .await?;
             HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
