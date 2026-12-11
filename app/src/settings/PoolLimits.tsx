@@ -225,7 +225,7 @@ function CodeFile({ pool, file }: { pool: string; file: PoolCodeFile }) {
   };
   if (file.state === "newer") {
     return put ? null : (
-      <Notice cause="pool-code-file-newer" tone="news" onDismiss={() => setPut(true)}>
+      <Notice cause={`pool-code-file-newer:${pool}`} tone="news" onDismiss={() => setPut(true)}>
         A newer purlis wrote this machine's code settings, so this one uses the settings it knows
         and leaves the rest as they are. It never resets them: update purlis to use them all.
       </Notice>
@@ -234,7 +234,7 @@ function CodeFile({ pool, file }: { pool: string; file: PoolCodeFile }) {
   return (
     <>
       <Notice
-        cause="pool-code-file-unreadable"
+        cause={`pool-code-file-unreadable:${pool}`}
         tone="trouble"
         fixes={[
           {
@@ -244,11 +244,11 @@ function CodeFile({ pool, file }: { pool: string; file: PoolCodeFile }) {
           },
         ]}
       >
-        {`This machine's code settings could not be read, so every pool sends code on its safe settings: ${file.why}. Reset writes them anew, with every pool on its defaults.`}
+        {`purlis could not read pool-code.json: ${file.why}. Every pool sends code on its safe values until Reset writes the file anew, with every pool on its defaults.`}
       </Notice>
       {why !== undefined && (
         <Notice
-          cause="pool-code-reset-failed"
+          cause={`pool-code-reset-failed:${pool}`}
           tone="trouble"
           fixes={[{ label: "Try again", onPress: () => void reset(), busy: resetting }]}
           onDismiss={() => setWhy(undefined)}

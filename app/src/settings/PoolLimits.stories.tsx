@@ -472,13 +472,13 @@ export const CodeFileUnreadable: Story = {
     code: {
       file: {
         state: "unreadable",
-        why: "pool-code.json is not as purlis writes it",
+        why: "pool-code.json may be read or written by others (mode 644)",
       },
     },
   },
   play: async ({ canvas, userEvent }) => {
     const code = await openCode(canvas);
-    await within(code).findByText(/code settings could not be read/);
+    await within(code).findByText(/purlis could not read pool-code.json/);
     const reset = within(code).getByRole("button", { name: "Reset code settings" });
     reset.focus();
     await untilFocused(() => reset, "the file's Reset");
@@ -494,7 +494,7 @@ export const CodeFileReset: Story = {
     code: {
       file: {
         state: "unreadable",
-        why: "pool-code.json is not as purlis writes it",
+        why: "it is not as purlis writes it",
       },
     },
   },
@@ -505,7 +505,7 @@ export const CodeFileReset: Story = {
     await untilFocused(() => reset, "the file's Reset");
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
-      expect(within(code).queryByText(/code settings could not be read/)).toBeNull(),
+      expect(within(code).queryByText(/purlis could not read pool-code.json/)).toBeNull(),
     );
   },
 };

@@ -1333,19 +1333,15 @@ pub enum PoolCodeFile {
     Newer,
 }
 
-/// The Code group of `page` says what became of the file of code settings, `file`.
-fn with_code_file(mut page: PoolLimitsPage, file: &purlis_core::poolcode::File) -> PoolLimitsPage {
+/// What the Code group says of the file of code settings, `file`: nothing where this purlis
+/// reads it all.
+fn code_file_said(file: &purlis_core::poolcode::File) -> Option<PoolCodeFile> {
     use purlis_core::poolcode::File;
-    let said = match file {
-        File::Absent | File::Read => return page,
-        File::Unreadable(why) => PoolCodeFile::Unreadable { why: why.clone() },
-        File::Newer { .. } => PoolCodeFile::Newer,
-    };
-    let code = purlis_core::poollimits::Group::Code.plain();
-    if let Some(group) = page.groups.iter_mut().find(|group| group.label == code) {
-        group.code_file = Some(said);
+    match file {
+        File::Absent | File::Read => None,
+        File::Unreadable(why) => Some(PoolCodeFile::Unreadable { why: why.clone() }),
+        File::Newer { .. } => Some(PoolCodeFile::Newer),
     }
-    page
 }
 
 /// **A pool's limits, as its page draws them** (#4285): whatever the core's list holds, by group,
@@ -1360,12 +1356,14 @@ pub struct PoolLimitsPage {
 }
 
 /// What the page draws of the values `chosen`: a limit shaping a runner only on a pool whose runner
-/// this machine makes (`docker`), and the limits in `waiting`.
+/// this machine makes (`docker`), the limits in `waiting`, and on the Code group what became of
+/// the file of code settings, `code_file`.
 fn limits_shown(
     chosen: &purlis_core::poollimits::Chosen,
     refused: &[purlis_core::poollimits::RefusedValue],
     docker: bool,
     waiting: &[purlis_core::poollimits::LimitId],
+    code_file: Option<&PoolCodeFile>,
 ) -> PoolLimitsPage {
     use purlis_core::poollimits::{Group, Limit, all};
     let number = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
@@ -1408,7 +1406,7 @@ fn limits_shown(
                 help: group.help().to_owned(),
                 applies: same.then(|| first.takes_effect.said().to_owned()),
                 limits: held.iter().map(|limit| row(limit, !same)).collect(),
-                code_file: None,
+                code_file: (group == Group::Code).then(|| code_file.cloned()).flatten(),
             })
         })
         .collect();
@@ -1445,10 +1443,13 @@ pub async fn pool_limits(pool: String) -> Result<PoolLimitsPage, String> {
         let said = |why: purlis_core::runners::Refused| why.to_string();
         let held = purlis_core::runners::limits_held_of(&config, &pool).map_err(said)?;
         let waiting = purlis_core::runners::changes_waiting(&config, &pool).map_err(said)?;
-        let page = limits_shown(&held.chosen, &held.refused, held.docker, &waiting);
-        Ok(with_code_file(
-            page,
-            &purlis_core::poolcode::read(&config).file,
+        let code_file = code_file_said(&purlis_core::poolcode::read(&config).file);
+        Ok(limits_shown(
+            &held.chosen,
+            &held.refused,
+            held.docker,
+            &waiting,
+            code_file.as_ref(),
         ))
     })
     .await

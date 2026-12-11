@@ -158,18 +158,20 @@ pub enum PoolCommand {
     /// every pool on its defaults, or else this pool's code settings return to their defaults.
     ///
     /// In a chat it shows purlis's defaults, never the pool's values, and changes nothing: a chat
-    /// sets no code setting. The Pool page in the window sets them, or this command run outside
-    /// purlis.
+    /// sets no code setting. The Code group on the Pool page sets them, or this command run
+    /// outside purlis.
     Code {
-        /// The pool's name, then what to change, if anything: `--reset`.
-        #[arg(
-            value_name = "POOL",
-            required = true,
-            num_args = 1..,
-            trailing_var_arg = true,
-            allow_hyphen_values = true
-        )]
-        words: Vec<String>,
+        /// The pool's name.
+        #[arg(value_name = "POOL")]
+        pool: String,
+        /// Return the pool's code settings to their defaults. Where this machine's file of code
+        /// settings cannot be read, it is written anew, every pool on its defaults.
+        #[arg(long)]
+        reset: bool,
+        /// Whatever else follows the pool's name: no form takes it in this purlis, and a chat
+        /// is refused it before a word of it is read.
+        #[arg(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
     },
     /// Set one of a pool's limits, or return it to the default with `--reset`.
     ///
@@ -338,11 +340,14 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
         }
         // Refused before a word of it is read: a chat sets no code setting, and proposes none
         // (D3 of code to runners, #9343).
-        PoolCommand::Code { words } if in_a_chat && words.len() > 1 => Err(format!(
-            "A pool's code settings are the person's to change, and a chat changes none, so \
-             nothing was changed or proposed. They are set on the Pool page in the window. {}",
-            outside_purlis()
-        )),
+        PoolCommand::Code { reset, rest, .. } if in_a_chat && (*reset || !rest.is_empty()) => {
+            Err(format!(
+                "A pool's code settings are the person's to change, and a chat changes none, so \
+                 nothing was changed or proposed. They are set in the Code group on the Pool page \
+                 in the window. {}",
+                outside_purlis()
+            ))
+        }
         // The file of code settings is denied to a chat, and so is the pool's file of limits.
         PoolCommand::Code { .. } if in_a_chat => {
             for line in code_lines(&poolcode::defaults()) {
@@ -354,7 +359,7 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             );
             Ok(0)
         }
-        PoolCommand::Code { words } => code(&config()?, words),
+        PoolCommand::Code { pool, reset, rest } => code(&config()?, pool, *reset, rest),
         // A chat can't read the pool's file, so it is told what can be asked for, and no value.
         PoolCommand::Limits { json, .. } if in_a_chat => {
             let held = runners::PoolLimitsHeld {
@@ -462,7 +467,7 @@ fn writes_a_pool(command: &PoolCommand) -> bool {
         | PoolCommand::Limit { .. } => true,
         PoolCommand::LeftBehind { remove } => *remove,
         // Whatever follows the pool's name changes its code settings.
-        PoolCommand::Code { words } => words.len() > 1,
+        PoolCommand::Code { reset, rest, .. } => *reset || !rest.is_empty(),
         PoolCommand::Limits { .. }
         | PoolCommand::Setup { .. }
         | PoolCommand::Doctor { .. }
@@ -785,22 +790,16 @@ fn saved_said(
 }
 
 /// **`purlis pool code <pool>`, and `--reset`**, outside a chat (#9343).
-fn code(config: &std::path::Path, words: &[String]) -> Result<u8, String> {
-    let (pool, asked) = match words {
-        [pool] => (pool, None),
-        [pool, rest @ ..] => (pool, Some(rest)),
-        [] => return Err("name the pool: `purlis pool code <pool>`".to_owned()),
-    };
-    match asked {
-        None => {}
-        Some([reset]) if reset == "--reset" => return code_reset(config, pool),
-        Some(rest) => {
-            return Err(format!(
-                "`purlis pool code` takes a pool's name and `--reset` in this purlis, not {}. A \
-                 pool's code settings arrive with what they change.",
-                purlis_core::shown::short(&rest.join(" "))
-            ));
-        }
+fn code(config: &std::path::Path, pool: &str, reset: bool, rest: &[String]) -> Result<u8, String> {
+    if !rest.is_empty() {
+        return Err(format!(
+            "`purlis pool code` takes a pool's name and `--reset` in this purlis, not {}. A \
+             pool's code settings arrive with what they change.",
+            purlis_core::shown::short(&rest.join(" "))
+        ));
+    }
+    if reset {
+        return code_reset(config, pool);
     }
     let view = poolcode::view(config, pool)?;
     for line in code_lines(&view) {
@@ -808,9 +807,12 @@ fn code(config: &std::path::Path, words: &[String]) -> Result<u8, String> {
     }
     match &view.file {
         poolcode::File::Unreadable(why) => crate::voice::info(format!(
-            "{why}, so every pool's code settings are on their safe values. `purlis pool code \
-             {pool} --reset` writes it anew, every pool on its defaults, as Reset on the Pool page \
-             does."
+            "purlis could not read {}: {why}, so every pool's code settings are on their safe \
+             values. `purlis pool code {pool} --reset` writes it anew, every pool on its defaults, \
+             as Reset on the Pool page does.",
+            purlis_core::machine::dir(config)
+                .join(poolcode::FILE)
+                .display()
         )),
         poolcode::File::Newer { version } => crate::voice::info(format!(
             "A newer purlis wrote this machine's code settings (version {version}), so this one \
