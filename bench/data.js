@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796954988740,
+  "lastUpdate": 1796956074517,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75474,6 +75474,48 @@ window.BENCHMARK_DATA = {
             "value": 101.67723799999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.473, 101.595, 101.677, 102.487, 103.205 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "27940e281ec522004d892263773ca82bfae4658b",
+          "message": "GitLab retries on a chat's own branch at the commit it owns, and a named CI storage host (G9b-D, G9b-I) (#9483)\n\n* GitLab retries on a chat's own branch, and a named CI storage host (G9b-D, G9b-I, part of #7795)\n\nG9b-D: a job's or a pipeline's retry is carried only where GitLab says it\nran on a branch the chat owns, the rule a workflow dispatch's branch is\nheld to. The ref is read through the app's object lookup (ObjectRepo::ci_ref).\nTriggers and new pipelines stay refused. Census: the job-retry row moves\nfrom refuse NotOnList to allow CiWrite.\n\nG9b-I: the committed [gitlab_ci_storage] table names one CI storage host\nper GitLab instance; a credentialed read's redirect there is followed as\ngitlab.com's bucket is. Read as [policy] is: a newly named host waits for\nthe person's press.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GMGZ8GKCE1GD8ZAC0S0J4C\nPurlis-Persona: steward\n\n* GitLab retry: bound to the commit the chat owns, not the branch name alone (G9b-D, part of #7795)\n\nA job's or pipeline's retry was checked against the ref name GitLab gave\nand the branch's tip now, so one that ran on an earlier commit under a\nname the chat owns today was carried. The lookup now reads the commit it\nran on (a pipeline's sha; a job's commit.id, or its pipeline.sha, which\nmust agree), CiRef carries it, and check_retry requires it to equal the\ntip owned_branch found owned. A mismatch or a missing commit is refused\nas CiRetry(NotTheOwnedCommit), with its own advice.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GWEN41JQGYZXSZYEX1TS2S\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker (G9b-D+I's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H63XHM75CVW4W8XK3BVF2V\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (G9b-D+I's landing, O4)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9H63XHM75CVW4W8XK3BVF2V\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T01:40:58Z",
+          "tree_id": "d02914094dfe1fa7afa8413d8a3c77c786bd0a1b",
+          "url": "https://github.com/purlis/purlis/commit/27940e281ec522004d892263773ca82bfae4658b"
+        },
+        "date": 1796956061903,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.549803,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.543, 0.546, 0.550, 0.554, 0.559 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.341023,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.219, 16.320, 16.341, 16.342, 16.432 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.15529900000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.342, 100.791, 101.155, 101.155, 101.173 ms"
           }
         ]
       }
