@@ -1436,6 +1436,33 @@ impl Notices for AppNotices {
             held.noticed().sign_in_ok(session, host);
         }
     }
+
+    /// **G12b**: the run's repos' locks are read off the start's thread, and the chat's pane is
+    /// told of each that is open; the day's first for a repo is its warning. The chat goes on.
+    fn route_given(&self, project: &Path, session: u32, repos: &[(String, String)]) {
+        let Some(held) = self.open_at(project) else {
+            return;
+        };
+        let project = project.to_owned();
+        let repos = repos.to_vec();
+        let spawned = std::thread::Builder::new()
+            .name("purlis-lock-warning".to_owned())
+            .spawn(move || {
+                let found = crate::lockwarning::look(&project, &repos, crate::lockwarning::today());
+                // A chat that closed while its locks were read is told nothing.
+                if held
+                    .chats()
+                    .open_now()
+                    .iter()
+                    .any(|open| open.session == session)
+                {
+                    held.noticed().lock_open(session, found);
+                }
+            });
+        if let Err(why) = spawned {
+            tracing::warn!("purlis: a chat's repos' locks were not read ({why})");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -394,6 +394,12 @@ pub trait Notices: Send + Sync {
     /// A credential for `host` was given to chat `session` of `project`: a Notice told for that
     /// host no longer stands.
     fn sign_in_ok(&self, project: &Path, session: u32, host: &str);
+
+    /// **The route was given to chat `session` of `project`** for `repos`, each `(host, path)`
+    /// (G12b, #7208): the app reads each repo's lock and warns of one with a gap the person has
+    /// not accepted ([`crate::lockwarning`]). Told once the chat is open, never before; the chat
+    /// goes on whatever the lock reads. Nothing by default.
+    fn route_given(&self, _project: &Path, _session: u32, _repos: &[(String, String)]) {}
 }
 
 pub struct NoNotices;
@@ -2004,6 +2010,20 @@ impl RouteGuard<'_> {
         // Its program ended before this commit: the route goes now, not at the app's exit.
         if ended {
             self.routes.stop(&self.run);
+            return;
+        }
+        // **The route is given to the chat's run** (G12b): its repos' locks are looked at, and an
+        // open one warned of, off this start.
+        let project = self
+            .routes
+            .live()
+            .get(&self.run)
+            .map(|live| live.project.clone());
+        if let (Some(project), Some(params)) = (project, self.params.as_ref()) {
+            self.routes
+                .seams
+                .notices
+                .route_given(&project, session, &params.repos);
         }
     }
 }

@@ -2089,12 +2089,33 @@ and its tab says so (#3787).
 - **Tier:** Machine, device-bound — the person's decision for this machine's reading of the
   lock, which no forge holds, so not rebuildable: deleting it loses the acceptances, and the
   person accepts again. Never synced and never in a plane.
-- **Written by:** `purlis_core::forge::lock::accepted::press::accept` and `withdraw`, from the
-  window's accept press only (G12b).
+- **Written by:** `purlis_core::forge::lock::accepted::press::accept`, `withdraw_gap` and
+  `withdraw`, from the window's accept and withdraw presses only (G12b,
+  `app/src-tauri/src/lockpress.rs`).
 - **Read by:** `purlis_core::forge::lock::accepted::Acceptances::gaps`, for the place and the
   repo id the last read named (`Facts::repo_id`), whose answer `forge::lock::read` takes as the
   accepted gaps. A list of them shows each gap's names as the lock reads them now
   (`accepted::named_as_now`), not as written.
+
+### `lock-warned/<hash>.json` — the day the window last warned of a repo's open lock
+
+- **Format:** `lock-warned/<hash>.json` in purlis's data home on the machine (G12b, #7208), one
+  file per repo, named as `lock-cache/<hash>.json` names its files. One JSON object: `v` (1),
+  `place`, and `day` (the person's day the window last warned of the repo, `YYYY-MM-DD` in this
+  machine's time zone).
+- **Access:** no chat reads or writes it: the sandbox holds `lock-warned` in every spelling of the
+  data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could keep the
+  person from being warned; one that read it would learn which repos are open.
+- **Writes:** when the forge route is given to a chat's run for a repo whose lock has a gap the
+  person has not accepted, the window warns of it once that day and writes the day, whole or not
+  at all (`rewrite::replace`, 0600).
+- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
+  parsing, or that is a link reads as never warned: one more warning that day, never one fewer.
+- **Tier:** Machine, device-bound, rebuildable — losing it costs a warning given again, nothing
+  else. Never synced and never in a plane.
+- **Written by:** `purlis_core::forge::lock::warned::Warned::first_today`, from the app's lock
+  warning (`app/src-tauri/src/lockwarning.rs`).
+- **Read by:** the same call, which answers whether the repo is still to be warned of today.
 
 ### `workspaces/<ws>/skills/` and `personas/<name>/skills/` — workspace and persona skills
 

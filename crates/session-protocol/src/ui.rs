@@ -314,8 +314,12 @@ pub const WINDOW_ONLY: &[&str] = &[
     "gitlab_access_list",
     "gitlab_access_remove",
     // The lock row per repo (G12a, #7208): how each repo a chat works in is protected, and who
-    // may bypass it. Read for the person's Settings alone.
+    // may bypass it. Read for the person's Settings alone. The accept press and its withdrawal
+    // (G12b) are the person's own choice of a way past the lock: no link and no chat presses
+    // either, and they are the one writer of the person's acceptances (#9449).
     "lock_shown",
+    "lock_gap_accept",
+    "lock_gap_withdraw",
     // The browser sign-in to gitlab.com (#730, ADR 0077 §3): it opens the person's browser and
     // a loopback listener on this machine, and ends with a token in the keychain. No link
     // starts one or stops one.

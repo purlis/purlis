@@ -1,15 +1,18 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   commands,
   type LockForge,
+  type LockGap,
   type LockRow,
   type LockShownState,
   type PlaneId,
 } from "../bindings";
+import { Notice } from "../Notice";
 import { Badge, type BadgeVariant } from "../ui/badge/Badge";
+import { Button } from "../ui/button/Button";
 import { Disclosure } from "../ui/disclosure/Disclosure";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import type { RowIds } from "./components";
@@ -19,8 +22,11 @@ import type { LiveSetting } from "./groups";
  * **The lock row per repo** (G12a, #7208): for each repo a chat of this project works in, how its
  * forge protects it from a chat acting with the person's sign-in, on GitHub and on GitLab. The
  * core reads it (`lock_shown`, from the lock cache, and from the forge when that is stale); the
- * window only draws it. A repo no chat works in has no row. Nothing here is pressed yet: the
- * accept press is G12b's.
+ * window only draws it. A repo no chat works in has no row.
+ *
+ * **The accept press** (G12b): each open gap has Accept this gap for this repo, and each gap the
+ * person accepted has Withdraw. The core reads the lock again and refuses a gap that changed
+ * since it was drawn; a repo whose id the forge did not give has neither (`can_accept`).
  */
 export const LOCK_GROUP = "project.lock";
 
@@ -87,8 +93,8 @@ export function lockRowsSetting(plane: PlaneId): LiveSetting {
     help: "Each repo a chat of this project works in, and whether its forge stops a chat that acts with your sign-in. Read from the forge at most once an hour.",
     writes: "nothing",
     useControl: function useLockRows() {
-      const read = useLockShown(plane);
-      return { control: (ids) => <LockRows ids={ids} read={read} /> };
+      const { read, press } = useLockShown(plane);
+      return { control: (ids) => <LockRows ids={ids} read={read} onPress={press} /> };
     },
   };
 }
@@ -98,9 +104,53 @@ export type LockRead =
   | { status: "ok"; rows: readonly LockRow[] }
   | { status: "error"; error: string };
 
-/** The rows, read from the core when the row is drawn. */
-function useLockShown(plane: PlaneId): LockRead {
+/** What the person pressed on a gap: accept it, or withdraw its acceptance. */
+export type LockPress = "accept" | "withdraw";
+
+/** A press on `gap` of `row`: the core's refusal, in its words, or nothing once it is done. */
+export type OnLockPress = (
+  row: LockRow,
+  gap: LockGap,
+  press: LockPress,
+) => Promise<string | undefined>;
+
+/** The words of the accept press, on each open gap. */
+export const ACCEPT_GAP = "Accept this gap for this repo";
+
+/** The words of the withdrawal, on each gap the person accepted. */
+export const WITHDRAW_GAP = "Withdraw";
+
+/** **The press on a gap, through the core**: the rows it answers, or its refusal. */
+export async function pressedOnTheCore(
+  plane: PlaneId,
+  row: LockRow,
+  gap: LockGap,
+  press: LockPress,
+): Promise<{ rows: LockRow[] } | { error: string }> {
+  const named = { forge: row.forge, host: row.host, repo: row.repo, key: gap.key };
+  try {
+    const said =
+      press === "accept"
+        ? await commands.lockGapAccept(plane, named)
+        : await commands.lockGapWithdraw(plane, named);
+    return said.status === "ok" ? { rows: said.data } : { error: said.error };
+  } catch (err: unknown) {
+    return { error: String(err) };
+  }
+}
+
+/** The rows, read from the core when the row is drawn, and the press that reads them anew. */
+function useLockShown(plane: PlaneId): { read: LockRead; press: OnLockPress } {
   const [read, setRead] = useState<LockRead>({ status: "reading" });
+  const press = useCallback<OnLockPress>(
+    async (row, gap, which) => {
+      const said = await pressedOnTheCore(plane, row, gap, which);
+      if ("error" in said) return said.error;
+      setRead({ status: "ok", rows: said.rows });
+      return undefined;
+    },
+    [plane],
+  );
   useEffect(() => {
     let live = true;
     void commands.lockShown(plane).then(
@@ -120,11 +170,20 @@ function useLockShown(plane: PlaneId): LockRead {
       live = false;
     };
   }, [plane]);
-  return read;
+  return { read, press };
 }
 
-/** **The rows as read**: one fold per repo, open where it needs the person's eye. */
-export function LockRows({ ids, read }: { ids: RowIds; read: LockRead }) {
+/** **The rows as read**: one fold per repo, open where it needs the person's eye. `onPress`
+ *  draws the accept press and the withdrawal; without it the rows only say. */
+export function LockRows({
+  ids,
+  read,
+  onPress,
+}: {
+  ids: RowIds;
+  read: LockRead;
+  onPress?: OnLockPress;
+}) {
   return (
     <div id={ids.id} role="group" aria-labelledby={ids.labelledBy}>
       {read.status === "reading" ? (
@@ -142,15 +201,28 @@ export function LockRows({ ids, read }: { ids: RowIds; read: LockRead }) {
           body="A repo is listed here once it is confirmed for a clone of this project."
         />
       ) : (
-        read.rows.map((row) => <LockRepo key={`${row.forge}:${row.host}/${row.repo}`} row={row} />)
+        read.rows.map((row) => (
+          <LockRepo key={`${row.forge}:${row.host}/${row.repo}`} row={row} onPress={onPress} />
+        ))
       )}
     </div>
   );
 }
 
-function LockRepo({ row }: { row: LockRow }) {
+function LockRepo({ row, onPress }: { row: LockRow; onPress?: OnLockPress }) {
   const open = row.gaps.filter((gap) => !gap.accepted);
   const accepted = row.gaps.filter((gap) => gap.accepted);
+  const [refused, setRefused] = useState<string | undefined>(undefined);
+  const [pressing, setPressing] = useState(false);
+  const pressable = onPress !== undefined && row.can_accept;
+  const press = (gap: LockGap, which: LockPress) => {
+    if (onPress === undefined) return;
+    setPressing(true);
+    void onPress(row, gap, which).then((said) => {
+      setPressing(false);
+      setRefused(said);
+    });
+  };
   return (
     <Disclosure
       label={row.repo}
@@ -161,17 +233,58 @@ function LockRepo({ row }: { row: LockRow }) {
       data-testid={`lock-${row.repo}`}
     >
       <p>{stateSays(row)}</p>
+      {refused !== undefined && (
+        <Notice
+          cause={`lock-press-refused:${row.forge}:${row.host}/${row.repo}`}
+          at="pane"
+          tone="trouble"
+          onDismiss={() => setRefused(undefined)}
+        >
+          {refused}
+        </Notice>
+      )}
       {open.length > 0 && (
         <ul aria-label="Open gaps">
           {open.map((gap) => (
-            <li key={gap.says}>{gap.says}</li>
+            <li key={gap.key}>
+              {gap.says}
+              {pressable && (
+                <>
+                  {" "}
+                  <Button
+                    size="sm"
+                    isDisabled={pressing}
+                    onPress={() => press(gap, "accept")}
+                    data-gap={gap.key}
+                  >
+                    {ACCEPT_GAP}
+                  </Button>
+                </>
+              )}
+            </li>
           ))}
         </ul>
       )}
       {accepted.length > 0 && (
         <ul aria-label="Accepted gaps">
           {accepted.map((gap) => (
-            <li key={gap.says}>{gap.says}</li>
+            <li key={gap.key}>
+              {gap.says}
+              {pressable && !gap.by_default && (
+                <>
+                  {" "}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={pressing}
+                    onPress={() => press(gap, "withdraw")}
+                    data-gap={gap.key}
+                  >
+                    {WITHDRAW_GAP}
+                  </Button>
+                </>
+              )}
+            </li>
           ))}
         </ul>
       )}

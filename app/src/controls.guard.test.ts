@@ -449,6 +449,8 @@ export const PANE_LINE_CHIPS = [
   "pane-using",
   // The project's policy (Q308a, instruction 45): its template and the families set apart.
   "pane-policy",
+  // A repo of its route that is not fully locked (G12b, #7208).
+  "pane-lock-open",
 ];
 
 /** **The chips of the pane foot** (#5202, #5204, spec #5191 stories 43 and 44): harness ·
@@ -792,6 +794,8 @@ export const HEAD_ROW: ChipRow = {
     PaneNumber: "pane-number",
     // The project's policy (Q308a, instruction 45).
     PolicyMark: "pane-policy",
+    // A repo of its route that is not fully locked (G12b, #7208).
+    LockOpenMark: "pane-lock-open",
   },
 };
 

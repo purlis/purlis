@@ -532,7 +532,8 @@ body {
 
 /* **The project's policy on a chat's pane head** (Q308a, instruction 45): its template's word and
    the count of the families set apart, after a mark. A fact, never a control. */
-.pane-policy {
+.pane-policy,
+.pane-lock-open {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -757,7 +758,8 @@ body {
     .pane-work-item,
     .pane-head-where,
     .pane-using,
-    .pane-policy
+    .pane-policy,
+    .pane-lock-open
   ) {
   height: var(--size-chrome);
 }

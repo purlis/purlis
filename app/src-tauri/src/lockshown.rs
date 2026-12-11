@@ -78,7 +78,7 @@ pub(crate) struct Stores {
 }
 
 /// The forge a row is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum LockForge {
     GitHub,
@@ -108,6 +108,13 @@ pub struct LockGap {
     pub says: String,
     /// Accepted, by default or by the person; an open gap otherwise.
     pub accepted: bool,
+    /// Accepted by default ([`Gap::accepted_by_default`]): the person neither accepts nor
+    /// withdraws it.
+    pub by_default: bool,
+    /// **What names the gap to a press** (G12b): a digest of its identity ([`gap_key`]), so the
+    /// window's accept or withdraw names the very gap it drew, and a gap that changed since
+    /// (another deploy key, a widened ruleset) is another key, which the press refuses.
+    pub key: String,
 }
 
 /// **One repo's lock row.**
@@ -132,6 +139,9 @@ pub struct LockRow {
     pub why: Option<String>,
     /// When the forge was read, RFC 3339; none where it is not read.
     pub read_at: Option<String>,
+    /// Whether the person can accept a gap of it or withdraw one (G12b): only where the forge's
+    /// own id of the repo was read ([`Facts::repo_id`]), which an acceptance is bound to.
+    pub can_accept: bool,
 }
 
 /// **`lock_shown`** (G12a, #7208): a lock row for each repo a chat of project `plane` works in.
@@ -144,22 +154,30 @@ pub async fn lock_shown(
 ) -> Result<Vec<LockRow>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer("lock_shown", "reading the repos' locks", move || {
-        let machine = purlis_core::sandbox::Machine::this();
-        let (Some(config), Some(cache), Some(accepted)) = (
-            purlis_core::machine::config_root(),
-            lock::cache::root(&machine),
-            lock::accepted::root(&machine),
-        ) else {
-            return Err("purlis cannot find its data folder on this machine.".to_owned());
-        };
-        let served = confirmed_for_the_project(&root, config);
-        let stores = Stores {
-            cache: LockCache::at(cache),
-            accepted: Acceptances::at(accepted),
-        };
+        let (served, stores) = of_the_project(&root)?;
         Ok(rows(&served, &stores, &OfTheForge, Timestamp::now()))
     })
     .await
+}
+
+/// **The repos confirmed for a clone of the project at `root`, and this machine's lock stores**:
+/// what the row, the press and the warning each read.
+pub(crate) fn of_the_project(root: &std::path::Path) -> Result<(Vec<Served>, Stores), String> {
+    let machine = purlis_core::sandbox::Machine::this();
+    let (Some(config), Some(cache), Some(accepted)) = (
+        purlis_core::machine::config_root(),
+        lock::cache::root(&machine),
+        lock::accepted::root(&machine),
+    ) else {
+        return Err("purlis cannot find its data folder on this machine.".to_owned());
+    };
+    Ok((
+        confirmed_for_the_project(root, config),
+        Stores {
+            cache: LockCache::at(cache),
+            accepted: Acceptances::at(accepted),
+        },
+    ))
 }
 
 /// The repos confirmed for a clone of `project`, each with the account that serves it.
@@ -237,6 +255,21 @@ fn row(
     reads: &dyn LockReads,
     now: Timestamp,
 ) -> LockRow {
+    let (last, lock) = read_lock(served, account, place, stores, reads, now);
+    shown(served, account, &last, &lock)
+}
+
+/// **One repo's lock now**: its last read (from the cache while fresh, else read through `reads`
+/// at `now` and kept), and the lock state of it with the gaps the person accepted for that very
+/// repo. What the row draws and what a press checks against ([`crate::lockpress`]).
+pub(crate) fn read_lock(
+    served: &Served,
+    account: &Account,
+    place: &Place,
+    stores: &Stores,
+    reads: &dyn LockReads,
+    now: Timestamp,
+) -> (LastRead, lock::Lock) {
     let last = match stores.cache.read(place) {
         Ok(Some(last)) if fresh(&last, account, now) => last,
         held => {
@@ -263,7 +296,19 @@ fn row(
         }),
         None => Vec::new(),
     };
-    shown(served, account, &last, &lock::read(&last.facts, &accepted))
+    let lock = lock::read(&last.facts, &accepted);
+    (last, lock)
+}
+
+/// **The key of `gap`** ([`LockGap::key`]): the SHA-256 of its identity as serde writes it, the
+/// same identity an acceptance is matched by, in lower-case hex.
+pub(crate) fn gap_key(gap: &Gap) -> String {
+    use sha2::Digest as _;
+    let identity = serde_json::to_vec(gap).unwrap_or_default();
+    sha2::Sha256::digest(&identity)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Whether `last` still answers for `account` at `now`: read as the sign-in that serves it now,
@@ -282,14 +327,14 @@ fn fresh(last: &LastRead, account: &Account, now: Timestamp) -> bool {
     !age.is_negative() && age.unsigned_abs() < lasts
 }
 
-fn place_of(served: &Served) -> Result<Place, String> {
+pub(crate) fn place_of(served: &Served) -> Result<Place, String> {
     match served.kind {
         Kind::GitHub => Place::github(&served.host, &served.path),
         Kind::GitLab => Place::gitlab(&served.host, &served.path),
     }
 }
 
-fn forge_of(kind: Kind) -> LockForge {
+pub(crate) fn forge_of(kind: Kind) -> LockForge {
     match kind {
         Kind::GitHub => LockForge::GitHub,
         Kind::GitLab => LockForge::GitLab,
@@ -309,6 +354,7 @@ fn not_read(served: &Served, why: String) -> LockRow {
         residuals: Vec::new(),
         why: Some(why),
         read_at: None,
+        can_accept: false,
     }
 }
 
@@ -351,8 +397,11 @@ fn shown(served: &Served, account: &Account, last: &LastRead, lock: &lock::Lock)
         move |one: &Gap| LockGap {
             says: gap_words(kind, one),
             accepted,
+            by_default: one.accepted_by_default(),
+            key: gap_key(one),
         }
     };
+    let readable = !matches!(lock.state, LockState::CannotRead(_));
     let (state, gaps, why, person_can_bypass) = match &lock.state {
         LockState::Locked => (LockShownState::Locked, Vec::new(), None, false),
         LockState::LockedExcept { accepted } => (
@@ -397,6 +446,7 @@ fn shown(served: &Served, account: &Account, last: &LastRead, lock: &lock::Lock)
             .collect(),
         why,
         read_at: Some(last.read_at.to_string()),
+        can_accept: readable && last.facts.repo_id().is_some(),
     }
 }
 
@@ -641,7 +691,7 @@ fn capital(words: &str) -> String {
 }
 
 /// **The forge's own reader**, over this process's transports.
-struct OfTheForge;
+pub(crate) struct OfTheForge;
 
 impl LockReads for OfTheForge {
     fn facts(&self, served: &Served, caller: &Caller) -> Facts {

@@ -196,6 +196,45 @@ impl Acceptances {
         )
     }
 
+    /// **Withdraws the person's acceptance of `gap` for `place`, the repo `repo_id`**: that gap
+    /// reads open again, and every other acceptance stays. A file left with none is removed.
+    /// Reached only through [`press::withdraw_gap`]. A file a newer purlis wrote is refused and
+    /// left as it is, as an accept leaves it.
+    #[cfg(any(test, feature = "window-press"))]
+    fn withdraw_gap(&self, place: &Place, repo_id: u64, gap: &Gap) -> io::Result<()> {
+        let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(Versioned { v }) = stored::read::<Versioned>(&self.dir, place)?
+            && v > V
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{}'s acceptances were written by a newer purlis (version {v}), so this one \
+                     leaves them as they are",
+                    place.as_str()
+                ),
+            ));
+        }
+        let mut accepted = self.read(place, repo_id)?;
+        accepted.retain(|one| &one.gap != gap);
+        if accepted.is_empty() {
+            return match std::fs::remove_file(self.file_of(place)) {
+                Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+                _ => Ok(()),
+            };
+        }
+        stored::write(
+            &self.dir,
+            place,
+            &File {
+                v: V,
+                place: place.clone(),
+                repo_id,
+                accepted,
+            },
+        )
+    }
+
     /// **Withdraws every acceptance for `place`**: its gaps read open again. Reached only through
     /// [`press::withdraw`].
     #[cfg(any(test, feature = "window-press"))]
@@ -250,6 +289,16 @@ pub mod press {
     /// The person withdrew every acceptance of `place`.
     pub fn withdraw(store: &Acceptances, place: &Place) -> io::Result<()> {
         store.withdraw(place)
+    }
+
+    /// The person withdrew the acceptance of `gap` of `place`, the repo `repo_id`.
+    pub fn withdraw_gap(
+        store: &Acceptances,
+        place: &Place,
+        repo_id: u64,
+        gap: &Gap,
+    ) -> io::Result<()> {
+        store.withdraw_gap(place, repo_id, gap)
     }
 }
 

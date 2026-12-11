@@ -2481,6 +2481,16 @@ export const commands = {
 	 *  Window-only.
 	 */
 	lockShown: (plane: PlaneId) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_shown", { plane })),
+	/**
+	 *  **"Accept this gap for this repo"** (G12b): the person accepts one open gap of a repo's lock.
+	 *  Window-only. Answers every row again, as `lock_shown` does.
+	 */
+	lockGapAccept: (plane: PlaneId, gap: LockGapPressed) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_gap_accept", { plane, gap })),
+	/**
+	 *  **Withdraw** (G12b): the person withdraws an acceptance of one gap, which reads open again.
+	 *  Window-only. Answers every row again.
+	 */
+	lockGapWithdraw: (plane: PlaneId, gap: LockGapPressed) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_gap_withdraw", { plane, gap })),
 	/**  **Takes GitLab access for a host away**: only what this flow wrote. */
 	gitlabAccessRemove: (plane: PlaneId, host: string) => typedError<null, string>(__TAURI_INVOKE("gitlab_access_remove", { plane, host })),
 	/**
@@ -8841,6 +8851,12 @@ export type ChatNoticed = {
 	 *  You › Accounts. Empty until one is found.
 	 */
 	sign_in: SignInNeeded[],
+	/**
+	 *  The repos its route was given whose lock has a gap the person has not accepted (G12b,
+	 *  #7208), in key order: its pane head says so while the chat is open, and the day's first
+	 *  warning of a repo is a Notice. Empty until one is found.
+	 */
+	unlocked: RepoUnlocked[],
 };
 
 /**  A chat on a device, as its row names it. */
@@ -12968,6 +12984,25 @@ export type LockGap = {
 	says: string,
 	/**  Accepted, by default or by the person; an open gap otherwise. */
 	accepted: boolean,
+	/**
+	 *  Accepted by default ([`Gap::accepted_by_default`]): the person neither accepts nor
+	 *  withdraws it.
+	 */
+	by_default: boolean,
+	/**
+	 *  **What names the gap to a press** (G12b): a digest of its identity ([`gap_key`]), so the
+	 *  window's accept or withdraw names the very gap it drew, and a gap that changed since
+	 *  (another deploy key, a widened ruleset) is another key, which the press refuses.
+	 */
+	key: string,
+};
+
+/**  **Which gap of which repo a press names**: the repo as its row names it, and the gap's key. */
+export type LockGapPressed = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	key: string,
 };
 
 /**  **One repo's lock row.** */
@@ -12997,6 +13032,11 @@ export type LockRow = {
 	why: string | null,
 	/**  When the forge was read, RFC 3339; none where it is not read. */
 	read_at: string | null,
+	/**
+	 *  Whether the person can accept a gap of it or withdraw one (G12b): only where the forge's
+	 *  own id of the repo was read ([`Facts::repo_id`]), which an acceptance is bound to.
+	 */
+	can_accept: boolean,
 };
 
 /**  A repo's lock state, as the row names it. */
@@ -17800,6 +17840,22 @@ export type RepoStates_Serialize = {
 	 *  listing rather than repeated on every row.
 	 */
 	cache_refused: string | null,
+};
+
+/**  **One repo of a chat's route whose lock has a gap the person has not accepted.** */
+export type RepoUnlocked = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	/**  The gaps open now, each with its key for the accept press. */
+	open: LockGap[],
+	/**  Whether a gap can be accepted here ([`LockRow::can_accept`]). */
+	can_accept: boolean,
+	/**
+	 *  **Whether this chat's start was the day's warning of the repo**: its pane says it in a
+	 *  Notice. Every other chat given a route to it that day says it on its pane head alone.
+	 */
+	warn: boolean,
 };
 
 /**
