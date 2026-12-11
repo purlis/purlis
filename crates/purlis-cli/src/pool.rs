@@ -154,8 +154,13 @@ pub enum PoolCommand {
         remove: bool,
     },
     /// List a pool's code settings and its two code limits: each one's value in force, and where
-    /// it comes from. With `--reset`, a file of code settings that cannot be read is written anew,
-    /// every pool on its defaults, or else this pool's code settings return to their defaults.
+    /// it comes from.
+    ///
+    /// `purlis pool code <POOL> <KEY> <VALUE>` sets one code setting, such as
+    /// `purlis pool code builds codeTries 5`; `purlis pool code <POOL> <KEY> --reset` returns it to
+    /// its default. `--reset` with no key returns all of the pool's code settings to their
+    /// defaults, or, where this machine's file of code settings cannot be read, writes it anew
+    /// with every pool on its defaults.
     ///
     /// In a chat it shows purlis's defaults, never the pool's values, and changes nothing: a chat
     /// sets no code setting. The Code group on the Pool page sets them, or this command run
@@ -164,12 +169,13 @@ pub enum PoolCommand {
         /// The pool's name.
         #[arg(value_name = "POOL")]
         pool: String,
-        /// Return the pool's code settings to their defaults. Where this machine's file of code
-        /// settings cannot be read, it is written anew, every pool on its defaults.
+        /// Return the key named after the pool's name to its default, or, with no key, every one
+        /// of the pool's code settings. Where this machine's file of code settings cannot be read,
+        /// `--reset` with no key writes it anew, every pool on its defaults.
         #[arg(long)]
         reset: bool,
-        /// Whatever else follows the pool's name: no form takes it in this purlis, and a chat
-        /// is refused it before a word of it is read.
+        /// A code setting's key and the value to set it to. A chat is refused them before a word
+        /// of them is read.
         #[arg(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
         rest: Vec<String>,
     },
@@ -789,17 +795,41 @@ fn saved_said(
     )
 }
 
-/// **`purlis pool code <pool>`, and `--reset`**, outside a chat (#9343).
+/// **`purlis pool code <pool>`, `<pool> <key> <value>`, `<pool> <key> --reset` and `<pool>
+/// --reset`**, outside a chat (#9343, #9346).
 fn code(config: &std::path::Path, pool: &str, reset: bool, rest: &[String]) -> Result<u8, String> {
-    if !rest.is_empty() {
-        return Err(format!(
-            "`purlis pool code` takes a pool's name and `--reset` in this purlis, not {}. A \
-             pool's code settings arrive with what they change.",
-            purlis_core::shown::short(&rest.join(" "))
-        ));
-    }
-    if reset {
-        return code_reset(config, pool);
+    // Once a key is read, clap hands everything after it on as it is, `--reset` included.
+    let reset = reset || rest.iter().any(|word| word == "--reset");
+    let rest: Vec<String> = rest
+        .iter()
+        .filter(|word| *word != "--reset")
+        .cloned()
+        .collect();
+    match (&rest[..], reset) {
+        ([], true) => return code_reset(config, pool),
+        ([], false) => {}
+        ([key], true) => return code_key_reset(config, pool, key),
+        ([key, value], false) => return code_set(config, pool, key, value),
+        ([key], false) => {
+            return Err(format!(
+                "`purlis pool code {pool} {key}` needs a value to set it to, or `--reset` to \
+                 return it to its default."
+            ));
+        }
+        ([key, _], true) => {
+            return Err(format!(
+                "`--reset` returns {key} to its default and takes no value: `purlis pool code \
+                 {pool} {key} --reset`."
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "`purlis pool code` takes a pool's name, then a code setting and its value, not \
+                 {}. Its code settings are: {}.",
+                purlis_core::shown::short(&rest.join(" ")),
+                code_keys()
+            ));
+        }
     }
     let view = poolcode::view(config, pool)?;
     for line in code_lines(&view) {
@@ -841,6 +871,57 @@ fn code_reset(config: &std::path::Path, pool: &str) -> Result<u8, String> {
         }
     }
     Ok(0)
+}
+
+/// The code settings' keys, as `purlis pool code <pool> <key> <value>` takes them.
+fn code_keys() -> String {
+    poolcode::KEYS
+        .iter()
+        .map(|key| key.name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Refused for a code limit: `purlis pool limit` sets those.
+fn not_a_limit(pool: &str, key: &str) -> Result<(), String> {
+    match poollimits::of_key(key) {
+        Some(limit) => Err(format!(
+            "{} is a limit, not a code setting: `purlis pool limit {pool} {key} <value>` sets it.",
+            limit.plain
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `purlis pool code <pool> <key> <value>` (#9346): the person's own write.
+fn code_set(config: &std::path::Path, pool: &str, key: &str, value: &str) -> Result<u8, String> {
+    not_a_limit(pool, key)?;
+    poolcode::set(config, pool, key, value)?;
+    code_said_now(config, pool, key, "is");
+    Ok(0)
+}
+
+/// `purlis pool code <pool> <key> --reset` (#9346): that key alone back on its default.
+fn code_key_reset(config: &std::path::Path, pool: &str, key: &str) -> Result<u8, String> {
+    not_a_limit(pool, key)?;
+    poolcode::reset_key(config, pool, key)?;
+    code_said_now(config, pool, key, "is on its default,");
+    Ok(0)
+}
+
+/// Says what pool `pool`'s code setting `key` is now, as read back.
+fn code_said_now(config: &std::path::Path, pool: &str, key: &str, is: &str) {
+    let now = poolcode::read(config).in_force(pool, key);
+    let plain = poolcode::KEYS
+        .iter()
+        .find(|known| known.name == key)
+        .map_or(key, |known| known.plain);
+    if let Some(now) = now {
+        crate::voice::ok(format!(
+            "Pool {pool}: {plain} {is} {}. It applies from the next code send.",
+            poolcode::said(&now.value)
+        ));
+    }
 }
 
 /// The lines of `purlis pool code`: key, value in force, where it comes from, name, and for a
