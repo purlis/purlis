@@ -10,12 +10,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type {
-  PoolCodeFile,
-  PoolCodeSettingRow,
-  PoolLimitRow,
-  PoolLimitsPage,
-} from "../bindings";
+import type { PoolCodeFile, PoolCodeSettingRow, PoolLimitRow, PoolLimitsPage } from "../bindings";
 import { askLimits } from "../pools";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { PoolLimits } from "./PoolLimits";
@@ -659,7 +654,10 @@ export const CodeTriesCouldNotBeRead: Story = {
   play: async ({ canvas }) => {
     const code = await openCode(canvas);
     await expect(theTries(code)).toHaveTextContent("3");
-    await within(code).findByText(/could not be read, so its safe value/);
+    await expect(theTries(code)).toHaveAccessibleDescription(
+      /could not be read, so its safe value/,
+    );
+    await within(code).findByText("Default 3; could not be read, so its safe value.");
     await expect(
       within(code).getByRole("button", {
         name: "Reset to 3: Most tries of a code send on pool builds",

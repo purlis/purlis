@@ -1368,10 +1368,7 @@ fn code_settings_shown(
                 choices: (key.choices)().iter().map(said).collect(),
                 set: in_force.from == Source::Person,
                 from: in_force.from.said().to_owned(),
-                resettable: matches!(
-                    in_force.from,
-                    Source::Person | Source::CouldNotBeRead(_)
-                ),
+                resettable: matches!(in_force.from, Source::Person | Source::CouldNotBeRead(_)),
             })
         })
         .collect()

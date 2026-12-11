@@ -1464,7 +1464,10 @@ fn the_code_group_shows_each_code_setting_with_its_choices_and_its_origin() {
     let on_default = tries();
     assert_eq!(on_default.key, "codeTries");
     assert_eq!(on_default.plain, "Most tries of a code send");
-    assert!(on_default.help.contains("Longest code send"), "{on_default:?}");
+    assert!(
+        on_default.help.contains("Longest code send"),
+        "{on_default:?}"
+    );
     assert_eq!(
         on_default.choices,
         (1..=10).map(|n| n.to_string()).collect::<Vec<_>>()
@@ -1483,14 +1486,24 @@ fn the_code_group_shows_each_code_setting_with_its_choices_and_its_origin() {
     put(r#"{"version": 1, "pools": {"builds": {"codeTries": 5}}}"#);
     let set = tries();
     assert_eq!(
-        (set.value.as_str(), set.set, set.from.as_str(), set.resettable),
+        (
+            set.value.as_str(),
+            set.set,
+            set.from.as_str(),
+            set.resettable
+        ),
         ("5", true, "set by you", true)
     );
 
     put(r#"{"version": 1, "pools": {"builds": {"codeTries": 70}}}"#);
     let bad = tries();
     assert_eq!(
-        (bad.value.as_str(), bad.set, bad.from.as_str(), bad.resettable),
+        (
+            bad.value.as_str(),
+            bad.set,
+            bad.from.as_str(),
+            bad.resettable
+        ),
         ("3", false, "could not be read, so its safe value", true)
     );
 
@@ -1535,8 +1548,5 @@ fn the_code_groups_control_sets_and_resets_a_code_setting() {
     assert!(why.contains("from 1 to 10"), "{why}");
     assert_eq!(in_force().value, serde_json::json!(6));
     code_setting_set_on(config.path(), "builds", "codeTries", None).unwrap();
-    assert_eq!(
-        in_force().from,
-        purlis_core::poolcode::Source::Default
-    );
+    assert_eq!(in_force().from, purlis_core::poolcode::Source::Default);
 }

@@ -2,12 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useId, useRef, useState } from "react";
-import type {
-  PoolCodeFile,
-  PoolCodeSettingRow,
-  PoolLimitGroup,
-  PoolLimitRow,
-} from "../bindings";
+import type { PoolCodeFile, PoolCodeSettingRow, PoolLimitGroup, PoolLimitRow } from "../bindings";
 import { Notice } from "../Notice";
 import {
   askLimits,
