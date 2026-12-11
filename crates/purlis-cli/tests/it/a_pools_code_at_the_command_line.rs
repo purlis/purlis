@@ -144,6 +144,68 @@ fn pool_code_says_a_file_it_cannot_read_and_resets_it() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
 }
 
+/// R-022: on a file that can be read, `--reset` forgets the named pool's entry alone, so its code
+/// settings are on their defaults; every other pool keeps its own. `--reset` may come before the
+/// pool's name. A file that is not there stays not there.
+#[test]
+fn pool_code_reset_on_a_readable_file_forgets_that_pools_entry_alone() {
+    let machine = a_machine();
+    let config = machine.path();
+    let path = purlis_core::machine::dir(config).join(purlis_core::poolcode::FILE);
+    let out = purlis(config, &["pool", "code", "builds", "--reset"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(!path.exists(), "{}", said(&out));
+
+    put_code_file(
+        config,
+        r#"{"version": 1, "pools": {"builds": {"someTries": 7}, "laptop": {"someTries": 2}}}"#,
+    );
+    let left = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    };
+    let out = purlis(config, &["pool", "code", "builds", "--reset"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(said(&out).contains("defaults"), "{}", said(&out));
+    assert_eq!(
+        left(),
+        serde_json::json!({"version": 1, "pools": {"laptop": {"someTries": 2}}})
+    );
+
+    put_code_file(
+        config,
+        r#"{"version": 1, "pools": {"builds": {"someTries": 7}, "laptop": {"someTries": 2}}}"#,
+    );
+    let out = purlis(config, &["pool", "code", "--reset", "builds"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(
+        left(),
+        serde_json::json!({"version": 1, "pools": {"laptop": {"someTries": 2}}})
+    );
+}
+
+/// `--help` after the pool's name is help, in a chat and outside one, and the usage names one
+/// pool.
+#[test]
+fn pool_code_help_is_help_in_a_chat_and_outside_one() {
+    let machine = a_machine();
+    let config = machine.path();
+    let chat = a_chat(config);
+    for env in [&[][..], &chat.env[..]] {
+        let out = purlis(config, &["pool", "code", "builds", "--help"], env);
+        assert!(out.status.success(), "{}", said(&out));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("Usage:"), "{}", said(&out));
+        assert!(stdout.contains("<POOL>"), "{}", said(&out));
+        assert!(!stdout.contains("<POOL>..."), "{}", said(&out));
+        assert!(
+            !said(&out).contains("Pool page in the window"),
+            "{}",
+            said(&out)
+        );
+    }
+    assert!(chat.asked.try_recv().is_err());
+}
+
 /// A chat whose app answers, and what it was asked: nothing, for a code setting.
 struct AChat {
     env: [(String, String); 3],
@@ -178,8 +240,8 @@ fn a_chat(config: &Path) -> AChat {
     }
 }
 
-/// R-024: in a chat, the write form `words` is refused before it is parsed, naming the Pool page
-/// and the command to run, and nothing is written or proposed.
+/// R-024: in a chat, the write form `words` is refused before it is parsed, naming the Pool page's
+/// Code group and the command to run, and nothing is written or proposed.
 fn in_a_chat_the_form_is_refused(words: &[&str]) {
     let machine = a_machine();
     let config = machine.path();
@@ -190,7 +252,10 @@ fn in_a_chat_the_form_is_refused(words: &[&str]) {
     let out = purlis(config, &args, &chat.env);
     assert!(!out.status.success(), "{words:?}: {}", said(&out));
     let words_said = said(&out);
-    assert!(words_said.contains("Pool page"), "{words:?}: {words_said}");
+    assert!(
+        words_said.contains("Code group on the Pool page"),
+        "{words:?}: {words_said}"
+    );
     assert!(
         words_said.contains(&format!("pool code {}", words.join(" "))),
         "{words:?} names the command to run: {words_said}"

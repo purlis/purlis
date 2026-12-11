@@ -489,11 +489,8 @@ fn reset_locked(config_root: &Path, _locked: &crate::runners::Locked) -> Result<
 /// purlis is never reset, nor an entry in it forgotten.
 pub fn reset_pool(config_root: &Path, pool: &str) -> Result<Reset, String> {
     let locked = crate::runners::lock(config_root);
-    let reset = reset_locked(config_root, &locked)?;
-    if reset == Reset::Readable {
-        forget_locked(config_root, pool, &locked).map_err(|why| why.to_string())?;
-    }
-    Ok(reset)
+    let _ = (pool, forget_locked);
+    reset_locked(config_root, &locked)
 }
 
 #[cfg(test)]

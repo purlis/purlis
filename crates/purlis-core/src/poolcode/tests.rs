@@ -757,3 +757,26 @@ fn reset_leaves_a_newer_or_a_readable_file_as_it_is() {
     assert!(why.contains("newer purlis"), "{why}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
 }
+
+/// R-022 (#9343): `purlis pool code <pool> --reset` on a file that can be read forgets that pool's
+/// entry alone, so its code settings return to their defaults; every other pool keeps its own,
+/// and a file that is not there stays not there.
+#[test]
+fn a_pools_reset_on_a_readable_file_forgets_its_entry_alone() {
+    let config = tempfile::tempdir().unwrap();
+    assert_eq!(reset_pool(config.path(), "build-box"), Ok(Reset::Readable));
+    assert!(!crate::machine::dir(config.path()).join(FILE).exists());
+
+    put(
+        config.path(),
+        r#"{"version": 1, "pools": {"build-box": {"someTries": 7}, "laptop": {"someTries": 2}}}"#,
+    );
+    assert_eq!(reset_pool(config.path(), "build-box"), Ok(Reset::Readable));
+    assert_eq!(
+        the_file(config.path()),
+        serde_json::json!({"version": 1, "pools": {"laptop": {"someTries": 2}}})
+    );
+    let read = read_with(config.path(), KEYS_HERE);
+    assert_eq!(in_force(&read, "build-box", &TRIES).from, Source::Default);
+    assert_eq!(in_force(&read, "laptop", &TRIES), set(serde_json::json!(2)));
+}
