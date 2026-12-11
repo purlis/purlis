@@ -126,11 +126,17 @@ fn repo_of_key(key: &TrackerKey) -> Option<Repo> {
 }
 
 /// **The closings the window's Push hands the change push** (W14, W15): for each chat of
-/// `chats` that the work link log `links` links to an issue, and whose folder is on a branch,
-/// W14's closing of that issue for that branch. The change push writes each only into the block
-/// of the request from that repo and that branch, and only once. `backend_of` is asked for the
-/// issue's repo's backend, which the start asks nothing of for the window's caller.
+/// `chats` that the work link log `links` links to an issue, and whose folder is on a branch of
+/// a clone of that issue's repo, W14's closing of that issue for that branch. The change push
+/// writes each only into the block of the request from that repo and that branch, and only once.
+/// `backend_of` is asked for the issue's repo's backend, which the start asks nothing of for the
+/// window's caller.
+///
+/// **Only from a clone of the issue's repo**, as its `origin` names it in the project at `root`
+/// (the check [`planned`] makes): a chat linked by hand to an issue of another repo works on a
+/// branch whose request is no place to close it, so it hands no closing.
 pub(crate) fn closings(
+    root: &Path,
     links: &purlis_core::work::log::Fold,
     chats: &[crate::workmodel::OpenChat],
     backend_of: &dyn Fn(&Repo) -> Box<dyn ForgeBackend>,
@@ -141,6 +147,11 @@ pub(crate) fn closings(
             let branch = chat.branch.as_deref()?;
             let key = links.chat_link(&chat.id)?;
             let repo = repo_of_key(&key)?;
+            let place = place_of(&repo)?;
+            let worked_in = Repo::of_clone(root, chat.folder.as_deref()?).ok()?;
+            if place_of(&worked_in) != Some(place) {
+                return None;
+            }
             let item = WorkItem::new(key, ItemKind::Issue, "");
             // The window's caller, as the Push is the person's press. The branch is the one the
             // chat's folder is on, never one worked out again from the item's title.

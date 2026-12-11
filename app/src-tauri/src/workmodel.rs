@@ -35,7 +35,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use purlis_core::forge::backend::Visibility;
 use purlis_core::reposmodel::{Checks, NeedsRead};
@@ -168,7 +168,9 @@ pub(crate) struct WorkChat {
     /// heard it; `null` where it has none, or none is known.
     #[specta(type = Option<u32>)]
     pub request: Option<u64>,
-    /// Its branch's CI last failed, at the commit its folder is at ([`live`]).
+    /// Its CI is failing ([`live`]): its open request's checks fail, or, where it has no open
+    /// request, the run the forge cache last recorded failed at the commit its folder is at and
+    /// names no request. A failed run of a request since closed says nothing.
     pub ci_red: bool,
 }
 
@@ -189,6 +191,9 @@ pub(crate) struct OpenChat {
     pub id: String,
     pub name: String,
     pub branch: Option<String>,
+    /// The folder it works in, where the app knows it: what the window's Push reads the repo
+    /// of, before it hands the chat's closing (`workstart::closings`).
+    pub folder: Option<PathBuf>,
     /// What the app knows of its work now ([`live`]).
     pub live: ChatLive,
 }
@@ -201,8 +206,9 @@ pub(crate) struct OpenChat {
 /// - **Its CI is red** where that request's checks fail, read by the Repos view's one rule
 ///   ([`purlis_core::reposmodel::checks_of`]): the request's own checks, or, where it carries
 ///   none, the CI the forge cache recorded for it at the folder's own tip. With no open request,
-///   where the recorded CI failed at the folder's tip. A record of a commit the branch has left
-///   says nothing.
+///   where the recorded CI failed at the folder's tip and names no request: a run of a request
+///   the RequestCache does not hold open is a closed request's, and the card has no request
+///   badge to set it beside. A record of a commit the branch has left says nothing.
 pub(crate) fn live(running: bool, needs_you: bool, folder: Option<&NeedsRead>) -> ChatLive {
     let request = folder.and_then(|folder| folder.request.as_ref());
     let ci_red = folder.is_some_and(|folder| match request {
@@ -212,6 +218,7 @@ pub(crate) fn live(running: bool, needs_you: bool, folder: Option<&NeedsRead>) -
         }
         None => folder.ci.as_ref().is_some_and(|ci| {
             Checks::of_ci(ci.state.as_deref()) == Checks::Failing
+                && ci.request.is_none()
                 && ci.head.is_some()
                 && ci.head == folder.tip
         }),
@@ -444,6 +451,7 @@ pub(crate) fn open_chats(held: &crate::planes::Held) -> Vec<OpenChat> {
                 id: chat.id,
                 name: chat.name,
                 branch: cwd.as_deref().and_then(purlis_core::glrefresh::branch_on),
+                folder: cwd.clone(),
                 live: live(
                     board.glance(session).state == purlis_core::state::State::Running,
                     board.now(session).needs_you,

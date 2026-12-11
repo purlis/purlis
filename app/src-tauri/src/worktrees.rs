@@ -726,6 +726,10 @@ pub fn on_a_branch_cut<T>(
 
 /// [`on_a_branch_cut`], with the branch named by `naming`: what "Start a chat on this" (W15)
 /// cuts under the name W14 gives an issue's branch, exactly (`chatpiece::Naming::Exactly`).
+///
+/// **A branch named exactly is always cut**: where `cwd` is no repo's clone, the start is
+/// refused, never made in `cwd` on whatever branch it is on, and the named branch, once taken,
+/// is a refusal too (`chatpiece::cut`), so a second start under it starts nothing.
 pub fn on_a_branch_as<T>(
     plane: &Path,
     config: Option<&Path>,
@@ -738,6 +742,12 @@ pub fn on_a_branch_as<T>(
         .filter(|_| new_branch)
         .and_then(|at| chatpiece::clone_at(plane, at));
     let Some((workspace, repo)) = clone else {
+        if let (chatpiece::Naming::Exactly(branch), true) = (&naming, new_branch) {
+            return Err(format!(
+                "The chat did not start: the branch {branch} is cut only in a repo's clone, and {} is not one.",
+                cwd.map_or_else(|| "no folder".to_owned(), |at| at.display().to_string())
+            ));
+        }
         return start(cwd.map(Path::to_path_buf), None).map(|started| (started, Vec::new()));
     };
     // The cut and its taking back each take the repo's turn, as the window's own branch verbs

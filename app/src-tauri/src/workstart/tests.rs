@@ -169,19 +169,20 @@ fn a_todo_is_refused_as_no_forges_item() {
     );
 }
 
-fn chat(id: &str, branch: Option<&str>) -> OpenChat {
+/// A chat working in `folder`, on `branch`.
+fn chat(id: &str, folder: &Path, branch: Option<&str>) -> OpenChat {
     OpenChat {
         session: 1,
         id: id.to_owned(),
         name: "a chat".to_owned(),
         branch: branch.map(str::to_owned),
+        folder: Some(folder.to_path_buf()),
         live: ChatLive::default(),
     }
 }
 
-#[test]
-fn the_push_closes_the_issue_a_chat_is_linked_to_from_the_branch_its_folder_is_on() {
-    let f = fixture();
+/// `f`'s link of chat [`LINKED`] to `acme/api#12`, as the work link log folds it.
+fn linked(f: &Fixture) -> purlis_core::work::log::Fold {
     append(
         &f.root,
         "alpha",
@@ -190,13 +191,20 @@ fn the_push_closes_the_issue_a_chat_is_linked_to_from_the_branch_its_folder_is_o
         &Op::link_chat(key("github:github.com/acme/api#12"), LINKED),
     )
     .unwrap();
-    let links = purlis_core::work::log::fold(&f.root);
+    purlis_core::work::log::fold(&f.root)
+}
+
+#[test]
+fn the_push_closes_the_issue_a_chat_is_linked_to_from_the_branch_its_folder_is_on() {
+    let f = fixture();
+    let api = f.root.join("workspaces/alpha/api");
     let closings = closings(
-        &links,
+        &f.root,
+        &linked(&f),
         &[
             // Retitled since: the closing names the folder's branch, not one worked out again.
-            chat(LINKED, Some("12-fix-the-login")),
-            chat(UNLINKED, Some("other-work")),
+            chat(LINKED, &api, Some("12-fix-the-login")),
+            chat(UNLINKED, &api, Some("other-work")),
         ],
         &backend,
     );
@@ -209,14 +217,27 @@ fn the_push_closes_the_issue_a_chat_is_linked_to_from_the_branch_its_folder_is_o
 #[test]
 fn a_linked_chat_on_no_branch_closes_nothing() {
     let f = fixture();
-    append(
+    let api = f.root.join("workspaces/alpha/api");
+    assert!(closings(&f.root, &linked(&f), &[chat(LINKED, &api, None)], &backend).is_empty());
+}
+
+#[test]
+fn a_chat_linked_by_hand_to_an_issue_of_another_repo_closes_nothing_from_its_own() {
+    // Linked to acme/api#12, it works in a clone of acme/web: its request is no place to close
+    // the issue, however its branch is named.
+    let f = fixture();
+    let web = f.root.join("workspaces/alpha/web");
+    std::fs::create_dir_all(&web).unwrap();
+    git(&web, &["init", "--quiet", "--initial-branch=main"]);
+    git(
+        &web,
+        &["remote", "add", "origin", "https://github.com/acme/web.git"],
+    );
+    let closings = closings(
         &f.root,
-        "alpha",
-        DEVICE,
-        "2026-12-02T09:00:00Z".parse().unwrap(),
-        &Op::link_chat(key("github:github.com/acme/api#12"), LINKED),
-    )
-    .unwrap();
-    let links = purlis_core::work::log::fold(&f.root);
-    assert!(closings(&links, &[chat(LINKED, None)], &backend).is_empty());
+        &linked(&f),
+        &[chat(LINKED, &web, Some("12-fix-the-login-page"))],
+        &backend,
+    );
+    assert!(closings.is_empty(), "{closings:?}");
 }

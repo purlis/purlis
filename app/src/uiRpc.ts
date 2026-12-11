@@ -2709,7 +2709,8 @@ export const commands = {
 	 */
 	reopenedFocuses: (plane: PlaneId) => typedError<Focused[], string>(__TAURI_INVOKE("reopened_focuses", { plane })),
 	/**
-	 *  What Push would do to `change`: each member's repo, branch and destination, and each member
+	 *  What Push would do to `change`: each member's repo, branch and destination, the line its
+	 *  request will say to close the issue a chat on its branch was started on (W15), and each member
 	 *  that would not be pushed. Pushes nothing.
 	 * 
 	 *  On a blocking thread: it asks git in every member's clone.
@@ -13551,6 +13552,11 @@ export type PushDestination = {
 	forge: ForgeKind,
 	/**  What its forge calls a request: `pull request` or `merge request`. */
 	request: string,
+	/**
+	 *  The line its request's block will say to close the issue a chat on this branch was
+	 *  started on (`Closes #12`, W15), named before the person confirms; `null` for none.
+	 */
+	closes: string | null,
 };
 
 /**  What a Push would do, before it does any of it. */
@@ -20215,7 +20221,11 @@ export type WorkChat = {
 	 *  heard it; `null` where it has none, or none is known.
 	 */
 	request: number | null,
-	/**  Its branch's CI last failed, at the commit its folder is at ([`live`]). */
+	/**
+	 *  Its CI is failing ([`live`]): its open request's checks fail, or, where it has no open
+	 *  request, the run the forge cache last recorded failed at the commit its folder is at and
+	 *  names no request. A failed run of a request since closed says nothing.
+	 */
 	ci_red: boolean,
 };
 

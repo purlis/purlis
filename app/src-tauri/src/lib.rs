@@ -2374,40 +2374,40 @@ async fn start_chat_on_item(
             &purlis_core::forge::Caller::window(),
             &|repo| repo.backend(),
         )?;
-        // Always on a branch of its own: the issue's.
-        let boxes = Boxes {
-            new_branch: true,
-            ..boxes
-        };
-        let mut started = start_picked(
-            &held,
-            config.as_deref(),
-            cancel,
-            Picker {
-                profile,
-                persona,
-                name,
-                label,
-                boxes,
-                columns,
-                rows,
-            },
-            Some(&planned.clone),
-            Some(planned.start.branch().to_owned()),
-        )?;
-        if let Err(why) = worklinks::link(
-            held.root(),
-            held.chats(),
-            started.session,
+        started_on_item(
             &on.item,
-            jiff::Timestamp::now(),
-        ) {
-            started.notices.push(format!(
-                "This chat started, but it isn't linked to {}: {why}",
-                on.item
-            ));
-        }
-        Ok(started)
+            &planned.clone,
+            planned.start.branch(),
+            boxes,
+            |boxes, clone, branch| {
+                start_picked(
+                    &held,
+                    config.as_deref(),
+                    cancel,
+                    Picker {
+                        profile,
+                        persona,
+                        name,
+                        label,
+                        boxes,
+                        columns,
+                        rows,
+                    },
+                    Some(clone),
+                    Some(branch),
+                )
+            },
+            |session| {
+                worklinks::link(
+                    held.root(),
+                    held.chats(),
+                    session,
+                    &on.item,
+                    jiff::Timestamp::now(),
+                )
+                .map(drop)
+            },
+        )
     };
     // The door answers its own failure as a `String`; a start's refusal rides inside it.
     crate::answer(
@@ -2416,6 +2416,33 @@ async fn start_chat_on_item(
         move || Ok(start()),
     )
     .await?
+}
+
+/// **A chat started on `item`** (W15), once [`workstart::planned`] has answered its `clone` and
+/// `branch`: `start` is handed the picker's `boxes` with New branch always on, and the issue's
+/// branch to cut, exactly, in the clone; a start it refuses is the answer, and nothing is linked.
+/// Only a chat that started is handed to `link`, and a link that could not be written leaves it
+/// started, with a notice in its pane that says so.
+fn started_on_item(
+    item: &str,
+    clone: &std::path::Path,
+    branch: &str,
+    boxes: Boxes,
+    start: impl FnOnce(Boxes, &std::path::Path, String) -> Result<Started, poolprofiles::LimitRefused>,
+    link: impl FnOnce(u32) -> Result<(), String>,
+) -> Result<Started, poolprofiles::LimitRefused> {
+    // Always on a branch of its own: the issue's.
+    let boxes = Boxes {
+        new_branch: true,
+        ..boxes
+    };
+    let mut started = start(boxes, clone, branch.to_owned())?;
+    if let Err(why) = link(started.session) {
+        started.notices.push(format!(
+            "This chat started, but it isn't linked to {item}: {why}"
+        ));
+    }
+    Ok(started)
 }
 
 /// **The person pressed Cancel while a chat started in this project** (#4264): it stops waiting

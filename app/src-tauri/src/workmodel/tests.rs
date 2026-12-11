@@ -204,6 +204,7 @@ fn open_chats() -> Vec<OpenChat> {
             id: PICKER_CHAT.to_owned(),
             name: "Port the picker".to_owned(),
             branch: Some("port-the-picker".to_owned()),
+            folder: None,
             live: ChatLive::default(),
         },
         OpenChat {
@@ -211,6 +212,7 @@ fn open_chats() -> Vec<OpenChat> {
             id: TODO_CHAT.to_owned(),
             name: "Tabs".to_owned(),
             branch: None,
+            folder: None,
             live: ChatLive::default(),
         },
     ]
@@ -707,7 +709,13 @@ fn running_or_passing_checks_are_not_red() {
 
 #[test]
 fn a_folder_with_no_open_request_shows_none_and_its_failed_ci_at_the_tip_is_red() {
-    let read = folder(None, Some(recorded("failed", TIP)));
+    let read = folder(
+        None,
+        Some(RecordedCi {
+            request: None,
+            ..recorded("failed", TIP)
+        }),
+    );
     assert_eq!(
         live(false, false, Some(&read)),
         ChatLive {
@@ -715,6 +723,14 @@ fn a_folder_with_no_open_request_shows_none_and_its_failed_ci_at_the_tip_is_red(
             ..ChatLive::default()
         }
     );
+}
+
+#[test]
+fn a_failed_run_of_a_request_since_closed_is_not_red() {
+    // The cache recorded #31's run failing at the tip; #31 is no longer open, so the card has
+    // no request badge, and "CI failing" beside none would be about a closed request.
+    let read = folder(None, Some(recorded("failed", TIP)));
+    assert_eq!(live(false, false, Some(&read)), ChatLive::default());
 }
 
 #[test]

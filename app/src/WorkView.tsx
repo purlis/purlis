@@ -293,7 +293,7 @@ export function WorkList({
                       <Button
                         size="sm"
                         variant="quiet-link"
-                        aria-label={`Start a chat on ${keySaid(row)}`}
+                        aria-label={`Start a chat on this: ${keySaid(row)}`}
                         onPress={() => onStartChat(row.key)}
                       >
                         Start a chat on this

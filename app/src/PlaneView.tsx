@@ -4570,12 +4570,14 @@ export const PlaneView = memo(function PlaneView({
   /** Whether the picker's start is in flight: the ref is the guard, the state is the button. */
   const startingNow = useRef(false);
   const [starting, setStarting] = useState(false);
-  /** The workspace the picker's chat starts in: the one a pool preset names (#4483), else the
-   *  one in front. */
+  /** The workspace the picker's chat starts in: the one a pool preset names (#4483), or the work
+   *  item's (W15), else the one in front. */
   const pickingIn =
     picking !== undefined && "pool" in picking.where && picking.where.pool
       ? picking.where.pool.workspace
-      : ofWorkspace;
+      : picking !== undefined && "item" in picking.where && picking.where.item
+        ? picking.where.item.workspace
+        : ofWorkspace;
   const readStage = useCallback(
     (runsOn: RunsOnPick | null) => readRunnerStage(plane, pickingIn, runsOn),
     [plane, pickingIn],
@@ -10135,7 +10137,9 @@ export const PlaneView = memo(function PlaneView({
    *  branch box names (GL-1). The same directory `startOn` sends, compared with the path the
    *  core spelled for each clone. */
   const pickingInRepo = useMemo(() => {
-    if (picking === undefined) return undefined;
+    // A chat on a work item (W15) is always cut on the issue's branch in the item's own clone,
+    // which the core finds: the box is not the person's to clear, so it is not drawn.
+    if (picking === undefined || "item" in picking.where) return undefined;
     const cwd = ("in" in picking.where ? picking.where.in : undefined) ?? startIn;
     return clones.find((one) => one.path === cwd)?.repo;
   }, [clones, picking, startIn]);

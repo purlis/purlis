@@ -119,6 +119,22 @@ function core(model: WorkModel = SOME_WORK) {
       if (cmd === "work_model") return model;
       if (cmd === "start_details") return [];
       if (cmd === "start_options" || cmd === "start_options_first") return START_OPTIONS;
+      // The workspace's folder is a clone too, here: where a picker that read the folder in
+      // front would offer its branch box.
+      if (cmd === "workspace_panels")
+        return {
+          workspace: "alpha",
+          repos: ["api"],
+          paths: { api: ALPHA },
+          absent: [],
+          refused: [],
+          todos: [],
+          todos_refused: null,
+          personas: ["steward"],
+          persona: "steward",
+          sessions: [],
+          contributed: [],
+        };
       if (cmd === "start_chat_on_item")
         return { session: 9, label: null, notices: [], agents_md: [] };
       return null;
@@ -268,8 +284,13 @@ describe("the Work view", () => {
     render(<App />);
     await opened();
 
-    await userEvent.click(screen.getByRole("button", { name: "Start a chat on acme/api#14" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Start chat" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Start a chat on this: acme/api#14" }),
+    );
+    const startChat = await screen.findByRole("button", { name: "Start chat" });
+    // Always on the issue's branch: the picker offers no box to clear it.
+    expect(screen.queryByRole("checkbox", { name: /new branch/ })).toBeNull();
+    await userEvent.click(startChat);
 
     await waitFor(() =>
       expect(asked.filter((one) => one.cmd === "start_chat_on_item")).toHaveLength(1),
@@ -290,7 +311,7 @@ describe("the Work view", () => {
     core();
     render(<App />);
     const table = await opened();
-    expect(screen.getByRole("button", { name: "Start a chat on acme/api#12" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start a chat on this: acme/api#12" })).toBeVisible();
 
     await userEvent.click(screen.getByRole("radio", { name: /Closed/ }));
     await waitFor(() => expect(titles(table)).toEqual(["Drop the old setting"]));

@@ -839,3 +839,100 @@ const TAKES_A_CHANNEL: &[&str] = &[
     "create_project_on_forge",
     "publish_project",
 ];
+
+/// The picker's boxes as a start on an item hands them: New branch cleared, as the person may
+/// have left it.
+fn item_boxes() -> Boxes {
+    Boxes {
+        show_footer: true,
+        new_branch: false,
+        without_sandbox: None,
+        runs_on: None,
+        start: None,
+    }
+}
+
+fn started(session: u32) -> Started {
+    Started {
+        session,
+        label: None,
+        notices: Vec::new(),
+        agents_md: Vec::new(),
+    }
+}
+
+const ITEM: &str = "github:github.com/acme/api#12";
+
+#[test]
+fn a_start_on_an_item_always_cuts_the_issues_branch_in_its_clone_then_links_the_chat() {
+    let clone = std::path::Path::new("/project/workspaces/alpha/api");
+    let order = std::cell::RefCell::new(Vec::new());
+    let answered = started_on_item(
+        ITEM,
+        clone,
+        "12-fix-the-login-page",
+        item_boxes(),
+        |boxes, at, branch| {
+            order.borrow_mut().push(format!(
+                "start new_branch={} in {} on {branch}",
+                boxes.new_branch,
+                at.display()
+            ));
+            Ok(started(9))
+        },
+        |session| {
+            order.borrow_mut().push(format!("link {session}"));
+            Ok(())
+        },
+    )
+    .expect("started");
+    assert_eq!(
+        order.into_inner(),
+        vec![
+            "start new_branch=true in /project/workspaces/alpha/api on 12-fix-the-login-page"
+                .to_owned(),
+            "link 9".to_owned(),
+        ]
+    );
+    assert_eq!(answered.notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_start_on_an_item_whose_link_fails_stays_started_and_says_so_in_its_pane() {
+    let answered = started_on_item(
+        ITEM,
+        std::path::Path::new("/project/workspaces/alpha/api"),
+        "12-fix-the-login-page",
+        item_boxes(),
+        |_, _, _| Ok(started(9)),
+        |_| Err("the work link log could not be written".to_owned()),
+    )
+    .expect("still started");
+    assert_eq!(answered.session, 9);
+    assert_eq!(
+        answered.notices,
+        vec![format!(
+            "This chat started, but it isn't linked to {ITEM}: the work link log could not be written"
+        )]
+    );
+}
+
+#[test]
+fn a_refused_start_on_an_item_is_the_answer_and_links_nothing() {
+    // A second start on the same issue meets its branch, taken (`worktrees`'
+    // `a_second_start_on_the_same_issue_is_refused_and_starts_nothing`): the refusal is the
+    // answer, and no chat is linked.
+    let refused = started_on_item(
+        ITEM,
+        std::path::Path::new("/project/workspaces/alpha/api"),
+        "12-fix-the-login-page",
+        item_boxes(),
+        |_, _, branch| Err(format!("the branch {branch} already exists").into()),
+        |session| panic!("linked session {session} after a refused start"),
+    )
+    .expect_err("refused");
+    assert_eq!(
+        refused.words,
+        "the branch 12-fix-the-login-page already exists"
+    );
+}

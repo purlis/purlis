@@ -186,10 +186,10 @@ export const Closed: Story = {
 export const StartAChat: Story = {
   play: async ({ canvasElement, args }) => {
     const start = within(canvasElement).getByRole("button", {
-      name: "Start a chat on acme/api#14",
+      name: "Start a chat on this: acme/api#14",
     });
     await tabInto(() => start);
-    await untilFocused(() => start, "Start a chat on acme/api#14");
+    await untilFocused(() => start, "Start a chat on this: acme/api#14");
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
