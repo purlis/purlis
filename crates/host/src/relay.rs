@@ -1456,7 +1456,13 @@ impl Upstream {
         }
         let _in_flight = Counted::start(&self.calls);
         let _ = HANDED_ON.try_with(|handed_on| handed_on.store(true, Ordering::SeqCst));
-        self.client.call(command).await.map_err(|why| refused(&why))
+        let transfer = transfer_of(&command);
+        self.client.call(command).await.map_err(|why| {
+            if let Some(transfer) = transfer {
+                ended_under(transfer, &why);
+            }
+            refused(&why)
+        })
     }
 
     /// **`programs_of`, for a window that speaks `window`.** A runner before 1.67 refuses it,
@@ -2026,6 +2032,37 @@ pub(crate) async fn noting_whether_handed_on<T>(
     relayed: impl std::future::Future<Output = T>,
 ) -> T {
     HANDED_ON.scope(handed_on, relayed).await
+}
+
+/// The code transfer `command` is, by the number its window gave it: none for a command that
+/// moves no code.
+fn transfer_of(command: &Command) -> Option<u64> {
+    match command {
+        Command::TakeCode { transfer, .. }
+        | Command::GiveCode { transfer, .. }
+        | Command::TakeConversation { transfer, .. }
+        | Command::GiveConversation { transfer, .. } => Some(*transfer),
+        _ => None,
+    }
+}
+
+/// **The link to the other host ended under code transfer `transfer`** (#9338, D9.1), or it was
+/// answered with no answer to it: said in this host's log at `warn`, which the desktop's host
+/// keeps, with which of the two it was. The other host's own refusal is its to log.
+fn ended_under(transfer: u64, why: &CallError) {
+    // Fixed words only: a closed link's text is the transport's, and an unexpected answer's is
+    // what the other end sent, either of which may name anything.
+    let cause = match why {
+        CallError::Refused(_) => return,
+        CallError::Closed(_) => "closed",
+        CallError::Unexpected(_) => "unexpected answer",
+    };
+    tracing::warn!(
+        target: crate::code::CODE_TRANSFER_LOG,
+        transfer,
+        cause,
+        "purlis: the link to the runner ended under a code transfer"
+    );
 }
 
 /// **What the relay says of a command it sent on**: the other host's own refusal as it said it;
