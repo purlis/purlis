@@ -111,7 +111,10 @@ export const Editing: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole("textbox", { name: "Labels" })).toHaveValue("ui, picker");
     await expect(canvas.getByRole("textbox", { name: "Description" })).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Save to GitHub" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Save to GitHub" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   },
 };
 
