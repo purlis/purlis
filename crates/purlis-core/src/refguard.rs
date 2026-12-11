@@ -51,7 +51,17 @@ pub fn refusal(cmd: &str) -> Option<(String, String)> {
 
 /// [`refusal`], on one reading of the line.
 fn refusal_once(cmd: &str) -> Option<(String, String)> {
-    let segments = shellseg::segment_argv(&heredoc::commands_a_shell_runs(cmd));
+    let runs = heredoc::commands_a_shell_runs(cmd);
+    let mut segments = shellseg::segment_argv(&runs);
+    // A git after assignments a substitution fills (`x=$(…) git …`) is in a segment's own
+    // words, where the words handed out are the substitution's (O5).
+    segments.extend(
+        shellseg::joined_argv(&runs)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|segment| !segment.assigns_only && segment.own != segment.argv)
+            .map(|segment| segment.own),
+    );
     for toks in &segments {
         let (prog, _, argv) = shellwrap::split_env(toks);
         if base_lower(&prog) != "git" {

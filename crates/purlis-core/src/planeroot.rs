@@ -1811,7 +1811,12 @@ fn walk_line_as_written(
     // and what its moves are measured from, put back where it closes. A body runs only where
     // its function is called, so its moves move only the rest of it.
     let mut bodies: Vec<BodyOpen> = Vec::new();
+    // What a segment's own reading wrote, put in force from the next segment on (O5).
+    let mut wrote_by_own = (false, false, false);
     for (i, seg) in segments.iter().enumerate() {
+        walk.wrote |= std::mem::take(&mut wrote_by_own.0);
+        walk.changed |= std::mem::take(&mut wrote_by_own.1);
+        walk.git_wrote |= std::mem::take(&mut wrote_by_own.2);
         while let Some(body) = bodies.pop_if(|body| body.level > seg.in_bodies) {
             body.close(&mut here, &mut left_behind, &mut loose_cd, walk);
         }
@@ -1913,6 +1918,9 @@ fn walk_line_as_written(
                     })
                     .collect::<Vec<_>>()
                     .join(" ");
+                // It is the segment's own command, not one before it: what it writes is in
+                // force only from the next segment on.
+                let before = (walk.wrote, walk.changed, walk.git_wrote);
                 walk_line(
                     &line,
                     here.clone(),
@@ -1921,6 +1929,8 @@ fn walk_line_as_written(
                     shared,
                     walk,
                 );
+                wrote_by_own = (walk.wrote, walk.changed, walk.git_wrote);
+                (walk.wrote, walk.changed, walk.git_wrote) = before;
             }
         }
         let before = exported_chain.freeze(&exported);
@@ -2375,6 +2385,9 @@ fn walk_line_as_written(
         }
         allexport_own |= shellwrap::sets_allexport(&seg.argv);
     }
+    walk.wrote |= wrote_by_own.0;
+    walk.changed |= wrote_by_own.1;
+    walk.git_wrote |= wrote_by_own.2;
     while let Some(body) = bodies.pop() {
         body.close(&mut here, &mut left_behind, &mut loose_cd, walk);
     }

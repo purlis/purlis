@@ -1829,6 +1829,12 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         /// function's header, so it is not asked again, and a line of many words is read in
         /// linear time.
         not_header: bool,
+        /// How many of `outward` the header check has read, the first that is no keyword a
+        /// command follows, and from there the first that no header holds as a name (the
+        /// `function` keyword aside): kept as words come, so each word is read once.
+        scanned: usize,
+        lead: Option<usize>,
+        bad: Option<usize>,
     }
     /// A function's body still open (O5): a `{ … }` one, closed by the `}` that brings the
     /// groups open back below `braces` at `level` substitutions and subshells, or a `( … )`
@@ -1899,30 +1905,36 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         }
         let name =
             |t: &Tok| t.bare && !t.is_any_op() && !t.text.ends_with('$') && !t.text.contains('=');
-        let words = &seg.outward[seg
-            .outward
-            .iter()
-            .position(|t| !keeps_command_word(t))
-            .unwrap_or(seg.outward.len())..];
-        let names = match words {
-            [keyword, rest @ ..] if keyword.bare && keyword.text == "function" => rest,
-            _ => words,
-        };
-        if let Some(bad) = names.iter().position(|t| !name(t))
-            && bad + 2 < names.len()
+        let function = |t: &Tok| t.bare && t.text == "function";
+        while let Some(t) = seg.outward.get(seg.scanned) {
+            let at = seg.scanned;
+            match seg.lead {
+                None if !keeps_command_word(t) => {
+                    seg.lead = Some(at);
+                    if !function(t) && !name(t) {
+                        seg.bad = Some(at);
+                    }
+                }
+                Some(_) if seg.bad.is_none() && !name(t) => seg.bad = Some(at),
+                _ => {}
+            }
+            seg.scanned += 1;
+        }
+        let len = seg.outward.len();
+        let lead = seg.lead.unwrap_or(len);
+        let keyword = seg.outward.get(lead).is_some_and(function);
+        let names_from = lead + usize::from(keyword);
+        if let Some(bad) = seg.bad
+            && bad + 2 < len
         {
             seg.not_header = true;
             return None;
         }
-        let (parens, names) = match words {
-            [names @ .., open, close] if open.is_op(&["("]) && close.is_op(&[")"]) => (true, names),
-            _ => (false, words),
-        };
-        let (keyword, names) = match names {
-            [keyword, rest @ ..] if keyword.bare && keyword.text == "function" => (true, rest),
-            _ => (false, names),
-        };
-        if names.is_empty() || !names.iter().all(name) {
+        let parens = len >= lead + 2
+            && seg.outward[len - 2].is_op(&["("])
+            && seg.outward[len - 1].is_op(&[")"]);
+        let names_end = if parens { len - 2 } else { len };
+        if names_from >= names_end || seg.bad.is_some_and(|bad| bad < names_end) {
             return None;
         }
         Some(match (parens, keyword) {
@@ -2122,14 +2134,28 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
                 t.clone()
             };
             let body = glued || ((t.is_op(&["{"]) || t.is_op(&["("])) && opens_here);
-            // zsh's one-command body starts with a word a command starts with: code that only
-            // looks like a definition (`f() -> T`, `.ok()?`) is read as before.
+            // zsh's one-command body starts with a word zsh may run: a name or a path, a
+            // quoted or filled word, `=name` (the command's path), `-` (the precommand), `[` or
+            // a glob that opens a name (`->` reaches here as `-` and `>`). Code that only
+            // looks like a definition (`f() -> T`,
+            // `.ok()?`, `def f():`) is read as before.
+            let operator_next = toks
+                .peek()
+                .is_some_and(|n| n.is_any_op() || (n.bare && n.text.starts_with(['<', '>'])));
             let commandlike = |t: &Tok| {
+                let text = t.text.as_str();
+                let mut chars = text.chars();
+                let first = chars.next();
+                let second = chars.next();
+                let opens_a_name = second.is_some_and(|c| c.is_alphanumeric() || c == '_');
                 !t.is_any_op()
-                    && t.text
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_alphanumeric() || "_/~.$\"'\\".contains(c))
+                    && match first {
+                        Some(c) if c.is_alphanumeric() || "_/~.$\"'\\".contains(c) => true,
+                        Some('=' | '?' | '*') => opens_a_name,
+                        Some('-') => second.is_none() && !operator_next,
+                        Some('[') => matches!(text, "[" | "[["),
+                        _ => false,
+                    }
             };
             if body || (ended && commandlike(&t)) {
                 let at = around(&stack, braces, &bodies);
@@ -2705,20 +2731,38 @@ fn read(cmd: &str) -> (Vec<Vec<String>>, bool, usize) {
 /// [`segment_argv`] as a reader that knows no `case` reads it: a pattern and its `)` are words
 /// of the command that opens the arm. What a harness's own rule matcher is taken to see, so a
 /// guard can tell a command only the shell's reading of a `case` finds (#9267).
+///
+/// Such a reader takes no function header apart either: a header the reader hands out as a
+/// segment of its own (O5) is put back in front of its body's first command.
 pub fn segment_argv_as_a_reader_of_no_case(cmd: &str) -> Vec<Vec<String>> {
     let cmd = unbacktick(cmd);
-    match lex(&cmd) {
-        Ok(toks) => walk_segments_reading(toks, false)
-            .0
-            .into_iter()
-            .map(|w| w.joined.argv)
-            .collect(),
-        Err(_) => fallback_walk_reading(&cmd, false)
-            .0
-            .into_iter()
-            .map(|w| w.joined.argv)
-            .collect(),
+    let walked = match lex(&cmd) {
+        Ok(toks) => walk_segments_reading(toks, false).0,
+        Err(_) => fallback_walk_reading(&cmd, false).0,
+    };
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let mut header: Option<(Vec<String>, usize)> = None;
+    for w in walked {
+        let JoinedSegment {
+            argv, in_bodies, ..
+        } = w.joined;
+        let mut argv = argv;
+        if let Some((mut words, level)) = header.take() {
+            if in_bodies > level {
+                words.extend(argv);
+                argv = words;
+            } else {
+                out.push(words);
+            }
+        }
+        if crate::shellwrap::function_header(&argv).is_some_and(|(_, rest)| rest.is_empty()) {
+            header = Some((argv, in_bodies));
+        } else {
+            out.push(argv);
+        }
     }
+    out.extend(header.map(|(words, _)| words));
+    out
 }
 
 /// [`segment_argv_parsed`], each segment with the operators around it and whether it stands
@@ -2871,6 +2915,21 @@ mod tests {
                 "(g() git add -A; g)",
                 &[("g ( )", 0), ("git add -A", 1), ("g", 0)],
             ),
+            // zsh runs `=name`, `-` and a glob that opens a name as commands; code after `()`
+            // that is plainly no command is read as before.
+            (
+                "(g() =git add -A; g)",
+                &[("g ( )", 0), ("=git add -A", 1), ("g", 0)],
+            ),
+            (
+                "(g() - git add -A; g)",
+                &[("g ( )", 0), ("- git add -A", 1), ("g", 0)],
+            ),
+            (
+                "(g() ?it add -A; g)",
+                &[("g ( )", 0), ("?it add -A", 1), ("g", 0)],
+            ),
+            ("f() -> x", &[("f ( ) - > x", 0)]),
             (
                 "function a b { ! git add -A; }; b",
                 &[("function a b {", 0), ("! git add -A", 1), ("b", 0)],
