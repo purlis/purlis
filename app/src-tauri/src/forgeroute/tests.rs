@@ -419,6 +419,21 @@ impl Scene {
     }
 
     fn with_seams(gate: Option<Arc<dyn Gate>>, pin: PinOf, merges: MergesOf) -> Self {
+        Self::made(gate, pin, merges, Arc::new(NoHeldSinks))
+    }
+
+    /// A scene whose held acts and merge holds are `held`'s.
+    fn with_held(held: Arc<dyn HeldSinks>) -> Self {
+        let stubs = Seams::stubs();
+        Self::made(None, stubs.pin, stubs.merges, held)
+    }
+
+    fn made(
+        gate: Option<Arc<dyn Gate>>,
+        pin: PinOf,
+        merges: MergesOf,
+        held: Arc<dyn HeldSinks>,
+    ) -> Self {
         let root = tempfile::tempdir().expect("a temp dir");
         let dir = root.path().join("purlis-forge");
         let listener = Arc::new(FakeListener::default());
@@ -450,7 +465,7 @@ impl Scene {
                 credentials: sign_ins.clone(),
                 recorded: recorded.clone(),
                 notices: notices.clone(),
-                held: Arc::new(NoHeldSinks),
+                held,
                 runner_link: pairing.clone(),
                 gate,
                 pin,
@@ -4374,4 +4389,117 @@ fn no_chat_has_ended_where_a_record_of_chats_does_not_read() {
         std::fs::write(broken(project.path()), "not json").expect("broken");
         assert!(ended_chats(project.path(), &HashSet::new()).is_empty());
     }
+}
+
+// ---- the retarget refusal, through the app's glue (#9463) ----
+
+/// **The plane's merge holds, as the route reaches them**: `AppHeldSinks::merge_waits` asks
+/// `forgewiring::merge_waits_in` of the window's `Planes`, which the app holds in its state.
+/// Here the same function is asked of a `Planes` the test holds; only the tauri state that
+/// hands it over stands in.
+struct PlanesMergeWaits(crate::planes::Planes);
+
+impl HeldSinks for PlanesMergeWaits {
+    fn sink(&self, _: &Path, _: Arc<dyn SessionOfRun>) -> Option<Box<dyn HeldSink>> {
+        None
+    }
+    fn push_gate(
+        &self,
+        _: &Path,
+        _: Arc<dyn SessionOfRun>,
+        _: Arc<ForgeProxy>,
+    ) -> Option<Arc<dyn PushGate>> {
+        None
+    }
+    fn merge_waits(&self, project: &Path, host: &str, port: u16, repo: &str, number: u64) -> bool {
+        crate::forgewiring::merge_waits_in(&self.0, project, host, port, repo, number)
+    }
+}
+
+/// **Journey: a chat's retarget of a request a merge ask waits on** (#9444, #9463), driven
+/// through the app's glue rather than a stub closure: a chat's route, started by
+/// `ForgeRoutes::start` as every chat's is, carries `PATCH pulls/7 {"base": …}` to the proxy;
+/// the proxy asks its `HeldSinks`, which asks the open project's own merge holds in `Planes`.
+/// With an ask waiting on `acme/app`'s 7, the retarget is refused; once the person's Don't merge
+/// puts the ask away, the same retarget is carried.
+#[test]
+fn a_chats_retarget_is_refused_through_the_route_and_the_planes_merge_holds() {
+    use purlis_core::mergehold::{Facts, MergeKey, Ruleset};
+    let plane = tempfile::tempdir().expect("a plane");
+    let root = plane.path().canonicalize().expect("a real path");
+    let project = root.to_str().expect("a plain path").to_owned();
+    let planes = crate::planes::Planes::telling(
+        std::sync::Arc::new(|_| {}),
+        crate::Shipped::default(),
+        None,
+    );
+    let id = planes.open(&root);
+    let held = planes.held(&id).expect("the project is open");
+    let scene = Scene::with_held(Arc::new(PlanesMergeWaits(planes)));
+    scene
+        .recorded
+        .record(&project, vec![(Kind::GitHub, "github.com", "acme/app")]);
+    scene.recorded.bind(&project, "github.com", "alice");
+    let params = scene.start("chat-1", "run-1", &project);
+
+    let retarget = || {
+        send_raw(
+            &scene,
+            "run-1",
+            &params.sentinel,
+            ("PATCH", "api.github.com", "/repos/acme/app/pulls/7"),
+            "application/json",
+            br#"{"base":"nightly"}"#,
+        )
+    };
+    assert!(
+        matches!(retarget(), Outcome::Forward(_)),
+        "no ask waits: the retarget is carried"
+    );
+
+    let key = MergeKey {
+        repo: "acme/app".try_into().expect("a repo"),
+        number: 7,
+        head: "0123456789abcdef0123456789abcdef01234567"
+            .try_into()
+            .expect("a head"),
+        base: "main".try_into().expect("a base"),
+    };
+    let facts = Facts {
+        title: "Add the parser".to_owned(),
+        author: "octo".to_owned(),
+        checks: purlis_core::forge::checks::Checks {
+            total: Some(1),
+            ci: purlis_core::forge::checks::Ci::Passed,
+            why: None,
+            failed: Vec::new(),
+        },
+        ruleset: Ruleset::Protects,
+        gaps: String::new(),
+        approved_by: None,
+        squash: false,
+        read_at: 40,
+    };
+    held.merge_holds().raised_for_a_test(
+        4,
+        key.clone(),
+        facts,
+        purlis_core::forge::pr::Repo {
+            forge: purlis_core::forge::Forge {
+                kind: purlis_core::forge::Kind::GitHub,
+                host: "github.com".to_owned(),
+            },
+            path: "acme/app".to_owned(),
+        },
+    );
+    assert!(
+        matches!(retarget(), Outcome::Refused(Refusal::RetargetWhileAsked)),
+        "an ask waits on it: the retarget is refused"
+    );
+
+    held.merge_holds().forget(4);
+    assert!(
+        matches!(retarget(), Outcome::Forward(_)),
+        "the ask is gone: the retarget is carried again"
+    );
 }

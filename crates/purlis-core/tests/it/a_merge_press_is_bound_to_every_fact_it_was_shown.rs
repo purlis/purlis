@@ -36,6 +36,7 @@ fn facts(ci: Ci, title: &str, read_at: u64) -> Facts {
             failed: Vec::new(),
         },
         ruleset: Ruleset::None,
+        gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at,
@@ -126,6 +127,54 @@ fn a_title_that_changes_after_the_question_asks_again() {
         .expect("the press's own read");
 
     assert!(!holds.every()[0].asked, "a new title is asked of again");
+}
+
+/// #9480: a lock that still covers the base after the question, but with other gaps (someone
+/// more may bypass it), is another lock than the one the person was shown. The press's read
+/// finds it, so the press merges nothing and the person is asked again, and the window's digest
+/// of the old lock no longer matches.
+#[test]
+fn a_lock_whose_gaps_change_after_the_question_asks_again_though_it_still_covers_the_base() {
+    purlis_core::unsteered!();
+    let covered = |gaps: &str, read_at: u64| Facts {
+        ruleset: Ruleset::Protects,
+        gaps: gaps.to_owned(),
+        ..facts(Ci::Passed, "Add the parser", read_at)
+    };
+    let holds = Holds::default();
+    holds.raise(4, key(), covered("the person may bypass", 1_000), 1_000);
+    holds
+        .refresh(
+            4,
+            &key(),
+            key(),
+            covered("the person may bypass", 1_060),
+            Reread::AsksOnceMore,
+        )
+        .expect("asked once more");
+    let shown = covered("the person may bypass", 1_060).digest(LandAs::Merge);
+
+    holds
+        .refresh(
+            4,
+            &key(),
+            key(),
+            covered("the person and a team may bypass", 1_120),
+            Reread::Presses,
+        )
+        .expect("the press's own read");
+
+    let forge = Forge::default();
+    assert_eq!(
+        holds.press(4, &key(), Seen::Protects, the_window(), &forge),
+        Err(NotMerged::NotAsked)
+    );
+    assert!(forge.merged.lock().unwrap().is_empty());
+    assert_ne!(
+        holds.every()[0].facts.digest(LandAs::Merge),
+        shown,
+        "the window's digest of the old lock is stale"
+    );
 }
 
 /// The digest is of what the person is shown, not of when it was read; and the ask holds the

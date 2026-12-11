@@ -20,6 +20,11 @@
  * - a report a chat drafted, filed by the person (#5694) ({@link reportSentUpdates});
  * - a chat's turn that ended, or its run that failed: its finish row (T1-31, `finishRows.ts`).
  *
+ * **Some the app keeps itself**, with no source the window derives them from: a task's question
+ * that closed or could not be routed (#4556, #4557), and a merge the person pressed that is not
+ * the merge they were asked about (#9463). The list is read again each time a merge press comes
+ * back ({@link onMergePressed}), so such an update shows as its ask's row goes.
+ *
  * **Kept a day on this machine, never in a project** (`note_inbox_updates`, I-8): the window
  * notes what it derived, by a key of its source's own, and the core keeps it in purlis's data
  * home, so the same update noted again is one update, a relaunch keeps it, and one the person
@@ -33,6 +38,7 @@
  * bulk ({@link useInboxUpdates}).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { onMergePressed } from "./asks";
 import { awaySaid } from "./AwayRefusals";
 import { arrivedTitle, CANT_REPORT_WORDS } from "./actionResult";
 import { cantReportAsks } from "./chatsTree";
@@ -94,6 +100,7 @@ export const KIND_SAID: Record<UpdateKind, string> = {
   stuck: "Stuck?",
   "turn-finished": "Turn finished",
   "chat-failed": "Chat failed",
+  "merge-to-check": "Check a merge",
 };
 
 /**
@@ -128,6 +135,7 @@ const FROM: Record<UpdateKind, UpdateFrom> = {
   stuck: "mine",
   "turn-finished": "mine",
   "chat-failed": "mine",
+  "merge-to-check": "mine",
 };
 
 /** The list an update of `kind` is listed in. */
@@ -474,6 +482,17 @@ export function useInboxUpdates(plane: PlaneId, derived: readonly UpdateNoted[])
     noted.current = new Set();
     ask(plane, () => commands.inboxUpdates(plane));
   }, [plane, ask]);
+
+  // **What the app keeps itself is read again whenever a merge press comes back** (#9463): a
+  // merge into another base than its ask's is kept as its row goes, and must not wait for an
+  // unrelated note to be drawn.
+  useEffect(
+    () =>
+      onMergePressed((moved) => {
+        if (moved === plane) ask(plane, () => commands.inboxUpdates(plane));
+      }),
+    [plane, ask],
+  );
 
   useEffect(() => {
     const fresh = derived.filter((one) => !noted.current.has(one.key));

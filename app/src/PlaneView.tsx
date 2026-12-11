@@ -837,6 +837,10 @@ type Where =
       /** Asked from the strip's `+` list (#5292): a tab of its own, even where an empty pane
        *  waits. */
       ownTab?: boolean;
+      /** **Start a chat on this** (W15, #739): the chat is on work item `key` of `workspace`.
+       *  The core finds its clone, cuts the branch named after it and links the chat to it
+       *  (`start_chat_on_item`), so `in` and the picker's new-branch box are not asked. */
+      item?: { workspace: string; key: string };
     }
   | { split: Direction };
 
@@ -3903,7 +3907,12 @@ export const PlaneView = memo(function PlaneView({
       setPickerTrouble(undefined);
       const cwd = ("in" in where ? where.in : undefined) ?? startIn;
       // The workspace the chat would be filed in, or none at the project's root.
-      const filed = "pool" in where && where.pool ? where.pool.workspace : filedFor(cwd, focused);
+      const filed =
+        "pool" in where && where.pool
+          ? where.pool.workspace
+          : "item" in where && where.item
+            ? where.item.workspace
+            : filedFor(cwd, focused);
       const asked = ++pickerAsked.current;
       const details = commands
         .startDetails(plane)
@@ -4018,6 +4027,11 @@ export const PlaneView = memo(function PlaneView({
   );
   /** A new tab whose chat starts in that directory — this one, and not the next. */
   const newChatIn = useCallback((path: string) => void ask({ tab: true, in: path }), [ask]);
+  /** The picker for a chat on a work item (W15): the Work view's Start a chat on this. */
+  const startChatOnItem = useCallback(
+    (workspace: string, key: string) => void ask({ tab: true, item: { workspace, key } }),
+    [ask],
+  );
 
   /**
    * **A shell** (SI-5): the operator's own `$SHELL` in `cwd`, filed on `filed`'s strip. `open_session`
@@ -4470,30 +4484,45 @@ export const PlaneView = memo(function PlaneView({
         ("split" in where && inFrontTab !== undefined
           ? chatNameOf(now.current, inFrontTab)
           : undefined) ?? String(takeChatNumber());
-      const started = await commands
-        .startChat(
-          plane,
-          profile,
-          persona,
-          cwd,
-          name,
-          label,
-          // The core cuts the branch only when `cwd` is a repo's clone (GL-1).
-          // The opt-out is the picker's alone (ADR 0067 §7): every other start sends none.
-          // Runs on for this start alone (#4536), sent only where the person chose one: left out,
-          // the workspace's and the project's own decide.
-          {
-            show_footer: showFooter,
-            new_branch: newBranch,
-            without_sandbox: withoutSandbox,
-            ...(runsOn === null ? {} : { runs_on: runsOn }),
-            // This call's Start, whose steps name it (#7865).
-            start: startId,
-          },
-          STARTING_SIZE.columns,
-          STARTING_SIZE.rows,
-        )
-        .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+      // The core cuts the branch only when `cwd` is a repo's clone (GL-1).
+      // The opt-out is the picker's alone (ADR 0067 §7): every other start sends none.
+      // Runs on for this start alone (#4536), sent only where the person chose one: left out,
+      // the workspace's and the project's own decide.
+      const boxes = {
+        show_footer: showFooter,
+        new_branch: newBranch,
+        without_sandbox: withoutSandbox,
+        ...(runsOn === null ? {} : { runs_on: runsOn }),
+        // This call's Start, whose steps name it (#7865).
+        start: startId,
+      };
+      // A chat on a work item (W15): the core finds the item's clone and cuts its branch.
+      const item = "item" in where ? where.item : undefined;
+      const started = await (
+        item !== undefined
+          ? commands.startChatOnItem(
+              plane,
+              { workspace: item.workspace, item: item.key },
+              profile,
+              persona,
+              name,
+              label,
+              boxes,
+              STARTING_SIZE.columns,
+              STARTING_SIZE.rows,
+            )
+          : commands.startChat(
+              plane,
+              profile,
+              persona,
+              cwd,
+              name,
+              label,
+              boxes,
+              STARTING_SIZE.columns,
+              STARTING_SIZE.rows,
+            )
+      ).catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (started.status === "error") return refusedWith(started.error);
       const session = started.data.session;
       // `?? []`, as the label's `?? null` below: an older core, or a stand-in, sends none.
@@ -4503,7 +4532,7 @@ export const PlaneView = memo(function PlaneView({
       // Where charter put it, written down before the tab is drawn: the plane will say the
       // same thing a tick later, and until it does this is what keeps the tab on the strip
       // the operator is looking at.
-      const filed = filedIn ?? filedFor(cwd, focused);
+      const filed = filedIn ?? item?.workspace ?? filedFor(cwd, focused);
       setStartedIn((was) => ({ ...was, [session]: filed }));
       const pressed: PressedChat = {
         session,
@@ -4514,7 +4543,7 @@ export const PlaneView = memo(function PlaneView({
       if ("tab" in where) {
         // **It opens by the one rule** (#5289), and replaces nothing. A start that names its
         // place, a directory or a strip the caller chose, keeps that place's strip.
-        const named = where.in !== undefined || filedIn !== undefined;
+        const named = where.in !== undefined || filedIn !== undefined || item !== undefined;
         showStarted(pressed, filed, named, where.pane, where.ownTab);
         return undefined;
       }
@@ -4541,12 +4570,14 @@ export const PlaneView = memo(function PlaneView({
   /** Whether the picker's start is in flight: the ref is the guard, the state is the button. */
   const startingNow = useRef(false);
   const [starting, setStarting] = useState(false);
-  /** The workspace the picker's chat starts in: the one a pool preset names (#4483), else the
-   *  one in front. */
+  /** The workspace the picker's chat starts in: the one a pool preset names (#4483), or the work
+   *  item's (W15), else the one in front. */
   const pickingIn =
     picking !== undefined && "pool" in picking.where && picking.where.pool
       ? picking.where.pool.workspace
-      : ofWorkspace;
+      : picking !== undefined && "item" in picking.where && picking.where.item
+        ? picking.where.item.workspace
+        : ofWorkspace;
   const readStage = useCallback(
     (runsOn: RunsOnPick | null) => readRunnerStage(plane, pickingIn, runsOn),
     [plane, pickingIn],
@@ -9233,6 +9264,7 @@ export const PlaneView = memo(function PlaneView({
       forgetFailedClone: (workspace: string, repo: string) =>
         forgetFailedClone(plane, workspace, repo),
       newChatIn,
+      startChatOnItem,
       sendKey,
       openProject: windowDoes.openProject,
       createProject: windowDoes.createProject,
@@ -9332,6 +9364,7 @@ export const PlaneView = memo(function PlaneView({
       newBrowser,
       pickVault,
       newChatIn,
+      startChatOnItem,
       openAnswer,
       openBrief,
       openWorkspaceSettings,
@@ -10104,7 +10137,9 @@ export const PlaneView = memo(function PlaneView({
    *  branch box names (GL-1). The same directory `startOn` sends, compared with the path the
    *  core spelled for each clone. */
   const pickingInRepo = useMemo(() => {
-    if (picking === undefined) return undefined;
+    // A chat on a work item (W15) is always cut on the issue's branch in the item's own clone,
+    // which the core finds: the box is not the person's to clear, so it is not drawn.
+    if (picking === undefined || "item" in picking.where) return undefined;
     const cwd = ("in" in picking.where ? picking.where.in : undefined) ?? startIn;
     return clones.find((one) => one.path === cwd)?.repo;
   }, [clones, picking, startIn]);

@@ -6,16 +6,25 @@ import {
   cappedSaid,
   chatSaid,
   chatShows,
+  chatStatesSaid,
   emptySaid,
   keySaid,
   milestoneSaid,
   repoSaid,
   rowsShown,
+  startable,
   unreadSaid,
   updatedSaid,
   visibilitySaid,
 } from "./workRows";
-import { CAPPED_WORK, NO_WORK, SOME_WORK, UNREAD_WORK, workRow } from "./workRows.fixtures";
+import {
+  CAPPED_WORK,
+  NO_WORK,
+  SOME_WORK,
+  UNREAD_WORK,
+  workChat,
+  workRow,
+} from "./workRows.fixtures";
 
 describe("what the Work view says of its model (W6, #737)", () => {
   it("shows one state's rows, in the model's order", () => {
@@ -87,5 +96,33 @@ describe("what the Work view says of its model (W6, #737)", () => {
   it("tells an unread tracker from an empty one", () => {
     expect(emptySaid(UNREAD_WORK).headline).toBe("Not read from the forge yet");
     expect(emptySaid(NO_WORK).headline).toBe("No issues in this workspace's repos");
+  });
+});
+
+describe("Start a chat on this, and a linked chat's live state (W15, #739)", () => {
+  it("is offered on an open issue, never on a closed one or an epic", () => {
+    expect(startable(workRow(1))).toBe(true);
+    expect(startable(workRow(2, { state: "closed" }))).toBe(false);
+    expect(startable(workRow(3, { kind: "epic" }))).toBe(false);
+  });
+
+  it("says nothing of a chat in no live state", () => {
+    expect(chatStatesSaid(workChat(1), "github")).toEqual([]);
+  });
+
+  it("says each state the model gives, needs you first", () => {
+    const all = workChat(1, { running: true, needs_you: true, request: 31, ci_red: true });
+    expect(chatStatesSaid(all, "github")).toEqual([
+      { state: "needs-you", said: "Needs you" },
+      { state: "running", said: "Running" },
+      { state: "request", said: "PR #31 open" },
+      { state: "ci-red", said: "CI failing" },
+    ]);
+  });
+
+  it("names a request in its forge's words", () => {
+    expect(chatStatesSaid(workChat(1, { request: 7 }), "gitlab")).toEqual([
+      { state: "request", said: "MR !7 open" },
+    ]);
   });
 });

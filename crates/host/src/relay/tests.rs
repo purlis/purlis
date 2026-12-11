@@ -840,3 +840,120 @@ async fn a_forge_stream_is_not_handed_to_a_client_that_is_not_the_window() {
     );
     its_stream_is_let_go_of(&mut silent).await;
 }
+
+/// A runner that takes a code transfer's command and never answers it, saying so on `asked`.
+struct NeverAnswersCode {
+    asked: Arc<Notify>,
+}
+
+impl session::Host for NeverAnswersCode {
+    async fn call(&self, command: Command, _peer: &Peer) -> Result<Answer, Refusal> {
+        if matches!(command, Command::TakeCode { .. }) {
+            self.asked.notify_one();
+            std::future::pending::<()>().await;
+        }
+        Ok(Answer::Done)
+    }
+}
+
+/// What a test's log holds, as the host's log would hold it.
+#[derive(Clone, Default)]
+struct Logged(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logged {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        lock(&self.0).extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logged {
+    type Writer = Logged;
+    fn make_writer(&'a self) -> Logged {
+        self.clone()
+    }
+}
+
+/// **The relay logs why the link to the runner ended under a code transfer** (#9338, D9.1): a
+/// `take_code` it sent on whose link was cut before the runner answered is said in its log under
+/// `purlis::code_transfer`, at `warn` (what the desktop's host keeps), naming the transfer and
+/// that the link closed, in fixed words, never the link's own.
+#[tokio::test]
+async fn a_link_cut_under_a_code_transfer_logs_its_cause() {
+    use purlis_session_protocol::auth::Credentials;
+    use purlis_session_protocol::link;
+
+    let logged = Logged::default();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(logged.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .finish(),
+    );
+    let held = Arc::new(Credentials::mint().unwrap());
+    let asked = Arc::new(Notify::new());
+    let runner: Arc<Mutex<Option<AbortHandle>>> = Arc::default();
+    let dial: Dial = {
+        let (held, asked, runner) = (Arc::clone(&held), Arc::clone(&asked), Arc::clone(&runner));
+        Arc::new(move || {
+            let (held, asked, runner) =
+                (Arc::clone(&held), Arc::clone(&asked), Arc::clone(&runner));
+            Box::pin(async move {
+                let (a, b) = tokio::io::duplex(64 * 1024);
+                let (client, served) = tokio::join!(
+                    link::connect(
+                        a,
+                        session::speaks(),
+                        Scope::LocalUi,
+                        held.of(Scope::LocalUi)
+                    ),
+                    link::serve_any(b, session::speaks(), &held)
+                );
+                let serving = tokio::spawn(session::serve(
+                    served.unwrap(),
+                    NeverAnswersCode { asked },
+                    None,
+                ));
+                *lock(&runner) = Some(serving.abort_handle());
+                Ok(client.unwrap())
+            })
+        })
+    };
+    let (window, served) = a_link().await;
+    tokio::spawn(session::serve(served, Relay::new(dial), None));
+    let (window, _streams, _events) = session::Client::new(window);
+
+    let taking = tokio::spawn(async move {
+        window
+            .take_code("01J9PRJCT00000000000000000", "", 7, Vec::new(), None)
+            .await
+    });
+    tokio::time::timeout(PATIENCE, asked.notified())
+        .await
+        .expect("the runner was sent the take");
+    lock(&runner).take().expect("the runner's link").abort();
+    let told = tokio::time::timeout(PATIENCE, taking)
+        .await
+        .expect("the window is answered")
+        .unwrap()
+        .expect_err("the take is not answered");
+
+    let said = String::from_utf8_lossy(&lock(&logged.0)).into_owned();
+    let line = said
+        .lines()
+        .find(|line| {
+            line.contains("purlis::code_transfer")
+                && line.split_whitespace().any(|word| word == "transfer=7")
+        })
+        .unwrap_or_else(|| panic!("no line of transfer 7 in:\n{said}"));
+    assert!(line.contains("WARN"), "{line}");
+    assert!(line.contains("cause=\"closed\""), "{line}");
+    assert!(
+        !line.contains(&told.to_string()),
+        "the link's own words are not logged: {line}"
+    );
+}

@@ -13,14 +13,16 @@ import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetShown } from "./test-shown";
 import { stripNamed } from "./test-strips";
 import { cellsOf, findGrid } from "./ui/table/table.testkit";
-import { CAPPED_WORK, SOME_WORK } from "./workRows.fixtures";
+import { CAPPED_WORK, LIVE_WORK, SOME_WORK } from "./workRows.fixtures";
 import { forgetWorkShown } from "./WorkView";
 
 /**
  * **The Work view** (W6, #737) against the whole window: offered from the palette for the
  * workspace in front, it lists the Work model's rows, toggles between the open and the closed
  * ones, says "200 of N" past the model's cap, opens a row's page, brings a linked chat to the
- * front, and, while it is drawn, tells the forge poller `work`.
+ * front, and, while it is drawn, tells the forge poller `work`. Start a chat on this (W15, #739)
+ * opens the picker for an open issue and starts the chat on it through `start_chat_on_item`, and
+ * each linked chat's card shows its live state.
  */
 
 vi.mock("./SessionPane", () => ({
@@ -74,6 +76,26 @@ const SIDEBAR = {
   unfiled: [],
 };
 
+/** The picker's choices: one harness, and the steward persona by default. */
+const START_OPTIONS = {
+  profiles: [
+    {
+      name: "claude",
+      kind: "claude",
+      shown: "claude",
+      source: "built-in",
+      is_default: true,
+      approval: null,
+    },
+  ],
+  refused: [],
+  personas: ["steward"],
+  persona: "steward",
+  persona_profiles: {},
+  ignore_fix: null,
+  declares_none: true,
+};
+
 function core(model: WorkModel = SOME_WORK) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC(
@@ -95,6 +117,26 @@ function core(model: WorkModel = SOME_WORK) {
       if (cmd === "project_theme_drawn") return null;
       if (cmd === "workspace_repos") return { workspace: "alpha", repos: [], cache_refused: null };
       if (cmd === "work_model") return model;
+      if (cmd === "start_details") return [];
+      if (cmd === "start_options" || cmd === "start_options_first") return START_OPTIONS;
+      // The workspace's folder is a clone too, here: where a picker that read the folder in
+      // front would offer its branch box.
+      if (cmd === "workspace_panels")
+        return {
+          workspace: "alpha",
+          repos: ["api"],
+          paths: { api: ALPHA },
+          absent: [],
+          refused: [],
+          todos: [],
+          todos_refused: null,
+          personas: ["steward"],
+          persona: "steward",
+          sessions: [],
+          contributed: [],
+        };
+      if (cmd === "start_chat_on_item")
+        return { session: 9, label: null, notices: [], agents_md: [] };
       return null;
     },
     { shouldMockEvents: true },
@@ -158,7 +200,7 @@ describe("the Work view", () => {
         "ui, picker",
         "1.0, due 2026-12-20",
         "dev-one",
-        "Port the picker (port-the-picker)",
+        "Port the picker (port-the-picker)Start a chat on this",
         "2026-12-03",
       ],
     );
@@ -235,5 +277,61 @@ describe("the Work view", () => {
     // The chat's tab in front again: the Work tab is behind it, and not drawn.
     await userEvent.click(within(strip()).getByRole("tab", { name: /Port the picker/ }));
     await waitFor(() => expect(focuses().at(-1)).toBe("workspace"));
+  });
+
+  it("starts a chat on an open issue through the picker, on the item, never in a folder it names", async () => {
+    const { asked } = core();
+    render(<App />);
+    await opened();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Start a chat on this: acme/api#14" }),
+    );
+    const startChat = await screen.findByRole("button", { name: "Start chat" });
+    // Always on the issue's branch: the picker offers no box to clear it.
+    expect(screen.queryByRole("checkbox", { name: /new branch/ })).toBeNull();
+    await userEvent.click(startChat);
+
+    await waitFor(() =>
+      expect(asked.filter((one) => one.cmd === "start_chat_on_item")).toHaveLength(1),
+    );
+    const start = asked.find((one) => one.cmd === "start_chat_on_item")?.args;
+    expect(start).toMatchObject({
+      plane: PLANE,
+      on: { workspace: "alpha", item: "github:github.com/acme/api#14" },
+      profile: "claude",
+      persona: "steward",
+    });
+    // The core finds the clone and cuts the branch: the window names no folder.
+    expect(start).not.toHaveProperty("cwd");
+    expect(asked.filter((one) => one.cmd === "start_chat")).toEqual([]);
+  });
+
+  it("offers the start on open issues only: never on a closed item", async () => {
+    core();
+    render(<App />);
+    const table = await opened();
+    expect(screen.getByRole("button", { name: "Start a chat on this: acme/api#12" })).toBeVisible();
+
+    await userEvent.click(screen.getByRole("radio", { name: /Closed/ }));
+    await waitFor(() => expect(titles(table)).toEqual(["Drop the old setting"]));
+    expect(screen.queryByRole("button", { name: /Start a chat on/ })).toBeNull();
+  });
+
+  it("shows each linked chat's live state on its row", async () => {
+    core(LIVE_WORK);
+    render(<App />);
+    await opened();
+
+    const states = (testid: string) =>
+      Array.from(
+        screen.getByTestId(testid).querySelectorAll("[data-chat-state]"),
+        (badge) => badge.textContent,
+      );
+    expect(states("work-acme/api#21")).toEqual(["Running"]);
+    expect(states("work-acme/api#22")).toEqual(["Needs you"]);
+    expect(states("work-acme/api#23")).toEqual(["PR #41 open"]);
+    expect(states("work-acme/api#24")).toEqual(["PR #42 open", "CI failing"]);
+    expect(states("work-team/app#5")).toEqual(["MR !7 open"]);
   });
 });

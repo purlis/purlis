@@ -137,6 +137,7 @@ impl Chat {
                             failed: Vec::new(),
                         },
                         ruleset: mergehold::Ruleset::Protects,
+                        gaps: String::new(),
                         approved_by: None,
                         squash: false,
                         read_at: 1_000,

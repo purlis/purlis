@@ -264,8 +264,12 @@ pub struct MergeShown {
     pub checks: String,
     /// When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02".
     pub read_at: u32,
-    /// Whether a ruleset protects the base, as purlis read it.
+    /// Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
+    /// it (G6b).
     pub ruleset: RulesetShown,
+    /// **Where it is unknown, why, in the lock's own words** (#9480): purlis's sentence of what
+    /// it could not read, written out inertly. None for a ruleset that is known.
+    pub ruleset_why: Option<String>,
     /// What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
     /// forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
     pub look: LookShown,
@@ -353,6 +357,10 @@ impl MergeShown {
             checks: facts.checks.ci.word().to_owned(),
             read_at: u32::try_from(facts.read_at).unwrap_or(u32::MAX),
             ruleset: facts.ruleset.seen().into(),
+            ruleset_why: match &facts.ruleset {
+                purlis_core::mergehold::Ruleset::Unknown(why) => Some(said_inertly(why)),
+                _ => None,
+            },
             look,
             approved_by,
             since_viewed,

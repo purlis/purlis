@@ -103,7 +103,8 @@ pub struct Server {
 ///   the app to start it again (`restart_on_the_session_bus`, `restart_to_update`);
 /// - **it starts a chat or a shell as the person**: `ask_persona_chat`, `start_chat`,
 ///   `cancel_chat_start`,
-///   `start_chat_here`, `open_session`, `open_shell_in_branch`, `first_task_run`,
+///   `start_chat_here`, `start_chat_on_item` (the Work view's Start a chat on this, W15),
+///   `open_session`, `open_shell_in_branch`, `first_task_run`,
 ///   `resume_session`, `retry_chat_that_did_not_start`, `retry_project`, `reopen_finished_task`,
 ///   `reopen_closed_chat` (Reopen on a closed chat's card, #6485), `curate` (a
 ///   chat with a curation's prompt typed), and `relaunch` (the launch's answer, which starts
@@ -362,6 +363,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "start_chat",
     "cancel_chat_start",
     "start_chat_here",
+    // Start a chat on this (W15, #739): the Work view's start of a chat on a work item.
+    "start_chat_on_item",
     "open_session",
     "open_shell_in_branch",
     "open_one_job_shell",
@@ -1187,6 +1190,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_limits",
     "pool_limit_check",
     "pool_limit_set",
+    // The file of every pool's code settings written anew where it cannot be read (#9343): a
+    // chat sets no code setting, so only the person's own window resets it.
+    "pool_code_reset",
     // Signing a profile in on a pool's runner with no terminal (#4042): it runs the runner's
     // own sign-in and passes the person's code to it, so only their own window drives it.
     "pool_sign_in_start",
