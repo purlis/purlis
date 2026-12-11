@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796956074517,
+  "lastUpdate": 1796975165167,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75516,6 +75516,48 @@ window.BENCHMARK_DATA = {
             "value": 101.15529900000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.342, 100.791, 101.155, 101.155, 101.173 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "39dd2e984ee68e3615095c0cd69ff75be5bef7e5",
+          "message": "Code transfers logged on the runner's host, the relay and the window (A1, #9338) (#9456)\n\n* Code transfers logged on the runner's host, the relay and the window (A1, #9338, WIP: R-003 not yet seen green)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9F6NZFYP6NDA3AF2Q053XMS\nPurlis-Persona: steward\n\n* Code transfer logging: rustfmt (#9338)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9F6NZFYP6NDA3AF2Q053XMS\nPurlis-Persona: steward\n\n* Code transfer logging: review fixes (#9338)\n\nThe window's line says whether this app run sent to the runner before\n(keyed by the runner's proved key) and carries a per-run id, since\ntransfer numbers restart. runners.json is read once per transfer\n(runners::bearing), and an unreadable file gives unknown for both\nkinds. A table test covers every pool and runner kind. The relay logs\na fixed word for an unexpected answer. Transfer numbers are matched as\nwhole words, and the host's duplicate tracing dev-dependency is gone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9F6NZFYP6NDA3AF2Q053XMS\nPurlis-Persona: steward\n\n* Code transfer logging: the kinds table's rows typed by inference, for clippy (#9338)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9F6NZFYP6NDA3AF2Q053XMS\nPurlis-Persona: steward\n\n* Code transfer logging: re-review fixes (#9338)\n\nThe hosts' terminal log prints no target, so the changelog and the\nconst doc now name what a host's log is searched by (\"code transfer\",\ntransfer=N). The window's flag is renamed transferred_before, keyed by\ntransferred_with (the runner and its proved key), and tested so. A\nfresh- name counts only for the runner, never the pool. A pool or\nrunner that is not kept reads unknown. The relay logs fixed words for\na closed link. The run id has a letter first, so the redactor never\nreads it as a card number. R-003 checks the run id's shape and that\nonly the first transfer reads as the first. Way::word's doc is fixed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9F6NZFYP6NDA3AF2Q053XMS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T07:00:01Z",
+          "tree_id": "6bada25ab6badb5a8ba540c81b88d31daf9f3d9f",
+          "url": "https://github.com/purlis/purlis/commit/39dd2e984ee68e3615095c0cd69ff75be5bef7e5"
+        },
+        "date": 1796975150088,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.572635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.564, 0.570, 0.573, 0.573, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.302597,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.256, 16.274, 16.303, 16.306, 16.384 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.540999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.124, 100.539, 100.541, 102.018, 102.252 ms"
           }
         ]
       }
