@@ -309,6 +309,13 @@ default = ["forge-wiring"]
 # their one definition (D28.1). The app turns it on, and its release build ships it.
 specta = ["dep:specta"]
 forge-wiring = ["dep:rcgen", "dep:httparse"]
+# The one way to write the person's lock acceptances (`forge::lock::accepted::press`, #9449):
+# the window's accept press. **Only the app turns it on**, never the CLI (which is also the MCP
+# server and the link handler) nor any other crate, and no other feature here implies it. A build
+# of the app beside the CLI (the release desktop build, `cargo clippy --workspace`) unifies it
+# into the CLI's purlis-core too, so no source outside the app may name `press` either
+# (`tests/it/lock_acceptances_are_written_by_the_window_alone.rs` checks both).
+window-press = []
 
 [dev-dependencies]
 # The heap of a design-tokens import, counted, so its memory bound is a measured one (#2926).
