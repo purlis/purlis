@@ -10,10 +10,13 @@
 //!
 //! Each step is the window's own code over the fake's answers, asked in-process through a
 //! transport that sends each call as the native one would ([`http::request_for`]), so nothing
-//! binds a socket: the fill ([`Fill::round`]), the start ([`planned`], the branch's cut
-//! [`crate::worktrees::on_a_branch_as`], [`registered`]), the Push's question and its yes
-//! ([`changes::push_question_in`], [`changes::push_in`], then [`changes::asked_again`]) handed
-//! the closings the window hands ([`closings`]), and the Work model ([`workmodel::read`], [`workmodel::model`], [`live`]).
+//! binds a socket: the fill ([`Fill::round`]), the start ([`planned`], then
+//! [`crate::started_on_item`] cutting the branch with [`crate::worktrees::on_a_branch_as`],
+//! putting it in a change with [`registered`] and linking the chat), the Push's question and its
+//! yes ([`changes::push_question_in`], [`changes::push_in`], then [`changes::read_after_push`],
+//! as `change_push` runs them) handed the closings the window hands ([`closings`]), a second
+//! Push of the same branch, and the Work model ([`workmodel::read`], [`workmodel::model`],
+//! [`live`]).
 //!
 //! **What stands in, and where what it skips is tested instead:**
 //!
@@ -37,7 +40,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fake_forge::{Conclusion, FakeForge, Job, Plan};
-use purlis_core::finished::{Forges, RequestCache, answered};
+use purlis_core::finished::{Forges, Request, RequestCache, answered};
 use purlis_core::forge::backend::{About, ItemPage, Since};
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forge::http::{self, ApiRoot};
@@ -48,10 +51,11 @@ use purlis_core::forge::{Account, Forge, ForgeError, RepoRecord};
 use purlis_core::hookwire::{Conversation, Report};
 use purlis_core::reposmodel::{NeedsRead, RecordedCi, open_request};
 use purlis_core::state::{Board, Detail, Event, State};
+use purlis_core::sweep::{Folder, Scope, Trigger};
 use purlis_core::work::log::{Op, append};
 use serde_json::{Value, json};
 
-use crate::changes::{self, Reach};
+use crate::changes::{self, PushDestination, Reach};
 use crate::workcache::{Fill, Reads};
 use crate::workmodel::{self, OpenChat, WorkChat, WorkRow, WorkState, live};
 use crate::workstart::*;
@@ -329,6 +333,43 @@ impl World {
             .unwrap_or_else(|| panic!("no row for {key}"))
     }
 
+    /// The sweeper's name of the chat's folder.
+    fn folder_of(&self, folder: &Path) -> Folder {
+        Folder {
+            ws: WS.to_owned(),
+            repo: REPO.to_owned(),
+            piece: folder.file_name().unwrap().to_string_lossy().into_owned(),
+        }
+    }
+
+    /// What `change_push` runs once a push of `pushed` answers, with the sweeper's listing of
+    /// the chat's `folder`: what it handed the sweeper.
+    fn pushed(&self, pushed: &[PushDestination], folder: &Path) -> Vec<(Trigger, Scope)> {
+        let mut handed = Vec::new();
+        let listed = self.folder_of(folder);
+        let on = purlis_core::glrefresh::branch_on(folder);
+        changes::read_after_push(
+            &self.requests,
+            WS,
+            pushed,
+            |repo, branch| {
+                if repo == REPO && on.as_deref() == Some(branch) {
+                    vec![listed.clone()]
+                } else {
+                    Vec::new()
+                }
+            },
+            |trigger, scope| handed.push((trigger, scope)),
+        );
+        handed
+    }
+
+    /// What a cache-only run reads of `branch`: the kept answer, if any.
+    fn cached(&self, branch: &str) -> Option<Request> {
+        self.requests
+            .answer(&self.requests.key_of(WS, REPO, branch).unwrap())
+    }
+
     fn card(&self, number: u64, folder: &Path) -> WorkChat {
         let row = self.row(number, &[self.chat(folder)]);
         assert_eq!(row.chats.len(), 1, "{row:?}");
@@ -378,35 +419,75 @@ fn an_issue_started_in_the_work_view_is_pushed_with_closes_and_merging_it_closes
         &branch,
         Plan::new("CI").job(Job::new("test", Conclusion::Failure).takes(Duration::from_secs(60))),
     );
-    let (folder, said) = crate::worktrees::on_a_branch_as(
-        &w.root,
-        None,
-        Some(&start.clone),
-        purlis_core::chatpiece::Naming::Exactly(branch.clone()),
-        true,
-        |cwd, _| Ok(cwd.expect("the chat starts in the branch's folder")),
-    )
-    .expect("the issue's branch is cut");
-    assert!(!said.is_empty());
-    w.board.opened(SESSION, None, None);
-    let slug = registered(
-        &w.root,
-        WS,
-        &start.repo,
+    // The window's start, as `start_on_item` hands it: the chat started in the folder the
+    // issue's branch is cut in, then registered in a change, then linked.
+    let cut = std::cell::RefCell::new(None);
+    let slug = std::cell::RefCell::new(None);
+    let started = crate::started_on_item(
+        &key,
+        &start.clone,
         &branch,
-        &start.title,
-        "Fixture",
-        "2026-01-01T00:00:00Z".parse().unwrap(),
+        crate::Boxes {
+            show_footer: true,
+            new_branch: false,
+            without_sandbox: None,
+            runs_on: None,
+            start: None,
+        },
+        |boxes, clone, branch| {
+            let (folder, said) = crate::worktrees::on_a_branch_as(
+                &w.root,
+                None,
+                Some(clone),
+                purlis_core::chatpiece::Naming::Exactly(branch),
+                boxes.new_branch,
+                |cwd, _| Ok(cwd.expect("the chat starts in the branch's folder")),
+            )?;
+            assert!(!said.is_empty());
+            *cut.borrow_mut() = Some(folder);
+            Ok(crate::Started {
+                session: SESSION,
+                label: None,
+                notices: Vec::new(),
+                agents_md: Vec::new(),
+            })
+        },
+        || {
+            let made = registered(
+                &w.root,
+                WS,
+                &start.repo,
+                &branch,
+                &start.title,
+                "Fixture",
+                "2026-01-01T00:00:00Z".parse().unwrap(),
+            )?;
+            *slug.borrow_mut() = Some(made);
+            Ok(())
+        },
+        |session| {
+            assert_eq!(session, SESSION);
+            append(
+                &w.root,
+                WS,
+                DEVICE,
+                "2026-01-01T00:00:00Z".parse().unwrap(),
+                &Op::link_chat(TrackerKey::parse(&key).unwrap(), CHAT),
+            )
+            .map_err(|why| why.to_string())
+        },
     )
-    .expect("the started branch is in a change");
-    append(
-        &w.root,
-        WS,
-        DEVICE,
-        "2026-01-01T00:00:00Z".parse().unwrap(),
-        &Op::link_chat(TrackerKey::parse(&key).unwrap(), CHAT),
-    )
-    .unwrap();
+    .expect("the chat starts on the issue");
+    assert_eq!(
+        started.notices,
+        Vec::<String>::new(),
+        "registered and linked"
+    );
+    let folder = cut.into_inner().expect("the issue's branch is cut");
+    let slug = slug
+        .into_inner()
+        .expect("the started branch is in a change");
+    w.board.opened(SESSION, None, None);
 
     // 3. The chat is on the issue's branch, and its card is on the row.
     assert_eq!(
@@ -457,8 +538,18 @@ fn an_issue_started_in_the_work_view_is_pushed_with_closes_and_merging_it_closes
     });
     pushed.expect("the push");
     // As `change_push` does once the push answers: the branch's kept "no request", read before
-    // it was pushed, is dropped, so the next sweep asks the forge.
-    changes::asked_again(&w.requests, WS, &question.destinations);
+    // it was pushed, is dropped, and its folder handed a fresh read at once (#9505).
+    let handed = w.pushed(&question.destinations, &folder);
+    assert_eq!(
+        handed,
+        vec![(Trigger::You, Scope::Folders(vec![w.folder_of(&folder)]))],
+        "the first push's request is read now, not at the next fresh timer"
+    );
+    assert_eq!(
+        w.cached(&branch),
+        None,
+        "the kept \"no request\" read before the push is dropped"
+    );
     let pulls = w.api("GET", &format!("pulls?state=all&head=acme:{branch}"), None);
     let pulls = pulls.as_array().unwrap();
     assert_eq!(pulls.len(), 1, "one request from the branch: {pulls:?}");
@@ -481,7 +572,8 @@ fn an_issue_started_in_the_work_view_is_pushed_with_closes_and_merging_it_closes
         "GitHub reads the request as closing the issue: {closing_refs}"
     );
 
-    // 6. The card: running with its request open, then its CI red once the run fails.
+    // 6. The card, as the handed fresh read reads the folder: running with its request open,
+    //    then its CI red once the run fails.
     assert_eq!(
         shown(&w.card(number, &folder)),
         (true, Some(request), false, false)
@@ -500,6 +592,41 @@ fn an_issue_started_in_the_work_view_is_pushed_with_closes_and_merging_it_closes
     assert_eq!(
         shown(&w.card(number, &folder)),
         (false, Some(request), true, true)
+    );
+
+    // 7b. The chat commits again and the person pushes again: the open request is kept, so a
+    //     cache-only run still reads it open, and the badge stays until the handed read.
+    std::fs::write(folder.join("login.rs"), "pub fn login() -> bool { true }\n").unwrap();
+    git(&folder, &["commit", "-q", "-am", "Check the password"]);
+    let again = w
+        .reach(|reach| changes::push_question_in(&w.root, WS, &slug, &closing, reach))
+        .expect("the second push question");
+    w.fake
+        .pushed_by_path(|| {
+            w.reach(|reach| {
+                changes::push_in(
+                    &w.root,
+                    WS,
+                    &slug,
+                    again.destinations.clone(),
+                    &closing,
+                    reach,
+                )
+            })
+        })
+        .expect("the second push");
+    let handed = w.pushed(&again.destinations, &folder);
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert!(
+        matches!(w.cached(&branch), Some(Request::Open { number, .. }) if number == request),
+        "a re-push keeps the open request: {:?}",
+        w.cached(&branch)
+    );
+    let pulls = w.api("GET", &format!("pulls?state=all&head=acme:{branch}"), None);
+    assert_eq!(
+        pulls.as_array().unwrap().len(),
+        1,
+        "still one request: {pulls}"
     );
 
     // 8. Merged on the forge: the issue closes, and the next fill shows it closed. The merge

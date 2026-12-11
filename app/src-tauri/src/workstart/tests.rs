@@ -203,6 +203,30 @@ fn a_hand_made_change_that_holds_the_started_branch_is_answered_and_not_duplicat
 }
 
 #[test]
+fn a_persons_change_of_the_branchs_name_without_the_repo_is_refused_and_never_joined() {
+    // Joined, the person's change's Push and Land would carry the issue's branch too (#9505).
+    let f = fixture();
+    let mut theirs = purlis_core::change::Record::new(
+        BRANCH,
+        "the person's own change",
+        "Person",
+        "2026-12-10T09:00:00+00:00",
+    );
+    theirs.members.push(purlis_core::change::Member {
+        repo: "web".into(),
+        branch: "redesign".into(),
+        needs: Vec::new(),
+    });
+    purlis_core::change::store::write(&f.root, "alpha", &theirs).unwrap();
+    let refused = register(&f, BRANCH).unwrap_err();
+    assert_eq!(
+        refused,
+        format!("a change named {BRANCH} is already there without api on that branch")
+    );
+    assert_eq!(changes(&f), vec![theirs]);
+}
+
+#[test]
 fn a_change_of_the_branchs_name_holding_the_repo_on_another_branch_is_refused_and_kept() {
     let f = fixture();
     let mut other = purlis_core::change::Record::new(

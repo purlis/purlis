@@ -17,10 +17,15 @@
 //!   by the forge seam's one check, and listed in the forge-write log (W9); the person's own
 //!   press is no trigger.
 //!
-//! The chat then starts as the picker's does, in a branch folder cut under that name, and is
-//! linked to the item in the work link log (`worklinks`). The window's Push hands the closing
-//! to the change push ([`closings`]), so the request says `Closes #12` once, however often it
-//! is pushed.
+//! The chat then starts as the picker's does, in a branch folder cut under that name. Its branch
+//! is put in a change ([`registered`], W16): one that already holds it, or a new one named after
+//! it, never a change of that name the person made for something else (#9505). The chat is then
+//! linked to the item in the work link log (`worklinks`). The Changes view's Push of that change
+//! hands the closing to the change push ([`closings`]), so the request says `Closes #12` once,
+//! however often it is pushed, and the Push hands the sweeper a fresh read of the branch's
+//! folder, so the card shows the request at once (`changes::read_after_push`). Once the branch
+//! is deleted, the change goes with it while it is still exactly what the start wrote
+//! ([`purlis_core::change::store::let_go_of_started`]).
 
 use std::path::{Path, PathBuf};
 
@@ -103,9 +108,18 @@ pub(crate) fn planned(
 /// - **A change that already has the branch** in that repo answers, and nothing is written: one
 ///   the person made by hand, or an earlier start's. Its slug is the answer.
 /// - **Otherwise a new change named after the branch** (`12-fix-the-login-page`), its reason the
-///   item's `title`, made by `by` at `now`, whose one member is the branch.
-/// - **A change of that name that holds the repo on another branch** is refused, and so is a
-///   record of the workspace that can't be read: nothing is written over either.
+///   item's `title`, made by `by` at `now`, whose one member is the branch: made by the core's
+///   own `change create` and `change add` ([`purlis_core::change::cmd`]), as `purlis change`
+///   makes one.
+/// - **A start never joins a change it did not make** (#9505): a change of that name that does
+///   not hold the repo on this branch is refused, whether it holds the repo on another branch or
+///   not at all, and so is a record of the workspace that can't be read. Nothing is written over
+///   either: joined, the person's change's Push and Land would carry the issue's branch too.
+///
+/// The change goes with its branch while it is still exactly what this wrote
+/// ([`purlis_core::change::store::let_go_of_started`]), so an abandoned start leaves no empty
+/// change behind. The core has no lock across a record's read and write; `create` refuses a
+/// change that is there by then, and an `add` it refuses takes back the change this made.
 pub(crate) fn registered(
     root: &Path,
     ws: &str,
@@ -115,7 +129,7 @@ pub(crate) fn registered(
     by: &str,
     now: jiff::Timestamp,
 ) -> Result<String, String> {
-    use purlis_core::change::{Member, Record, store};
+    use purlis_core::change::{cmd, store};
     let listing = store::read_all(root, ws);
     if let Some(record) = listing.records.iter().find(|record| {
         record
@@ -132,27 +146,39 @@ pub(crate) fn registered(
     if let Some((_, why)) = listing.refused.iter().find(|(stem, _)| stem == slug) {
         return Err(format!("the change {slug} can't be read: {why}"));
     }
-    let mut record = match listing.records.into_iter().find(|r| r.change == slug) {
-        Some(record) => record,
-        None => Record::new(
-            slug,
-            &one_line(title),
-            by,
-            &now.strftime("%Y-%m-%dT%H:%M:%S+00:00").to_string(),
-        ),
-    };
-    if let Some(member) = record.member(repo) {
-        return Err(format!(
-            "the change {slug} already has {repo} on the branch {}",
-            member.branch
-        ));
+    if let Some(record) = listing.records.iter().find(|record| record.change == slug) {
+        return Err(match record.member(repo) {
+            Some(member) => format!(
+                "the change {slug} already has {repo} on the branch {}",
+                member.branch
+            ),
+            None => format!("a change named {slug} is already there without {repo} on that branch"),
+        });
     }
-    record.members.push(Member {
-        repo: repo.to_owned(),
-        branch: branch.to_owned(),
-        needs: Vec::new(),
+    let mut said = Vec::new();
+    let code = cmd::create(
+        root,
+        ws,
+        slug,
+        Some(&one_line(title)),
+        by,
+        now,
+        &mut |line| {
+            said.push(line);
+        },
+    );
+    crate::workspaces::ran(code, said)?;
+    let mut said = Vec::new();
+    let code = cmd::add(root, ws, slug, repo, Some(branch), &[], &mut |line| {
+        said.push(line);
     });
-    store::write(root, ws, &record).map_err(|why| why.to_string())?;
+    if let Err(why) = crate::workspaces::ran(code, said) {
+        // No empty change is left for the Changes view: the one made above is taken back.
+        if let Err(left) = store::forget(root, ws, slug) {
+            tracing::warn!("purlis: the empty change {slug} a start made was left: {left}");
+        }
+        return Err(why);
+    }
     Ok(slug.to_owned())
 }
 

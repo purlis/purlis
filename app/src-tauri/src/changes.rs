@@ -411,12 +411,17 @@ pub(crate) fn push_in(
 }
 
 /// **Each branch a Push sent is asked about again** (W16, #739): its answer in the project's
-/// RequestCache is dropped, as a list change naming it drops it, so the next fresh sweep asks
+/// RequestCache is dropped, as a list change naming it drops it, so the next fresh read asks
 /// the forge for its request. Without this, a branch read before its first push kept "no
 /// request" for up to a day ([`purlis_core::finished::NEGATIVE_LASTS`]), and the Work view's
 /// card showed no open request after the Push had opened one. Dropped whatever the push
 /// answered: a push that failed part way may still have opened a request, and an answer asked
 /// again costs one read.
+///
+/// **An open request is kept** (#9505): a push leaves it open, and only its head moves, which
+/// the merge watch's mergeability round reads (#9071). Dropped, every cache-only run until the
+/// next fresh one would read the branch as not asked, and the card's badge and the request's
+/// mergeability would lapse.
 pub(crate) fn asked_again(
     requests: &purlis_core::finished::RequestCache,
     ws: &str,
@@ -424,8 +429,47 @@ pub(crate) fn asked_again(
 ) {
     for destination in pushed {
         if let Some(key) = requests.key_of(ws, &destination.repo, &destination.branch) {
+            if matches!(
+                requests.answer(&key),
+                Some(purlis_core::finished::Request::Open { .. })
+            ) {
+                continue;
+            }
             requests.forget(&key);
         }
+    }
+}
+
+/// **What a Push leaves for the sweeper** (#9505): each pushed branch asked about again
+/// ([`asked_again`]), then one fresh read handed (`hand`, the project's sweeper) of the folders
+/// on those branches, as `folders_on` names them by repo and branch, the way the merge watch
+/// hands a list change's folders on. So the request a first push opened shows at once, not at
+/// the next fresh timer (up to [`purlis_core::sweep::Limits::timer`], and only while a window is
+/// shown). The read is the person's, a [`purlis_core::sweep::Trigger::You`], and asks the forge
+/// only of those folders; a push whose branches no folder is on hands none, never a read of the
+/// whole workspace. A read already out when the push dropped an answer keeps nothing it read
+/// ([`purlis_core::finished::RequestCache::keep_asked_at`]).
+pub(crate) fn read_after_push(
+    requests: &purlis_core::finished::RequestCache,
+    ws: &str,
+    pushed: &[PushDestination],
+    folders_on: impl Fn(&str, &str) -> Vec<purlis_core::sweep::Folder>,
+    hand: impl FnOnce(purlis_core::sweep::Trigger, purlis_core::sweep::Scope),
+) {
+    asked_again(requests, ws, pushed);
+    let mut folders: Vec<purlis_core::sweep::Folder> = Vec::new();
+    for destination in pushed {
+        for folder in folders_on(&destination.repo, &destination.branch) {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+    }
+    if !folders.is_empty() {
+        hand(
+            purlis_core::sweep::Trigger::You,
+            purlis_core::sweep::Scope::Folders(folders),
+        );
     }
 }
 
@@ -549,6 +593,7 @@ pub(crate) async fn change_push(
     let config = planes.config().map(Path::to_path_buf);
     let running = busy.claim(&root, &workspace, &change)?;
     let requests = watches.cache(&root);
+    let watches = Arc::clone(&watches);
     tauri::async_runtime::spawn_blocking(move || {
         let _running = running;
         let pushed = confirmed.clone();
@@ -556,7 +601,15 @@ pub(crate) async fn change_push(
             let closing = closings_of(&root, &held, reach);
             push_in(&root, &workspace, &change, confirmed, &closing, reach)
         });
-        asked_again(&requests, &workspace, &pushed);
+        read_after_push(
+            &requests,
+            &workspace,
+            &pushed,
+            |repo, branch| watches.folders_on(&root, &workspace, repo, branch),
+            |trigger, scope| {
+                held.hand_to_sweeper(trigger, scope);
+            },
+        );
         answer
     })
     .await
