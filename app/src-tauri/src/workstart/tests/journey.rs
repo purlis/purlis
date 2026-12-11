@@ -460,6 +460,7 @@ fn an_issue_started_in_the_work_view_is_pushed_with_closes_and_merging_it_closes
                 &branch,
                 &start.title,
                 "Fixture",
+                Some("laptop"),
                 "2026-01-01T00:00:00Z".parse().unwrap(),
             )?;
             *slug.borrow_mut() = Some(made);

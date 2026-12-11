@@ -6,7 +6,8 @@
   branch. A change you already made that holds the branch is used as it is, and one of the
   same name that doesn't hold it is left alone: the start says so in the chat's pane instead of
   adding the branch to it. When the branch is deleted, the change the start made goes with it,
-  unless somebody changed it since.
+  and the removal says so, but only while it is exactly as the start wrote it and nothing
+  landed it: a change you made, edited, landed or are landing is always kept.
 - **The Work view shows a pushed branch's request at once.** Push now asks the forge about each
   branch it sent right away, so the card shows the request a first push opened without waiting
   for the next half-hourly read, and a branch pushed again keeps its open request's badge.

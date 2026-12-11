@@ -2435,6 +2435,7 @@ fn start_on_item(
                 planned.start.branch(),
                 &planned.title,
                 &purlis_core::change::cmd::author(held.root()),
+                held.chats().device(),
                 jiff::Timestamp::now(),
             )
             .map(drop)

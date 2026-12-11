@@ -88,48 +88,149 @@ fn as_started(f: &support::Fixture, branch: &str) -> Record {
     record
 }
 
+/// A start of `branch` in workspace `ws`, as `workstart::registered` makes one: the change
+/// written, then what it wrote noted beside it.
+fn started_in(f: &support::Fixture, ws: &str, branch: &str) -> Record {
+    let record = as_started(f, branch);
+    change::store::write(&f.plane, ws, &record).unwrap();
+    change::started::record(
+        &f.plane,
+        ws,
+        "laptop",
+        branch,
+        &f.repo,
+        branch,
+        "2026-12-11T10:00:00Z".parse().unwrap(),
+    )
+    .unwrap();
+    record
+}
+
+fn started(f: &support::Fixture, branch: &str) -> Record {
+    started_in(f, &f.ws, branch)
+}
+
 #[test]
-fn the_change_a_start_wrote_goes_with_its_branch() {
+fn the_change_a_start_wrote_goes_with_its_branch_and_the_removal_is_told() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let tip = cut(&f, "lane");
-    change::store::write(&f.plane, &f.ws, &as_started(&f, "lane")).unwrap();
+    started(&f, "lane");
 
     assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
 
     assert!(
         !change::store::exists(&f.plane, &f.ws, "lane"),
-        "the started branch's change is gone with it"
+        "the untouched change a start made is gone with its branch"
+    );
+    assert_eq!(
+        standing::take_let_go().as_deref(),
+        Some("Removed the empty change lane its start made")
     );
 }
 
 #[test]
-fn a_change_anybody_touched_since_the_start_is_kept_when_its_branch_goes() {
+fn a_person_s_own_change_of_the_same_shape_is_kept_when_its_branch_goes() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let tip = cut(&f, "lane");
-    let mut added_to = as_started(&f, "lane");
-    added_to.members.push(Member {
-        repo: "web".into(),
-        branch: "lane".into(),
-        needs: Vec::new(),
-    });
-    change::store::write(&f.plane, &f.ws, &added_to).unwrap();
-    let mut named_otherwise = as_started(&f, "other");
-    named_otherwise.members[0].branch = "lane".into();
-    change::store::write(&f.plane, &f.ws, &named_otherwise).unwrap();
+    // `purlis change create lane`, `purlis change add lane api --branch lane`: no start made it.
+    let own = as_started(&f, "lane");
+    change::store::write(&f.plane, &f.ws, &own).unwrap();
 
     assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
 
     assert_eq!(
         change::store::read(&f.plane, &f.ws, "lane").unwrap(),
-        added_to,
-        "a change with another member is the person's"
+        own,
+        "a change no start noted is the person's"
     );
+    assert_eq!(standing::take_let_go(), None);
+}
+
+#[test]
+fn a_start_s_change_the_person_edited_is_kept_when_its_branch_goes() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    let mut edited = started(&f, "lane");
+    edited.why = "Fix the login page, and the session timeout with it".into();
+    change::store::write(&f.plane, &f.ws, &edited).unwrap();
+
+    assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
     assert_eq!(
-        change::store::read(&f.plane, &f.ws, "other").unwrap(),
-        named_otherwise,
-        "a change named otherwise is no start's"
+        change::store::read(&f.plane, &f.ws, "lane").unwrap(),
+        edited,
+        "a record that is no longer what the start wrote is kept"
+    );
+}
+
+#[test]
+fn a_landed_start_change_is_kept_for_its_revert() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    let record = started(&f, "lane");
+    let landing = change::landing::Landing::new(
+        "lane",
+        &f.repo,
+        12,
+        &tip,
+        &tip,
+        "2026-12-11T11:00:00Z".parse().unwrap(),
+    );
+    change::landing::append(&f.plane, &f.ws, "laptop", &landing).unwrap();
+
+    assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
+    assert_eq!(
+        change::store::read(&f.plane, &f.ws, "lane").unwrap(),
+        record,
+        "`purlis change revert lane` reads this record"
+    );
+}
+
+#[test]
+fn a_start_change_with_a_pending_landing_is_kept() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    let record = started(&f, "lane");
+    let pending = change::pending::Pending::new(
+        "lane",
+        &f.repo,
+        12,
+        &tip,
+        change::pending::Via::Queue,
+        change::pending::Stage::Asked,
+        "2026-12-11T11:00:00Z".parse().unwrap(),
+    );
+    change::pending::append(&f.plane, &f.ws, "laptop", &pending).unwrap();
+
+    assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
+    assert_eq!(
+        change::store::read(&f.plane, &f.ws, "lane").unwrap(),
+        record,
+        "a land in flight reads this record"
+    );
+}
+
+#[test]
+fn a_start_change_of_another_workspace_is_untouched() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    std::fs::create_dir_all(f.plane.join("workspaces").join("other")).unwrap();
+    let theirs = started_in(&f, "other", "lane");
+
+    assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
+    assert_eq!(
+        change::store::read(&f.plane, "other", "lane").unwrap(),
+        theirs,
+        "only the deleting clone's workspace is looked in"
     );
 }
 
@@ -138,7 +239,7 @@ fn a_branch_that_is_kept_keeps_the_change_its_start_wrote() {
     purlis_core::unsteered!();
     let f = support::plane_with_clone("api");
     let judged = cut(&f, "lane");
-    change::store::write(&f.plane, &f.ws, &as_started(&f, "lane")).unwrap();
+    started(&f, "lane");
     let lane = f.workspace().join("lane-folder");
     git(
         &f.clone,

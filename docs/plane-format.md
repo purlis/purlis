@@ -245,6 +245,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`workspaces/<ws>/changes/<slug>.json` — a cross-repo change](#workspaceswschangesslugjson--a-cross-repo-change)
   - [`workspaces/<ws>/changes/log/<device>.jsonl` — the landing log](#workspaceswschangeslogdevicejsonl--the-landing-log)
   - [`workspaces/<ws>/changes/log/pending/<device>.jsonl` — pending landings](#workspaceswschangeslogpendingdevicejsonl--pending-landings)
+  - [`workspaces/<ws>/changes/log/started/<device>.jsonl` — what a start wrote](#workspaceswschangeslogstarteddevicejsonl--what-a-start-wrote)
   - [`workspaces/<ws>/pieces/<device>.jsonl` — the piece claim log](#workspaceswspiecesdevicejsonl--the-piece-claim-log)
   - [`workspaces/<ws>/pieces/seen/<repo>.json` and `pieces/seen/<repo>/<piece>.json`](#workspaceswspiecesseenrepojson-and-piecesseenrepopiecejson)
   - [`workspaces/<ws>/pieces/checks/<repo>.json` and `pieces/checks/<repo>/<piece>.json` — a branch's check results](#workspaceswspieceschecksrepojson-and-pieceschecksrepopiecejson--a-branchs-check-results)
@@ -3040,6 +3041,36 @@ file `memstore.write` could have written in its new store.
 | `head` | string | required | the head commit the checks passed on, which the call was pinned to | stable | `change::pending` |
 | `via` | string | required | `direct` or `queue` | stable | `change::pending` |
 | `stage` | string | required | `asked`, `refused` or `merge-later` | stable | `change::pending` |
+
+### `workspaces/<ws>/changes/log/started/<device>.jsonl` — what a start wrote
+
+- **Format:** JSON Lines, one object per line, `O_APPEND`, no lock; keys sorted, ASCII only.
+- **Status:** **written** (#9505). New in this app; the Python charter has no such file, and its
+  landing-log reader, which reads `log/*.jsonl`, never reads this directory. Absent until a chat
+  is started on a work item.
+- **Tier:** Clone state — never committed, and not derived: it is this clone's evidence that a
+  start, and not a person, made a change. Deleting it costs only that: such a change is then
+  kept when its branch is deleted, as a person's is.
+- **Written by:** `change::started::record`, from the app's `workstart::registered`, right after
+  it made the change a chat started on a work item works in: one line naming the change, its one
+  member, and the SHA-256 of the record's bytes as the start left them.
+- **Read by:** `change::started::let_go`, called by the one branch delete function
+  (`worktree::standing`). When a branch is deleted, the change named after it is deleted too,
+  only when a line here names that change and member, the record is still byte for byte the
+  bytes the line's hash was taken of, and the change has no line in the landing log and none in
+  pending landings. Anything else keeps the record. A line that is not exactly the five fields
+  below (`STARTED_FIELDS`) is skipped.
+- **Git:** committed **never** — under `/workspaces/<ws>/changes/log/`, which the LIVE block
+  re-ignores.
+- **Encoding details:** filename `<device>.jsonl`, named as the landing log is (FD-25).
+
+| Field | Type | Required / default | Meaning | Status | Source |
+|---|---|---|---|---|---|
+| `ts` | string | required | UTC ISO-8601 seconds | stable | `change::started` |
+| `change` | string | required | the change's slug, which is its branch's name | stable | `change::started` |
+| `repo` | string | required | the change's one member | stable | `change::started` |
+| `branch` | string | required | that member's branch | stable | `change::started` |
+| `sha256` | string | required | lowercase hex SHA-256 of the record's bytes once the start wrote them | stable | `change::started` |
 
 ### `workspaces/<ws>/pieces/<device>.jsonl` — the piece claim log
 

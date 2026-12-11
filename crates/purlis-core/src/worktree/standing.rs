@@ -570,11 +570,25 @@ pub(crate) fn drop_in_clone(
     }
 }
 
+thread_local! {
+    /// What the last delete on this thread let go of with its branch ([`let_go_of_its_change`]),
+    /// until the removal takes it ([`take_let_go`]).
+    static LET_GO: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// **The line naming the change the last [`Dropped::Deleted`] on this thread let go of** (#9505):
+/// "Removed the empty change `<slug>` its start made", for the removal to show beside its
+/// "Deleted branch" line; `None` when no change went.
+pub fn take_let_go() -> Option<String> {
+    LET_GO.with(std::cell::RefCell::take)
+}
+
 /// **The change a start wrote for `branch`, let go of with it** (#9505,
-/// [`crate::change::store::let_go_of_started`]), where the clone at `clone` is a workspace's
+/// [`crate::change::started::let_go`]), where the clone at `clone` is a workspace's
 /// (`<plane>/workspaces/<ws>/…/<repo>`, in either layout, as [`super::clone_folder`] names it).
 /// A change that could not be let go of is logged: the branch is deleted all the same.
 fn let_go_of_its_change(clone: &Path, branch: &str) {
+    LET_GO.with(|kept| kept.replace(None));
     let named = |path: &Path| {
         path.file_name()
             .and_then(|name| name.to_str())
@@ -594,12 +608,16 @@ fn let_go_of_its_change(clone: &Path, branch: &str) {
     if super::clone_folder(&plane, &ws, &repo).ok().as_deref() != Some(clone) {
         return;
     }
-    if let Err(why) = crate::change::store::let_go_of_started(&plane, &ws, &repo, branch) {
-        tracing::warn!(
-            "purlis: the change the start of {branch} wrote was left: {}",
-            crate::shown::one_line(&why, 200)
-        );
-    }
+    match crate::change::started::let_go(&plane, &ws, &repo, branch) {
+        Ok(line) => LET_GO.with(|kept| kept.replace(line)),
+        Err(why) => {
+            tracing::warn!(
+                "purlis: the change the start of {branch} wrote was left: {}",
+                crate::shown::one_line(&why, 200)
+            );
+            None
+        }
+    };
 }
 
 /// Whether any folder of the clone at `clone`, the clone's own checkout included, is on the

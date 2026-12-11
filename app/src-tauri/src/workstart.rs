@@ -24,8 +24,8 @@
 //! hands the closing to the change push ([`closings`]), so the request says `Closes #12` once,
 //! however often it is pushed, and the Push hands the sweeper a fresh read of the branch's
 //! folder, so the card shows the request at once (`changes::read_after_push`). Once the branch
-//! is deleted, the change goes with it while it is still exactly what the start wrote
-//! ([`purlis_core::change::store::let_go_of_started`]).
+//! is deleted, the change goes with it while it is still exactly what the start wrote and
+//! nothing landed it ([`purlis_core::change::started::let_go`]).
 
 use std::path::{Path, PathBuf};
 
@@ -116,10 +116,12 @@ pub(crate) fn planned(
 ///   not at all, and so is a record of the workspace that can't be read. Nothing is written over
 ///   either: joined, the person's change's Push and Land would carry the issue's branch too.
 ///
-/// The change goes with its branch while it is still exactly what this wrote
-/// ([`purlis_core::change::store::let_go_of_started`]), so an abandoned start leaves no empty
-/// change behind. The core has no lock across a record's read and write; `create` refuses a
+/// What it made is noted beside it ([`purlis_core::change::started::record`]): the change goes
+/// with its branch only while its record is still byte for byte what this wrote and nothing
+/// landed it ([`purlis_core::change::started::let_go`]), so an abandoned start leaves no empty
+/// change behind and a person's change, or an edited one, is never deleted. The core has no lock across a record's read and write; `create` refuses a
 /// change that is there by then, and an `add` it refuses takes back the change this made.
+#[allow(clippy::too_many_arguments)] // The start's own facts, each named at the one call.
 pub(crate) fn registered(
     root: &Path,
     ws: &str,
@@ -127,6 +129,7 @@ pub(crate) fn registered(
     branch: &str,
     title: &str,
     by: &str,
+    device: Option<&str>,
     now: jiff::Timestamp,
 ) -> Result<String, String> {
     use purlis_core::change::{cmd, store};
@@ -178,6 +181,19 @@ pub(crate) fn registered(
             tracing::warn!("purlis: the empty change {slug} a start made was left: {left}");
         }
         return Err(why);
+    }
+    // What this wrote, so the change goes with its branch only while it is still exactly that.
+    // With no device id to name the note's file by, nothing is noted: the change is then kept
+    // with its branch, as a person's is.
+    let noted = device
+        .ok_or_else(|| "this machine has no device id".to_owned())
+        .and_then(|device| {
+            purlis_core::change::started::record(root, ws, device, slug, repo, branch, now)
+        });
+    if let Err(why) = noted {
+        tracing::warn!(
+            "purlis: the change {slug} a start made will be kept with its branch: {why}"
+        );
     }
     Ok(slug.to_owned())
 }

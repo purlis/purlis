@@ -145,6 +145,7 @@ fn register(f: &Fixture, branch: &str) -> Result<String, String> {
         branch,
         "Fix the login page",
         "Fixture",
+        Some("laptop"),
         "2026-12-11T10:00:00Z".parse().unwrap(),
     )
 }
@@ -171,6 +172,47 @@ fn a_started_branch_is_registered_in_a_change_named_after_it_whose_push_closes_t
             branch: BRANCH.into(),
             needs: Vec::new(),
         }]
+    );
+}
+
+/// **The start notes what it wrote** (#9505): the change's one member and a hash of the
+/// record's bytes, so the change goes with its branch only while it is still exactly that.
+#[test]
+fn a_start_notes_beside_its_change_exactly_what_it_wrote() {
+    use purlis_core::change::{started, store};
+    let f = fixture();
+    register(&f, BRANCH).unwrap();
+    let lines = started::of(&f.root, "alpha", BRANCH);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = &lines[0];
+    assert_eq!((line.repo.as_str(), line.branch.as_str()), ("api", BRANCH));
+    assert_eq!(
+        line.sha256,
+        started::digest(&store::raw(&f.root, "alpha", BRANCH).unwrap())
+    );
+}
+
+/// A change the person made that already holds the branch is answered, and no start's note
+/// is written for it: it is never let go of with the branch.
+#[test]
+fn a_hand_made_change_the_start_answers_gets_no_start_note() {
+    let f = fixture();
+    let mut by_hand = purlis_core::change::Record::new(
+        BRANCH,
+        "the person's own change",
+        "Person",
+        "2026-12-10T09:00:00+00:00",
+    );
+    by_hand.members.push(purlis_core::change::Member {
+        repo: "api".into(),
+        branch: BRANCH.into(),
+        needs: Vec::new(),
+    });
+    purlis_core::change::store::write(&f.root, "alpha", &by_hand).unwrap();
+    assert_eq!(register(&f, BRANCH), Ok(BRANCH.to_owned()));
+    assert_eq!(
+        purlis_core::change::started::of(&f.root, "alpha", BRANCH),
+        Vec::new()
     );
 }
 
@@ -259,6 +301,7 @@ fn a_title_of_many_lines_is_one_lines_reason() {
         BRANCH,
         "Fix the\nlogin   page",
         "Fixture",
+        Some("laptop"),
         "2026-12-11T10:00:00Z".parse().unwrap(),
     )
     .unwrap();
