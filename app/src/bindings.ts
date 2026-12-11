@@ -23713,6 +23713,8 @@ export type WorkChat = {
 	branch: string | null,
 	/**  Whether this app has it open: a link outlives its chat until it is unlinked. */
 	open: boolean,
+	/**  Its session in this run, which the window shows it by (W6); `null` where it is not open. */
+	session: number | null,
 };
 
 /**  What an item is. Requests are not in the item cache yet. */
@@ -23742,6 +23744,14 @@ export type WorkModel = {
 	open_total: number,
 	/**  How many closed rows there were before the cap. */
 	closed_total: number,
+	/**
+	 *  **The repos the forge has not answered for yet** (W6), as their keys begin
+	 *  (`github:github.com/acme/api`): a clone of the workspace whose items the fill has never
+	 *  taken, or whose cache file cannot be read. Their items are not "none": the view says they
+	 *  have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
+	 *  where this machine has no item cache at all.
+	 */
+	unread: string[],
 };
 
 /**  **One forge item**, with the chats that work on it. */

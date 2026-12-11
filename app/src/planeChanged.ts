@@ -105,6 +105,28 @@ export function todosIn(workspace: string): About {
 }
 
 /**
+ * **What a workspace's Work view is built from** (W6; `workmodel.rs`), and nothing beside: its
+ * Work model starts git three times per clone, so a memory, todo or record written anywhere
+ * must not ask for it again. It follows its own folder (removed or renamed) and what is right
+ * under it: `workspace.json`, and a clone arriving or going, which only its path can say (so
+ * `workspace.md`, written seldom, asks too). And the work link logs, every workspace's, because
+ * the model folds them all (`work::log::fold`): an alias written in one resolves an item another
+ * links. The item cache is not on the plane: the view asks again at its own pace.
+ */
+export function workIn(workspace: string): About {
+  const own = `workspaces/${workspace}`;
+  return (change) => {
+    if (change.kind !== "workspace") return false;
+    const parts = change.path.split("/");
+    if (parts.length >= 3 && parts[0] === "workspaces" && parts[2] === "work") return true;
+    if (change.workspace === null) return true;
+    if (change.workspace !== workspace) return false;
+    // Its folder, or anything right under it: `workspace.json`, a clone arriving or going.
+    return change.path === own || parts.length === 3;
+  };
+}
+
+/**
  * **An artifact's data** (#5955): its folder's `data.json` and everything under its `data/`,
  * which its page is loaded again in place for, and nothing beside: not its template (which
  * opens it again, `artifacts.templateOf`), not the pins, not another artifact's folder.

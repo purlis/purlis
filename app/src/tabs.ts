@@ -145,6 +145,28 @@ export function changesTitle(workspace: string): string {
   return `Changes · ${workspace}`;
 }
 
+/** The view kind of a workspace's Work view. */
+export const WORK_VIEW = "work";
+
+/**
+ * **A workspace's Work view** (W6, #737; `WorkView.tsx`): the forge items of its repos, with the
+ * chats linked to each. Keyed by the workspace, like its changes, so there is one tab per
+ * workspace and a rename follows it.
+ */
+export function workView(workspace: string): ViewRef {
+  return { from: null, view: WORK_VIEW, key: workspace };
+}
+
+/** What a workspace's Work tab is called. */
+export function workTitle(workspace: string): string {
+  return `Work · ${workspace}`;
+}
+
+/** The workspace `view` is the Work view of; `undefined` for every other view. */
+export function workOf(view: ViewRef): string | undefined {
+  return view.from === null && view.view === WORK_VIEW && view.key !== "" ? view.key : undefined;
+}
+
 /**
  * **The agent instructions a workspace's repo carries** (FR-18a, #612): `CLAUDE.md`, `AGENTS.md`
  * and `.cursor/rules`, previewed whole and added to the workspace's memory only on the tab's
@@ -886,6 +908,7 @@ export function focusedContent(tabs: Tabs): Content | undefined {
 const BY_WORKSPACE: { view: string; spell: (workspace: string) => string; whole: boolean }[] = [
   { view: "workspace-settings", spell: (ws) => ws, whole: true },
   { view: "changes", spell: (ws) => ws, whole: true },
+  { view: WORK_VIEW, spell: (ws) => ws, whole: true },
   { view: "repo-instructions", spell: (ws) => ws, whole: true },
   { view: "todo", spell: (ws) => ws, whole: false },
   { view: "piece-files", spell: (ws) => ws, whole: false },
@@ -900,6 +923,7 @@ const BY_WORKSPACE: { view: string; spell: (workspace: string) => string; whole:
 const TITLED_BY_WORKSPACE: Record<string, (workspace: string) => string> = {
   "workspace-settings": workspaceSettingsTitle,
   changes: changesTitle,
+  [WORK_VIEW]: workTitle,
   "repo-instructions": repoInstructionsTitle,
   "memory-archive": (ws) => archiveTitle({ kind: "workspace", name: ws }),
   "first-task": firstTaskTitle,
