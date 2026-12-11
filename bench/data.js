@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796977718086,
+  "lastUpdate": 1796978768500,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75642,6 +75642,48 @@ window.BENCHMARK_DATA = {
             "value": 101.79368600000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.142, 101.531, 101.794, 102.087, 102.421 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2009fc08edfff53dfded317dc5d683230b59467f",
+          "message": "C2: the Pool page's Code group says what became of pool-code.json, with Reset, and purlis pool code (#9343) (#9469)\n\n* C2, red: the Code group's, Reset's and purlis pool code's tests, with stubs (#9343)\n\nThe tests of #9343 against stubs of what they test: the in-force view, Reset, the origins of a\nlimit, the Code group's file state, and purlis pool code (not yet a subcommand that answers).\nCI shows which fail before the change; the next commit builds it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2, red: the purlis pool code tests' file and the change fragment, left out of the commit before (#9343)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2, green: the Code group says what became of pool-code.json, with Reset, and purlis pool code (#9343)\n\nThe in-force view of a pool's Code group (each code setting, then both code limits, each with\nwhere its value comes from), Reset of a file that cannot be read, never of a newer purlis's,\nthe Code group's notices, and purlis pool code, which in a chat shows the defaults and refuses\nevery write form before it is parsed, proposing nothing. Also the Tab path of the CodeDefaults\nstory: its Reset is off on the default.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2: the Code group's stories, the file's notice pictured before it is pressed, and the baselines the stories run drew (#9343)\n\nCodeDefaults, CodeSet and CodeRefusedValue take the baselines run 48650990553 drew\n(story-baselines-pull.mjs). CodeFileUnreadable and CodeFileNewer were pictured after Reset or\nDismiss, so they showed no notice: they now end on the notice, and CodeFileReset presses Reset.\nTheir baselines come from the next run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2: Reset answers through the counted door, and the file-state stories' baselines (#9343)\n\npool_code_reset hands its work to crate::answer, classed Unmeasured, not a raw spawn_blocking:\nthe costs tests hold raw hand-offs and uncounted commands to their ceilings. The baselines of\nCodeFileUnreadable, CodeFileNewer and CodeFileReset are those run 48655686954 drew\n(story-baselines-pull.mjs).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2: purlis pool code's unreadable-file test reads the words it always says (#9343)\n\nA file that is not as purlis writes it is said so, not \"could not be read\": the test now looks\nfor \"on their safe values\", which every unreadable file's line says.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2: rustfmt on purlis pool code's tests (#9343)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2 review: red tests for a pool's --reset on a readable file, help, and the refusal's words (#9343)\n\nTests first, against reset_pool stubbed to forget nothing: a pool's --reset on a file that can\nbe read forgets its entry alone (core and CLI), --reset may come before the pool's name,\n`purlis pool code builds --help` is help in a chat and outside one, and the chat refusal names\nthe Pool page's Code group.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2 review: a pool's --reset forgets its entry, help is help, and the Code group's words (#9343)\n\n- reset_pool forgets the named pool's entry on a file that can be read, as before the stub.\n- `purlis pool code` takes POOL, `--reset` as a flag (before or after the name), and hides\n  whatever else follows, so `--help` is help in a chat and outside one, and usage shows <POOL>.\n- The chat refusal names the Code group on the Pool page.\n- The reason a file is unreadable names the file, never where it is; the window says\n  \"purlis could not read pool-code.json: {reason}\" and safe values, and the CLI and the log add\n  the path. The notices' causes are keyed by the pool.\n- limits_shown sets the Code group's file by Group::Code, not its label, and its test checks\n  there is a Code group.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2 review: CodeFileUnreadable's baselines for the notice's new words (#9343)\n\nDrawn by stories run 48724547075, taken with story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n* C2 review: CodeFileUnreadable's last two WebKit baselines (#9343)\n\nDrawn by stories run 48729343730, taken with story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GQ9M6S7H78FXC047GQAD8K\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T07:53:26Z",
+          "tree_id": "bffb40eed8c7d2d7afd0aa7fb88adceadd81c6c4",
+          "url": "https://github.com/purlis/purlis/commit/2009fc08edfff53dfded317dc5d683230b59467f"
+        },
+        "date": 1796978756407,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3216685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.317, 0.319, 0.322, 0.333, 0.335 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.345239,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.153, 16.303, 16.345, 16.775, 16.917 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8807775,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.236, 101.798, 101.881, 102.086, 102.562 ms"
           }
         ]
       }
