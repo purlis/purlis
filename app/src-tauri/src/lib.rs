@@ -321,6 +321,7 @@ mod windowevents;
 mod windowprefs;
 mod windows;
 mod workcache;
+mod workitem;
 mod worklinks;
 mod workmodel;
 mod workspaces;
@@ -2429,6 +2430,18 @@ fn start_on_item(
                 Some(branch),
             )
         },
+        || {
+            workstart::registered(
+                held.root(),
+                &on.workspace,
+                &planned.repo,
+                planned.start.branch(),
+                &planned.title,
+                &purlis_core::change::cmd::author(held.root()),
+                jiff::Timestamp::now(),
+            )
+            .map(drop)
+        },
         |session| {
             worklinks::link(
                 held.root(),
@@ -2444,15 +2457,18 @@ fn start_on_item(
 
 /// **A chat started on `item`** (W15), once [`workstart::planned`] has answered its `clone` and
 /// `branch`: `start` is handed the picker's `boxes` with New branch always on, and the issue's
-/// branch to cut, exactly, in the clone; a start it refuses is the answer, and nothing is linked.
-/// Only a chat that started is handed to `link`, and a link that could not be written leaves it
-/// started, with a notice in its pane that says so.
+/// branch to cut, exactly, in the clone; a start it refuses is the answer, and nothing is
+/// registered or linked. Once the chat started, `register` puts its branch in a change
+/// ([`workstart::registered`], W16), so the Changes view's Push opens its request with the
+/// issue's closing, and `link` links the chat to the item. Either that could not be written
+/// leaves it started, with a notice in its pane that says so.
 fn started_on_item(
     item: &str,
     clone: &std::path::Path,
     branch: &str,
     boxes: Boxes,
     start: impl FnOnce(Boxes, &std::path::Path, String) -> Result<Started, poolprofiles::LimitRefused>,
+    register: impl FnOnce() -> Result<(), String>,
     link: impl FnOnce(u32) -> Result<(), String>,
 ) -> Result<Started, poolprofiles::LimitRefused> {
     // Always on a branch of its own: the issue's.
@@ -2461,6 +2477,12 @@ fn started_on_item(
         ..boxes
     };
     let mut started = start(boxes, clone, branch.to_owned())?;
+    if let Err(why) = register() {
+        started.notices.push(format!(
+            "This chat started, but its branch {branch} isn't in a change, so Push in Changes \
+             won't open its request: {why}"
+        ));
+    }
     if let Err(why) = link(started.session) {
         started.notices.push(format!(
             "This chat started, but it isn't linked to {item}: {why}"

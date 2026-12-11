@@ -410,6 +410,25 @@ pub(crate) fn push_in(
     crate::workspaces::ran(code, said)
 }
 
+/// **Each branch a Push sent is asked about again** (W16, #739): its answer in the project's
+/// RequestCache is dropped, as a list change naming it drops it, so the next fresh sweep asks
+/// the forge for its request. Without this, a branch read before its first push kept "no
+/// request" for up to a day ([`purlis_core::finished::NEGATIVE_LASTS`]), and the Work view's
+/// card showed no open request after the Push had opened one. Dropped whatever the push
+/// answered: a push that failed part way may still have opened a request, and an answer asked
+/// again costs one read.
+pub(crate) fn asked_again(
+    requests: &purlis_core::finished::RequestCache,
+    ws: &str,
+    pushed: &[PushDestination],
+) {
+    for destination in pushed {
+        if let Some(key) = requests.key_of(ws, &destination.repo, &destination.branch) {
+            requests.forget(&key);
+        }
+    }
+}
+
 /// [`change_land_question`], without a runtime.
 pub(crate) fn land_question_in(
     root: &Path,
@@ -519,6 +538,7 @@ pub(crate) async fn change_push_question(
 pub(crate) async fn change_push(
     planes: tauri::State<'_, Planes>,
     busy: tauri::State<'_, Busy>,
+    watches: tauri::State<'_, Arc<crate::mergewatch::MergeWatches>>,
     plane: PlaneId,
     workspace: String,
     change: String,
@@ -528,12 +548,16 @@ pub(crate) async fn change_push(
     let root = held.root().to_path_buf();
     let config = planes.config().map(Path::to_path_buf);
     let running = busy.claim(&root, &workspace, &change)?;
+    let requests = watches.cache(&root);
     tauri::async_runtime::spawn_blocking(move || {
         let _running = running;
-        real(config.as_deref(), |reach| {
+        let pushed = confirmed.clone();
+        let answer = real(config.as_deref(), |reach| {
             let closing = closings_of(&root, &held, reach);
             push_in(&root, &workspace, &change, confirmed, &closing, reach)
-        })
+        });
+        asked_again(&requests, &workspace, &pushed);
+        answer
     })
     .await
     .map_err(|err| format!("the push did not finish: {err}"))?

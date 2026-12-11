@@ -59,6 +59,11 @@ const HELPED: Record<string, { grounds: string[]; where: string }> = {
     grounds: ["surface.overlay"],
     where: "the Start a chat dialog: a chat's name, and why it runs without the sandbox",
   },
+  "WorkItemPane.tsx": {
+    grounds: ["surface.raised"],
+    where:
+      "the Work view's detail pane (W12, #738): an item's labels and description under Edit, on a view tab's page (.pane.view)",
+  },
 };
 
 /**

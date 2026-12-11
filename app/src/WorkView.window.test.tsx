@@ -8,12 +8,12 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import App from "./App";
-import type { OpenChat, WorkModel } from "./bindings";
+import type { OpenChat, WorkItemFields, WorkModel } from "./bindings";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetShown } from "./test-shown";
 import { stripNamed } from "./test-strips";
 import { cellsOf, findGrid } from "./ui/table/table.testkit";
-import { CAPPED_WORK, LIVE_WORK, SOME_WORK } from "./workRows.fixtures";
+import { CAPPED_WORK, LIVE_WORK, MAY_NOTHING, PICKER_DETAIL, SOME_WORK } from "./workRows.fixtures";
 import { forgetWorkShown } from "./WorkView";
 
 /**
@@ -22,7 +22,9 @@ import { forgetWorkShown } from "./WorkView";
  * ones, says "200 of N" past the model's cap, opens a row's page, brings a linked chat to the
  * front, and, while it is drawn, tells the forge poller `work`. Start a chat on this (W15, #739)
  * opens the picker for an open issue and starts the chat on it through `start_chat_on_item`, and
- * each linked chat's card shows its live state.
+ * each linked chat's card shows its live state. A row opens its item's detail pane (W12, #738):
+ * the item read from its forge, edited and saved there only on Save, a refusal said with the edit
+ * kept, and no control drawn that the person has no rights for.
  */
 
 vi.mock("./SessionPane", () => ({
@@ -96,7 +98,10 @@ const START_OPTIONS = {
   declares_none: true,
 };
 
-function core(model: WorkModel = SOME_WORK) {
+/** What the core answers a save: the item saved, or the words of its refusal. */
+type Saves = (change: unknown) => WorkItemFields | { refused: string };
+
+function core(model: WorkModel = SOME_WORK, saves?: Saves) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC(
     (cmd, args) => {
@@ -117,6 +122,13 @@ function core(model: WorkModel = SOME_WORK) {
       if (cmd === "project_theme_drawn") return null;
       if (cmd === "workspace_repos") return { workspace: "alpha", repos: [], cache_refused: null };
       if (cmd === "work_model") return model;
+      if (cmd === "work_item") return PICKER_DETAIL;
+      if (cmd === "save_work_item") {
+        const answer = saves?.(given.change);
+        if (answer === undefined) throw "no save was expected";
+        if ("refused" in answer) throw answer.refused;
+        return answer;
+      }
       if (cmd === "start_details") return [];
       if (cmd === "start_options" || cmd === "start_options_first") return START_OPTIONS;
       // The workspace's folder is a clone too, here: where a picker that read the folder in
@@ -248,12 +260,14 @@ describe("the Work view", () => {
     await waitFor(() => expect(screen.getByTestId("work-capped")).toHaveTextContent("200 of 250"));
   });
 
-  it("opens a row's page on its forge, and brings a linked chat to the front", async () => {
+  it("opens a row's detail pane, its page on its forge from there, and brings a linked chat to the front", async () => {
     core();
     render(<App />);
     const table = await opened();
 
     await userEvent.dblClick(within(table).getByText("Fix the sign-in page"));
+    const pane = await screen.findByRole("region", { name: "Item team/app#3" });
+    await userEvent.click(within(pane).getByRole("button", { name: "Open on GitLab" }));
     await waitFor(() =>
       expect(openUrl).toHaveBeenCalledWith("https://gitlab.example.com/team/app/-/issues/3"),
     );
@@ -333,5 +347,97 @@ describe("the Work view", () => {
     expect(states("work-acme/api#23")).toEqual(["PR #41 open"]);
     expect(states("work-acme/api#24")).toEqual(["PR #42 open", "CI failing"]);
     expect(states("work-team/app#5")).toEqual(["MR !7 open"]);
+  });
+});
+
+/** Opens issue 12's detail pane, and waits for its description, read from the forge. */
+async function paneOf12(table: HTMLElement): Promise<HTMLElement> {
+  await userEvent.dblClick(within(table).getByText("Port the picker"));
+  const pane = await screen.findByRole("region", { name: "Item acme/api#12" });
+  await within(pane).findByText("The picker still draws its own list.");
+  return pane;
+}
+
+describe("the Work view's detail pane (W12, #738)", () => {
+  it("reads the item from its forge and draws its description as Markdown", async () => {
+    const { asked } = core();
+    render(<App />);
+    const pane = await paneOf12(await opened());
+
+    expect(asked.filter((one) => one.cmd === "work_item").map((one) => one.args)).toContainEqual({
+      plane: PLANE,
+      workspace: "alpha",
+      key: "github:github.com/acme/api#12",
+    });
+    expect(within(pane).getByText("Search").tagName).toBe("STRONG");
+    expect(within(pane).getByTestId("work-detail-labels")).toHaveTextContent("uipicker");
+    expect(within(pane).getByTestId("work-detail-milestone")).toHaveTextContent("1.0");
+  });
+
+  it("sends nothing until Save, then only what changed, and draws what the forge answered", async () => {
+    const sent: unknown[] = [];
+    const { asked } = core(SOME_WORK, (change) => {
+      sent.push(change);
+      return { ...PICKER_DETAIL.item, labels: ["ui", "bug"], milestone: "1.1", body: "Done." };
+    });
+    render(<App />);
+    const pane = await paneOf12(await opened());
+
+    await userEvent.click(within(pane).getByRole("button", { name: "Edit" }));
+    const labels = within(pane).getByRole("textbox", { name: "Labels" });
+    await userEvent.clear(labels);
+    await userEvent.type(labels, "ui, bug", { skipClick: true });
+    const body = within(pane).getByRole("textbox", { name: "Description" });
+    await userEvent.clear(body);
+    await userEvent.type(body, "Done.", { skipClick: true });
+    await userEvent.click(within(pane).getByRole("button", { name: /Milestone/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "1.1" }));
+    expect(asked.some((one) => one.cmd === "save_work_item")).toBe(false);
+
+    await userEvent.click(within(pane).getByRole("button", { name: "Save to GitHub" }));
+    await waitFor(() => expect(within(pane).getByText("Done.")).toBeInTheDocument());
+    expect(sent).toEqual([{ body: "Done.", labels: ["ui", "bug"], milestone: { number: 4 } }]);
+    expect(asked.find((one) => one.cmd === "save_work_item")?.args).toMatchObject({
+      plane: PLANE,
+      workspace: "alpha",
+      key: "github:github.com/acme/api#12",
+    });
+    expect(within(pane).getByTestId("work-detail-labels")).toHaveTextContent("uibug");
+    expect(within(pane).getByTestId("work-detail-milestone")).toHaveTextContent("1.1");
+  });
+
+  it("says a refused save in the core's words and keeps the edit to try again", async () => {
+    core(SOME_WORK, () => ({ refused: "The change was not saved: GitHub said 403 Forbidden" }));
+    render(<App />);
+    const pane = await paneOf12(await opened());
+
+    await userEvent.click(within(pane).getByRole("button", { name: "Edit" }));
+    const labels = within(pane).getByRole("textbox", { name: "Labels" });
+    labels.focus();
+    await userEvent.keyboard("{End}, bug");
+    await userEvent.click(within(pane).getByRole("button", { name: "Save to GitHub" }));
+
+    expect(
+      await within(pane).findByText(
+        "Not saved. The change was not saved: GitHub said 403 Forbidden",
+      ),
+    ).toBeInTheDocument();
+    expect(within(pane).getByRole("textbox", { name: "Labels" })).toHaveValue("ui, picker, bug");
+    expect(within(pane).getByRole("button", { name: "Save to GitHub" })).toBeEnabled();
+  });
+
+  it("draws no label control, and no Edit, for a person without triage rights", async () => {
+    core({
+      ...SOME_WORK,
+      rows: SOME_WORK.rows.map((row) => ({ ...row, may: MAY_NOTHING })),
+    });
+    render(<App />);
+    const pane = await paneOf12(await opened());
+
+    expect(within(pane).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(pane).queryByRole("textbox", { name: "Labels" })).toBeNull();
+    expect(within(pane).queryByRole("button", { name: /Milestone/ })).toBeNull();
+    // The labels are still read: only the control is gone.
+    expect(within(pane).getByTestId("work-detail-labels")).toHaveTextContent("uipicker");
   });
 });

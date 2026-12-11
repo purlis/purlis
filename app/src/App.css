@@ -5836,6 +5836,60 @@ nav.piece-files-head {
   align-items: center;
 }
 
+/* The list, and beside it the opened item's detail pane (W12, #738). */
+.work-split {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+  min-block-size: 0;
+}
+
+.work-split > .work-list {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.work-detail {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  inline-size: 26rem;
+  max-inline-size: 45%;
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.work-detail-head {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.work-detail-title {
+  margin: 0;
+}
+
+.work-labels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.work-detail-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.work-detail-milestone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
 /* ---- The Dispatches tab (#1452) ------------------------------------------------------ */
 
 /* The table is the vault's: the same rows, rules and hover. What is added is a row's own

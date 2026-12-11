@@ -123,6 +123,26 @@ fn unzip(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
 // ---- the async states ----
 
 #[test]
+fn a_push_git_makes_into_the_bare_repo_by_path_runs_its_plans_as_one_over_http_does() {
+    let fx = Fx::new();
+    fx.forge.ci().on_push("task/*", plan());
+    let sha = fx.commit(&fx.forge.tip("main").unwrap(), "a.txt", "a");
+    let moved = fx.forge.pushed_by_path(|| {
+        crate::git_in(
+            fx.forge.bare(),
+            &["update-ref", "refs/heads/task/x", &sha],
+            b"",
+        )
+    });
+    assert_eq!(moved, "", "update-ref says nothing");
+    assert_eq!(fx.forge.tip("task/x").as_deref(), Some(sha.as_str()));
+    fx.advance(1);
+    let run = fx.run_on(&sha);
+    assert_eq!(run["head_branch"], "task/x", "{run}");
+    assert_eq!(run["status"], "queued", "{run}");
+}
+
+#[test]
 fn a_pushed_head_has_no_check_run_until_the_first_tick_then_queued_then_running_then_its_outcome() {
     let fx = Fx::new();
     fx.forge.ci().on_push("task/*", plan());

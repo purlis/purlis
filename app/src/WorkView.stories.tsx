@@ -111,7 +111,7 @@ export const Empty: Story = {
 
 /**
  * **The open list**: each item's key, who can read its repo (unknown said as unknown), its
- * labels, milestone, assignees and linked chats. Enter on a row opens its page; a linked chat
+ * labels, milestone, assignees and linked chats. Enter on a row opens its detail pane (W12); a linked chat
  * open here is a button that brings it to the front.
  */
 export const List: Story = {
@@ -122,15 +122,13 @@ export const List: Story = {
     await expect(within(grid).getByText("visibility unknown")).toBeVisible();
     await expect(within(grid).getByText("a chat not open here")).toBeVisible();
 
-    // Tab lands on the first row, the latest changed open item: Enter opens its page.
+    // Tab lands on the first row, the latest changed open item: Enter opens its detail pane.
     const first = () => within(grid).getAllByRole("row")[1];
     await tabInto(() => first());
     await untilFocused(() => first(), "the first row");
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
-    await waitFor(() =>
-      expect(args.onOpen).toHaveBeenCalledWith("https://github.com/acme/api/issues/12"),
-    );
+    await waitFor(() => expect(args.onOpen).toHaveBeenCalledWith("github:github.com/acme/api#12"));
 
     const chat = canvas.getByRole("button", {
       name: "Show the chat Port the picker (port-the-picker)",
