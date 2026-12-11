@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useId, useRef, useState } from "react";
-import type { PoolCodeFile, PoolLimitGroup, PoolLimitRow } from "../bindings";
+import type {
+  PoolCodeFile,
+  PoolCodeSettingRow,
+  PoolLimitGroup,
+  PoolLimitRow,
+} from "../bindings";
 import { Notice } from "../Notice";
 import {
   askLimits,
@@ -11,6 +16,7 @@ import {
   rereadPools,
   resetPoolCode,
   saveLimits,
+  setPoolCode,
   usePools,
 } from "../pools";
 import { Badge } from "../ui/badge/Badge";
@@ -18,7 +24,7 @@ import { Button } from "../ui/button/Button";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { Disclosure } from "../ui/disclosure/Disclosure";
 import { TextField } from "../ui/field/Field";
-import { SettingRow } from "./components";
+import { Choice, SettingRow } from "./components";
 
 /** What the page says of limits, over its groups (A1, Q11). */
 const ABOUT =
@@ -275,10 +281,63 @@ function Group({ pool, group }: { pool: string; group: PoolLimitGroup }) {
         </p>
       </header>
       {group.code_file !== null && <CodeFile pool={pool} file={group.code_file} />}
+      {group.settings.map((setting) => (
+        <CodeSettingRow key={setting.key} pool={pool} setting={setting} />
+      ))}
       {group.limits.map((row) => (
         <LimitRow key={row.key} pool={pool} row={row} />
       ))}
     </section>
+  );
+}
+
+/**
+ * **One of the pool's code settings** (#9346, design §2): every value it takes in a list, saved as
+ * it is picked; what it does; where its value comes from; and Reset to its default, on for a value
+ * the person set or one that could not be read. A refused save says why under it, in the core's
+ * words, and the list shows what is held.
+ */
+function CodeSettingRow({ pool, setting }: { pool: string; setting: PoolCodeSettingRow }) {
+  const [why, setWhy] = useState<string>();
+  const save = async (typed: string | null) => {
+    setWhy(undefined);
+    setWhy(await setPoolCode(pool, setting.key, typed));
+  };
+  return (
+    <div className="pool-limit">
+      <SettingRow
+        label={setting.plain}
+        help={setting.help}
+        origin={`${setting.value}, ${setting.from}. Default ${setting.default_said}.`}
+        modified={setting.set}
+        error={why === undefined ? undefined : [why]}
+        reset={{
+          label: `Reset to ${setting.default_said}`,
+          name: `Reset to ${setting.default_said}: ${setting.plain} on pool ${pool}`,
+          disabled: !setting.resettable,
+          onReset: () => void save(null),
+        }}
+        control={(ids) => (
+          <Choice
+            ids={ids}
+            kind="select"
+            value={setting.value}
+            options={setting.choices.map((choice) => ({ value: choice, label: choice }))}
+            onValueChange={(to) => {
+              if (to !== setting.value) void save(to);
+            }}
+          />
+        )}
+      />
+      <p className="ui-setting-help ui-text-secondary pool-limit-says">
+        {setting.set && <Badge variant="accent">You set this</Badge>}
+        <span>
+          Default {setting.default_said}
+          {/* A value that could not be read says so; the default and the person's say nothing more. */}
+          {!setting.set && setting.from !== "the default" ? `; ${setting.from}.` : "."}
+        </span>
+      </p>
+    </div>
   );
 }
 

@@ -1438,3 +1438,105 @@ fn the_code_group_says_what_became_of_the_file_of_code_settings() {
         }
     }
 }
+
+/// #9346 (R-035): the Code group shows each code setting with its value in force, every value its
+/// control offers, its default, and where its value comes from: the default, the person, or a
+/// value that could not be read and so acts on its safe value. Reset is offered for a value the
+/// person set or one that could not be read, never where the whole file could not be.
+#[cfg(unix)]
+#[test]
+fn the_code_group_shows_each_code_setting_with_its_choices_and_its_origin() {
+    use std::os::unix::fs::PermissionsExt;
+    let config = tempfile::tempdir().unwrap();
+    let put = |text: &str| {
+        let folder = purlis_core::machine::dir(config.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = folder.join(purlis_core::poolcode::FILE);
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let tries = || {
+        let rows = code_settings_shown(&purlis_core::poolcode::read(config.path()), "builds");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        rows.into_iter().next().unwrap()
+    };
+    let on_default = tries();
+    assert_eq!(on_default.key, "codeTries");
+    assert_eq!(on_default.plain, "Most tries of a code send");
+    assert!(on_default.help.contains("Longest code send"), "{on_default:?}");
+    assert_eq!(
+        on_default.choices,
+        (1..=10).map(|n| n.to_string()).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        (
+            on_default.value.as_str(),
+            on_default.default_said.as_str(),
+            on_default.set,
+            on_default.from.as_str(),
+            on_default.resettable
+        ),
+        ("3", "3", false, "the default", false)
+    );
+
+    put(r#"{"version": 1, "pools": {"builds": {"codeTries": 5}}}"#);
+    let set = tries();
+    assert_eq!(
+        (set.value.as_str(), set.set, set.from.as_str(), set.resettable),
+        ("5", true, "set by you", true)
+    );
+
+    put(r#"{"version": 1, "pools": {"builds": {"codeTries": 70}}}"#);
+    let bad = tries();
+    assert_eq!(
+        (bad.value.as_str(), bad.set, bad.from.as_str(), bad.resettable),
+        ("3", false, "could not be read, so its safe value", true)
+    );
+
+    put("not json");
+    let unreadable = tries();
+    assert_eq!(
+        (
+            unreadable.value.as_str(),
+            unreadable.from.as_str(),
+            unreadable.resettable
+        ),
+        ("3", "the file could not be read, so its safe value", false)
+    );
+}
+
+/// #9346 (R-035): the Code group's control sets a code setting and returns it to its default, in
+/// the core's words where it cannot.
+#[test]
+fn the_code_groups_control_sets_and_resets_a_code_setting() {
+    let config = tempfile::tempdir().unwrap();
+    purlis_core::runners::record_pool(
+        config.path(),
+        &purlis_core::runners::Pool::new(
+            "builds",
+            purlis_core::dockerpool::Image::pinned(
+                "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )
+            .unwrap(),
+            purlis_core::runners::Set::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let in_force = || {
+        purlis_core::poolcode::read(config.path())
+            .in_force("builds", "codeTries")
+            .unwrap()
+    };
+    code_setting_set_on(config.path(), "builds", "codeTries", Some("6")).unwrap();
+    assert_eq!(in_force().value, serde_json::json!(6));
+    let why = code_setting_set_on(config.path(), "builds", "codeTries", Some("11")).unwrap_err();
+    assert!(why.contains("from 1 to 10"), "{why}");
+    assert_eq!(in_force().value, serde_json::json!(6));
+    code_setting_set_on(config.path(), "builds", "codeTries", None).unwrap();
+    assert_eq!(
+        in_force().from,
+        purlis_core::poolcode::Source::Default
+    );
+}

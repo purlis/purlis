@@ -2206,6 +2206,7 @@ export const commands = {
 	poolLimitCheck: __WINDOW_ONLY_RESULT,
 	poolLimitSet: __WINDOW_ONLY_RESULT,
 	poolCodeReset: __WINDOW_ONLY_RESULT,
+	poolCodeSet: __WINDOW_ONLY_RESULT,
 	poolProfileRemove: __WINDOW_ONLY_RESULT,
 	poolSignInStart: __WINDOW_ONLY_LIMIT_REFUSED,
 	poolSignInNext: __WINDOW_ONLY_RESULT,
@@ -12045,6 +12046,34 @@ export type PoolCodeFile =
 { state: "newer" };
 
 /**
+ *  **One of a pool's code settings, as the Code group draws it** (#9346, design §2): set from
+ *  a list of every value it takes, with Reset.
+ */
+export type PoolCodeSettingRow = {
+	/**  Its key in `pool-code.json`: what [`pool_code_set`] takes. */
+	key: string,
+	/**  Its name in plain words. */
+	plain: string,
+	/**  What it does. */
+	help: string,
+	/**  The value in force, as its choices say it. */
+	value: string,
+	/**  purlis's default, as its choices say it. */
+	default_said: string,
+	/**  Every value it takes, in order. */
+	choices: string[],
+	/**  Whether the person set it. */
+	set: boolean,
+	/**  Where its value comes from, in words. */
+	from: string,
+	/**
+	 *  Whether Reset has anything to forget: a value the person set, or one that could not be
+	 *  read. Never where the whole file could not be read, which the file's own Reset writes anew.
+	 */
+	resettable: boolean,
+};
+
+/**
  *  **The disk one pool's runners hold** (#3493, spec #2041 story 55): their home volumes
  *  together, a draining runner's included.
  */
@@ -12083,6 +12112,11 @@ export type PoolLimitGroup = {
 	 *  purlis writes it (#9343). `null` where it reads it, and on every other group.
 	 */
 	code_file: PoolCodeFile | null,
+	/**
+	 *  The Code group's alone: each of the pool's code settings (#9346), before its limits. Empty
+	 *  on every other group.
+	 */
+	settings: PoolCodeSettingRow[],
 };
 
 /**  **A limit a start was refused on**, as Start a chat offers to raise it (spec #4275). */

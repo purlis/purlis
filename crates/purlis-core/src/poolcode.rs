@@ -132,6 +132,19 @@ pub enum Source {
     FileUnreadable,
 }
 
+impl Source {
+    /// Where the value comes from, in the words the Pool page and `purlis pool code` say it.
+    #[must_use]
+    pub fn said(self) -> &'static str {
+        match self {
+            Source::Default => "the default",
+            Source::Person => "set by you",
+            Source::CouldNotBeRead(_) => "could not be read, so its safe value",
+            Source::FileUnreadable => "the file could not be read, so its safe value",
+        }
+    }
+}
+
 /// **A key's value in force**, and where it comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InForce {
@@ -461,12 +474,7 @@ fn settings_of(codes: &PoolCodes, pool: &str) -> Vec<Shown> {
         .iter()
         .filter_map(|key| {
             let in_force = codes.in_force(pool, key.name)?;
-            let from = match in_force.from {
-                Source::Default => "the default",
-                Source::Person => "set by you",
-                Source::CouldNotBeRead(_) => "could not be read, so its safe value",
-                Source::FileUnreadable => "the file could not be read, so its safe value",
-            };
+            let from = in_force.from.said();
             Some(Shown {
                 key: key.name,
                 plain: key.plain,
