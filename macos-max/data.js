@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796981203629,
+  "lastUpdate": 1796986447263,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -26814,6 +26814,126 @@ window.BENCHMARK_DATA = {
             "value": 132,
             "unit": "ms",
             "extra": "median of 10 switches: 132, 120, 144, 139, 128, 132, 148, 135, 130, 129 ms; worst 148 ms; commit 2009fc08edfff53dfded317dc5d683230b59467f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3f94c40972ce34f26cd9ed6896f116194e22d297",
+          "message": "Runner fault harness through the window's own send, on paused time (D0, #9344) (#9467)\n\n* The runner fault harness, through the window's own send in one World (#9344)\n\nCarries #9461's head 44b7da9390 (f0cd4e8535 and 44b7da9390) onto main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness tests: a cut by bytes is spent, taking waits for the next take, R-028 whole\n\nTests only, to be seen red: a link cut part way links again and carries the next send whole;\nTaken::taking waits for a take begun after it is called; R-028 asserts the whole sentence the\nwindow says. The changelog drops the connector sentence a release build never does (D2c).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: a cut by bytes is spent once it fires, taking waits for its own take, a wall-clock guard\n\n- Faults::cuts_after's budget goes back to no cut in the same step that ends a link, so a link\n  brought up again is not cut on its first byte.\n- Taken::taking waits until a take begins after it is called, not on any take that ever began.\n- World::on_the_window ends the test's process after 60 s of real time, so a relay that never\n  answers fails fast rather than holding the test until its runner gives up.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: taking's test sends its second take from another window\n\nA window sends the project's code once on its link, so the second send of the test is another\nwindow's, of a commit the runner lacks.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness tests: a window linked after a stop is refused, and the relay's reason is asserted\n\nTests only, to be seen red: a window that links after the runner stopped is refused until\nlink_back. The relay's last reason is asserted in the sentence of a link that is down, so\nstill_linking_because can fail a test. The hour of paused time that nothing needed is gone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: a runner cut or stopped stays down for a window that comes after, and the re-review's nits\n\n- Faults holds whether the runner is down, set by cuts_the_link (and so runner_stops), cleared by\n  links_again: a link the relay makes meanwhile is told down, in the last reason it was told.\n- a_line names its cut and keeps the read a usize; cuts_after's doc says only the line that\n  spends the budget ends; the module doc names each fault once.\n- Gate has named fields; World drops its folder last; on_the_window says process::exit ends the\n  whole binary under plain cargo test.\n- a_bare_link_answered_as goes through a_bare_link_speaking, which takes what the host answers as.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: the link made after a stop is the other window's project link\n\nA window opened after the runner stopped is refused before it opens, its own link down too, so\nthe test opens it before the stop and the link made after it is the project link its first send\ndials.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n* Fault harness: #9456's transfer test reaches the runtime through World::runtime\n\nWorld keeps its runtime in Runs since the fault harness, so the test #9456 added asks\nWorld::runtime for it, as the other tests on a runtime of their own do.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GPKPM67MKW7ZBWZ14MA6PW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T09:57:28Z",
+          "tree_id": "b6eba13b62d6df77dcba36fc12f1699b182278f8",
+          "url": "https://github.com/purlis/purlis/commit/3f94c40972ce34f26cd9ed6896f116194e22d297"
+        },
+        "date": 1796986436670,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 45, 41, 42, 46, 37, 39, 41, 45 ms; worst 47 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 42, 44, 44, 44, 47, 47, 42, 45 ms; worst 54 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 53, 50, 52, 52, 49, 51, 51, 52, 47 ms; worst 55 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 52, 51, 48, 55, 51, 49, 52, 49, 51 ms; worst 55 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 38, 48, 47, 44, 38, 43, 56, 41 ms; worst 56 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 328.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 328, 318, 321, 330, 329, 331, 334, 324, 328, 340 ms; worst 340 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 46, 42, 42, 42, 61, 45, 39, 48, 43 ms; worst 61 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 125,
+            "unit": "ms",
+            "extra": "median of 10 switches: 119, 133, 133, 130, 125, 125, 124, 131, 122, 121 ms; worst 133 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 41, 40, 40, 40, 39, 39, 43, 40 ms; worst 46 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 40, 37, 37, 39, 39, 39, 37, 42 ms; worst 42 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 40, 41, 43, 41, 44, 42, 43, 42, 44 ms; worst 44 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 32, 38, 44, 38, 45, 38, 43, 42, 43 ms; worst 45 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 41, 39, 52, 49, 51, 39, 41, 40 ms; worst 52 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 260.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 266, 256, 255, 277, 282, 261, 260, 254, 264, 257 ms; worst 282 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 46, 51, 38, 47, 47, 51, 52, 44, 48 ms; worst 52 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 134.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 134, 141, 115, 136, 135, 125, 127, 145, 152, 128 ms; worst 152 ms; commit 3f94c40972ce34f26cd9ed6896f116194e22d297, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
