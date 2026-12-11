@@ -573,6 +573,46 @@ fn every_start_the_person_presses_holds_before_its_checks_while_a_prerequisite_i
 }
 
 #[test]
+fn a_start_on_an_item_holds_before_it_reads_the_item_and_starts_no_chat_while_a_prerequisite_is_open()
+ {
+    // W15's Start a chat on this is the person's press, so it is held as the picker's start is
+    // (ADR 0130 §5), and before its checks: the workspace named here does not exist, so a start
+    // that planned the item before it waited would end at once, saying so. Nothing past the
+    // hold runs before the person's answer, so no branch is cut and no chat starts.
+    let (_root, _planes, _id, held) = an_open_project();
+    let cancel = || crate::hostedsessions::cancel_starts(held.root());
+    holds_before_its_checks(&held, "Start a chat on this", cancel, |held| {
+        crate::start_on_item(
+            held,
+            None,
+            crate::hostedsessions::a_cancellable_start(held.root()),
+            crate::OnItem {
+                workspace: "no-such-workspace".to_owned(),
+                item: "github:github.com/acme/api#12".to_owned(),
+            },
+            crate::Picker {
+                profile: "no-such-profile".to_owned(),
+                persona: None,
+                name: "on the item".to_owned(),
+                label: None,
+                boxes: crate::Boxes {
+                    show_footer: true,
+                    new_branch: true,
+                    without_sandbox: None,
+                    runs_on: None,
+                    start: None,
+                },
+                columns: SIZE.columns,
+                rows: SIZE.rows,
+            },
+        )
+        .map(|_| ())
+        .map_err(|refused| refused.words)
+    });
+    assert_eq!(held.chats().open_count(), 0, "no chat started");
+}
+
+#[test]
 fn an_open_prerequisite_and_a_start_held_on_it_are_no_ask_and_the_notifier_sends_nothing() {
     // ADR 0130 §8 (#7720): a prerequisite is never in Asks, adds nothing to the ✋ count or the
     // Dock badge, and sends no system notification. The notifier is told what the ✋ counts
@@ -745,6 +785,7 @@ fn the_starts_that_hold_are_these_and_no_others() {
             "lib.rs: resumed_ended",
             "lib.rs: retried",
             "lib.rs: start_chat",
+            "lib.rs: start_on_item",
             "lib.rs: started_fresh",
             "poolsetuptab.rs: try_on",
         ]

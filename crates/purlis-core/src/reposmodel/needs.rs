@@ -180,7 +180,7 @@ pub fn needs_you(sources: &Sources) -> Vec<FolderNeedsYou> {
 /// `tip`, and so is the request's head where the forge named one. A record of another request
 /// or another commit, a push or force-push since, a local commit not yet pushed, or a record or
 /// a folder whose commit is not known, says nothing.
-fn checks_of(request: &OpenRequest, ci: Option<&RecordedCi>, tip: Option<&str>) -> Checks {
+pub fn checks_of(request: &OpenRequest, ci: Option<&RecordedCi>, tip: Option<&str>) -> Checks {
     match (request.checks, ci, tip) {
         (Checks::None, Some(ci), Some(tip))
             if ci.request == Some(request.number)

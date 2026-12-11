@@ -5826,6 +5826,14 @@ nav.piece-files-head {
   align-items: center;
 }
 
+/* A linked chat, then each state its card shows (W15, #739). */
+.work-chat {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+
 /* ---- The Dispatches tab (#1452) ------------------------------------------------------ */
 
 /* The table is the vault's: the same rows, rules and hover. What is added is a row's own

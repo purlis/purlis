@@ -913,6 +913,18 @@ export function ViewPane({
                 does: { verb: "showChat", session },
               })
             }
+            onStartChat={
+              onPress === undefined
+                ? undefined
+                : (item) =>
+                    onPress({
+                      id: `work.start:${item}`,
+                      title: "Start a chat on this",
+                      available: true,
+                      reason: "",
+                      does: { verb: "startChatOnItem", workspace: view.key, item },
+                    })
+            }
           />
         ) : isDispatches(view) ? (
           /* The project's dispatches (#1452), read from the app's own records. A row opens its

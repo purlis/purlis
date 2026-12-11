@@ -6,14 +6,18 @@
  * (`workRows.fixtures.ts`). Loading, a refusal, a tracker the forge never answered for, an empty
  * one, the list, the list past its cap and the closed list. Drawn in every cell of the theme
  * matrix; no story draws an age, so none pins a clock.
+ *
+ * **W15** (#739) adds Start a chat on this, on an open issue's row, and each state a linked chat's
+ * card shows: running, needs you, a pull request open, CI failing and a merge request open.
  */
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { expectFocusInSight, tabInto, untilFocused } from "./stories.testkit";
 import { WorkList, type WorkSaid } from "./WorkView";
+import type { WorkModel } from "./bindings";
 import type { WorkShown } from "./workRows";
-import { CAPPED_WORK, NO_WORK, SOME_WORK, UNREAD_WORK } from "./workRows.fixtures";
+import { CAPPED_WORK, LIVE_WORK, NO_WORK, SOME_WORK, UNREAD_WORK } from "./workRows.fixtures";
 
 /** The view as its tab draws it, holding which list is shown so the keyboard can change it. */
 function Stage({
@@ -21,12 +25,14 @@ function Stage({
   first = "open",
   onOpen,
   onShowChat,
+  onStartChat,
   onAgain,
 }: {
   said: WorkSaid;
   first?: WorkShown;
   onOpen: (url: string) => void;
   onShowChat: (session: number) => void;
+  onStartChat: (key: string) => void;
   onAgain: () => void;
 }) {
   const [shown, setShown] = useState<WorkShown>(first);
@@ -40,6 +46,7 @@ function Stage({
           onShown={setShown}
           onOpen={onOpen}
           onShowChat={onShowChat}
+          onStartChat={onStartChat}
           onAgain={onAgain}
         />
       </div>
@@ -49,7 +56,13 @@ function Stage({
 
 const meta = {
   component: Stage,
-  args: { said: { read: SOME_WORK }, onOpen: fn(), onShowChat: fn(), onAgain: fn() },
+  args: {
+    said: { read: SOME_WORK },
+    onOpen: fn(),
+    onShowChat: fn(),
+    onStartChat: fn(),
+    onAgain: fn(),
+  },
 } satisfies Meta<typeof Stage>;
 
 export default meta;
@@ -167,3 +180,60 @@ export const Closed: Story = {
     await expect(within(grid).queryByText("Port the picker")).toBeNull();
   },
 };
+
+/** **Start a chat on this** (W15), reached by Tab on an open issue's row: Enter asks for the
+ *  picker for that item. */
+export const StartAChat: Story = {
+  play: async ({ canvasElement, args }) => {
+    const start = within(canvasElement).getByRole("button", {
+      name: "Start a chat on this: acme/api#14",
+    });
+    await tabInto(() => start);
+    await untilFocused(() => start, "Start a chat on this: acme/api#14");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(args.onStartChat).toHaveBeenCalledWith("github:github.com/acme/api#14"),
+    );
+  },
+};
+
+/** The one row of {@link LIVE_WORK} titled `title`, as a model of its own. */
+function oneRow(title: string): WorkModel {
+  const rows = LIVE_WORK.rows.filter((row) => row.title === title);
+  return { rows, open_total: rows.length, closed_total: 0, unread: [] };
+}
+
+/** A story of one card state: the row titled `title`, whose chat shows `said`. */
+function cardState(title: string, said: string[]): Story {
+  return {
+    args: { said: { read: oneRow(title) } },
+    play: async ({ canvasElement }) => {
+      const grid = within(canvasElement).getByRole("grid", { name: "Work in alpha" });
+      for (const words of said) await expect(within(grid).getByText(words)).toBeVisible();
+      // The chat on the card is still a button that brings it to the front.
+      const chat = within(grid).getAllByRole("button", { name: /^Show the chat / })[0];
+      await tabInto(() => chat);
+      await untilFocused(() => chat, "the linked chat");
+      expectFocusInSight();
+    },
+  };
+}
+
+/** A linked chat whose turn is in flight. */
+export const ChatRunning: Story = cardState("Speed up the search", ["Running"]);
+
+/** A linked chat in the needs-you queue: an ask or a notice waits on the person. */
+export const ChatNeedsYou: Story = cardState("Choose a default theme", ["Needs you"]);
+
+/** A linked chat whose branch has a pull request open. */
+export const ChatPullRequestOpen: Story = cardState("Add the export button", ["PR #41 open"]);
+
+/** A linked chat whose pull request's CI failed. */
+export const ChatCiFailing: Story = cardState("Fix the flaky upload", [
+  "PR #42 open",
+  "CI failing",
+]);
+
+/** A linked chat on GitLab, whose branch has a merge request open: said in GitLab's words. */
+export const ChatMergeRequestOpen: Story = cardState("Rename the settings page", ["MR !7 open"]);

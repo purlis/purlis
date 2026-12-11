@@ -686,6 +686,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "snooze_inbox_asks",
             "start_chat",
             "start_chat_fresh",
+            "start_chat_on_item",
             "start_details",
             "start_options",
             "start_options_first",

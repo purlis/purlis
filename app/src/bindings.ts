@@ -4323,6 +4323,21 @@ export const commands = {
 	 */
 	startChat: (plane: PlaneId, profile: string, persona: string | null, cwd: string | null, name: string, label: string | null, boxes: Boxes, columns: number, rows: number) => typedError<Started, LimitRefused>(__TAURI_INVOKE("start_chat", { plane, profile, persona, cwd, name, label, boxes, columns, rows })),
 	/**
+	 *  **Start a chat on this** (W15, #739): the Work view's start of a chat on a work item, with the
+	 *  persona and harness the picker chose.
+	 * 
+	 *  The chat starts in the workspace's clone of the item's repo, on a branch of its own named
+	 *  after the issue (`12-fix-the-login-page`, W14's `work::start`), and is linked to the item in
+	 *  the work link log, so the Work view lists it on the item's row and the window's Push writes
+	 *  `Closes #12` into its request's block. The window's alone: the person's press on the row,
+	 *  never a link or a chat (`ui::WINDOW_ONLY`). A start a trigger asked for on a public repo is
+	 *  refused before anything is cut, by the forge seam's one check (W9); this press is no trigger.
+	 * 
+	 *  A start that is refused takes its branch back, as the picker's does. A link that could not be
+	 *  written leaves the chat started, and says so in its pane.
+	 */
+	startChatOnItem: (plane: PlaneId, on: OnItem, profile: string, persona: string | null, name: string, label: string | null, boxes: Boxes, columns: number, rows: number) => typedError<Started, LimitRefused>(__TAURI_INVOKE("start_chat_on_item", { plane, on, profile, persona, name, label, boxes, columns, rows })),
+	/**
 	 *  **The person pressed Cancel while a chat started in this project** (#4264): it stops waiting
 	 *  for the session host, and a chat that comes up after is closed.
 	 */
@@ -6021,7 +6036,8 @@ export const commands = {
 	 */
 	reopenedFocuses: (plane: PlaneId) => typedError<Focused[], string>(__TAURI_INVOKE("reopened_focuses", { plane })),
 	/**
-	 *  What Push would do to `change`: each member's repo, branch and destination, and each member
+	 *  What Push would do to `change`: each member's repo, branch and destination, the line its
+	 *  request will say to close the issue a chat on its branch was started on (W15), and each member
 	 *  that would not be pushed. Pushes nothing.
 	 * 
 	 *  On a blocking thread: it asks git in every member's clone.
@@ -6030,6 +6046,10 @@ export const commands = {
 	/**
 	 *  Push `change` as the operator confirmed it: `charter change push`, refused when what it would
 	 *  push is no longer `confirmed`.
+	 * 
+	 *  **A chat started on an issue closes it** (W14, W15): each open chat the work link log links
+	 *  to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
+	 *  request from that branch says `Closes #12` in its block, once.
 	 * 
 	 *  On a blocking thread: it pushes, and opens or updates each member's request.
 	 */
@@ -13996,6 +14016,15 @@ export type OnADevice = {
 	browsers: BrowserOnADevice[],
 };
 
+/**
+ *  **The item a chat is started on** (W15): its workspace, and its tracker key as the Work model
+ *  names it (`github:github.com/acme/api#12`).
+ */
+export type OnItem = {
+	workspace: string,
+	item: string,
+};
+
 /**  One chat still running under an older sandbox ([`OlderSandbox`]). */
 export type OnOlderSandbox = {
 	session: number,
@@ -17047,6 +17076,11 @@ export type PushDestination = {
 	forge: ForgeKind,
 	/**  What its forge calls a request: `pull request` or `merge request`. */
 	request: string,
+	/**
+	 *  The line its request's block will say to close the issue a chat on this branch was
+	 *  started on (`Closes #12`, W15), named before the person confirms; `null` for none.
+	 */
+	closes: string | null,
 };
 
 /**  What a Push would do, before it does any of it. */
@@ -23702,6 +23736,21 @@ export type WorkChat = {
 	open: boolean,
 	/**  Its session in this run, which the window shows it by (W6); `null` where it is not open. */
 	session: number | null,
+	/**  A turn of it is in flight (W15). `false` where it is not open. */
+	running: boolean,
+	/**  It is in the needs-you queue: an ask of it waits on the person, or a notice does. */
+	needs_you: boolean,
+	/**
+	 *  The open request of the branch its folder is on, by its number, as the RequestCache last
+	 *  heard it; `null` where it has none, or none is known.
+	 */
+	request: number | null,
+	/**
+	 *  Its CI is failing ([`live`]): its open request's checks fail, or, where it has no open
+	 *  request, the run the forge cache last recorded failed at the commit its folder is at and
+	 *  names no request. A failed run of a request since closed says nothing.
+	 */
+	ci_red: boolean,
 };
 
 /**  What an item is. Requests are not in the item cache yet. */

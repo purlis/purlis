@@ -281,6 +281,7 @@ async fn answering_an_ask_is_never_served_on_the_link_even_to_the_window() {
         "ask_persona_chat",
         "start_chat",
         "start_chat_here",
+        "start_chat_on_item",
         "open_session",
         "open_shell_in_branch",
         "first_task_run",

@@ -191,6 +191,7 @@ export function PushAsk({
                 <li key={d.repo}>
                   <strong>{d.repo}</strong>: branch {d.branch} at {d.head_short} → {d.to}
                   {d.base !== null && `, its ${d.request} into ${d.base}`}
+                  {d.closes !== null && `. This ${d.request} will say ${d.closes}`}
                 </li>
               ))}
             </ul>

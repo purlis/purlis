@@ -393,6 +393,11 @@ export type Does =
    *  as it was (making the clone the spot for every chat after is `pickClone`'s). It starts
    *  nothing by itself; the picker is the only path ADR 0022 admits. */
   | { verb: "newChatIn"; path: string }
+  /** **Start a chat on this** (W15, #739): opens the picker for a chat on work item `item` of
+   *  `workspace`, which starts on a branch named after the issue and linked to it
+   *  (`start_chat_on_item`). It starts nothing by itself: the picker is the only path ADR 0022
+   *  admits. The Work view's open issue rows offer it. */
+  | { verb: "startChatOnItem"; workspace: string; item: string }
   | { verb: "split"; direction: Direction }
   /** Brings tab `tab` forward and splits its pane (#5318), from the menu of a view's tab. */
   | { verb: "splitTab"; tab: number; direction: Direction }
@@ -1418,6 +1423,8 @@ export type Doing = {
   forgetFailedClone: (workspace: string, repo: string) => void;
   /** Opens the picker for a new tab whose chat starts in that directory, and nowhere else. */
   newChatIn: (path: string) => void;
+  /** Opens the picker for a chat on work item `item` of `workspace` (W15, #739). */
+  startChatOnItem: (workspace: string, item: string) => void;
   sendKey: (key: string) => Promise<Ran>;
   openProject: () => void;
   /** Opens the new-project dialog. Nothing is scaffolded and nothing is opened until it is
@@ -4222,6 +4229,9 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
       return DID;
     case "newChatIn":
       doing.newChatIn(does.path);
+      return DID;
+    case "startChatOnItem":
+      doing.startChatOnItem(does.workspace, does.item);
       return DID;
     case "sendKey":
       return doing.sendKey(does.key);

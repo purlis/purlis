@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { WorkModel, WorkRow } from "./bindings";
+import type { WorkChat, WorkModel, WorkRow } from "./bindings";
 
 /**
  * **Stand-in Work models** (W6, #737), as `work_model` answers them, for the Work view's stories
@@ -32,6 +32,23 @@ export function workRow(number: number, over: Partial<WorkRow> = {}): WorkRow {
   };
 }
 
+/** A chat linked to an item, open in this app as session `session` and in no live state yet;
+ *  `over` changes any field. */
+export function workChat(session: number, over: Partial<WorkChat> = {}): WorkChat {
+  return {
+    id: `01KCHAT${session}`,
+    name: `Chat ${session}`,
+    branch: `${session}-work`,
+    open: true,
+    session,
+    running: false,
+    needs_you: false,
+    request: null,
+    ci_red: false,
+    ...over,
+  };
+}
+
 /** A workspace of two repos: a few open items and one closed, with chats linked to two. */
 export const SOME_WORK: WorkModel = {
   rows: [
@@ -43,13 +60,7 @@ export const SOME_WORK: WorkModel = {
       updated_at: "2026-12-03T09:30:00Z",
       linked: true,
       chats: [
-        {
-          id: "01KCHATPICKER",
-          name: "Port the picker",
-          branch: "port-the-picker",
-          open: true,
-          session: 4,
-        },
+        workChat(4, { id: "01KCHATPICKER", name: "Port the picker", branch: "port-the-picker" }),
       ],
     }),
     {
@@ -62,7 +73,9 @@ export const SOME_WORK: WorkModel = {
         labels: ["bug"],
         updated_at: "2026-12-02T15:00:00Z",
         url: "https://gitlab.example.com/team/app/-/issues/3",
-        chats: [{ id: "01KCHATGONE", name: null, branch: null, open: false, session: null }],
+        chats: [
+          workChat(0, { id: "01KCHATGONE", name: null, branch: null, open: false, session: null }),
+        ],
       }),
     },
     workRow(14, { title: "Tabs keep their order", visibility: null }),
@@ -99,3 +112,42 @@ export const UNREAD_WORK: WorkModel = {
 
 /** A workspace whose repos the forge answered for, with no item in any. */
 export const NO_WORK: WorkModel = { rows: [], open_total: 0, closed_total: 0, unread: [] };
+
+/**
+ * **Each state a linked chat's card shows** (W15, #739), one row each: running, needs you, a pull
+ * request open, CI failing on it, and a merge request open on GitLab.
+ */
+export const LIVE_WORK: WorkModel = {
+  rows: [
+    workRow(21, {
+      title: "Speed up the search",
+      chats: [workChat(21, { name: "Runs", branch: "21-running", running: true })],
+    }),
+    workRow(22, {
+      title: "Choose a default theme",
+      chats: [workChat(22, { name: "Asks", branch: "22-needs-you", needs_you: true })],
+    }),
+    workRow(23, {
+      title: "Add the export button",
+      chats: [workChat(23, { name: "Opened", branch: "23-pull-request-open", request: 41 })],
+    }),
+    workRow(24, {
+      title: "Fix the flaky upload",
+      chats: [workChat(24, { name: "Red", branch: "24-ci-failing", request: 42, ci_red: true })],
+    }),
+    {
+      ...workRow(5, {
+        key: `${APP}#5`,
+        repo: APP,
+        forge: "gitlab",
+        title: "Rename the settings page",
+        visibility: "private",
+        url: "https://gitlab.example.com/team/app/-/issues/5",
+        chats: [workChat(25, { name: "Merges", branch: "5-merge-request-open", request: 7 })],
+      }),
+    },
+  ],
+  open_total: 5,
+  closed_total: 0,
+  unread: [],
+};
