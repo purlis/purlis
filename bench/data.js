@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796985854245,
+  "lastUpdate": 1797012011311,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75726,6 +75726,48 @@ window.BENCHMARK_DATA = {
             "value": 102.210735,
             "unit": "ms",
             "extra": "median of 5 runs: 100.731, 101.815, 102.211, 102.713, 103.037 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "38c990fd4e0d632f63acd2e0996a978eebfe35fd",
+          "message": "Lock acceptances: what G12b needs settled first (#9449) (#9504)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J8Q6R3KV87Y6EA3FXBACR6\nPurlis-Persona: steward",
+          "timestamp": "2026-12-11T17:14:45Z",
+          "tree_id": "1c1f6b7dfd51d388b61fdb49fc5dec92939ad80e",
+          "url": "https://github.com/purlis/purlis/commit/38c990fd4e0d632f63acd2e0996a978eebfe35fd"
+        },
+        "date": 1797012000265,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5756545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.568, 0.575, 0.576, 0.577, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.373900499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.358, 16.374, 16.410, 16.572 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.72455349999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.192, 101.554, 101.725, 101.823, 102.419 ms"
           }
         ]
       }
