@@ -798,3 +798,104 @@ fn a_chats_folder_is_the_listed_folder_its_directory_is_in() {
     );
     assert_eq!(found("/p/workspaces/alpha/api"), None);
 }
+
+// W12 (#738): what the detail pane offers, from the rights the fill read.
+
+/// The rights `push` and `triage`, as a repo read answers them.
+fn rights(push: Option<bool>, triage: Option<bool>) -> Rights {
+    Rights { push, triage }
+}
+
+const EVERYTHING: WorkMay = WorkMay {
+    body: true,
+    labels: true,
+    milestone: true,
+};
+
+#[test]
+fn a_repo_the_person_may_push_to_offers_every_control_of_its_issues() {
+    let f = fixture();
+    let model = model_of(&f);
+    assert_eq!(row(&model, "github:github.com/acme/api#12").may, EVERYTHING);
+    assert_eq!(
+        row(&model, "gitlab:gitlab.example.com/team/app#3").may,
+        EVERYTHING
+    );
+}
+
+#[test]
+fn a_user_without_triage_rights_is_offered_no_label_control_on_either_forge() {
+    let f = fixture();
+    for place in [api(), app()] {
+        f.cache
+            .set_rights(&place, rights(Some(false), Some(false)))
+            .unwrap();
+    }
+    let model = model_of(&f);
+    for key in [
+        "github:github.com/acme/api#12",
+        "gitlab:gitlab.example.com/team/app#3",
+    ] {
+        assert_eq!(row(&model, key).may, WorkMay::default(), "{key}");
+    }
+}
+
+#[test]
+fn rights_the_fill_has_not_read_offer_nothing() {
+    let f = fixture();
+    let unread = Place::github("github.com", "acme/unread").unwrap();
+    f.cache
+        .upsert(
+            &unread,
+            &[item(
+                "github:github.com/acme/unread#1",
+                "Read me",
+                State::Open,
+                "2026-12-03T10:00:00Z",
+            )],
+            None,
+        )
+        .unwrap();
+    let (repos, links) = read(&f.root, &f.cache, &BTreeSet::from([unread]));
+    let model = model("alpha", &repos, &links, &open_chats());
+    assert_eq!(
+        row(&model, "github:github.com/acme/unread#1").may,
+        WorkMay::default()
+    );
+}
+
+#[test]
+fn triage_alone_offers_labels_and_milestone_and_on_github_not_the_description() {
+    let triage = Some(rights(Some(false), Some(true)));
+    assert_eq!(
+        may(triage, ForgeKind::Github, WorkKind::Issue),
+        WorkMay {
+            body: false,
+            labels: true,
+            milestone: true,
+        }
+    );
+    // A GitLab Reporter edits an issue's description.
+    assert_eq!(may(triage, ForgeKind::Gitlab, WorkKind::Issue), EVERYTHING);
+}
+
+#[test]
+fn rights_a_forge_did_not_say_are_none_and_push_carries_triage() {
+    let unsaid = Some(rights(None, None));
+    for forge in [ForgeKind::Github, ForgeKind::Gitlab] {
+        assert_eq!(may(unsaid, forge, WorkKind::Issue), WorkMay::default());
+        assert_eq!(
+            may(Some(rights(Some(true), None)), forge, WorkKind::Issue),
+            EVERYTHING
+        );
+    }
+}
+
+#[test]
+fn an_epic_offers_no_control_whatever_the_rights() {
+    let all = Some(rights(Some(true), Some(true)));
+    assert_eq!(
+        may(all, ForgeKind::Gitlab, WorkKind::Epic),
+        WorkMay::default()
+    );
+}
