@@ -102,6 +102,27 @@ export function onAsksMoved(reader: (plane: string) => void): () => void {
   };
 }
 
+/** Whatever reads the Inbox's kept updates again when a merge press came back. */
+const pressedMerges = new Set<(plane: string) => void>();
+
+/**
+ * **A merge press of `plane`'s came back** (#9463): the app keeps an Inbox update of its own
+ * when the merge was not the one the person was asked about, with no source the window derives
+ * it from, so the Inbox reads its updates again. Only a merge press keeps one: the other moves
+ * of [`asksMoved`] do not read them, and a chat's start costs no read more.
+ */
+export function mergePressed(plane: string): void {
+  for (const reader of pressedMerges) reader(plane);
+}
+
+/** Calls `reader` each time a merge press came back ([`mergePressed`]); answers its unsubscribe. */
+export function onMergePressed(reader: (plane: string) => void): () => void {
+  pressedMerges.add(reader);
+  return () => {
+    pressedMerges.delete(reader);
+  };
+}
+
 /**
  * **The chats of `rows` not snoozed** (#5999, ADR 0121 decision 14): a chat in the board's queue
  * whose every ask Snooze all put away is neither counted nor told to the other windows, whose ✋
@@ -924,10 +945,10 @@ export async function answerTaken(
       case "merge-hold":
         // A merge a chat's hook held (R-115): Merge is the app's own forge call, at the head the
         // ask was raised at; Don't merge merges nothing. The chat never merges.
-        if (option === "merge")
+        if (option === "merge") {
           // It hands back the ruleset state its row showed, and the digest of every fact it
           // showed, which the press is bound to (R-150, T1-41).
-          return commands.mergeHeldRequest(
+          const merged = await commands.mergeHeldRequest(
             plane,
             ask.session,
             path.repo,
@@ -936,6 +957,9 @@ export async function answerTaken(
             path.facts.ruleset,
             path.facts.digest,
           );
+          mergePressed(plane);
+          return merged;
+        }
         if (option === "dont-merge")
           return commands.dontMergeHeldRequest(
             plane,

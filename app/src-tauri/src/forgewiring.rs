@@ -1306,6 +1306,24 @@ pub(crate) fn context_in(
     context
 }
 
+/// **Whether a merge ask of the open project at `project` waits on request `number` of `repo`
+/// on the forge at `host` and `port`** (#9444): [`AppHeldSinks::merge_waits`], read from the
+/// window's [`crate::planes::Planes`]. No where the project is not open. The journey test of
+/// the route's retarget refusal drives this, through a route and the plane's own merge holds
+/// (#9463).
+pub(crate) fn merge_waits_in(
+    planes: &crate::planes::Planes,
+    project: &Path,
+    host: &str,
+    port: u16,
+    repo: &str,
+    number: u64,
+) -> bool {
+    planes
+        .held_at(project)
+        .is_some_and(|held| held.merge_holds().waits_on(host, port, repo, number))
+}
+
 impl HeldSinks for AppHeldSinks {
     fn sink(&self, project: &Path, sessions: Arc<dyn SessionOfRun>) -> Option<Box<dyn HeldSink>> {
         let (held, _) = self.context_of(project, sessions)?;
@@ -1331,10 +1349,14 @@ impl HeldSinks for AppHeldSinks {
 
     fn merge_waits(&self, project: &Path, host: &str, port: u16, repo: &str, number: u64) -> bool {
         use tauri::Manager as _;
-        self.app
-            .state::<crate::planes::Planes>()
-            .held_at(project)
-            .is_some_and(|held| held.merge_holds().waits_on(host, port, repo, number))
+        merge_waits_in(
+            &self.app.state::<crate::planes::Planes>(),
+            project,
+            host,
+            port,
+            repo,
+            number,
+        )
     }
 
     fn push_gate(

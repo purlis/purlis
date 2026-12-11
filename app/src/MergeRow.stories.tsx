@@ -29,6 +29,7 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   checks: "PASSED",
   read_at: 1_763_000_000,
   ruleset,
+  ruleset_why: null,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -147,7 +148,7 @@ export const AnUnprotectedBaseAndTheGap: Story = {
   play: async ({ canvasElement }) => {
     const row = rowOf(canvasElement);
     await expect(row.querySelector(".merge-protection")).toHaveTextContent(
-      "No ruleset on main. That's fine: the merge still waits for you. A script that merges with the chat's token gets past purlis.",
+      "The repo's lock does not cover main. That's fine: the merge still waits for you. A script that merges with the chat's token gets past purlis.",
     );
     await answersOf(row);
   },
