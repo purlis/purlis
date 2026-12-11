@@ -13,6 +13,7 @@ use crate::support;
 
 use std::path::Path;
 
+use purlis_core::change::{self, Member, Record};
 use purlis_core::worktree::standing::{self, Dropped};
 
 use support::folders::has_branch;
@@ -68,6 +69,86 @@ fn a_branch_at_its_judged_tip_is_deleted_and_its_commit_kept_under_the_hidden_re
         hidden(&f.clone),
         format!("{tip} refs/purlis/removed/{}\n", id())
     );
+}
+
+/// The change a chat's start writes for `branch` of the fixture's clone: named after the
+/// branch, with that one member (the app's `workstart::registered`, #9505).
+fn as_started(f: &support::Fixture, branch: &str) -> Record {
+    let mut record = Record::new(
+        branch,
+        "Fix the login page",
+        "Fixture",
+        "2026-12-11T10:00:00+00:00",
+    );
+    record.members.push(Member {
+        repo: f.repo.clone(),
+        branch: branch.to_owned(),
+        needs: Vec::new(),
+    });
+    record
+}
+
+#[test]
+fn the_change_a_start_wrote_goes_with_its_branch() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    change::store::write(&f.plane, &f.ws, &as_started(&f, "lane")).unwrap();
+
+    assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
+    assert!(
+        !change::store::exists(&f.plane, &f.ws, "lane"),
+        "the started branch's change is gone with it"
+    );
+}
+
+#[test]
+fn a_change_anybody_touched_since_the_start_is_kept_when_its_branch_goes() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let tip = cut(&f, "lane");
+    let mut added_to = as_started(&f, "lane");
+    added_to.members.push(Member {
+        repo: "web".into(),
+        branch: "lane".into(),
+        needs: Vec::new(),
+    });
+    change::store::write(&f.plane, &f.ws, &added_to).unwrap();
+    let mut named_otherwise = as_started(&f, "other");
+    named_otherwise.members[0].branch = "lane".into();
+    change::store::write(&f.plane, &f.ws, &named_otherwise).unwrap();
+
+    assert_eq!(dropped(&f, "lane", &tip), Dropped::Deleted);
+
+    assert_eq!(
+        change::store::read(&f.plane, &f.ws, "lane").unwrap(),
+        added_to,
+        "a change with another member is the person's"
+    );
+    assert_eq!(
+        change::store::read(&f.plane, &f.ws, "other").unwrap(),
+        named_otherwise,
+        "a change named otherwise is no start's"
+    );
+}
+
+#[test]
+fn a_branch_that_is_kept_keeps_the_change_its_start_wrote() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let judged = cut(&f, "lane");
+    change::store::write(&f.plane, &f.ws, &as_started(&f, "lane")).unwrap();
+    let lane = f.workspace().join("lane-folder");
+    git(
+        &f.clone,
+        &["worktree", "add", "-q", lane.to_str().unwrap(), "lane"],
+    );
+
+    let answer = dropped(&f, "lane", &judged);
+
+    assert!(matches!(answer, Dropped::Kept(_)), "{answer:?}");
+    assert!(change::store::exists(&f.plane, &f.ws, "lane"));
 }
 
 #[test]

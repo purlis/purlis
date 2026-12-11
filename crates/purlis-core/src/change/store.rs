@@ -181,6 +181,28 @@ pub fn read(plane: &Path, ws: &str, slug: &str) -> Result<Record, RecordError> {
     Record::parse(&text, slug)
 }
 
+/// **The change a start wrote, let go of with its branch** (#9505): a chat started on an item
+/// puts its branch in a change named after it (the app's `workstart::registered`), and once that
+/// branch is deleted the change would sit empty in the Changes view. So when `branch` of clone
+/// `repo` goes, the change named `branch` goes too, but only while it is still exactly what a
+/// start writes: that one member, on that branch, needing nothing, and nothing excluded. A change
+/// anybody added to, dropped from or named otherwise is kept. Answers whether it went.
+pub fn let_go_of_started(plane: &Path, ws: &str, repo: &str, branch: &str) -> Result<bool, String> {
+    if !name_ok(branch) || !exists(plane, ws, branch) {
+        return Ok(false);
+    }
+    let record = read(plane, ws, branch).map_err(|e| e.to_string())?;
+    let as_started = record.excluded.is_empty()
+        && matches!(
+            record.members.as_slice(),
+            [only] if only.repo == repo && only.branch == branch && only.needs.is_empty()
+        );
+    if !as_started {
+        return Ok(false);
+    }
+    forget(plane, ws, branch).map(|gone| gone.is_some())
+}
+
 /// Why a write did not happen.
 #[derive(Debug, thiserror::Error)]
 pub enum WriteError {
