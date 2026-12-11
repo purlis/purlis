@@ -1278,7 +1278,8 @@ jobs:
     # a merge group and a push.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.parity != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The build and the suites, about 40 minutes, and the whole first send's cells, about 20.
+    timeout-minutes: 75
     env:
       # A Docker pool's target is made here or its test fails (`behaviour::in_a_docker_pool`).
       PURLIS_PARITY: "1"
@@ -1303,7 +1304,7 @@ jobs:
           fi
           changed=$(git diff --name-only "$BASE" HEAD)
           echo "$changed"
-          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(outage|real_infra|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/fixture-images\.mjs$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|a_whole_first_send_reaches_a_(remote_)?docker_pools_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(first_send|outage|real_infra|remote_docker|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/(fixture-images\.mjs|history-of-size\.sh)$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::nothing of the host, the protocol, the sandbox or the browsers has changed; the parity suite is not run against Docker"
@@ -1398,6 +1399,19 @@ jobs:
           tools/no-orphans.sh --reap --
           cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
           --test it -E 'test(/^(a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back|a_chat_moves_to_a_docker_pools_runner_and_back)::/)'
+      # **A whole first send, cell by cell** (#9340, D9.3 and D9.4): purlis's whole history and a
+      # generated repository to a fresh runner and its successor at the default and half memory,
+      # a runner home on a bounded tmpfs volume (never the engine's disk), a container stopped,
+      # a `docker exec` killed and a link renewed mid-send. One at a time: each cell's runners
+      # take Docker's memory and disk. Each writes its row of the cause table to the summary.
+      - name: A whole first send to a Docker pool's runner, cell by cell
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
+        timeout-minutes: 30
+        run: >-
+          tools/no-orphans.sh --reap --
+          cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
+          --test-threads 1 --no-fail-fast
+          --test it -E 'test(/^a_whole_first_send_reaches_a_docker_pools_runner::/)'
       - name: What the runners left, if a test failed
         if: failure() && steps.scope.outputs.run == 'true'
         run: docker ps --all --no-trunc || true
@@ -1452,7 +1466,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only "$BASE" HEAD)
-          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(outage|real_infra|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/fixture-images\.mjs$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|a_whole_first_send_reaches_a_(remote_)?docker_pools_runner|code_crosses_to_a_docker_pools_runner_and_back)\.rs$|crates/purlis-core/tests/support/(first_send|outage|real_infra|remote_docker|remote_rig)\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/(fixture-images\.mjs|history-of-size\.sh)$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::nothing of the pools or the SSH route has changed; the parity suite is not run against Docker on another machine"
@@ -1673,10 +1687,10 @@ jobs:
     needs: remote-parity-build
     if: needs.remote-parity-build.outputs.run == 'true'
     runs-on: ubuntu-24.04
-    # Its rig, about 6 minutes, the fault step's own 60 and the behaviour suite's few: an hour and
-    # a half. The fault suite took 8.6 minutes at the median of 2026-12-02 and 03; 44 is its worst
+    # Its rig, about 6 minutes, the fault step's own 60, the behaviour suite's few and the whole
+    # first send's 40: two hours and a quarter. The fault suite took 8.6 minutes at the median of 2026-12-02 and 03; 44 is its worst
     # case by the sum of its waits (the step's comment), and its limit is the step's 60 (#7817).
-    timeout-minutes: 90
+    timeout-minutes: 135
     env:
       # A missing fixture fails here instead of passing unrun (`support::real_infra`).
       PURLIS_PARITY: "1"
@@ -1772,6 +1786,21 @@ jobs:
             cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/app-lib.tar.zst" $FROM_ARCHIVE \
             --profile ci --retries 0 --no-tests fail \
             -E 'test(/::in_a_remote_docker_pool$/)'
+      # **A whole first send over SSH, cell by cell** (#9340, D9.3 and D9.4): purlis's whole
+      # history and a generated repository to a fresh runner on the other machine and its
+      # successor, at the default and half memory, through the pool's forward and the rig's
+      # latency and loss; and the forward cut mid-send (`faults.sh drop` on the sshd). One at a
+      # time: the cut changes the sshd. Each writes its row of the cause table to the summary.
+      - name: A whole first send to a remote Docker pool's runner, cell by cell
+        if: ${{ !cancelled() && steps.images.outcome == 'success' && steps.machine.outcome == 'success' }}
+        timeout-minutes: 40
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          tools/no-orphans.sh --reap -- \
+            cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --no-fail-fast --test-threads 1 \
+            -E 'test(/^a_whole_first_send_reaches_a_remote_docker_pools_runner::/)'
       - name: What the other machines ran and said, if a test failed
         if: failure()
         run: |
