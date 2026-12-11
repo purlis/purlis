@@ -12,4 +12,10 @@
   `git tag` are read as listings only where git's own parser would list, `git config` and
   `git apply` only with options known to read, and a braced word or a variable among the words
   of a git that may write counts as a write. The read-only reading of a substitution's commands
-  holds only where every git on the line only reads (part of #7056).
+  holds only where every git on the line only reads. A body is read this way only on a line where
+  it runs where a call the line spells runs it: a line that may also run a body some other way (a
+  program the shell fills in, `eval` or `source`, a hook or a `trap`, a call before the
+  definition or a name handed to a command, an exported or `GIT_` environment, a definition that
+  may not stand, or a one-command body zsh reads past) is read as before, its bodies from a place
+  the guard cannot name. A move after an assignment a substitution fills is followed, and
+  `git branch -v` given a name counts as making that branch (part of #7056).

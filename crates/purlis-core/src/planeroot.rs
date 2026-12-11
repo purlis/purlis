@@ -1827,10 +1827,37 @@ fn walk_line_as_written(
         if fed_heredocs || !in_quotes.is_empty() {
             ever.merge(here.clone());
         }
-        // A function's definition (O5): the reader hands its header over as a segment of its
-        // own, and its body's commands as segments after it, read where the line is, where a
-        // call right after the definition runs them.
-        if let Some((names, rest)) = shellwrap::function_header(&seg.argv) {
+        // A function's definition (O5): where the reader hands its header over as a segment of
+        // its own, and its body's commands as segments after it, they are read where the line
+        // is, where a call right after the definition runs them. Where it did not
+        // ([`shellseg::JoinedSegment::in_bodies`]'s bound), the body is read as before, from
+        // a place the guard cannot name.
+        let apart = segments
+            .get(i + 1)
+            .is_some_and(|next| next.in_bodies > seg.in_bodies);
+        let header = shellwrap::function_header(&seg.argv).filter(|_| apart);
+        let unread_body = if header.is_none() {
+            function_body(&seg.argv)
+        } else {
+            None
+        };
+        if let Some(body) = unread_body {
+            let keyword = seg.argv.first().is_some_and(|word| word == "function");
+            // A `git` that only forwards to git is git (#9247).
+            if let Some(name) = seg.argv.get(usize::from(keyword))
+                && !(name == "git" && only_forwards_to_git(cmd))
+            {
+                walk.functions.insert(name.clone());
+            }
+            walk_line(
+                &requoted(body),
+                Whereabouts::unnamed(),
+                &Outer::default(),
+                depth + 1,
+                shared,
+                walk,
+            );
+        } else if let Some((names, rest)) = header {
             for name in names {
                 // A `git` that only forwards to git is git (#9247).
                 if !(name == "git" && only_forwards_to_git(cmd)) {
@@ -2014,8 +2041,12 @@ fn walk_line_as_written(
             here.merge(there.clone());
             loose_cd |= *loose;
         }
-        if let Some(cd) = cd_call(&seg.argv, &prog, &args) {
-            let moved = if cd.args.iter().any(|arg| made.reaches(arg, &here)) {
+        if let Some(cd) = cd_call(&seg.argv, &prog, &args).or_else(|| filled_cd(seg)) {
+            let moved = if cd
+                .args
+                .iter()
+                .any(|arg| made.reaches(arg, &here) || arg.contains(shellseg::SUBSTITUTED))
+            {
                 Whereabouts::unnamed()
             } else {
                 cd_destinations(&cd.builtin, &cd.args, &here, &context)
@@ -2741,6 +2772,26 @@ fn may_clone(cmd: &str) -> bool {
     })
 }
 
+/// The first command of a function's body, where `argv` defines one (`f() { …`, `f() ( …`,
+/// `function f { …`) and the reader handed the definition over as one segment whose words begin
+/// with the name. `None` for any other segment.
+fn function_body(argv: &[String]) -> Option<&[String]> {
+    let opens = |w: &String| matches!(w.as_str(), "{" | "(");
+    let after_name = match argv {
+        [kw, _, rest @ ..] if kw == "function" => match rest {
+            [open, close, rest @ ..] if open == "(" && close == ")" => rest,
+            _ => rest,
+        },
+        [_, open, close, rest @ ..] if open == "(" && close == ")" => rest,
+        _ => return None,
+    };
+    let body = match after_name {
+        [open, rest @ ..] if opens(open) => rest,
+        rest => rest,
+    };
+    (!body.is_empty()).then_some(body)
+}
+
 /// A function body open around a segment of [`walk_line_as_written`]'s (O5): the
 /// [`shellseg::JoinedSegment::in_bodies`] of its commands, where the line was and what it had
 /// left behind and made loose where it opened, and the names it is the body of.
@@ -2806,6 +2857,23 @@ fn requoted(words: &[String]) -> String {
         .map(|w| crate::handoff::quote(w))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A move after assignments a substitution fills (`x=$(…) cd DIR`, O5): its words handed out
+/// are the substitution's, and the move is in the segment's own words, read there.
+fn filled_cd(seg: &shellseg::JoinedSegment) -> Option<CdCall> {
+    let at = seg
+        .own
+        .iter()
+        .position(|word| !shellwrap::is_env_assignment(word))?;
+    if !seg.own[..at]
+        .iter()
+        .any(|word| word.contains(shellseg::SUBSTITUTED))
+    {
+        return None;
+    }
+    let call = shellwrap::split_env_chdir(&seg.own[at..]);
+    cd_call(&seg.own, &call.prog, &call.argv)
 }
 
 /// Whether a segment redirects into a file: any writing redirection but one to the null
@@ -2984,7 +3052,19 @@ fn assignment_splice(argv: &[String], own: &[String]) -> Option<AssignmentSplice
 /// segments of their own, [`shellseg::JoinedSegment::in_bodies`]): one the shell fills in (`$`, a backtick) or a glob may be git,
 /// and so may one that hands a shell a string. After a `git`, a word the shell fills in may be
 /// any words (O5).
+///
+/// A line that may define a function whose bodies the reader did not hand over apart (its
+/// bound, O5 round 4) is read as before: there a body's command may be lost among the words of
+/// the segment around it.
 fn only_git_reads(segments: &[shellseg::JoinedSegment]) -> bool {
+    let may_define = segments.iter().any(|seg| {
+        seg.argv
+            .iter()
+            .any(|word| matches!(word.as_str(), "(" | "()" | "function"))
+    });
+    if may_define && !segments.iter().any(|seg| seg.in_bodies > 0) {
+        return false;
+    }
     // A word that may name any program once the shell has filled it in or matched it; `[` and
     // `[[` are the test command, no glob.
     let unspelled = |word: &str| {

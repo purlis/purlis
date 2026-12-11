@@ -1803,7 +1803,299 @@ fn assigns_only(own: &[Tok]) -> bool {
 /// [`walk_segments`], reading a `case` as the shell does only where `cases` says so: without,
 /// a pattern and its `)` are words of the arm's first command, as a reader that knows no `case`
 /// reads them ([`segment_argv_as_a_reader_of_no_case`]).
+///
+/// A function's body is handed over apart from its header (O5) only on a line
+/// [`bodies_apart_are_bounded`] lets have it: any other line that defines a function is walked
+/// again as before, its header and its body's first command one segment.
 fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
+    let may_define = toks
+        .iter()
+        .any(|t| t.is_op(&["()"]) || t.bare && t.text == "function")
+        || toks
+            .windows(2)
+            .any(|pair| pair[0].is_op(&["("]) && pair[1].is_op(&[")"]));
+    if !may_define {
+        let (walked, deepest, _) = walk_segments_with(toks, cases, true);
+        return (walked, deepest);
+    }
+    let again = toks.clone();
+    let (walked, deepest, elsewhere) = walk_segments_with(toks, cases, true);
+    if !elsewhere && bodies_apart_are_bounded(&walked) {
+        return (walked, deepest);
+    }
+    let (walked, deepest, _) = walk_segments_with(again, cases, false);
+    (walked, deepest)
+}
+
+/// The most functions a line may define and still have their bodies read apart (O5).
+const MOST_FUNCTIONS_READ_APART: usize = 32;
+
+/// Words a function the line defines may not be named, for its body to be read apart (O5): a
+/// move, git and the forge's tools, and the builtins that run, load, export or trap a command.
+/// A call of one is read as what it names.
+const NOT_A_FUNCTION_READ_APART: &[&str] = &[
+    "cd",
+    "pushd",
+    "popd",
+    "dirs",
+    "git",
+    "gh",
+    "hub",
+    "jj",
+    "purlis",
+    "charter",
+    "command",
+    "builtin",
+    "exec",
+    "eval",
+    "source",
+    ".",
+    "set",
+    "setopt",
+    "unsetopt",
+    "export",
+    "unset",
+    "trap",
+    "alias",
+    "unalias",
+    "env",
+    "sudo",
+    "xargs",
+    "time",
+    "nohup",
+    "nice",
+    "exit",
+    "return",
+    "functions",
+    "autoload",
+    "emulate",
+    "enable",
+    "disable",
+    "hash",
+    "typeset",
+    "declare",
+    "local",
+    "readonly",
+    "integer",
+    "float",
+    "noglob",
+    "nocorrect",
+    "coproc",
+];
+
+/// Words that open a compound command: a function defined in one, or whose one-command body is
+/// one, may be defined or not, or end where the reader cannot tell (O5).
+const COMPOUND_OPENERS: &[&str] = &[
+    "if", "while", "until", "for", "case", "select", "repeat", "foreach",
+];
+
+/// Words that start a one-command body (`f ( ) cmd`, zsh's) whose command zsh reads past what
+/// the reader takes for the body (O5).
+const NOT_A_SIMPLE_BODY: &[&str] = &[
+    "time", "!", "coproc", "function", "{", "(", "[[", "((", "then", "do", "else", "elif",
+];
+
+/// Whether a word names a function the shell may call with no call the line spells: a hook zsh
+/// or bash calls on a move, a command not found, an exit or a signal, or one a builtin is given
+/// to run later or with a changed environment (O5).
+fn calls_a_function_unspelled(word: &str) -> bool {
+    const HOOKS: &[&str] = &[
+        "chpwd",
+        "precmd",
+        "preexec",
+        "periodic",
+        "zshexit",
+        "zshaddhistory",
+        "command_not_found",
+        "TRAP",
+        "_functions",
+    ];
+    // `allexport` however zsh may spell it (`ALL_EXPORT`, `all_export`), folded only for a
+    // word that holds it at all.
+    let allexport = || {
+        word.as_bytes()
+            .windows(5)
+            .any(|w| w.eq_ignore_ascii_case(b"xport"))
+            && word
+                .chars()
+                .filter(|c| *c != '_')
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+                .contains("allexport")
+    };
+    matches!(word, "trap" | "export" | "eval" | "source")
+        || HOOKS.iter().any(|hook| word.contains(hook))
+        || allexport()
+}
+
+/// Whether a program word is one the shell fills in or matches, so it may call any function: a
+/// variable, a substitution, a glob or a brace expansion, or `.` and `eval`, which run a text.
+fn unspelled_program(word: &str) -> bool {
+    word.contains(['$', '`'])
+        || word.contains(SUBSTITUTED)
+        || (!matches!(word, "[" | "[[" | "{" | "}") && word.contains(['*', '?', '[', '{', '}']))
+        || matches!(word, "." | "source" | "eval")
+}
+
+/// Whether `name` stands in `word` as a name of its own: no letter, digit or `_` either side.
+fn names_in(word: &str, name: &str) -> bool {
+    let inner = |c: char| c.is_alphanumeric() || c == '_';
+    word.match_indices(name).any(|(at, _)| {
+        !word[..at].chars().next_back().is_some_and(inner)
+            && !word[at + name.len()..].chars().next().is_some_and(inner)
+    })
+}
+
+/// **The bound on reading a function's body apart** (O5, round 4): whether a line's walk with
+/// each definition's header a segment of its own, and its body's commands segments after it,
+/// is the one every guard reads. It is where each body runs only where a call the line spells
+/// runs it, after its definition and in the definition's environment, so every guard reads the
+/// body from where it is called. Any line that defines a function and may run a body some
+/// other way is read as before, its body from a place the guard cannot name:
+///
+/// - a body not read apart (one command that opens with a redirection, zsh's), a `function`
+///   with one command for a body, or one whose command zsh reads past the reader's segment;
+/// - a function defined twice, more than [`MOST_FUNCTIONS_READ_APART`], or named after a word
+///   a guard reads ([`NOT_A_FUNCTION_READ_APART`]); a definition after `&&`, `||` or a pipe, or
+///   in a compound command ([`COMPOUND_OPENERS`]);
+/// - a program the shell fills in or matches ([`unspelled_program`]); a call before the
+///   definition (from a body, of one defined later); a function's name given to a command as
+///   a word (`trap`, `alias`, zsh's `functions -c`, a variable's value);
+/// - a hook's name, `trap`, `export`, `allexport`, `eval` or `source`
+///   ([`calls_a_function_unspelled`]), an option that exports (`declare -x`, `set -a`), or a
+///   `GIT_` word that stays or reaches a function (`GIT_DIR=…;`, `GIT_DIR=… f`);
+/// - a definition's body closed with `&` or a pipe after it, where it stands in a shell of its
+///   own.
+fn bodies_apart_are_bounded(walked: &[Walked]) -> bool {
+    use crate::shellwrap;
+    let segments = || walked.iter().map(|w| &w.joined);
+    let mut defined: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut simple_body_next = false;
+    for (i, seg) in segments().enumerate() {
+        // zsh's one command for a body: one that is a compound, or that a pipe or `&` ends,
+        // is not the segment the reader takes for it.
+        if std::mem::take(&mut simple_body_next)
+            && (seg
+                .argv
+                .first()
+                .is_none_or(|w| NOT_A_SIMPLE_BODY.contains(&w.as_str()))
+                || seg
+                    .after
+                    .as_deref()
+                    .is_some_and(|op| matches!(op, "&" | "|" | "|&")))
+        {
+            return false;
+        }
+        let Some((names, rest)) = shellwrap::function_header(&seg.argv) else {
+            continue;
+        };
+        let opened = seg.argv.last().is_some_and(|w| w == "{" || w == "(");
+        let keyword = seg.argv.iter().any(|w| w == "function");
+        if !rest.is_empty()
+            || (keyword && !opened)
+            || seg
+                .before
+                .as_deref()
+                .is_some_and(|op| !matches!(op, ";" | "\n" | "("))
+        {
+            return false;
+        }
+        simple_body_next = !opened;
+        for name in names {
+            if NOT_A_FUNCTION_READ_APART.contains(&name.as_str())
+                || defined.insert(name.as_str(), i).is_some()
+                || defined.len() > MOST_FUNCTIONS_READ_APART
+            {
+                return false;
+            }
+        }
+    }
+    if defined.is_empty() {
+        return true;
+    }
+    for (i, seg) in segments().enumerate() {
+        let words = || seg.argv.iter().chain(&seg.own).map(String::as_str);
+        if words().any(calls_a_function_unspelled) {
+            return false;
+        }
+        let leading = seg
+            .argv
+            .iter()
+            .take_while(|w| shellwrap::SHELL_KEYWORDS.contains(&w.as_str()));
+        if leading
+            .clone()
+            .any(|w| COMPOUND_OPENERS.contains(&w.as_str()))
+            || seg
+                .argv
+                .get(leading.count())
+                .is_some_and(|w| COMPOUND_OPENERS.contains(&w.as_str()))
+        {
+            return false;
+        }
+        if shellwrap::function_header(&seg.argv).is_some() {
+            continue;
+        }
+        // An option that exports (`declare -x`, `typeset -gx`) or sets allexport (`set -a`).
+        let has = |names: &[&str]| words().any(|w| names.contains(&w));
+        let option_with = |c: char| words().any(|w| w.starts_with(['-', '+']) && w.contains(c));
+        if (has(&[
+            "declare", "typeset", "local", "readonly", "integer", "float",
+        ]) && option_with('x'))
+            || (has(&["set"]) && option_with('a'))
+        {
+            return false;
+        }
+        let own = &seg.own;
+        // git's environment changed for what may be a body: an assignment that stays, or one in
+        // front of a call the line spells a function's, or that the shell fills in.
+        let git_env = own.iter().any(|w| w.contains("GIT_"));
+        let program = own.iter().position(|w| {
+            !shellwrap::SHELL_KEYWORDS.contains(&w.as_str()) && !shellwrap::is_env_assignment(w)
+        });
+        let mut called: Option<&str> = None;
+        if git_env && program.is_none() {
+            return false;
+        }
+        if let Some(at) = program {
+            let call = shellwrap::split_env_chdir(&own[at..]);
+            if unspelled_program(&own[at]) || unspelled_program(&call.prog) {
+                return false;
+            }
+            if git_env && defined.contains_key(call.prog.as_str()) {
+                return false;
+            }
+            if let Some(&at_definition) = defined.get(call.prog.as_str()) {
+                if at_definition > i {
+                    return false;
+                }
+                called = own.iter().find(|w| **w == call.prog).map(String::as_str);
+            }
+        }
+        // A name given as a word, not called: the program word that calls it aside. A
+        // substitution's words are its own segments', read there.
+        let mut skipped = false;
+        for word in own {
+            if !skipped && called == Some(word.as_str()) {
+                skipped = true;
+                continue;
+            }
+            if defined.keys().any(|name| names_in(word, name)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// [`walk_segments_reading`], reading a function's header and body apart where `bodies` says
+/// so (O5); without, as before: the header and its body's first command are one segment.
+///
+/// It says as well whether a body it read apart closed with `&` or a pipe after it.
+fn walk_segments_with(
+    toks: Vec<Tok>,
+    cases: bool,
+    bodies_apart: bool,
+) -> (Vec<Walked>, usize, bool) {
     let reads_case =
         cases && !CASES_OFF.get() && !toks.iter().any(|t| t.bare && t.text.contains("<<"));
     /// What is open at this point, innermost last.
@@ -1967,6 +2259,10 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
     let mut header_ends = false;
     // The function bodies open, innermost last (O5).
     let mut bodies: Vec<Body> = Vec::new();
+    // A body closed with `&` or a pipe after it: its definition stands in a shell of its own,
+    // and a call after it runs no body (O5).
+    let mut apart_elsewhere = false;
+    let elsewhere = |t: &Tok| t.is_op(&["&", "|", "|&"]);
     // How many `{ … }` groups are open, at any level.
     let mut braces = 0usize;
     let mut close = |seg: Seg,
@@ -2109,7 +2405,7 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         // it, so the body's first command follows what the header followed. zsh reads a `{`
         // glued to the body's first word as the body's own (`f() {cmd;}`).
         let mut t = t;
-        if !a_pattern_word && !substitution {
+        if bodies_apart && !a_pattern_word && !substitution {
             let ended = std::mem::take(&mut header_ends);
             // Asked only of a word that may open a body.
             let may_open = t.is_op(&["{"])
@@ -2230,9 +2526,10 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
             // the definition's, not the close of a substitution or a subshell around it, as
             // it already is where nothing is open (O5). A word holding `=` is an assignment,
             // which names no function.
-            definition_parens = open_segs
-                .last_mut()
-                .is_some_and(|s| matches!(header(s), Some(Header::Names | Header::Function)))
+            definition_parens = bodies_apart
+                && open_segs
+                    .last_mut()
+                    .is_some_and(|s| matches!(header(s), Some(Header::Names | Header::Function)))
                 && toks.peek().is_some_and(|n| n.is_op(&[")"]));
             // `cat ( x` — a shell does not start a subshell mid-command; it fails to parse.
             // Treat it as the word it is rather than stranding `cat`'s operand.
@@ -2267,7 +2564,9 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
                         );
                     }
                     stack.pop();
+                    let open = bodies.len();
                     close_bodies(&mut bodies, stack.len());
+                    apart_elsewhere |= bodies.len() < open && toks.peek().is_some_and(elsewhere);
                     while cases.last().is_some_and(|(at, _)| *at > stack.len()) {
                         cases.pop();
                     }
@@ -2294,6 +2593,7 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
                         if *b == braces && *level == stack.len())
                     {
                         bodies.pop();
+                        apart_elsewhere |= toks.peek().is_some_and(elsewhere);
                     }
                     braces = braces.saturating_sub(1);
                 }
@@ -2371,7 +2671,7 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         .into_iter()
         .filter(|w| !w.joined.argv.is_empty())
         .collect();
-    (out, deepest)
+    (out, deepest, apart_elsewhere)
 }
 
 /// Split an already-whitespace-split token list on shell operators — the unparseable path only,
@@ -2915,8 +3215,8 @@ mod tests {
                 "(g() git add -A; g)",
                 &[("g ( )", 0), ("git add -A", 1), ("g", 0)],
             ),
-            // zsh runs `=name`, `-` and a glob that opens a name as commands; code after `()`
-            // that is plainly no command is read as before.
+            // zsh runs `=name` and `-` as commands; code after `()` that is plainly no command
+            // is read as before.
             (
                 "(g() =git add -A; g)",
                 &[("g ( )", 0), ("=git add -A", 1), ("g", 0)],
@@ -2924,10 +3224,6 @@ mod tests {
             (
                 "(g() - git add -A; g)",
                 &[("g ( )", 0), ("- git add -A", 1), ("g", 0)],
-            ),
-            (
-                "(g() ?it add -A; g)",
-                &[("g ( )", 0), ("?it add -A", 1), ("g", 0)],
             ),
             ("f() -> x", &[("f ( ) - > x", 0)]),
             (
@@ -2968,5 +3264,56 @@ mod tests {
         // A word between the name and its `( )`'s neighbours is no header.
         assert_eq!(read("cat ( x"), owned(&[("cat ( x", 0)]));
         assert_eq!(read("x=1 ( )"), owned(&[("x=1 ( )", 0)]));
+    }
+
+    /// **The bound on reading a body apart** (O5, round 4): a line that defines a function and
+    /// may run a body with no call it spells, where a guard reading the body from its calls
+    /// would miss where it runs, hands no body over apart; a line of plain definitions and
+    /// calls does.
+    #[test]
+    fn a_line_that_may_run_a_body_unseen_hands_no_body_over_apart() {
+        let apart = |cmd: &str| {
+            joined_argv(cmd)
+                .expect("lexes")
+                .iter()
+                .any(|s| s.in_bodies > 0)
+        };
+        for cmd in [
+            "g() { git add -A; }; g",
+            "(g() { cd x; }; g; h() { git add -A; }; h)",
+            "x=$(g() { git log -1; }; g); echo \"$x\"",
+            "(g() git add -A; g)",
+            "(g() - git add -A; g)",
+            "g() { GIT_SSH_COMMAND=x git fetch; }; g",
+        ] {
+            assert!(apart(cmd), "{cmd:?}");
+        }
+        for cmd in [
+            "g() { git add -A; }; f=g; $f",
+            "g() { git add -A; }; $(echo g)",
+            "g() { git add -A; }; eval g",
+            "g() { git add -A; }; source ./x",
+            "(g() ?it add -A; g)",
+            "chpwd() { git add -A; }; cd x",
+            "TRAPEXIT() { git add -A; }; true",
+            "g() { git add -A; }; trap g EXIT",
+            "g() { git add -A; }; alias k=g; k",
+            "g() { h; }; h() { git add -A; }; g",
+            "g() { git add -A; }; g() { :; }; g",
+            "false && g() { git add -A; }; g",
+            "g() { git add -A; } & g",
+            "g() { git add -A; }; if true; then g; fi",
+            "g() { git add -A; }; export GIT_DIR=x; g",
+            "g() { git add -A; }; GIT_DIR=x g",
+            "g() { git add -A; }; GIT_DIR=x; g",
+            "g() { git add -A; }; set -a; g",
+            "g() { git add -A; }; declare -x A=1; g",
+            "(g() >f git add -A; g)",
+            "(function g() ! git add -A; g)",
+            "(g() for i in 1; do git add -A; done; g)",
+            "cd() { :; }; cd x",
+        ] {
+            assert!(!apart(cmd), "{cmd:?}");
+        }
     }
 }

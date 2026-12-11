@@ -453,8 +453,8 @@ pub(crate) fn reads_only(sub: &str, post: &[String]) -> bool {
 /// (O5): a long option by its whole name only, `--sort`, `--format`, `--points-at` and `-u`
 /// taking the next word as their value where none is glued on, and `--contains`, `--merged` and
 /// their `--no-` forms taking the next word whatever it is, where one follows. It lists where
-/// `-l` or `--list` is the last of it and `--no-list`, where a filter or `-v` is given, or where
-/// it has no operand; and nothing it is given may write. An option this does not know, an
+/// `-l` or `--list` is the last of it and `--no-list`, where a filter is given, or where it has
+/// no operand (`-v` alone lists, and given a name makes that branch); and nothing it is given may write. An option this does not know, an
 /// abbreviated one among them, may be one that writes.
 fn branch_lists(post: &[String]) -> bool {
     // Long options that only read, with their value glued on where they take one.
@@ -492,7 +492,8 @@ fn branch_lists(post: &[String]) -> bool {
             match name {
                 "list" if !glued => list = true,
                 "no-list" if !glued => list = false,
-                "verbose" if !glued => filtered = true,
+                // `-v` prints more of a list and makes none: given a name, it makes the branch.
+                "verbose" if !glued => {}
                 "sort" | "format" => {
                     if !glued && words.next().is_none() {
                         return false;
@@ -520,8 +521,7 @@ fn branch_lists(post: &[String]) -> bool {
             for flag in flags.chars() {
                 match flag {
                     'l' => list = true,
-                    'v' => filtered = true,
-                    'a' | 'r' | 'q' | 'i' => {}
+                    'a' | 'r' | 'q' | 'i' | 'v' => {}
                     _ => return false,
                 }
             }
@@ -1003,7 +1003,12 @@ fn found_in<T: Clone>(
                 out_of_sight!();
             }
         }
-        if shellwrap::function_header(&segment.argv).is_some() {
+        // Where the reader handed the body over apart from its header (O5).
+        if segments
+            .get(i + 1)
+            .is_some_and(|next| next.in_bodies > segment.in_bodies)
+            && shellwrap::function_header(&segment.argv).is_some()
+        {
             bodies.push((
                 segment.in_bodies + 1,
                 here.clone(),

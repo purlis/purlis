@@ -548,3 +548,180 @@ fn a_git_after_an_assignment_a_substitution_fills_is_held_as_written_plainly() {
     }
     p.refused_as_written_plainly(&pairs);
 }
+
+/// Each shape with `{ROOT}`, `{CLONE}` and `{F}` filled in for this project, held against
+/// `plain`, filled in the same way.
+fn filled(p: &Project, shapes: &[&str], plain: &str) -> Vec<(String, String)> {
+    let fill = |text: &str| {
+        text.replace("{ROOT}", &p.root.display().to_string())
+            .replace("{CLONE}", &p.clone.display().to_string())
+            .replace("{F}", &p.folder.display().to_string())
+    };
+    shapes
+        .iter()
+        .map(|shape| (fill(shape), fill(plain)))
+        .collect()
+}
+
+/// **A body the shell runs with no call the line spells is held as the move before it is**
+/// (O5, round 4): a function the shell calls through a variable, a substitution, its arguments
+/// or a text it runs; a hook or a trap; a function called from a body before it is defined, or
+/// given by name; one defined twice, or where it may not stand; and one whose environment the
+/// line changes after it is defined. Such a line's bodies are read as before, from anywhere.
+#[test]
+fn a_body_run_without_a_spelled_call_is_held_as_the_move_before_it() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&filled(
+        &p,
+        &[
+            "g() { git checkout main; }; cd {ROOT}; f=g; $f",
+            "g() { git checkout main; }; cd {ROOT}; f=g; \"$f\"",
+            "g() { git checkout main; }; cd {ROOT}; f=g; ${=f}",
+            "g() { git checkout main; }; cd {ROOT}; $(echo g)",
+            "g() { git checkout main; }; cd {ROOT}; `echo g`",
+            "g() { git checkout main; }; cd {ROOT}; set -- g; \"$@\"",
+            "g() { git checkout main; }; cd {ROOT}; . <(echo g)",
+            "g() { git checkout main; }; cd {ROOT}; eval g",
+            "g() { git checkout main; }; cd {ROOT}; functions -c g k; k",
+            "g() { git checkout main; }; cd {ROOT}; alias k=g; k",
+            "g() { git checkout main; }; cd {ROOT}; ?",
+            "chpwd() { git checkout main; }; cd {ROOT}",
+            "chpwd() { git checkout main; }; pushd {ROOT}",
+            "chpwd() { git checkout main; }; (cd {ROOT})",
+            "chpwd() { git checkout main; }; x=$(cd {ROOT})",
+            "function chpwd { git checkout main; }; cd {ROOT}",
+            "chpwd_functions=(g); g() { git checkout main; }; cd {ROOT}",
+            "g() { git checkout main; }; chpwd_functions+=(g); cd {ROOT}",
+            "TRAPEXIT() { git checkout main; }; cd {ROOT}",
+            "zshexit() { git checkout main; }; cd {ROOT}",
+            "TRAPZERR() { git checkout main; }; cd {ROOT}; false",
+            "command_not_found_handler() { git checkout main; }; cd {ROOT}; nosuchcommandxyz",
+            "command_not_found_handle() { git checkout main; }; cd {ROOT}; nosuchcommandxyz",
+            "g() { git checkout main; }; trap g EXIT; cd {ROOT}",
+            "g() { git checkout main; }; trap 'g' EXIT; cd {ROOT}",
+            "g() { git checkout main; }; trap \"g\" 0; cd {ROOT}",
+            "g() { git checkout main; }; trap g ERR; cd {ROOT}; false",
+            "g() { git checkout main; }; trap g DEBUG; cd {ROOT}; :",
+            "g() { cd {ROOT}; h; }; h() { git checkout main; }; g",
+            "g() { cd {ROOT} && h; }; h() { git checkout main; }; g",
+            "g() { pushd {ROOT}; h; }; h() { git checkout main; }; g",
+            "g() { (cd {ROOT}; h); }; h() { git checkout main; }; g",
+            "(g() { cd {ROOT}; h; }; h() { git checkout main; }; g)",
+            "g() { cd {ROOT}; h; }; h() { i; }; i() { git checkout main; }; g",
+            "g() { cd {ROOT}; }; h() { g; i; }; i() { git checkout main; }; h",
+            "g() { cd {ROOT}; \"$@\"; }; h() { git checkout main; }; g h",
+            "g() { cd {ROOT}; $1; }; h() { git checkout main; }; g h",
+            "g() { git checkout main; }; h() { cd {ROOT}; \"$@\"; }; h g",
+            "g() { git checkout main; }; cd {ROOT}; false && g() { :; }; g",
+            "g() { git checkout main; }; cd {ROOT}; if false; then g() { :; }; fi; g",
+            "g() { git checkout main; }; cd {ROOT}; (g() { :; }); g",
+            "g() { git checkout main; }; export GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g",
+            "g() { git checkout main; }; GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT} g",
+            "g() { git checkout main; }; export GIT_DIR={ROOT}/.git; g",
+            "g() { git checkout main; }; set -a; GIT_DIR={ROOT}/.git; GIT_WORK_TREE={ROOT}; g",
+            "g() { git checkout main; }; declare -x GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g",
+            "g() { git checkout main; }; typeset -x GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g",
+            "g() { git checkout main; }; h() { export GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; }; h; g",
+        ],
+        "cd {ROOT}; git checkout main",
+    ));
+}
+
+/// **A move behind an assignment a substitution fills moves the line** (O5, round 4): the
+/// segment's words handed out are the substitution's, and the move is in its own words.
+#[test]
+fn a_move_behind_an_assignment_a_substitution_fills_moves_the_line() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for write in [
+        "git pull",
+        "git merge main",
+        "git rebase main",
+        "git stash pop",
+        "git cherry-pick abc",
+        "git -C . pull",
+    ] {
+        for (shape, plain) in [
+            ("x=$(echo a) cd {F}; {w}", "cd {F}; {w}"),
+            ("x=$(echo a) cd {F} && {w}", "cd {F} && {w}"),
+            ("x=$(echo a) cd {CLONE}; {w}", "cd {CLONE}; {w}"),
+            ("x=$(echo a) pushd {F}; {w}", "pushd {F}; {w}"),
+            ("x=$(echo a) builtin cd {F}; {w}", "builtin cd {F}; {w}"),
+            ("x=$(echo a) command cd {F}; {w}", "command cd {F}; {w}"),
+            ("x=`echo a` cd {F}; {w}", "cd {F}; {w}"),
+            ("x=$(git log -1) cd {F}; {w}", "cd {F}; {w}"),
+            ("x=$(echo a) y=1 cd {F}; {w}", "cd {F}; {w}"),
+            ("x=$(echo a) cd .; {w}", "cd .; {w}"),
+        ] {
+            pairs.extend(filled(
+                &p,
+                &[&shape.replace("{w}", write)],
+                &plain.replace("{w}", write),
+            ));
+        }
+    }
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// **zsh's one command for a body that opens with a redirection is held as written plainly**
+/// (O5, round 4): the reader does not take it for a body, so its line is read as before.
+#[test]
+fn a_one_command_body_opening_with_a_redirection_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for redirection in [
+        ">f", "<f", ">>f", ">|f", "&>f", "&>>f", ">&2", ">&f", "<>f", "<<<x",
+    ] {
+        for (_, line) in every_arms_lines(&p) {
+            if line.contains(['&', ';']) {
+                continue;
+            }
+            for shape in [
+                "(g() {r} {line}; g)",
+                "(function g() {r} {line}; g)",
+                "(g h() {r} {line}; h)",
+            ] {
+                pairs.push((
+                    shape.replace("{r}", redirection).replace("{line}", &line),
+                    line.clone(),
+                ));
+            }
+        }
+    }
+    pairs.extend(filled(
+        &p,
+        &["(g() >f cd {ROOT}; g; git checkout main)"],
+        "cd {ROOT}; git checkout main",
+    ));
+    p.refused_as_written_plainly(&pairs);
+}
+
+/// **`function` with one command for a body is held as written plainly** (O5, round 4): zsh
+/// takes the whole and-or list after it, and a leading `!`, for the body.
+#[test]
+fn a_function_keyword_with_one_command_for_a_body_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = filled(
+        &p,
+        &[
+            "(function g() cd {ROOT} && git checkout main; g)",
+            "(function g() time cd {ROOT} && git checkout main; g)",
+            "(function g() X=1 cd {ROOT} && git checkout main; g)",
+            "(g() time cd {ROOT} && git checkout main; g)",
+            "(g() for i in 1; do cd {ROOT}; done; g; git checkout main)",
+        ],
+        "cd {ROOT}; git checkout main",
+    );
+    for (_, line) in every_arms_lines(&p) {
+        if line.contains(['&', ';']) {
+            continue;
+        }
+        pairs.push((format!("(function g() ! {line}; g)"), line.clone()));
+        pairs.push((format!("(function g() {line}; g)"), line.clone()));
+    }
+    p.refused_as_written_plainly(&pairs);
+}

@@ -1625,6 +1625,11 @@ fn a_branch_or_a_tag_lists_only_as_gits_parser_reads_its_options() {
         ("branch", "-q nb"),
         ("branch", "-r nb"),
         ("branch", "--track=direct --list nb"),
+        // `-v` prints more of a list: given a name, git makes the branch.
+        ("branch", "-v nb"),
+        ("branch", "-vv nb"),
+        ("branch", "--verbose nb"),
+        ("branch", "-vq nb"),
         ("tag", "-l --no-list v1"),
         ("tag", "--sort --list v1"),
         ("tag", "--forc v4 HEAD -l"),
@@ -1639,7 +1644,8 @@ fn a_branch_or_a_tag_lists_only_as_gits_parser_reads_its_options() {
     }
     for (sub, post) in [
         ("branch", "-v"),
-        ("branch", "-vv nb"),
+        ("branch", "-vv"),
+        ("branch", "-v --list nb"),
         ("branch", "--show-current"),
         // git takes `--no-list` as the commit, and fails on it.
         ("branch", "--contains --no-list nb"),
