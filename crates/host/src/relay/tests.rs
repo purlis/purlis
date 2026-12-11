@@ -879,8 +879,8 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logged {
 
 /// **The relay logs why the link to the runner ended under a code transfer** (#9338, D9.1): a
 /// `take_code` it sent on whose link was cut before the runner answered is said in its log under
-/// `purlis::code_transfer`, at `warn` (what the desktop's host keeps), naming the transfer and the
-/// link's close cause, the cause the window is told.
+/// `purlis::code_transfer`, at `warn` (what the desktop's host keeps), naming the transfer and
+/// that the link closed, in fixed words, never the link's own.
 #[tokio::test]
 async fn a_link_cut_under_a_code_transfer_logs_its_cause() {
     use purlis_session_protocol::auth::Credentials;
@@ -951,14 +951,9 @@ async fn a_link_cut_under_a_code_transfer_logs_its_cause() {
         })
         .unwrap_or_else(|| panic!("no line of transfer 7 in:\n{said}"));
     assert!(line.contains("WARN"), "{line}");
-    let cause = line
-        .split("cause=")
-        .nth(1)
-        .unwrap_or_else(|| panic!("no cause in {line}"))
-        .trim_matches('"');
-    assert!(!cause.is_empty(), "{line}");
+    assert!(line.contains("cause=\"closed\""), "{line}");
     assert!(
-        told.to_string().contains(cause),
-        "{cause:?} is not in {told}"
+        !line.contains(&told.to_string()),
+        "the link's own words are not logged: {line}"
     );
 }

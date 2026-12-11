@@ -1817,7 +1817,12 @@ fn a_send_logs_its_pool_and_runner_kind() {
         &world._runtime,
     );
     window.runners_in(config.path().to_path_buf());
-    let sessions = HostedSessions::on_a_pools_runner(window.to_a_pool(FRESH), &world.root);
+    // A runner of its own: whether this run moved code with a runner before is the process's,
+    // and no other test sends to this one.
+    let sessions = HostedSessions::on_a_pools_runner(
+        window.to_a_pool("builds/fresh-9338000000000001"),
+        &world.root,
+    );
     let logged = Logged::default();
     let _logging = tracing::subscriber::set_default(
         tracing_subscriber::fmt()
@@ -1846,34 +1851,53 @@ fn a_send_logs_its_pool_and_runner_kind() {
             .unwrap_or_else(|| panic!("no line of transfer {transfer} in:\n{said}"));
         assert!(line.contains("pool_kind=\"docker\""), "{line}");
         assert!(line.contains("runner_kind=\"fresh\""), "{line}");
-        assert!(line.contains(" run="), "{line}");
-        assert!(line.contains(" sent_before="), "{line}");
+        let run = line
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix("run="))
+            .unwrap_or_else(|| panic!("no run in {line}"));
+        assert!(
+            run.len() == 17
+                && run.starts_with('r')
+                && run[1..].bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{line}"
+        );
+    }
+    let started: Vec<&str> = said
+        .lines()
+        .filter(|line| line.contains("this window started a code transfer"))
+        .collect();
+    for (at, line) in started.iter().enumerate() {
+        assert_eq!(
+            line.contains("transferred_before=false"),
+            at == 0,
+            "only this run's first transfer with the runner reads as its first: {line}"
+        );
     }
 }
 
 /// **A transfer's kinds, row by row** (#9338): each kind of pool and of runner the window's line
-/// names, read from one `runners.json`, and `unknown` for both where it cannot be read.
+/// names, read from one `runners.json`: `fresh` by the runner's name only, never the pool's, and
+/// `unknown` where the file cannot be read or keeps no such pool or runner.
 #[cfg(unix)]
 #[test]
 fn a_transfer_names_each_kind_of_pool_and_runner() {
     use std::os::unix::fs::PermissionsExt as _;
     const IMAGE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    let runner = |name: &str| {
+    let runner = |name: &str, n: u8| {
         serde_json::json!({
-            "name": name, "pool": "docker", "container": "a".repeat(64), "image": IMAGE,
-            "user": "10001:10001", "home": "/nonexistent-home/purlis",
-            "device": "01JB0RUNNER0000000000000000", "key": "12".repeat(32), "paired": 1,
+            "name": name, "pool": "docker", "container": format!("{n:x}").repeat(64),
+            "image": IMAGE, "user": "10001:10001", "home": "/nonexistent-home/purlis",
+            "device": format!("01JB0RUNNER000000000000000{n}"),
+            "key": format!("{n}{n}").repeat(32), "paired": 1,
         })
     };
-    let mut successor = runner("builds-01234567");
+    let mut successor = runner("builds-01234567", 2);
     successor["of"] = "builds".into();
-    successor["device"] = "01JB0RUNNER0000000000000001".into();
-    successor["key"] = "34".repeat(32).into();
-    successor["container"] = "b".repeat(64).into();
     let file = serde_json::json!({
         "version": 1,
         "pools": [
             { "name": "builds", "kind": "docker", "image": IMAGE },
+            { "name": "fresh-builds", "kind": "docker", "image": IMAGE },
             {
                 "name": "remote", "kind": "remote-docker", "image": IMAGE,
                 "route": "ssh://me@runners.example/var/run/docker.sock",
@@ -1890,7 +1914,19 @@ fn a_transfer_names_each_kind_of_pool_and_runner() {
                 "holds": ["/opt/homebrew/bin/kubectl"],
             },
         ],
-        "runners": [runner("builds"), successor],
+        "runners": [
+            runner("builds", 1),
+            successor,
+            runner("fresh-builds", 3),
+            runner("remote", 4),
+            {
+                "name": "team", "pool": "cluster", "namespace": "ada", "claim": "team-1",
+                "claimUid": "6f1c2b8e-0f43-4c2e-9d7a-1b2c3d4e5f60",
+                "requester": "ada@example.com", "pod": "team-1",
+                "device": "01JB0RUNNER0000000000000005", "key": "55".repeat(32),
+                "paired": 1_800_000_000_u64,
+            },
+        ],
     });
     let keep = |config: &Path, text: &str| {
         let path = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
@@ -1941,11 +1977,25 @@ fn a_transfer_names_each_kind_of_pool_and_runner() {
             bound("remote-docker", "kept"),
         ),
         (
+            "a pool named fresh-",
+            Some(kept.path()),
+            Some("fresh-builds"),
+            None,
+            bound("docker", "kept"),
+        ),
+        (
+            "a runner not kept",
+            Some(kept.path()),
+            Some("builds"),
+            Some("builds-gone"),
+            bound("docker", "unknown"),
+        ),
+        (
             "a pool not kept",
             Some(kept.path()),
             Some("gone"),
             None,
-            bound("unknown", "kept"),
+            bound("unknown", "unknown"),
         ),
         (
             "an unreadable runners.json",
@@ -1966,24 +2016,28 @@ fn a_transfer_names_each_kind_of_pool_and_runner() {
         purlis_core::runners::pools(kept.path())
             .expect("the file is read as written")
             .len(),
-        2
+        3
     );
     for (row, pools_in, named, reached, expected) in rows {
         assert_eq!(super::bound_of(pools_in, named, reached), expected, "{row}");
     }
 }
 
-/// **A runner sent to before in this run reads so, and one made again under its name does not**
-/// (#9338): the window tells them apart by the key its host proved.
+/// **A runner this run moved code with reads so, and one made again under its name does not**
+/// (#9338): the window tells them apart by the runner and the key its host proved.
 #[test]
-fn a_runner_reads_as_sent_before_only_once_this_run_sent_to_it() {
+fn a_runner_made_again_under_its_name_reads_as_not_transferred_before() {
+    let before =
+        |reached| super::transferred_before(super::transferred_with(reached, Some("builds"), None));
+    assert!(!before(Some("builds/builds@9338aa")), "the first send");
+    assert!(before(Some("builds/builds@9338aa")), "the second");
     assert!(
-        !super::sent_before("builds/builds@9338aa"),
-        "the first send"
-    );
-    assert!(super::sent_before("builds/builds@9338aa"), "the second");
-    assert!(
-        !super::sent_before("builds/builds@9338bb"),
+        !before(Some("builds/builds@9338bb")),
         "the runner made again, its key new"
+    );
+    assert_eq!(
+        super::transferred_with(None, Some("builds/fresh-9338"), Some("builds")),
+        "builds/fresh-9338",
+        "a link whose host said nothing is told by its name"
     );
 }

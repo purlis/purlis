@@ -118,13 +118,15 @@ pub(crate) struct Bound {
     /// `unknown` where the pool is not found among those this machine keeps.
     pub(crate) pool: &'static str,
     /// `fresh` (a chat's own), `successor` (made after an update beside the runner it replaces,
-    /// #2749), or `kept`; `none` on a link to no pool.
+    /// #2749), or `kept`; `none` on a link to no pool, and `unknown` where no runner of its name
+    /// is kept.
     pub(crate) runner: &'static str,
 }
 
 /// [`Bound`] for a link the window keeps under `named` (`<pool>`, or `<pool>/<runner>`), whose
 /// host said it is `reached` (its runner's name in the pool), from one reading of the runners
-/// kept in `pools_in`: `unknown` for both where there is none or it cannot be read.
+/// kept in `pools_in`: `unknown` for both where there is none, it cannot be read or it keeps no
+/// such pool, and `unknown` for the runner where it keeps no runner of the name.
 pub(crate) fn bound_of(
     pools_in: Option<&Path>,
     named: Option<&str>,
@@ -146,10 +148,20 @@ pub(crate) fn bound_of(
             runner: "unknown",
         };
     };
+    if bearing.pool == "unknown" {
+        return Bound {
+            pool: "unknown",
+            runner: "unknown",
+        };
+    }
     Bound {
         pool: bearing.pool,
-        runner: if runner.starts_with("fresh-") {
+        // A chat's own runner by its name in the pool, never the pool's own name: a pool may be
+        // named anything, `fresh-` too.
+        runner: if runner != pool && runner.starts_with("fresh-") {
             "fresh"
+        } else if !bearing.kept {
+            "unknown"
         } else if bearing.successor {
             "successor"
         } else {
@@ -178,29 +190,41 @@ fn run_id() -> u64 {
     })
 }
 
-/// **Whether this app run has started a code transfer to `runner` before** (#9338), and notes
-/// that it has now: what tells a successor or a runner made again, empty, from one kept and sent
-/// to all along, whose kind alone reads the same.
-fn sent_before(runner: &str) -> bool {
-    static SENT: std::sync::Mutex<std::collections::BTreeSet<String>> =
+/// **Whether this app run has moved code to or from `runner` before** (#9338), and notes that it
+/// has now: what tells a successor or a runner made again, empty, from one kept and used all
+/// along, whose kind alone reads the same. Sends and fetches alike; it starts empty at each run.
+fn transferred_before(runner: &str) -> bool {
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
-    let mut sent = SENT
+    let mut seen = SEEN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    !sent.insert(runner.to_owned())
+    !seen.insert(runner.to_owned())
+}
+
+/// **What a link's transfers are told apart by** in [`said_starting`]: the runner and the key its
+/// host proved (`<pool>/<runner>@<key>`), so a runner made again under its name counts anew; else
+/// the name the link keeps.
+pub(crate) fn transferred_with<'a>(
+    reached: Option<&'a str>,
+    named: Option<&'a str>,
+    pool: Option<&'a str>,
+) -> &'a str {
+    reached.or(named).or(pool).unwrap_or("")
 }
 
 /// **The window's line for transfer `transfer`, as it starts** (#9338): where it goes, by kind,
 /// under the number the runner's host and the relay name it by, with this run's id and whether
-/// this run sent to `runner` (its key, never logged) before.
+/// this run moved code with `runner` (its key, never logged) before.
 pub(crate) fn said_starting(transfer: u64, bound: Bound, runner: &str) {
     tracing::info!(
         target: purlis_host::CODE_TRANSFER_LOG,
         transfer,
-        run = format_args!("{:016x}", run_id()),
+        // A letter first, so no run of its digits ever reads as a card number to the redactor.
+        run = format_args!("r{:016x}", run_id()),
         pool_kind = bound.pool,
         runner_kind = bound.runner,
-        sent_before = sent_before(runner),
+        transferred_before = transferred_before(runner),
         "purlis: this window started a code transfer"
     );
 }

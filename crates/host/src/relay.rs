@@ -2048,13 +2048,14 @@ fn transfer_of(command: &Command) -> Option<u64> {
 
 /// **The link to the other host ended under code transfer `transfer`** (#9338, D9.1), or it was
 /// answered with no answer to it: said in this host's log at `warn`, which the desktop's host
-/// keeps, with the cause the link ended for. The other host's own refusal is its to log.
+/// keeps, with which of the two it was. The other host's own refusal is its to log.
 fn ended_under(transfer: u64, why: &CallError) {
+    // Fixed words only: a closed link's text is the transport's, and an unexpected answer's is
+    // what the other end sent, either of which may name anything.
     let cause = match why {
         CallError::Refused(_) => return,
-        CallError::Closed(cause) => cause.as_str(),
-        // Its text is what the other end sent, which may name anything: a fixed word only.
-        CallError::Unexpected(_) => "an answer the protocol does not have",
+        CallError::Closed(_) => "closed",
+        CallError::Unexpected(_) => "unexpected answer",
     };
     tracing::warn!(
         target: crate::code::CODE_TRANSFER_LOG,

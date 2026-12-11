@@ -3148,6 +3148,8 @@ pub fn cluster_pools(config_root: &Path) -> Result<Vec<ClusterPool>, Refused> {
 pub struct Bearing {
     /// `cluster`, `remote-docker` or `docker`; `unknown` where no pool of the name is kept.
     pub pool: &'static str,
+    /// Whether a runner of the name is kept, of any kind.
+    pub kept: bool,
     /// Whether a runner of the name is kept as one made beside the pool's runner after an
     /// update ([`Kept::of`] set).
     pub successor: bool,
@@ -3168,6 +3170,12 @@ pub fn bearing(config_root: &Path, pool: &str, runner: &str) -> Result<Bearing, 
     };
     Ok(Bearing {
         pool: kind,
+        kept: held.runners.iter().any(|kept| kept.name() == runner)
+            || held
+                .cluster_runners
+                .iter()
+                .chain(&held.fresh_runners)
+                .any(|kept| kept.name == runner),
         successor: held
             .runners
             .iter()

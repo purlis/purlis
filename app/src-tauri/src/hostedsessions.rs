@@ -2926,14 +2926,13 @@ impl HostLink {
         self
     }
 
-    /// What this link's transfers are told apart by in [`crate::runnercode::said_starting`]: the
-    /// runner and the key its host proved, so a runner made again under its name counts anew.
+    /// What this link's transfers are told apart by ([`crate::runnercode::transferred_with`]).
     fn sent_to(&self) -> &str {
-        self.reached
-            .as_deref()
-            .or(self.named.as_deref())
-            .or(self.pool.as_deref())
-            .unwrap_or("")
+        crate::runnercode::transferred_with(
+            self.reached.as_deref(),
+            self.named.as_deref(),
+            self.pool.as_deref(),
+        )
     }
 
     /// **Where this link's transfers go, by kind** (#9338): its pool's and its runner's.

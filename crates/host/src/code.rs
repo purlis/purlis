@@ -36,9 +36,11 @@ pub const TRANSFER_WITHIN: Duration = Duration::from_secs(600);
 /// **The target each code transfer's lines are logged under** (#9338, D9.1 of the code-to-runners
 /// effort): on a runner's host, a transfer's start, the bytes it read and its take's start and
 /// end; on the desktop's, why the link ended under one ([`crate::Relay`]); in the window, where it
-/// went. Each names the transfer by the number the window gave it, so the lines of one send join
-/// up across the three logs. Plain events, not `purlis::step`'s, whose names are a contract
-/// (#7864). Never a host, a path, a ref or a refusal's words: a refusal is named by its code.
+/// went. Each says "code transfer" and names the transfer as `transfer=N`, the number the window
+/// gave it, which is what a host's log is searched by: a host's terminal log prints no target,
+/// so the target itself shows only in the window's log file. Plain events, not `purlis::step`'s,
+/// whose names are a contract (#7864). Never a host, a path, a ref or a refusal's words: a
+/// refusal is named by its code.
 pub const CODE_TRANSFER_LOG: &str = "purlis::code_transfer";
 
 /// **How a host moves code in a repository of a project it keeps** (#2046): the binary's.
@@ -283,7 +285,9 @@ pub(crate) enum Way {
 }
 
 impl Way {
-    /// The command's word for this transfer, as its line names it.
+    /// The word this transfer's line names its way by: the command's (`take_code`, `give_code`,
+    /// `take_conversation`, `give_conversation`), and `take_work` for a `take_code` that moves a
+    /// chat's work tree over, which is no command of its own.
     fn word(&self) -> &'static str {
         match self {
             Way::In { moving: true, .. } => "take_work",
