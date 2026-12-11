@@ -344,6 +344,24 @@ impl World {
         )
     }
 
+    /// `repos` in place of [`Self::new`]'s, the proxy asking `named` which CI storage host the
+    /// project names for a GitLab instance (G9b-I), as the app reads `[gitlab_ci_storage]`.
+    #[allow(dead_code)]
+    pub fn naming_ci_storage(
+        repos: Vec<AllowedRepo>,
+        named: purlis_core::forge::proxy::CiStorageHosts,
+    ) -> Self {
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), Box::new(NoObjects)).with_gitlab_ci_storage(named),
+            repos,
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
     /// [`Self::new`]'s repos, the proxy asking `credentials` for the person's credential.
     #[allow(dead_code)]
     pub fn with_credentials(credentials: Box<dyn CredentialSource>) -> Self {

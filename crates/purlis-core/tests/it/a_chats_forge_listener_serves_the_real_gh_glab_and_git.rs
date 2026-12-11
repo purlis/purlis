@@ -1303,8 +1303,14 @@ fn glab_creates_and_updates_a_merge_request_on_its_own_project() {
     }
 }
 
+/// `glab` lists pipelines and reads a job's log through the route. A retry is carried only on a
+/// branch the chat owns (G9b-D, the person's ruling of 2026-12-10 on #7795): this pipeline is on
+/// `main`, the default branch, so neither its retry nor its job's reaches the forge. The carried
+/// retry on the chat's own branch is
+/// `a_chats_forge_proxy_retries_a_gitlab_job_or_pipeline_only_on_a_branch_it_owns`'s, and the
+/// app's lookup of the ref is `forgeroute/objects/gitlab_tests.rs`'s.
 #[test]
-fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route() {
+fn glab_lists_pipelines_reads_a_job_log_and_retries_nothing_on_the_default_branch() {
     purlis_core::unsteered!();
     // `tool` fails a run that sets `PURLIS_PROXY_REAL_CLIENTS` (CI does) when `glab` is missing.
     if !tool("glab") {
@@ -1324,22 +1330,20 @@ fn glab_lists_pipelines_reads_a_job_log_and_retries_a_pipeline_through_the_route
     assert!(ok, "glab ci list: {text}");
     let (ok, text) = s.glab(&["ci", "trace", &job, "-R", "group/proj"]);
     assert!(ok && text.contains("JOBLOGLINE"), "glab ci trace: {text}");
-    let (ok, text) = s.glab(&["api", "-X", "POST", &retry]);
-    assert!(ok, "glab api pipeline retry: {text}");
-    assert!(
-        s.forge_was_sent(&format!("pipelines/{}/retry", pipeline.id)),
-        "the retry did not reach the forge"
-    );
     // Nothing a tool sent was refused, and the forge saw the real token only.
     s.assert_clean();
     assert!(s.forge_saw_the_real_token());
-    // A job's retry can start a manual job at once, so it is not carried: `glab ci retry` fails
-    // and the forge never hears of it.
+    let (ok, text) = s.glab(&["api", "-X", "POST", &retry]);
+    assert!(!ok, "glab api pipeline retry on main succeeded: {text}");
+    assert!(
+        !s.forge_was_sent(&format!("pipelines/{}/retry", pipeline.id)),
+        "a retry on the default branch reached the forge"
+    );
     let (ok, text) = s.glab(&["ci", "retry", &job, "-R", "group/proj"]);
-    assert!(!ok, "glab ci retry of a job succeeded: {text}");
+    assert!(!ok, "glab ci retry of a job on main succeeded: {text}");
     assert!(
         !s.forge_was_sent(&format!("jobs/{job}/retry")),
-        "a job retry reached the forge"
+        "a job retry on the default branch reached the forge"
     );
 }
 

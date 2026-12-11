@@ -28,8 +28,8 @@ use std::time::Instant;
 use url::Url;
 
 use super::super::{
-    BodyNeed, Class, CredentialRefused, Forwarded, GITLAB_COM, Inbound, Kind, Outcome, Refusal,
-    RequestHead, is_ci_storage_host, is_download_host, is_gitlab_ci_storage, malformed_because,
+    BodyNeed, Class, CredentialRefused, Forwarded, Inbound, Kind, Outcome, Refusal, RequestHead,
+    follows_gitlab_ci_storage, is_ci_storage_host, is_download_host, malformed_because,
 };
 use super::gitsay;
 use super::http::{
@@ -895,14 +895,17 @@ fn redirect<W: Write>(
     // download host, but never handed to the chat to tunnel to.
     // Only for a credentialed read of the API: the address is signed for what the API answered.
     // GitHub's is followed for the chat on its unix socket only. GitLab's has no socket: `glab`
-    // reaches the listener inside TLS, so it is followed there too, and only for gitlab.com, to the
-    // one bucket GitLab names ([`is_gitlab_ci_storage`]).
+    // reaches the listener inside TLS, so it is followed there too: for gitlab.com, to the one
+    // bucket GitLab names, and for any instance, to the one host the project's committed settings
+    // name for that very instance, host and port (G9b-I, [`follows_gitlab_ci_storage`]).
     let ci_read = plain_https && forwarded.class == Class::ApiRead && forwarded.credentialed;
     let ci_storage = ci_read
         && match forwarded.kind {
             Some(Kind::GitHub) => side.socket && is_ci_storage_host(&host),
             Some(Kind::GitLab) => {
-                forwarded.host == GITLAB_COM && is_gitlab_ci_storage(&host, target.path())
+                let port = base.port_or_known_default().unwrap_or(443);
+                let named = w.proxy.gitlab_ci_storage(&forwarded.host, port);
+                follows_gitlab_ci_storage(&forwarded.host, named.as_deref(), &host, target.path())
             }
             None => false,
         };

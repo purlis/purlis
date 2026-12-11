@@ -2059,6 +2059,130 @@ fn the_dispatchable_workflows_are_kept_and_read_back_and_an_old_acceptance_lists
     assert!(!old.loosens(&resolved));
 }
 
+// ---- the CI storage host named for a GitLab instance (G9b-I) -------------------------------------
+
+const STORAGE: &str = "[gitlab_ci_storage]\n\"Git.Corp.Example:8443\" = \"Objects.Corp.Example\"\n\"gitlab.example.org\" = \"artifacts.example.org\"\n";
+
+#[test]
+fn a_project_that_names_no_ci_storage_host_follows_none() {
+    for settings in [Settings::from_text(None), said(""), said("[policy]\n")] {
+        assert!(settings.ci_storage.is_empty());
+    }
+}
+
+#[test]
+fn one_storage_host_is_named_per_instance_by_host_and_port() {
+    let settings = said(STORAGE);
+    assert_eq!(
+        settings.ci_storage,
+        [
+            "git.corp.example:8443=objects.corp.example",
+            "gitlab.example.org=artifacts.example.org"
+        ]
+    );
+    let named = &settings.ci_storage;
+    assert_eq!(
+        ci_storage_for(named, "git.corp.example", 8443).as_deref(),
+        Some("objects.corp.example")
+    );
+    assert_eq!(
+        ci_storage_for(named, "GITLAB.example.org", 443).as_deref(),
+        Some("artifacts.example.org")
+    );
+    // The same host at another port is another instance, and names nothing.
+    assert_eq!(ci_storage_for(named, "git.corp.example", 443), None);
+    assert_eq!(ci_storage_for(named, "gitlab.example.org", 8443), None);
+    assert_eq!(ci_storage_for(named, "gitlab.com", 443), None);
+}
+
+#[test]
+fn only_a_host_name_for_an_instance_is_named_and_two_for_one_instance_name_none() {
+    let settings = said(concat!(
+        "[gitlab_ci_storage]\n",
+        "\"a.example\" = [\"s.example\"]\n",
+        "\"b.example\" = \"https://s.example/bucket\"\n",
+        "\"c.example\" = \"s.example:9000\"\n",
+        "\"d.example\" = \"10.0.0.7\"\n",
+        "\"e.example:0\" = \"s.example\"\n",
+        "\"f.example:08443\" = \"s.example\"\n",
+        "\"localhost\" = \"s.example\"\n",
+        "\"g.example\" = \"-s.example\"\n",
+        "\"h.example\" = \"s.example\"\n",
+        "\"h.example:443\" = \"t.example\"\n",
+        "\"i.example:443\" = \"s.example\"\n",
+    ));
+    assert_eq!(settings.ci_storage, ["i.example=s.example"]);
+}
+
+#[test]
+fn a_policy_that_does_not_read_names_no_ci_storage_host() {
+    for text in [
+        format!("{STORAGE}[policy]\nnot_a_family = \"off\"\n"),
+        format!("policy = 3\n{STORAGE}"),
+        "gitlab_ci_storage = [unclosed\n".to_owned(),
+    ] {
+        assert!(said(&text).ci_storage.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_storage_host_named_only_in_the_local_file_is_not_followed() {
+    let _home = OwnConfigHome::new();
+    let root = plane("", Some(STORAGE));
+    assert!(Settings::read(root.path()).ci_storage.is_empty());
+}
+
+#[test]
+fn a_commit_that_names_a_storage_host_waits_for_the_press_and_one_that_drops_it_holds_at_once() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    assert!(gitlab_ci_storage_in_force(root.path()).is_empty());
+    commit_file(root.path(), STORAGE);
+    assert!(gitlab_ci_storage_in_force(root.path()).is_empty());
+    let waiting = standing(root.path());
+    assert_eq!(
+        waiting.ci_storage_added,
+        [
+            "git.corp.example:8443=objects.corp.example",
+            "gitlab.example.org=artifacts.example.org"
+        ]
+    );
+    assert!(waiting.waits());
+    press(root.path(), &waiting.digest).expect("pressed");
+    assert_eq!(gitlab_ci_storage_in_force(root.path()).len(), 2);
+    // Dropped: at once, with no press. Named again for another host: waits again.
+    commit_file(
+        root.path(),
+        "[gitlab_ci_storage]\n\"gitlab.example.org\" = \"elsewhere.example.org\"\n",
+    );
+    assert!(gitlab_ci_storage_in_force(root.path()).is_empty());
+    assert_eq!(
+        standing(root.path()).ci_storage_added,
+        ["gitlab.example.org=elsewhere.example.org"]
+    );
+}
+
+#[test]
+fn the_storage_hosts_are_kept_and_read_back_and_an_old_acceptance_names_none() {
+    let resolved = Resolved::of(&said(STORAGE), &Locks::none());
+    let back = Resolved::of_kept_for_test(&resolved.as_kept_for_test());
+    assert_eq!(back.gitlab_ci_storage(), resolved.gitlab_ci_storage());
+    let old =
+        Resolved::of_kept_for_test(&Resolved::of(&said(""), &Locks::none()).as_kept_for_test());
+    assert!(old.gitlab_ci_storage().is_empty());
+    assert!(resolved.loosens(&old));
+    assert!(!old.loosens(&resolved));
+}
+
+#[test]
+fn a_named_storage_host_changes_the_digest_and_naming_none_keeps_it() {
+    let plain = Resolved::of(&said("[policy]\n"), &Locks::none());
+    let named = Resolved::of(&said(&format!("[policy]\n{STORAGE}")), &Locks::none());
+    assert_ne!(digest(&plain), digest(&named));
+    // A policy that names none spells its digest as it did before the table existed.
+    assert!(!digest_text_for_test(&plain).contains("ci_storage"));
+}
+
 // ---- an update's foreign seal key: one press makes a new key and accepts (#7714) ----------------
 
 /// A plane whose acceptance of `committed` was pressed and sealed with the key of now.
