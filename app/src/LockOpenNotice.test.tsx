@@ -5,14 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { RepoUnlocked } from "./bindings";
+import { commands, type RepoUnlocked } from "./bindings";
 import {
+  LOCK_OPEN_MARK,
   LockOpenMark,
   LockOpenNotice,
   OPEN_REPO_LOCKS,
   acceptSaid,
   lockOpenSaid,
 } from "./LockOpenNotice";
+import { windowOnlyResult } from "./uiRpcLink";
 import { DEPLOY_KEYS_SAYS, gapOf } from "./settings/lockRows.testkit";
 
 /** What the core last told of chat 4's repos, which the test sets and the pane re-reads. */
@@ -58,9 +60,38 @@ const tell = (...now: RepoUnlocked[]) =>
     for (const on of listeners) on();
   });
 
+/** Every `lock_warning_shown` the window asked, from here on. */
+function seenAsked(): unknown[] {
+  const asked: unknown[] = [];
+  mockIPC((cmd, args) => {
+    if (cmd === "lock_warning_shown") asked.push(args);
+    return null;
+  });
+  return asked;
+}
+
+/** A webview whose observer sees every element out of sight: a pane not drawn. */
+class OutOfSight {
+  constructor(private readonly told: IntersectionObserverCallback) {}
+  observe(target: Element) {
+    this.told(
+      [{ target, isIntersecting: false, intersectionRatio: 0 } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+}
+
+const SEEN = { plane: "/p", seen: { forge: "github", host: "github.com", repo: "acme/api" } };
+
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.unstubAllGlobals();
   held.unlocked = [];
   askSettingsLink.mockClear();
 });
@@ -117,6 +148,47 @@ describe("LockOpenNotice", () => {
     expect(screen.getByRole("button", { name: OPEN_REPO_LOCKS })).toBeTruthy();
   });
 
+  it("uses up the repo's day once it is drawn in sight, and tells it once", async () => {
+    const asked = seenAsked();
+    held.unlocked = [unlocked()];
+    render(<LockOpenNotice plane="/p" session={4} />);
+    await waitFor(() => expect(asked).toEqual([SEEN]));
+    tell(unlocked());
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(asked).toEqual([SEEN]);
+  });
+
+  it("drawn out of sight uses up nothing until the person dismisses it", async () => {
+    vi.stubGlobal("IntersectionObserver", OutOfSight);
+    const asked = seenAsked();
+    held.unlocked = [unlocked()];
+    render(<LockOpenNotice plane="/p" session={4} />);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(asked).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(asked).toEqual([SEEN]));
+  });
+
+  it("on a linked device offers no accept and uses up nothing", async () => {
+    const was = { accept: commands.lockGapAccept, seen: commands.lockWarningShown };
+    Object.assign(commands, {
+      lockGapAccept: windowOnlyResult,
+      lockWarningShown: windowOnlyResult,
+    });
+    try {
+      const asked = seenAsked();
+      held.unlocked = [unlocked()];
+      render(<LockOpenNotice plane="/p" session={4} />);
+      expect(screen.getByText(lockOpenSaid(unlocked()))).toBeTruthy();
+      expect(screen.queryByRole("button", { name: acceptSaid(unlocked()) })).toBeNull();
+      expect(screen.getByRole("button", { name: OPEN_REPO_LOCKS })).toBeTruthy();
+      await new Promise((done) => setTimeout(done, 20));
+      expect(asked).toEqual([]);
+    } finally {
+      Object.assign(commands, { lockGapAccept: was.accept, lockWarningShown: was.seen });
+    }
+  });
+
   it("goes once the core says the repo is locked", () => {
     held.unlocked = [unlocked()];
     render(<LockOpenNotice plane="/p" session={4} />);
@@ -135,6 +207,13 @@ describe("LockOpenMark", () => {
         name: "acme/api, acme/web are not fully locked against this chat.",
       }),
     ).toBeTruthy();
+  });
+
+  it("says the repo is not fully locked, never that it is unlocked", () => {
+    held.unlocked = [unlocked({ warn: false })];
+    render(<LockOpenMark session={4} />);
+    expect(screen.getByText(LOCK_OPEN_MARK)).toBeTruthy();
+    expect(LOCK_OPEN_MARK).toBe("Not fully locked");
   });
 
   it("is not drawn where every repo is locked", () => {

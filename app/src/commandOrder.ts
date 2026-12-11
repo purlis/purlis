@@ -130,9 +130,13 @@ export const LANES = {
   /**
    * This machine's lock stores (G12a, #7208): each repo's last lock read, which the read keeps
    * again when it is stale, and the gaps the person accepted, which only the window's accept
-   * press and its withdrawal change (G12b).
+   * press and its withdrawal change (G12b), and the day each repo's lock warning was seen, which
+   * the window keeps once it drew the warning in sight or the person dismissed it (#9506).
    */
-  lock: { reads: ["lockShown"], changes: ["lockGapAccept", "lockGapWithdraw"] },
+  lock: {
+    reads: ["lockShown"],
+    changes: ["lockGapAccept", "lockGapWithdraw", "lockWarningShown"],
+  },
   /** This machine's store: the person's pins in a project, by its path. */
   pins: {
     reads: ["planePins", "chatsRunOn", "projectChatsRunOn"],

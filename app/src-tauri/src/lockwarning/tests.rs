@@ -55,8 +55,16 @@ fn day(text: &str) -> Date {
     text.parse().expect("a day")
 }
 
+fn seen(repo: &str) -> LockWarningSeen {
+    LockWarningSeen {
+        forge: LockForge::GitHub,
+        host: "github.com".to_owned(),
+        repo: repo.to_owned(),
+    }
+}
+
 #[test]
-fn the_warning_fires_once_per_repo_per_day_and_across_a_restart() {
+fn a_warning_seen_once_is_not_a_notice_again_that_day_even_after_a_restart() {
     let dir = tempfile::tempdir().expect("a folder");
     let warned = Warned::at(dir.path());
     let rows = [open("acme/api"), open("acme/web")];
@@ -65,7 +73,7 @@ fn the_warning_fires_once_per_repo_per_day_and_across_a_restart() {
     assert_eq!(
         first.iter().map(|one| one.warn).collect::<Vec<_>>(),
         [true, true],
-        "each repo is warned of the first time that day"
+        "each repo is warned of until its warning is seen that day"
     );
     // Only its open gaps are said, with their keys for the accept press.
     assert_eq!(
@@ -73,17 +81,25 @@ fn the_warning_fires_once_per_repo_per_day_and_across_a_restart() {
         [gap("No active ruleset protects every tag.", false)]
     );
 
+    // The window drew acme/api's Notice in a pane in sight.
+    kept_seen(Some(&warned), &seen("acme/api"), day("2026-12-11")).expect("kept");
+
     // Another chat is given a route to them the same day, after the app restarted.
     let again = unlocked_of(&rows, Some(&Warned::at(dir.path())), day("2026-12-11"));
     assert_eq!(
         again.iter().map(|one| one.warn).collect::<Vec<_>>(),
-        [false, false],
-        "the same day warns of neither again; the pane head still says them"
+        [false, true],
+        "the repo seen is not a Notice again that day; the pane head still says it"
     );
     assert_eq!(again.len(), 2);
 
     let next = unlocked_of(&rows[..1], Some(&warned), day("2026-12-12"));
     assert!(next[0].warn, "the next day warns again");
+}
+
+#[test]
+fn a_warning_seen_with_no_store_is_refused_and_still_warns() {
+    assert!(kept_seen(None, &seen("acme/api"), day("2026-12-11")).is_err());
 }
 
 #[test]
@@ -190,4 +206,58 @@ fn a_repo_that_reads_locked_after_a_press_is_taken_down_on_every_pane_and_anothe
     // A withdrawal reads it open again, but a chat is warned only when a route is given.
     noticed.lock_now(&open("acme/api"));
     assert_eq!(last_unlocked(&told, 2), []);
+}
+
+/// Ruling of 2026-12-11 (#9506): the day's warning is used up only by the window, once the Notice
+/// was drawn in a visible pane or dismissed. A chat that closed while its locks were read, or one a
+/// chat started that nobody looked at, leaves it for the next chat.
+#[test]
+fn a_chat_whose_notice_was_never_shown_does_not_use_up_the_day() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let rows = [open("acme/api")];
+
+    // A task a chat dispatched is given the route first, then closes before any pane drew it.
+    let task = unlocked_of(&rows, Some(&Warned::at(dir.path())), day("2026-12-11"));
+    assert!(task[0].warn);
+
+    // The person's own chat, later that day, is still warned.
+    let person = unlocked_of(&rows, Some(&Warned::at(dir.path())), day("2026-12-11"));
+    assert!(
+        person[0].warn,
+        "a warning no pane drew does not use up the repo's day"
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.path()).expect("the folder").count(),
+        0,
+        "being given a route keeps nothing"
+    );
+}
+
+/// A run restarted on the same session (the owed restart) is given the route again: the Notice its
+/// pane holds stays until the chat closes or the repo reads locked.
+#[test]
+fn a_restart_on_the_same_session_keeps_its_notice() {
+    let (noticed, told) = noticed();
+    let mut first = unlocked_of(&[open("acme/api")], None, day("2026-12-11"));
+    first[0].warn = true;
+    noticed.lock_open(1, first.clone());
+
+    // The restart reads the repo open again; the day was used up meanwhile, by its own pane.
+    let mut again = first;
+    again[0].warn = false;
+    noticed.lock_open(1, again);
+    assert!(
+        last_unlocked(&told, 1)[0].warn,
+        "a restart does not take the chat's Notice down"
+    );
+
+    // Once the repo reads locked it goes; read open again later, it is warned of anew.
+    let mut locked = open("acme/api");
+    locked.state = LockShownState::Locked;
+    noticed.lock_now(&locked);
+    assert_eq!(last_unlocked(&told, 1), []);
+    let mut later = unlocked_of(&[open("acme/api")], None, day("2026-12-11"));
+    later[0].warn = false;
+    noticed.lock_open(1, later);
+    assert!(!last_unlocked(&told, 1)[0].warn);
 }

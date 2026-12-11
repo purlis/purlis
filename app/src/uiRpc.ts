@@ -1042,6 +1042,7 @@ export const commands = {
 	lockShown: __WINDOW_ONLY_RESULT,
 	lockGapAccept: __WINDOW_ONLY_RESULT,
 	lockGapWithdraw: __WINDOW_ONLY_RESULT,
+	lockWarningShown: __WINDOW_ONLY_RESULT,
 	gitlabAccessRemove: __WINDOW_ONLY_RESULT,
 	forgePkceSignIn: __WINDOW_ONLY_RESULT,
 	forgePkceSignInCancel: __WINDOW_ONLY,
@@ -9455,7 +9456,8 @@ export type LockGap = {
 	/**
 	 *  **What names the gap to a press** (G12b): a digest of its identity ([`gap_key`]), so the
 	 *  window's accept or withdraw names the very gap it drew, and a gap that changed since
-	 *  (another deploy key, a widened ruleset) is another key, which the press refuses.
+	 *  (another deploy key, a widened ruleset) is another key, which the press refuses. Empty
+	 *  where the gap has no key ([`gap_key`] is none): no press names it.
 	 */
 	key: string,
 };
@@ -9517,6 +9519,16 @@ export type LockShownState =
  *  name it. [`LockRow::why`] says which.
  */
 "not_read";
+
+/**
+ *  **Which repo's warning the window drew or the person dismissed**: the repo as the Notice
+ *  names it.
+ */
+export type LockWarningSeen = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+};
 
 /**
  *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
@@ -14315,8 +14327,9 @@ export type RepoUnlocked = {
 	/**  Whether a gap can be accepted here ([`LockRow::can_accept`]). */
 	can_accept: boolean,
 	/**
-	 *  **Whether this chat's start was the day's warning of the repo**: its pane says it in a
-	 *  Notice. Every other chat given a route to it that day says it on its pane head alone.
+	 *  **Whether this chat's pane warns of the repo in a Notice**: the day's warning of it was not
+	 *  yet seen when its route was given. Once a pane drew it in sight, or the person dismissed
+	 *  it, every chat given a route to it later that day says it on its pane head alone.
 	 */
 	warn: boolean,
 };

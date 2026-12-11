@@ -113,7 +113,8 @@ pub struct LockGap {
     pub by_default: bool,
     /// **What names the gap to a press** (G12b): a digest of its identity ([`gap_key`]), so the
     /// window's accept or withdraw names the very gap it drew, and a gap that changed since
-    /// (another deploy key, a widened ruleset) is another key, which the press refuses.
+    /// (another deploy key, a widened ruleset) is another key, which the press refuses. Empty
+    /// where the gap has no key ([`gap_key`] is none): no press names it.
     pub key: String,
 }
 
@@ -301,14 +302,18 @@ pub(crate) fn read_lock(
 }
 
 /// **The key of `gap`** ([`LockGap::key`]): the SHA-256 of its identity as serde writes it, the
-/// same identity an acceptance is matched by, in lower-case hex.
-pub(crate) fn gap_key(gap: &Gap) -> String {
+/// same identity an acceptance is matched by, in lower-case hex. None where serde cannot write
+/// it: two such gaps would otherwise share the key of nothing, and a press on one could name
+/// the other.
+pub(crate) fn gap_key(gap: &Gap) -> Option<String> {
     use sha2::Digest as _;
-    let identity = serde_json::to_vec(gap).unwrap_or_default();
-    sha2::Sha256::digest(&identity)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let identity = serde_json::to_vec(gap).ok()?;
+    Some(
+        sha2::Sha256::digest(&identity)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
 }
 
 /// Whether `last` still answers for `account` at `now`: read as the sign-in that serves it now,
@@ -398,7 +403,7 @@ fn shown(served: &Served, account: &Account, last: &LastRead, lock: &lock::Lock)
             says: gap_words(kind, one),
             accepted,
             by_default: one.accepted_by_default(),
-            key: gap_key(one),
+            key: gap_key(one).unwrap_or_default(),
         }
     };
     let readable = !matches!(lock.state, LockState::CannotRead(_));

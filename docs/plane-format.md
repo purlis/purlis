@@ -2072,7 +2072,8 @@ and its tab says so (#3787).
   person left open.
 - **Writes:** an accept adds each gap not already accepted, and a gap accepted again keeps its
   first time; an accept for another `repo_id` at the same place replaces the file, since its
-  acceptances were of a repo no longer there; a withdrawal removes the file. **One writer:**
+  acceptances were of a repo no longer there; a withdrawal of a gap removes it, and the file
+  with the last one. **One writer:**
   the store locks the file only within one process, which holds while the window's accept press
   is its one writer. The build holds it (#9449): the writes are private to the store, whose one
   way out, `accepted::press`, exists only with purlis-core's `window-press` feature, which only
@@ -2107,15 +2108,19 @@ and its tab says so (#3787).
   data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could keep the
   person from being warned; one that read it would learn which repos are open.
 - **Writes:** when the forge route is given to a chat's run for a repo whose lock has a gap the
-  person has not accepted, the window warns of it once that day and writes the day, whole or not
-  at all (`rewrite::replace`, 0600).
+  person has not accepted, the chat's pane warns of it unless this file holds today. The day is
+  written only once the person saw the warning: the window drew it in a pane in sight, or the
+  person dismissed it (window-only `lock_warning_shown`; #9506). A route given never writes it,
+  so a chat that closed first, or one a chat started that no one looked at, leaves the warning
+  for the next chat. Each write is whole or not at all (`rewrite::replace`, 0600).
 - **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
   parsing, or that is a link reads as never warned: one more warning that day, never one fewer.
 - **Tier:** Machine, device-bound, rebuildable — losing it costs a warning given again, nothing
   else. Never synced and never in a plane.
-- **Written by:** `purlis_core::forge::lock::warned::Warned::first_today`, from the app's lock
-  warning (`app/src-tauri/src/lockwarning.rs`).
-- **Read by:** the same call, which answers whether the repo is still to be warned of today.
+- **Written by:** `purlis_core::forge::lock::warned::Warned::shown`, from the window's
+  `lock_warning_shown` (`app/src-tauri/src/lockwarning.rs`).
+- **Read by:** `Warned::warned_on`, when a route is given, which answers whether the repo's
+  warning was already seen today.
 
 ### `workspaces/<ws>/skills/` and `personas/<name>/skills/` — workspace and persona skills
 

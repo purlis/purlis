@@ -234,17 +234,6 @@ impl Acceptances {
             },
         )
     }
-
-    /// **Withdraws every acceptance for `place`**: its gaps read open again. Reached only through
-    /// [`press::withdraw`].
-    #[cfg(any(test, feature = "window-press"))]
-    fn withdraw(&self, place: &Place) -> io::Result<()> {
-        let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-        match std::fs::remove_file(self.file_of(place)) {
-            Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
-            _ => Ok(()),
-        }
-    }
 }
 
 /// **The person's acceptances, named as `lock` names their gaps now** (#9449): a gap is matched
@@ -284,11 +273,6 @@ pub mod press {
         at: Timestamp,
     ) -> io::Result<()> {
         store.accept(place, repo_id, gaps, at)
-    }
-
-    /// The person withdrew every acceptance of `place`.
-    pub fn withdraw(store: &Acceptances, place: &Place) -> io::Result<()> {
-        store.withdraw(place)
     }
 
     /// The person withdrew the acceptance of `gap` of `place`, the repo `repo_id`.

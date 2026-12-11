@@ -253,7 +253,8 @@ fn no_accept_is_possible_for_a_repo_whose_id_was_not_read() {
         forge: LockForge::GitHub,
         host: "github.com".to_owned(),
         repo: "acme/app".to_owned(),
-        key: crate::lockshown::gap_key(&purlis_core::forge::lock::Gap::TagsNotLocked),
+        key: crate::lockshown::gap_key(&purlis_core::forge::lock::Gap::TagsNotLocked)
+            .expect("a key"),
     };
     for press in [Press::Accept, Press::Withdraw] {
         assert_eq!(

@@ -2491,6 +2491,13 @@ export const commands = {
 	 *  Window-only. Answers every row again.
 	 */
 	lockGapWithdraw: (plane: PlaneId, gap: LockGapPressed) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_gap_withdraw", { plane, gap })),
+	/**
+	 *  **The day's warning of a repo was seen** (ruling of 2026-12-11, #9506): the window drew its
+	 *  Notice in a pane in sight, or the person dismissed it, so the rest of the day's chats on the
+	 *  repo say it on their pane head alone. Window-only: a chat that could say so could keep the
+	 *  person from being warned.
+	 */
+	lockWarningShown: (plane: PlaneId, seen: LockWarningSeen) => typedError<null, string>(__TAURI_INVOKE("lock_warning_shown", { plane, seen })),
 	/**  **Takes GitLab access for a host away**: only what this flow wrote. */
 	gitlabAccessRemove: (plane: PlaneId, host: string) => typedError<null, string>(__TAURI_INVOKE("gitlab_access_remove", { plane, host })),
 	/**
@@ -12992,7 +12999,8 @@ export type LockGap = {
 	/**
 	 *  **What names the gap to a press** (G12b): a digest of its identity ([`gap_key`]), so the
 	 *  window's accept or withdraw names the very gap it drew, and a gap that changed since
-	 *  (another deploy key, a widened ruleset) is another key, which the press refuses.
+	 *  (another deploy key, a widened ruleset) is another key, which the press refuses. Empty
+	 *  where the gap has no key ([`gap_key`] is none): no press names it.
 	 */
 	key: string,
 };
@@ -13054,6 +13062,16 @@ export type LockShownState =
  *  name it. [`LockRow::why`] says which.
  */
 "not_read";
+
+/**
+ *  **Which repo's warning the window drew or the person dismissed**: the repo as the Notice
+ *  names it.
+ */
+export type LockWarningSeen = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+};
 
 /**
  *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
@@ -17852,8 +17870,9 @@ export type RepoUnlocked = {
 	/**  Whether a gap can be accepted here ([`LockRow::can_accept`]). */
 	can_accept: boolean,
 	/**
-	 *  **Whether this chat's start was the day's warning of the repo**: its pane says it in a
-	 *  Notice. Every other chat given a route to it that day says it on its pane head alone.
+	 *  **Whether this chat's pane warns of the repo in a Notice**: the day's warning of it was not
+	 *  yet seen when its route was given. Once a pane drew it in sight, or the person dismissed
+	 *  it, every chat given a route to it later that day says it on its pane head alone.
 	 */
 	warn: boolean,
 };

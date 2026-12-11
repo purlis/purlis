@@ -420,6 +420,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "lock_gap_accept",
             "lock_gap_withdraw",
             "lock_shown",
+            "lock_warning_shown",
             "members_may_always_send",
             "memory_archive",
             "memory_archived",

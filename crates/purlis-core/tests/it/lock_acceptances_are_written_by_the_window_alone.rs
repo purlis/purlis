@@ -414,7 +414,6 @@ fn the_stores_public_items_are_these_so_a_new_way_to_write_is_a_reviewed_diff() 
             "fn named_as_now",
             "mod press",
             "fn accept",
-            "fn withdraw",
             "fn withdraw_gap",
         ],
         "a new public item of the store is a way out of it: read it for a write, then list it"

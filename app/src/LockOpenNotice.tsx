@@ -1,11 +1,12 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LockOpen } from "lucide-react";
-import type { LockRow, PlaneId, RepoUnlocked } from "./bindings";
+import { commands, type LockRow, type PlaneId, type RepoUnlocked } from "./bindings";
 import { unlockedOf, useChatsHere, useChatsSelect } from "./chatState";
 import { Notice } from "./Notice";
+import { inTheWindow } from "./personaHostsAllow";
 import { pressedOnTheCore } from "./settings/lockRows";
 import { askSettingsLink, type SettingsLink } from "./settings/links";
 import { Tooltip } from "./ui/tooltip/Tooltip";
@@ -53,12 +54,56 @@ function rowOf(unlocked: RepoUnlocked): LockRow {
 }
 
 /**
+ * **Whether the window keeps that a warning was seen**: on a linked device the command is the
+ * window's alone, so the day is not used up there and the window still warns.
+ */
+const keepsSeen = (): boolean => inTheWindow(commands, "lockWarningShown");
+
+/**
+ * **Seen once in sight** (#9506): `onSeen` is called once its element is in sight in a window
+ * that is drawn, and again each time it comes back into sight. A webview with no observer sees
+ * nothing this way, so the warning is not used up there.
+ */
+function SeenInSight({ onSeen }: { onSeen: () => void }) {
+  const at = useRef<HTMLSpanElement>(null);
+  const seen = useRef(onSeen);
+  useLayoutEffect(() => {
+    seen.current = onSeen;
+  }, [onSeen]);
+  useEffect(() => {
+    const element = at.current;
+    if (element === null || typeof IntersectionObserver === "undefined") return undefined;
+    let inSight = false;
+    const look = () => {
+      if (inSight && document.visibilityState !== "hidden") seen.current();
+    };
+    const observer = new IntersectionObserver((entries) => {
+      const last = entries.at(-1);
+      if (last !== undefined) inSight = last.isIntersecting;
+      look();
+    });
+    observer.observe(element);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, []);
+  return <span ref={at} aria-hidden="true" />;
+}
+
+/**
  * **The lock warning, on the chat's pane** (G12b, #7208): the forge route was given to this chat's
- * run for a repo whose lock has a gap the person has not accepted, and this is the day's first
- * chat to be given it. It says each open gap and goes on; it is never an ask. Its ways out:
- * **Accept this gap for this repo** (every gap it names, through the window's accept press, where
- * the repo's id was read), **Open repo locks** (Settings › Project, a press per gap), and
- * **Dismiss**. Once the repo reads locked, the core takes it down on every pane.
+ * run for a repo whose lock has a gap the person has not accepted, and the day's warning of it was
+ * not yet seen. It says each open gap and goes on; it is never an ask. Its ways out: **Accept this
+ * gap for this repo** (every gap it names, through the window's accept press, where the repo's id
+ * was read, and never on a linked device), **Open repo locks** (Settings › Project, a press per
+ * gap), and **Dismiss**. Once the repo reads locked, the core takes it down on every pane.
+ *
+ * **The day is used up only once the person saw it** (ruling of 2026-12-11, #9506): once it is
+ * drawn in sight in a pane, or dismissed, the window tells the core (`lock_warning_shown`), and
+ * the rest of the day's chats on the repo say it on their pane head alone. A pane never drawn
+ * (its chat closed first, or a chat started it and no one looked) leaves it for the next chat.
  */
 export function LockOpenNotice({ plane, session }: { plane: PlaneId; session: number }) {
   const unlocked = useChatsSelect(useChatsHere(), (states) => unlockedOf(states, session));
@@ -78,6 +123,23 @@ export function LockOpenWarnings({
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [refused, setRefused] = useState<string | undefined>(undefined);
   const warned = unlocked.filter((one) => one.warn && one.open.length > 0);
+  const mayAccept = inTheWindow(commands, "lockGapAccept");
+  // Each warning is told seen once from this pane.
+  const told = useRef<Set<string>>(new Set());
+  const seen = useCallback(
+    (one: RepoUnlocked) => {
+      const cause = lockOpenCause(session, one);
+      if (told.current.has(cause) || !keepsSeen()) return;
+      told.current.add(cause);
+      const named = { forge: one.forge, host: one.host, repo: one.repo };
+      try {
+        void commands.lockWarningShown(plane, named).catch(() => undefined);
+      } catch {
+        // Not kept: the next chat on the repo is warned again, never less.
+      }
+    },
+    [plane, session],
+  );
   const accept = async (one: RepoUnlocked) => {
     const row = rowOf(one);
     for (const gap of one.open) {
@@ -110,8 +172,17 @@ export function LockOpenWarnings({
           label: OPEN_REPO_LOCKS,
           onPress: () => askSettingsLink(plane, REPO_LOCKS),
         };
-        const onDismiss = () => setDismissed(new Set(dismissed).add(cause));
-        return one.can_accept ? (
+        const onDismiss = () => {
+          seen(one);
+          setDismissed(new Set(dismissed).add(cause));
+        };
+        const said = (
+          <>
+            {lockOpenSaid(one)}
+            <SeenInSight onSeen={() => seen(one)} />
+          </>
+        );
+        return one.can_accept && mayAccept ? (
           <Notice
             key={cause}
             cause={cause}
@@ -122,7 +193,7 @@ export function LockOpenWarnings({
             link={link}
             onDismiss={onDismiss}
           >
-            {lockOpenSaid(one)}
+            {said}
           </Notice>
         ) : (
           <Notice
@@ -134,13 +205,16 @@ export function LockOpenWarnings({
             link={link}
             onDismiss={onDismiss}
           >
-            {lockOpenSaid(one)}
+            {said}
           </Notice>
         );
       })}
     </>
   );
 }
+
+/** The pane head's word for a chat whose repo has a gap open: some of its lock may stand. */
+export const LOCK_OPEN_MARK = "Not fully locked";
 
 /** What the pane head says of a chat whose repos are open. */
 export function lockOpenMarkSaid(unlocked: readonly RepoUnlocked[]): string {
@@ -163,7 +237,7 @@ export function LockOpenMark({ session }: { session: number }) {
     <Tooltip tip={said}>
       <span className="pane-lock-open ui-text-meta" role="img" aria-label={said}>
         <LockOpen className="tab-mark" aria-hidden="true" />
-        <span aria-hidden="true">Unlocked</span>
+        <span aria-hidden="true">{LOCK_OPEN_MARK}</span>
       </span>
     </Tooltip>
   );

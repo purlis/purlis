@@ -289,7 +289,7 @@ fn a_repo_with_an_open_gap_reads_not_locked_in_its_forges_words() {
                 says: format!("No active {noun} protects every tag."),
                 accepted: false,
                 by_default: false,
-                key: gap_key(&Gap::TagsNotLocked),
+                key: gap_key(&Gap::TagsNotLocked).expect("a key"),
             }]
         );
     }

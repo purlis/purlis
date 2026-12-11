@@ -320,6 +320,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     "lock_shown",
     "lock_gap_accept",
     "lock_gap_withdraw",
+    // The day a repo's lock warning was seen (G12b, #9506): the window says so once it drew the
+    // Notice in a pane in sight, or the person dismissed it. A chat that could say so could keep
+    // the person from being warned.
+    "lock_warning_shown",
     // The browser sign-in to gitlab.com (#730, ADR 0077 §3): it opens the person's browser and
     // a loopback listener on this machine, and ends with a token in the keychain. No link
     // starts one or stops one.

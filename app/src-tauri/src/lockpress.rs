@@ -5,10 +5,12 @@
 //! a repo's lock row, and Withdraw on one the person accepted. **The one writer of the person's
 //! lock acceptances** (#9434, #9449): this file is the only one of the app that names
 //! [`accepted::press`], and its two commands are window-only (`WINDOW_ONLY`), so no chat, link or
-//! CLI path reaches them (`lock_acceptances_are_written_by_the_window_alone`).
+//! CLI path reaches them (`lock_acceptances_are_written_by_the_window_alone`). The press itself
+//! (`Press`, `pressed`, `pressed_now`) is private to this file (#9506): no other file of the app
+//! can write an acceptance by calling it with a key it made.
 //!
 //! A press names the gap by the key the row drew ([`crate::lockshown::gap_key`]), and the lock is
-//! read again first, as the row reads it: a gap that is no longer open (or no longer accepted),
+//! read again first, as the lock row reads it (the cache while fresh, else the forge): a gap that is no longer open (or no longer accepted),
 //! or that changed since it was drawn (another write deploy key, a widened ruleset), has another
 //! key, and the press is refused with words that say to look again. An acceptance is bound to the
 //! forge's own id of the repo: where that was not read ([`purlis_core::forge::lock::Facts::repo_id`]
@@ -33,7 +35,7 @@ pub struct LockGapPressed {
 
 /// What the person pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Press {
+enum Press {
     Accept,
     Withdraw,
 }
@@ -116,7 +118,7 @@ fn told_on_the_panes(held: &crate::planes::Held, rows: &[LockRow]) {
 /// `stores` at `now`, after the lock is read as the row reads it. Refused where the repo is not
 /// served, its id was not read, or the gap is not one the lock reads open (to accept) or the
 /// person accepted (to withdraw).
-pub(crate) fn pressed(
+fn pressed(
     served: &[Served],
     stores: &Stores,
     reads: &dyn LockReads,
@@ -145,7 +147,10 @@ pub(crate) fn pressed(
     };
     let named = |gaps: &[Gap]| {
         gaps.iter()
-            .find(|one| !one.accepted_by_default() && lockshown::gap_key(one) == gap.key)
+            .find(|one| {
+                !one.accepted_by_default()
+                    && lockshown::gap_key(one).as_deref() == Some(gap.key.as_str())
+            })
             .cloned()
     };
     let written = match press {

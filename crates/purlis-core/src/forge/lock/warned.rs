@@ -6,6 +6,11 @@
 //! window warns once per repo per day, and the chat goes on. This store is what keeps "once per
 //! day" across a restart of the app. See `docs/plane-format.md`, `lock-warned/<hash>.json`.
 //!
+//! **A day is used up only by a warning the person saw** (ruling of 2026-12-11, #9506): the
+//! window writes it when it draws the warning in a pane in sight, or when the person dismisses
+//! it ([`Warned::shown`]), never when a chat is given a route. A chat that closed first, or one
+//! a chat started that no one looked at, leaves the day's warning for the next chat.
+//!
 //! **Rebuildable**: a file lost, of another version or place, past its size, not JSON, or that is
 //! a link reads as never warned, which costs one more warning that day, never one fewer. No chat
 //! reads or writes it (`sandbox::kept_by_purlis`): one that wrote it could keep the person from
@@ -13,7 +18,6 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
 
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -42,10 +46,7 @@ struct File {
     day: Date,
 }
 
-/// One look-and-write at a time in this process, so two chats started at once warn once.
-static WARNING: Mutex<()> = Mutex::new(());
-
-/// **The warnings in `dir`**: nothing is made on disk until the first warning.
+/// **The warnings in `dir`**: nothing is made on disk until the first warning shown.
 #[derive(Debug, Clone)]
 pub struct Warned {
     dir: PathBuf,
@@ -57,20 +58,19 @@ impl Warned {
         Warned { dir: dir.into() }
     }
 
-    /// **Whether `place` is to be warned of on `today`**: true, and `today` kept, where it was
-    /// not warned of that day; false where it was. A file that cannot be read counts as never
-    /// warned; a warning that cannot be kept is still given (the error is the caller's to log),
-    /// so a store that fails warns more, never less.
-    pub fn first_today(&self, place: &Place, today: Date) -> (bool, io::Result<()>) {
-        let _one_at_a_time = WARNING.lock().unwrap_or_else(PoisonError::into_inner);
-        let warned = stored::read::<File>(&self.dir, place)
+    /// **Whether the person was warned of `place` on `today`**: it only reads. A file that cannot
+    /// be read counts as never warned, so a store that fails warns more, never less.
+    pub fn warned_on(&self, place: &Place, today: Date) -> bool {
+        stored::read::<File>(&self.dir, place)
             .ok()
             .flatten()
-            .is_some_and(|file| file.v == V && &file.place == place && file.day == today);
-        if warned {
-            return (false, Ok(()));
-        }
-        let kept = stored::write(
+            .is_some_and(|file| file.v == V && &file.place == place && file.day == today)
+    }
+
+    /// **The person was warned of `place` on `today`**: the window drew the warning in a pane in
+    /// sight, or the person dismissed it. The rest of that day's chats on it are not warned.
+    pub fn shown(&self, place: &Place, today: Date) -> io::Result<()> {
+        stored::write(
             &self.dir,
             place,
             &File {
@@ -78,8 +78,7 @@ impl Warned {
                 place: place.clone(),
                 day: today,
             },
-        );
-        (true, kept)
+        )
     }
 }
 
@@ -96,41 +95,37 @@ mod tests {
     }
 
     #[test]
-    fn a_repo_is_warned_of_once_a_day() {
+    fn a_repo_is_warned_of_once_a_day_once_shown() {
         let tmp = tempfile::tempdir().unwrap();
         let store = Warned::at(tmp.path());
-        assert!(store.first_today(&api(), day("2026-12-11")).0);
-        assert!(!store.first_today(&api(), day("2026-12-11")).0);
+        assert!(!store.warned_on(&api(), day("2026-12-11")));
+        // Asking keeps nothing.
+        assert!(!store.warned_on(&api(), day("2026-12-11")));
+        store.shown(&api(), day("2026-12-11")).unwrap();
+        assert!(store.warned_on(&api(), day("2026-12-11")));
         // Another repo is its own.
         let web = Place::github("github.com", "acme/web").unwrap();
-        assert!(store.first_today(&web, day("2026-12-11")).0);
-        // The next day warns again, once.
-        assert!(store.first_today(&api(), day("2026-12-12")).0);
-        assert!(!store.first_today(&api(), day("2026-12-12")).0);
+        assert!(!store.warned_on(&web, day("2026-12-11")));
+        // The next day warns again.
+        assert!(!store.warned_on(&api(), day("2026-12-12")));
     }
 
     #[test]
     fn once_a_day_holds_for_a_store_opened_again() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(
-            Warned::at(tmp.path())
-                .first_today(&api(), day("2026-12-11"))
-                .0
-        );
+        Warned::at(tmp.path())
+            .shown(&api(), day("2026-12-11"))
+            .unwrap();
         // What the app sees after a restart: the same folder, read anew.
-        assert!(
-            !Warned::at(tmp.path())
-                .first_today(&api(), day("2026-12-11"))
-                .0
-        );
+        assert!(Warned::at(tmp.path()).warned_on(&api(), day("2026-12-11")));
     }
 
     #[test]
     fn a_file_that_is_not_one_of_this_stores_reads_as_never_warned() {
         let tmp = tempfile::tempdir().unwrap();
         let store = Warned::at(tmp.path());
-        assert!(store.first_today(&api(), day("2026-12-11")).0);
+        store.shown(&api(), day("2026-12-11")).unwrap();
         std::fs::write(stored::file_of(tmp.path(), &api()), b"not json").unwrap();
-        assert!(store.first_today(&api(), day("2026-12-11")).0);
+        assert!(!store.warned_on(&api(), day("2026-12-11")));
     }
 }

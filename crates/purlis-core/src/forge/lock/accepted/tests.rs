@@ -125,18 +125,6 @@ fn a_repos_acceptances_are_its_own() {
 }
 
 #[test]
-fn a_withdrawn_acceptance_leaves_the_gap_open_again() {
-    let tmp = tempfile::tempdir().unwrap();
-    let store = Acceptances::at(tmp.path());
-    store.withdraw(&api()).unwrap();
-    store
-        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
-        .unwrap();
-    store.withdraw(&api()).unwrap();
-    assert_eq!(store.read(&api(), API).unwrap(), []);
-}
-
-#[test]
 fn a_gap_withdrawn_alone_reads_open_again_and_the_others_stay() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Acceptances::at(tmp.path());

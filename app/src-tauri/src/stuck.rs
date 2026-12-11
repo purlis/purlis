@@ -276,10 +276,19 @@ impl Noticed {
     }
 
     /// **Chat `chat`'s route was given `found`**, its repos whose lock is open (G12b): what it was
-    /// told of an earlier run's is replaced.
+    /// told of an earlier run's is replaced, but **a Notice it was given stays** (#9506): a
+    /// restart of its run on the same session is given the route again after the day's warning
+    /// was seen, and its pane keeps the Notice until the chat closes or the repo reads locked.
     pub fn lock_open(&self, chat: u32, found: Vec<crate::lockwarning::RepoUnlocked>) {
         self.tell_if_changed(chat, |said| {
-            said.unlocked = found.into_iter().map(|one| (one.key(), one)).collect();
+            said.unlocked = found
+                .into_iter()
+                .map(|mut one| {
+                    let key = one.key();
+                    one.warn |= said.unlocked.get(&key).is_some_and(|was| was.warn);
+                    (key, one)
+                })
+                .collect();
         });
     }
 
