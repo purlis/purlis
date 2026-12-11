@@ -348,6 +348,23 @@ describe("the Work view", () => {
     expect(states("work-acme/api#24")).toEqual(["PR #42 open", "CI failing"]);
     expect(states("work-team/app#5")).toEqual(["MR !7 open"]);
   });
+
+  it("says a GitLab chat's live state in GitLab's words (W17a, #740)", async () => {
+    core(LIVE_WORK);
+    render(<App />);
+    await opened();
+
+    const states = (testid: string) =>
+      Array.from(
+        screen.getByTestId(testid).querySelectorAll("[data-chat-state]"),
+        (badge) => badge.textContent,
+      );
+    expect(states("work-team/app#6")).toEqual(["Running"]);
+    expect(states("work-team/app#8")).toEqual(["Needs you"]);
+    expect(states("work-team/app#5")).toEqual(["MR !7 open"]);
+    expect(states("work-team/app#9")).toEqual(["MR !11 open", "Pipeline failed"]);
+    expect(screen.getByTestId("work-team/app#9")).not.toHaveTextContent(/PR #|CI failing/);
+  });
 });
 
 /** Opens issue 12's detail pane, and waits for its description, read from the forge. */

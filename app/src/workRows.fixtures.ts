@@ -123,9 +123,22 @@ export const UNREAD_WORK: WorkModel = {
 /** A workspace whose repos the forge answered for, with no item in any. */
 export const NO_WORK: WorkModel = { rows: [], open_total: 0, closed_total: 0, unread: [] };
 
+/** One issue of GitLab's `team/app`, as the model draws it; `over` changes any field. */
+function gitlabRow(number: number, over: Partial<WorkRow> = {}): WorkRow {
+  return workRow(number, {
+    key: `${APP}#${number}`,
+    repo: APP,
+    forge: "gitlab",
+    visibility: "private",
+    url: `https://gitlab.example.com/team/app/-/issues/${number}`,
+    ...over,
+  });
+}
+
 /**
  * **Each state a linked chat's card shows** (W15, #739), one row each: running, needs you, a pull
- * request open, CI failing on it, and a merge request open on GitLab.
+ * request open and CI failing on it on GitHub; and on GitLab (W17a, #740) the same in GitLab's
+ * words: running, needs you, a merge request open and its pipeline failed.
  */
 export const LIVE_WORK: WorkModel = {
   rows: [
@@ -145,19 +158,31 @@ export const LIVE_WORK: WorkModel = {
       title: "Fix the flaky upload",
       chats: [workChat(24, { name: "Red", branch: "24-ci-failing", request: 42, ci_red: true })],
     }),
-    {
-      ...workRow(5, {
-        key: `${APP}#5`,
-        repo: APP,
-        forge: "gitlab",
-        title: "Rename the settings page",
-        visibility: "private",
-        url: "https://gitlab.example.com/team/app/-/issues/5",
-        chats: [workChat(25, { name: "Merges", branch: "5-merge-request-open", request: 7 })],
-      }),
-    },
+    gitlabRow(5, {
+      title: "Rename the settings page",
+      chats: [workChat(25, { name: "Merges", branch: "5-merge-request-open", request: 7 })],
+    }),
+    gitlabRow(6, {
+      title: "Trim the release notes",
+      chats: [workChat(26, { name: "Writes", branch: "6-running", running: true })],
+    }),
+    gitlabRow(8, {
+      title: "Pick the icon set",
+      chats: [workChat(28, { name: "Waits", branch: "8-needs-you", needs_you: true })],
+    }),
+    gitlabRow(9, {
+      title: "Mend the nightly build",
+      chats: [
+        workChat(29, {
+          name: "Broken",
+          branch: "9-pipeline-failed",
+          request: 11,
+          ci_red: true,
+        }),
+      ],
+    }),
   ],
-  open_total: 5,
+  open_total: 8,
   closed_total: 0,
   unread: [],
 };

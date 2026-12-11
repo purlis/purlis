@@ -9,6 +9,8 @@
  *
  * **W15** (#739) adds Start a chat on this, on an open issue's row, and each state a linked chat's
  * card shows: running, needs you, a pull request open, CI failing and a merge request open.
+ * **W17a** (#740) draws each on GitLab too, in GitLab's words: running, needs you, a merge request
+ * open and its pipeline failed.
  */
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -235,3 +237,15 @@ export const ChatCiFailing: Story = cardState("Fix the flaky upload", [
 
 /** A linked chat on GitLab, whose branch has a merge request open: said in GitLab's words. */
 export const ChatMergeRequestOpen: Story = cardState("Rename the settings page", ["MR !7 open"]);
+
+/** A linked chat on GitLab whose turn is in flight. */
+export const GitLabChatRunning: Story = cardState("Trim the release notes", ["Running"]);
+
+/** A linked chat on GitLab in the needs-you queue. */
+export const GitLabChatNeedsYou: Story = cardState("Pick the icon set", ["Needs you"]);
+
+/** A linked chat on GitLab whose merge request's pipeline failed: GitLab's words, never CI's. */
+export const GitLabChatPipelineFailed: Story = cardState("Mend the nightly build", [
+  "MR !11 open",
+  "Pipeline failed",
+]);
