@@ -134,23 +134,31 @@ impl Drop for Turn {
 /// `Ok(None)` when the lock file is out of reach (no data home, or its folder can't be made or
 /// opened: a sandboxed chat's own `purlis change`): the caller then takes its turn on
 /// `changes/`, which [`let_go`] takes as well. A link, a folder or anything else that is no
-/// plain file with one name at the lock's name is refused, never followed.
+/// plain file with one name at the lock's name is refused, never followed. Each drop back to
+/// `changes/` is logged in one line, so the app's own (no data home, EACCES, EMFILE, ENOSPC)
+/// is seen.
 #[cfg(unix)]
 pub(super) fn turn(plane: &Path, ws: &str) -> Result<Option<Turn>, String> {
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
-    let Ok(path) = file_for(plane, ws).map(|note| note.with_extension("lock")) else {
-        return Ok(None);
+    let out_of_reach = |why: &dyn std::fmt::Display| {
+        tracing::warn!(
+            "purlis: the turn on workspace {ws}'s changes is taken on changes/ instead: {why}"
+        );
+        Ok(None)
+    };
+    let path = match file_for(plane, ws) {
+        Ok(note) => note.with_extension("lock"),
+        Err(e) => return out_of_reach(&e),
     };
     let Some(dir) = path.parent() else {
-        return Ok(None);
+        return out_of_reach(&"the lock file has no folder");
     };
-    if std::fs::DirBuilder::new()
+    if let Err(e) = std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .is_err()
     {
-        return Ok(None);
+        return out_of_reach(&format_args!("{} could not be made: {e}", dir.display()));
     }
     let not_plain = || {
         format!(
@@ -171,7 +179,9 @@ pub(super) fn turn(plane: &Path, ws: &str) -> Result<Option<Turn>, String> {
         Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::EISDIR)) => {
             return Err(not_plain());
         }
-        Err(_) => return Ok(None),
+        Err(e) => {
+            return out_of_reach(&format_args!("{} could not be opened: {e}", path.display()));
+        }
     };
     let meta = file
         .metadata()
@@ -181,7 +191,9 @@ pub(super) fn turn(plane: &Path, ws: &str) -> Result<Option<Turn>, String> {
     }
     match crate::rewrite::in_turn(std::os::fd::AsFd::as_fd(&file), TURN_WAIT) {
         crate::rewrite::Waited::Taken => Ok(Some(Turn(file))),
-        crate::rewrite::Waited::Unlockable => Ok(None),
+        crate::rewrite::Waited::Unlockable => {
+            out_of_reach(&format_args!("{} can't be locked", path.display()))
+        }
         crate::rewrite::Waited::Busy => Err(format!(
             "the changes of workspace {ws} are busy: another of purlis's writers has held their \
              turn for over {} seconds, so nothing was done. Try again once it lets go",
@@ -296,8 +308,10 @@ fn read_no_link(path: &Path) -> std::io::Result<String> {
 /// All of it is read in the workspace's turn ([`turn`]), which purlis's own writers of a record
 /// and of a log line take too ([`store::write`], `store::append_line`), and under the
 /// `changes/` store's lock ([`crate::held::Store::lock`]), which a writer out of the turn's
-/// reach takes instead, so none of them writes between the reads and the remove. A lock file
-/// out of reach refuses the delete: the change is kept. Anything
+/// reach takes instead, so none of them writes between the reads and the remove. `changes/` is
+/// taken first and the turn only then: a chat can hold `changes/`, and a delete waiting on it
+/// with the turn held would hold up every writer of purlis's meanwhile. A lock file out of
+/// reach refuses the delete: the change is kept. Anything
 /// that can't be read keeps the record: `Ok(None)` when it was kept, `Err` (also kept) when the
 /// store refused. Whether a request is still open for the branch is not asked: that is the
 /// forge's, and a branch purlis deletes has reached its base. `Ok(Some(line))` names what went,
@@ -341,10 +355,11 @@ fn let_go_noted(
     let Some(changes) = store::held_changes(plane, ws)? else {
         return Ok(None);
     };
+    // `changes/` first, which a chat can hold: never wait on it in the turn.
+    let _writer_out_of_reach = changes.lock()?;
     let _turn = turn(plane, ws)?.ok_or_else(|| {
         "the turn on the workspace's changes could not be taken, so the change is kept".to_owned()
     })?;
-    let _writer_out_of_reach = changes.lock()?;
     let name = format!("{slug}.json");
     let Some(text) = changes.read_raw(&name)? else {
         return Ok(None);

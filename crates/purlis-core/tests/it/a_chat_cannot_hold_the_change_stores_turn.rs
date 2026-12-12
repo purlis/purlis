@@ -26,6 +26,10 @@ const A_MOMENT: Duration = Duration::from_millis(400);
 /// Past the wait for a lock, for what is expected to end.
 const ENDS: Duration = Duration::from_secs(30);
 
+/// Well below the 5 s a writer waits for a lock: a write that waited out a lock's whole wait
+/// takes longer.
+const PROMPTLY: Duration = Duration::from_secs(2);
+
 fn record(slug: &str, repo: &str) -> Record {
     let mut record = Record::new(slug, "Fix it", "Fixture", "2026-12-12T10:00:00+00:00");
     record.members.push(Member {
@@ -122,12 +126,59 @@ fn a_writer_out_of_the_locks_reach_takes_its_turn_on_changes() {
     std::fs::remove_dir_all(folder).unwrap();
     std::fs::write(folder, "").unwrap();
     store::write(&f.plane, &f.ws, &record("other", &f.repo)).expect("it still writes");
+    let answer = started::let_go(&f.plane, &f.ws, &f.repo, "other");
+    assert!(answer.is_err(), "the notes out of reach: {answer:?}");
+    assert!(store::exists(&f.plane, &f.ws, "other"), "the change is kept");
     let delete = kept_locked(&store::dir(&f.plane, &f.ws));
     let (plane, ws, third) = (f.plane.clone(), f.ws.clone(), record("third", &f.repo));
     let written = meanwhile(move || store::write(&plane, &ws, &third).map_err(|e| e.to_string()));
     assert!(written.recv_timeout(A_MOMENT).is_err(), "the write waits");
     drop(delete);
     written.recv_timeout(ENDS).unwrap().unwrap();
+}
+
+/// A chat keeping `changes/` locked holds up the delete of a start's change, which then
+/// keeps it, but never through the delete purlis's writers: the delete waits on `changes/`
+/// before it takes the turn, never with the turn held.
+#[test]
+fn a_delete_waiting_on_changes_holds_up_no_write() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    started(&f, "lane");
+    let the_chats = kept_locked(&store::dir(&f.plane, &f.ws));
+    let (plane, ws, repo) = (f.plane.clone(), f.ws.clone(), f.repo.clone());
+    let let_go = meanwhile(move || started::let_go(&plane, &ws, &repo, "lane"));
+    assert!(let_go.recv_timeout(A_MOMENT).is_err(), "the delete waits");
+
+    let (plane, ws, other) = (f.plane.clone(), f.ws.clone(), record("other", &f.repo));
+    let written = meanwhile(move || store::write(&plane, &ws, &other).map_err(|e| e.to_string()));
+    let answer = written.recv_timeout(PROMPTLY);
+
+    assert!(
+        matches!(answer, Ok(Ok(_))),
+        "the write is held up by the delete: {answer:?}"
+    );
+    let gone = let_go.recv_timeout(ENDS).unwrap();
+    drop(the_chats);
+    assert!(gone.is_err(), "the delete gives up: {gone:?}");
+    assert!(store::exists(&f.plane, &f.ws, "lane"), "the change is kept");
+}
+
+/// A lock file that can't be opened (EACCES) where the notes still read: a writer takes its
+/// turn on `changes/`, and the delete is refused, keeping the change.
+#[test]
+fn a_lock_file_that_cannot_be_opened_keeps_a_starts_change() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let lock = started(&f, "lane").with_extension("lock");
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    store::write(&f.plane, &f.ws, &record("other", &f.repo)).expect("it still writes");
+    let answer = started::let_go(&f.plane, &f.ws, &f.repo, "lane");
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    assert!(answer.is_err(), "{answer:?}");
+    assert!(store::exists(&f.plane, &f.ws, "lane"), "the change is kept");
 }
 
 #[test]

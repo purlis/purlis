@@ -2135,7 +2135,8 @@ and its tab says so (#3787).
   turn, so no write lands between the delete's reads and its remove. It is here, where no chat
   reaches, and not on `changes/`, which a chat can open and keep locked to make the person's
   Push or land fail. A writer that can't reach it (a sandboxed chat's own `purlis change`) takes
-  its turn on `changes/` instead, which the delete takes as well. A link, a folder or anything
+  its turn on `changes/` instead, which the delete takes as well, before the turn: a delete
+  waiting on a `changes/` a chat holds never holds the turn meanwhile. A link, a folder or anything
   else at its name is refused, never followed. Same tier as the notes; deleting it costs
   nothing.
 
