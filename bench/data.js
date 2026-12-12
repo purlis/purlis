@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797062007087,
+  "lastUpdate": 1797063340507,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76146,6 +76146,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8865175,
             "unit": "ms",
             "extra": "median of 5 runs: 100.730, 101.775, 101.887, 101.919, 101.945 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0de1797a5de1bc7864341eadefcc944c058996ac",
+          "message": "D2a: codeTries can be read, set and reset from the Pool page and the CLI (#9346) (#9500)\n\n* D2a: codeTries is a pool-code.json key, set and reset per key, with a measured record (#9346)\n\nThe core: CODE_TRIES (1-10, default and safe value 3) with its help, choices and\nmeasured record; set and reset_key, the first writes of pool-code.json, made\nunder runners.json.lock; every key's record checked from the first key (R-036).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a: purlis pool code <pool> <key> <value>, and <key> --reset for one key (#9346)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a: the Code group's Most tries of a code send, its stories, and the plane format's codeTries (#9346)\n\nThe window: pool_code_set (set, or null to reset one key), the Code group's\nsettings rows before its limits, and a select of 1-10 with Reset in the\nhouse SettingRow and Choice. bindings.ts and uiRpc.ts as tauri-specta writes\nthem. Stories for its default, a pick from the keyboard, a value set, one that\ncould not be read, and a refused save.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a: formatting, and the could-not-be-read story names each place its words are (#9346)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a: the Code group's story baselines as the stories run drew them, and two stories wait for the list to close (#9346)\n\nBaselines for the nine Code stories whose pictures this run drew: the six\nthe new row changed and three new. CodeTriesPicked and CodeTriesSaveRefused\nnow wait for the select's list to go before their picture, which the run\nhad caught still open; their baselines come from the next run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a: baselines for the two stories that now wait for the list, and the Code stories' WebKit light cell (#9346)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a: the last two cells of the list stories' baselines (#9346)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a review: codeTries' record is stated, not measured; the row's origin is typed and said in a sentence; saves chain; --help after a key (#9346)\n\n- The measured record says stated, not measured, and names P0b (#9340, #9341) for the number.\n- PoolCodeSettingRow carries a typed origin (default, you, unread, file_unreadable) in place of\n  set, from and resettable; the window words it once.\n- The Code group's saves run one after another and only the newest answer shows; picking the\n  shown value of an unread key writes it; an unreadable file puts the list out of reach.\n- pool_limits attaches the settings to the Code group by its id, and a test reads the real page.\n- purlis pool code <pool> <key> --help is help; tests for an in-chat key reset and the safe value\n  among the choices; no_record lives in the tests; stale text in the tests' header and ADR 0067.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a review: the Code group's baselines as the stories run drew them, with the typed origin's sentence and the new help (#9346)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n* D2a review: the last 33 cells of the Code group's baselines (#9346)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J6YDTJDRXZ507TJ4ZQG11S\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T07:31:33Z",
+          "tree_id": "6d6daf8963cb3c839e4144503ebcf0b16c6489c9",
+          "url": "https://github.com/purlis/purlis/commit/0de1797a5de1bc7864341eadefcc944c058996ac"
+        },
+        "date": 1797063323445,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5786025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.571, 0.579, 0.585, 0.614 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.356604,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.352, 16.357, 16.404, 16.478 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.097847,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.671, 101.068, 101.098, 101.127, 101.601 ms"
           }
         ]
       }
