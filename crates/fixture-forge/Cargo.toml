@@ -1,0 +1,39 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "fixture-forge"
+description = "A forge on this machine's loopback for tests: git http-backend behind https with its own CA; a test's dev-dependency only, never in a build that ships"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# `tools/release-features.mjs` fails if a build that ships resolves this crate: it is asked for
+# from `[dev-dependencies]` only (B1, #9339).
+[dependencies]
+# The checked address only a test build makes (`forge::fetchaddress`), and the fork lock the
+# forge's `git` runs under.
+purlis-core.workspace = true
+# TLS and the CA, each the version and features purlis-core takes, so they add no crate to the
+# tree and no licence to review.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+# A certificate's validity as rcgen takes it (`OffsetDateTime`): the version rcgen builds on, so
+# it adds no crate to the tree.
+time = { version = "0.3", default-features = false, features = ["std"] }
+# A request's head, parsed by the standard parser rather than by hand. The version purlis-core takes.
+httparse = "1"
+# A request body git gzipped, read for its wants. The version purlis-core takes.
+flate2 = "1"
+serde_json.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+# Fenced, so this crate's own tests are a test build that `FetchAddress::fixture` answers.
+purlis-core = { workspace = true, features = ["fenced"] }
+
+[lints]
+workspace = true
