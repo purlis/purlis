@@ -521,6 +521,8 @@ impl FakeForge {
             "squash_option": "default_off",
             // The default pipeline file, `.gitlab-ci.yml`, as GitLab names it for a new project.
             "ci_config_path": "",
+            // GitLab's answer for a project with Auto DevOps off, as the fake's always is.
+            "auto_devops_enabled": false,
             "only_allow_merge_if_pipeline_succeeds": false,
             "remove_source_branch_after_merge": false,
             "permissions": {"project_access": {"access_level": level, "notification_level": 3}, "group_access": Value::Null},
