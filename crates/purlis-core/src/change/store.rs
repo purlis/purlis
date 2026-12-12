@@ -161,8 +161,13 @@ pub(crate) fn append_line(
         contain::writable(plane, &path).ok()?;
         let changes = held(plane, ws, crate::held::Make::All).ok()??;
         // In turn with a start's change being let go of (#9505): no line lands between its
-        // read of the logs and its remove.
-        let _turn = changes.lock().ok()?;
+        // read of the logs and its remove. On the lock file no chat can hold (#9518), or on
+        // `changes/` where that is out of reach.
+        let turn = super::started::turn(plane, ws).ok()?;
+        let _on_changes = match &turn {
+            Some(_) => None,
+            None => Some(changes.lock().ok()?),
+        };
         let mut held = changes.sub(below.first()?, true).ok()??;
         for dir in below.iter().skip(1) {
             held = held.sub(dir, true).ok()??;
@@ -220,8 +225,13 @@ pub fn write(plane: &Path, ws: &str, record: &Record) -> Result<PathBuf, WriteEr
             .map_err(WriteError::Plane)?
             .ok_or_else(|| WriteError::Plane(format!("could not make {}", path.display())))?;
         // In turn with a start's change being let go of (#9505): no write lands between its
-        // read of the record and its remove.
-        let _turn = store.lock().map_err(WriteError::Plane)?;
+        // read of the record and its remove. On the lock file no chat can hold (#9518), or on
+        // `changes/` where that is out of reach.
+        let turn = super::started::turn(plane, ws).map_err(WriteError::Plane)?;
+        let _on_changes = match &turn {
+            Some(_) => None,
+            None => Some(store.lock().map_err(WriteError::Plane)?),
+        };
         store
             .replace(
                 &format!("{}.json", record.change),

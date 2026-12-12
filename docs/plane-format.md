@@ -2150,11 +2150,22 @@ and its tab says so (#3787).
   only when a line here names that change and member, the record is still byte for byte the
   bytes the line's hash was taken of, and no line of the landing log
   (`workspaces/<ws>/changes/log/*.jsonl`) or of pending landings (`log/pending/*.jsonl`) names
-  the change in its `change` field, whatever its other fields. All of that is read under the
-  `changes/` store's lock, which purlis's writers of a record and of a log line take too.
+  the change in its `change` field, whatever its other fields. All of that is read in the
+  workspace's turn (below) and under the `changes/` store's lock.
   **Anything unreadable keeps the record:** no data home, this file or a log that can't be read
-  whole (a torn append that is not UTF-8 among them), a log line that is not JSON, a hold or
-  containment that refuses. Off Unix no change is let go of.
+  whole (a torn append that is not UTF-8 among them), a log line that is not JSON, an entry
+  named as a log that is not a plain file with one name (a link, a hard link, a FIFO, a
+  folder), a hold or containment that refuses. Off Unix no change is let go of.
+- **The turn, `change-starts/<hash>.lock`** (#9518): an empty file beside the notes, of the same
+  `<hash>`, 0600, on which purlis's writers of a record (`change::store::write`) and of a landing
+  or pending log line (`store::append_line`), and the delete above, take an exclusive `flock` in
+  turn, so no write lands between the delete's reads and its remove. It is here, where no chat
+  reaches, and not on `changes/`, which a chat can open and keep locked to make the person's
+  Push or land fail. A writer that can't reach it (a sandboxed chat's own `purlis change`) takes
+  its turn on `changes/` instead, which the delete takes as well, before the turn: a delete
+  waiting on a `changes/` a chat holds never holds the turn meanwhile. A link, a folder or anything
+  else at its name is refused, never followed. Same tier as the notes; deleting it costs
+  nothing.
 
 | Field | Type | Required / default | Meaning | Status | Source |
 |---|---|---|---|---|---|
