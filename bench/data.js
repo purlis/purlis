@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797063340507,
+  "lastUpdate": 1797063550950,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76188,6 +76188,48 @@ window.BENCHMARK_DATA = {
             "value": 101.097847,
             "unit": "ms",
             "extra": "median of 5 runs: 100.671, 101.068, 101.098, 101.127, 101.601 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e3f00e643705b873f85243993d80a50da2d5803d",
+          "message": "Code to runners: a take that died between checkout and restore restores the snapshot on the next take (D3) (#9529)\n\n* Code to runners D3: a take that died before its restore, as a test (red)\n\nA test-only seam kills a take between checkout and restore; the next start\nmust end with the snapshot's work in the tree (R-051, #9350).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3: HEAD is born only once the snapshot is back (green)\n\ncheck_out_fresh writes the branch's tree with read-tree, puts the snapshot's\nuncommitted work back, and points HEAD at the branch last. A take that dies\nbetween the two leaves HEAD unborn, so the next take checks out and restores\nagain (R-051, #9350).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3: changelog fragment\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T07:35:38Z",
+          "tree_id": "6187c5b19d7d51fa717c40ff73da98f41cebc56d",
+          "url": "https://github.com/purlis/purlis/commit/e3f00e643705b873f85243993d80a50da2d5803d"
+        },
+        "date": 1797063541991,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5225995000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.501, 0.512, 0.523, 0.523, 0.535 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.302217499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.058, 16.143, 16.302, 16.442, 16.459 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.35665449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.564, 101.126, 101.357, 101.575, 101.996 ms"
           }
         ]
       }
