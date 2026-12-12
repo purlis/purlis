@@ -94,7 +94,14 @@ export const GATES = [
     id: "outcome-bars",
     type: "textarea",
     label: "Outcome bars of the features shipped (QA-16)",
-    names: ["SD-2", "ADR 0067", "HP-5", '"built", not "done"'],
+    names: [
+      "SD-2",
+      "ADR 0067",
+      "HP-5",
+      "FW-9",
+      "node tools/work-start-bar.mjs",
+      '"built", not "done"',
+    ],
   },
   {
     id: "notes-gate",
