@@ -163,6 +163,7 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
             login: "the-person".to_owned(),
             id: 1,
         },
+        passing: false,
         read: Ok(Protection {
             repo_id: API,
             default_branch: "main".to_owned(),

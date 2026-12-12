@@ -49,7 +49,8 @@
 //! not ([`crate::toolgate`]). **Not here yet**: a line whose request cannot be read (a raw API
 //! call, a merge with no number) is refused with no ask.
 //!
-//! In memory only, in the app: a relaunch holds none, and the chat's next try asks again.
+//! In memory only, in the app: a relaunch holds none, and the chat's next try asks again. A
+//! request found in a merge queue outlives its ask and a relaunch ([`crate::mergequeued`], #9491).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -865,14 +866,20 @@ pub enum Ruleset {
     /// The lock could not be read, in these words, or was not read in time ([`LATE`]). Never
     /// read as none.
     Unknown(String),
+    /// **The lock could not be read just now, in these words, and may be later** (#9491): the
+    /// forge did not answer, or failed on its own side. Shown as [`Ruleset::Unknown`] is, and
+    /// read again by the watch.
+    NotYet(String),
 }
 
 /// What a fact the forge did not give in time is unknown by, in these words.
 pub const LATE: &str = "the forge did not say in time";
 
-/// **The digest of the gaps `facts` name** (#9480): every gap of the lock, open or accepted, in
-/// their own order, so any change to them is another digest. Empty where the lock cannot be
-/// read: [`Ruleset::Unknown`] says why.
+/// **The digest of the gaps `facts` name** (#9480): every gap of the lock, open or accepted,
+/// sorted as they are written out, so the order the forge lists them in makes no other digest and
+/// any change to them does. Each is written with the names it shows as well as its ids, so a
+/// rename of a ruleset or an actor is another digest too and asks the person again, the safe
+/// direction. Empty where the lock cannot be read: [`Ruleset::Unknown`] says why.
 pub fn gaps_digest(facts: &crate::forge::lock::Facts) -> String {
     use crate::forge::lock::LockState;
     use sha2::Digest;
@@ -903,11 +910,16 @@ pub enum Seen {
 }
 
 impl Ruleset {
-    /// **Whether the lock is still to be read** (#9480): it was not read in time ([`LATE`]), or
-    /// a read left it unread ([`LOCK_NOT_READ`]). The watch reads only such a lock; the lock's
-    /// own words of why it cannot be read are not read again by it.
+    /// **Whether the lock is still to be read** (#9480): it was not read in time ([`LATE`]), a
+    /// read left it unread ([`LOCK_NOT_READ`]), or its read failed in a way that may pass by
+    /// itself ([`Ruleset::NotYet`], #9491). The watch reads only such a lock; one the forge
+    /// refuses the sign-in is not read again by it.
     pub fn still_to_read(&self) -> bool {
-        matches!(self, Ruleset::Unknown(why) if why == LATE || why == LOCK_NOT_READ)
+        match self {
+            Ruleset::Unknown(why) => why == LATE || why == LOCK_NOT_READ,
+            Ruleset::NotYet(_) => true,
+            Ruleset::Protects | Ruleset::None => false,
+        }
     }
 
     /// The state this read gives, as a row shows it.
@@ -915,7 +927,7 @@ impl Ruleset {
         match self {
             Ruleset::Protects => Seen::Protects,
             Ruleset::None => Seen::None,
-            Ruleset::Unknown(_) => Seen::Unknown,
+            Ruleset::Unknown(_) | Ruleset::NotYet(_) => Seen::Unknown,
         }
     }
 }
@@ -1048,10 +1060,13 @@ pub fn read_with(
                 &path,
                 std::slice::from_ref(&base),
             );
-            (
-                crate::forge::lock::covers_branch(&facts, &base),
-                gaps_digest(&facts),
-            )
+            let covered = match crate::forge::lock::covers_branch(&facts, &base) {
+                Ok(true) => Ruleset::Protects,
+                Ok(false) => Ruleset::None,
+                Err(why) if facts.passing => Ruleset::NotYet(why),
+                Err(why) => Ruleset::Unknown(why),
+            };
+            (covered, gaps_digest(&facts))
         })
     });
     let checks = checks
@@ -1059,9 +1074,8 @@ pub fn read_with(
         .unwrap_or_else(|_| crate::forge::checks::Checks::unknown(late));
     let (ruleset, gaps) = match ruleset.map(|read| read.recv_timeout(left())) {
         None => (Ruleset::Unknown(LOCK_NOT_READ.to_owned()), String::new()),
-        Some(Ok((Ok(true), gaps))) => (Ruleset::Protects, gaps),
-        Some(Ok((Ok(false), gaps))) => (Ruleset::None, gaps),
-        Some(Ok((Err(why), _))) => (Ruleset::Unknown(why), String::new()),
+        Some(Ok(read @ (Ruleset::Protects | Ruleset::None, _))) => read,
+        Some(Ok((unread, _))) => (unread, String::new()),
         Some(Err(_)) => (Ruleset::Unknown(late.to_owned()), String::new()),
     };
     let approved_by = match (
@@ -1371,6 +1385,9 @@ pub struct Waits {
     /// **The press of the ask that is at the forge now** (#9023), where one is: the ask stays
     /// listed, and a second press answers [`NotMerged::Performing`] instead of finding no ask.
     pub performing: Option<Running>,
+    /// The gaps ([`Facts::gaps`]) of the first lock read this ask showed, empty until one was:
+    /// what [`Waits::lock_changed`] compares with.
+    pub first_gaps: String,
 }
 
 /// **A press at the forge** (#9156).
@@ -1444,6 +1461,15 @@ pub enum Reread {
 }
 
 impl Waits {
+    /// **Whether the repo's lock has other gaps now than the first this ask showed** (#9491): the
+    /// base may be covered as it was, so the row's sentence about it is the same, and this is what
+    /// says why the person is asked again. No where the lock is not read now.
+    pub fn lock_changed(&self) -> bool {
+        !self.facts.gaps.is_empty()
+            && !self.first_gaps.is_empty()
+            && self.facts.gaps != self.first_gaps
+    }
+
     /// The ask shows `facts`, unless they were read before what it shows (Q269); where they
     /// show otherwise, the person was not asked of them.
     fn replace(&mut self, facts: Facts) {
@@ -1452,6 +1478,9 @@ impl Waits {
         }
         if !self.facts.shows_as(&facts) {
             self.asked = false;
+        }
+        if self.first_gaps.is_empty() {
+            self.first_gaps.clone_from(&facts.gaps);
         }
         self.facts = facts;
     }
@@ -1562,6 +1591,10 @@ pub struct Holds {
     ended: Mutex<Vec<u32>>,
 }
 
+/// **What the watch asks the forge of one chat's ask**, by its session and key: the request as it
+/// stands now and its facts, or nothing where they cannot be read ([`Holds::watch`]).
+pub type AsksRead<'a> = dyn Fn(u32, &MergeKey) -> Option<(MergeKey, Facts)> + 'a;
+
 impl Holds {
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Waits>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1636,6 +1669,7 @@ impl Holds {
         held.push(Waits {
             session,
             key,
+            first_gaps: facts.gaps.clone(),
             facts,
             act,
             pin,
@@ -1706,6 +1740,7 @@ impl Holds {
         held.push(Waits {
             session,
             key: now,
+            first_gaps: facts.gaps.clone(),
             facts,
             act,
             pin,
@@ -1842,10 +1877,13 @@ impl Holds {
     /// Where it has, the ask goes, and its chat's slot with it, and is said
     /// [`Watched::Settled`], and nothing is merged or queued: the watch only reads. Where it says
     /// open, or nothing, `read` is asked as before, so a head that moved is still asked again.
+    ///
+    /// Each is asked of one chat's ask, by its session and key (#9491): two chats may ask about
+    /// one request at one head, and each ask keeps the facts it shows.
     pub fn watch(
         &self,
-        landed: &dyn Fn(&MergeKey) -> Option<crate::forge::pr::Landing>,
-        read: &dyn Fn(&MergeKey) -> Option<(MergeKey, Facts)>,
+        landed: &dyn Fn(u32, &MergeKey) -> Option<crate::forge::pr::Landing>,
+        read: &AsksRead<'_>,
     ) -> Vec<Watched> {
         let mut watched = Vec::new();
         let waiting = self.lock().clone();
@@ -1855,7 +1893,7 @@ impl Holds {
                 continue;
             }
             if let Some(landing @ (Landing::Queued | Landing::Merged | Landing::Closed)) =
-                landed(&one.key)
+                landed(one.session, &one.key)
             {
                 let mut held = self.lock();
                 let before = held.len();
@@ -1873,7 +1911,7 @@ impl Holds {
                 }
                 continue;
             }
-            let Some((now, facts)) = read(&one.key) else {
+            let Some((now, facts)) = read(one.session, &one.key) else {
                 continue;
             };
             let same = now == one.key;

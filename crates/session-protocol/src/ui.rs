@@ -442,6 +442,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "view_held_merge",
     "merge_held_request",
     "dont_merge_held_request",
+    // Stop waiting on a request last seen in a merge queue (#9491): a chat that pressed it could
+    // then move the base the person's press queued it into.
+    "stop_waiting_for_queued_merge",
     // Press and Don't on a tag, release, CI-file push or fork a chat asked for (ADR 0128 D8): the
     // app performs it with the person's own sign-in on the press of the window alone, twice. No
     // chat answers its own ask.
@@ -1775,6 +1778,9 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "projects_handed",
     "quit",
     "quit_cancelled",
+    // The requests last seen in a merge queue that the forge does not say of (#9491): what the
+    // window's Notice starts from.
+    "queued_merges_unread",
     "reachable_repos",
     "recent_planes",
     "relaunch_ask",

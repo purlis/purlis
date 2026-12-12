@@ -593,11 +593,10 @@ fn the_watch_skips_a_row_whose_press_is_at_the_forge() {
     asked_once_more(&holds, &key_at(HEAD));
     let mut watched = None;
     let (first, listed) = failing_press_with(&holds, |holds| {
-        watched = Some(
-            holds.watch(&|_| Some(purlis_core::forge::pr::Landing::Merged), &|_| {
-                panic!("a performing row is not read")
-            }),
-        );
+        watched = Some(holds.watch(
+            &|_, _| Some(purlis_core::forge::pr::Landing::Merged),
+            &|_, _| panic!("a performing row is not read"),
+        ));
     });
     assert_eq!(watched, Some(Vec::new()), "the watch said nothing of it");
     assert!(matches!(first, Err(NotMerged::Forge(_))), "{first:?}");
@@ -694,11 +693,11 @@ fn a_press_that_starts_after_the_watch_looked_is_not_settled_by_the_watch() {
         asked_once_more(&holds, &key_at(HEAD));
         let pressing = Mutex::new(None);
         let watched = holds.watch(
-            &|_| {
+            &|_, _| {
                 *pressing.lock().unwrap() = Some(press_held_at_the_forge(&holds));
                 Some(landing)
             },
-            &|_| None,
+            &|_, _| None,
         );
         let listed = holds.every().len();
         let (release, press) = pressing.into_inner().unwrap().expect("pressed");
