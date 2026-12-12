@@ -44,23 +44,49 @@ pub const TRANSFER_WITHIN: Duration = Duration::from_secs(600);
 pub const CODE_TRANSFER_LOG: &str = "purlis::code_transfer";
 
 /// **How many bytes are free at a folder**, where that can be read (#9345): what a host measures
-/// a send of code against ([`Hosting::measuring_free_space_with`]).
-pub type FreeSpace = std::sync::Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+/// a send of code against, which a test stands in.
+pub(crate) type FreeSpace = std::sync::Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
+/// How many bytes the file system holding `folder` has free for this user, where it says, read
+/// as `purlis_core::measure::volume` reads it: `statfs` on macOS, whose `statvfs` keeps its
+/// counts in 32 bits and wraps above 16 TiB, and `statvfs` elsewhere on Unix.
+#[cfg(target_os = "macos")]
+pub(crate) fn free_at(folder: &Path) -> Option<u64> {
+    let stats = nix::sys::statfs::statfs(folder).ok()?;
+    free_of(
+        stats.blocks_available(),
+        stats.blocks(),
+        u64::from(stats.block_size()),
+    )
+}
 
 /// How many bytes the file system holding `folder` has free for this user, where it says.
+#[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn free_at(folder: &Path) -> Option<u64> {
-    // The counts are `u32` on macOS and `u64` on Linux: the conversion is needed on one alone.
-    #[cfg(unix)]
-    #[allow(clippy::useless_conversion)]
-    {
-        let stats = nix::sys::statvfs::statvfs(folder).ok()?;
-        u64::from(stats.blocks_available()).checked_mul(u64::from(stats.fragment_size()))
+    let stats = nix::sys::statvfs::statvfs(folder).ok()?;
+    free_of(
+        stats.blocks_available(),
+        stats.blocks(),
+        stats.fragment_size(),
+    )
+}
+
+/// How many bytes the file system holding `folder` has free: not read off Unix.
+#[cfg(not(unix))]
+pub(crate) fn free_at(folder: &Path) -> Option<u64> {
+    let _ = folder;
+    None
+}
+
+/// The free bytes of a file system that says `available` of its `total` blocks of `block`
+/// bytes are free.
+/// None where it says it has no blocks at all, or blocks of no size: a mount that does not
+/// answer, whose 0 would refuse every send `no_room` (review of #9526).
+fn free_of(available: u64, total: u64, block: u64) -> Option<u64> {
+    if total == 0 || block == 0 {
+        return None;
     }
-    #[cfg(not(unix))]
-    {
-        let _ = folder;
-        None
-    }
+    available.checked_mul(block)
 }
 
 /// **How a host moves code in a repository of a project it keeps** (#2046): the binary's.

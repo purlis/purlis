@@ -117,14 +117,34 @@ pub enum Base {
     Objects,
 }
 
-fn missing_base_said(reason: Base, oids: &[String]) -> String {
-    let named = oids.join(", ");
-    match reason {
-        Base::Prerequisite => format!(
+/// How many commits a missing base's sentence names: [`Refused::MissingBase`]'s `oids` carry
+/// every one.
+const BASES_NAMED: usize = 2;
+
+pub(crate) fn missing_base_said(reason: Base, oids: &[String]) -> String {
+    let named = match oids {
+        [one] => one.clone(),
+        _ => {
+            let first = oids[..oids.len().min(BASES_NAMED)].join(", ");
+            let more = oids.len().saturating_sub(BASES_NAMED);
+            let more = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            format!("{} commits ({first}{more})", oids.len())
+        }
+    };
+    match (reason, oids.len()) {
+        (Base::Prerequisite, _) => format!(
             "the runner does not hold {named}, which the bundle needs, so nothing was taken"
         ),
-        Base::Objects => format!(
+        (Base::Objects, 1) => format!(
             "the runner holds {named} without all of its files, which the bundle needs, so \
+             nothing was taken"
+        ),
+        (Base::Objects, _) => format!(
+            "the runner holds {named} without all of their files, which the bundle needs, so \
              nothing was taken"
         ),
     }
@@ -953,6 +973,11 @@ fn prerequisites_of(path: &Path) -> Result<Vec<String>, Refused> {
 /// [`Refused::MissingBase`] where not, naming the commits.
 pub(crate) fn base_held(repo: &Path, path: &Path) -> Result<(), Refused> {
     let needs = prerequisites_of(path)?;
+    // One git process where the base is whole, which is every send that lands; each commit is
+    // asked apart only where it is not, to name the ones that are short.
+    if needs.is_empty() || whole(repo, &needs)? {
+        return Ok(());
+    }
     let lacks: Vec<String> = needs
         .iter()
         .filter(|oid| !holds_commit(repo, oid))
@@ -964,20 +989,26 @@ pub(crate) fn base_held(repo: &Path, path: &Path) -> Result<(), Refused> {
             oids: lacks,
         });
     }
-    if needs.is_empty() {
-        return Ok(());
-    }
-    // Every object each prerequisite's tree names, and none of its history: what a bundle's
-    // deltas may stand on.
-    let mut args = vec!["rev-list", "--objects", "--no-walk", "--quiet"];
-    args.extend(needs.iter().map(String::as_str));
-    if run(repo, &args)?.ok() {
-        return Ok(());
-    }
     Err(Refused::MissingBase {
         reason: Base::Objects,
-        oids: needs,
+        oids: objects_short(repo, &needs),
     })
+}
+
+/// Whether `repo` holds each of `oids` and every object its tree names, and none of its
+/// history: what a bundle's deltas may stand on. git's exit status alone.
+fn whole(repo: &Path, oids: &[String]) -> Result<bool, Refused> {
+    let mut args = vec!["rev-list", "--objects", "--no-walk", "--quiet"];
+    args.extend(oids.iter().map(String::as_str));
+    Ok(run(repo, &args)?.ok())
+}
+
+/// Of `oids`, the commits `repo` holds without every object of their trees.
+fn objects_short(repo: &Path, oids: &[String]) -> Vec<String> {
+    oids.iter()
+        .filter(|oid| !whole(repo, std::slice::from_ref(*oid)).unwrap_or(false))
+        .cloned()
+        .collect()
 }
 
 /// The refs a bundle at `path` carries, as `repo`'s git reads them.
@@ -1060,7 +1091,7 @@ pub fn receive(
                     )));
                 }
             }
-            base_held(repo, path)?;
+            let path_held = path;
             let path = path
                 .to_str()
                 .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
@@ -1069,6 +1100,8 @@ pub fn receive(
                 .filter(|head| !checked_out.contains(&head.name))
                 .collect();
             if !taken.is_empty() {
+                // Its base is stood on only where something is fetched (review of #9526).
+                base_held(repo, path_held)?;
                 let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
                 args.extend(
                     [

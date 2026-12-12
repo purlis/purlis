@@ -348,6 +348,95 @@ fn loosened(repo: &Path) {
     }
 }
 
+/// **Only the prerequisites that are short are named** (#9345, review of #9526): of two base
+/// commits the runner holds, the one whose tree is gone is named, and the whole one is not.
+#[test]
+fn only_the_base_commits_whose_objects_are_short_are_named() {
+    let world = World::new();
+    let first = world.push_fix(&[]);
+    let whole = named(&first, "refs/heads/fix").unwrap().oid.clone();
+    let main = git(&world.desktop, &["rev-parse", "main"]);
+    let runner = world.runner_repo();
+    receive(
+        &runner,
+        None,
+        &[Ref {
+            name: "refs/heads/main".into(),
+            oid: main.clone(),
+        }],
+        None,
+    )
+    .unwrap();
+    loosened(&runner);
+    // `fix` was cut from `main` with a file of its own, so its tree differs from main's.
+    let tree = git(&runner, &["rev-parse", &format!("{main}^{{tree}}")]);
+    std::fs::remove_file(
+        runner
+            .join(".git/objects")
+            .join(&tree[..2])
+            .join(&tree[2..]),
+    )
+    .expect("main's tree was a loose object");
+
+    assert_eq!(objects_short(&runner, &[whole, main.clone()]), vec![main]);
+}
+
+/// **A missing base's sentence names a few commits, never all** (#9345, review of #9526): a
+/// person reads it in the step's line; the data carries every one.
+#[test]
+fn a_missing_bases_sentence_names_how_many_and_the_first_few() {
+    let oids: Vec<String> = (0..5).map(|digit| digit.to_string().repeat(40)).collect();
+
+    let said = missing_base_said(Base::Prerequisite, &oids);
+
+    assert!(said.contains(&oids[0]), "{said}");
+    assert!(said.contains(&oids[1]), "{said}");
+    assert!(!said.contains(&oids[2]), "{said}");
+    assert!(said.contains("5 commits"), "{said}");
+    assert!(said.contains("3 more"), "{said}");
+    let one = missing_base_said(Base::Objects, &oids[..1]);
+    assert!(!one.contains("commits"), "{one}");
+    assert!(one.contains(&oids[0]), "{one}");
+}
+
+/// **A bundle that takes nothing is not refused for its base** (#9345, review of #9526): every
+/// head it carries is checked out on the runner, so nothing is fetched and its base is never
+/// stood on.
+#[test]
+fn a_bundle_that_takes_nothing_is_not_refused_for_a_base_the_runner_lacks() {
+    let world = World::new();
+    let runner = world.runner_repo();
+    made(&runner).unwrap();
+    let fix = git(&world.desktop, &["rev-parse", "fix"]);
+    let tree = world.project.join("workspaces/app/.worktrees/web/fix");
+    // The runner's chat has `fix` checked out, at a commit of its own, and holds no `main`.
+    git(&runner, &["checkout", "-q", "--orphan", "own"]);
+    commit(&runner, "own.txt", "the runner's own\n");
+    git(&runner, &["branch", "fix"]);
+    git(&runner, &["checkout", "-q", "--detach"]);
+    git(
+        &runner,
+        &["worktree", "add", "-q", tree.to_str().unwrap(), "fix"],
+    );
+    let main = git(&world.desktop, &["rev-parse", "main"]);
+    let into = world.bundle_path("based.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        None,
+        "fix",
+        std::slice::from_ref(&main),
+        &into,
+        &world.scratch(),
+    )
+    .unwrap();
+    assert_eq!(sent.bundled, Bundled::Wrote);
+    assert!(sent.refs.iter().any(|one| one.oid == fix));
+
+    let taken = receive(&runner, Some(&into), &sent.refs, None);
+
+    assert!(taken.is_ok(), "{taken:?}");
+}
+
 /// **The runner's binary says a missing base by its code, with its reason and commits as data**
 /// (#9345): what crosses the link to the window, which reads it by code.
 #[cfg(unix)]
